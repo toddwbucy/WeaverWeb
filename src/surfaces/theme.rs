@@ -92,6 +92,7 @@ pub fn apply(page: &str, theme: Option<&str>) -> String {
 /// drop-down, so it leaves as it came; a stream is not HTML.
 pub(crate) async fn on_page(request: Request, next: Next) -> Response {
     let theme = chosen(request.headers());
+    let build_status = super::build_status::shown(request.headers());
     let response = next.run(request).await;
     let html = response
         .headers()
@@ -110,7 +111,12 @@ pub(crate) async fn on_page(request: Request, next: Next) -> Response {
         }
     };
     let body = match std::str::from_utf8(&bytes) {
-        Ok(page) => Body::from(apply(page, theme)),
+        // The theme first, since its root is the bare one; the build
+        // status's attribute then goes after `lang` whatever follows it.
+        Ok(page) => Body::from(super::build_status::apply(
+            &apply(page, theme),
+            build_status,
+        )),
         Err(_) => Body::from(bytes),
     };
     parts.headers.remove(header::CONTENT_LENGTH);

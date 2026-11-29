@@ -559,7 +559,9 @@ async fn the_module_is_small_and_the_page_has_no_inline_script() {
         !page.contains(r#"<a href="/passkeys""#),
         "no session: no passkeys link"
     );
-    let input = page
+    // The enrollment form's own input, after the masthead's switch.
+    let enroll = &page[page.find(r#"<form id="enroll""#).unwrap()..];
+    let input = enroll
         .split("<input")
         .nth(1)
         .unwrap()

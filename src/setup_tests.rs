@@ -311,9 +311,9 @@ pub(crate) async fn paired(s: &Store, setup: &str) {
     .unwrap();
 }
 
-/// The stage mark of Declare's panes, and of Provision's.
-/// The stage mark the setup's pages carried until the operator's walk notes
-/// of 2026-11-29, which no pane of them carries now.
+/// **Declare's stage mark**, which a setup page carries once at its rail's
+/// head and New agent and the Pair page once above the title, and no pane
+/// carries (the operator's design of 2026-11-29).
 pub(crate) const DECLARE: &str = r#"<span class="stage"><b>1</b> Declare</span>"#;
 
 pub(crate) async fn setups(s: &Store) -> i64 {
@@ -387,7 +387,9 @@ fn tags<'a>(html: &'a str, kind: &str) -> Vec<&'a str> {
 pub(crate) fn walk(page: &str) -> Vec<String> {
     let mut faults = Vec::new();
     let all = panes(page);
-    if all.is_empty() {
+    // A page all of whose items this version does not offer, Build, holds
+    // its "Not in this version" note and no pane.
+    if all.is_empty() && !page.contains(r#"<aside class="not-in-version""#) {
         faults.push("the page holds no pane".to_owned());
     }
     for pane in all {
@@ -755,9 +757,11 @@ async fn a_second_open_setup_of_one_name_is_refused() {
 }
 
 /// **Every pane of every page carries its backing and its status and no
-/// stage mark, and every page carries at its foot the previous page on the
-/// left, or Start, and the next on the right where its condition holds**
-/// (the operator's walk notes of 2026-11-29), and a held pane names what it
+/// stage mark, every page names its stage once, at its rail's head or above
+/// its title (the operator's design of 2026-11-29), and every page carries
+/// at its foot the previous page on the left, or Start, and the next on the
+/// right where its condition holds** (the operator's walk notes of the same
+/// day), and a held pane names what it
 /// waits on with no input holding a value, over every page of the setup in
 /// each state it draws: New
 /// agent (held, the rig serving no pairing; walked live in
@@ -767,7 +771,7 @@ async fn a_second_open_setup_of_one_name_is_refused() {
 /// and with the console at an unspecified one, the directories page with no key and then with one, the
 /// placement and confirm pages with nothing read, and the build page. No
 /// page of the setup, New agent and the Pair page among them, carries a
-/// stage mark, on its panes or its rail. **No page of
+/// stage mark on a pane or a rail's tab. **No page of
 /// the setup names a Pairing step**: its rail holds the five pages of the
 /// declaration, Directories first, and the old pairing and drives pages
 /// answer as no route does. **No page waits on the image's setup script**:
@@ -907,12 +911,31 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
             "{uri}: {pager}"
         );
     }
+    // **The stage once** (the operator's design of 2026-11-29): a setup
+    // page's one mark at its rail's head, before the first step; New
+    // agent's and the Pair page's one above the title.
     for (uri, page) in walked.iter().chain(&new_agent) {
-        assert!(
-            !page.contains(r#"<span class="stage">"#),
-            "{uri}: a stage mark"
+        assert_eq!(
+            page.matches(r#"<span class="stage">"#).count(),
+            1,
+            "{uri}: one stage mark"
         );
         assert_eq!(page.matches(r#"<nav class="pager""#).count(), 1, "{uri}");
+    }
+    for (uri, page) in &walked {
+        let rail = between(page, r#"<nav class="rail""#, "</nav>").unwrap();
+        let mark = rail
+            .find(DECLARE)
+            .unwrap_or_else(|| panic!("{uri}: {rail}"));
+        assert!(
+            mark < rail.find(r#"<a class="step"#).unwrap(),
+            "{uri}: {rail}"
+        );
+    }
+    for (uri, page) in &new_agent {
+        let head = format!(r#"<p class="page-stage">{DECLARE}</p>"#);
+        let mark = page.find(&head).unwrap_or_else(|| panic!("{uri}: {page}"));
+        assert!(mark < page.find("<h1>").unwrap(), "{uri}");
     }
     for (uri, page) in &walked {
         assert!(!page.contains("Pairing"), "{uri}: {page}");
@@ -1029,11 +1052,17 @@ async fn new_agent_lists_each_unpaired_setup_with_a_link_to_its_pair_page() {
         .unwrap_or_else(|| panic!("the pane is drawn: {body}"));
     let link = format!(r#"<li><a href="/pair/{setup}">karl</a></li>"#);
     assert!(body[pane..].contains(&link), "{link}: {body}");
-    let form = body
-        .rfind("<h2>Name the agent</h2>")
-        .or_else(|| body.rfind("<h2>Appliances awaiting final initialization</h2>"))
-        .unwrap();
-    assert!(form < pane, "the pane stands after the form: {body}");
+    // The pane stands after the form where the pairing is served, and
+    // before the page's "Not in this version" note where it is not.
+    match body.rfind("<h2>Name the agent</h2>") {
+        Some(form) => assert!(form < pane, "the pane stands after the form: {body}"),
+        None => {
+            let note = body
+                .find("<li>Appliances awaiting final initialization: ")
+                .unwrap_or_else(|| panic!("the note: {body}"));
+            assert!(pane < note, "the note stands after the panes: {body}");
+        }
+    }
     let (status, _, page) = send_as(&rig.app, "GET", &format!("/pair/{setup}"), None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("karl"), "that setup's Pair page: {page}");
@@ -1607,9 +1636,11 @@ async fn new_agent_holds_what_an_agent_needs_the_steps_and_one_form() {
     ] {
         assert!(!lowered.contains(never), "{never}: {body}");
     }
-    // The masthead's two forms, sign-out and the theme, are every page's.
+    // The masthead's three forms, sign-out, build status and the theme,
+    // are every page's.
     let forms = new.matches("<form ").count()
         - new.matches(r#"action="/sign-out""#).count()
+        - new.matches(r#"action="/build-status""#).count()
         - new.matches(r#"action="/theme""#).count();
     assert_eq!(forms, 1, "one form: {new}");
     let form_at = new

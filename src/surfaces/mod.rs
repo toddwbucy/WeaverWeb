@@ -12,6 +12,7 @@ pub mod admin;
 pub mod admin_table;
 pub mod agents;
 pub mod alerts;
+pub mod build_status;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -128,6 +129,7 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .merge(record::routes(policy))
         .route("/sign-out", post(gate::sign_out))
         .route("/theme", post(theme::set))
+        .route("/build-status", post(build_status::set))
         .route("/assets/surfaces/instrument.css", get(stylesheet))
         .route("/assets/surfaces/htmx.min.js", get(htmx))
         .route("/assets/surfaces/trace.js", get(trace_module));
@@ -166,9 +168,9 @@ pub(crate) const FIRST_PAGE: &str = "/agents";
 /// reported. What would not hold is htmx's evaluating attributes (`hx-on`,
 /// `js:` values), which no surface may use while this header stands.
 ///
-/// **The same layer draws the browser's theme on every page**
-/// ([`theme::on_page`], Spec 2.8): every surface's router passes through
-/// here, so no page leaves without its theme set.
+/// **The same layer draws the browser's theme and its build-status switch
+/// on every page** ([`theme::on_page`], Spec 2.8): every surface's router
+/// passes through here, so no page leaves without either set.
 pub fn script_policy<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
     router
         .layer(axum::middleware::map_response(

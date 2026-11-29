@@ -516,14 +516,15 @@ async fn the_devices_and_the_fit_are_held_until_the_survey_reports() {
         "{shown}"
     );
     assert!(!shown.contains(r#"name="device""#), "{shown}");
+    // The fit is not offered in this version: it stands in the page's
+    // one note, never as a pane (the operator's design of 2026-11-29).
+    let note = crate::setup_tests::between(&shown, r#"<aside class="not-in-version""#, "</aside>")
+        .unwrap_or_else(|| panic!("the note: {shown}"));
     assert!(
-        shown.contains("planned, from the box's room plan"),
-        "{shown}"
+        note.contains("<li>The fit: ") && note.contains("It waits on the room plan's answer"),
+        "{note}"
     );
-    assert!(
-        shown.contains("Waits on the room plan's answer over TLS"),
-        "{shown}"
-    );
+    assert!(!shown.contains("<h2>The fit</h2>"), "{shown}");
     assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
     let (status, body, _) = post(
         &rig,

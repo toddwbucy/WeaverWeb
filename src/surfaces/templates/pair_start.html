@@ -15,6 +15,7 @@
     2026-11-28, part 2). **A refused Finalize draws its reason at the top of
     the form**, in a fail status, and the form posts to `/pair#finalize`, so
     the browser lands on it without a script. -#}
+<p class="page-stage"><span class="stage"><b>1</b> Declare</span></p>
 <h1>New agent</h1>
 <div id="refusal" class="refusal" aria-live="polite"></div>
 <p>This page pairs an appliance with Weaver Web and names its agent.</p>
@@ -99,14 +100,6 @@
   <footer>A lowercase letter, then lowercase letters and digits, 2 to {{ name_most }} characters in all. The appliance names the agent's accounts, its directories and its admin entry after it, so the name is one it can take. Once paired, the appliance's setup script lays the agent's account and its folder under this name, and the agent's Pair page shows the appliance's report and leads on to its declaration.</footer>
 </section>
 </form>
-{%- else %}
-<section class="pane">
-  <header><h2>Appliances awaiting final initialization</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>
-  <div class="body">
-  <p>The appliance's setup script shows Weaver Web's fingerprint and a code. The appliance is listed here, and the agent named and the code entered here.</p>
-  </div>
-  <footer>Waits on the enrollment, which this build of Weaver Web does not serve.</footer>
-</section>
 {%- endif %}
 {%- if !unpaired.is_empty() %}
 <section class="pane">
@@ -123,6 +116,14 @@
 </section>
 {%- endif %}
 </div>
+{%- if !live %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>Appliances awaiting final initialization: the appliance's setup script shows Weaver Web's fingerprint and a code, and the appliance would be listed here, the agent named and the code entered. It waits on the enrollment, which this build of Weaver Web does not serve.</li>
+  </ul>
+</aside>
+{%- endif %}
 {#- The page's foot: New agent is the first page, so Start stands on the
     left, and its way on is the Finalize above. -#}
 <nav class="pager" aria-label="Previous and next">

@@ -16,7 +16,11 @@
     2026-11-29): its own title, the model picked, and a plain way on with
     no adapter; then the adapters this server already holds for that model
     (the addendum of the same day), each picked with no download. -#}
-{%- if adapter_step %}
+{#- **A confirmed setup's page is its record** (the operator's design of
+    2026-11-29, grammar item 4): the picks, the downloads and the need as
+    they stand, and no form, browse or pick, since a confirmed setup never
+    changes. -#}
+{%- if adapter_step && frame.state == "open" %}
 <section class="pane">
   <header><h2>Choose an adapter for this model, or none</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the decoder's pick</span></header>
   <div class="body">
@@ -91,13 +95,17 @@
     <button type="submit">Drop the {{ role.name }}</button>
   </form>
   {%- endif %}
+  {%- else if role.optional && frame.state != "open" %}
+  <p>No {{ role.name }} was picked: the agent loads its base alone.</p>
   {%- else if role.optional %}
   <p>No {{ role.name }} is picked: the agent loads its base alone. Pick one from a repository below, or go on to Placement with none.</p>
   {%- else %}
   <p>No {{ role.name }} is picked.</p>
   {%- endif %}
   </div>
-  {%- if role.picked.is_none() && role.optional %}
+  {%- if frame.state != "open" %}
+  <footer>The setup is {{ frame.state }}, and a confirmed setup never changes.</footer>
+  {%- else if role.picked.is_none() && role.optional %}
   <footer>A pick from a repository below adds one, and none is needed.</footer>
   {%- else if role.picked.is_none() %}
   <footer>Waits on a pick from a repository below.</footer>
@@ -108,21 +116,7 @@
   {%- endif %}
 </section>
 {%- endfor %}
-{%- if !adapter_step %}
-<section class="pane">
-  <header><h2>Beyond one decoder and one adapter</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>
-  <div class="body">
-  <ul>
-    <li>Extra models</li>
-    <li>Adapter roles beyond the one decoder adapter</li>
-    <li>A classifier-only agent</li>
-    <li>Placement on the CPU</li>
-  </ul>
-  <p>A pick that names any of these is refused, saving nothing.</p>
-  </div>
-  <footer>Waits on a ruling that widens the roster beyond one decoder and at most one adapter.</footer>
-</section>
-{%- endif %}
+{%- if frame.state == "open" %}
 <section class="pane">
   <header><h2>A repository</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">Hugging Face's listing</span></header>
   <div class="body">
@@ -178,6 +172,7 @@
   {%- endif %}
 </section>
 {%- endif %}
+{%- endif %}
 <section class="pane">
   <header><h2>The downloads and the base's identity</h2><span class="backing built">built</span>{% if pulls.pulls.is_empty() %}<span class="status hold">hold</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the puller, and the console's hash of the cached parts</span></header>
   <div class="body" id="pulls" hx-get="/setup/{{ frame.setup_id }}/models/pull" hx-trigger="every 3s" hx-swap="innerHTML">{% include "setup_models_pull.html" %}</div>
@@ -213,4 +208,14 @@
   <footer>The models directory holds at least this, in Hugging Face's layout. Free space short of it is a warning, and nothing is refused for it alone.</footer>
   {%- endif %}
 </section>
+{% endblock %}
+{% block not_in_version %}
+{%- if !adapter_step && frame.state == "open" %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>Extra models, adapter roles beyond the one decoder adapter, a classifier-only agent, and placement on the CPU. A pick that names any of these is refused, saving nothing. They wait on a ruling that widens the roster beyond one decoder and at most one adapter.</li>
+  </ul>
+</aside>
+{%- endif %}
 {% endblock %}

@@ -4,8 +4,8 @@
     rulings of 2026-11-23: "The declaration starts at directories, not
     drives", and the operator lays the disks before pairing): the two
     directories as the appliance lays them, the directories as mounted from
-    the report with their judgments, the host's form
-    drawn unbuilt. The appliance ships with SSH off, so no SSH key goes
+    the report with their judgments, and the host's
+    form in the page's "Not in this version" note. The appliance ships with SSH off, so no SSH key goes
     down (the Planner's brief of 2026-11-28, part 5). The
     pairing stage's report is shown on the agent's Pair page (the operator's
     ruling of 2026-11-24). Weaver Web lists and formats no disk. -#}
@@ -46,15 +46,12 @@
   <footer>Read from the report. A directory not mounted, or a state directory under 9 GiB of filesystem, holds Confirm. A models directory whose free space is short of the picks' need is a warning, since <code>admin-con setup pull</code> refuses before any byte where the free space is short of what it has left to write.</footer>
   {%- endmatch %}
 </section>
-<section class="pane">
-  <header><h2>On a host</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span><span class="source">the console's <code>model_cache</code></span></header>
-  <div class="body">
-  <table>
-    <tbody>
-    <tr><th>Models directory</th><td>{% match model_cache %}{% when Some with (dir) %}<span class="mono">{{ dir }}</span>{% when None %}<span class="absent">not set</span>{% endmatch %}</td></tr>
-    </tbody>
-  </table>
-  </div>
-  <footer>Waits on a host's setup, which is not built.</footer>
-</section>
+{% endblock %}
+{% block not_in_version %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>An agent on a host rather than an appliance. Its models directory would be the console's <code>model_cache</code>, here {% match model_cache %}{% when Some with (dir) %}<span class="mono">{{ dir }}</span>{% when None %}not set{% endmatch %}. It waits on a host's setup, which is not built.</li>
+  </ul>
+</aside>
 {% endblock %}

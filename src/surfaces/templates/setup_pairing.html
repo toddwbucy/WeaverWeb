@@ -7,6 +7,7 @@
     agent was named under New agent. Once the box is paired, the pairing
     stage's report, read only, and the way on, the declaration's first page
     (the operator's rulings of 2026-11-24). -#}
+<p class="page-stage"><span class="stage"><b>1</b> Declare</span></p>
 <h1>Pair {{ name }}</h1>
 <div id="refusal" class="refusal" aria-live="polite"></div>
 <p>Named by {{ begun_by }} at {{ begun_at }}, {{ setup_id }}.</p>
@@ -125,14 +126,6 @@
   </div>
   <footer>Each box is listed as it claims. The fingerprint is compared before the code is entered, and the rows are the register's, each credential by its fingerprint.</footer>
 </section>
-{%- else %}
-<section class="pane">
-  <header><h2>The waiting box</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>
-  <div class="body">
-  <p>The appliance's setup script shows a short code and a fingerprint. The fingerprint is compared with Weaver Web's own, and the code is entered here.</p>
-  </div>
-  <footer>Waits on the enrollment, which this build of Weaver Web does not serve.</footer>
-</section>
 {%- endif %}
 {%- if let Some(report) = report %}
 <section class="pane">
@@ -243,6 +236,14 @@
 </section>
 {%- endif %}
 </div>
+{%- if !pair.live %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>The waiting box: the appliance's setup script shows a short code and a fingerprint, the fingerprint compared with Weaver Web's own and the code entered here. It waits on the enrollment, which this build of Weaver Web does not serve.</li>
+  </ul>
+</aside>
+{%- endif %}
 {#- The page's foot: New agent on the left, and the declaration's first
     page on the right once the box is paired. -#}
 <nav class="pager" aria-label="Previous and next">

@@ -154,8 +154,10 @@ pub(crate) fn rail(page: &str) -> Vec<(String, bool)> {
 
 /// **The agent page carries the stage rail**: all eight stages in order,
 /// each a stage mark with its backing, Run the current one, and what is
-/// left at its end. Perturbation: drop a stage from the table, or swap two,
-/// and the order fails.
+/// left at its end; **the rail alone names a stage**, each of the eight
+/// once, and no pane carries a mark (the operator's design of 2026-11-29).
+/// Perturbation: drop a stage from the table, or swap two, and the order
+/// fails; put a mark back on a pane's header, and the page carries nine.
 #[tokio::test]
 async fn the_agent_page_carries_the_eight_stages_with_run_current() {
     let Some((rig, _, karl, _, _, session)) = granted().await else {
@@ -191,6 +193,11 @@ async fn the_agent_page_carries_the_eight_stages_with_run_current() {
         "the rail names the agent"
     );
     assert!(page.contains("3 of 8 \u{b7} Observe next"), "{page}");
+    assert_eq!(
+        page.matches(r#"<span class="stage">"#).count(),
+        8,
+        "each stage once, on the rail alone: {page}"
+    );
     assert_eq!(
         page.matches(r#"<span class="backing "#).count(),
         8 + 7,

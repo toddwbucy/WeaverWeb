@@ -2,7 +2,7 @@
 
 Each row is one pane the grammar expects, with its stage mark, its backing today and where its facts come from. A pane with `unbuilt` backing is a drawing; a pane with `partly` names what is missing in its footer.
 
-On the setup pages every pane also carries its status, healthy states included, on the operator's rulings of 2026-11-16 (setup pages).
+On the setup pages every pane also carries its status, healthy states included, on the operator's rulings of 2026-11-16 (setup pages). Since the operator's design of 2026-11-29, a page shows its stage mark once, at the rail's head, and the backing column below shows on a page only where the masthead's "Show build status" switch is on.
 
 ## 1 Declare, partly
 

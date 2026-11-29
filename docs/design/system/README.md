@@ -14,7 +14,8 @@ Teach the difference, never hide it. A local developer arrives from LM Studio, O
 - The browser is a display engine. It holds no key and no protocol state. Nothing is computed in the page that the server did not send; a re-fetch is a fetch, every 15 s, and says so in the pane's footer.
 - Answers render as they came. A verb's answer is admin's JSON object verbatim, in `pre.raw`. A state word is the agent's word. A refusal's kind is its kind. Nothing is interpreted into a friendlier shape; a friendlier shape may stand beside it, never instead of it.
 - A gap in a record surfaces as a mark, never smoothed. A discontinuity in a trace is a hatched row with its reason (`.stream li.mark`); an absent member is an `absent` pill; a replayed event says `replayed`: the window carries the listener's verdict on every event, replayed or live against the opening's boundary, and the agent page's Live trace pane renders it as a `dim` row with `replayed` in `hold`.
-- A missing contract is an ask upward, never a workaround. A pane whose backing is not built says so with the `unbuilt` badge and names the contract or the act it waits on, in its footer.
+- A missing contract is an ask upward, never a workaround. What a version does not offer stands in one quiet "Not in this version" note below a page's panes (`.not-in-version`), naming the contract or the act it waits on, never as a pane in the working flow (the operator's design of 2026-11-29). A pane's backing badge stays in the page and shows only where the masthead's "Show build status" switch is on; off is the default.
+- A page names its stage once: at the head of its rail, or above its title on a page with no rail. No pane header and no tab carries a stage mark.
 
 ## Color
 

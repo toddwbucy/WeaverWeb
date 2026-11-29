@@ -6,7 +6,7 @@
     save point leaves; or why nothing was asked. No inline script. -#}
 {%- if let Some(missed) = answer.missed %}
 <section class="pane decision">
-  <header><span class="stage"><b>4</b> Observe</span><h2>A decision is yours</h2><span class="backing built">built</span><span class="source">the alert's prompt</span></header>
+  <header><h2>A decision is yours</h2><span class="backing built">built</span><span class="source">the alert's prompt</span></header>
   <div class="body">
   <dialog open>
     <p>The unload stopped at its save point (missed: {{ missed }}). The run stands at rest, its gate lowered, and nothing is lost yet.</p>
@@ -21,7 +21,7 @@
 </section>
 {%- endif %}
 <section class="pane">
-  <header><span class="stage"><b>3</b> Run</span><h2>Answer</h2><span class="backing built">built</span><span class="source">{% if answer.verb == "turn" %}gate-con{% else %}admin-con, <code>{{ answer.verb }}</code>{% endif %}</span></header>
+  <header><h2>Answer</h2><span class="backing built">built</span><span class="source">{% if answer.verb == "turn" %}gate-con{% else %}admin-con, <code>{{ answer.verb }}</code>{% endif %}</span></header>
   <div class="body">
   <p>{% if let Some(mark) = answer.mark %}<span class="status hold">{{ mark }}</span> {% endif %}{{ answer.kind }}{% match answer.exit %}{% when Some with (code) %} <span class="status {% if *code == 0 %}ok{% else %}fail{% endif %}">exit {{ code }}</span>{% when None %}{% endmatch %}</p>
   {%- if !answer.first.is_empty() %}

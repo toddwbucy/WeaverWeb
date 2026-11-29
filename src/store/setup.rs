@@ -362,7 +362,64 @@ pub struct Pick<'a> {
     pub parts: &'a [RepoFile],
 }
 
+/// **An adapter picked before for a base**, as a setup's row or a
+/// confirmed tuple holds it, with the pull that verified its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedAdapter {
+    pub repository: String,
+    pub commit: String,
+    pub choice: String,
+    pub pull_id: String,
+}
+
 impl Store {
+    /// **The adapters picked before for the base `repository`, `commit`,
+    /// `choice`** (the operator's words of 2026-11-29: "we should be caching
+    /// that with the model as a potential LoRA that it could be deployed
+    /// with if chosen"): every adapter of a setup whose decoder is that base,
+    /// its pull verified, and every adapter of a confirmed tuple whose
+    /// decoder is that base, each choice once, by repository, commit and
+    /// choice. Whether its files still stand in the cache is the caller's
+    /// to read.
+    pub async fn cached_adapters(
+        &self,
+        repository: &str,
+        commit: &str,
+        choice: &str,
+    ) -> anyhow::Result<Vec<CachedAdapter>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (repository, commit_id, choice) repository, commit_id, choice, pull_id \
+             FROM ( \
+               SELECT a.repository, a.commit_id, a.choice, a.pull_id \
+               FROM agent_setup_model a \
+               JOIN agent_setup_model d ON d.setup_id = a.setup_id AND d.role = 'decoder' \
+               JOIN model_pull p ON p.pull_id = a.pull_id AND p.state = 'verified' \
+               WHERE a.role = 'adapter' \
+                 AND d.repository = $1 AND d.commit_id = $2 AND d.choice = $3 \
+               UNION ALL \
+               SELECT t.adapter_repository, t.adapter_commit, t.adapter_choice, t.adapter_pull \
+               FROM deployment_tuple t \
+               WHERE t.adapter_pull IS NOT NULL \
+                 AND t.decoder_repository = $1 AND t.decoder_commit = $2 AND t.decoder_choice = $3 \
+             ) held \
+             ORDER BY repository, commit_id, choice, pull_id",
+        )
+        .bind(repository)
+        .bind(commit)
+        .bind(choice)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| CachedAdapter {
+                repository: r.get("repository"),
+                commit: r.get("commit_id"),
+                choice: r.get("choice"),
+                pull_id: r.get("pull_id"),
+            })
+            .collect())
+    }
+
     /// **A setup's model roles**, the decoder first.
     pub async fn setup_models(&self, setup_id: &str) -> anyhow::Result<Vec<SetupModel>> {
         let rows = sqlx::query(

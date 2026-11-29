@@ -430,6 +430,64 @@ struct ModelsPage {
     /// The models directory, or why none is judged: no report, or the
     /// report refused.
     models_directory: Result<super::report::DriveRow, String>,
+    /// **The model picked**, as the adapter's page names it (the operator's
+    /// walk notes of 2026-11-29), where the decoder is picked.
+    decoder_line: Option<String>,
+    /// Whether an adapter is picked in this setup.
+    adapter_picked: bool,
+    /// **The adapters this server already holds for the model picked**,
+    /// each pickable with no download (the operator's addendum of
+    /// 2026-11-29).
+    cached: Vec<CachedView>,
+    /// The setup's version, which a cached adapter's pick posts.
+    version: i64,
+}
+
+/// An adapter the cache holds for the model picked.
+struct CachedView {
+    repository: String,
+    commit: String,
+    choice: String,
+    size: String,
+}
+
+/// **The adapters picked before for this setup's decoder whose every file
+/// still stands in the cache**, but the one this setup has picked.
+async fn cached_view(
+    store: &Store,
+    cache: Option<&Cache>,
+    rows: &[SetupModel],
+) -> anyhow::Result<Vec<CachedView>> {
+    let Some(decoder) = rows.iter().find(|r| r.role == "decoder") else {
+        return Ok(Vec::new());
+    };
+    let picked = rows.iter().find(|r| r.role == "adapter");
+    let mut views = Vec::new();
+    for held in store
+        .cached_adapters(&decoder.repository, &decoder.commit, &decoder.choice)
+        .await?
+    {
+        if picked.is_some_and(|p| {
+            (&p.repository, &p.commit, &p.choice) == (&held.repository, &held.commit, &held.choice)
+        }) {
+            continue;
+        }
+        let files = store.pull_files(&held.pull_id).await?;
+        if files.is_empty()
+            || !files
+                .iter()
+                .all(|f| stands(cache, &held.repository, &f.file))
+        {
+            continue;
+        }
+        views.push(CachedView {
+            size: bytes(bytes_in_all(files.iter().map(|f| f.file.size))),
+            repository: held.repository,
+            commit: held.commit,
+            choice: held.choice,
+        });
+    }
+    Ok(views)
 }
 
 /// The models directory as the report shows it, judged against `need`,
@@ -570,6 +628,18 @@ async fn page(
         }
     };
     let no_pick = no_pick(seams, &through, &setup.state);
+    let decoder_line = rows
+        .iter()
+        .find(|r| r.role == "decoder")
+        .map(|d| format!("{}, {} at commit {}", d.choice, d.repository, d.commit));
+    let cached = if here == Page::Adapter {
+        match cached_view(&store, seams.puller.cache(), &rows).await {
+            Ok(cached) => cached,
+            Err(e) => return fault(e),
+        }
+    } else {
+        Vec::new()
+    };
     let rendered = ModelsPage {
         here: "declarations",
         who: session.name.clone(),
@@ -584,6 +654,10 @@ async fn page(
         pulls,
         models_directory: models_directory(&reports, need.as_ref()),
         need,
+        decoder_line,
+        adapter_picked: rows.iter().any(|r| r.role == "adapter"),
+        cached,
+        version: setup.version,
     }
     .render();
     match rendered {

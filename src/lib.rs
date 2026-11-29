@@ -59,6 +59,8 @@ mod passkeys_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod setup_adapter_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod setup_models_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_panes_tests;

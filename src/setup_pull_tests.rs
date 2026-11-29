@@ -1634,3 +1634,32 @@ async fn a_folder_swapped_after_the_walk_is_never_followed() {
     );
     assert_eq!(rig.listener().transfers_served(), 0);
 }
+
+/// **An empty blob alone has its folder made** (the code review of #258's
+/// second round): with both of the decoder's parts empty, so one blob of no
+/// bytes and nothing left to write, a pull into an empty place makes the
+/// blobs folder, places the empty blob and links both paths, `done`.
+///
+/// Perturbation: make the folders only where bytes are left, and the pull
+/// exits `fault`.
+#[tokio::test]
+async fn an_empty_blob_alone_has_its_folder_made() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let (_, sha256) = replace_part(&rig, &setup, 0, 0, zeros(0)).await;
+    let (_, again) = replace_part(&rig, &setup, 1, 0, zeros(0)).await;
+    assert_eq!(sha256, again, "one empty blob");
+    let into = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    assert_eq!(files(&lines).len(), 2, "{lines:?}");
+    assert!(
+        files(&lines).iter().all(|l| l["result"] == "pulled"),
+        "{lines:?}"
+    );
+    let blob = place(into.path()).blob(&split(), &sha256).unwrap();
+    assert_eq!(std::fs::metadata(&blob).unwrap().len(), 0);
+}

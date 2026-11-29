@@ -236,6 +236,11 @@ fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found>
     match dir.standing(&blob.name)? {
         Some(Standing::File(_)) => {
             let mut file = dir.open(&blob.name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            anyhow::ensure!(
+                file.metadata()?.is_file(),
+                "{} stands and is not a regular file",
+                at.display()
+            );
             let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
             anyhow::ensure!(
                 read == blob.bytes && hasher.finish().0 == blob.sha256,
@@ -258,6 +263,11 @@ fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found>
                 return Ok(Found::Missing);
             }
             let mut file = dir.open(&name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            anyhow::ensure!(
+                file.metadata()?.is_file(),
+                "{} stands and is not a regular file",
+                partial.display()
+            );
             let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
             resumed(&partial, read, hasher, blob.bytes)
         }
@@ -274,12 +284,17 @@ fn partial_name(blob: &Blob) -> String {
 }
 
 /// A blob's repository's blobs folder, relative to the place.
-fn blobs_rel(cache: &Cache, blob: &Blob) -> std::path::PathBuf {
-    cache
+fn blobs_rel(cache: &Cache, blob: &Blob) -> anyhow::Result<std::path::PathBuf> {
+    let rel = cache
         .blobs(&blob.repository)
         .strip_prefix(cache.root())
         .map(Path::to_path_buf)
-        .unwrap_or_default()
+        .map_err(|_| anyhow::anyhow!("a blobs folder outside the place"))?;
+    anyhow::ensure!(
+        rel.components().next().is_some(),
+        "a blobs folder that is the place itself"
+    );
+    Ok(rel)
 }
 
 /// **A partial of this command's removed**, the one unlink of its own
@@ -310,7 +325,7 @@ static AFTER_WALK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new(
 
 /// **A test's lever**: `act` runs once, the first time a pull into `into`
 /// has walked to a blobs folder and before it reads in it.
-#[cfg(test)]
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 pub(crate) fn after_walk_into(into: &Path, act: impl FnOnce() + Send + 'static) {
     AFTER_WALK
         .lock()
@@ -337,16 +352,16 @@ static UNLINKS_FAIL: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mute
 
 /// **A test's lever**: every partial's unlink under `under` fails until the
 /// answer is dropped.
-#[cfg(test)]
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 pub(crate) fn fail_unlinks_under(under: &Path) -> UnlinksFail {
     UNLINKS_FAIL.lock().unwrap().push(under.to_path_buf());
     UnlinksFail(under.to_path_buf())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 pub(crate) struct UnlinksFail(std::path::PathBuf);
 
-#[cfg(test)]
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 impl Drop for UnlinksFail {
     fn drop(&mut self) {
         UNLINKS_FAIL.lock().unwrap().retain(|p| p != &self.0);
@@ -594,7 +609,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         // `blobs` directory would take it outside the place. The folder is
         // walked from the locked place's descriptor, never made, so a pull
         // short of room still writes nothing, and `found` reads in it.
-        let dir = match root.walk(&blobs_rel(&cache, blob), false) {
+        let dir = match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
             Ok(dir) => dir,
             Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
         };
@@ -616,13 +631,19 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
             Found::Missing => blob.bytes,
         })
         .sum();
-    if left > 0 {
-        for blob in &blobs {
-            if let Err(e) = root.walk(&blobs_rel(&cache, blob), true) {
-                return p.ended(Status::Fault, &format!("{e:#}"));
-            }
+    // Every blob not standing whole has its folder made, an empty one's
+    // too, though it adds nothing to the room (#258's second review's own
+    // check): its partial is made in that folder at step 4.
+    for (blob, state) in blobs.iter().zip(&states) {
+        if matches!(state, Found::Present) {
+            continue;
         }
-        match Cache::free_space(into) {
+        if let Err(e) = blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
+            return p.ended(Status::Fault, &format!("{e:#}"));
+        }
+    }
+    if left > 0 {
+        match root.free_space() {
             Ok(free) if free >= left => {}
             Ok(free) => {
                 return p.ended(
@@ -646,7 +667,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     let (mut present, mut pulled, mut sent_all) = (0usize, 0usize, 0u64);
     let mut failed: Option<String> = None;
     for (blob, state) in blobs.iter().zip(states) {
-        let dir = || match root.walk(&blobs_rel(&cache, blob), false) {
+        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
             Ok(Some(dir)) => Ok(dir),
             Ok(None) => Err(Fetched::Fault(
                 format!("{}: the blobs folder no longer stands", blob.paths[0].path),
@@ -783,7 +804,6 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
 /// **Steps 4 to 6 for one blob**: asks from `held`, the bytes the partial
 /// holds and `hasher` has seen, writes and hashes what comes, retries a cut
 /// or a stall from the bytes written, and renames only on a match.
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 async fn fetch(
     link: &crate::link::client::Link,
@@ -925,10 +945,10 @@ async fn fetch(
     }
     // **An empty blob has a partial too** (#258's review): no byte
     // crossed, so the loop made none, and the rename needs one.
-    if blob.bytes == 0 {
-        if let Err(e) = open_partial(dir, &partial_name(blob), 0) {
-            return Fetched::Fault(format!("{}: {e}", partial.display()), sent);
-        }
+    if blob.bytes == 0
+        && let Err(e) = open_partial(dir, &partial_name(blob), 0)
+    {
+        return Fetched::Fault(format!("{}: {e}", partial.display()), sent);
     }
     if hasher.finish().0 != blob.sha256 {
         let unremoved = remove_partial(dir, &partial_name(blob), &partial)

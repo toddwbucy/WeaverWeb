@@ -940,6 +940,10 @@ struct Inner {
     /// the list's lock, so the worker exits exactly when the list empties
     /// and a new entry starts exactly one.
     reconciling: std::sync::atomic::AtomicBool,
+    /// The rows a sweep could not read, waiting to be read again, and
+    /// whether the one worker that reads them runs (#258's second review).
+    sweep_unread: Mutex<Vec<(AgentId, Plane, String)>>,
+    sweep_retrying: std::sync::atomic::AtomicBool,
     /// The places of `HELD_ASKS`.
     held: tokio::sync::Semaphore,
     /// **The alerts' raising half** (Spec 2.14): never waited on.
@@ -1191,6 +1195,8 @@ impl Listener {
                 halting: watch::channel(false).0,
                 failed_teardowns: Mutex::new(Vec::new()),
                 reconciling: std::sync::atomic::AtomicBool::new(false),
+                sweep_unread: Mutex::new(Vec::new()),
+                sweep_retrying: std::sync::atomic::AtomicBool::new(false),
                 held: tokio::sync::Semaphore::new(HELD_ASKS),
                 alerts,
                 outstanding: Arc::new(tokio::sync::Semaphore::new(OUTSTANDING_ASKS)),
@@ -2743,9 +2749,9 @@ impl Inner {
     /// **A row the sweep cannot read is read again** (#258's review), at a
     /// backoff from `SWEEP_RETRY_BASE` doubling to `SWEEP_RETRY_CAP`, for as
     /// long as the connection it would judge stands on the same
-    /// fingerprint, on a task of its own so the revocation channel is not
-    /// held; a connection is closed only on a read that finds its
-    /// credential no longer live.
+    /// fingerprint, on one task of its own however many sweeps leave rows
+    /// unread, so the revocation channel is not held; a connection is
+    /// closed only on a read that finds its credential no longer live.
     async fn sweep_revoked(self: &Arc<Self>) {
         let mut unread = Vec::new();
         for (agent, plane, fp) in self.held_credentials() {
@@ -2761,14 +2767,26 @@ impl Inner {
         if unread.is_empty() {
             return;
         }
+        {
+            let mut waiting = self.sweep_unread.lock().unwrap();
+            for row in unread {
+                if !waiting.contains(&row) {
+                    waiting.push(row);
+                }
+            }
+        }
+        if self.sweep_retrying.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut backoff = SWEEP_RETRY_BASE;
             loop {
                 tokio::time::sleep(backoff).await;
                 let Some(inner) = weak.upgrade() else { return };
+                let rows = std::mem::take(&mut *inner.sweep_unread.lock().unwrap());
                 let mut still = Vec::new();
-                for (agent, plane, fp) in unread {
+                for (agent, plane, fp) in rows {
                     if !inner.holds_credential(&agent, plane, &fp) {
                         continue;
                     }
@@ -2781,10 +2799,20 @@ impl Inner {
                         }
                     }
                 }
-                if still.is_empty() {
-                    return;
+                {
+                    let mut waiting = inner.sweep_unread.lock().unwrap();
+                    for row in still {
+                        if !waiting.contains(&row) {
+                            waiting.push(row);
+                        }
+                    }
+                    if waiting.is_empty() {
+                        // Under the lock, so a sweep that adds a row after
+                        // this finds the flag down and starts a worker.
+                        inner.sweep_retrying.store(false, Ordering::Release);
+                        return;
+                    }
                 }
-                unread = still;
                 backoff = (backoff * 2).min(SWEEP_RETRY_CAP);
             }
         });

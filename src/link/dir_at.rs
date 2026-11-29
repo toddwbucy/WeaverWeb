@@ -57,7 +57,8 @@ impl Dir {
     }
 
     /// **The directory at `rel` below this one**, each component a
-    /// directory opened without following a link. `None` where a component
+    /// directory opened without following a link, by `O_PATH`, so a folder
+    /// the box may search and not list is walked as by its path. `None` where a component
     /// is missing and `create` is false, so a check makes nothing; where
     /// `create` is true a missing component is made. A component that
     /// stands and is not a directory, a link among them, is a
@@ -78,7 +79,7 @@ impl Dir {
                     libc::openat(
                         at.0.as_raw_fd(),
                         c.as_ptr(),
-                        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                        libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                     )
                 };
                 if fd >= 0 {
@@ -164,6 +165,25 @@ impl Dir {
         // SAFETY: `fd` was just returned by `openat` and is owned by
         // nothing else.
         Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    /// **The bytes free** on the file system this directory is on, from
+    /// `fstatvfs`: what an unprivileged writer may use.
+    pub(crate) fn free_space(&self) -> io::Result<u64> {
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: `fstatvfs` writes the whole struct on success, which is
+        // checked before it is read.
+        checked(unsafe { libc::fstatvfs(self.0.as_raw_fd(), stat.as_mut_ptr()) })?;
+        // SAFETY: initialized by the successful call above.
+        let stat = unsafe { stat.assume_init() };
+        // The two members are `u64` on x86_64 with glibc, where the casts
+        // change nothing, and narrower on other targets, where they widen.
+        #[allow(
+            clippy::unnecessary_cast,
+            reason = "statvfs's f_bavail and f_frsize are not u64 on every target"
+        )]
+        let free = stat.f_bavail as u64 * stat.f_frsize as u64;
+        Ok(free)
     }
 
     /// `name` unlinked.

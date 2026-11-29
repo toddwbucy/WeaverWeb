@@ -103,3 +103,36 @@ scratchpad copy checked by `cmp`.
 
 The suite workflow's path: draft sub-PRs into the stack, the Planner's grade and Codex
 per sub-PR, CodeRabbit and Codex on the stack, and the operator's merge to `main`.
+
+## Addendum, 2026-11-29: the new base and the command's form
+
+From the Planner's note of 2026-11-29, which keeps this brief's design and replaces its
+base. The act was never built, and the stack this brief opened stood 195 commits behind
+`main`.
+
+- **The base** is a new stack from `main` at `46cfbd5ed4b2802c579a5500a2a2b209e05fae1d`,
+  `act/the-model-onto-the-models-disk`. The 2026-11-18 stack and its Spec sub-act stay as
+  they are, never rebased, and what of the Spec sub-act still reads true is carried
+  forward by hand. This brief lands as the new stack's first commit, its text from
+  `d276ea64`.
+- **The command's form** is `admin-con setup pull --config <file> --into <dir>`. The
+  appliance's walk step that calls it is written against that form upstream, so the form
+  changes only after the Planner is told.
+- **The lines**: one JSON line per file on standard output, as `describe` and `report`
+  write, with the path, the size, the bytes sent this run, the SHA-256 and the result,
+  then one line for the whole. The command exits 0 only where every picked file is
+  present and matches.
+- **The console** serves only a blob of a verified pull of a file the setup picked, and
+  only to the box paired for that setup. An unknown or unverified blob is refused by
+  name.
+- **The sizes are real**: the confirmed agents' model is about 58 GB in several files. A
+  file is streamed, never held in memory, and the console reads a blob once to serve it.
+  The end-to-end test measures the throughput, reported as measured there and not as an
+  appliance's.
+- **#170's fix** rides in a commit of its own, as the console sub-act planned.
+- **The children** are this brief's sub-acts, each a draft pull request into the new base
+  and under 100 files. Tests that go red without their code, each perturbation run in a
+  scratch worktree: a blob outside the setup's picks is refused; a blob of an unverified
+  pull is refused; another box's credential is refused; a cut transfer resumes and ends
+  with the right SHA-256; a file with a wrong SHA-256 is not renamed into place and the
+  command exits non-zero; a file already present and right is not sent again.

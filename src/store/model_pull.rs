@@ -237,17 +237,17 @@ impl Store {
             .collect())
     }
 
-    /// **The oldest queued pull whose check stage has ended**, the next to
-    /// take a download slot.
-    pub async fn next_checked_pull(&self) -> anyhow::Result<Option<Pull>> {
-        let query = format!(
-            "{PULL} WHERE m.state = 'queued' AND m.checked ORDER BY m.asked_at, m.pull_id LIMIT 1"
-        );
+    /// **The queued pulls whose check stage has ended**, the oldest first,
+    /// each to take a download slot unless it waits.
+    pub async fn checked_pulls(&self) -> anyhow::Result<Vec<Pull>> {
+        let query =
+            format!("{PULL} WHERE m.state = 'queued' AND m.checked ORDER BY m.asked_at, m.pull_id");
         Ok(sqlx::query(sqlx::AssertSqlSafe(query))
-            .fetch_optional(&self.pool)
+            .fetch_all(&self.pool)
             .await?
-            .as_ref()
-            .map(pull_of))
+            .iter()
+            .map(pull_of)
+            .collect())
     }
 
     /// **A pull's check stage ended**, where it still waits queued.
@@ -314,18 +314,13 @@ impl Store {
         Ok(())
     }
 
-    /// **The pulls ahead of `pull_id` in the queue**: the one running and
-    /// every queued one asked before it, zero where it runs or has ended.
-    pub async fn pulls_ahead(&self, pull_id: &str) -> anyhow::Result<i64> {
-        Ok(sqlx::query_scalar(
-            "SELECT count(*) FROM model_pull o, model_pull m \
-             WHERE m.pull_id = $1 AND m.state = 'queued' \
-             AND (o.state = 'running' OR (o.state = 'queued' \
-               AND (o.asked_at, o.pull_id) < (m.asked_at, m.pull_id)))",
+    /// **How many pulls download now**, the rows that run.
+    pub async fn pulls_running(&self) -> anyhow::Result<i64> {
+        Ok(
+            sqlx::query_scalar("SELECT count(*) FROM model_pull WHERE state = 'running'")
+                .fetch_one(&self.pool)
+                .await?,
         )
-        .bind(pull_id)
-        .fetch_one(&self.pool)
-        .await?)
     }
 
     /// A pull by its identity.

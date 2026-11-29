@@ -376,8 +376,8 @@ impl Store {
     /// **The adapters picked before for the base `repository`, `commit`,
     /// `choice`** (the operator's words of 2026-11-29: "we should be caching
     /// that with the model as a potential LoRA that it could be deployed
-    /// with if chosen"): every adapter of a setup whose decoder is that base,
-    /// its pull verified, and every adapter of a confirmed tuple whose
+    /// with if chosen"): every adapter of a setup picked with that base as
+    /// its decoder (migration `0038`), its pull verified, and every adapter of a confirmed tuple whose
     /// decoder is that base, each choice once, by repository, commit and
     /// choice. Whether its files still stand in the cache is the caller's
     /// to read.
@@ -392,10 +392,9 @@ impl Store {
              FROM ( \
                SELECT a.repository, a.commit_id, a.choice, a.pull_id \
                FROM agent_setup_model a \
-               JOIN agent_setup_model d ON d.setup_id = a.setup_id AND d.role = 'decoder' \
                JOIN model_pull p ON p.pull_id = a.pull_id AND p.state = 'verified' \
                WHERE a.role = 'adapter' \
-                 AND d.repository = $1 AND d.commit_id = $2 AND d.choice = $3 \
+                 AND a.base_repository = $1 AND a.base_commit = $2 AND a.base_choice = $3 \
                UNION ALL \
                SELECT t.adapter_repository, t.adapter_commit, t.adapter_choice, t.adapter_pull \
                FROM deployment_tuple t \
@@ -510,13 +509,22 @@ impl Store {
             return Ok(Err(refusal));
         }
         sqlx::query(
+            // **An adapter names the base it was picked with** (migration
+            // `0038`), the setup's decoder as it stands in this
+            // transaction, so a decoder re-pick never offers it for another.
             "INSERT INTO agent_setup_model \
-             (setup_id, role, repository, commit_id, choice, pull_id, scale, header, picked_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             (setup_id, role, repository, commit_id, choice, pull_id, scale, header, picked_by, \
+              base_repository, base_commit, base_choice) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, \
+              d.repository, d.commit_id, d.choice \
+             FROM (SELECT 1) one LEFT JOIN agent_setup_model d \
+              ON d.setup_id = $1 AND d.role = 'decoder' AND $2 = 'adapter' \
              ON CONFLICT (setup_id, role) DO UPDATE SET repository = EXCLUDED.repository, \
              commit_id = EXCLUDED.commit_id, choice = EXCLUDED.choice, \
              pull_id = EXCLUDED.pull_id, scale = EXCLUDED.scale, header = EXCLUDED.header, \
-             picked_by = EXCLUDED.picked_by, picked_at = now()",
+             picked_by = EXCLUDED.picked_by, picked_at = now(), \
+             base_repository = EXCLUDED.base_repository, base_commit = EXCLUDED.base_commit, \
+             base_choice = EXCLUDED.base_choice",
         )
         .bind(setup_id)
         .bind(pick.role)

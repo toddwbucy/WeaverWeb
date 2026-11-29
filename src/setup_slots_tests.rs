@@ -103,9 +103,11 @@ async fn fragment(rig: &Rig, setup: &str, session: &str) -> String {
 /// queued** (the operator's ruling of 2026-11-29): four setups pick four
 /// models while every download is held at its start; three run together,
 /// never more, and the fourth waits queued, its check ended; once the
-/// downloads are released, all four are verified.
+/// downloads are released, all four are verified. The fourth's pane says
+/// it waits for a download slot, all three taken.
 ///
-/// Perturbation: read `at_once` as one, and one runs alone.
+/// Perturbations: read `at_once` as one, and one runs alone; count the
+/// downloads ahead, as before, and the pane says it waits behind three.
 #[tokio::test]
 async fn three_pulls_download_at_once_and_a_fourth_waits_queued() {
     let Some((rig, _fake, _, cache)) = rig_boxed(true, Arc::new(Kept)).await else {
@@ -150,6 +152,14 @@ async fn three_pulls_download_at_once_and_a_fourth_waits_queued() {
     }
     assert!(settled, "three running and the fourth queued, checked");
     assert_eq!(most, 3, "never more than three at once");
+    // **What the fourth waits for** (the fix round of 2026-11-29): a slot,
+    // all three taken, never a count of the downloads ahead.
+    let shown = fragment(&rig, &setups[3], &ada).await;
+    assert!(
+        shown.contains("waits for a download slot: all 3 are taken, and it starts when one ends"),
+        "{shown}"
+    );
+    assert!(!shown.contains("behind"), "{shown}");
     for held in &holds {
         release(held);
     }

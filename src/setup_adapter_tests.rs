@@ -146,10 +146,12 @@ async fn the_adapters_page_names_the_model_and_offers_no_adapter_and_the_scale_s
 /// scale's line, and its pick is taken (303) and verified with every file
 /// found in the cache, none downloaded. A third setup whose decoder is
 /// another lists none, and the first setup does not offer back the adapter
-/// it has picked.
+/// it has picked, **even once its own decoder is re-picked to the third's**
+/// (the adapter's row names the base it was picked with).
 ///
 /// Perturbations: drop the decoder's match from the read, and the third
-/// setup is offered the adapter; drop the cache's check, and an adapter
+/// setup is offered the adapter; match on the setup's current decoder, as
+/// before migration `0038`, and the third setup is offered it too; drop the cache's check, and an adapter
 /// whose files are gone is still offered.
 #[tokio::test]
 async fn a_cached_adapter_is_offered_for_its_base_and_not_for_another() {
@@ -197,6 +199,18 @@ async fn a_cached_adapter_is_offered_for_its_base_and_not_for_another() {
         assert_eq!(f.source.as_deref(), Some("found"), "{}", f.file.path);
     }
 
+    // The first setup's decoder re-picked: its adapter's row stays, and
+    // still names the base it was picked with, so a setup with the new
+    // decoder is not offered it.
+    picked(
+        &rig,
+        &ada,
+        &first,
+        "decoder",
+        "org/split",
+        "m-00001-of-00002.gguf",
+    )
+    .await;
     let third = another_setup(&rig, &ada, "lena").await;
     picked(
         &rig,

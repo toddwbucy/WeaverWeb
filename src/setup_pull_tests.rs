@@ -1588,3 +1588,49 @@ async fn a_credentials_close_ends_a_pulls_ask_while_it_waits() {
         crate::link::listener::SETUP_ANSWER_SECS,
     ));
 }
+
+/// **A folder swapped after the walk is never followed** (Spec 8.3; #258's
+/// second review): with the repository's folder standing when step 2 walks
+/// to its blobs folder, and swapped for a link to a folder outside `--into`
+/// holding an oversized partial before step 2 reads, the pull reads in the
+/// folder it walked to, never the link: it exits `fault` at the link and
+/// the partial outside stands whole.
+///
+/// Perturbation: open the blobs folder by its path again for the read, and
+/// the partial outside is removed.
+#[tokio::test]
+async fn a_folder_swapped_after_the_walk_is_never_followed() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let want = decoder_files(rig.store(), &setup).await;
+    let (_, blob, _, size) = want[0].clone();
+    let into = crate::test_dir::tempdir().unwrap();
+    let outside = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir(outside.path().join("blobs")).unwrap();
+    let partial = outside
+        .path()
+        .join("blobs")
+        .join(format!("{blob}.incomplete"));
+    std::fs::write(&partial, vec![0u8; size as usize + 1]).unwrap();
+    let blobs = place(into.path()).blobs(&split());
+    std::fs::create_dir_all(&blobs).unwrap();
+    let repository = blobs.parent().unwrap().to_path_buf();
+    let moved = into.path().join("moved-aside");
+    let target = outside.path().to_path_buf();
+    crate::link::setup_pull::after_walk_into(into.path(), move || {
+        std::fs::rename(&repository, &moved).unwrap();
+        std::os::unix::fs::symlink(&target, &repository).unwrap();
+    });
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Fault, "{lines:?} {err}");
+    assert!(err.contains("is not a directory"), "{err}");
+    assert_eq!(
+        std::fs::metadata(&partial).unwrap().len(),
+        size + 1,
+        "the partial outside the place stands whole"
+    );
+    assert_eq!(rig.listener().transfers_served(), 0);
+}

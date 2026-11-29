@@ -3299,8 +3299,8 @@ directly, so the token reaches no host the operator did not name.
 **A pull is one row, and each of its files another** (migration `0025`). The pull's row
 names its identity, `mp-` and sixteen lowercase hex, the repository, the commit, the
 account's name as `whoami-v2` gave it, the person who asked, when it was asked and when
-it finished, and its state, `running`, `verified`, `failed` with its reason, or
-`cancelled` naming the admin who cancelled it. Each
+it finished, and its state, `queued`, `running`, `verified`, `failed` with its reason,
+or `cancelled` naming the admin who cancelled it. Each
 file's row names its path, its size, its SHA-256, its git blob id, the bytes done and
 its source, `downloaded` or `found`. That is the rulings' record: the repository, the
 commit, every file's SHA-256 and size, the account that pulled and the time. Hugging
@@ -3322,15 +3322,21 @@ file resumes from it by range. A blob's check or a partial's hash already under 
 finishes first, and the file then stops before its blob takes its name, its link is
 written or it is recorded. A cancel whose answer was lost still stops the running file,
 since it may have landed, and where it had not, the puller takes the pull again from its
-partial. **One pull runs at a time**, file after file, since a pull of one model
-fills the link alone and one at a time keeps the free-space check true. An ask while a
-pull runs is refused and names the pull that runs, of the same repository and commit or
-of another, so the page can show it. A pull running when the server stops resumes at the
-next start. An idle puller reads the store again at least every 15 s, so a pull whose
+partial. A queued pull is cancelled the same way and never runs. **One pull runs at a
+time**, file after file, since a pull of one model fills the link alone and one at a time
+keeps the free-space check true. **An ask is queued and never waits for the one that
+runs** (migration `0035`; the operator's words of 2026-11-29: a pick made while work runs
+is "an acknowledgement and that task is put in a queue for the background process to
+take care of while the operator continues"): every pull is asked `queued`, and the
+puller takes the oldest queued pull, by when it was asked, to `running` where none runs,
+a partial unique index holding the one at the store. The queue holds eight pulls, queued
+and running together (`model_pull::QUEUE_BOUND`), and an ask past them is refused saying
+so, writing no row. A pull running when the server stops resumes at the next start, and
+the queued ones wait their turn. An idle puller reads the store again at least every 15 s, so a pull whose
 ask's answer was lost, and which landed after the ask had returned, still runs. The
 Hugging Face page's section on the cache shows whether `model_cache` is set, its free
-space, and the latest twenty pulls with their record and progress, a running pull with
-its cancel, re-fetched every 15 s through the session's background read. The models page
+space, and the latest twenty pulls with their record and progress, a queued or running
+pull with its cancel, re-fetched every 15 s through the session's background read. The models page
 that asks a pull is a later act's.
 
 **The cache is the directory `model_cache` names**, optional and with no default. Unset,
@@ -5001,9 +5007,18 @@ page that asked it alone, and says on which step the other role is picked. **A f
 download starts at its pick**, so the decoder's runs while the adapter is chosen. Both
 pages show the downloads: for each pull and each of its files by name, the bytes done
 of its size, a whole percentage rounded down and a bar, a `<progress>` element, and the
-same in all, re-fetched every 3 s, with no script, **until nothing on them can move**:
-the fragment answers 286, which htmx swaps and polls no more after, once no pull runs
-and no verified decoder's identity is still owed by its hash (the Planner's review of
+same in all, re-fetched every 3 s, with no script. A queued pull says how many
+downloads are ahead of it. **A part found on this server is marked at once, provisionally**
+(the operator's ruling of 2026-11-29: "background that and give a provisional green
+checkmark"): a file still to verify of a queued or running pull, whose blob stands in
+the cache as a regular file of its size, read from its metadata alone, shows `found` in
+the ok status, "provisional: on this server, its SHA-256 being checked", and never a
+download's bar; a pull whose every file still to verify is such a part reads `checking`
+in the ok status, found on this server with nothing to download, and Confirm waiting for
+the check. A found part whose check passed reads found and checked. The panes poll
+**until nothing on them can move**: the fragment answers 286, which htmx swaps and polls
+no more after, once no pull is queued or runs and no verified decoder's identity is
+still owed by its hash (the Planner's review of
 part 4, 2026-11-28). The hasher retries a failure and records none, so an identity still
 unread 30 minutes after the download ended is owed no longer: the fragment says the hash
 has not finished in that time and to reload the page, and stops the poll. The byte
@@ -5057,10 +5072,10 @@ nothing: no such repository or choice, a part missing, a gated repository the ac
 lacks, a header not read, a split count the names contradict, and a type that does not
 admit the role. A token Hugging Face refuses is one refusal record, as on the account's
 page (section 2.15). **The pick asks a pull** of the choice's parts through section
-2.15's puller, an ask while a pull runs being refused and naming it (the pick's notice says plainly
-that the model's download still runs, that one download runs at a time and that the role
-can be picked once it ends, its progress under the downloads on the same page), and the
-setup's role row names the pull. The role's row and the pull's rows land in one transaction.
+2.15's puller, **taken and queued while another pull or check runs**, so nothing
+refuses the next pick because work runs and the operator goes on with every other page
+(the operator's rulings of 2026-11-29); only a full queue refuses it, saying so on the
+page it was posted from. The setup's role row names the pull. The role's row and the pull's rows land in one transaction.
 
 **Each choice's header is read before any download**, by a range read of its first
 part through the commit with section 2.15's client and its `Authorization` rule. The
@@ -5320,7 +5335,11 @@ tuple's member keeps its name, `image`, since the appliance is an image the suit
 ships.
 
 **Confirm's way forward stands only where every member is read**: the decoder's pull
-verified, and the adapter's where one is picked, the base's identity computed, the
+verified, and the adapter's where one is picked, **Confirm waiting for every queued
+and running pull** and saying so in words (a queued download waits in the queue, a
+running one's files are still being downloaded or checked) and naming a failed one with
+its reason, which names the part (the operator's ruling of 2026-11-29: "if the check
+fails we catch it at confirmation page which WILL wait till all checks have passed"), the base's identity computed, the
 context length and the turn context kept, the devices chosen and each among the reported
 cards, and the box's members read from the report, every drive
 mounted and the state drive's filesystem at 9 GiB or more. Until then Confirm holds and
@@ -8012,7 +8031,7 @@ one `serving` line naming the blob, its bytes and the offset, then writes the fi
 raw bytes from the offset to its end and closes. The connection's writer takes the
 transfer only once its frames end, so no frame lands inside a file's bytes, and the box
 reads them past the line and never as frames. Beside the setup ask's own refusals, a
-pull is refused `not_verified` where the pick's pull is running, failed or cancelled,
+pull is refused `not_verified` where the pick's pull is queued, running, failed or cancelled,
 `not_picked` where the blob is none of the linked setup's picks', another box's setup
 or a dropped pick among them, `busy` past the bound on transfers, and `cache_fault`
 where the server holds no cache or the cache file fails its checks. A blob out of its
@@ -8541,7 +8560,9 @@ two connectors report.
 | the Hugging Face client reads no proxy from the environment | perturbation in `tests/hugging_face_proxy.rs`, a test binary of its own: drop `.no_proxy()`, and with the proxy variables naming a port where nothing listens, a request to the fake fails to connect |
 | a snapshot's link never replaces a file the repository holds | perturbation in `src/hugging_face/cache.rs`'s tests: stage the link under a fixed name beside its place, and a repository file of that name loses its link |
 | every pane of every setup page and of New agent carries its stage, a backing and a status word, and a held pane names what it waits on with no input holding a value; no page of the setup names a Pairing step, its pages stand in the order Directories, Models, Placement, Confirm, Build, and no page holds "the image's setup script", "first boot" or the held setup command's pane | test in `src/setup_tests.rs`, `every_pane_carries_its_stage_backing_and_status`, walking every page's rendered panes in each state it draws, and `src/setup_place_tests.rs` walking the placement and confirm pages in each of theirs: drop a pane's status mark from a template, or fill a held pane's input, and the walk names the pane (both measured); judge a pane's text areas together, and an empty one masks another that holds a value (measured); the walk's own perturbations run on every build in `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`; New agent (held here; live in `new_agent_holds_what_an_agent_needs_the_steps_and_one_form` and `an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs`) and the Pair page before and after its box is paired are walked for the stage mark `1 Declare`, as the setup's pages are, New agent being the first page of stage 1 (the operator's ruling of 2026-11-25): stage the Pair page's first pane `2 Provision`, and the walk names it (measured 2026-11-25); put a Pairing step back on the setup's rail, Models before Directories, the held setup command's pane back, or the image's setup script in a pane's text, and `every_pane_carries_its_stage_backing_and_status` fails (each measured 2026-11-24) |
-| a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused while a download runs, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, New agent's Finalize): answer the write's own answer as it stands, and each refusal is the bare text again |
+| a pull asked while one runs is queued and runs when the one before it ends; a queued pull is cancelled and never runs; an ask past the queue's eight is refused, writing nothing | perturbation in `src/model_pull_tests.rs`, `a_pull_asked_while_one_runs_is_queued_and_runs_next`, `a_queued_pull_is_cancelled_and_never_runs` and `an_ask_past_the_queues_bound_is_refused_writing_nothing`: refuse an ask while one runs, as before migration `0035`, and the second ask is refused; cancel only a running pull, and the queued one's cancel is refused; drop the bound, and the ask past it is queued |
+| a part found on this server is marked at once, provisionally, while its check runs, and never drawn as a download; a pick made while that check runs is taken and queued; Confirm says it waits while a pull is queued or runs, and names a failed check with its reason | perturbation in `src/setup_queue_tests.rs`, `a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_check_runs` and `a_failed_check_is_named_at_confirm`, a found blob's check held as a long one would be: refuse an ask while a pull runs, and the adapter's pick is refused; read no blob's metadata for the mark, and the found parts show a download's bar; let a running pull's model be read, and Confirm no longer names the check it waits on; read the pull's state alone, and the failed part goes unnamed |
+| a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused past a full queue, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, New agent's Finalize): answer the write's own answer as it stands, and each refusal is the bare text again |
 | New agent, by the start page's rule, refuses every name admin's name rule or the box's agent-creation rule refuses | perturbation in `src/setup_tests.rs`, one case per clause, each refused and opening no setup: an uppercase letter, a `-`, a `_`, a leading digit, one character, seventeen characters, each of the two names `weaver-admin-Spec` section 4 reserves whole, which the character rule admits, and `admin` and `stack`, the appliance's two folders, each refused with its own sentence; a name of sixteen characters opens one. `the_store_refuses_every_reserved_name_by_its_check` inserts each of the four past the page's rule: drop `admin` from `0034`'s CHECK, and its insert writes a row; drop it from the page's rule, and New agent's post takes it past the rule (both measured 2026-11-25). Drop a clause from the page's rule and its case meets the store's CHECK, which holds the same rule, and answers as a fault rather than a refusal; drop it from the CHECK too and its case opens a setup (each clause measured from the page, the reserved names from both). A name ending in one of section 4's reserved suffixes carries a `-`, so the character rule refuses it. Skip the rule at New agent, and an uppercase name meets only the store's CHECK, answered as a fault (measured 2026-11-24) |
 | the Pair page says what to do at the appliance, lists the waiting box as it claims, shows Weaver Web's fingerprint in four rows of four groups, and warns where the console's link address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, for a host and a virtual machine alike | perturbation in `src/setup_tests.rs`, `the_loopback_warning_shows_for_a_virtual_machine_alone` and `the_unspecified_warning_shows_for_a_host_and_a_virtual_machine`, and in `src/surfaces/setup.rs`'s tests, `the_link_address_is_read_for_its_port_its_loopback_and_unspecified`: draw the loopback warning for a host too, and the host's page warns; drop the unspecified check, or drop its paragraph from the template, and `link_listen` at `0.0.0.0` with no `link_address` draws no warning; draw it for a virtual machine alone, and the host's page draws none; read `link_listen` over `link_address`, and a `link_address` the box reaches beside it warns; take IPv4's unspecified address alone, and `::` draws none (each measured); in `src/setup_tests.rs`, `the_pair_page_says_what_to_do_at_the_appliance`: drop the step giving the script Weaver Web's address and port, and it fails; in `src/enrollment_tests.rs`, `the_pair_page_shows_the_fingerprint_in_four_rows_of_four_groups`: draw the sixteen groups in one row, or name the row the console's fingerprint, and it fails; in `src/enrollment_tests.rs`, `the_pair_page_lists_the_waiting_box_as_it_claims`, no box waiting said so and a dialed box's row by its claim, peer address and wait: drop the row, and it fails; in `src/setup_tests.rs`, `a_console_serving_no_pairing_says_so_past_the_admin_gate`, the 503 naming Weaver Web: call the server the console, and it fails (each measured 2026-11-24) |
 | a crafted post naming a second model, a second adapter role or the CPU is refused, saving nothing | perturbation in `src/setup_models_tests.rs`, `a_crafted_pick_is_refused_saving_nothing`, against a fake Hugging Face that counts every request, and in `src/surfaces/setup/models.rs`'s tests: take a field the pick does not take, or a field given twice, and a crafted pick is no longer refused by its shape (each measured). The same test holds a role beyond the roster and a field the pick does not take to their refusals' words, which name the roster as one decoder and at most one adapter on it and no one agent's |

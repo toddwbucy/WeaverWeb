@@ -536,11 +536,12 @@ pub(crate) async fn pull_of(s: &Store, setup: &str, role: &str) -> String {
         .unwrap()
 }
 
-/// The pull's state once it leaves `running`, within twenty seconds.
+/// The pull's state once it leaves the queue and `running`, within twenty
+/// seconds.
 pub(crate) async fn ended(s: &Store, pull_id: &str) -> String {
     for _ in 0..400 {
         let state = s.pull(pull_id).await.unwrap().unwrap().state;
-        if state != "running" {
+        if !matches!(state.as_str(), "queued" | "running") {
             return state;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

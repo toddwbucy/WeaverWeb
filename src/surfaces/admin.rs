@@ -132,7 +132,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::NameHeld(_)
         | Refusal::NameChanged(_)
         | Refusal::SealDoesNotOpen
-        | Refusal::PullRunning(_)
+        | Refusal::QueueFull(_)
         | Refusal::PullNotRunning(_)
         | Refusal::SetupNameHeld(_)
         | Refusal::SetupNameHeldUnpaired(_)

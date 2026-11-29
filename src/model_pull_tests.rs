@@ -41,6 +41,7 @@ use crate::passkeys_tests::{ORIGIN, app, authenticator, passkeys};
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::model_pull::QUEUE_BOUND;
 use crate::store::read::tests::{Fresh, fresh_store};
 use crate::surfaces::gate;
 
@@ -412,7 +413,7 @@ impl Rig {
     async fn ended(&self, pull_id: &str) -> (String, Option<String>) {
         for _ in 0..200 {
             let pull = self.store().pull(pull_id).await.unwrap().unwrap();
-            if pull.state != "running" {
+            if !matches!(pull.state.as_str(), "queued" | "running") {
                 return (pull.state, pull.reason);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -880,24 +881,102 @@ async fn a_pull_running_at_the_stop_resumes_at_the_next_start() {
     puller.stop();
 }
 
-/// **One pull runs at a time**: an ask while one runs is refused, naming
-/// the one that runs, and no row is written for it.
+/// The pull's state as the store holds it.
+async fn state_of(rig: &Rig, pull_id: &str) -> String {
+    rig.store().pull(pull_id).await.unwrap().unwrap().state
+}
+
+/// Waits until the puller has taken `pull_id` from the queue, within ten
+/// seconds.
+async fn taken(rig: &Rig, pull_id: &str) {
+    for _ in 0..200 {
+        if state_of(rig, pull_id).await != "queued" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the puller never took {pull_id}");
+}
+
+/// **A pull asked while one runs is queued, and runs when the one before
+/// it ends** (the operator's words of 2026-11-29: a pick made while work
+/// runs is acknowledged and queued, never refused): the ask is taken and
+/// its row is `queued`, one ahead of it, and the one that runs still runs
+/// alone; once it ends, the queued one runs and is verified.
+///
+/// Perturbation: refuse an ask while one runs, as before migration
+/// `0035`, and the second ask is refused.
 #[tokio::test]
-async fn one_pull_runs_at_a_time() {
+async fn a_pull_asked_while_one_runs_is_queued_and_runs_next() {
     let Some(rig) = rig().await else { return };
-    rig.fakes.modes.lock().unwrap().push_back(Mode::Stall);
-    let puller = rig.puller(Settings {
-        stall: Duration::from_secs(60),
-        ..quick()
-    });
-    let (running, _) = rig.ask(&puller, &[model_file()]).await;
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(quick());
+    let (running, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &running).await;
     let (second, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(state_of(&rig, &second).await, "queued");
+    assert_eq!(rig.store().pulls_ahead(&second).await.unwrap(), 1);
+    assert_eq!(state_of(&rig, &running).await, "running");
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&running).await, ("verified".into(), None));
+    assert_eq!(rig.ended(&second).await, ("verified".into(), None));
+    puller.stop();
+}
+
+/// **A queued pull is cancelled as a running one is, and never runs**: the
+/// admin's cancel through the page ends it `cancelled`, naming the admin,
+/// and once the one before it ends nothing of it is fetched.
+///
+/// Perturbation: cancel only a running pull, as before, and the queued
+/// one's cancel is refused.
+#[tokio::test]
+async fn a_queued_pull_is_cancelled_and_never_runs() {
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(quick());
+    let (running, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &running).await;
+    let (second, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    cancel_through_the_page(&rig, &puller, &second).await;
+    let pull = rig.store().pull(&second).await.unwrap().unwrap();
+    assert_eq!(pull.state, "cancelled");
+    assert!(pull.cancelled_by.is_some(), "{pull:?}");
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&running).await, ("verified".into(), None));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(state_of(&rig, &second).await, "cancelled");
+    let files = rig.store().pull_files(&second).await.unwrap();
+    assert_eq!(files[0].source, None, "{files:?}");
+    puller.stop();
+}
+
+/// **The queue holds [`QUEUE_BOUND`] pulls, and an ask past them is
+/// refused**, naming the bound, and writes no row.
+///
+/// Perturbation: drop the bound, and the ask past it is queued.
+#[tokio::test]
+async fn an_ask_past_the_queues_bound_is_refused_writing_nothing() {
+    let Some(rig) = rig().await else { return };
+    // The puller stops, so no pull it takes can end while the queue fills.
+    let puller = rig.puller(quick());
+    puller.stop();
+    let mut asked_ids = Vec::new();
+    for _ in 0..QUEUE_BOUND {
+        let (pull_id, asked) = rig.ask(&puller, &[model_file()]).await;
+        asked.unwrap();
+        asked_ids.push(pull_id);
+    }
+    let (past, asked) = rig.ask(&puller, &[config_file()]).await;
     match asked {
-        Err(Refusal::PullRunning(which)) => assert!(which.contains(&running), "{which}"),
+        Err(Refusal::QueueFull(held)) => assert_eq!(held, QUEUE_BOUND),
         other => panic!("{other:?}"),
     }
-    assert!(rig.store().pull(&second).await.unwrap().is_none());
-    puller.stop();
+    assert!(rig.store().pull(&past).await.unwrap().is_none());
+    assert_eq!(asked_ids.len(), QUEUE_BOUND);
 }
 
 /// **No cache, no pull**: an ask where `model_cache` is unset is refused

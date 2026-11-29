@@ -5,7 +5,7 @@
     current one marked. -#}
 <nav class="rail" aria-label="The setup of {{ frame.name }}">
   {%- for step in frame.steps %}
-  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}"><span class="stage"><b>1</b> Declare</span> {{ step.title }}</a>
+  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
   {%- endfor %}
   <span class="left">{{ frame.setup_id }}, {{ frame.state }}, begun by {{ frame.begun_by }} at {{ frame.begun_at }}</span>
 </nav>
@@ -16,7 +16,11 @@
 <div class="stack">
 {% block panes %}{% endblock %}
 </div>
-{%- if let Some(next) = frame.next %}
-<p class="next">Next: <a href="{{ next.href }}">{{ next.title }}</a></p>
-{%- endif %}
+{#- **The page's foot** (the operator's walk notes of 2026-11-29): the
+    previous page on the left, or Start where there is none, and the next
+    on the right where its condition holds. -#}
+<nav class="pager" aria-label="Previous and next">
+  {%- if let Some(previous) = frame.previous %}<a href="{{ previous.href }}">Previous: {{ previous.title }}</a>{% else %}<span class="start">Start</span>{% endif %}
+  {%- if let Some(next) = frame.next %}<a href="{{ next.href }}">Next: {{ next.title }}</a>{% endif %}
+</nav>
 {% endblock %}

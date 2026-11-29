@@ -184,3 +184,6 @@ input[type=password] { height: var(--control-h); padding: 0 var(--space-2); bord
 /* While an ask is in flight its slot shows the asking line in place of the last answer, by the class htmx sets on the slot for the request's life (Controls). */
 .asked:not(.htmx-request) > .asking,
 .asked.htmx-request > .answer { display: none; }
+/* A setup page's foot: the previous page on the left, or Start where there is none, and the next on the right (the operator's walk notes of 2026-11-29). */
+.pager { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-top: var(--space-5); }
+.pager .start { color: var(--dim); }

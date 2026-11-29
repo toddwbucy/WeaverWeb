@@ -5,7 +5,7 @@
 //! conforms: web-the-deployment-tuple-refuses-any-update-or-delete-and-a-setup-is-confirmed-once
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
-//! conforms: web-every-setup-pane-carries-its-stage-backing-and-status
+//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
 //! conforms: web-a-tuples-adapter-members-are-all-present-or-all-absent
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
@@ -977,7 +977,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert!(!shown.contains(&action), "{shown}");
     assert!(
         shown.contains(&format!(
-            r#"Next: <a href="/setup/{setup}/build">Build</a>"#
+            r#"<a href="/setup/{setup}/build">Next: Build</a>"#
         )),
         "{shown}"
     );

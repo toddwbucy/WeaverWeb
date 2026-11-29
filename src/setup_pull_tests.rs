@@ -914,3 +914,121 @@ async fn a_pull_of_a_pick_not_verified_is_refused_before_any_byte() {
     );
     assert_eq!(rig.listener().transfers_served(), 0);
 }
+
+/// **E9: a large part streams whole, with no adapter and with one, and its
+/// throughput is measured** (Spec 8.3). The decoder's first part is
+/// replaced, in the store and in the console's cache, by `WWT_PULL_MIB` MiB
+/// (64 by default) of pseudo-random bytes, written and hashed a MiB at a
+/// time. `setup pull` lays it whole under its SHA-256 with the other part,
+/// a line each and `pulled` for the whole, the console serving it from the
+/// cache file as it reads it. Once an adapter is picked, a second run finds
+/// the decoder's parts `present` and pulls the adapter's file alone. The
+/// run prints its time and throughput: this machine's loopback, through
+/// TLS, the console and the box in one process, not an appliance's.
+///
+/// The built binary is not run here: a connector's config and key must be
+/// root's, and a test makes none. The usage test in
+/// `tests/box_commands_usage.rs` runs the built binary on the command's
+/// form.
+#[tokio::test]
+async fn a_large_part_streams_whole_with_no_adapter_and_with_one() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let config = on_box.path().join("admin-con.toml");
+    let mib: u64 = std::env::var("WWT_PULL_MIB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64);
+    let size = mib << 20;
+    let (path, sha256) = replace_part(&rig, &setup, 0, size, pseudo_random(mib)).await;
+    let into = crate::test_dir::tempdir().unwrap();
+
+    // The decoder alone, its first part large.
+    let started = std::time::Instant::now();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    let took = started.elapsed();
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    let line = files(&lines)
+        .into_iter()
+        .find(|l| l["path"].as_str().unwrap().ends_with(&format!("/{path}")))
+        .unwrap_or_else(|| panic!("a line for {path}: {lines:?}"));
+    assert_eq!(line["result"], "pulled", "{line}");
+    assert_eq!(line["sent"], size, "{line}");
+    assert_eq!(line["sha256"], sha256.as_str(), "{line}");
+    assert_eq!(files(&lines).len(), 2, "{lines:?}");
+    assert_eq!(lines.last().unwrap()["event"], "pulled");
+    assert_eq!(
+        std::fs::metadata(blob_at(into.path(), &sha256))
+            .unwrap()
+            .len(),
+        size
+    );
+    eprintln!(
+        "measured: setup pull took {:.3} s for {mib} MiB and the small part, {:.1} MiB/s, \
+         over loopback TLS, the console and the box in one process",
+        took.as_secs_f64(),
+        mib as f64 / took.as_secs_f64()
+    );
+
+    // An adapter picked: its file pulled, the decoder's found.
+    let (status, body) = post_pick(
+        &rig,
+        &ada,
+        &setup,
+        pick(
+            &version_of(s, &setup).await,
+            "adapter",
+            "org/adapter",
+            "adapter.gguf",
+            Some("0.5"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        ended(s, &pull_of(s, &setup, "adapter").await).await,
+        "verified"
+    );
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    for line in files(&lines) {
+        let adapter = line["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("models--org--adapter/");
+        assert_eq!(
+            line["result"],
+            if adapter { "pulled" } else { "present" },
+            "{line}"
+        );
+    }
+    assert_eq!(files(&lines).len(), 3, "{lines:?}");
+    let last = lines.last().unwrap();
+    assert_eq!(
+        (&last["present"], &last["pulled"]),
+        (&2.into(), &1.into()),
+        "{last}"
+    );
+}
+
+/// `mib` MiB of pseudo-random bytes, a MiB at a time.
+fn pseudo_random(mib: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
+    move |file, hasher| {
+        use std::io::Write;
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut chunk = vec![0u8; 1 << 20];
+        for _ in 0..mib {
+            for word in chunk.chunks_exact_mut(8) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                word.copy_from_slice(&state.to_le_bytes());
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).unwrap();
+        }
+    }
+}

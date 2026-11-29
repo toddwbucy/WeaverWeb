@@ -225,7 +225,7 @@ async fn the_console_serves_a_verified_picks_blob_from_the_offset_asked() {
     assert_eq!(body, whole[5..], "the file from its fifth byte");
 
     rig.listener().cut_next_transfer_at(7);
-    let body = served(ask_pull(&config, &blob, 0).await, &blob, size, 0).await;
+    let body = served_cut(ask_pull(&config, &blob, 0).await, &blob, size, 7).await;
     assert_eq!(body, whole[..7], "the cut ends the stream");
     assert_eq!(rig.listener().transfers_served(), 2);
 
@@ -255,6 +255,21 @@ async fn the_console_serves_a_verified_picks_blob_from_the_offset_asked() {
 /// The stream of a pull served, checked against what was asked, read to
 /// its end.
 async fn served(pulled: Pulled, blob: &str, bytes: u64, offset: u64) -> Vec<u8> {
+    read_served(pulled, blob, bytes, offset, false).await
+}
+
+/// **A transfer the console cuts**: its stream may end in an error, since
+/// the cut drops the connection, and it holds exactly `cut` bytes.
+async fn served_cut(pulled: Pulled, blob: &str, bytes: u64, cut: usize) -> Vec<u8> {
+    let body = read_served(pulled, blob, bytes, 0, true).await;
+    assert_eq!(body.len(), cut, "the cut's length");
+    body
+}
+
+/// A served stream read to its end: a clean end of the stream, or where
+/// `cut`, an error too (#258's review: an error is never taken for the end
+/// of a whole transfer).
+async fn read_served(pulled: Pulled, blob: &str, bytes: u64, offset: u64, cut: bool) -> Vec<u8> {
     use tokio::io::AsyncReadExt;
     let Pulled::Serving(mut serving) = pulled else {
         panic!("not served: {}", refusal(pulled));
@@ -270,7 +285,9 @@ async fn served(pulled: Pulled, blob: &str, bytes: u64, offset: u64) -> Vec<u8> 
             .await
             .expect("the stream ends");
         match read {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(_) if cut => break,
+            Err(e) => panic!("the stream failed after {} bytes: {e}", body.len()),
             Ok(n) => body.extend_from_slice(&buffer[..n]),
         }
     }
@@ -384,6 +401,88 @@ async fn an_aborted_connection_takes_its_transfer_with_it() {
     drop(serving);
 }
 
+/// **A revoke ends a transfer in flight** (Spec 8.3; #258's review): with
+/// a box holding a transfer open and reading nothing, its permit is held
+/// while the credential is live, and revoking the admin credential it runs
+/// on frees the permit within a second, far short of the writer's silence
+/// bound, as the revoke closes a live connection.
+///
+/// Perturbation: signal no setup connection from `close_fingerprint`, and
+/// the permit is held until the writer's write meets the silence bound.
+#[tokio::test]
+async fn a_revoke_ends_a_transfer_in_flight_and_lets_its_permit_go() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    let s = rig.store();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT - 1,
+        "the transfer streams on while its credential is live"
+    );
+    let revoked = crate::link::verbs::revoke(s, &agent, Plane::Admin, None).await;
+    assert!(revoked.ok, "{}", revoked.value);
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            std::time::Instant::now() < until,
+            "the transfer's permit is still held a second after its credential's revoke"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
+}
+
+/// **A revoke whose notification was lost ends a transfer at the sweep**
+/// (Spec 8.3; the Planner's note of 2026-11-29 on child 8): with a box
+/// holding a transfer open and reading nothing, its admin credential
+/// revoked behind the listener's back, no notification raised, the permit
+/// stays held until the sweep, which frees it within a second.
+///
+/// Perturbation: sweep the live connections alone, and the permit is held
+/// past that second.
+#[tokio::test]
+async fn a_lost_revoke_ends_a_transfer_at_the_sweep() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    let s = rig.store();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    sqlx::query(
+        "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
+    )
+    .bind(&agent)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT - 1,
+        "no notification, so the transfer streams on until the sweep"
+    );
+    rig.listener().sweep_revoked().await;
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            std::time::Instant::now() < until,
+            "the transfer's permit is still held a second after the sweep"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
+}
+
 /// **What the console refuses** (Spec 8.3): a blob no pick of the
 /// linked setup names, the dropped adapter's among them, whose file stays in
 /// the cache, is refused `not_picked`; a blob of a pick whose pull is not
@@ -392,15 +491,16 @@ async fn an_aborted_connection_takes_its_transfer_with_it() {
 /// this setup's blob; an offset past the file and a blob out of its shape
 /// are refused `malformed`. A link at a blob's name, a cache file short of
 /// the row's bytes and a console serving no cache are each refused
-/// `cache_fault`, and a lookup held past the setup's one deadline
-/// `store_unavailable`. No refusal serves a byte.
+/// `cache_fault`, and a lookup or a cache open held past the setup's one
+/// deadline `store_unavailable`, the open's claim gone at the bound. No
+/// refusal serves a byte.
 ///
 /// Perturbations: drop the check against the linked setup's picks, and the
 /// other box is served; drop the check of the pull's state, and the
 /// unverified blob is served; open the cache file following a link, and
 /// the link's target is served; drop the length check, and the short file
 /// is served; drop the deadline, and the box's ask meets its own bound
-/// unanswered.
+/// unanswered; drop the open's bound, and the stalled open is served.
 #[tokio::test]
 async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
@@ -514,6 +614,21 @@ async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_b
     assert_eq!(
         refusal(ask_pull(&config, &blob, 0).await),
         Refusal::StoreUnavailable
+    );
+    // The cache open held past the same deadline (#258's review): refused
+    // `store_unavailable` at the bound, and the claim is gone with it, so
+    // the next ask below is answered by its own refusal while the stalled
+    // thread still runs, not `already_connected`.
+    rig.listener().stall_next_cache_open();
+    let started = std::time::Instant::now();
+    assert_eq!(
+        refusal(ask_pull(&config, &blob, 0).await),
+        Refusal::StoreUnavailable
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "refused at the bound, not at the open: {:?}",
+        started.elapsed()
     );
     rig.listener().set_setup_answer_bound(Duration::from_secs(
         crate::link::listener::SETUP_ANSWER_SECS,
@@ -775,6 +890,16 @@ fn laid(
             "{line}"
         );
         assert_eq!(line["sha256"], sha256.as_str(), "{line}");
+        // **A link, to the blob the cache's own link names** (#258's
+        // review): a copy of the right bytes is not the layout.
+        let target =
+            std::fs::read_link(into.join(at)).unwrap_or_else(|e| panic!("{at} is not a link: {e}"));
+        assert!(target.is_relative(), "{at} -> {}", target.display());
+        assert_eq!(
+            target,
+            std::fs::read_link(cache.join(at)).unwrap(),
+            "{at}'s link"
+        );
         assert_eq!(
             std::fs::read(into.join(at)).unwrap(),
             std::fs::read(cache.join(at)).unwrap(),
@@ -1031,4 +1156,200 @@ fn pseudo_random(mib: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
             file.write_all(&chunk).unwrap();
         }
     }
+}
+
+/// The `--into` place's cache, for a test's paths in it.
+fn place(into: &Path) -> crate::hugging_face::cache::Cache {
+    crate::hugging_face::cache::Cache::at(into).unwrap()
+}
+
+/// **One writer in the place at a time** (#258's review): with the place
+/// locked as a running pull holds it, a second pull exits `fault` saying
+/// another pull runs, with no file line, no file written and no file asked;
+/// once the lock goes, the same pull is `done`.
+///
+/// Perturbation: take no lock, and the second pull runs beside the first.
+#[tokio::test]
+async fn a_second_pull_into_the_place_is_refused_while_one_runs() {
+    use std::os::fd::AsRawFd;
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, _setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let into = crate::test_dir::tempdir().unwrap();
+    let held = std::fs::File::open(into.path()).unwrap();
+    // SAFETY: `flock` on a descriptor this test owns.
+    assert_eq!(
+        unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Fault, "{lines:?} {err}");
+    assert!(err.contains("another pull runs into"), "{err}");
+    assert!(files(&lines).is_empty(), "{lines:?}");
+    assert!(walk(into.path()).is_empty(), "nothing written");
+    assert_eq!(rig.listener().transfers_served(), 0);
+    drop(held);
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+}
+
+/// **A linked folder on the way to a blob is refused before any partial is
+/// touched** (#258's review): with the repository's folder under `--into`
+/// a link to a folder outside it, holding an oversized partial at the
+/// blob's name, the pull exits `fault` naming the folder, and the partial
+/// outside stands whole.
+///
+/// Perturbation: drop the check before `found`, and the oversized partial
+/// outside is removed.
+#[tokio::test]
+async fn a_linked_folder_on_the_way_to_a_blob_is_refused_before_any_partial_is_touched() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let want = decoder_files(rig.store(), &setup).await;
+    let (_, blob, _, size) = want[0].clone();
+    let into = crate::test_dir::tempdir().unwrap();
+    let outside = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir(outside.path().join("blobs")).unwrap();
+    let partial = outside
+        .path()
+        .join("blobs")
+        .join(format!("{blob}.incomplete"));
+    std::fs::write(&partial, vec![0u8; size as usize + 1]).unwrap();
+    let repository = place(into.path()).blobs(&split());
+    std::os::unix::fs::symlink(outside.path(), repository.parent().unwrap()).unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Fault, "{lines:?} {err}");
+    assert!(err.contains("is not a directory"), "{err}");
+    assert_eq!(
+        std::fs::metadata(&partial).unwrap().len(),
+        size + 1,
+        "the partial outside the place stands whole"
+    );
+    assert_eq!(rig.listener().transfers_served(), 0);
+}
+
+/// **A digest mismatch keeps its precedence over a later refusal**
+/// (#258's review): with the first blob's bytes flipped in the console's
+/// cache and the second's file short of its row, the first reads
+/// `mismatch`, the second is refused `cache_fault`, and the run exits
+/// `fault` naming the mismatch, not `refused`.
+///
+/// Perturbation: return the refusal whatever came before, and the run
+/// exits `refused`.
+#[tokio::test]
+async fn a_mismatch_keeps_its_precedence_over_a_later_refusal() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, _setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    // The blobs in the order the pull takes them, from a clean run.
+    let first = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, first.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    let order: Vec<String> = files(&lines)
+        .iter()
+        .map(|l| l["sha256"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(order.len() >= 2, "{order:?}");
+    let in_cache = |sha: &str| rig.puller.cache().unwrap().blob(&split(), sha).unwrap();
+    let mut flipped = std::fs::read(in_cache(&order[0])).unwrap();
+    flipped[0] ^= 0xff;
+    std::fs::write(in_cache(&order[0]), &flipped).unwrap();
+    let whole = std::fs::read(in_cache(&order[1])).unwrap();
+    std::fs::write(in_cache(&order[1]), &whole[..whole.len() - 1]).unwrap();
+    let into = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Fault, "{lines:?} {err}");
+    assert!(err.contains("do not hash"), "{err}");
+    assert!(err.contains("then refused cache_fault"), "{err}");
+}
+
+/// **An empty verified file is placed** (#258's review): with the
+/// decoder's first part an empty file, its SHA-256 the empty input's, a
+/// pull into a clean place is `done`, the part a link to an empty blob, and
+/// no transfer is asked for it.
+///
+/// Perturbation: make no partial for an empty blob, and the rename fails
+/// the pull.
+#[tokio::test]
+async fn an_empty_verified_file_is_placed() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let (path, sha256) = replace_part(&rig, &setup, 0, 0, zeros(0)).await;
+    let into = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    let line = files(&lines)
+        .into_iter()
+        .find(|l| l["path"].as_str().unwrap().ends_with(&format!("/{path}")))
+        .unwrap();
+    assert_eq!(line["result"], "pulled", "{line}");
+    assert_eq!(line["sent"], 0, "{line}");
+    let at = into.path().join(line["path"].as_str().unwrap());
+    assert!(
+        std::fs::symlink_metadata(&at)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read(&at).unwrap(), Vec::<u8>::new());
+    assert!(
+        place(into.path())
+            .blob(&split(), &sha256)
+            .unwrap()
+            .is_file()
+    );
+}
+
+/// **A partial that cannot be removed is named** (#258's review): with a
+/// whole-length partial of the wrong bytes left at each blob's name and the
+/// blobs folder made read-only, the pull exits `fault` saying the partial
+/// remains and naming it, and it stands.
+///
+/// Perturbation: drop the removal's error, and the reason says the partial
+/// is removed.
+#[tokio::test]
+async fn a_partial_that_cannot_be_removed_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let want = decoder_files(rig.store(), &setup).await;
+    let into = crate::test_dir::tempdir().unwrap();
+    let cache = place(into.path());
+    let blobs = cache.blobs(&split());
+    std::fs::create_dir_all(&blobs).unwrap();
+    let mut partials = Vec::new();
+    for (_, blob, _, size) in &want {
+        let partial = cache.incomplete(&split(), blob).unwrap();
+        std::fs::write(&partial, vec![0x5au8; *size as usize]).unwrap();
+        partials.push(partial);
+    }
+    std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(status, Status::Fault, "{lines:?} {err}");
+    assert!(err.contains("remains"), "{err}");
+    assert!(
+        partials
+            .iter()
+            .any(|p| err.contains(&p.display().to_string())),
+        "{err}"
+    );
+    assert!(!err.contains("the partial is removed"), "{err}");
+    for partial in &partials {
+        assert!(partial.is_file(), "{} stands", partial.display());
+    }
+    assert_eq!(rig.listener().transfers_served(), 0);
 }

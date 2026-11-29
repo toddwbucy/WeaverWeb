@@ -121,7 +121,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "serve_setup", CommitsNothing), // `with_row_lock`, the admission
     ("src/link/listener.rs", "serve_setup", Reads),          // `described`, a read
     ("src/link/listener.rs", "serve_pull", Reads),           // `servable`, a read
-    ("src/link/listener.rs", "serve_connection", Socket),    // the ClientHello
+    ("src/link/listener.rs", "serve_pull", Join), // the cache open, its thread left to finish
+    ("src/link/listener.rs", "serve_connection", Socket), // the ClientHello
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Socket), // the writer's shutdown, after a transfer

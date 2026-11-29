@@ -328,8 +328,9 @@ struct AddressLine<'a> {
 enum Fetched {
     /// Renamed into place, with the bytes this run took.
     Placed(u64),
-    /// The digest differed: the partial is removed.
-    Mismatch(u64),
+    /// The digest differed: the partial is removed, or the removal's error
+    /// where it remains.
+    Mismatch(u64, Option<String>),
     Refused(Refusal, u64),
     Unreachable(String, u64),
     Fault(String, u64),
@@ -363,6 +364,15 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                 &format!("--into {}: {e:#}", into.display()).replace("model_cache", "--into"),
             );
         }
+    };
+    // **One writer in the place at a time** (#258's review): two runs that
+    // both plan a missing blob would append to one partial, or one would
+    // truncate what the other wrote. The lock is on the directory's own
+    // descriptor, held to the run's end and never waited for, so it leaves
+    // no file behind; a second run is refused before it reads anything.
+    let _place = match lock_place(into) {
+        Ok(place) => place,
+        Err(why) => return p.ended(Status::Fault, &why),
     };
     let address = link.config().server.clone();
     let agent = link.config().agent.clone();
@@ -436,6 +446,13 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                 return p.ended(Status::Fault, &format!("{e:#}"));
             }
         }
+        // **No link on the way to the blob** (#258's review): `found` reads
+        // and may remove a partial, so a linked `models--*` or `blobs`
+        // directory would take it outside the place. Checked, not made,
+        // so a pull short of room still writes nothing.
+        if let Err(e) = cache.check_dir(&cache.blobs(&blob.repository)) {
+            return p.ended(Status::Fault, &format!("{e:#}"));
+        }
         match found(&cache, blob) {
             Ok(state) => states.push(state),
             Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
@@ -503,7 +520,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         let (result, sent) = match &fetched {
             None => ("present", 0),
             Some(Fetched::Placed(sent)) => ("pulled", *sent),
-            Some(Fetched::Mismatch(sent)) => ("mismatch", *sent),
+            Some(Fetched::Mismatch(sent, _)) => ("mismatch", *sent),
             Some(Fetched::Refused(_, sent)) => ("refused", *sent),
             Some(Fetched::Unreachable(_, sent)) => ("unreachable", *sent),
             Some(Fetched::Fault(_, sent)) => ("failed", *sent),
@@ -543,13 +560,34 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
             }
         }
         match fetched {
-            Some(Fetched::Mismatch(_)) => {
-                let why = format!(
-                    "{}: its bytes do not hash to describe's SHA-256; the partial is removed",
-                    blob.paths[0].path
-                );
+            Some(Fetched::Mismatch(_, ref unremoved)) => {
+                let why = match unremoved {
+                    None => format!(
+                        "{}: its bytes do not hash to describe's SHA-256; the partial is removed",
+                        blob.paths[0].path
+                    ),
+                    Some(e) => format!(
+                        "{}: its bytes do not hash to describe's SHA-256; the partial {} remains: {e}",
+                        blob.paths[0].path,
+                        cache
+                            .incomplete(&blob.repository, &blob.name)
+                            .map(|at| at.display().to_string())
+                            .unwrap_or_default()
+                    ),
+                };
                 p.reason(&why);
                 failed.get_or_insert(why);
+            }
+            // **A fault already met keeps its precedence** (#258's review): a
+            // later refusal or an unreachable console ends the run, and the
+            // run ends `fault` naming the first.
+            Some(Fetched::Refused(reason, _)) if failed.is_some() => {
+                p.reason(&format!("then refused {}", reason.as_str()));
+                return p.ended(Status::Fault, failed.as_deref().unwrap_or_default());
+            }
+            Some(Fetched::Unreachable(why, _)) if failed.is_some() => {
+                p.reason(&why);
+                return p.ended(Status::Fault, failed.as_deref().unwrap_or_default());
             }
             Some(Fetched::Refused(reason, _)) => {
                 return p.outcome(
@@ -719,9 +757,25 @@ async fn fetch(
             return Fetched::Fault(format!("syncing {}: {e}", partial.display()), sent);
         }
     }
+    // **An empty blob has a partial too** (#258's review): no byte
+    // crossed, so the loop made none, and the rename needs one.
+    if blob.bytes == 0 {
+        let made = cache
+            .ensure_dir(&cache.blobs(&blob.repository))
+            .map_err(|e| format!("{e:#}"))
+            .and_then(|()| {
+                open_partial(&partial, 0).map_err(|e| format!("{}: {e}", partial.display()))
+            });
+        if let Err(why) = made {
+            return Fetched::Fault(why, sent);
+        }
+    }
     if hasher.finish().0 != blob.sha256 {
-        let _ = std::fs::remove_file(&partial);
-        return Fetched::Mismatch(sent);
+        let unremoved = std::fs::remove_file(&partial)
+            .err()
+            .filter(|e| e.kind() != std::io::ErrorKind::NotFound)
+            .map(|e| e.to_string());
+        return Fetched::Mismatch(sent, unremoved);
     }
     let place = match cache.blob(&blob.repository, &blob.name) {
         Ok(place) => place,
@@ -760,6 +814,32 @@ fn open_partial(partial: &Path, held: u64) -> std::io::Result<std::fs::File> {
         }
     }
     Ok(file)
+}
+
+/// **The place locked for one run**: an exclusive `flock` on the
+/// directory's own descriptor, opened without following a link, taken
+/// without waiting. Dropped, the descriptor closes and the lock goes.
+fn lock_place(into: &Path) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    let place = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(into)
+        .map_err(|e| format!("--into {}: {e}", into.display()))?;
+    // SAFETY: `flock` on a descriptor this function owns, open for the
+    // call's length.
+    if unsafe { libc::flock(place.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(if e.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            format!(
+                "another pull runs into {}; nothing was read or written",
+                into.display()
+            )
+        } else {
+            format!("locking --into {}: {e}", into.display())
+        });
+    }
+    Ok(place)
 }
 
 fn ordinal(n: u32) -> String {

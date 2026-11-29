@@ -243,7 +243,7 @@ fn found(cache: &Cache, blob: &Blob) -> anyhow::Result<Found> {
     match std::fs::symlink_metadata(&partial) {
         Ok(meta) if meta.is_file() => {
             if meta.len() > blob.bytes {
-                std::fs::remove_file(&partial)?;
+                remove_partial(&partial)?;
                 return Ok(Found::Missing);
             }
             let mut file = open_nofollow(&partial)?;
@@ -253,6 +253,45 @@ fn found(cache: &Cache, blob: &Blob) -> anyhow::Result<Found> {
         Ok(_) => anyhow::bail!("{} stands and is not a regular file", partial.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Found::Missing),
         Err(e) => Err(e.into()),
+    }
+}
+
+/// **A partial of this command's removed**, the one unlink of its own
+/// partials. A test makes it fail under a folder it names, whatever the
+/// test process's privileges (#258's review: a mode does not stop a
+/// process holding `CAP_DAC_OVERRIDE`).
+fn remove_partial(partial: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if UNLINKS_FAIL
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|under| partial.starts_with(under))
+    {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    }
+    std::fs::remove_file(partial)
+}
+
+/// The folders under which a test makes `remove_partial` fail.
+#[cfg(test)]
+static UNLINKS_FAIL: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: every partial's unlink under `under` fails until the
+/// answer is dropped.
+#[cfg(test)]
+pub(crate) fn fail_unlinks_under(under: &Path) -> UnlinksFail {
+    UNLINKS_FAIL.lock().unwrap().push(under.to_path_buf());
+    UnlinksFail(under.to_path_buf())
+}
+
+#[cfg(test)]
+pub(crate) struct UnlinksFail(std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for UnlinksFail {
+    fn drop(&mut self) {
+        UNLINKS_FAIL.lock().unwrap().retain(|p| p != &self.0);
     }
 }
 
@@ -666,8 +705,17 @@ async fn fetch(
         };
         let mut serving = match link.pull_within(ask, pace.ask).await {
             Pulled::Serving(serving) => serving,
+            // **`already_connected` is a setback too** (#258's review): the
+            // console holds a setup claim until its connection's writer ends,
+            // after the last byte, so this run's own describe or last file
+            // can still hold it when the next ask arrives. A run beside
+            // admin-con's own connection is refused at its describe, before
+            // any pull, so the guard against two admin sessions stands.
             Pulled::Asked(Asked::Answer(ToClient::Refusal { reason }))
-                if matches!(reason, Refusal::Busy | Refusal::StoreUnavailable) =>
+                if matches!(
+                    reason,
+                    Refusal::Busy | Refusal::StoreUnavailable | Refusal::AlreadyConnected
+                ) =>
             {
                 if let Some(why) = setback(format!("refused {reason}"), &mut setbacks) {
                     return Fetched::Fault(why, sent);
@@ -771,7 +819,7 @@ async fn fetch(
         }
     }
     if hasher.finish().0 != blob.sha256 {
-        let unremoved = std::fs::remove_file(&partial)
+        let unremoved = remove_partial(&partial)
             .err()
             .filter(|e| e.kind() != std::io::ErrorKind::NotFound)
             .map(|e| e.to_string());

@@ -6,6 +6,11 @@
 -- before this migration takes its setup's decoder as it stands, the one
 -- the read matched it on until now. A decoder's row names none.
 --
+-- **A confirmed setup's rows are left as they stand**, with no base:
+-- 0029's trigger refuses any change to them, and a confirmed setup's
+-- adapter is offered to no setup, since the cached adapters' read
+-- matches on the base, and no re-pick reaches a confirmed setup.
+--
 -- **Each CHECK is false, never unknown, on a missing value**, 0014's rule.
 ALTER TABLE agent_setup_model ADD COLUMN base_repository TEXT;
 ALTER TABLE agent_setup_model ADD COLUMN base_commit TEXT;
@@ -13,7 +18,10 @@ ALTER TABLE agent_setup_model ADD COLUMN base_choice TEXT;
 UPDATE agent_setup_model a
 SET base_repository = d.repository, base_commit = d.commit_id, base_choice = d.choice
 FROM agent_setup_model d
-WHERE a.role = 'adapter' AND d.setup_id = a.setup_id AND d.role = 'decoder';
+WHERE a.role = 'adapter' AND d.setup_id = a.setup_id AND d.role = 'decoder'
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_setup s WHERE s.setup_id = a.setup_id AND s.state = 'confirmed'
+  );
 ALTER TABLE agent_setup_model ADD CONSTRAINT agent_setup_model_base CHECK (
   (base_repository IS NULL AND base_commit IS NULL AND base_choice IS NULL)
   OR (

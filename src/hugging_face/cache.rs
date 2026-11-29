@@ -238,8 +238,8 @@ impl Cache {
 
     /// **A blob opened to read**, without following a symbolic link and
     /// without waiting, so a FIFO at its name opens at once and is refused
-    /// as not a regular file: what the box's pull from the cache reads
-    /// (Spec 8.3, a later act).
+    /// as not a regular file: what the console serves a box's `setup pull`
+    /// from (Spec 8.3).
     pub fn open(&self, repo: &RepoId, id: &str) -> anyhow::Result<File> {
         let path = self.blob(repo, id)?;
         let file = OpenOptions::new()

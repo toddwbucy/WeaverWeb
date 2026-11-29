@@ -509,7 +509,7 @@ const SETUP_GROUP: &str = "`admin-con setup describe` and `setup report` read ad
 /// the key are read under the connector's trust rule, so these commands run
 /// with the admin connector's group as their effective group, and a refusal
 /// says so.
-fn setup_link(config: &Path) -> Result<Link, String> {
+pub(crate) fn setup_link(config: &Path) -> Result<Link, String> {
     let content = read_private(config).map_err(|e| format!("{e:#}; {SETUP_GROUP}"))?;
     let mut link: LinkConfig =
         parse_config(config, &content, LINK_MEMBERS).map_err(|e| format!("{e:#}"))?;

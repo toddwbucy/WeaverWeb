@@ -91,6 +91,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/admin_service.rs", "open", Socket), // the opening's answer, read
     ("src/link/client.rs", "connect", Socket),
     ("src/link/client.rs", "ask_within", Socket), // a setup ask, dial to answer
+    ("src/link/client.rs", "pull_within", Socket), // a pull, dial to its `serving` line
     ("src/link/client.rs", "start", Socket),
     ("src/link/client.rs", "start", Socket),
     ("src/link/client.rs", "start", Channel), // the heartbeat
@@ -100,6 +101,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/exchange.rs", "run", Socket),      // the box's word, under the authority lock
     ("src/link/gate_con.rs", "serve", Channel),   // the turns declined at the grace
     ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
+    ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the silence bound
+    ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the silence bound
     ("src/link/listener.rs", "start_doors", Reads), // the lock's ping
     ("src/link/listener.rs", "record_ask", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "ask", Channel),
@@ -117,10 +120,12 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "drain_writer", Join),
     ("src/link/listener.rs", "serve_setup", CommitsNothing), // `with_row_lock`, the admission
     ("src/link/listener.rs", "serve_setup", Reads),          // `described`, a read
+    ("src/link/listener.rs", "serve_pull", Reads),           // `servable`, a read
     ("src/link/listener.rs", "serve_connection", Socket),    // the ClientHello
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Socket),
-    ("src/link/listener.rs", "serve_connection", Reads), // the register's lookup
+    ("src/link/listener.rs", "serve_connection", Socket), // the writer's shutdown, after a transfer
+    ("src/link/listener.rs", "serve_connection", Reads),  // the register's lookup
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Resendable), // `take_entry`

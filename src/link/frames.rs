@@ -87,6 +87,15 @@ impl<R: tokio::io::AsyncRead + Unpin> LineReader<R> {
         self.reader.get_mut()
     }
 
+    /// **The stream past the last line read, as raw bytes** (Spec 8.3, a
+    /// `serving` line's file): the buffered reader is handed on whole, so
+    /// the bytes it already holds after that line are the first it yields.
+    /// A partial line not yet delimited is not among them, since a line is
+    /// consumed only once its delimiter is found.
+    pub fn into_raw(self) -> tokio::io::BufReader<R> {
+        self.reader
+    }
+
     /// The next line, under the bound.
     pub async fn next(&mut self) -> Line {
         use tokio::io::AsyncBufReadExt;
@@ -361,6 +370,11 @@ pub enum SetupAsk {
     /// The survey's report for one stage, carried as the text admin-con
     /// read, which the console keeps verbatim.
     Report { stage: Stage, report: String },
+    /// **One file of the picks, by its blob, from `offset`** (Spec 8.3):
+    /// answered with a `serving` line and the file's raw bytes from the
+    /// offset to its end, then the close. The blob is compared with the
+    /// linked setup's verified picks and joined to no path.
+    Pull { blob: String, offset: u64 },
 }
 
 /// **A setup report's stage** (Spec 8.3), the command's argument, so the
@@ -522,6 +536,15 @@ pub enum ToClient {
     },
     /// **A setup report kept** (Spec 8.3), before the close.
     Accepted,
+    /// **A pull served** (Spec 8.3): the blob, its whole bytes and the
+    /// offset asked, after which the connection carries the file's raw
+    /// bytes from the offset to its end, `bytes - offset` of them, and then
+    /// closes. No frame follows it.
+    Serving {
+        blob: String,
+        bytes: u64,
+        offset: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -554,6 +577,17 @@ pub enum Refusal {
     SetupClosed,
     /// A setup report past `REPORT_BOUND` (Spec 8.3).
     TooLarge,
+    /// A pull of a blob whose pick's pull is not verified: running, failed
+    /// or cancelled (Spec 8.3). The one refusal a box waits on.
+    NotVerified,
+    /// A pull of a blob none of the linked setup's picks names (Spec 8.3).
+    NotPicked,
+    /// A pull past the bound on transfers in flight (Spec 8.3).
+    Busy,
+    /// A pull whose cache file fails its checks (Spec 8.3): missing, not a
+    /// regular file, or not the bytes its pull recorded. The console logs
+    /// it.
+    CacheFault,
     /// A credential at the other plane's door (Spec 8): the config names the
     /// wrong address.
     WrongDoor,
@@ -573,6 +607,10 @@ impl Refusal {
             Refusal::NoSetup => "no_setup",
             Refusal::SetupClosed => "setup_closed",
             Refusal::TooLarge => "too_large",
+            Refusal::NotVerified => "not_verified",
+            Refusal::NotPicked => "not_picked",
+            Refusal::Busy => "busy",
+            Refusal::CacheFault => "cache_fault",
             Refusal::WrongDoor => "wrong_door",
         }
     }

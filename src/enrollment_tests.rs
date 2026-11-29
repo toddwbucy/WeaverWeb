@@ -175,7 +175,7 @@ async fn dial(rig: &Rig, claim: &Claim) -> Dialed {
 
 /// **A rig a box enrolls against**: the app serving the pairing page, and
 /// the real listener with its authority.
-trait Enrolling {
+pub(crate) trait Enrolling {
     fn app(&self) -> &axum::Router;
     fn listener(&self) -> &Listener;
     fn authority(&self) -> &Authority;
@@ -1221,13 +1221,26 @@ fn outcome_of(p: Printer<Vec<u8>, Vec<u8>>) -> (serde_json::Value, String) {
 /// **The box's three steps**, in `dir`: `admin-con request`, `pair`
 /// against the rig's listener with its code entered through the page, and
 /// `admin-con adopt`. Answers the answer `pair` wrote.
-async fn enrolled_on_box(
+pub(crate) async fn enrolled_on_box(
     rig: &impl Enrolling,
     session: &str,
     setup: &str,
     dir: &std::path::Path,
     r#box: &str,
     replace: Option<&AgentId>,
+) -> AnswerFile {
+    enrolled_on_box_as(rig, session, setup, dir, r#box, replace, "karl").await
+}
+
+/// `enrolled_on_box` for a setup whose agent is named `agent`.
+pub(crate) async fn enrolled_on_box_as(
+    rig: &impl Enrolling,
+    session: &str,
+    setup: &str,
+    dir: &std::path::Path,
+    r#box: &str,
+    replace: Option<&AgentId>,
+    agent: &str,
 ) -> AnswerFile {
     let mut p = captured();
     let config = dir.join("admin-con.toml");
@@ -1281,7 +1294,7 @@ async fn enrolled_on_box(
     assert_eq!(paired["event"], "paired", "{paired}");
     assert_eq!(
         (paired["agent"].as_str(), paired["box"].as_str()),
-        (Some("karl"), Some(r#box))
+        (Some(agent), Some(r#box))
     );
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(dir.join("answer.json"))
@@ -1481,10 +1494,11 @@ async fn setup_describe_answers_replacement_after_replace_box_alone() {
 /// **A setup ask is refused while its credential's connection stands, and
 /// counts for nothing in presence** (Spec 8.3): two asks in turn are each
 /// answered, the row never reading the admin plane connected, and an ask
-/// beside the standing admin connection is refused `already_connected`.
+/// beside the standing admin connection is refused `already_connected`, a
+/// pull among them.
 ///
 /// Perturbation: drop the live connection from the setup's admission, and
-/// the ask beside it is answered.
+/// the ask beside it, the pull first, is answered.
 #[tokio::test]
 async fn a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_nothing() {
     let Some(rig) = rig().await else { return };
@@ -1512,6 +1526,31 @@ async fn a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_noth
     else {
         panic!("the admin connection is admitted");
     };
+    let link = box_commands::setup_link(&admin_config).unwrap();
+    let pulled = link
+        .pull_within(
+            FromClient::Setup {
+                agent: link.config().agent.clone(),
+                plane: Plane::Admin,
+                ask: crate::link::frames::SetupAsk::Pull {
+                    blob: "0".repeat(64),
+                    offset: 0,
+                },
+            },
+            SOON,
+        )
+        .await;
+    assert!(
+        matches!(
+            pulled,
+            crate::link::client::Pulled::Asked(crate::link::client::Asked::Answer(
+                ToClient::Refusal {
+                    reason: crate::link::frames::Refusal::AlreadyConnected
+                }
+            ))
+        ),
+        "a pull beside the standing connection is refused already_connected"
+    );
     let (status, line) = describe(&admin_config).await;
     assert_eq!(status, Status::Refused, "{line}");
     assert_eq!(line["reason"], "already_connected");
@@ -2281,7 +2320,7 @@ async fn an_entry_dropped_once_matched_still_logs_what_the_box_was_answered() {
 
 /// A report sent by the box's `setup report` through the real listener,
 /// accepted.
-async fn sent(config: &std::path::Path, stage: Stage, text: &str) {
+pub(crate) async fn sent(config: &std::path::Path, stage: Stage, text: &str) {
     let (status, line) = report(config, stage, text.as_bytes()).await;
     assert_eq!(status, Status::Done, "{line}");
     assert_eq!(line["event"], "accepted", "{line}");
@@ -2294,7 +2333,7 @@ fn edited_report(text: String, edit: impl FnOnce(&mut serde_json::Value)) -> Str
     value.to_string()
 }
 
-async fn version_of(s: &Store, setup: &str) -> String {
+pub(crate) async fn version_of(s: &Store, setup: &str) -> String {
     s.setup(setup).await.unwrap().unwrap().version.to_string()
 }
 

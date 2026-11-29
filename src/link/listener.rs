@@ -94,6 +94,107 @@ pub const SETUP_ANSWER_SECS: u64 = 20;
 /// before the accept and its read of the answer.
 pub const SETUP_ANSWER_MARGIN_SECS: u64 = 10;
 
+/// **At most this many pulls are served at once, across every box** (Spec
+/// 8.3): a pull past them is refused `busy`, and the box retries.
+pub const TRANSFERS_IN_FLIGHT: usize = 4;
+
+/// The largest read of a served file before its write: the one buffer a
+/// transfer holds, so no file is held in memory.
+const TRANSFER_CHUNK: usize = 256 * 1024;
+
+/// **A pull's file, handed to the connection's writer** (Spec 8.3) once
+/// its `serving` line is enqueued: the writer takes it only after the
+/// frame channel has closed, so the line is the last frame written and no
+/// frame lands inside the bytes. The permit is held until the transfer
+/// ends.
+struct Transfer {
+    file: tokio::fs::File,
+    /// The bytes to send, the file's from the offset to its end.
+    len: u64,
+    done: oneshot::Sender<TransferEnd>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    /// A test's cut, after this many bytes.
+    #[cfg(test)]
+    cut_at: Option<u64>,
+}
+
+/// **How a transfer ended**, for its log line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TransferEnd {
+    sent: u64,
+    ended: Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ended {
+    /// Every byte written and flushed.
+    Complete,
+    /// A write did not complete within the silence bound.
+    Stalled,
+    /// The peer closed, or a write failed.
+    PeerGone(String),
+    /// The cache file failed a read, or ended before its bytes.
+    Unread(String),
+}
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ended::Complete => f.write_str("complete"),
+            Ended::Stalled => f.write_str("stalled past the silence bound, dropped"),
+            Ended::PeerGone(why) => write!(f, "the box went away: {why}"),
+            Ended::Unread(why) => write!(f, "the cache file failed: {why}"),
+        }
+    }
+}
+
+/// **Write a transfer's bytes** on the connection's write half, each read
+/// of at most `TRANSFER_CHUNK` and each write within `bound`, the silence
+/// bound: a box that stops reading drops its transfer and lets its slot go.
+async fn write_transfer<W: tokio::io::AsyncWrite + Unpin>(
+    write: &mut W,
+    mut transfer: Transfer,
+    bound: Duration,
+) {
+    use tokio::io::AsyncReadExt;
+    let mut buffer = vec![0u8; TRANSFER_CHUNK];
+    let mut sent = 0u64;
+    let ended = loop {
+        #[cfg(test)]
+        if transfer.cut_at.is_some_and(|cut| sent >= cut) {
+            break Ended::PeerGone("cut by the test's lever".to_owned());
+        }
+        if sent == transfer.len {
+            break match tokio::time::timeout(bound, write.flush()).await {
+                Ok(Ok(())) => Ended::Complete,
+                Ok(Err(e)) => Ended::PeerGone(e.to_string()),
+                Err(_) => Ended::Stalled,
+            };
+        }
+        #[allow(unused_mut)]
+        let mut want = usize::try_from(transfer.len - sent)
+            .unwrap_or(usize::MAX)
+            .min(TRANSFER_CHUNK);
+        #[cfg(test)]
+        if let Some(cut) = transfer.cut_at {
+            want = want.min(usize::try_from(cut - sent).unwrap_or(usize::MAX));
+        }
+        let n = match transfer.file.read(&mut buffer[..want]).await {
+            Ok(0) => {
+                break Ended::Unread(format!("it ended after {sent} of {} bytes", transfer.len));
+            }
+            Ok(n) => n,
+            Err(e) => break Ended::Unread(e.to_string()),
+        };
+        match tokio::time::timeout(bound, write.write_all(&buffer[..n])).await {
+            Ok(Ok(())) => sent += n as u64,
+            Ok(Err(e)) => break Ended::PeerGone(e.to_string()),
+            Err(_) => break Ended::Stalled,
+        }
+    };
+    let _ = transfer.done.send(TransferEnd { sent, ended });
+}
+
 const _: () = assert!(
     SETUP_ANSWER_SECS + SETUP_ANSWER_MARGIN_SECS <= crate::link::client::ASK_SECS,
     "a setup ask's answer leaves the box its margin within its own bound"
@@ -827,6 +928,18 @@ struct Inner {
     /// completes, so its bound can be watched.
     #[cfg(test)]
     stall_next_setup: std::sync::atomic::AtomicBool,
+    /// **The model cache a pull is served from** (Spec 8.3), set once the
+    /// server has it; none, and every pull is refused `cache_fault`.
+    models: std::sync::RwLock<Option<crate::hugging_face::cache::Cache>>,
+    /// The transfers in flight, `TRANSFERS_IN_FLIGHT` permits.
+    transfers: Arc<tokio::sync::Semaphore>,
+    /// A test's lever: the bytes after which the next transfer is cut, 0
+    /// for none.
+    #[cfg(test)]
+    cut_next_transfer: AtomicU64,
+    /// A test's reading: the `serving` lines sent.
+    #[cfg(test)]
+    transfers_served: std::sync::atomic::AtomicUsize,
     /// A lever on the register's lookup at a connection: the next one
     /// fails, so its refusal can be watched.
     #[cfg(test)]
@@ -1030,6 +1143,12 @@ impl Listener {
                 stall_next_first: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
+                models: std::sync::RwLock::new(None),
+                transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
+                #[cfg(test)]
+                cut_next_transfer: AtomicU64::new(0),
+                #[cfg(test)]
+                transfers_served: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 fail_next_lookup: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
@@ -1223,6 +1342,13 @@ impl Listener {
         self.inner.address
     }
 
+    /// **Serve pulls from this model cache** (Spec 8.3): what `admin-con
+    /// setup pull` is served from. Unset, every pull is refused
+    /// `cache_fault`.
+    pub fn serve_models_from(&self, cache: Option<crate::hugging_face::cache::Cache>) {
+        *self.inner.models.write().unwrap() = cache;
+    }
+
     /// The data door's bound address, or `None` where one door serves both
     /// planes (Spec 8).
     pub fn data_address(&self) -> Option<SocketAddr> {
@@ -1406,6 +1532,37 @@ impl Listener {
     #[cfg(test)]
     pub fn stall_next_setup_ask(&self) {
         self.inner.stall_next_setup.store(true, Ordering::Relaxed);
+    }
+
+    /// A test's lever: cut the next transfer after `bytes` of its bytes,
+    /// as a dropped connection would, once.
+    #[cfg(test)]
+    pub fn cut_next_transfer_at(&self, bytes: u64) {
+        self.inner.cut_next_transfer.store(bytes, Ordering::Relaxed);
+    }
+
+    /// A test's lever: `n` of the transfers' permits, held as `n` transfers
+    /// in flight hold them, until the answer is dropped.
+    #[cfg(test)]
+    pub fn hold_transfer_permits(&self, n: u32) -> tokio::sync::OwnedSemaphorePermit {
+        self.inner
+            .transfers
+            .clone()
+            .try_acquire_many_owned(n)
+            .expect("the permits are free")
+    }
+
+    /// A test's reading: the transfers' permits free, of
+    /// `TRANSFERS_IN_FLIGHT`.
+    #[cfg(test)]
+    pub fn transfers_free(&self) -> usize {
+        self.inner.transfers.available_permits()
+    }
+
+    /// A test's reading: the `serving` lines sent since the start.
+    #[cfg(test)]
+    pub fn transfers_served(&self) -> usize {
+        self.inner.transfers_served.load(Ordering::Relaxed)
     }
 
     /// Make the next connection's lookup of its credential fail, once.
@@ -3489,19 +3646,32 @@ async fn bounded_at<T>(
     .await
 }
 
+/// **A connection's writer task, aborted with its connection** (Spec 8.3):
+/// the task is spawned on its own, so a connection task aborted at a halt
+/// would otherwise leave it writing, a transfer streaming on with its
+/// permit after the credential's claim has gone. Dropped, it aborts the
+/// task, which ends at its next await.
+struct Writer(tokio::task::JoinHandle<()>);
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Wait for the writer to drain what it holds, bounded: a peer that stopped
 /// reading would otherwise hold the task on the socket's send buffer.
-async fn drain_writer(mut writer: tokio::task::JoinHandle<()>) {
-    if tokio::time::timeout(Duration::from_secs(5), &mut writer)
+async fn drain_writer(mut writer: Writer) {
+    if tokio::time::timeout(Duration::from_secs(5), &mut writer.0)
         .await
         .is_err()
     {
-        writer.abort();
+        writer.0.abort();
     }
 }
 
 /// Refuse, close the write path, and wait for it to drain.
-async fn refuse(tx: mpsc::Sender<ToClient>, writer: tokio::task::JoinHandle<()>, reason: Refusal) {
+async fn refuse(tx: mpsc::Sender<ToClient>, writer: Writer, reason: Refusal) {
     send(&tx, ToClient::Refusal { reason }).await;
     drop(tx);
     drain_writer(writer).await;
@@ -3569,7 +3739,8 @@ async fn serve_setup(
     asked: SetupAsked,
     until: tokio::time::Instant,
     tx: mpsc::Sender<ToClient>,
-    writer: tokio::task::JoinHandle<()>,
+    writer: Writer,
+    raw: oneshot::Sender<Transfer>,
 ) {
     if asked.name != agent.name || asked.plane != plane {
         tracing::warn!(
@@ -3638,6 +3809,16 @@ async fn serve_setup(
         setups: &inner.setups,
         key,
     };
+    // **A pull holds the claim to its last byte** (Spec 8.3), so a pull
+    // beside admin-con's own connection is refused as any setup ask is, and
+    // one file crosses per connection.
+    if let SetupAsk::Pull { blob, offset } = &asked.ask {
+        serve_pull(
+            inner, agent, fp, peer, blob, *offset, until, tx, writer, raw,
+        )
+        .await;
+        return;
+    }
     // **The store's answer by the same deadline**: past it the ask is
     // refused `store_unavailable` and the claim goes with this function. The
     // report commits, so `deadline::before` bounds it and never polls it past
@@ -3665,6 +3846,7 @@ async fn serve_setup(
                 })
             }),
         ),
+        SetupAsk::Pull { .. } => unreachable!("a pull is served above"),
         SetupAsk::Report { stage, report } => (
             stage.as_str(),
             deadline::before(
@@ -3712,6 +3894,210 @@ async fn serve_setup(
             );
             refuse(tx, writer, Refusal::StoreUnavailable).await;
         }
+    }
+}
+
+/// **A blob's name as the cache holds it**: its SHA-256 (64 hex) or its
+/// git blob id (40 hex), lower case.
+fn is_blob_name(blob: &str) -> bool {
+    matches!(blob.len(), 40 | 64) && blob.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// **Serve a pull** (Spec 8.3), the claim held by the caller: the blob
+/// checked against the linked setup's verified picks by the store, by the
+/// setup ask's one deadline; a permit of `TRANSFERS_IN_FLIGHT`; the cache
+/// file opened from the store's row, without following a link, a regular
+/// file of the row's bytes; then the `serving` line, the file's bytes
+/// from the offset behind it, and one log line for the transfer.
+#[allow(clippy::too_many_arguments)]
+async fn serve_pull(
+    inner: &Inner,
+    agent: &crate::link::register::Agent,
+    fp: &str,
+    peer: SocketAddr,
+    blob: &str,
+    offset: u64,
+    until: tokio::time::Instant,
+    tx: mpsc::Sender<ToClient>,
+    writer: Writer,
+    raw: oneshot::Sender<Transfer>,
+) {
+    let refused = |refusal: Refusal, why: String| {
+        let level_error = matches!(refusal, Refusal::CacheFault | Refusal::StoreUnavailable);
+        if level_error {
+            tracing::error!(
+                "link from {peer}: {} setup pull of {blob} refused {refusal}: {why}",
+                agent.agent_id
+            );
+        } else {
+            tracing::warn!(
+                "link from {peer}: {} setup pull of {blob} refused {refusal}: {why}",
+                agent.agent_id
+            );
+        }
+        refusal
+    };
+    if !is_blob_name(blob) {
+        let refusal = refused(
+            Refusal::Malformed,
+            "the blob is not a blob's name".to_owned(),
+        );
+        refuse(tx, writer, refusal).await;
+        return;
+    }
+    let stalled = async {
+        #[cfg(test)]
+        if inner.stall_next_setup.swap(false, Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
+    };
+    let looked = tokio::time::timeout_at(until, async {
+        stalled.await;
+        inner.store.servable(&agent.agent_id, fp, blob).await
+    })
+    .await;
+    let servable = match looked {
+        Ok(Ok(Ok(servable))) => servable,
+        Ok(Ok(Err(refusal))) => {
+            let refusal = refused(refusal, "by the store".to_owned());
+            refuse(tx, writer, refusal).await;
+            return;
+        }
+        Ok(Err(e)) => {
+            let refusal = refused(Refusal::StoreUnavailable, format!("{e:#}"));
+            refuse(tx, writer, refusal).await;
+            return;
+        }
+        Err(_) => {
+            let refusal = refused(
+                Refusal::StoreUnavailable,
+                "the store did not answer within the setup ask's bound".to_owned(),
+            );
+            refuse(tx, writer, refusal).await;
+            return;
+        }
+    };
+    if offset > servable.bytes {
+        let refusal = refused(
+            Refusal::Malformed,
+            format!(
+                "the offset {offset} passes the file's {} bytes",
+                servable.bytes
+            ),
+        );
+        refuse(tx, writer, refusal).await;
+        return;
+    }
+    let Ok(permit) = inner.transfers.clone().try_acquire_owned() else {
+        let refusal = refused(
+            Refusal::Busy,
+            format!("{TRANSFERS_IN_FLIGHT} transfers are in flight"),
+        );
+        refuse(tx, writer, refusal).await;
+        return;
+    };
+    let cache = inner.models.read().unwrap().clone();
+    let Some(cache) = cache else {
+        let refusal = refused(
+            Refusal::CacheFault,
+            "the server has no model cache configured".to_owned(),
+        );
+        refuse(tx, writer, refusal).await;
+        return;
+    };
+    let (repository, name, bytes) = (
+        servable.repository.clone(),
+        servable.blob.clone(),
+        servable.bytes,
+    );
+    let opened = tokio::task::spawn_blocking(move || -> anyhow::Result<std::fs::File> {
+        use std::io::Seek;
+        let mut file = cache.open(&repository, &name)?;
+        let len = file.metadata()?.len();
+        anyhow::ensure!(
+            len == bytes,
+            "the cache file holds {len} bytes, and its pull recorded {bytes}"
+        );
+        file.seek(std::io::SeekFrom::Start(offset))?;
+        Ok(file)
+    })
+    .await;
+    let file = match opened {
+        Ok(Ok(file)) => tokio::fs::File::from_std(file),
+        Ok(Err(e)) => {
+            let refusal = refused(Refusal::CacheFault, format!("{e:#}"));
+            refuse(tx, writer, refusal).await;
+            return;
+        }
+        Err(e) => {
+            let refusal = refused(Refusal::CacheFault, format!("the open did not finish: {e}"));
+            refuse(tx, writer, refusal).await;
+            return;
+        }
+    };
+    let (done_tx, done_rx) = oneshot::channel();
+    send(
+        &tx,
+        ToClient::Serving {
+            blob: servable.blob.clone(),
+            bytes: servable.bytes,
+            offset,
+        },
+    )
+    .await;
+    #[cfg(test)]
+    inner.transfers_served.fetch_add(1, Ordering::Relaxed);
+    let _ = raw.send(Transfer {
+        file,
+        len: servable.bytes - offset,
+        done: done_tx,
+        _permit: permit,
+        #[cfg(test)]
+        cut_at: match inner.cut_next_transfer.swap(0, Ordering::Relaxed) {
+            0 => None,
+            cut => Some(cut),
+        },
+    });
+    drop(tx);
+    // **The writer is waited for whole**, not for `drain_writer`'s five
+    // seconds: each of its writes is bounded by the silence bound, so a box
+    // that stops reading ends the transfer, and one that reads is served to
+    // the last byte. **A halt ends it at once** (Spec 8.3): the writer is
+    // aborted at the listener's halting, and its permit goes with the claim
+    // this function's caller holds.
+    let mut writer = writer;
+    let mut halting = inner.halting.subscribe();
+    let halted = *halting.borrow_and_update()
+        || tokio::select! {
+            _ = &mut writer.0 => false,
+            _ = halting.changed() => true,
+        };
+    if halted {
+        writer.0.abort();
+        let _ = (&mut writer.0).await;
+        tracing::warn!(
+            "link from {peer}: {} setup pull of {} served from offset {offset}: ended by the listener's halt",
+            agent.agent_id,
+            servable.blob
+        );
+        return;
+    }
+    let end = done_rx.await.unwrap_or(TransferEnd {
+        sent: 0,
+        ended: Ended::PeerGone("the serving line was not written".to_owned()),
+    });
+    let line = format!(
+        "link from {peer}: {} setup pull of {} served from offset {offset}: {} of {} bytes sent, {}",
+        agent.agent_id,
+        servable.blob,
+        end.sent,
+        servable.bytes - offset,
+        end.ended
+    );
+    if end.ended == Ended::Complete {
+        tracing::info!("{line}");
+    } else {
+        tracing::warn!("{line}");
     }
 }
 
@@ -3899,6 +4285,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
 
     let (read_half, mut write_half) = tokio::io::split(tls);
     let (tx, mut rx) = mpsc::channel::<ToClient>(64);
+    // **A pull's file, behind the frames** (Spec 8.3): the slot is filled
+    // before the last sender is dropped, so the writer finds it once the
+    // channel has closed, and a connection that serves no pull leaves it
+    // empty and waits on nothing.
+    let (raw_tx, mut raw_rx) = oneshot::channel::<Transfer>();
     let (close_tx, mut close_rx) = watch::channel(false);
     let silent = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let heard = Arc::new(Mutex::new(std::time::Instant::now()));
@@ -3909,7 +4300,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // connection closes as silent.
     let (write_bound, writer_close, writer_silent) =
         (inner.silence, close_tx.clone(), silent.clone());
-    let writer = tokio::spawn(async move {
+    let writer = Writer(tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
             let Ok(mut line) = serde_json::to_string(&frame) else {
                 continue;
@@ -3928,8 +4319,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 }
             }
         }
-        let _ = write_half.shutdown().await;
-    });
+        if let Ok(transfer) = raw_rx.try_recv() {
+            write_transfer(&mut write_half, transfer, write_bound).await;
+        }
+        let _ = tokio::time::timeout(write_bound, write_half.shutdown()).await;
+    }));
     let mut reader = LineReader::new(read_half);
 
     // **The lookup comes before the roster** (Spec 8): the fingerprint is
@@ -4027,7 +4421,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     ask,
                 };
                 serve_setup(
-                    &inner, &agent, plane, &fp, peer, asked, answer_by, tx, writer,
+                    &inner, &agent, plane, &fp, peer, asked, answer_by, tx, writer, raw_tx,
                 )
                 .await;
                 return;

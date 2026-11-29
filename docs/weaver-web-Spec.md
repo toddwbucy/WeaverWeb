@@ -3374,7 +3374,17 @@ no Hugging Face tool is needed on the machine:
    blob another snapshot of the repository holds serves. A blob that does not hash to it
    is not trusted and is fetched again. The blob is opened without following a symbolic
    link and without waiting, so a FIFO at its name opens at once and is refused as not a
-   regular file, and the one puller never waits on it.
+   regular file, and the one puller never waits on it. **A blob's check is remembered by
+   blob** (the operator's walk notes of 2026-11-29: "Cut the reads"; migration `0036`):
+   each check that verifies a blob keeps its SHA-256 with the fingerprint the check read
+   before it hashed (the file's device, inode, size, modification time and change time),
+   and a later step 2 that reads the same fingerprint takes the kept SHA-256 and reads
+   no byte of the blob. Any other fingerprint hashes the blob again and keeps the new
+   check, so a write to the blob, its replacement or a moved modification time is read
+   again; a write during a hash leaves a fingerprint the next check does not match. A
+   model a second setup picks costs one stat and one row per blob, not a read of every
+   byte. The base's identity is already computed once per repository, commit and choice
+   (section 6.2), never once per pull.
 3. The free space is checked against the bytes this run has yet to write: the file at
    hand and the files after it, each less what its partial holds, a later file whose
    blob stands at its size counting nothing, since step 2 finds it, and a blob two
@@ -3390,7 +3400,10 @@ no Hugging Face tool is needed on the machine:
    or a cut is retried by range after a pause of 5 s times the setbacks so far, and the
    sixth setback fails the pull.
 6. The digest is compared. Only a match renames the file to `<id>` and links the
-   snapshot. A mismatch removes the partial and fails the pull with its reason.
+   snapshot, and the blob's check is kept, its fingerprint read after the rename, so the
+   next pull of it reads none of it. A mismatch removes the partial and fails the pull
+   with its reason. A check that cannot be kept is logged and costs a later read, never
+   the file.
 
 ## 3. The write path
 
@@ -8637,6 +8650,7 @@ two connectors report.
 | an adapter's pick carries a finite scale | perturbation in `src/setup_models_tests.rs`, `an_adapters_pick_carries_a_finite_scale`, and in `src/surfaces/setup/models.rs`'s tests: take a scale that is not finite, and the form no longer refuses it (measured). The store's CHECK (migration `0026`) holds a finite scale beside the form's |
 | the adapter's page has its own title, names the model picked and offers "No adapter, go on" while no adapter is picked, and the adapter's scale field carries its one line, on no decoder's header | perturbation in `src/setup_adapter_tests.rs`, `the_adapters_page_names_the_model_and_offers_no_adapter_and_the_scale_says_what_it_is`: drop the title, the model's line, the way on or the scale's line, and it fails (measured 2026-11-29) |
 | an adapter this server holds is offered for its base and not for another, only while its files stand in the cache, and its pick downloads nothing | perturbation in `src/setup_adapter_tests.rs`, `a_cached_adapter_is_offered_for_its_base_and_not_for_another`: drop the decoder's match from the read, or the cache's check, and it fails (measured 2026-11-29) |
+| a blob's check is kept with its fingerprint and the next pull of an unchanged blob reads none of it, while a blob whose fingerprint moved is hashed again and a changed one is fetched again | perturbation in `src/setup_reads_tests.rs`, `a_blobs_check_is_kept_and_the_next_pull_reads_none_of_it`: drop the kept check's use in step 2, or the fingerprint's comparison, and it fails (measured 2026-11-29) |
 | the members the box is laid from are the confirmed tuple's, and none stand before Confirm | perturbation in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: read them from the open setup rather than the tuple, and they stand before Confirm (measured) |
 | a setup with no adapter's pick confirms a tuple with none, its confirm page reading "none picked: the agent loads its base alone" with no scale row, and its laying carries no adapter | perturbation, end to end from the pairing through Confirm in `src/enrollment_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_with_none` (a box enrolled against the real listener sends its reports through it, its adapter is picked and dropped, and its `setup describe` names the decoder alone), and in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none` (the page before Confirm and after it, from the tuple's row, and the tuple's six adapter columns absent): read a setup with no adapter row as one with an adapter unread, and Confirm holds on "no adapter is picked" in both (measured 2026-11-18) |
 | a tuple's adapter members are all present or all absent, and its base's identity is required either way | perturbation at the schema in `src/setup_place_tests.rs`, `a_tuples_adapter_members_are_whole_or_absent`: copies of a confirmed tuple under a second setup, each with one of the six adapter members absent, are each refused by the check, one with all six and the base's identity absent by the base's own constraint, and one with all six absent accepted; drop migration `0032`'s check, and a tuple holding five of the six adapter members lands (measured 2026-11-18) |

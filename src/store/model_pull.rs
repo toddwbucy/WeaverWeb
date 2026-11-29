@@ -308,6 +308,46 @@ impl Store {
         Ok(())
     }
 
+    /// **A blob's kept check** (migration `0036`): the fingerprint the
+    /// check read and the SHA-256 it verified, where one is kept.
+    pub async fn blob_check(
+        &self,
+        repository: &str,
+        blob_id: &str,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let row = sqlx::query(
+            "SELECT fingerprint, sha256 FROM blob_check WHERE repository = $1 AND blob_id = $2",
+        )
+        .bind(repository)
+        .bind(blob_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| (r.get("fingerprint"), r.get("sha256"))))
+    }
+
+    /// **A blob's check kept**, replacing an earlier one of the same blob.
+    pub async fn keep_blob_check(
+        &self,
+        repository: &str,
+        blob_id: &str,
+        fingerprint: &str,
+        sha256: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO blob_check (repository, blob_id, fingerprint, sha256) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (repository, blob_id) DO UPDATE \
+             SET fingerprint = EXCLUDED.fingerprint, sha256 = EXCLUDED.sha256, checked_at = now()",
+        )
+        .bind(repository)
+        .bind(blob_id)
+        .bind(fingerprint)
+        .bind(sha256)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// **A file verified**: its SHA-256 recorded (Hugging Face's for an LFS
     /// file, the console's own for a file kept in git) and where its bytes
     /// came from.

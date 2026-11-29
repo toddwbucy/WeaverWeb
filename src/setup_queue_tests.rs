@@ -98,6 +98,13 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
     let cache = rig.puller.cache().unwrap();
     let repo = RepoId::parse("org/split").unwrap();
     let held = hold_check(cache.blob(&repo, files[0].file.blob()).unwrap());
+    // A cache this server keeps no check of, as one filled before it ran:
+    // the download's kept checks cleared, so step 2 hashes the blobs
+    // (migration `0036`).
+    sqlx::query("DELETE FROM blob_check")
+        .execute(&s.pool)
+        .await
+        .unwrap();
     let setup = second_setup(&rig, &ada, "otto").await;
     decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await).await;
     reached(&held).await;

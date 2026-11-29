@@ -34,7 +34,7 @@
     </tbody>
   </table>
   {%- if let Some(version) = role.drop %}
-  <form method="post" action="/setup/{{ frame.setup_id }}/models/drop">
+  <form method="post" action="/setup/{{ frame.setup_id }}/models/drop" hx-post="/setup/{{ frame.setup_id }}/models/drop" hx-target="#refusal" hx-swap="innerHTML">
     <input type="hidden" name="version" value="{{ version }}">
     <button type="submit">Drop the {{ role.name }}</button>
   </form>

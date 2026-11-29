@@ -8,6 +8,7 @@
     stage's report, read only, and the way on, the declaration's first page
     (the operator's rulings of 2026-11-24). -#}
 <h1>Pair {{ name }}</h1>
+<div id="refusal" class="refusal" aria-live="polite"></div>
 <p>Named by {{ begun_by }} at {{ begun_at }}, {{ setup_id }}.</p>
 <div class="stack">
 {%- match pair.entered %}{% when Some with (entered) %}
@@ -50,7 +51,7 @@
   {%- if confirmed %}
   <p>The box is {% if virtual_machine %}a virtual machine{% else %}a host{% endif %}.</p>
   {%- else %}
-  <form method="post" action="/pair/{{ setup_id }}">
+  <form method="post" action="/pair/{{ setup_id }}" hx-post="/pair/{{ setup_id }}" hx-target="#refusal" hx-swap="innerHTML">
     <input type="hidden" name="version" value="{{ version }}">
     <label><input type="checkbox" name="virtual_machine" value="on"{% if virtual_machine %} checked{% endif %}> The box is a virtual machine</label>
     <button type="submit">Save</button>

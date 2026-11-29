@@ -631,17 +631,29 @@ async fn a_console_serving_no_pairing_says_so_past_the_admin_gate() {
     let uri = format!("/pair/{setup}/code");
     let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(entry.clone()), &bea).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN);
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        crate::surfaces::admin::NOT_AN_ADMIN
+    );
     let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(entry), &ada).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert_eq!(body, "this build of Weaver Web serves no pairing");
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        "this build of Weaver Web serves no pairing"
+    );
     // New agent's entry alike.
     let (status, body) = finalize_named(&rig.app, &bea, "otto").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN);
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        crate::surfaces::admin::NOT_AN_ADMIN
+    );
     let (status, body) = finalize_named(&rig.app, &ada, "otto").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert_eq!(body, "this build of Weaver Web serves no pairing");
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        "this build of Weaver Web serves no pairing"
+    );
 }
 
 /// **A person without an admin grant is refused before any setup is looked
@@ -694,7 +706,11 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
             let (status, _, body) =
                 send_as(&rig.app, "POST", &uri, Some(form(&fields)), &bea).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{target} {page}: {body}");
-            assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN, "{target}");
+            assert_eq!(
+                crate::setup_refusal_tests::refusal_of(&body),
+                crate::surfaces::admin::NOT_AN_ADMIN,
+                "{target}"
+            );
         }
     }
     // New agent's entry is served by the `enrollment` feature alone.
@@ -1058,7 +1074,11 @@ async fn a_declaration_opens_once_its_box_is_paired() {
         )
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{page}: {answer}");
-        assert_eq!(answer, unpaired, "{page}");
+        assert_eq!(
+            crate::setup_refusal_tests::refusal_of(&answer),
+            unpaired,
+            "{page}"
+        );
         assert_eq!(
             audited(s, action).await,
             (0, 0, 0, 0),

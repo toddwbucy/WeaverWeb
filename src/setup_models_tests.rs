@@ -945,7 +945,10 @@ async fn a_crafted_pick_is_refused_saving_nothing() {
     ] {
         let (status, body) = post_pick(&rig, &ada, &setup, crafted).await;
         assert_eq!(
-            (status, body.as_str()),
+            (
+                status,
+                crate::setup_refusal_tests::refusal_of(&body).as_str()
+            ),
             (StatusCode::BAD_REQUEST, words.as_str())
         );
     }
@@ -1021,7 +1024,8 @@ async fn an_adapters_pick_carries_a_finite_scale() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("the file is an adapter's, and the pick's role is the decoder"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("the file is an adapter's, and the pick's role is the decoder"),
         "{body}"
     );
     let (status, body) = post_pick(
@@ -1033,7 +1037,8 @@ async fn an_adapters_pick_carries_a_finite_scale() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("the file is a decoder's, and the pick's role is the adapter"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("the file is a decoder's, and the pick's role is the adapter"),
         "{body}"
     );
     assert_eq!(count(s, "agent_setup_model").await, 0);
@@ -1118,7 +1123,10 @@ async fn a_pick_asks_hugging_face_only_after_the_admin_gate() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN);
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        crate::surfaces::admin::NOT_AN_ADMIN
+    );
     assert_eq!(fake.requests.load(Ordering::SeqCst), 0);
     assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 1));
     assert_eq!(count(s, "model_pull").await, 0);

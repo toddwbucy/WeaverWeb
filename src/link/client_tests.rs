@@ -80,8 +80,8 @@ fn close_line(text: &str) -> Vec<u8> {
 
 impl FakeGate {
     fn start() -> Self {
-        let dir = crate::test_dir::tempdir().unwrap();
-        let path = dir.path().join("gate.sock");
+        let dir = crate::test_dir::socket_dir().unwrap();
+        let path = dir.path().join(crate::test_dir::SOCKET);
         let listener = UnixListener::bind(&path).unwrap();
         let seen = Arc::new(GateSeen::default());
         let state = seen.clone();

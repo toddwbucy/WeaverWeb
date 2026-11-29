@@ -64,6 +64,8 @@ mod setup_models_tests;
 mod setup_panes_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_place_tests;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod setup_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_tests;
 #[cfg(all(test, feature = "passkeys"))]

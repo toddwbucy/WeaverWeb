@@ -290,8 +290,8 @@ impl DrivesBody {
                                     "warning",
                                     format!(
                                         "Its free space is under the picks' need of {}: a \
-                                         warning and not a hold, since the box's pull is an \
-                                         act of its own.",
+                                         warning and not a hold, since admin-con setup pull \
+                                         refuses before any byte where the room is short.",
                                         need.shown
                                     ),
                                 ),

@@ -142,8 +142,8 @@ fn the_eighteen_words_are_spelled_as_the_contract_writes_them() {
 /// read again, and the next call reads from the line's middle, malformed.
 #[tokio::test]
 async fn a_read_dropped_mid_line_is_taken_up_where_it_stood() {
-    let dir = crate::test_dir::tempdir().unwrap();
-    let socket = dir.path().join("service.sock");
+    let dir = crate::test_dir::socket_dir().unwrap();
+    let socket = dir.path().join(crate::test_dir::SOCKET);
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let (cut, cut_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
@@ -297,7 +297,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
         .unwrap_err(),
         OpenError::Late
     );
-    let gone = fake.socket.with_file_name("none.sock");
+    let gone = fake.socket.with_file_name("n");
     assert!(matches!(
         admin_service::open(&gone, Purpose::Control, AGENT, SHORT).await,
         Err(OpenError::Unreachable(_))

@@ -470,6 +470,10 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         Some(operations_log),
     )
     .await?;
+    // **Pulls are served from the model cache** (Spec 8.3): what
+    // `admin-con setup pull` takes to the appliance, read by blob from the
+    // store's row and never written by a box.
+    link.serve_models_from(model_cache.clone());
 
     // **The instrument's surfaces are mounted on the store alone**, per
     // Spec section 6: a surface that renders what is kept reads the store

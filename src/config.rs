@@ -61,6 +61,11 @@ pub struct ServerConfig {
     /// seven days, which bounds a configuration mistake.
     #[serde(default = "default_enrollment_token_hours")]
     pub enrollment_token_hours: u32,
+    /// **How many model pulls download at once** (Spec 2.15; the
+    /// operator's ruling of 2026-11-29): 3 by default, refused at load
+    /// outside 1 to 8, since the queue holds eight.
+    #[serde(default = "default_model_pulls_at_once")]
+    pub model_pulls_at_once: usize,
     /// **The listener's name on the web** (design section 3): the origin a
     /// browser serializes for it, `https://` and the host, or exactly
     /// `http://localhost` for a plain listener. Optional until the passkey
@@ -191,6 +196,10 @@ fn default_enrollment_token_hours() -> u32 {
     24
 }
 
+fn default_model_pulls_at_once() -> usize {
+    crate::hugging_face::pull::PULLS_AT_ONCE
+}
+
 /// **The shortest idle limit a session may have**: its last use is written
 /// at most once a minute, so idle expiry is honoured to within a minute, and
 /// a limit of a minute or less would end a session in active use. Five
@@ -251,6 +260,13 @@ impl ServerConfig {
             anyhow::bail!(
                 "enrollment_token_hours is {}, outside 1 to {most} (seven days)",
                 cfg.enrollment_token_hours
+            );
+        }
+        let most = crate::hugging_face::pull::MAX_PULLS_AT_ONCE;
+        if cfg.model_pulls_at_once == 0 || cfg.model_pulls_at_once > most {
+            anyhow::bail!(
+                "model_pulls_at_once is {}, outside 1 to {most}",
+                cfg.model_pulls_at_once
             );
         }
         // The last use is written at most once a minute, so an idle limit
@@ -390,6 +406,23 @@ mod tests {
             std::fs::write(&path, format!("{base}enrollment_token_hours = {hours}\n")).unwrap();
             let loaded = ServerConfig::load(&path);
             assert_eq!(loaded.is_ok(), ok, "{hours}: {:?}", loaded.err());
+        }
+    }
+
+    /// **Three model pulls download at once by default**, refused at load
+    /// at zero or past eight.
+    #[test]
+    fn model_pulls_at_once_is_three_and_bounded_one_to_eight() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        let base =
+            "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\nauthority_dir = \"/a\"\n";
+        std::fs::write(&path, base).unwrap();
+        assert_eq!(ServerConfig::load(&path).unwrap().model_pulls_at_once, 3);
+        for (n, ok) in [(1, true), (8, true), (9, false), (0, false)] {
+            std::fs::write(&path, format!("{base}model_pulls_at_once = {n}\n")).unwrap();
+            let loaded = ServerConfig::load(&path);
+            assert_eq!(loaded.is_ok(), ok, "{n}: {:?}", loaded.err());
         }
     }
 

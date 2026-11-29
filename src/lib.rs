@@ -75,6 +75,8 @@ mod setup_reads_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_refusal_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod setup_slots_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod setup_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod sign_in_tests;

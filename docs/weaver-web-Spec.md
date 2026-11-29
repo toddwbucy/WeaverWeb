@@ -3322,17 +3322,42 @@ file resumes from it by range. A blob's check or a partial's hash already under 
 finishes first, and the file then stops before its blob takes its name, its link is
 written or it is recorded. A cancel whose answer was lost still stops the running file,
 since it may have landed, and where it had not, the puller takes the pull again from its
-partial. A queued pull is cancelled the same way and never runs. **One pull runs at a
-time**, file after file, since a pull of one model fills the link alone and one at a time
-keeps the free-space check true. **An ask is queued and never waits for the one that
-runs** (migration `0035`; the operator's words of 2026-11-29: a pick made while work runs
-is "an acknowledgement and that task is put in a queue for the background process to
-take care of while the operator continues"): every pull is asked `queued`, and the
-puller takes the oldest queued pull, by when it was asked, to `running` where none runs,
-a partial unique index holding the one at the store. The queue holds eight pulls, queued
-and running together (`model_pull::QUEUE_BOUND`), and an ask past them is refused saying
-so, writing no row. A pull running when the server stops resumes at the next start, and
-the queued ones wait their turn. An idle puller reads the store again at least every 15 s, so a pull whose
+partial. A queued pull is cancelled the same way and never runs. **An ask is queued and
+never waits for the work that runs** (migration `0035`; the operator's words of
+2026-11-29: a pick made while work runs is "an acknowledgement and that task is put in a
+queue for the background process to take care of while the operator continues"): every
+pull is asked `queued`. The queue holds eight pulls, queued and running together
+(`model_pull::QUEUE_BOUND`), and an ask past them is refused saying so, writing no row.
+**Several pulls run at once** (migration `0037`; the operator's words of 2026-11-29: "So
+why can't we download more than one thing at once? That should be possible. This is
+Weaver Web, not an agent we're talking about here."), up to the config's
+`model_pulls_at_once`, 3 by default and refused at load outside 1 to 8; each running pull
+holds one download slot. **A pull's found parts are checked first, apart from the
+download slots**, at most `model_pulls_at_once` checks at once, so a long check never
+holds back another pull's download: a queued pull's check stage runs step 1 and step 2 on
+each part, records each found part, and marks each other part to be fetched (its blob
+missing, or its check failed); a pull whose every part was found ends verified there and
+never takes a slot. **The oldest checked pull, by when it was asked, takes the next free
+slot**, counted and written under one advisory lock (`PULL_SLOTS_LOCK_KEY`), since a
+unique index cannot count to three, and taken only where its row is still queued, so a
+cancel that lands first is never undone. It waits queued, saying why, where:
+
+- **a running pull still downloads one of its files**, the same blob of the same
+  repository, since its partial is the one file both would write: once that pull ends,
+  this one finds the blob by its kept check and fetches nothing;
+- **the space**: the free space, less the bytes the running pulls still owe (each file
+  not yet verified, less its partial), does not cover its own ("waits for space: N GB
+  still owed to the downloads that run"); with nothing running it is never held back,
+  and its step 3 refuses it where the disk is too small.
+
+The download stage takes up each part not yet verified: a part the check stage found
+wanting is not hashed again, but its blob's kept check is read, so a blob another pull
+fetched meanwhile is found. **A re-pick cancels the pull it replaces** where it still
+waits or runs and no other setup's role names it (the Planner's reading of 2026-11-29),
+in the pick's transaction, and the puller is told; an adapter's drop leaves its pull as
+it stands (section 6.2). The pages draw a part marked to be fetched as its download with
+its bar, never as found. A pull running when the server stops resumes at the next start,
+and the queued ones are checked and wait their turn. An idle puller reads the store again at least every 15 s, so a pull whose
 ask's answer was lost, and which landed after the ask had returned, still runs. The
 Hugging Face page's section on the cache shows whether `model_cache` is set, its free
 space, and the latest twenty pulls with their record and progress, a queued or running
@@ -3358,8 +3383,8 @@ no Hugging Face tool is needed on the machine:
   the new, and no file of a fixed name the repository holds is replaced by the staging
 - no `refs/`, since the console reads by commit and a branch's ref would move what
   another tool on a host reads as that branch
-- no lock file, since the pulls are serialized and on a host the console is the only
-  writer
+- no lock file, since the one puller never runs two pulls that write the same blob at
+  once, and on a host the console is the only writer
 - no file mode: every file is created under the process's umask, and a host's group read
   comes from the directory's group and the service's umask, which the host's setup sets
   outside this repository
@@ -8593,7 +8618,9 @@ two connectors report.
 | the Hugging Face client reads no proxy from the environment | perturbation in `tests/hugging_face_proxy.rs`, a test binary of its own: drop `.no_proxy()`, and with the proxy variables naming a port where nothing listens, a request to the fake fails to connect |
 | a snapshot's link never replaces a file the repository holds | perturbation in `src/hugging_face/cache.rs`'s tests: stage the link under a fixed name beside its place, and a repository file of that name loses its link |
 | every pane of every setup page and of New agent carries a backing and a status word and no stage mark, and every such page carries at its foot the previous page on the left, or Start, and the next on the right where its condition holds, and a held pane names what it waits on with no input holding a value; no page of the setup names a Pairing step, its pages stand in the order Directories, Models, Placement, Confirm, Build, and no page holds "the image's setup script", "first boot" or the held setup command's pane | test in `src/setup_tests.rs`, `every_pane_carries_its_backing_and_status_and_each_page_its_foot`, walking every page's rendered panes in each state it draws, and `src/setup_place_tests.rs` walking the placement and confirm pages in each of theirs: drop a pane's status mark from a template, or fill a held pane's input, and the walk names the pane (both measured); judge a pane's text areas together, and an empty one masks another that holds a value (measured); the walk's own perturbations run on every build in `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`; New agent (held here; live in `new_agent_holds_what_an_agent_needs_the_steps_and_one_form` and `an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs`) and the Pair page before and after its box is paired are walked as the setup's pages are, for no stage mark and for their foot (the operator's walk notes of 2026-11-29): put a stage mark back on a pane, and the walk names it (`the_walk_names_a_pane_without_a_status_or_with_a_filled_input` holds the case); put it back on the rail's tab, drop a page's foot or give the directories page another previous, and `every_pane_carries_its_backing_and_status_and_each_page_its_foot` fails (measured 2026-11-29); put a Pairing step back on the setup's rail, Models before Directories, the held setup command's pane back, or the image's setup script in a pane's text, and the same test fails (each measured 2026-11-24) |
-| a pull asked while one runs is queued and runs when the one before it ends; a queued pull is cancelled and never runs; an ask past the queue's eight is refused, writing nothing | perturbation in `src/model_pull_tests.rs`, `a_pull_asked_while_one_runs_is_queued_and_runs_next`, `a_queued_pull_is_cancelled_and_never_runs` and `an_ask_past_the_queues_bound_is_refused_writing_nothing`: refuse an ask while one runs, as before migration `0035`, and the second ask is refused; cancel only a running pull, and the queued one's cancel is refused; drop the bound, and the ask past it is queued |
+| with one download slot, a pull asked while one runs is queued and runs when the one before it ends; a queued pull is cancelled and never runs; an ask past the queue's eight is refused, writing nothing | perturbation in `src/model_pull_tests.rs`, `a_pull_asked_while_one_runs_is_queued_and_runs_next`, `a_queued_pull_is_cancelled_and_never_runs` and `an_ask_past_the_queues_bound_is_refused_writing_nothing`: refuse an ask while one runs, as before migration `0035`, and the second ask is refused; cancel only a running pull, and the queued one's cancel is refused; drop the bound, and the ask past it is queued |
+| three pulls download at once at the default and a fourth waits queued; a pull the running ones' owed bytes would overrun waits for space, saying so, and runs when one ends; a found part's check runs while every download slot is taken | perturbation in `src/setup_slots_tests.rs`, `three_pulls_download_at_once_and_a_fourth_waits_queued`, and `src/model_pull_tests.rs`, `a_pull_waits_for_the_space_the_running_ones_still_owe` and `a_found_parts_check_runs_while_a_download_runs`: read the bound as one, count no running pull's owed bytes, or start no check while the slots are taken, and each fails (measured 2026-11-29) |
+| a part whose check failed is drawn as its download, never as found; a re-pick cancels the pull it replaces, queued or running, and a pull another setup names stands | perturbation in `src/setup_slots_tests.rs`, `a_part_whose_check_failed_is_drawn_as_its_download` and `a_re_pick_cancels_the_pull_it_replaces`: mark a part found wherever its blob stands at its size, or cancel nothing at a re-pick, and each fails (measured 2026-11-29) |
 | a part found on this server is marked at once, provisionally, while its check runs, and never drawn as a download; a pick made while that check runs is taken and queued; Confirm says it waits while a pull is queued or runs, and names a failed check with its reason | perturbation in `src/setup_queue_tests.rs`, `a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_check_runs` and `a_failed_check_is_named_at_confirm`, a found blob's check held as a long one would be: refuse an ask while a pull runs, and the adapter's pick is refused; read no blob's metadata for the mark, and the found parts show a download's bar; let a running pull's model be read, and Confirm no longer names the check it waits on; read the pull's state alone, and the failed part goes unnamed |
 | a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused past a full queue, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, New agent's Finalize): answer the write's own answer as it stands, and each refusal is the bare text again |
 | New agent, by the start page's rule, refuses every name admin's name rule or the box's agent-creation rule refuses | perturbation in `src/setup_tests.rs`, one case per clause, each refused and opening no setup: an uppercase letter, a `-`, a `_`, a leading digit, one character, seventeen characters, each of the two names `weaver-admin-Spec` section 4 reserves whole, which the character rule admits, and `admin` and `stack`, the appliance's two folders, each refused with its own sentence; a name of sixteen characters opens one. `the_store_refuses_every_reserved_name_by_its_check` inserts each of the four past the page's rule: drop `admin` from `0034`'s CHECK, and its insert writes a row; drop it from the page's rule, and New agent's post takes it past the rule (both measured 2026-11-25). Drop a clause from the page's rule and its case meets the store's CHECK, which holds the same rule, and answers as a fault rather than a refusal; drop it from the CHECK too and its case opens a setup (each clause measured from the page, the reserved names from both). A name ending in one of section 4's reserved suffixes carries a `-`, so the character rule refuses it. Skip the rule at New agent, and an uppercase name meets only the store's CHECK, answered as a fault (measured 2026-11-24) |

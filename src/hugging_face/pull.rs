@@ -26,7 +26,7 @@
 //! partial is written while it is hashed. The digest is compared, and only
 //! a match renames the partial to its blob and links the snapshot.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,6 +60,13 @@ pub const BACKOFF: Duration = Duration::from_secs(5);
 /// nothing to wake the puller for it.
 pub const IDLE_RECHECK: Duration = Duration::from_secs(15);
 
+/// **How many pulls download at once by default** (Spec 2.15; the
+/// operator's ruling of 2026-11-29), `model_pulls_at_once` in the config.
+pub const PULLS_AT_ONCE: usize = 3;
+
+/// The most `model_pulls_at_once` may be, as the queue holds eight.
+pub const MAX_PULLS_AT_ONCE: usize = 8;
+
 /// How many redirects a fetch follows.
 const REDIRECTS: usize = 5;
 
@@ -76,6 +83,9 @@ pub struct Settings {
     pub free_space: fn(&Path) -> io::Result<u64>,
     /// How long an idle puller waits before it reads the store again.
     pub idle_recheck: Duration,
+    /// **How many pulls download at once**, and how many checks run at
+    /// once apart from them, 1 to [`MAX_PULLS_AT_ONCE`].
+    pub at_once: usize,
 }
 
 impl Default for Settings {
@@ -86,6 +96,7 @@ impl Default for Settings {
             backoff: BACKOFF,
             free_space: Cache::free_space,
             idle_recheck: IDLE_RECHECK,
+            at_once: PULLS_AT_ONCE,
         }
     }
 }
@@ -110,10 +121,23 @@ struct Inner {
     /// again, so the clear drops no id of a pull the puller may yet take.
     cancel: watch::Sender<HashSet<String>>,
     task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// **The pulls a task of the puller's holds**, each at its stage: a
+    /// pull is held by one task at a time.
+    held: std::sync::Mutex<HashMap<String, Stage>>,
+    /// The tasks the dispatcher spawned, stopped with it.
+    tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// How many cancels were signalled, for the tests: a signal the worker
     /// has already acted on leaves no id in `cancel`, and this count stays.
     #[cfg(test)]
     cancels_signalled: std::sync::atomic::AtomicUsize,
+}
+
+/// **What a task of the puller's does with its pull** (Spec 2.15): checks
+/// its found parts, apart from the download slots, or downloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Checking,
+    Downloading,
 }
 
 /// The puller: its task and the seam an ask wakes it through.
@@ -169,6 +193,8 @@ impl Puller {
             verified: Arc::new(Notify::new()),
             cancel: watch::Sender::new(HashSet::new()),
             task: std::sync::Mutex::new(None),
+            held: std::sync::Mutex::new(HashMap::new()),
+            tasks: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             cancels_signalled: std::sync::atomic::AtomicUsize::new(0),
         });
@@ -192,6 +218,9 @@ impl Puller {
     /// partial stays on disk for the next start.
     pub fn stop(&self) {
         if let Some(task) = self.inner.task.lock().unwrap().take() {
+            task.abort();
+        }
+        for task in self.inner.tasks.lock().unwrap().drain(..) {
             task.abort();
         }
     }
@@ -292,50 +321,322 @@ impl Puller {
     }
 }
 
+/// **The dispatcher** (Spec 2.15; the operator's ruling of 2026-11-29 that
+/// several downloads run at once): each round takes up a running pull no
+/// task holds, as a restart finds one, starts the checks of the queued
+/// pulls, at most `at_once` at once and apart from the download slots, and
+/// gives the oldest checked pulls a download slot each, while fewer than
+/// `at_once` download and the free space allows. Woken by an ask and by
+/// every task's end, or within `idle_recheck`.
 async fn work(inner: Arc<Inner>) {
     loop {
-        match inner.store.next_pull().await {
-            Ok(Some(pull)) => {
-                match run(&inner, &pull).await {
-                    Ok(()) => finish(&inner, &pull, None).await,
-                    Err(Ended::Failed(reason)) => {
-                        tracing::warn!("the pull {} failed: {reason}", pull.pull_id);
-                        finish(&inner, &pull, Some(&reason)).await;
-                    }
-                    Err(Ended::Store(e)) => {
-                        tracing::error!("the pull {} paused on the store: {e:#}", pull.pull_id);
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    }
-                    Err(Ended::Cancelled) => {
-                        tracing::info!("the pull {} stopped at an admin's cancel", pull.pull_id);
-                    }
-                }
-                inner
-                    .cancel
-                    .send_if_modified(|ids| ids.remove(&pull.pull_id));
-            }
-            Ok(None) => {
-                // Nothing runs, so every cancelled id is of a pull that has
-                // ended and never runs again: a cancel is signalled only for
-                // a pull the page read running, and the next read follows
-                // this.
-                inner.cancel.send_if_modified(|ids| {
-                    let held = !ids.is_empty();
-                    ids.clear();
-                    held
-                });
-                // Woken, or the store read again within `idle_recheck`: a
-                // pull whose ask's commit outlasted its read-back lands after
-                // the ask's wake, with nothing else to wake the puller.
-                let _ =
-                    tokio::time::timeout(inner.settings.idle_recheck, inner.wake.notified()).await;
+        if let Err(e) = dispatch(&inner).await {
+            tracing::error!("the puller could not read its pulls: {e:#}");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        if let Err(e) = prune_cancels(&inner).await {
+            tracing::error!("the puller could not read its cancelled pulls: {e:#}");
+        }
+        // Woken, or the store read again within `idle_recheck`: a pull
+        // whose ask's commit outlasted its read-back lands after the ask's
+        // wake, with nothing else to wake the puller.
+        let _ = tokio::time::timeout(inner.settings.idle_recheck, inner.wake.notified()).await;
+    }
+}
+
+/// How many pulls the puller's tasks hold at `stage`.
+fn holding(inner: &Inner, stage: Stage) -> usize {
+    inner
+        .held
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|s| **s == stage)
+        .count()
+}
+
+/// `pull_id` held at `stage`, where no task holds it: whether it was.
+fn hold(inner: &Inner, pull_id: &str, stage: Stage) -> bool {
+    let mut held = inner.held.lock().unwrap();
+    if held.contains_key(pull_id) {
+        return false;
+    }
+    held.insert(pull_id.to_owned(), stage);
+    true
+}
+
+/// **A task leaves its pull**: the hold and any cancel of it dropped, and
+/// the dispatcher woken to fill the place.
+fn leave(inner: &Inner, pull_id: &str) {
+    inner.held.lock().unwrap().remove(pull_id);
+    inner.cancel.send_if_modified(|ids| ids.remove(pull_id));
+    inner.wake.notify_one();
+}
+
+fn spawn(inner: &Arc<Inner>, task: impl std::future::Future<Output = ()> + Send + 'static) {
+    let handle = tokio::spawn(task);
+    let mut tasks = inner.tasks.lock().unwrap();
+    tasks.retain(|t| !t.is_finished());
+    tasks.push(handle);
+}
+
+/// One round of the dispatcher (its doc on [`work`]).
+async fn dispatch(inner: &Arc<Inner>) -> anyhow::Result<()> {
+    let at_once = inner.settings.at_once.clamp(1, MAX_PULLS_AT_ONCE);
+    for pull in inner.store.running_pulls().await? {
+        if hold(inner, &pull.pull_id, Stage::Downloading) {
+            spawn(inner, download_task(inner.clone(), pull));
+        }
+    }
+    for pull in inner.store.unchecked_pulls().await? {
+        if holding(inner, Stage::Checking) >= at_once {
+            break;
+        }
+        if hold(inner, &pull.pull_id, Stage::Checking) {
+            spawn(inner, check_task(inner.clone(), pull));
+        }
+    }
+    while holding(inner, Stage::Downloading) < at_once {
+        let Some(pull) = inner.store.next_checked_pull().await? else {
+            break;
+        };
+        if inner.held.lock().unwrap().contains_key(&pull.pull_id) {
+            break;
+        }
+        let why = wants_space(inner, &pull).await?;
+        if why != pull.waiting_for {
+            inner
+                .store
+                .pull_waits(&pull.pull_id, why.as_deref())
+                .await?;
+        }
+        if why.is_some() || !hold(inner, &pull.pull_id, Stage::Downloading) {
+            break;
+        }
+        match inner.store.start_pull(&pull.pull_id, at_once).await {
+            Ok(true) => spawn(inner, download_task(inner.clone(), pull)),
+            Ok(false) => {
+                inner.held.lock().unwrap().remove(&pull.pull_id);
+                break;
             }
             Err(e) => {
-                tracing::error!("the puller could not read the running pull: {e:#}");
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                inner.held.lock().unwrap().remove(&pull.pull_id);
+                return Err(e);
             }
         }
     }
+    Ok(())
+}
+
+/// **Cancels of pulls that have ended dropped**: an id no task holds whose
+/// row no longer waits or runs. One whose row still waits or runs, its
+/// cancel's write lost, stays, so the task that takes it stops once and
+/// leaves it, and the pull is taken again from where it stands.
+async fn prune_cancels(inner: &Inner) -> anyhow::Result<()> {
+    let ids: Vec<String> = inner.cancel.borrow().iter().cloned().collect();
+    for id in ids {
+        if inner.held.lock().unwrap().contains_key(&id) {
+            continue;
+        }
+        let live = inner
+            .store
+            .pull(&id)
+            .await?
+            .is_some_and(|p| matches!(p.state.as_str(), "queued" | "running"));
+        if !live {
+            inner.cancel.send_if_modified(|ids| ids.remove(&id));
+        }
+    }
+    Ok(())
+}
+
+/// **The bytes a pull still owes the cache**: each file not yet verified,
+/// less what its partial holds, a blob two paths share counted once.
+fn still_owed(cache: &Cache, repo: &RepoId, files: &[PullFile]) -> u64 {
+    let mut counted = HashSet::new();
+    files
+        .iter()
+        .filter(|f| f.source.is_none() && counted.insert(f.file.blob().to_owned()))
+        .map(|f| {
+            let held = cache
+                .incomplete(repo, f.file.blob())
+                .ok()
+                .and_then(|p| std::fs::symlink_metadata(p).ok())
+                .filter(|m| m.is_file())
+                .map_or(0, |m| m.len());
+            f.file.size.saturating_sub(held)
+        })
+        .fold(0, u64::saturating_add)
+}
+
+/// Bytes as gigabytes, for a reason a person reads.
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+/// **Why `pull` waits for its download slot**, or none (Spec 2.15):
+///
+/// - **a file a running pull still downloads**, the same blob of the same
+///   repository, since its partial is the one file both would write: the
+///   pull waits for that one to end, then finds the blob by its kept check;
+/// - **the space**: a pull takes a download slot only where the free space,
+///   less the bytes the running pulls still owe, covers its own. With
+///   nothing running it is never held back here: its step 3 refuses it
+///   with its reason where the disk is too small.
+async fn wants_space(inner: &Inner, pull: &Pull) -> anyhow::Result<Option<String>> {
+    let (Some(cache), Some(repo)) = (inner.cache.as_ref(), RepoId::parse(&pull.repository)) else {
+        return Ok(None);
+    };
+    let mine = inner.store.pull_files(&pull.pull_id).await?;
+    let blobs_of = |files: &[PullFile]| -> HashSet<String> {
+        files
+            .iter()
+            .filter(|f| f.source.is_none())
+            .map(|f| f.file.blob().to_owned())
+            .collect()
+    };
+    let wanted = blobs_of(&mine);
+    let mut owed = 0u64;
+    for running in inner.store.running_pulls().await? {
+        let Some(theirs) = RepoId::parse(&running.repository) else {
+            continue;
+        };
+        let files = inner.store.pull_files(&running.pull_id).await?;
+        if theirs == repo && !blobs_of(&files).is_disjoint(&wanted) {
+            return Ok(Some(format!(
+                "waits for the download {} of the same file to end, then finds it in the cache",
+                running.pull_id
+            )));
+        }
+        owed = owed.saturating_add(still_owed(cache, &theirs, &files));
+    }
+    if owed == 0 {
+        return Ok(None);
+    }
+    let need = still_owed(cache, &repo, &mine);
+    let blobs = cache.blobs(&repo);
+    cache.ensure_dir(&blobs)?;
+    let free = (inner.settings.free_space)(&blobs)?;
+    Ok((free.saturating_sub(owed) < need).then(|| {
+        format!(
+            "waits for space: {} still owed to the downloads that run, and it needs {} of the {} free",
+            gigabytes(owed),
+            gigabytes(need),
+            gigabytes(free)
+        )
+    }))
+}
+
+/// **A pull's check stage**, on a task of its own: its found parts checked
+/// and recorded, and each other part marked to be fetched. A pull whose
+/// every part was found ends verified here and takes no download slot.
+async fn check_task(inner: Arc<Inner>, pull: Pull) {
+    match check(&inner, &pull).await {
+        Ok(true) => finish(&inner, &pull, None).await,
+        Ok(false) => {
+            while let Err(e) = inner.store.pull_checked(&pull.pull_id).await {
+                tracing::error!(
+                    "the check of the pull {} was not written: {e:#}",
+                    pull.pull_id
+                );
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+        Err(Ended::Failed(reason)) => {
+            tracing::warn!("the pull {} failed: {reason}", pull.pull_id);
+            finish(&inner, &pull, Some(&reason)).await;
+        }
+        Err(Ended::Store(e)) => {
+            tracing::error!(
+                "the check of the pull {} paused on the store: {e:#}",
+                pull.pull_id
+            );
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        Err(Ended::Cancelled) => {
+            tracing::info!("the pull {} stopped at an admin's cancel", pull.pull_id);
+        }
+    }
+    leave(&inner, &pull.pull_id);
+}
+
+/// **A pull's download**, on a task of its own holding a download slot.
+async fn download_task(inner: Arc<Inner>, pull: Pull) {
+    match run(&inner, &pull).await {
+        Ok(()) => finish(&inner, &pull, None).await,
+        Err(Ended::Failed(reason)) => {
+            tracing::warn!("the pull {} failed: {reason}", pull.pull_id);
+            finish(&inner, &pull, Some(&reason)).await;
+        }
+        Err(Ended::Store(e)) => {
+            tracing::error!("the pull {} paused on the store: {e:#}", pull.pull_id);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        Err(Ended::Cancelled) => {
+            tracing::info!("the pull {} stopped at an admin's cancel", pull.pull_id);
+        }
+    }
+    leave(&inner, &pull.pull_id);
+}
+
+/// The cache and the repository a pull runs against, and its commit
+/// checked.
+fn prepared<'a>(inner: &'a Inner, pull: &Pull) -> Result<(&'a Cache, RepoId), Ended> {
+    let cache = inner
+        .cache
+        .as_ref()
+        .ok_or_else(|| failed("no model_cache is set, so the pull cannot run"))?;
+    let repo = RepoId::parse(&pull.repository)
+        .ok_or_else(|| failed("the pull's repository is not of its shape"))?;
+    if !is_commit(&pull.commit) {
+        return Err(failed("the pull names no commit"));
+    }
+    Ok((cache, repo))
+}
+
+/// **The check stage's work**: step 1 and step 2 for each file not yet
+/// verified. Whether every part was found.
+async fn check(inner: &Inner, pull: &Pull) -> Result<bool, Ended> {
+    let (cache, repo) = prepared(inner, pull)?;
+    let cancel = inner.cancel.subscribe();
+    let files = inner.store.pull_files(&pull.pull_id).await?;
+    let mut every = true;
+    for done in files.iter().filter(|f| f.source.is_none()) {
+        let file = &done.file;
+        if is_cancelled(&cancel, pull) {
+            return Err(Ended::Cancelled);
+        }
+        if !is_repo_path(&file.path) {
+            return Err(failed(format!(
+                "{:?} is not a file's path in a repository",
+                file.path
+            )));
+        }
+        let blobs = cache.blobs(&repo);
+        cache
+            .ensure_dir(&blobs)
+            .map_err(|e| failed(format!("{}: {e:#}", file.path)))?;
+        if done.fetching {
+            every = false;
+            continue;
+        }
+        match found(&inner.store, cache, &repo, pull, file, &cancel, true).await? {
+            Some(sha256) => {
+                inner
+                    .store
+                    .pull_file_done(&pull.pull_id, &file.path, &sha256, Source::Found)
+                    .await?;
+            }
+            None => {
+                inner
+                    .store
+                    .pull_file_fetching(&pull.pull_id, &file.path)
+                    .await?;
+                every = false;
+            }
+        }
+    }
+    Ok(every)
 }
 
 async fn finish(inner: &Inner, pull: &Pull, reason: Option<&str>) {
@@ -380,15 +681,7 @@ async fn token(inner: &Inner, pull: &Pull) -> Result<Option<Token>, Ended> {
 }
 
 async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
-    let cache = inner
-        .cache
-        .as_ref()
-        .ok_or_else(|| failed("no model_cache is set, so the pull cannot run"))?;
-    let repo = RepoId::parse(&pull.repository)
-        .ok_or_else(|| failed("the pull's repository is not of its shape"))?;
-    if !is_commit(&pull.commit) {
-        return Err(failed("the pull names no commit"));
-    }
+    let (cache, repo) = prepared(inner, pull)?;
     let mut cancel = inner.cancel.subscribe();
     let files = inner.store.pull_files(&pull.pull_id).await?;
     let pending: Vec<&PullFile> = files.iter().filter(|f| f.source.is_none()).collect();
@@ -410,13 +703,32 @@ async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
         cache
             .ensure_dir(&blobs)
             .map_err(|e| failed(format!("{}: {e:#}", file.path)))?;
-        // Step 2: a blob that stands and hashes right is found.
-        if let Some(sha256) = found(&inner.store, cache, &repo, pull, file, &cancel).await? {
+        // Step 2: a blob that stands and hashes right is found. A part the
+        // check stage found wanting is not hashed again, but its blob's
+        // kept check is read, so a blob another pull downloaded while this
+        // one waited is found and not fetched twice.
+        if let Some(sha256) = found(
+            &inner.store,
+            cache,
+            &repo,
+            pull,
+            file,
+            &cancel,
+            !done.fetching,
+        )
+        .await?
+        {
             inner
                 .store
                 .pull_file_done(&pull.pull_id, &file.path, &sha256, Source::Found)
                 .await?;
             continue;
+        }
+        if !done.fetching {
+            inner
+                .store
+                .pull_file_fetching(&pull.pull_id, &file.path)
+                .await?;
         }
         // Step 3: the free space against every byte that remains.
         let remaining = remaining(cache, &repo, &pending[at..]);
@@ -523,6 +835,7 @@ async fn found(
     pull: &Pull,
     file: &RepoFile,
     cancel: &watch::Receiver<HashSet<String>>,
+    hash: bool,
 ) -> Result<Option<String>, Ended> {
     let id = file.blob().to_owned();
     let mut blob = match cache.open(repo, &id) {
@@ -544,6 +857,9 @@ async fn found(
             .link(repo, &pull.commit, &file.path, &id)
             .map_err(|e| failed(format!("{}: {e:#}", file.path)))?;
         return Ok(Some(sha256));
+    }
+    if !hash {
+        return Ok(None);
     }
     let (size, in_git) = (file.size, file.in_git());
     #[cfg(test)]
@@ -602,8 +918,9 @@ async fn keep_check(store: &Store, repo: &RepoId, id: &str, print: &str, sha256:
 pub(crate) static HASHED_PARTIALS: std::sync::Mutex<Vec<PathBuf>> =
     std::sync::Mutex::new(Vec::new());
 
-/// **The hashes a test holds once they finish**, by the path hashed:
-/// whether the hold was reached, and whether the test has released it. A
+/// **The hashes a test holds once they finish**, by the path hashed or a
+/// directory above it: whether the hold was reached, and whether the test
+/// has released it. A
 /// fixture hashes too fast for a test to time a cancel into it, so a test
 /// holds the hash's end as a long hash would, on the blocking thread the
 /// hash runs on, within ten seconds.
@@ -623,7 +940,7 @@ fn hold_after_hash(path: &Path) {
         .lock()
         .unwrap()
         .iter()
-        .find(|(hashed, _)| hashed.as_path() == path)
+        .find(|(hashed, _)| path.starts_with(hashed))
         .map(|(_, held)| held.clone());
     if let Some(held) = held {
         held.0.store(true, Ordering::SeqCst);

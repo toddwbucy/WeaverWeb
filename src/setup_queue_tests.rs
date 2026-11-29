@@ -73,10 +73,11 @@ async fn second_setup(rig: &Rig, ada: &str, name: &str) -> String {
 /// its check runs; Confirm waits for the check and stands once it passes**
 /// (the operator's rulings of 2026-11-29): a second setup's pick of a
 /// decoder the cache holds shows its parts found, provisionally, while the
-/// first part's check is held, and no download's bar; the adapter's pick
-/// is taken (303) and queued behind it; Confirm names the decoder's check
-/// and the adapter's queue as what it waits on. Once the check passes, the
-/// marks read checked and Confirm waits on neither.
+/// first part's check is held, and no download's bar, the decoder's pull
+/// waiting queued since a check takes no download slot; the adapter's pick
+/// is taken (303) and downloads beside the check; Confirm names the
+/// decoder's check and the adapter's download as what it waits on. Once
+/// both end, the marks read checked and Confirm waits on neither.
 ///
 /// Perturbations: refuse an ask while a pull runs, and the adapter's pick
 /// is refused; read no blob's metadata for the mark, and the found parts
@@ -109,7 +110,9 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
     decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await).await;
     reached(&held).await;
     let decoder = pull_of(s, &setup, "decoder").await;
-    assert_eq!(s.pull(&decoder).await.unwrap().unwrap().state, "running");
+    // A check takes no download slot: the pull waits queued while its
+    // found parts are checked (Spec 2.15).
+    assert_eq!(s.pull(&decoder).await.unwrap().unwrap().state, "queued");
     let pane = fragment(&rig, &setup, &ada).await;
     assert!(
         pane.contains("provisional: on this server, its SHA-256 being checked"),
@@ -129,7 +132,16 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
             "a found part drawn as a download: {pane}"
         );
     }
-    // The adapter's pick is taken while the check runs, and queued.
+    // The adapter's pick is taken while the check runs, and downloads
+    // beside it, since a check takes no download slot (Spec 2.15): held at
+    // its download's start.
+    let downloading = hold_check(
+        cache
+            .blobs(&RepoId::parse("org/adapter").unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf(),
+    );
     let (status, body) = post_pick(
         &rig,
         &ada,
@@ -145,12 +157,9 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let adapter = pull_of(s, &setup, "adapter").await;
-    assert_eq!(s.pull(&adapter).await.unwrap().unwrap().state, "queued");
-    let pane = fragment(&rig, &setup, &ada).await;
-    assert!(
-        pane.contains("waits in the queue behind one download, and runs when it ends"),
-        "{pane}"
-    );
+    reached(&downloading).await;
+    assert_eq!(s.pull(&adapter).await.unwrap().unwrap().state, "running");
+    assert_eq!(s.pull(&decoder).await.unwrap().unwrap().state, "queued");
     // Confirm waits on both, and says so.
     let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
     assert!(
@@ -161,13 +170,14 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
     );
     assert!(
         confirm.contains(&format!(
-            "the adapter's download {adapter} waits in the queue, and Confirm waits for it"
+            "the adapter's files are still being downloaded or checked ({adapter}), and Confirm waits until every check has passed"
         )),
         "{confirm}"
     );
-    // The check passes, the adapter's pull runs, and Confirm waits on
+    // The check passes, the adapter's download ends, and Confirm waits on
     // neither.
     held.1.store(true, Ordering::SeqCst);
+    downloading.1.store(true, Ordering::SeqCst);
     assert_eq!(ended(s, &decoder).await, "verified");
     assert_eq!(ended(s, &adapter).await, "verified");
     let pane = fragment(&rig, &setup, &ada).await;

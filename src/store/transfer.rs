@@ -214,6 +214,34 @@ impl Store {
         .rows_affected())
     }
 
+    /// **The agent's admin credential's fingerprint**, which Confirm
+    /// describes the plan for, as the box's own ask would be described.
+    pub async fn admin_fingerprint(
+        &self,
+        agent: &crate::store::AgentId,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT admin_fingerprint FROM agent WHERE agent_id = $1")
+                .bind(agent.as_str())
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    /// **A transfer's state and reason** as the store holds them.
+    pub async fn transfer_state(&self, transfer_id: &str) -> anyhow::Result<Option<Landed>> {
+        Ok(
+            sqlx::query("SELECT state, reason FROM setup_transfer WHERE transfer_id = $1")
+                .bind(transfer_id)
+                .fetch_optional(&self.pool)
+                .await?
+                .map(|row| Landed {
+                    state: row.get("state"),
+                    reason: row.get("reason"),
+                }),
+        )
+    }
+
     /// **The setup's latest transfer** with its file rows, by path.
     pub async fn transfer_of(&self, setup_id: &str) -> anyhow::Result<Option<Transfer>> {
         let Some(row) = sqlx::query(

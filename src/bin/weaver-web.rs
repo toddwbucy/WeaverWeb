@@ -573,6 +573,9 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                     listener: link.clone(),
                     authority: authority.clone(),
                 }),
+                // **Confirm's transfer** (Spec 6.2, 8.3), asked of the
+                // agent's admin connection the listener holds.
+                transfers: std::sync::Arc::new(link.clone()),
             }),
         ))
         // **The register of agents through the server** (Spec 2.13): the

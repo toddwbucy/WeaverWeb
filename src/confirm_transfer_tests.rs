@@ -1,0 +1,546 @@
+//! conforms: web-confirm-writes-the-tuple-only-once-every-file-stands-on-the-models-disk
+//!
+//! **Confirm's transfer through the page** (Spec 6.2, steps 1 to 5): a
+//! stand-in for the listener's transfer, which answers at once, holds the
+//! end for the test to give, delegates to a real listener, or stands for an
+//! admin link down or a transfer not offered. The tests post Confirm
+//! through the router and read the store and the page. No test reaches an
+//! agent or a box.
+
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use tokio::sync::oneshot;
+
+use crate::hugging_face::base_identity::BaseIdentities;
+use crate::setup_models_tests::{rig_boxed, setup_of};
+use crate::setup_place_tests::{Reported, post, read, to_confirm};
+use crate::setup_tests::{Rig, audited};
+
+use crate::link::frames::{Described, TransferFile, TransferProgress, transfer_result};
+use crate::link::listener::{Listener, TransferAskError, TransferOffer};
+use crate::link::transfers::{TransferAsk, TransferEnd};
+use crate::store::{AgentId, Store};
+
+/// **What the stand-in does when Confirm asks.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Every file of the plan `found`, landed and answered at once.
+    Instant,
+    /// The end held until the test gives it with [`Stand::release`].
+    Held,
+    /// The real listener's transfer, for a test end to end.
+    Listener,
+    /// No admin connection.
+    Down,
+    /// Connected and taking no transfer, with the hello's word.
+    NotOffered(Option<String>),
+}
+
+/// A transfer held, its plan's files and its waiter.
+struct Held {
+    transfer: String,
+    files: Vec<TransferFile>,
+    end: oneshot::Sender<TransferEnd>,
+}
+
+/// **The stand-in for the listener's transfer** in the setup pages' tests.
+pub(crate) struct Stand {
+    store: Store,
+    listener: Option<Listener>,
+    mode: Mutex<Mode>,
+    held: Mutex<Option<Held>>,
+    progress: Mutex<Option<(String, Vec<TransferProgress>)>>,
+    asked: AtomicUsize,
+}
+
+impl Stand {
+    /// A stand-in answering at once, over `listener` where a test turns it
+    /// to [`Mode::Listener`].
+    pub(crate) fn new(store: &Store, listener: Option<Listener>) -> Arc<Stand> {
+        Arc::new(Stand {
+            store: store.clone(),
+            listener,
+            mode: Mutex::new(Mode::Instant),
+            held: Mutex::new(None),
+            progress: Mutex::new(None),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    pub(crate) fn set(&self, mode: Mode) {
+        *self.mode.lock().unwrap() = mode;
+    }
+
+    /// How many transfers were asked of it.
+    pub(crate) fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    /// The held transfer's progress, as admin-con would send it: `done`
+    /// bytes of every file of its plan.
+    pub(crate) fn report_progress(&self, done: u64) {
+        let held = self.held.lock().unwrap();
+        let held = held.as_ref().expect("a transfer is held");
+        let files = held
+            .files
+            .iter()
+            .map(|f| TransferProgress {
+                blob: f.blob.clone(),
+                bytes: f.bytes,
+                done: done.min(f.bytes),
+            })
+            .collect();
+        *self.progress.lock().unwrap() = Some((held.transfer.clone(), files));
+    }
+
+    /// **The held transfer's end**, landed as the listener lands it and
+    /// then heard: `done` with every file `pulled`, or, with `failed`, the
+    /// first file failed for `why`.
+    pub(crate) async fn release(&self, failed: Option<&str>) {
+        let held = self
+            .held
+            .lock()
+            .unwrap()
+            .take()
+            .expect("a transfer is held");
+        *self.progress.lock().unwrap() = None;
+        let mut files = held.files;
+        for f in &mut files {
+            f.result = transfer_result::PULLED.to_owned();
+        }
+        let outcome = match failed {
+            Some(why) => {
+                files[0].result = transfer_result::FAILED.to_owned();
+                files[0].reason = Some(why.to_owned());
+                "failed"
+            }
+            None => "done",
+        };
+        self.store
+            .land_transfer(&held.transfer, outcome, None, &files)
+            .await
+            .unwrap();
+        let _ = held.end.send(TransferEnd::Done {
+            outcome: outcome.to_owned(),
+            reason: None,
+            files,
+        });
+    }
+}
+
+/// Every file of the plan as admin-con would name it, `found`.
+fn plan_files(described: &Described) -> Vec<TransferFile> {
+    described
+        .models
+        .iter()
+        .flat_map(|models| models.values())
+        .flat_map(|model| {
+            model.files.iter().map(|f| TransferFile {
+                path: format!("{}/{}", model.repository, f.path),
+                blob: f.blob.clone(),
+                bytes: f.bytes,
+                sha256: Some(f.sha256.clone().unwrap_or_else(|| f.blob.clone())),
+                result: transfer_result::FOUND.to_owned(),
+                reason: None,
+            })
+        })
+        .collect()
+}
+
+impl TransferAsk for Stand {
+    fn offer(&self, agent: &AgentId) -> TransferOffer {
+        match self.mode.lock().unwrap().clone() {
+            Mode::Down => TransferOffer::NotConnected,
+            Mode::NotOffered(word) => TransferOffer::NotOffered(word),
+            Mode::Listener => self.listener.as_ref().expect("a listener").offer(agent),
+            Mode::Instant | Mode::Held => TransferOffer::Offered,
+        }
+    }
+
+    fn ask(
+        &self,
+        agent: &AgentId,
+        setup: &str,
+        transfer: &str,
+        described: Described,
+    ) -> Result<oneshot::Receiver<TransferEnd>, TransferAskError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let mode = self.mode.lock().unwrap().clone();
+        match mode {
+            Mode::Down => Err(TransferAskError::NotConnected),
+            Mode::NotOffered(word) => Err(TransferAskError::NotOffered(word)),
+            Mode::Listener => self
+                .listener
+                .as_ref()
+                .expect("a listener")
+                .ask(agent, setup, transfer, described),
+            Mode::Held => {
+                let (end, heard) = oneshot::channel();
+                let mut held = self.held.lock().unwrap();
+                if held.is_some() {
+                    return Err(TransferAskError::Running);
+                }
+                *held = Some(Held {
+                    transfer: transfer.to_owned(),
+                    files: plan_files(&described),
+                    end,
+                });
+                Ok(heard)
+            }
+            Mode::Instant => {
+                let (end, heard) = oneshot::channel();
+                let (store, transfer, files) = (
+                    self.store.clone(),
+                    transfer.to_owned(),
+                    plan_files(&described),
+                );
+                tokio::spawn(async move {
+                    store
+                        .land_transfer(&transfer, "done", None, &files)
+                        .await
+                        .unwrap();
+                    let _ = end.send(TransferEnd::Done {
+                        outcome: "done".to_owned(),
+                        reason: None,
+                        files,
+                    });
+                });
+                Ok(heard)
+            }
+        }
+    }
+
+    fn progress(&self, agent: &AgentId) -> Option<(String, Vec<TransferProgress>)> {
+        if *self.mode.lock().unwrap() == Mode::Listener {
+            return self.listener.as_ref().expect("a listener").progress(agent);
+        }
+        self.progress.lock().unwrap().clone()
+    }
+}
+
+/// **Confirm's tuple, once its transfer's end is landed**: the setup
+/// confirmed within ten seconds of the post, which answers at once.
+pub(crate) async fn tuple_written(s: &Store, setup: &str) {
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = s.setup(setup).await.unwrap().expect("the setup").state;
+        if state == "confirmed" {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the setup {setup} is {state} ten seconds after Confirm"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The first record's outcome of the latest Confirm, once written: `ok`,
+/// `failed` or none yet.
+async fn last_outcome(s: &Store) -> Option<bool> {
+    let outcome: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT o.outcome FROM (SELECT audit_id FROM audit WHERE action = 'setup confirm' \
+         AND target_kind = 'setup' AND answers IS NULL AND outcome IS NULL AND refusal IS NULL \
+         ORDER BY at DESC LIMIT 1) f LEFT JOIN audit o ON o.answers = f.audit_id",
+    )
+    .fetch_optional(&s.pool)
+    .await
+    .unwrap();
+    outcome.flatten().map(|o| o == "ok")
+}
+
+/// A rig and a setup brought to Confirm, its picks verified and every
+/// member read: the rig, its stand-in, the admin's session, the setup and
+/// the version Confirm names.
+async fn at_confirm() -> Option<(Rig, String, String, i64, Box<dyn std::any::Any>)> {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(crate::setup_place_tests::laid_pairing_report());
+    let (rig, fake, _, cache) = rig_boxed(true, reported.clone()).await?;
+    let identities = BaseIdentities::start(
+        rig.store().clone(),
+        rig.puller.cache().cloned(),
+        rig.puller.verified(),
+    );
+    let (ada, _) = setup_of(&rig, "bob").await;
+    let (setup, version) = to_confirm(&rig, &reported, &ada, "karl", false, false).await;
+    Some((
+        rig,
+        ada,
+        setup,
+        version,
+        Box::new((fake, cache, identities, reported)),
+    ))
+}
+
+/// **Confirm writes the tuple only once its transfer's end is landed
+/// `done`** (Spec 6.2, steps 2 to 4): with the transfer held, Confirm's post
+/// answers at once and leads back to Confirm, the setup open, no tuple, the
+/// first record with no outcome, the pane drawing each file's bar and
+/// re-fetching it, and no form; a second post while it runs is refused
+/// saying so, asking and recording nothing. Once the end is landed `done`, the tuple is
+/// written, the outcome is `ok`, and the fragment leads to the build page.
+///
+/// Perturbation: write the tuple at the post, not at the end, and the
+/// setup is confirmed while the transfer runs.
+#[tokio::test]
+async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    rig.transfers.set(Mode::Held);
+    let version = version.to_string();
+    let (status, body, location) =
+        post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        location.as_deref(),
+        Some(format!("/setup/{setup}/confirm").as_str())
+    );
+    assert_eq!(rig.transfers.asked(), 1);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+    assert_eq!(last_outcome(s).await, None, "the outcome waits for the end");
+    assert_eq!(
+        s.transfer_of(&setup).await.unwrap().unwrap().state,
+        "running"
+    );
+
+    rig.transfers.report_progress(3);
+    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(
+        page.contains(r#"hx-get="/setup/"#) && page.contains("/confirm/transfer\""),
+        "{page}"
+    );
+    assert!(page.contains("<progress value=\"3\""), "{page}");
+    assert!(page.contains(">running<"), "{page}");
+    assert!(
+        !page.contains(r#"name="version""#),
+        "no form while it runs: {page}"
+    );
+
+    let records = audited(s, "setup confirm").await;
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("already being copied"), "{body}");
+    assert_eq!(rig.transfers.asked(), 1, "a second post asks nothing");
+    assert_eq!(
+        audited(s, "setup confirm").await,
+        records,
+        "and records nothing"
+    );
+
+    rig.transfers.release(None).await;
+    tuple_written(s, &setup).await;
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_some());
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while last_outcome(s).await != Some(true) {
+        assert!(std::time::Instant::now() < until, "the outcome is ok");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (status, headers, _) = crate::admin_tests::send_as(
+        &rig.app,
+        "GET",
+        &format!("/setup/{setup}/confirm/transfer"),
+        None,
+        &ada,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get("HX-Redirect").and_then(|v| v.to_str().ok()),
+        Some(format!("/setup/{setup}/build").as_str())
+    );
+}
+
+/// **A failed file is named and the setup stays open; Confirm again
+/// resumes** (Spec 6.2, step 4): the held transfer ended with its first file
+/// failed writes no tuple, its outcome `failed`, and the page names the
+/// file's reason, offers "Confirm again" and stops re-fetching; Confirm
+/// again, answered at once, writes the tuple.
+#[tokio::test]
+async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    rig.transfers.set(Mode::Held);
+    let version = version.to_string();
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    rig.transfers
+        .release(Some("the blob's SHA-256 did not match"))
+        .await;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while last_outcome(s).await != Some(false) {
+        assert!(std::time::Instant::now() < until, "the outcome is failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(page.contains("the blob's SHA-256 did not match"), "{page}");
+    assert!(page.contains(">failed<"), "{page}");
+    assert!(page.contains("Confirm again"), "{page}");
+    assert!(
+        !page.contains("/confirm/transfer\""),
+        "no re-fetch once ended: {page}"
+    );
+
+    rig.transfers.set(Mode::Instant);
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
+    assert_eq!(rig.transfers.asked(), 2);
+}
+
+/// **Confirm with the admin link down, or a transfer not offered, writes
+/// nothing** (Spec 6.2, step 2): each post is refused before any record,
+/// saying the link is down, or naming admin-con's reason and `admin-con
+/// setup pull`; no transfer row, no tuple and no ask; and the page says so
+/// beside Confirm's button.
+#[tokio::test]
+async fn confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    let version = version.to_string();
+    let before = audited(s, "setup confirm").await;
+    rig.transfers.set(Mode::Down);
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("admin link is down"), "{body}");
+    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(page.contains("admin link is down"), "{page}");
+
+    rig.transfers
+        .set(Mode::NotOffered(Some("missing".to_owned())));
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("its models directory does not exist"),
+        "{body}"
+    );
+    assert!(body.contains("admin-con setup pull"), "{body}");
+
+    assert_eq!(audited(s, "setup confirm").await, before, "no record");
+    assert_eq!(rig.transfers.asked(), 0);
+    assert!(s.transfer_of(&setup).await.unwrap().is_none());
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+}
+
+/// **A setup whose version moved during the transfer is refused as stale**
+/// (Spec 6.2, step 4): with the transfer held, the placement kept again
+/// moves the version; the end landed `done` writes no tuple, its outcome
+/// `failed`.
+#[tokio::test]
+async fn a_version_moved_during_the_transfer_writes_no_tuple() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    rig.transfers.set(Mode::Held);
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    sqlx::query("UPDATE agent_setup SET version = version + 1 WHERE setup_id = $1")
+        .bind(&setup)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    rig.transfers.release(None).await;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while last_outcome(s).await != Some(false) {
+        assert!(std::time::Instant::now() < until, "the outcome is failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+}
+
+/// **The tuple's write after the transfer re-checks the admin's grant, not
+/// their session** (Spec 6.2, the election of 2026-11-29): with the transfer
+/// held, the poster's session closed, as the gate closes one gone idle, the
+/// end landed `done` writes the tuple; in a second setup, the poster's admin
+/// grant withdrawn while its transfer runs, the end writes none, its
+/// outcome `failed`.
+///
+/// Perturbation: check the session as before, and the first tuple is not
+/// written.
+#[tokio::test]
+async fn a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    rig.transfers.set(Mode::Held);
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let person: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE session SET closed_at = now() WHERE person_id = $1")
+        .bind(&person)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    rig.transfers.release(None).await;
+    tuple_written(s, &setup).await;
+
+    // A second admin keeps the store's last-admin rule while the first's
+    // grant is withdrawn.
+    let (_, bob) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "bob",
+    )
+    .await;
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(crate::setup_place_tests::laid_pairing_report());
+    let (second, version) = to_confirm(&rig, &reported, &bob, "lena", false, false).await;
+    let (status, body, _) = post(
+        &rig,
+        &bob,
+        &second,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    sqlx::query(
+        "UPDATE role_grant SET revoked_at = now() WHERE person_id = \
+         (SELECT person_id FROM person WHERE name = 'bob') AND role = 'admin'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    rig.transfers.release(None).await;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while last_outcome(s).await != Some(false) {
+        assert!(std::time::Instant::now() < until, "the outcome is failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(s.setup(&second).await.unwrap().unwrap().state, "open");
+    assert!(s.deployment_tuple(&second).await.unwrap().is_none());
+}

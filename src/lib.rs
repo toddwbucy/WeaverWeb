@@ -22,6 +22,8 @@ pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
 pub mod config;
+#[cfg(all(test, feature = "passkeys"))]
+mod confirm_transfer_tests;
 pub(crate) mod deadline;
 pub mod declaration;
 #[cfg(all(test, feature = "passkeys"))]

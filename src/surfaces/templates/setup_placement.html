@@ -4,7 +4,7 @@
     the devices in one form, each held to its source; the model's layers from
     the decoder's header and pick; another shard order and the fit, unbuilt.
     A held pane says what it waits on and holds no input. -#}
-<form method="post" action="/setup/{{ frame.setup_id }}/placement" class="stack">
+<form method="post" action="/setup/{{ frame.setup_id }}/placement" hx-post="/setup/{{ frame.setup_id }}/placement" hx-target="#refusal" hx-swap="innerHTML" class="stack">
 <input type="hidden" name="version" value="{{ version }}">
 <section class="pane">
   <header><span class="stage"><b>1</b> Declare</span><h2>The context length</h2><span class="backing built">built</span><span class="status {{ context.status }}">{{ context.status }}</span><span class="source">the setup, bounded by the box's max-tokens-per-turn and the decoder's header</span></header>

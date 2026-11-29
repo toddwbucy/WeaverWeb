@@ -41,7 +41,7 @@
     </tbody>
   </table>
   {%- else if unread.is_empty() %}
-  <form method="post" action="/setup/{{ frame.setup_id }}/confirm">
+  <form method="post" action="/setup/{{ frame.setup_id }}/confirm" hx-post="/setup/{{ frame.setup_id }}/confirm" hx-target="#refusal" hx-swap="innerHTML">
     <input type="hidden" name="version" value="{{ version }}">
     <p>Confirm writes the deployment tuple from the members above, once, and the setup never changes after.</p>
     <button type="submit">Confirm</button>

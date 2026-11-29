@@ -40,12 +40,14 @@
 
 use askama::Template;
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
 
+use super::refusal::{Here, on_the_page};
 use super::{
     Frame, MALFORMED_SETUP, Page, Seams, admin_read, declaration_state, frame, landed, when,
 };
@@ -108,9 +110,21 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(setup): Path<String>,
-                      Form(fields): Form<Vec<(String, String)>>| {
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
                     let seams = pick_seams.clone();
-                    async move { pick(store, &seams, headers, &setup, fields).await }
+                    async move {
+                        let (answer, here) = match fields {
+                            Ok(Form(fields)) => {
+                                let here = posted_from(&fields);
+                                let answer =
+                                    pick(store.clone(), &seams, headers.clone(), &setup, fields)
+                                        .await;
+                                (answer, here)
+                            }
+                            Err(rejected) => (rejected.into_response(), Page::Models),
+                        };
+                        on_the_page(store, &seams, headers, &setup, Here::Setup(here), answer).await
+                    }
                 },
             ),
         )
@@ -141,9 +155,19 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(setup): Path<String>,
-                      Form(fields): Form<Vec<(String, String)>>| {
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
                     let seams = drop_seams.clone();
-                    async move { drop_adapter(store, &seams, headers, &setup, fields).await }
+                    async move {
+                        let answer = match fields {
+                            Ok(Form(fields)) => {
+                                drop_adapter(store.clone(), &seams, headers.clone(), &setup, fields)
+                                    .await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        let here = Here::Setup(Page::Adapter);
+                        on_the_page(store, &seams, headers, &setup, here, answer).await
+                    }
                 },
             ),
         )
@@ -474,6 +498,32 @@ fn no_pick(seams: &Seams, through: &Through, state: &str) -> Option<String> {
         return Some(refusal.to_string());
     }
     (state != "open").then(|| format!("the setup is {state}, so its picks are kept"))
+}
+
+/// **The Models or the Adapter page drawn as a link opens it**, no
+/// repository looked up: what a refused write draws its notice on.
+pub(super) async fn drawn(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+    here: Page,
+) -> Response {
+    let look = Look {
+        repository: None,
+        revision: None,
+    };
+    page(store, seams, headers, setup_id, look, here).await
+}
+
+/// **The page a pick was posted from**: an adapter's from the Adapter
+/// page, a decoder's from Models.
+fn posted_from(fields: &[(String, String)]) -> Page {
+    if fields.iter().any(|(k, v)| k == "role" && v == "adapter") {
+        Page::Adapter
+    } else {
+        Page::Models
+    }
 }
 
 async fn page(
@@ -1343,6 +1393,19 @@ async fn pick(
             })
             .await;
         settled(&store, &first, &written).await;
+        // **A pick meeting a download that runs says so plainly** (the
+        // operator's walk of 2026-11-29), drawn on the page it was posted
+        // from, where that download's progress shows.
+        if let Ok(Err(Refusal::PullRunning(which))) = &written {
+            return (
+                StatusCode::CONFLICT,
+                format!(
+                    "the model's download is still running ({which}), and one download runs at a time, so the {} can be picked once it ends: its progress shows under the downloads on this page",
+                    ask.role.as_str()
+                ),
+            )
+                .into_response();
+        }
         // **Each pick lands on the adapter's page**, the step after the
         // model's, where the downloads' progress shows too.
         landed(written, &setup_id, Page::Adapter)

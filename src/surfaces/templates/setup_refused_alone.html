@@ -1,0 +1,18 @@
+{#- **A refusal where its page could not be drawn again** (Spec 6.2): the
+    notice on a page of its own, with the way back to the page the form was
+    posted from, so no refusal is ever a bare body. No inline script. -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>refused - weaver-web</title>
+  <link rel="stylesheet" href="/assets/surfaces/instrument.css">
+</head>
+<body>
+<main class="workspace">
+<div id="refusal" class="refusal" aria-live="polite">{{ notice|safe }}</div>
+<p><a href="{{ back }}">Back to the page</a></p>
+</main>
+</body>
+</html>

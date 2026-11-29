@@ -16,6 +16,7 @@
     the form**, in a fail status, and the form posts to `/pair#finalize`, so
     the browser lands on it without a script. -#}
 <h1>New agent</h1>
+<div id="refusal" class="refusal" aria-live="polite"></div>
 <p>This page pairs an appliance with Weaver Web and names its agent.</p>
 <p class="note">Weaver Web and its appliances are not meant to be deployed on a network you do not trust. They are meant for a trusted network, the same place you would deploy a hypervisor.</p>
 {%- if !live %}{% include "pair_refused.html" %}{% endif %}

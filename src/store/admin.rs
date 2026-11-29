@@ -227,7 +227,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::PullRunning(which) => write!(
                 f,
-                "the pull {which} runs, and one pull runs at a time, so ask again once it ends"
+                "a model's download is still running ({which}), and one download runs at a time, so ask again once it ends"
             ),
             Refusal::PullNotRunning(which) => write!(
                 f,

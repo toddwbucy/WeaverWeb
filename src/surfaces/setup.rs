@@ -45,6 +45,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -70,7 +71,10 @@ mod confirm;
 mod models;
 mod pair;
 mod placement;
+mod refusal;
 mod report;
+
+use refusal::{Here, on_the_page};
 
 pub use pair::Enrollment;
 
@@ -204,9 +208,17 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(setup): Path<String>,
-                      Form(ask): Form<PairingAsk>| {
+                      ask: Result<Form<PairingAsk>, FormRejection>| {
                     let seams = pairing_seams.clone();
-                    async move { pairing(store, &seams, headers, &setup, ask).await }
+                    async move {
+                        let answer = match ask {
+                            Ok(Form(ask)) => {
+                                pairing(store.clone(), &seams, headers.clone(), &setup, ask).await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        on_the_page(store, &seams, headers, &setup, Here::Pair, answer).await
+                    }
                 },
             ),
         );

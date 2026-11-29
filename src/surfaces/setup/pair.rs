@@ -231,6 +231,7 @@ pub(super) use entry::{finalize_route, route};
 mod entry {
     use std::sync::Arc;
 
+    use axum::extract::rejection::FormRejection;
     use axum::extract::{Form, Path, State};
     use axum::http::{HeaderMap, StatusCode, header};
     use axum::response::{Html, IntoResponse, Response};
@@ -254,6 +255,7 @@ mod entry {
     };
     use crate::surfaces::gate::Session;
 
+    use super::super::refusal::{Here, on_the_page};
     use super::super::{
         Kept, MALFORMED_SETUP, Seams, first_answer, pair_href, pairing_page, pairing_report,
     };
@@ -291,9 +293,17 @@ mod entry {
             move |State(store): State<Store>,
                   headers: HeaderMap,
                   Path(setup): Path<String>,
-                  Form(ask): Form<PairAsk>| {
+                  ask: Result<Form<PairAsk>, FormRejection>| {
                 let seams = seams.clone();
-                async move { enter(store, &seams, headers, &setup, ask).await }
+                async move {
+                    let answer = match ask {
+                        Ok(Form(ask)) => {
+                            enter(store.clone(), &seams, headers.clone(), &setup, ask).await
+                        }
+                        Err(rejected) => rejected.into_response(),
+                    };
+                    on_the_page(store, &seams, headers, &setup, Here::Pair, answer).await
+                }
             },
         )
     }
@@ -803,9 +813,19 @@ mod entry {
 
     pub(in super::super) fn finalize_route(seams: Seams) -> axum::routing::MethodRouter<Store> {
         axum::routing::post(
-            move |State(store): State<Store>, headers: HeaderMap, Form(ask): Form<FinalizeAsk>| {
+            move |State(store): State<Store>,
+                  headers: HeaderMap,
+                  ask: Result<Form<FinalizeAsk>, FormRejection>| {
                 let seams = seams.clone();
-                async move { finalize(store, &seams, headers, ask).await }
+                async move {
+                    let answer = match ask {
+                        Ok(Form(ask)) => {
+                            finalize(store.clone(), &seams, headers.clone(), ask).await
+                        }
+                        Err(rejected) => rejected.into_response(),
+                    };
+                    on_the_page(store, &seams, headers, "", Here::NewAgent, answer).await
+                }
             },
         )
     }

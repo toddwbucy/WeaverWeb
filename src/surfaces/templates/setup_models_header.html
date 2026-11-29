@@ -24,7 +24,7 @@
 <p><button type="button" hx-get="{{ href }}" hx-target="closest .header-facts" hx-swap="outerHTML">Read again</button></p>
 {%- endif %}
 {%- if let Some(role) = role %}
-<form method="post" action="/setup/{{ setup_id }}/models" class="field">
+<form method="post" action="/setup/{{ setup_id }}/models" hx-post="/setup/{{ setup_id }}/models" hx-target="#refusal" hx-swap="innerHTML" class="field">
   <input type="hidden" name="version" value="{{ version }}">
   <input type="hidden" name="role" value="{{ role }}">
   <input type="hidden" name="repository" value="{{ repository }}">

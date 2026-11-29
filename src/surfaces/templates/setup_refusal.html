@@ -1,0 +1,6 @@
+{#- **A refusal drawn on the page it was posted from** (Spec 6.2; the
+    operator's words of 2026-11-29): the design system's notice, as the Pair
+    page draws its own, a fail status and an alert a reader announces,
+    filling the page's notice region. Its words are the refusal's own.
+    No inline script. -#}
+<p class="note" role="alert"><span class="status fail">{{ label }}</span> {{ words }}{% if sign_in %} <a href="/sign-in">Sign in</a> and ask again.{% endif %}</p>

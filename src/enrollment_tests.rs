@@ -2376,7 +2376,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let admin_config = on_box.path().join("admin-con.toml");
     let placement = format!("/setup/{setup}/placement");
     let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}">"#);
+    let action = format!(r#"<form method="post" action="{confirm}" "#);
     let read = |uri: String| {
         let app = rig.app.clone();
         let ada = ada.clone();
@@ -2487,7 +2487,10 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
             )
             .await;
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
-            assert!(body.contains(reason), "{reason}: {body}");
+            assert!(
+                crate::setup_refusal_tests::refusal_of(&body).contains(reason),
+                "{reason}: {body}"
+            );
             assert_eq!(rig.store().deployment_tuple(&setup).await.unwrap(), None);
         }
     };
@@ -2736,7 +2739,7 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_with_none() {
     let confirm = format!("/setup/{setup}/confirm");
     let ready = crate::setup_place_tests::read(&rig.app, &confirm, &ada).await;
     assert!(
-        ready.contains(&format!(r#"<form method="post" action="{confirm}">"#)),
+        ready.contains(&format!(r#"<form method="post" action="{confirm}" "#)),
         "{ready}"
     );
     assert!(
@@ -3659,7 +3662,10 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN);
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        crate::surfaces::admin::NOT_AN_ADMIN
+    );
     assert_eq!(pair_audit(s, "pair").await, (0, 0, 0), "no record of any");
     assert_eq!(setups_named(s, "karl").await, 0);
     assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");

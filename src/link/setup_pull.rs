@@ -1,0 +1,912 @@
+//! conforms: web-the-box-takes-only-the-picks-files-from-the-console-and-renames-each-only-on-its-sha256
+//!
+//! **`admin-con setup pull`** (Spec 8.3): Weaver Web moves the model to the
+//! appliance, and the appliance contacts no model source. admin-con asks
+//! `describe` for the picks' files, then takes each file it lacks from the
+//! console as a third setup ask, one file per connection, into the directory
+//! `--into` names, in Hugging Face's layout:
+//!
+//! 1. `describe`: every pick `verified` and every file carrying its SHA-256,
+//!    else `refused` `not_verified`; every path and blob checked before any
+//!    byte.
+//! 2. A blob that stands and hashes to its SHA-256 is found and not fetched;
+//!    a partial is hashed again and resumed from its length.
+//! 3. The free space is checked against the bytes left before any byte.
+//! 4. One `pull` per file, from the partial's length.
+//! 5. The bytes are written to `<blob>.incomplete`, opened without following
+//!    a link, and hashed as they come. A cut or a stall is a setback, retried
+//!    from the bytes written after `backoff` times the setbacks so far; the
+//!    sixth fails the command.
+//! 6. Only a SHA-256 match renames the partial to its blob, and each of the
+//!    blob's snapshot paths is linked to it. A mismatch removes the partial
+//!    and fails the command.
+//!
+//! **One JSON line per file** on standard output, then one line for the
+//! whole: `pulled` (0), `refused` (4), `unreachable` (3), `fault` (1) or
+//! `usage` (2). The box never removes a file it did not write, never writes
+//! outside `--into` and dials no host but the console its config names.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::hugging_face::cache::{Cache, Hasher, hash_from_start};
+use crate::hugging_face::{RepoId, is_commit, is_repo_path};
+use crate::link::box_line::{Printer, Status};
+use crate::link::client::{ASK_SECS, Asked, Pulled};
+use crate::link::frames::{Described, FromClient, Plane, Refusal, SetupAsk, ToClient};
+
+/// **The pull's pace** (Spec 8.3): the bound on each ask's answer, the
+/// longest wait for a byte before a stall, the backoff's step and the
+/// setbacks a file may take before the command fails.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    pub ask: Duration,
+    pub stall: Duration,
+    pub backoff: Duration,
+    pub setbacks: u32,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Pace {
+            ask: Duration::from_secs(ASK_SECS),
+            stall: Duration::from_secs(STALL_SECS),
+            backoff: Duration::from_secs(BACKOFF_SECS),
+            setbacks: SETBACKS,
+        }
+    }
+}
+
+/// A read that brings no byte within this is a stall, as a pull's read is
+/// on the console (Spec 2.15).
+pub const STALL_SECS: u64 = 60;
+/// The backoff's step: a retry waits this times the setbacks so far.
+pub const BACKOFF_SECS: u64 = 5;
+/// The setback that fails the command.
+pub const SETBACKS: u32 = 6;
+/// The one buffer a file's bytes pass through.
+const CHUNK: usize = 256 * 1024;
+
+/// One path of the picks, as `describe` named it and this command checked
+/// it.
+#[derive(Debug, Clone)]
+struct Wanted {
+    /// The path under `--into`, in Hugging Face's layout.
+    path: String,
+    commit: String,
+    /// The file's path in its snapshot.
+    in_snapshot: String,
+    bytes: u64,
+    sha256: String,
+}
+
+/// One blob to have, and the paths that link to it.
+#[derive(Debug, Clone)]
+struct Blob {
+    repository: RepoId,
+    name: String,
+    bytes: u64,
+    sha256: String,
+    paths: Vec<Wanted>,
+}
+
+/// Why `describe`'s answer cannot be pulled yet, or at all.
+enum Unplanned {
+    /// A pick not verified, or a file without its SHA-256: the one answer a
+    /// script waits on.
+    NotVerified(String),
+    /// No pick at all.
+    NotPicked,
+    /// An answer out of its shape: a path, a blob or a size.
+    Fault(String),
+}
+
+/// **Step 1's checks**: every pick verified and every file whole, every
+/// path a snapshot path of its own repository and commit, and every blob a
+/// blob's name, before any byte. Blobs are keyed by repository, as the
+/// layout keeps them.
+fn plan(described: &Described) -> Result<Vec<Blob>, Unplanned> {
+    let Some(models) = &described.models else {
+        return Err(Unplanned::NotPicked);
+    };
+    let mut blobs: BTreeMap<(String, String), Blob> = BTreeMap::new();
+    for (role, model) in models {
+        if model.pull != "verified" {
+            return Err(Unplanned::NotVerified(format!(
+                "the {role}'s pull is {}",
+                model.pull
+            )));
+        }
+        let Some(repository) = RepoId::parse(&model.repository) else {
+            return Err(Unplanned::Fault(format!(
+                "the {role}'s repository is out of its shape"
+            )));
+        };
+        if !is_commit(&model.commit) {
+            return Err(Unplanned::Fault(format!(
+                "the {role}'s commit is out of its shape"
+            )));
+        }
+        let prefix = format!(
+            "models--{}--{}/snapshots/{}/",
+            repository.owner(),
+            repository.name(),
+            model.commit
+        );
+        for file in &model.files {
+            let Some(sha256) = file.sha256.clone() else {
+                return Err(Unplanned::NotVerified(format!(
+                    "{} carries no SHA-256 yet",
+                    file.path
+                )));
+            };
+            if !is_hex(&sha256, &[64]) {
+                return Err(Unplanned::Fault(format!(
+                    "{}'s SHA-256 is out of its shape",
+                    file.path
+                )));
+            }
+            if !is_hex(&file.blob, &[40, 64]) {
+                return Err(Unplanned::Fault(format!(
+                    "{}'s blob is not a blob's name",
+                    file.path
+                )));
+            }
+            let in_snapshot = match file.path.strip_prefix(&prefix) {
+                Some(rest) if is_repo_path(rest) => rest.to_owned(),
+                _ => {
+                    return Err(Unplanned::Fault(format!(
+                        "{} is not a path in its snapshot",
+                        file.path
+                    )));
+                }
+            };
+            let wanted = Wanted {
+                path: file.path.clone(),
+                commit: model.commit.clone(),
+                in_snapshot,
+                bytes: file.bytes,
+                sha256: sha256.clone(),
+            };
+            let key = (model.repository.clone(), file.blob.clone());
+            match blobs.get_mut(&key) {
+                Some(blob) if blob.bytes == file.bytes && blob.sha256 == sha256 => {
+                    blob.paths.push(wanted);
+                }
+                Some(_) => {
+                    return Err(Unplanned::Fault(format!(
+                        "two paths name the blob {} with different contents",
+                        file.blob
+                    )));
+                }
+                None => {
+                    blobs.insert(
+                        key,
+                        Blob {
+                            repository: repository.clone(),
+                            name: file.blob.clone(),
+                            bytes: file.bytes,
+                            sha256,
+                            paths: vec![wanted],
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(blobs.into_values().collect())
+}
+
+fn is_hex(text: &str, lengths: &[usize]) -> bool {
+    lengths.contains(&text.len()) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Where a blob stands on the box before any byte.
+enum Found {
+    /// The blob stands and hashes to its SHA-256.
+    Present,
+    /// A partial of this many bytes, hashed again, to resume.
+    Partial(u64, Box<Hasher>),
+    /// Nothing yet.
+    Missing,
+}
+
+/// **Step 2**: the blob, where it stands, hashed; else the partial, hashed
+/// again; else nothing. A link at either name, or a blob that stands with
+/// other bytes, is a fault, since the box never removes a file it did not
+/// write. A partial longer than its blob is this command's own and is
+/// removed.
+fn found(cache: &Cache, blob: &Blob) -> anyhow::Result<Found> {
+    let at = cache.blob(&blob.repository, &blob.name)?;
+    match std::fs::symlink_metadata(&at) {
+        Ok(meta) if meta.is_file() => {
+            let mut file = open_nofollow(&at)?;
+            let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
+            anyhow::ensure!(
+                read == blob.bytes && hasher.finish().0 == blob.sha256,
+                "{} stands and is not the blob's bytes; it is left as it is",
+                at.display()
+            );
+            return Ok(Found::Present);
+        }
+        Ok(_) => anyhow::bail!("{} stands and is not a regular file", at.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let partial = cache.incomplete(&blob.repository, &blob.name)?;
+    match std::fs::symlink_metadata(&partial) {
+        Ok(meta) if meta.is_file() => {
+            if meta.len() > blob.bytes {
+                std::fs::remove_file(&partial)?;
+                return Ok(Found::Missing);
+            }
+            let mut file = open_nofollow(&partial)?;
+            let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
+            resumed(&partial, read, hasher, blob.bytes)
+        }
+        Ok(_) => anyhow::bail!("{} stands and is not a regular file", partial.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Found::Missing),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// **A partial's bytes, hashed, taken to resume from** only where they are
+/// no more than its blob's: a partial that grew past them between its
+/// length's check and its hash is not the command's to trust, and is a
+/// fault, left as it is.
+fn resumed(partial: &Path, read: u64, hasher: Hasher, bytes: u64) -> anyhow::Result<Found> {
+    anyhow::ensure!(
+        read <= bytes,
+        "{} grew past its blob's {bytes} bytes while it was read; it is left as it is",
+        partial.display()
+    );
+    Ok(Found::Partial(read, Box::new(hasher)))
+}
+
+/// **A snapshot's place, free for the box's link** (Spec 8.3): nothing
+/// stands there, or a link does, which the box replaces. Anything else, a
+/// file copied there by hand or a folder, the box did not write and never
+/// removes: a fault naming the place, which is left as it is.
+fn place_free(cache: &Cache, repository: &RepoId, wanted: &Wanted) -> anyhow::Result<()> {
+    let place = cache.snapshot(repository, &wanted.commit, &wanted.in_snapshot)?;
+    match std::fs::symlink_metadata(&place) {
+        Ok(meta) if meta.file_type().is_symlink() => Ok(()),
+        Ok(_) => anyhow::bail!(
+            "{} stands and is not a link; the box never removes a file it did not write, so it is left as it is",
+            place.display()
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// One file's line.
+#[derive(Serialize)]
+struct FileLine<'a> {
+    path: &'a str,
+    size: u64,
+    /// The bytes this run took from the console for the path's blob, 0 for
+    /// a second path of the same blob.
+    sent: u64,
+    sha256: &'a str,
+    result: &'a str,
+}
+
+/// The whole's line when every file stands.
+#[derive(Serialize)]
+struct PulledLine {
+    files: usize,
+    present: usize,
+    pulled: usize,
+    sent: u64,
+}
+
+#[derive(Serialize)]
+struct ReasonLine<'a> {
+    reason: &'a str,
+}
+
+#[derive(Serialize)]
+struct AddressLine<'a> {
+    address: &'a str,
+}
+
+/// How one blob's fetch ended.
+enum Fetched {
+    /// Renamed into place, with the bytes this run took.
+    Placed(u64),
+    /// The digest differed: the partial is removed.
+    Mismatch(u64),
+    Refused(Refusal, u64),
+    Unreachable(String, u64),
+    Fault(String, u64),
+}
+
+/// **`admin-con setup pull`** (Spec 8.3).
+pub async fn setup_pull<O: Write, E: Write>(
+    p: &mut Printer<O, E>,
+    config: &Path,
+    into: &Path,
+) -> Status {
+    setup_pull_paced(p, config, into, Pace::default()).await
+}
+
+/// `setup pull` at `pace`.
+pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
+    p: &mut Printer<O, E>,
+    config: &Path,
+    into: &Path,
+    pace: Pace,
+) -> Status {
+    let link = match crate::link::box_commands::setup_link(config) {
+        Ok(link) => link,
+        Err(why) => return p.ended(Status::Usage, &why),
+    };
+    let cache = match Cache::at(into) {
+        Ok(cache) => cache,
+        Err(e) => {
+            return p.ended(
+                Status::Usage,
+                &format!("--into {}: {e:#}", into.display()).replace("model_cache", "--into"),
+            );
+        }
+    };
+    let address = link.config().server.clone();
+    let agent = link.config().agent.clone();
+
+    // 1. `describe`.
+    let ask = FromClient::Setup {
+        agent: agent.clone(),
+        plane: Plane::Admin,
+        ask: SetupAsk::Describe,
+    };
+    let described = match link.ask_within(ask, pace.ask).await {
+        Asked::Answer(ToClient::Described { described }) => *described,
+        Asked::Answer(ToClient::Refusal { reason }) => {
+            return p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: reason.as_str(),
+                },
+            );
+        }
+        Asked::Answer(other) => {
+            return p.ended(
+                Status::Fault,
+                &format!(
+                    "the console answered describe with a {} frame",
+                    crate::link::client::to_client_name(&other)
+                ),
+            );
+        }
+        Asked::Unreachable(why) => {
+            p.reason(&why);
+            return p.outcome(
+                Status::Unreachable,
+                "unreachable",
+                &AddressLine { address: &address },
+            );
+        }
+        Asked::Fault(why) | Asked::Ended(why) => return p.ended(Status::Fault, &why),
+    };
+    let blobs = match plan(&described) {
+        Ok(blobs) => blobs,
+        Err(Unplanned::NotVerified(why)) => {
+            p.reason(&why);
+            return p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: Refusal::NotVerified.as_str(),
+                },
+            );
+        }
+        Err(Unplanned::NotPicked) => {
+            p.reason("no model is picked: pick it in Weaver Web first");
+            return p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: Refusal::NotPicked.as_str(),
+                },
+            );
+        }
+        Err(Unplanned::Fault(why)) => return p.ended(Status::Fault, &why),
+    };
+
+    // 2. What stands.
+    let mut states = Vec::with_capacity(blobs.len());
+    for blob in &blobs {
+        for wanted in &blob.paths {
+            if let Err(e) = place_free(&cache, &blob.repository, wanted) {
+                return p.ended(Status::Fault, &format!("{e:#}"));
+            }
+        }
+        match found(&cache, blob) {
+            Ok(state) => states.push(state),
+            Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
+        }
+    }
+
+    // 3. The room, before any byte.
+    let left: u64 = blobs
+        .iter()
+        .zip(&states)
+        .map(|(blob, state)| match state {
+            Found::Present => 0,
+            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+            Found::Missing => blob.bytes,
+        })
+        .sum();
+    if left > 0 {
+        for blob in &blobs {
+            if let Err(e) = cache.ensure_dir(&cache.blobs(&blob.repository)) {
+                return p.ended(Status::Fault, &format!("{e:#}"));
+            }
+        }
+        match Cache::free_space(into) {
+            Ok(free) if free >= left => {}
+            Ok(free) => {
+                return p.ended(
+                    Status::Fault,
+                    &format!(
+                        "{} has {free} bytes free and the pull has {left} left to write; nothing was written",
+                        into.display()
+                    ),
+                );
+            }
+            Err(e) => {
+                return p.ended(
+                    Status::Fault,
+                    &format!("the free space of {}: {e}", into.display()),
+                );
+            }
+        }
+    }
+
+    // 4 to 6. Each blob, then its paths.
+    let (mut present, mut pulled, mut sent_all) = (0usize, 0usize, 0u64);
+    let mut failed: Option<String> = None;
+    for (blob, state) in blobs.iter().zip(states) {
+        let fetched = match state {
+            Found::Present => None,
+            Found::Partial(held, hasher) => {
+                Some(fetch(&link, &agent, &cache, blob, held, *hasher, pace).await)
+            }
+            Found::Missing => Some(
+                fetch(
+                    &link,
+                    &agent,
+                    &cache,
+                    blob,
+                    0,
+                    Hasher::new(blob.bytes, false),
+                    pace,
+                )
+                .await,
+            ),
+        };
+        let (result, sent) = match &fetched {
+            None => ("present", 0),
+            Some(Fetched::Placed(sent)) => ("pulled", *sent),
+            Some(Fetched::Mismatch(sent)) => ("mismatch", *sent),
+            Some(Fetched::Refused(_, sent)) => ("refused", *sent),
+            Some(Fetched::Unreachable(_, sent)) => ("unreachable", *sent),
+            Some(Fetched::Fault(_, sent)) => ("failed", *sent),
+        };
+        sent_all += sent;
+        let placed = matches!(fetched, None | Some(Fetched::Placed(_)));
+        for (i, wanted) in blob.paths.iter().enumerate() {
+            let mut result = result;
+            if placed {
+                if let Err(e) = place_free(&cache, &blob.repository, wanted).and_then(|()| {
+                    cache.link(
+                        &blob.repository,
+                        &wanted.commit,
+                        &wanted.in_snapshot,
+                        &blob.name,
+                    )
+                }) {
+                    p.reason(&format!("linking {}: {e:#}", wanted.path));
+                    result = "failed";
+                    failed.get_or_insert_with(|| format!("{} could not be linked", wanted.path));
+                } else if fetched.is_none() {
+                    present += 1;
+                } else {
+                    pulled += 1;
+                }
+            }
+            let line = FileLine {
+                path: &wanted.path,
+                size: wanted.bytes,
+                sent: if i == 0 { sent } else { 0 },
+                sha256: &wanted.sha256,
+                result,
+            };
+            if let Err(why) = p.line("file", &line) {
+                p.reason(&why);
+                failed.get_or_insert(why);
+            }
+        }
+        match fetched {
+            Some(Fetched::Mismatch(_)) => {
+                let why = format!(
+                    "{}: its bytes do not hash to describe's SHA-256; the partial is removed",
+                    blob.paths[0].path
+                );
+                p.reason(&why);
+                failed.get_or_insert(why);
+            }
+            Some(Fetched::Refused(reason, _)) => {
+                return p.outcome(
+                    Status::Refused,
+                    "refused",
+                    &ReasonLine {
+                        reason: reason.as_str(),
+                    },
+                );
+            }
+            Some(Fetched::Unreachable(why, _)) => {
+                p.reason(&why);
+                return p.outcome(
+                    Status::Unreachable,
+                    "unreachable",
+                    &AddressLine { address: &address },
+                );
+            }
+            Some(Fetched::Fault(why, _)) => return p.ended(Status::Fault, &why),
+            None | Some(Fetched::Placed(_)) => {}
+        }
+    }
+    if let Some(why) = failed {
+        return p.ended(Status::Fault, &why);
+    }
+    p.outcome(
+        Status::Done,
+        "pulled",
+        &PulledLine {
+            files: present + pulled,
+            present,
+            pulled,
+            sent: sent_all,
+        },
+    )
+}
+
+/// **Steps 4 to 6 for one blob**: asks from `held`, the bytes the partial
+/// holds and `hasher` has seen, writes and hashes what comes, retries a cut
+/// or a stall from the bytes written, and renames only on a match.
+#[allow(clippy::too_many_arguments)]
+async fn fetch(
+    link: &crate::link::client::Link,
+    agent: &str,
+    cache: &Cache,
+    blob: &Blob,
+    mut held: u64,
+    mut hasher: Hasher,
+    pace: Pace,
+) -> Fetched {
+    let partial = match cache.incomplete(&blob.repository, &blob.name) {
+        Ok(path) => path,
+        Err(e) => return Fetched::Fault(format!("{e:#}"), 0),
+    };
+    let mut sent = 0u64;
+    let mut setbacks = 0u32;
+    let mut buffer = vec![0u8; CHUNK];
+    while held < blob.bytes {
+        let setback = |why: String, setbacks: &mut u32| -> Option<String> {
+            *setbacks += 1;
+            (*setbacks >= pace.setbacks).then(|| {
+                format!(
+                    "{}: {why}; the {} setback fails the pull",
+                    blob.paths[0].path,
+                    ordinal(*setbacks)
+                )
+            })
+        };
+        let ask = FromClient::Setup {
+            agent: agent.to_owned(),
+            plane: Plane::Admin,
+            ask: SetupAsk::Pull {
+                blob: blob.name.clone(),
+                offset: held,
+            },
+        };
+        let mut serving = match link.pull_within(ask, pace.ask).await {
+            Pulled::Serving(serving) => serving,
+            Pulled::Asked(Asked::Answer(ToClient::Refusal { reason }))
+                if matches!(reason, Refusal::Busy | Refusal::StoreUnavailable) =>
+            {
+                if let Some(why) = setback(format!("refused {reason}"), &mut setbacks) {
+                    return Fetched::Fault(why, sent);
+                }
+                tokio::time::sleep(pace.backoff * setbacks).await;
+                continue;
+            }
+            Pulled::Asked(Asked::Answer(ToClient::Refusal { reason })) => {
+                return Fetched::Refused(reason, sent);
+            }
+            Pulled::Asked(Asked::Answer(other)) => {
+                return Fetched::Fault(
+                    format!(
+                        "the console answered a pull with a {} frame",
+                        crate::link::client::to_client_name(&other)
+                    ),
+                    sent,
+                );
+            }
+            Pulled::Asked(Asked::Unreachable(why)) if sent == 0 && setbacks == 0 => {
+                return Fetched::Unreachable(why, sent);
+            }
+            Pulled::Asked(Asked::Unreachable(why) | Asked::Ended(why) | Asked::Fault(why)) => {
+                if let Some(why) = setback(why, &mut setbacks) {
+                    return Fetched::Fault(why, sent);
+                }
+                tokio::time::sleep(pace.backoff * setbacks).await;
+                continue;
+            }
+        };
+        if serving.blob != blob.name || serving.bytes != blob.bytes || serving.offset != held {
+            return Fetched::Fault(
+                format!(
+                    "{}: the console served {} of {} bytes from {}, and the pull asked {} of {} bytes from {held}",
+                    blob.paths[0].path,
+                    serving.blob,
+                    serving.bytes,
+                    serving.offset,
+                    blob.name,
+                    blob.bytes
+                ),
+                sent,
+            );
+        }
+        let mut file = match open_partial(&partial, held) {
+            Ok(file) => tokio::fs::File::from_std(file),
+            Err(e) => return Fetched::Fault(format!("{}: {e}", partial.display()), sent),
+        };
+        let cut = loop {
+            if held == blob.bytes {
+                break None;
+            }
+            let want = usize::try_from(blob.bytes - held)
+                .unwrap_or(usize::MAX)
+                .min(CHUNK);
+            let n = match tokio::time::timeout(pace.stall, serving.body.read(&mut buffer[..want]))
+                .await
+            {
+                Ok(Ok(0)) => break Some(format!("the transfer was cut at byte {held}")),
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => break Some(format!("the transfer failed at byte {held}: {e}")),
+                Err(_) => {
+                    break Some(format!(
+                        "no byte within {} s at byte {held}",
+                        pace.stall.as_secs_f64()
+                    ));
+                }
+            };
+            if let Err(e) = file.write_all(&buffer[..n]).await {
+                return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
+            }
+            hasher.update(&buffer[..n]);
+            held += n as u64;
+            sent += n as u64;
+        };
+        if let Err(e) = file.flush().await {
+            return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
+        }
+        if let Some(why) = cut {
+            if let Some(why) = setback(why, &mut setbacks) {
+                return Fetched::Fault(why, sent);
+            }
+            tokio::time::sleep(pace.backoff * setbacks).await;
+            continue;
+        }
+        if let Err(e) = file.sync_all().await {
+            return Fetched::Fault(format!("syncing {}: {e}", partial.display()), sent);
+        }
+    }
+    if hasher.finish().0 != blob.sha256 {
+        let _ = std::fs::remove_file(&partial);
+        return Fetched::Mismatch(sent);
+    }
+    let place = match cache.blob(&blob.repository, &blob.name) {
+        Ok(place) => place,
+        Err(e) => return Fetched::Fault(format!("{e:#}"), sent),
+    };
+    if let Err(e) = std::fs::rename(&partial, &place) {
+        return Fetched::Fault(
+            format!("renaming {} into place: {e}", partial.display()),
+            sent,
+        );
+    }
+    Fetched::Placed(sent)
+}
+
+/// **The partial, opened to append at `held`**, without following a link:
+/// created where `held` is 0, and checked to hold exactly `held` bytes, so
+/// no byte lands at another offset than the console served.
+fn open_partial(partial: &Path, held: u64) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(held == 0)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(partial)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("the partial is not a regular file"));
+    }
+    if meta.len() != held {
+        if held == 0 {
+            file.set_len(0)?;
+        } else {
+            return Err(std::io::Error::other(format!(
+                "the partial holds {} bytes and the pull resumes from {held}",
+                meta.len()
+            )));
+        }
+    }
+    Ok(file)
+}
+
+fn ordinal(n: u32) -> String {
+    match n {
+        1 => "first".to_owned(),
+        2 => "second".to_owned(),
+        3 => "third".to_owned(),
+        4 => "fourth".to_owned(),
+        5 => "fifth".to_owned(),
+        6 => "sixth".to_owned(),
+        n => format!("{n}th"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::frames::{DescribedFile, DescribedModel};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn file(path: &str, blob: &str, bytes: u64) -> DescribedFile {
+        DescribedFile {
+            path: path.to_owned(),
+            blob: blob.to_owned(),
+            bytes,
+            sha256: Some(SHA.to_owned()),
+        }
+    }
+
+    fn described(pull: &str, files: Vec<DescribedFile>) -> Described {
+        let model = DescribedModel {
+            repository: "org/m".to_owned(),
+            commit: COMMIT.to_owned(),
+            artifact: format!("models--org--m/snapshots/{COMMIT}/m.gguf"),
+            files,
+            pull: pull.to_owned(),
+        };
+        Described {
+            agent: "karl".to_owned(),
+            agent_id: "ag-0000000000000000".to_owned(),
+            replacement: false,
+            models: Some([("decoder".to_owned(), model)].into_iter().collect()),
+            bytes: 0,
+            laying: None,
+            ssh_keys: Vec::new(),
+        }
+    }
+
+    fn at(rest: &str) -> String {
+        format!("models--org--m/snapshots/{COMMIT}/{rest}")
+    }
+
+    /// **A partial longer than its blob is never resumed** (Spec 8.3): a
+    /// partial whose hash read more bytes than its blob holds, as one that
+    /// grew between its length's check and its hash does, is a fault naming
+    /// it; one that read its blob's bytes or fewer is resumed from them.
+    /// The growth itself is not raced here: the check stands on the bytes
+    /// the hash read, whatever the length read before.
+    ///
+    /// Perturbation: take the bytes read whatever they are, and the grown
+    /// partial is resumed from past its blob's end.
+    #[test]
+    fn a_partial_that_grew_past_its_blob_is_refused() {
+        let partial = Path::new("blobs/x.incomplete");
+        let hasher = || Hasher::new(7, false);
+        let err = match resumed(partial, 8, hasher(), 7) {
+            Err(e) => format!("{e:#}"),
+            Ok(_) => panic!("a partial of 8 bytes was resumed for a blob of 7"),
+        };
+        assert!(
+            err.contains("x.incomplete grew past its blob's 7 bytes"),
+            "{err}"
+        );
+        assert!(matches!(
+            resumed(partial, 7, hasher(), 7),
+            Ok(Found::Partial(7, _))
+        ));
+        assert!(matches!(
+            resumed(partial, 3, hasher(), 7),
+            Ok(Found::Partial(3, _))
+        ));
+    }
+
+    /// **Step 1's checks refuse before any byte** (Spec 8.3): a path that
+    /// is not its repository's snapshot path at its commit, or whose part
+    /// in the snapshot holds `..`, `.`, an empty component or a control
+    /// byte, a blob out of its shape and two paths naming one blob with
+    /// different bytes are each a fault at the plan; a file without its
+    /// SHA-256 or a pick not verified is `not_verified`, and no pick
+    /// `not_picked`. Two paths of one blob plan one blob.
+    ///
+    /// Perturbation: drop the check of a path's part in its snapshot, and
+    /// the `..` path is planned.
+    #[test]
+    fn a_path_out_of_its_snapshot_or_a_blob_out_of_its_shape_is_refused_at_the_plan() {
+        let fault = |d: &Described| matches!(plan(d), Err(Unplanned::Fault(_)));
+        let shared = described(
+            "verified",
+            vec![file(&at("a.gguf"), SHA, 7), file(&at("b.gguf"), SHA, 7)],
+        );
+        let blobs = plan(&shared).ok().expect("planned");
+        assert_eq!(blobs.len(), 1, "one blob for its two paths");
+        assert_eq!(blobs[0].paths.len(), 2);
+
+        let other = "fedcba9876543210fedcba9876543210fedcba98";
+        for path in [
+            at("../m.gguf"),
+            at("sub/../m.gguf"),
+            at("./m.gguf"),
+            at("sub//m.gguf"),
+            at("m.gguf/"),
+            at("m\u{1}.gguf"),
+            format!("models--org--m/snapshots/{other}/m.gguf"),
+            format!("models--org--x/snapshots/{COMMIT}/m.gguf"),
+            format!("/models--org--m/snapshots/{COMMIT}/m.gguf"),
+            "m.gguf".to_owned(),
+        ] {
+            assert!(
+                fault(&described("verified", vec![file(&path, SHA, 7)])),
+                "planned {path:?}"
+            );
+        }
+        for blob in [&SHA.to_uppercase(), &SHA[1..], "../../etc", ""] {
+            assert!(
+                fault(&described("verified", vec![file(&at("m.gguf"), blob, 7)])),
+                "planned the blob {blob:?}"
+            );
+        }
+        assert!(fault(&described(
+            "verified",
+            vec![file(&at("a.gguf"), SHA, 7), file(&at("b.gguf"), SHA, 8)],
+        )));
+
+        let mut unhashed = file(&at("m.gguf"), SHA, 7);
+        unhashed.sha256 = None;
+        assert!(matches!(
+            plan(&described("verified", vec![unhashed])),
+            Err(Unplanned::NotVerified(_))
+        ));
+        assert!(matches!(
+            plan(&described("running", vec![file(&at("m.gguf"), SHA, 7)])),
+            Err(Unplanned::NotVerified(_))
+        ));
+        let mut none = described("verified", Vec::new());
+        none.models = None;
+        assert!(matches!(plan(&none), Err(Unplanned::NotPicked)));
+    }
+}

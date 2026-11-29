@@ -75,6 +75,14 @@ async fn main() -> anyhow::Result<ExitCode> {
                 box_commands::setup_describe(&mut printer("admin-con setup describe"), &config)
                     .await
             }
+            Command::Setup(SetupCommand::Pull { config, into }) => {
+                weaver_web::link::setup_pull::setup_pull(
+                    &mut printer("admin-con setup pull"),
+                    &config,
+                    &into,
+                )
+                .await
+            }
             Command::Setup(SetupCommand::Report { config, stage }) => {
                 box_commands::setup_report(
                     &mut printer("admin-con setup report"),

@@ -115,6 +115,17 @@ pub enum SetupCommand {
         #[arg(long, value_enum)]
         stage: StageArg,
     },
+    /// Each file of the picks, from the console's cache, into `--into`,
+    /// checked against `describe`'s SHA-256 and resumed after a cut.
+    Pull {
+        /// admin-con's config.
+        #[arg(long)]
+        config: PathBuf,
+        /// The directory the files land in, in Hugging Face's layout: an
+        /// absolute directory that stands, the appliance's models mount.
+        #[arg(long)]
+        into: PathBuf,
+    },
 }
 
 /// A report's stage as the command takes it: `pairing` alone, the one
@@ -503,7 +514,7 @@ pub async fn pair<O: Write, E: Write>(p: &mut Printer<O, E>, args: &PairArgs) ->
 
 /// What a setup command's refusal of its config or key adds: the group it
 /// runs under (Spec 8.3).
-const SETUP_GROUP: &str = "`admin-con setup describe` and `setup report` read admin-con's config and key as admin-con does, so they run with the admin connector's group, the group of those two files, as their effective group";
+const SETUP_GROUP: &str = "`admin-con setup describe`, `setup report` and `setup pull` read admin-con's config and key as admin-con does, so they run with the admin connector's group, the group of those two files, as their effective group";
 
 /// admin-con's link from its config, or the `usage` it is. The config and
 /// the key are read under the connector's trust rule, so these commands run

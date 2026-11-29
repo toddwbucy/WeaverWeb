@@ -42,6 +42,7 @@ pub mod relay;
 #[cfg(feature = "enrollment")]
 pub mod request;
 pub mod service_invoker;
+pub mod setup_pull;
 pub mod verbs;
 
 #[cfg(test)]

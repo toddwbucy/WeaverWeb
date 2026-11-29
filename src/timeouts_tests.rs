@@ -147,6 +147,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/relay.rs", "dial", Socket),
     ("src/link/service_invoker.rs", "ask_verb", Socket), // the baseline's run answer
     ("src/link/service_invoker.rs", "poll_once", Socket), // a `run` poll's answer, read
+    ("src/link/setup_pull.rs", "fetch", Socket), // a transfer's read, within the stall bound
     ("src/listen.rs", "bounded", Socket),
     ("src/passkeys.rs", "from_config", NotTokio), // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),   // the decision, 202 pending

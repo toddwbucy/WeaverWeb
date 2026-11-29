@@ -46,7 +46,7 @@ use crate::deadline::{self, Passed};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
     FromClient, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal, Refusal, SetupAsk,
-    ToClient, TurnFault, VerbFault, VerbOutcome, capability,
+    ToClient, TurnFault, VerbFault, VerbOutcome, capability, no_transfer,
 };
 use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
@@ -518,6 +518,12 @@ struct LiveConnection {
     /// [`capability::CLOSE_SHOW`]. Fixed for its life, and read by the
     /// agent page's line on a state under a closed door.
     close_shows: bool,
+    /// **Whether this admin connection takes a transfer** (Spec 8.3): its
+    /// hello stated [`capability::TRANSFER`]. Fixed for its life.
+    takes_transfer: bool,
+    /// **Why it takes none**, the hello's `no_transfer` word where it gave
+    /// one of [`no_transfer::ALL`].
+    no_transfer: Option<String>,
     /// **Each verb ask's record, by its ask** (Spec 2.13, 7.2): the verb
     /// asked and its first record, where the ask is audited. The
     /// connection task's own, filled before the frame enters the channel
@@ -1081,6 +1087,12 @@ struct Inner {
     /// rotate or retire ends a pull in flight as it closes a live
     /// connection.
     setups: Mutex<HashMap<(AgentId, Plane), SetupHeld>>,
+    /// **The ticketed pulls in flight** (Spec 8.3), apart from the setup
+    /// claims since they claim nothing, each with its credential's
+    /// fingerprint and a close signal, so a revoke ends them as it ends a
+    /// setup connection's pull.
+    ticketed: Mutex<HashMap<u64, (AgentId, SetupHeld)>>,
+    next_ticketed: AtomicU64,
     windows: TraceViews,
     acknowledged: Mutex<HashMap<AgentId, Position>>,
     next_ask: AtomicU64,
@@ -1251,6 +1263,12 @@ struct Inner {
     /// held by its blocking open until that open returns, so a stalled
     /// models disk cannot pile opens past the bound (#258's review).
     opens: Arc<tokio::sync::Semaphore>,
+    /// **The transfers Confirm asked, by agent** (Spec 8.3): each one's
+    /// ticket digest, plan, bound, progress and waiter.
+    asked_transfers: crate::link::transfers::Transfers,
+    /// A test's bound on a Confirm transfer in milliseconds, none where 0.
+    #[cfg(test)]
+    confirm_bound_ms: AtomicU64,
     /// A test's lever: the bytes after which the next transfer is cut, 0
     /// for none.
     #[cfg(test)]
@@ -1291,6 +1309,75 @@ struct Inner {
     /// The gap before a re-ask of a door's close, in milliseconds:
     /// `CLOSE_REASK`, which a test shortens.
     close_reask_ms: AtomicU64,
+}
+
+/// **Whether an agent's admin connection takes a transfer** (Spec 8.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferOffer {
+    NotConnected,
+    Offered,
+    /// Connected, offering none, with the hello's word where it gave one.
+    NotOffered(Option<String>),
+}
+
+/// **Why a transfer was not asked** (Spec 8.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferAskError {
+    /// No admitted admin connection, or its write path is full or gone.
+    NotConnected,
+    /// The connection takes no transfer, with the hello's word.
+    NotOffered(Option<String>),
+    /// One already runs for the agent.
+    Running,
+}
+
+/// **A transfer's bound** (Spec 8.3), `TRANSFER_BOUND_SECS`, which a test
+/// shortens on its own listener.
+fn transfer_bound(inner: &Inner) -> Duration {
+    #[cfg(test)]
+    {
+        let ms = inner.confirm_bound_ms.load(Ordering::Relaxed);
+        if ms > 0 {
+            return Duration::from_millis(ms);
+        }
+    }
+    let _ = inner;
+    Duration::from_secs(crate::link::frames::TRANSFER_BOUND_SECS)
+}
+
+/// **admin-con's end landed**, and what the waiting Confirm hears: the
+/// state the store landed, or the end lost where the store could not land
+/// it, the row then ended where it can be.
+async fn land_transfer_end(
+    store: &Store,
+    transfer: &str,
+    outcome: &str,
+    reason: Option<String>,
+    files: Vec<crate::link::frames::TransferFile>,
+) -> crate::link::transfers::TransferEnd {
+    use crate::link::transfers::TransferEnd;
+    match store.land_transfer(transfer, outcome, reason, &files).await {
+        Ok(Some(landed)) => TransferEnd::Done {
+            outcome: landed.state,
+            reason: landed.reason,
+            files,
+        },
+        Ok(None) => TransferEnd::Lost("the transfer had already ended".to_owned()),
+        Err(e) => {
+            tracing::error!("transfer {transfer}: its end could not be landed: {e:#}");
+            let why = "the transfer's end could not be recorded";
+            end_transfer_row(store, transfer, why).await;
+            TransferEnd::Lost(why.to_owned())
+        }
+    }
+}
+
+/// A running transfer's row ended `ended`, logged where the store refuses;
+/// the next start ends it then.
+async fn end_transfer_row(store: &Store, transfer: &str, why: &str) {
+    if let Err(e) = store.end_transfer(transfer, why).await {
+        tracing::error!("transfer {transfer}: could not be ended ({why}): {e:#}");
+    }
 }
 
 /// The server's handle on the link: the asks it routes and the window it
@@ -1419,6 +1506,12 @@ impl Listener {
             .await?;
         let (halted, _) = tokio::sync::watch::channel(None);
         let epoch = store.listener_start().await?;
+        // **No transfer outlives the process that held its ticket** (Spec
+        // 6.2, step 5).
+        let ended = store.end_running_transfers().await?;
+        if ended > 0 {
+            tracing::warn!("{ended} transfer(s) running at the last stop ended");
+        }
         let mut notifications = sqlx::postgres::PgListener::connect_with(&store.pool).await?;
         notifications.listen(REVOCATION_CHANNEL).await?;
         let (alerts, alert_tasks) = Alerts::start(store.clone(), operations_log);
@@ -1433,6 +1526,8 @@ impl Listener {
                 silence,
                 live: Mutex::new(HashMap::new()),
                 setups: Mutex::new(HashMap::new()),
+                ticketed: Mutex::new(HashMap::new()),
+                next_ticketed: AtomicU64::new(0),
                 windows: TraceViews::new(),
                 acknowledged: Mutex::new(HashMap::new()),
                 next_ask: AtomicU64::new(1),
@@ -1518,6 +1613,9 @@ impl Listener {
                 models: std::sync::RwLock::new(None),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
+                asked_transfers: crate::link::transfers::Transfers::default(),
+                #[cfg(test)]
+                confirm_bound_ms: AtomicU64::new(0),
                 #[cfg(test)]
                 cut_next_transfer: AtomicU64::new(0),
                 #[cfg(test)]
@@ -1838,6 +1936,108 @@ impl Listener {
         live.get(&(agent.clone(), plane))
             .filter(|c| c.ready)
             .map(|c| c.heard.lock().unwrap().elapsed())
+    }
+
+    /// **Whether the agent's admin connection takes a transfer** (Spec
+    /// 8.3): not connected, or connected and taking one, or connected with
+    /// the reason its hello gave for taking none.
+    pub fn transfer_offer(&self, agent: &AgentId) -> TransferOffer {
+        let live = self.inner.live.lock().unwrap();
+        match live.get(&(agent.clone(), Plane::Admin)).filter(|c| c.ready) {
+            None => TransferOffer::NotConnected,
+            Some(c) if c.takes_transfer => TransferOffer::Offered,
+            Some(c) => TransferOffer::NotOffered(c.no_transfer.clone()),
+        }
+    }
+
+    /// **Ask the agent's admin-con to transfer `described`'s files** (Spec
+    /// 8.3, 6.2), the caller's first record committed before: a ticket is
+    /// minted, the transfer held against the live admin connection's
+    /// incarnation, and the frame enqueued without waiting. The receiver
+    /// hears the transfer's end, admin-con's or its loss.
+    pub fn ask_transfer(
+        &self,
+        agent: &AgentId,
+        setup: &str,
+        transfer: &str,
+        described: crate::link::frames::Described,
+    ) -> Result<oneshot::Receiver<crate::link::transfers::TransferEnd>, TransferAskError> {
+        let blobs: BTreeSet<String> = described
+            .models
+            .iter()
+            .flat_map(|models| models.values())
+            .flat_map(|model| model.files.iter().map(|f| f.blob.clone()))
+            .collect();
+        let live = self.inner.live.lock().unwrap();
+        let connection = match live.get(&(agent.clone(), Plane::Admin)).filter(|c| c.ready) {
+            None => return Err(TransferAskError::NotConnected),
+            Some(c) if !c.takes_transfer => {
+                return Err(TransferAskError::NotOffered(c.no_transfer.clone()));
+            }
+            Some(c) => c,
+        };
+        let ticket = crate::link::transfers::mint_ticket();
+        let (end_tx, end_rx) = oneshot::channel();
+        if self
+            .inner
+            .asked_transfers
+            .begin(
+                agent.as_str(),
+                setup,
+                transfer,
+                connection.incarnation,
+                &ticket,
+                blobs,
+                transfer_bound(&self.inner),
+                end_tx,
+            )
+            .is_err()
+        {
+            return Err(TransferAskError::Running);
+        }
+        let frame = ToClient::Transfer {
+            transfer: transfer.to_owned(),
+            ticket,
+            described: Box::new(described),
+        };
+        if connection.tx.try_send(frame).is_err() {
+            self.inner.asked_transfers.end(agent.as_str(), transfer);
+            return Err(TransferAskError::NotConnected);
+        }
+        drop(live);
+        // **The bound's own task** (Spec 8.3): past `TRANSFER_BOUND` the
+        // transfer ends `ended` and its waiter hears it. It holds the
+        // listener weakly, so a stopped listener is not kept for the bound.
+        let weak = Arc::downgrade(&self.inner);
+        let bound = transfer_bound(&self.inner);
+        let (agent, transfer) = (agent.as_str().to_owned(), transfer.to_owned());
+        tokio::spawn(async move {
+            tokio::time::sleep(bound).await;
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            if let Some(waiter) = inner.asked_transfers.end(&agent, &transfer) {
+                let why = "the transfer's bound passed without its end";
+                end_transfer_row(&inner.store, &transfer, why).await;
+                let _ = waiter.send(crate::link::transfers::TransferEnd::Lost(why.to_owned()));
+            }
+        });
+        Ok(end_rx)
+    }
+
+    /// A test's lever: this listener's transfers end after `ms`.
+    #[cfg(test)]
+    pub fn shorten_transfer_bound(&self, ms: u64) {
+        self.inner.confirm_bound_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// **The agent's running transfer and each file's progress**, as
+    /// admin-con last sent it (Spec 8.3), for the page.
+    pub fn transfer_progress(
+        &self,
+        agent: &AgentId,
+    ) -> Option<(String, Vec<crate::link::frames::TransferProgress>)> {
+        self.inner.asked_transfers.progress_of(agent.as_str())
     }
 
     /// **Whether a close of the agent's trace door asks `show`** (Spec 7.2,
@@ -3098,6 +3298,21 @@ impl Inner {
                 .map(|((agent, plane), held)| (agent.clone(), *plane, held.close.clone()))
                 .collect()
         };
+        let ticketed: Vec<watch::Sender<bool>> = {
+            let ticketed = self.ticketed.lock().unwrap();
+            ticketed
+                .values()
+                .filter(|(_, held)| held.fingerprint == fingerprint)
+                .map(|(_, held)| held.close.clone())
+                .collect()
+        };
+        for close in ticketed {
+            tracing::info!(
+                "credential {} revoked: ending its ticketed pull",
+                &fingerprint[..12]
+            );
+            let _ = close.send(true);
+        }
         for (agent, plane, close) in setups {
             tracing::info!(
                 "credential {} of {agent} ({plane}) revoked: ending its setup connection",
@@ -3220,7 +3435,8 @@ impl Inner {
     /// Close every live connection, and end every setup connection's pull,
     /// whose credential is no longer the live one on its row, whether
     /// revoked or replaced by a rotation: a revoke whose notification was
-    /// lost ends a setup pull here as it ends a live connection (Spec 8.3).
+    /// lost ends a setup pull or a ticketed pull here as it ends a live
+    /// connection (Spec 8.3).
     ///
     /// **A row the sweep cannot read is read again** (#258's review), at a
     /// backoff from `SWEEP_RETRY_BASE` doubling to `SWEEP_RETRY_CAP`, for as
@@ -3408,8 +3624,8 @@ impl Inner {
         })
     }
 
-    /// Whether a live or setup connection still stands on `fp` for the
-    /// agent and plane.
+    /// Whether a live or setup connection, or a ticketed pull (the admin
+    /// plane's), still stands on `fp` for the agent and plane.
     fn holds_credential(&self, agent: &AgentId, plane: Plane, fp: &str) -> bool {
         let key = (agent.clone(), plane);
         self.live
@@ -3423,9 +3639,17 @@ impl Inner {
                 .unwrap()
                 .get(&key)
                 .is_some_and(|c| c.fingerprint == fp)
+            || (plane == Plane::Admin
+                && self
+                    .ticketed
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .any(|(a, c)| a == agent && c.fingerprint == fp))
     }
 
-    /// Every credential a live or setup connection stands on.
+    /// Every credential a live or setup connection, or a ticketed pull,
+    /// stands on.
     fn held_credentials(&self) -> Vec<(AgentId, Plane, String)> {
         let mut held: Vec<(AgentId, Plane, String)> = {
             let live = self.live.lock().unwrap();
@@ -3438,6 +3662,14 @@ impl Inner {
             setups
                 .iter()
                 .map(|((agent, plane), c)| (agent.clone(), *plane, c.fingerprint.clone()))
+                .collect::<Vec<_>>()
+        });
+        // A ticketed pull is the admin plane's, and claims nothing.
+        held.extend({
+            let ticketed = self.ticketed.lock().unwrap();
+            ticketed
+                .values()
+                .map(|(agent, c)| (agent.clone(), Plane::Admin, c.fingerprint.clone()))
                 .collect::<Vec<_>>()
         });
         held
@@ -4554,6 +4786,18 @@ struct SetupClaim<'a> {
     key: (AgentId, Plane),
 }
 
+/// A ticketed pull's entry, taken out however the pull ends.
+struct TicketedHeld<'a> {
+    ticketed: &'a Mutex<HashMap<u64, (AgentId, SetupHeld)>>,
+    id: u64,
+}
+
+impl Drop for TicketedHeld<'_> {
+    fn drop(&mut self) {
+        self.ticketed.lock().unwrap().remove(&self.id);
+    }
+}
+
 impl Drop for SetupClaim<'_> {
     fn drop(&mut self) {
         self.setups.lock().unwrap().remove(&self.key);
@@ -4608,6 +4852,58 @@ async fn serve_setup(
     // here, and the ask is refused `store_unavailable`. The admission commits
     // nothing.
     let bound = setup_bound(inner);
+    // **The ticketed pull, the one exception to one live connection per
+    // credential** (Spec 8.3; the operator's ruling of 2026-11-29): admitted
+    // beside the live admin connection, and claiming nothing, only where the
+    // ticket is live, of this row, and names the blob. It never touches the
+    // live map or the setup claims, so it displaces nothing and counts for
+    // nothing in presence.
+    if let SetupAsk::TicketedPull {
+        ticket,
+        blob,
+        offset,
+    } = &asked.ask
+    {
+        match inner
+            .asked_transfers
+            .admit(agent.agent_id.as_str(), ticket, blob)
+        {
+            Ok(_setup) => {
+                let (close, closing) = watch::channel(false);
+                let id = inner.next_ticketed.fetch_add(1, Ordering::Relaxed);
+                inner.ticketed.lock().unwrap().insert(
+                    id,
+                    (
+                        agent.agent_id.clone(),
+                        SetupHeld {
+                            fingerprint: fp.to_owned(),
+                            close,
+                        },
+                    ),
+                );
+                let _held = TicketedHeld {
+                    ticketed: &inner.ticketed,
+                    id,
+                };
+                serve_pull(
+                    inner, agent, fp, peer, blob, *offset, until, tx, writer, raw, closing,
+                )
+                .await;
+            }
+            Err(refused) => {
+                let refusal = match refused {
+                    crate::link::transfers::TicketRefusal::NoTicket => Refusal::NoTicket,
+                    crate::link::transfers::TicketRefusal::NotPicked => Refusal::NotPicked,
+                };
+                tracing::warn!(
+                    "link from {peer}: {} ticketed pull of {blob} refused {refusal}",
+                    agent.agent_id
+                );
+                refuse(tx, writer, refusal).await;
+            }
+        }
+        return;
+    }
     let key = (agent.agent_id.clone(), plane);
     let mut claimed = false;
     let (close, closing) = watch::channel(false);
@@ -4697,7 +4993,9 @@ async fn serve_setup(
                 })
             }),
         ),
-        SetupAsk::Pull { .. } => unreachable!("a pull is served above"),
+        SetupAsk::Pull { .. } | SetupAsk::TicketedPull { .. } => {
+            unreachable!("a pull is served above")
+        }
         SetupAsk::Report { stage, report } => (
             stage.as_str(),
             deadline::before(
@@ -5373,7 +5671,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             return;
         }
     };
-    let (name, said_plane, tail, ceiling, door, capabilities) = match hello {
+    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer) = match hello {
         Ok(Line::Frame(line)) => match serde_json::from_str::<FromClient>(&line) {
             Ok(FromClient::Hello {
                 agent,
@@ -5382,7 +5680,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 ceiling,
                 door,
                 capabilities,
-            }) => (agent, plane, tail, ceiling, door, capabilities),
+                no_transfer,
+            }) => (agent, plane, tail, ceiling, door, capabilities, no_transfer),
             Ok(FromClient::Setup {
                 agent: name,
                 plane: said_plane,
@@ -5488,6 +5787,16 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
+    // **A transfer is asked only of an admin-con that states it takes one**
+    // (Spec 8.3), and the reason it gives where it does not is kept only as
+    // one of its known words.
+    let takes_transfer = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::TRANSFER));
+    let no_transfer = no_transfer.filter(|word| {
+        !takes_transfer && plane == Plane::Admin && no_transfer::ALL.contains(&word.as_str())
+    });
 
     let incarnation = (inner.epoch << 32) | inner.next_incarnation.fetch_add(1, Ordering::Relaxed);
     let pending = Arc::new(Mutex::new(HashMap::new()));
@@ -5541,6 +5850,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         ready: false,
                         ceiling: ceiling.clone(),
                         close_shows,
+                        takes_transfer,
+                        no_transfer: no_transfer.clone(),
                         asks: asks.clone(),
                         claims: Arc::new(Mutex::new(HashMap::new())),
                         person_slots: Arc::new(tokio::sync::Semaphore::new(PERSON_SLOTS)),
@@ -5826,6 +6137,59 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 (_, FromClient::Heartbeat) => {}
                 (Plane::Admin, FromClient::CaughtUp) => {
                     caught_up = true;
+                }
+                // **A transfer's progress and its end** (Spec 8.3), taken
+                // only where they name the agent's running transfer on this
+                // connection; anything else is logged and dropped, never a
+                // close, since the transfer is Confirm's and not the link's.
+                (Plane::Admin, FromClient::TransferProgress { transfer, files }) => {
+                    if !inner.asked_transfers.progress(
+                        agent.agent_id.as_str(),
+                        incarnation,
+                        &transfer,
+                        files,
+                    ) {
+                        tracing::warn!(
+                            "link from {peer}: {} sent progress of {transfer}, which runs on no connection of its, dropped",
+                            agent.agent_id
+                        );
+                    }
+                }
+                (
+                    Plane::Admin,
+                    FromClient::TransferDone {
+                        transfer,
+                        outcome,
+                        reason,
+                        files,
+                    },
+                ) => {
+                    tracing::info!(
+                        "link from {peer}: {} transfer {transfer} ended {outcome}, {} paths",
+                        agent.agent_id,
+                        files.len()
+                    );
+                    match inner.asked_transfers.take(
+                        agent.agent_id.as_str(),
+                        incarnation,
+                        &transfer,
+                    ) {
+                        // **Landed before Confirm hears it** (Spec 8.3), in
+                        // a task of its own so the connection reads on.
+                        Some(waiter) => {
+                            let store = inner.store.clone();
+                            tokio::spawn(async move {
+                                let end =
+                                    land_transfer_end(&store, &transfer, &outcome, reason, files)
+                                        .await;
+                                let _ = waiter.send(end);
+                            });
+                        }
+                        None => tracing::warn!(
+                            "link from {peer}: {} ended {transfer}, which runs on no connection of its, dropped",
+                            agent.agent_id
+                        ),
+                    }
                 }
                 (_, FromClient::Hello { .. }) => {
                     tracing::warn!(
@@ -6524,6 +6888,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         )
         .await;
     }
+    // **A transfer ends with the connection that carried it** (Spec 8.3),
+    // and its ticket with it.
+    if plane == Plane::Admin
+        && let Some((transfer, waiter)) = inner
+            .asked_transfers
+            .lost(agent.agent_id.as_str(), incarnation)
+    {
+        let why = format!("the admin link ended ({reason})");
+        end_transfer_row(&inner.store, &transfer, &why).await;
+        let _ = waiter.send(crate::link::transfers::TransferEnd::Lost(why));
+    }
 
     // **Contact lost, raised where the entry comes out, under the row's
     // lock** (Spec 2.14): a new admission of this plane is decided under
@@ -6668,6 +7043,8 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::Event { .. } => "event",
         FromClient::Entry { .. } => "entry",
         FromClient::Setup { .. } => "setup",
+        FromClient::TransferProgress { .. } => "transfer_progress",
+        FromClient::TransferDone { .. } => "transfer_done",
     }
 }
 

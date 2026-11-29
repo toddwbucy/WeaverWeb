@@ -38,6 +38,7 @@ fn gate_hello(agent: &Registered) -> FromClient {
         tail: None,
         ceiling: None,
         door: None,
+        no_transfer: None,
         capabilities: None,
     }
 }

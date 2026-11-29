@@ -1354,6 +1354,7 @@ fn hello(plane: Plane) -> FromClient {
         tail: None,
         door: admin.then_some(false),
         ceiling: admin.then(Vec::new),
+        no_transfer: None,
         capabilities: None,
     }
 }

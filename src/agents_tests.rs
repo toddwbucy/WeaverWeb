@@ -322,6 +322,35 @@ impl Rig {
     }
 }
 
+/// **A connector kept alive** ([`Connector::heartbeating`]).
+pub(crate) struct Heartbeating {
+    pub(crate) out: tokio::sync::mpsc::UnboundedSender<FromClient>,
+    pub(crate) inbox: tokio::sync::mpsc::UnboundedReceiver<ToClient>,
+    tasks: [tokio::task::JoinHandle<()>; 2],
+}
+
+impl Heartbeating {
+    pub(crate) fn send(&self, frame: FromClient) {
+        let _ = self.out.send(frame);
+    }
+
+    /// The next frame read, within five seconds.
+    pub(crate) async fn recv(&mut self) -> Option<ToClient> {
+        tokio::time::timeout(Duration::from_secs(5), self.inbox.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+}
+
+impl Drop for Heartbeating {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
 /// A connector built from a client config: its PEMs pinned and presented,
 /// dialing the listener and saying hello on its plane.
 pub(crate) struct Connector {
@@ -347,9 +376,21 @@ impl Connector {
     /// that teardown. Each such refusal is dialed again, for at most five
     /// seconds; the hello's answer is taken here.
     pub(crate) async fn redial(config: &str, ceiling: &[&str], older: bool) -> Self {
+        let capabilities = (!older).then(|| vec![capability::CLOSE_SHOW.to_owned()]);
+        Self::redial_saying(config, ceiling, capabilities, None).await
+    }
+
+    /// `redial`, with the hello's capabilities and `no_transfer` as given.
+    pub(crate) async fn redial_saying(
+        config: &str,
+        ceiling: &[&str],
+        capabilities: Option<Vec<String>>,
+        no_transfer: Option<String>,
+    ) -> Self {
         let until = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let mut connector = Self::dial_stating(config, ceiling, older).await;
+            let mut connector =
+                Self::dial_saying(config, ceiling, capabilities.clone(), no_transfer.clone()).await;
             match connector.recv().await {
                 Some(ToClient::HelloAnswer { .. }) => return connector,
                 Some(ToClient::Refusal {
@@ -363,6 +404,18 @@ impl Connector {
     }
 
     async fn dial_stating(config: &str, ceiling: &[&str], older: bool) -> Self {
+        let capabilities = (!older).then(|| vec![capability::CLOSE_SHOW.to_owned()]);
+        Self::dial_saying(config, ceiling, capabilities, None).await
+    }
+
+    /// **Dial with the hello's capabilities and `no_transfer` as given**, an
+    /// admin-con of any build (Spec 8, 8.3).
+    pub(crate) async fn dial_saying(
+        config: &str,
+        ceiling: &[&str],
+        capabilities: Option<Vec<String>>,
+        no_transfer: Option<String>,
+    ) -> Self {
         let table: toml::Table = config.parse().expect("a client config is TOML");
         let field = |key: &str| table[key].as_str().unwrap().to_owned();
         let tls = client_tls(
@@ -398,11 +451,63 @@ impl Connector {
                 ceiling: (plane == Plane::Admin)
                     .then(|| ceiling.iter().map(|v| (*v).to_owned()).collect()),
                 door: (plane == Plane::Admin).then_some(true),
-                capabilities: (plane == Plane::Admin && !older)
-                    .then(|| vec![capability::CLOSE_SHOW.to_owned()]),
+                no_transfer: no_transfer.filter(|_| plane == Plane::Admin),
+                capabilities: capabilities.filter(|_| plane == Plane::Admin),
             })
             .await;
         connector
+    }
+
+    /// **The connector kept alive in tasks of its own**: a heartbeat each
+    /// second beside the frames sent, and every frame read handed on, so a
+    /// test may take longer than the silence bound. Dropping the answer
+    /// drops the connection.
+    pub(crate) fn heartbeating(self) -> Heartbeating {
+        let Self {
+            mut reader,
+            mut writer,
+        } = self;
+        let (out, mut frames) = tokio::sync::mpsc::unbounded_channel::<FromClient>();
+        let (read_tx, inbox) = tokio::sync::mpsc::unbounded_channel::<ToClient>();
+        let writing = tokio::spawn(async move {
+            let mut beat = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                let frame = tokio::select! {
+                    frame = frames.recv() => match frame {
+                        Some(frame) => frame,
+                        None => break,
+                    },
+                    _ = beat.tick() => FromClient::Heartbeat,
+                };
+                let mut line = serde_json::to_string(&frame).unwrap();
+                line.push('\n');
+                if writer.write_all(line.as_bytes()).await.is_err() || writer.flush().await.is_err()
+                {
+                    break;
+                }
+            }
+            let _ = writer.shutdown().await;
+        });
+        let reading = tokio::spawn(async move {
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if let Ok(frame) = serde_json::from_str(line.trim_end())
+                            && read_tx.send(frame).is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Heartbeating {
+            out,
+            inbox,
+            tasks: [writing, reading],
+        }
     }
 
     pub(crate) async fn send(&mut self, frame: FromClient) {

@@ -201,6 +201,7 @@ pub async fn run(
                 ceiling: None,
                 door: None,
                 capabilities: None,
+                no_transfer: None,
             }))
         },
         reload,

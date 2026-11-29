@@ -864,6 +864,7 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::Described { .. } => "described",
         ToClient::Accepted => "accepted",
         ToClient::Serving { .. } => "serving",
+        ToClient::Transfer { .. } => "transfer",
     }
 }
 

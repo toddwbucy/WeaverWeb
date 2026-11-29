@@ -847,8 +847,11 @@ struct Inner {
     /// **The credentials a setup connection holds** (Spec 8.3), claimed under
     /// the row's lock beside the live map, so one live connection per
     /// credential holds across a plane connection and a setup ask both ways.
-    /// Never in the live map, so no verb, turn or `show` reaches one.
-    setups: Mutex<std::collections::HashSet<(AgentId, Plane)>>,
+    /// Never in the live map, so no verb, turn or `show` reaches one. Each
+    /// holds its credential's fingerprint and a close signal, so a revoke,
+    /// rotate or retire ends a pull in flight as it closes a live
+    /// connection.
+    setups: Mutex<HashMap<(AgentId, Plane), SetupHeld>>,
     windows: TraceViews,
     acknowledged: Mutex<HashMap<AgentId, Position>>,
     next_ask: AtomicU64,
@@ -928,6 +931,11 @@ struct Inner {
     /// completes, so its bound can be watched.
     #[cfg(test)]
     stall_next_setup: std::sync::atomic::AtomicBool,
+    /// The same lever on a pull's cache open: the next one holds its
+    /// blocking thread for three seconds, so the setup deadline's bound on
+    /// the wait can be watched.
+    #[cfg(test)]
+    stall_next_open: std::sync::atomic::AtomicBool,
     /// **The model cache a pull is served from** (Spec 8.3), set once the
     /// server has it; none, and every pull is refused `cache_fault`.
     models: std::sync::RwLock<Option<crate::hugging_face::cache::Cache>>,
@@ -1106,7 +1114,7 @@ impl Listener {
                 arrival: AtomicI64::new(0),
                 silence,
                 live: Mutex::new(HashMap::new()),
-                setups: Mutex::new(std::collections::HashSet::new()),
+                setups: Mutex::new(HashMap::new()),
                 windows: TraceViews::new(),
                 acknowledged: Mutex::new(HashMap::new()),
                 next_ask: AtomicU64::new(1),
@@ -1143,6 +1151,8 @@ impl Listener {
                 stall_next_first: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                stall_next_open: std::sync::atomic::AtomicBool::new(false),
                 models: std::sync::RwLock::new(None),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 #[cfg(test)]
@@ -1532,6 +1542,13 @@ impl Listener {
     #[cfg(test)]
     pub fn stall_next_setup_ask(&self) {
         self.inner.stall_next_setup.store(true, Ordering::Relaxed);
+    }
+
+    /// Make the next pull's cache open hold its thread for three seconds,
+    /// once.
+    #[cfg(test)]
+    pub fn stall_next_cache_open(&self) {
+        self.inner.stall_next_open.store(true, Ordering::Relaxed);
     }
 
     /// A test's lever: cut the next transfer after `bytes` of its bytes,
@@ -2543,6 +2560,21 @@ impl Inner {
             );
             let _ = close.send(true);
         }
+        let setups: Vec<(AgentId, Plane, watch::Sender<bool>)> = {
+            let setups = self.setups.lock().unwrap();
+            setups
+                .iter()
+                .filter(|(_, held)| held.fingerprint == fingerprint)
+                .map(|((agent, plane), held)| (agent.clone(), *plane, held.close.clone()))
+                .collect()
+        };
+        for (agent, plane, close) in setups {
+            tracing::info!(
+                "credential {} of {agent} ({plane}) revoked: ending its setup connection",
+                &fingerprint[..12]
+            );
+            let _ = close.send(true);
+        }
     }
 
     /// Retry each failed teardown's disconnected write; one that lands, or
@@ -2596,15 +2628,24 @@ impl Inner {
         });
     }
 
-    /// Close every live connection whose credential is no longer the live
-    /// one on its row, whether revoked or replaced by a rotation.
+    /// Close every live connection, and end every setup connection's pull,
+    /// whose credential is no longer the live one on its row, whether
+    /// revoked or replaced by a rotation: a revoke whose notification was
+    /// lost ends a setup pull here as it ends a live connection (Spec 8.3).
     async fn sweep_revoked(&self) {
-        let held: Vec<(AgentId, Plane, String)> = {
+        let mut held: Vec<(AgentId, Plane, String)> = {
             let live = self.live.lock().unwrap();
             live.iter()
                 .map(|((agent, plane), c)| (agent.clone(), *plane, c.fingerprint.clone()))
                 .collect()
         };
+        held.extend({
+            let setups = self.setups.lock().unwrap();
+            setups
+                .iter()
+                .map(|((agent, plane), c)| (agent.clone(), *plane, c.fingerprint.clone()))
+                .collect::<Vec<_>>()
+        });
         for (agent, plane, fp) in held {
             let standing = match self.store.agent(&agent).await {
                 Ok(Some(row)) => {
@@ -3710,10 +3751,17 @@ struct SetupAsked {
     ask: SetupAsk,
 }
 
+/// **A setup connection's hold on its credential**: the fingerprint it
+/// was admitted on and the signal its credential's close sends.
+struct SetupHeld {
+    fingerprint: String,
+    close: watch::Sender<bool>,
+}
+
 /// A setup connection's claim on its credential, given back however the
 /// connection ends.
 struct SetupClaim<'a> {
-    setups: &'a Mutex<std::collections::HashSet<(AgentId, Plane)>>,
+    setups: &'a Mutex<HashMap<(AgentId, Plane), SetupHeld>>,
     key: (AgentId, Plane),
 }
 
@@ -3771,12 +3819,21 @@ async fn serve_setup(
     let bound = setup_bound(inner);
     let key = (agent.agent_id.clone(), plane);
     let mut claimed = false;
+    let (close, closing) = watch::channel(false);
     let locked = tokio::time::timeout_at(
         until,
         inner.store.with_row_lock(&agent.agent_id, || {
             let live = inner.live.lock().unwrap();
-            if !live.contains_key(&key) {
-                claimed = inner.setups.lock().unwrap().insert(key.clone());
+            let mut setups = inner.setups.lock().unwrap();
+            if !live.contains_key(&key) && !setups.contains_key(&key) {
+                setups.insert(
+                    key.clone(),
+                    SetupHeld {
+                        fingerprint: fp.to_owned(),
+                        close: close.clone(),
+                    },
+                );
+                claimed = true;
             }
         }),
     )
@@ -3814,7 +3871,7 @@ async fn serve_setup(
     // one file crosses per connection.
     if let SetupAsk::Pull { blob, offset } = &asked.ask {
         serve_pull(
-            inner, agent, fp, peer, blob, *offset, until, tx, writer, raw,
+            inner, agent, fp, peer, blob, *offset, until, tx, writer, raw, closing,
         )
         .await;
         return;
@@ -3921,6 +3978,7 @@ async fn serve_pull(
     tx: mpsc::Sender<ToClient>,
     writer: Writer,
     raw: oneshot::Sender<Transfer>,
+    mut closing: watch::Receiver<bool>,
 ) {
     let refused = |refusal: Refusal, why: String| {
         let level_error = matches!(refusal, Refusal::CacheFault | Refusal::StoreUnavailable);
@@ -4010,8 +4068,20 @@ async fn serve_pull(
         servable.blob.clone(),
         servable.bytes,
     );
-    let opened = tokio::task::spawn_blocking(move || -> anyhow::Result<std::fs::File> {
+    #[cfg(test)]
+    let stall = inner.stall_next_open.swap(false, Ordering::Relaxed);
+    // **The open by the setup's one deadline** (#258's review): the claim
+    // and the permit are held while it runs, so a stalled models disk
+    // would hold both past the box's ask and answer its retry
+    // `already_connected`. Past the deadline the ask is refused
+    // `store_unavailable`, which the box retries; the blocking thread is not
+    // cancelled, and the permit goes when this function returns.
+    let opening = tokio::task::spawn_blocking(move || -> anyhow::Result<std::fs::File> {
         use std::io::Seek;
+        #[cfg(test)]
+        if stall {
+            std::thread::sleep(Duration::from_secs(3));
+        }
         let mut file = cache.open(&repository, &name)?;
         let len = file.metadata()?.len();
         anyhow::ensure!(
@@ -4020,8 +4090,15 @@ async fn serve_pull(
         );
         file.seek(std::io::SeekFrom::Start(offset))?;
         Ok(file)
-    })
-    .await;
+    });
+    let Ok(opened) = tokio::time::timeout_at(until, opening).await else {
+        let refusal = refused(
+            Refusal::StoreUnavailable,
+            "the cache file did not open within the setup ask's bound".to_owned(),
+        );
+        refuse(tx, writer, refusal).await;
+        return;
+    };
     let file = match opened {
         Ok(Ok(file)) => tokio::fs::File::from_std(file),
         Ok(Err(e)) => {
@@ -4064,19 +4141,27 @@ async fn serve_pull(
     // that stops reading ends the transfer, and one that reads is served to
     // the last byte. **A halt ends it at once** (Spec 8.3): the writer is
     // aborted at the listener's halting, and its permit goes with the claim
-    // this function's caller holds.
+    // this function's caller holds. **So does its credential's close**: a
+    // revoke, rotate or retire signals the claim as it closes a live
+    // connection, since a pull can run for hours.
     let mut writer = writer;
     let mut halting = inner.halting.subscribe();
-    let halted = *halting.borrow_and_update()
-        || tokio::select! {
-            _ = &mut writer.0 => false,
-            _ = halting.changed() => true,
-        };
-    if halted {
+    let ended = if *halting.borrow_and_update() {
+        Some("the listener's halt")
+    } else if *closing.borrow_and_update() {
+        Some("its credential's close")
+    } else {
+        tokio::select! {
+            _ = &mut writer.0 => None,
+            _ = halting.changed() => Some("the listener's halt"),
+            _ = closing.changed() => Some("its credential's close"),
+        }
+    };
+    if let Some(by) = ended {
         writer.0.abort();
         let _ = (&mut writer.0).await;
         tracing::warn!(
-            "link from {peer}: {} setup pull of {} served from offset {offset}: ended by the listener's halt",
+            "link from {peer}: {} setup pull of {} served from offset {offset}: ended by {by}",
             agent.agent_id,
             servable.blob
         );
@@ -4552,7 +4637,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 // under the row's lock: a second connection is refused rather
                 // than replacing the first.
                 let mut live = inner.live.lock().unwrap();
-                if live.contains_key(&key) || inner.setups.lock().unwrap().contains(&key) {
+                if live.contains_key(&key) || inner.setups.lock().unwrap().contains_key(&key) {
                     return Err(Refusal::AlreadyConnected);
                 }
                 live.insert(

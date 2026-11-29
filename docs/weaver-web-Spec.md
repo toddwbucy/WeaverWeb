@@ -2742,7 +2742,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   and the audited write, which holds the identity exclusion shared and
   re-reads the row under its lock inside its transaction, refusing a plane
   or a row revoked since step three, and tells the running listener each
-  credential it revokes, so the live connection closes in the act. **A
+  credential it revokes, so the live connection closes in the act, and a
+  setup connection's pull in flight ends with it (section 8.3). **A
   grant on a retired agent stands**: the row is never live again, so the
   grant names an agent that will not answer, and the grants page marks it
   for an admin to revoke. `authority init` and `authority rotate` stay host
@@ -8009,7 +8010,22 @@ served once that pull is verified. A confirmed setup takes no pick (section 6.2)
 own pages offer no repair. A pick of the same files on an open setup repairs it, since
 the cache is shared by blob, and a repair of a confirmed setup's own is section 10's.
 
-**The pull's bounds.** The setup's one deadline reaches the `serving` line. Past it,
+**The pull's bounds.** The setup's one deadline reaches the `serving` line, the cache
+file's open included: an open held past it, as a stalled models disk holds it, is
+refused `store_unavailable`, which the box retries, and the claim and the transfer's
+permit go at the refusal. **A revoke, rotate or retire of the credential ends its pull
+in flight**, as it closes a live connection, since a pull can run for hours: the setup
+connection's claim holds the credential's fingerprint and a close signal, the listener's
+close of that fingerprint signals it, and the transfer's writer is aborted and its permit
+freed (the Planner's decision of 2026-11-29 on `toddwbucy/WeaverWeb#258`'s review). **The
+register is the word and the notification only the prompt**: the listener's sweep, which
+runs at every revocation and after its channel is re-established, signals a setup
+connection whose credential is no longer live on its row as it closes a live
+connection, so a revoke whose notification was lost while the listener was down still
+ends the pull. A revoke that lands between the hello's lookup and the claim finds no
+claim to close, and needs none: every setup ask re-reads its credential, live on its row,
+in its own transaction after the claim is held (the pull's lookup, the describe and the
+report alike), and is refused `not_live`. Past it,
 each write of at most 256 KiB completes within the silence bound or the transfer is
 dropped, and the file passes through that one buffer, so the console never holds a file
 and reads each byte once. At most four transfers run at once across every box
@@ -8019,7 +8035,11 @@ section 2.15. **The console records one log line per transfer**, naming the agen
 blob, the offset, the bytes sent and how it ended. It keeps no store row and draws no
 page, since the proof is the box's check of the digest, which the console cannot see.
 
-**The box's six steps**, mirroring a pull's retries in section 2.15:
+**The box's six steps**, mirroring a pull's retries in section 2.15. **One run writes
+into `--into` at a time**: the command takes an exclusive lock on the directory's own
+descriptor before step 1, never waiting for it, and holds it to its end, so it leaves no
+file behind; a second run while one holds it exits `fault` saying another pull runs,
+having read and written nothing.
 
 1. It asks `describe`. Every pick must be `verified` and every file must carry its
    SHA-256, else it prints `refused` with `not_verified`. Every path is checked as its
@@ -8027,18 +8047,23 @@ page, since the proof is the box's check of the digest, which the console cannot
    no `.`, no empty component and no control byte, and every blob identity as 64 or 40
    lower-case hexadecimal digits, before any byte. Two paths naming one blob must name
    one size and one SHA-256, and the blob is taken once.
-2. A blob that stands under `--into` and hashes to `describe`'s SHA-256 is found and not
-   fetched, and its snapshot links are written again. A partial is hashed again from its
-   start.
+2. Each folder on the way to a blob is checked a directory reached without a link before
+   anything there is read, so a partial is never read or removed outside `--into`; a
+   folder not yet made ends the check, and nothing is made until step 3. A blob that
+   stands under `--into` and hashes to `describe`'s SHA-256 is found and not fetched, and
+   its snapshot links are written again. A partial is hashed again from its start.
 3. The free space under `--into` is checked against the bytes left, less what each
    partial holds, before any byte.
 4. It asks one `pull` per blob it lacks, its offset the partial's length.
 5. It opens `<blob>.incomplete` without following a link and hashes it as it is written.
    A stall, a cut, or a `busy` or `store_unavailable` answer is retried by offset after
    5 seconds times the setbacks so far, and the sixth setback fails the command.
-6. Only a SHA-256 match renames the partial to its blob. Each snapshot's relative link
-   is then written under a random name and renamed over its place. A mismatch removes
-   the partial and fails, saying so.
+6. Only a SHA-256 match renames the partial to its blob. An empty blob's partial is made
+   empty, since no byte crosses for it. Each snapshot's relative link is then written
+   under a random name and renamed over its place. A mismatch removes the partial and
+   fails, saying so, or, where the removal fails, names the partial that remains and
+   why. **A mismatch keeps its precedence**: a later blob's refusal or an unreachable
+   console ends the run `fault` naming the mismatch, never `refused`.
 
 **The box never removes a file it did not write**, so a changed pick's old blobs stay
 and the free-space check names the need, and a blob standing with other bytes fails the
@@ -8485,6 +8510,9 @@ two connectors report.
 | nothing from the link becomes a path (section 8.3) | review, over `serve_pull` in `src/link/listener.rs` and `Store::servable`: the cache file is opened through `Cache::open` from the store row's repository and blob identity, and the frame's blob is checked as a blob's name, compared with the rows and joined to no path |
 | a cache file failing the console's checks, a link at its name or a file short of the row's bytes, or a server holding no cache, is refused `cache_fault` with no `serving` line (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a link at the blob's name, a file one byte short of the row's and a server holding no cache are each refused `cache_fault`; open the file without `O_NOFOLLOW`, and the link's target is served; drop the length check, and the short file is served (each measured 2026-11-29) |
 | a pull's `serving` line comes within the setup's one deadline (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a pull whose lookup is held past a deadline shortened to 300 ms is refused `store_unavailable`; push the deadline an hour out, and the box's ask meets its own bound unanswered (measured 2026-11-29) |
+| a pull's cache open is bounded by the setup's one deadline, and the claim goes at the refusal (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a cache open held three seconds past a 300 ms deadline is refused `store_unavailable` within two seconds, and the next ask is answered by its own refusal, not `already_connected`; drop the open's bound, and the stalled open is served (measured 2026-11-29) |
+| a revoke of a pull's credential ends the pull in flight and frees its permit (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_revoke_ends_a_transfer_in_flight_and_lets_its_permit_go`: a 32 MiB transfer the box does not read holds its permit while the credential is live, and the admin credential's revoke frees it within a second; signal no setup connection from the listener's close, and the permit is held past that second (measured 2026-11-29) |
+| a revoke whose notification was lost ends a pull in flight at the listener's sweep (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_lost_revoke_ends_a_transfer_at_the_sweep`: the admin credential revoked at the store with no notification, the transfer streams on until the sweep, which frees its permit within a second; sweep the live connections alone, and the permit is held (measured 2026-11-29) |
 | a write stalled past the silence bound drops the transfer and lets its slot go (section 8.3) | **owed**: a reader that stops reading sees the connection dropped within the silence bound, and its slot is let go; write with no bound, and the stalled transfer holds its slot |
 | at most four transfers run at once (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `at_most_four_transfers_run_at_once`: with three of the transfers' permits held, as three transfers in flight hold them, a pull is served, with four held it is refused `busy`, and once they are let go it is served; allow eight, and the pull beside four held is served (measured 2026-11-29). One box holds one setup connection at a time, so the bound binds across boxes |
 | a transfer ends with its connection: at the listener's halt it ends at once, and a connection task aborted takes its writer with it, so no transfer streams on with its permit past the credential's claim (section 8.3) | perturbations in `src/setup_pull_tests.rs`, with a box holding a 32 MiB transfer open and reading nothing: `a_halt_ends_a_transfer_in_flight_and_lets_its_permit_go`, the orderly stop returns within two seconds with the permit free; wait for the writer whatever the halt, and the stop waits on the writer's silence bound; `an_aborted_connection_takes_its_transfer_with_it`, every connection task aborted with no halt frees the permit within a second; let the writer's handle go without aborting it, and the permit is held past that second (each measured 2026-11-29) |
@@ -8494,6 +8522,7 @@ two connectors report.
 | the box renames only on a SHA-256 match, and a mismatch removes the partial and exits `fault` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a byte flipped in the console's cache file reads `mismatch`, leaves no blob and no partial, and exits `fault`; rename on the length alone, and the command exits 0 with the flipped blob standing (measured 2026-11-29) |
 | a blob standing with its digest is found and not fetched (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_fills_the_directory_with_no_adapter_and_with_one`: once an adapter is picked, a run reads the decoder's parts `present` with nothing sent and the console serves the adapter's file alone, and a run with every file standing serves none; take a standing blob for missing, and the console serves the decoder's parts again (measured 2026-11-29) |
 | the box refuses before any byte where the free space is short, or where a path is out of its snapshot or a blob out of its shape (section 8.3) | perturbations in `src/setup_pull_tests.rs`, `a_pull_short_of_room_writes_nothing`: a need past the free space exits `fault` naming both, with no `file` line, no file written and no file asked; drop the space check, and the command goes on to ask the console for the file; and in `src/link/setup_pull.rs`, `a_path_out_of_its_snapshot_or_a_blob_out_of_its_shape_is_refused_at_the_plan`: a path with `..`, `.`, an empty component or a control byte, another commit's or repository's, and a blob out of its shape are each refused at the plan; drop the check of a path's part in its snapshot, and the `..` path is planned (each measured 2026-11-29) |
+| one `setup pull` writes into `--into` at a time; a linked folder on the way to a blob is refused before any partial is read or removed; an empty verified file is placed; a mismatch keeps its precedence over a later refusal, and a partial that cannot be removed is named (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_second_pull_into_the_place_is_refused_while_one_runs`, the place locked, a pull exits `fault` saying another runs, nothing written or asked, and once the lock goes it is `done`; take no lock, and it runs. `a_linked_folder_on_the_way_to_a_blob_is_refused_before_any_partial_is_touched`: the repository's folder a link outside `--into` holding an oversized partial, the pull exits `fault` and the partial stands whole; drop the check before step 2, and it is removed. `an_empty_verified_file_is_placed`: an empty part is `done`, a link to an empty blob; make no partial for it, and the rename fails the pull. `a_mismatch_keeps_its_precedence_over_a_later_refusal`: the first blob flipped and the second short at the console, the run exits `fault` naming both; return the refusal whatever came before, and it exits `refused`. `a_partial_that_cannot_be_removed_is_named`: whole-length partials of wrong bytes in a read-only folder, the run names the partial that remains, and it stands; drop the removal's error, and the reason says it is removed (each measured 2026-11-29) |
 | the box never replaces what stands at a snapshot's place unless it is a link: a file there is a fault naming it, before any byte and again at the link, and is left (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_file_at_a_snapshots_place_is_left_and_refused`: a regular file at the decoder's first part's place exits `fault` naming it, with no `file` line and no file asked, and stands with its bytes; a link leading nowhere at the same place is replaced and the part reads through it; take any place as free, and the link is renamed over the file and the command exits 0 (measured 2026-11-29) |
 | a partial that grew past its blob between its length's check and its hash is never resumed (section 8.3) | perturbation in `src/link/setup_pull.rs`, `a_partial_that_grew_past_its_blob_is_refused`: hashed bytes past the blob's are a fault naming the partial, and the blob's bytes or fewer are resumed from; take the bytes read whatever they are, and the grown partial is resumed (measured 2026-11-29); the room's sum never subtracts past zero. The growth itself is not raced |
 | a pick not verified ends `setup pull` `refused` `not_verified` before any byte (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_of_a_pick_not_verified_is_refused_before_any_byte`: the command writes no `file` line and nothing under `--into`, and asks for no file; pass over the pick's state in the plan, and the command asks the console for the first file and writes its `file` line (measured 2026-11-29) |

@@ -46,8 +46,10 @@ pub mod relay;
 pub mod request;
 pub mod service_invoker;
 pub mod setup_pull;
+pub mod transfer_box;
 pub mod transfers;
 pub mod verbs;
+pub mod verified;
 
 #[cfg(test)]
 mod admin_con_tests;

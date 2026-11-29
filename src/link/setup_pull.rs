@@ -25,6 +25,14 @@
 //! whole: `pulled` (0), `refused` (4), `unreachable` (3), `fault` (1) or
 //! `usage` (2). The box never removes a file it did not write, never writes
 //! outside `--into` and dials no host but the console its config names.
+//!
+//! **The steps are a library the transfer shares** (Spec 8.3,
+//! `link::transfer_box`): [`plan`], [`found`], [`place_free`] and [`fetch`],
+//! the transfer asking each file by its ticket ([`Source::Ticket`]),
+//! reporting its bytes ([`Progress`]), remembering what it verified
+//! ([`Verified`]) and setting the transfer's modes where its cache does
+//! ([`Cache::with_modes`]): the partial made 0600 and set 0644 before its
+//! rename, and a found blob of another mode set 0644.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -39,8 +47,69 @@ use crate::hugging_face::cache::{Cache, Hasher, hash_from_start};
 use crate::hugging_face::{RepoId, is_commit, is_repo_path};
 use crate::link::box_line::{Printer, Status};
 use crate::link::client::{ASK_SECS, Asked, Pulled};
-use crate::link::dir_at::{Dir, Standing};
-use crate::link::frames::{Described, FromClient, Plane, Refusal, SetupAsk, ToClient};
+use crate::link::dir_at::{Dir, Make, Standing};
+use crate::link::frames::{
+    Described, FromClient, Plane, Refusal, SetupAsk, ToClient, TransferProgress,
+};
+use crate::link::verified::Verified;
+
+/// **Where each file is asked** (Spec 8.3): `setup pull`'s plain pull on
+/// the setup connection, or the transfer's ticketed pull beside the live
+/// admin connection.
+#[derive(Debug, Clone)]
+pub(crate) enum Source {
+    Plain,
+    Ticket(String),
+}
+
+impl Source {
+    fn ask(&self, blob: &str, offset: u64) -> SetupAsk {
+        match self {
+            Source::Plain => SetupAsk::Pull {
+                blob: blob.to_owned(),
+                offset,
+            },
+            Source::Ticket(ticket) => SetupAsk::TicketedPull {
+                ticket: ticket.clone(),
+                blob: blob.to_owned(),
+                offset,
+            },
+        }
+    }
+}
+
+/// **A transfer's progress**, each blob's bytes and the bytes it holds,
+/// read by the transfer's ticker and written by [`fetch`] after each write.
+#[derive(Debug, Default)]
+pub(crate) struct Progress {
+    files: std::sync::Mutex<(bool, BTreeMap<String, TransferProgress>)>,
+}
+
+impl Progress {
+    /// A blob's bytes and what it holds now.
+    pub(crate) fn set(&self, blob: &str, bytes: u64, done: u64) {
+        let mut files = self.files.lock().unwrap();
+        files.0 = true;
+        files.1.insert(
+            blob.to_owned(),
+            TransferProgress {
+                blob: blob.to_owned(),
+                bytes,
+                done,
+            },
+        );
+    }
+
+    /// Every blob's progress, where any changed since the last take.
+    pub(crate) fn take_changed(&self) -> Option<Vec<TransferProgress>> {
+        let mut files = self.files.lock().unwrap();
+        if !files.0 {
+            return None;
+        }
+        files.0 = false;
+        Some(files.1.values().cloned().collect())
+    }
+}
 
 /// **The pull's pace** (Spec 8.3): the bound on each ask's answer, the
 /// longest wait for a byte before a stall, the backoff's step and the
@@ -77,28 +146,28 @@ const CHUNK: usize = 256 * 1024;
 /// One path of the picks, as `describe` named it and this command checked
 /// it.
 #[derive(Debug, Clone)]
-struct Wanted {
+pub(crate) struct Wanted {
     /// The path under `--into`, in Hugging Face's layout.
-    path: String,
-    commit: String,
+    pub(crate) path: String,
+    pub(crate) commit: String,
     /// The file's path in its snapshot.
-    in_snapshot: String,
-    bytes: u64,
-    sha256: String,
+    pub(crate) in_snapshot: String,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: String,
 }
 
 /// One blob to have, and the paths that link to it.
 #[derive(Debug, Clone)]
-struct Blob {
-    repository: RepoId,
-    name: String,
-    bytes: u64,
-    sha256: String,
-    paths: Vec<Wanted>,
+pub(crate) struct Blob {
+    pub(crate) repository: RepoId,
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: String,
+    pub(crate) paths: Vec<Wanted>,
 }
 
 /// Why `describe`'s answer cannot be pulled yet, or at all.
-enum Unplanned {
+pub(crate) enum Unplanned {
     /// A pick not verified, or a file without its SHA-256: the one answer a
     /// script waits on.
     NotVerified(String),
@@ -112,7 +181,7 @@ enum Unplanned {
 /// path a snapshot path of its own repository and commit, and every blob a
 /// blob's name, before any byte. Blobs are keyed by repository, as the
 /// layout keeps them.
-fn plan(described: &Described) -> Result<Vec<Blob>, Unplanned> {
+pub(crate) fn plan(described: &Described) -> Result<Vec<Blob>, Unplanned> {
     let Some(models) = &described.models else {
         return Err(Unplanned::NotPicked);
     };
@@ -209,7 +278,7 @@ fn is_hex(text: &str, lengths: &[usize]) -> bool {
 }
 
 /// Where a blob stands on the box before any byte.
-enum Found {
+pub(crate) enum Found {
     /// The blob stands and hashes to its SHA-256, seen as this inode at this
     /// size and these times before it was hashed.
     Present(Seen),
@@ -225,7 +294,7 @@ enum Found {
 /// without hashing it again. A write or a mode change moves its change time,
 /// which no unprivileged writer can set back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Seen {
+pub(crate) struct Seen {
     dev: u64,
     ino: u64,
     size: u64,
@@ -254,8 +323,13 @@ impl Seen {
 /// (a folder gone with it is missing, made again by the caller once the
 /// room is checked; the Planner's point 8 of 2026-11-30). What is left is
 /// the moment between this look and the link.
-fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::Result<Found> {
-    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+pub(crate) fn present_again(
+    cache: &Cache,
+    root: &Dir,
+    blob: &Blob,
+    seen: Seen,
+) -> anyhow::Result<Found> {
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, Make::No)? else {
         return Ok(Found::Missing);
     };
     match dir.open(&blob.name, libc::O_PATH, 0) {
@@ -264,7 +338,7 @@ fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    found(cache, Some(&dir), blob)
+    found(cache, Some(&dir), blob, None)
 }
 
 /// **A partial looked at again before it resumes** (#258's fourth review):
@@ -274,7 +348,7 @@ fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::
 /// step 2 found; otherwise it is found again, so a partial gone, its folder
 /// with it or not, starts at offset zero with a fresh hasher, never asking
 /// the console for an offset no partial holds.
-fn partial_again(
+pub(crate) fn partial_again(
     cache: &Cache,
     root: &Dir,
     blob: &Blob,
@@ -282,7 +356,7 @@ fn partial_again(
     hasher: Box<Hasher>,
     seen: Seen,
 ) -> anyhow::Result<Found> {
-    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, Make::No)? else {
         return Ok(Found::Missing);
     };
     match dir.open(&partial_name(blob), libc::O_PATH, 0) {
@@ -293,40 +367,77 @@ fn partial_again(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    found(cache, Some(&dir), blob)
+    found(cache, Some(&dir), blob, None)
 }
 
 /// **Step 2**: the blob, where it stands, hashed; else the partial, hashed
 /// again; else nothing. A link at either name, or a blob that stands with
 /// other bytes, is a fault, since the box never removes a file it did not
 /// write. A partial longer than its blob is this command's own and is
-/// removed.
+/// removed. **With a memory** (the transfer's), a blob standing as it was
+/// remembered is found without reading it, and one hashed is remembered;
+/// where the cache sets modes, a found blob of another mode is set 0644,
+/// through its own descriptor.
 ///
 /// **Every name is read in the blobs folder's own descriptor** (#258's
 /// second review), walked from the locked place without following a link,
 /// so a folder swapped between the walk and a read is never followed.
 /// `None` is a folder that does not stand, where nothing does.
-fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found> {
+pub(crate) fn found(
+    cache: &Cache,
+    dir: Option<&Dir>,
+    blob: &Blob,
+    memory: Option<&mut Verified>,
+) -> anyhow::Result<Found> {
     let Some(dir) = dir else {
         return Ok(Found::Missing);
     };
     let at = cache.blob(&blob.repository, &blob.name)?;
     match dir.standing(&blob.name)? {
         Some(Standing::File(_)) => {
-            let mut file = dir.open(&blob.name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
-            let meta = file.metadata()?;
+            // A handle by `O_PATH`, for the inode's metadata and mode
+            // alone: a remembered blob is never opened to read, whatever
+            // its mode.
+            let handle = dir.open(&blob.name, libc::O_PATH, 0)?;
+            let meta = handle.metadata()?;
             anyhow::ensure!(
                 meta.is_file(),
                 "{} stands and is not a regular file",
                 at.display()
             );
-            let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
-            anyhow::ensure!(
-                read == blob.bytes && hasher.finish().0 == blob.sha256,
-                "{} stands and is not the blob's bytes; it is left as it is",
-                at.display()
-            );
-            return Ok(Found::Present(Seen::of(&meta)));
+            let known = memory
+                .as_deref()
+                .is_some_and(|m| m.knows(&at, &meta, &blob.sha256));
+            if !known {
+                use std::os::unix::fs::MetadataExt;
+                let mut file = dir.open(&blob.name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+                let opened = file.metadata()?;
+                anyhow::ensure!(
+                    opened.is_file() && (opened.dev(), opened.ino()) == (meta.dev(), meta.ino()),
+                    "{} changed while it was opened; it is left as it is",
+                    at.display()
+                );
+                let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
+                anyhow::ensure!(
+                    read == blob.bytes && hasher.finish().0 == blob.sha256,
+                    "{} stands and is not the blob's bytes; it is left as it is",
+                    at.display()
+                );
+            }
+            let mut seen = Seen::of(&meta);
+            if cache.modes() {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o7777 != 0o644 {
+                    crate::link::dir_at::set_mode(&handle, 0o644)?;
+                    // The mode's change moves the change time: the look
+                    // before the link compares with the inode as left.
+                    seen = Seen::of(&handle.metadata()?);
+                }
+            }
+            if let Some(memory) = memory {
+                memory.remember(&at, &meta, &blob.sha256);
+            }
+            return Ok(Found::Present(seen));
         }
         Some(Standing::Link | Standing::Other) => {
             anyhow::bail!("{} stands and is not a regular file", at.display())
@@ -358,13 +469,23 @@ fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found>
     }
 }
 
+/// How a walk makes a missing folder in `cache`: with the transfer's
+/// modes where it sets them.
+pub(crate) fn make_in(cache: &Cache) -> Make {
+    if cache.modes() {
+        Make::Shared
+    } else {
+        Make::Yes
+    }
+}
+
 /// A blob's partial's name in its blobs folder, the cache's own.
 fn partial_name(blob: &Blob) -> String {
     format!("{}{}", blob.name, crate::hugging_face::cache::INCOMPLETE)
 }
 
 /// A blob's repository's blobs folder, relative to the place.
-fn blobs_rel(cache: &Cache, blob: &Blob) -> anyhow::Result<std::path::PathBuf> {
+pub(crate) fn blobs_rel(cache: &Cache, blob: &Blob) -> anyhow::Result<std::path::PathBuf> {
     let rel = cache
         .blobs(&blob.repository)
         .strip_prefix(cache.root())
@@ -430,7 +551,8 @@ fn after_walk(into: &Path) {
 static BEFORE_RECHECK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
 
 /// **A test's lever**: `act` runs once, the first time a pull into `into`
-/// looks again at a blob step 2 found present, before it looks.
+/// (a transfer: its cache's root) looks again at a blob step 2 found
+/// present or partial, before it looks.
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 pub(crate) fn before_recheck_into(into: &Path, act: impl FnOnce() + Send + 'static) {
     BEFORE_RECHECK
@@ -440,7 +562,7 @@ pub(crate) fn before_recheck_into(into: &Path, act: impl FnOnce() + Send + 'stat
 }
 
 #[cfg(test)]
-fn before_recheck(into: &Path) {
+pub(crate) fn before_recheck(into: &Path) {
     let act = {
         let mut acts = BEFORE_RECHECK.lock().unwrap();
         acts.iter()
@@ -494,7 +616,7 @@ fn resumed(
 }
 
 /// What a blob in this state still needs written.
-fn need(blob: &Blob, state: &Found) -> u64 {
+pub(crate) fn need(blob: &Blob, state: &Found) -> u64 {
     match state {
         Found::Present(_) => 0,
         Found::Partial(held, _, _) => blob.bytes.saturating_sub(*held),
@@ -510,7 +632,7 @@ fn need(blob: &Blob, state: &Found) -> u64 {
 /// Read in the snapshot folder's own descriptor, walked from the locked
 /// place without following a link (#258's second review); a folder that
 /// does not stand holds nothing.
-fn place_free(
+pub(crate) fn place_free(
     cache: &Cache,
     root: &Dir,
     repository: &RepoId,
@@ -518,7 +640,7 @@ fn place_free(
 ) -> anyhow::Result<()> {
     let place = cache.snapshot(repository, &wanted.commit, &wanted.in_snapshot)?;
     let (folder, name) = snapshot_rel(cache, &place)?;
-    let Some(dir) = root.walk(&folder, false)? else {
+    let Some(dir) = root.walk(&folder, Make::No)? else {
         return Ok(());
     };
     match dir.standing(&name)? {
@@ -550,11 +672,16 @@ fn snapshot_rel(cache: &Cache, place: &Path) -> anyhow::Result<(std::path::PathB
 /// walked from the locked place and made where it is missing: written
 /// under a random name and renamed over its place, as the cache's own
 /// `link` does by path.
-fn link_at(cache: &Cache, root: &Dir, blob: &Blob, wanted: &Wanted) -> anyhow::Result<()> {
+pub(crate) fn link_at(
+    cache: &Cache,
+    root: &Dir,
+    blob: &Blob,
+    wanted: &Wanted,
+) -> anyhow::Result<()> {
     let place = cache.snapshot(&blob.repository, &wanted.commit, &wanted.in_snapshot)?;
     let (folder, name) = snapshot_rel(cache, &place)?;
     let dir = root
-        .walk(&folder, true)?
+        .walk(&folder, make_in(cache))?
         .ok_or_else(|| anyhow::anyhow!("the snapshot's folder could not be made"))?;
     let target = crate::hugging_face::cache::relative_target(&wanted.in_snapshot, &blob.name);
     let mut tag = [0u8; 8];
@@ -600,7 +727,7 @@ struct AddressLine<'a> {
 }
 
 /// How one blob's fetch ended.
-enum Fetched {
+pub(crate) enum Fetched {
     /// Renamed into place, with the bytes this run took.
     Placed(u64),
     /// The digest differed: the partial is removed, or the removal's error
@@ -730,13 +857,13 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         // `blobs` directory would take it outside the place. The folder is
         // walked from the locked place's descriptor, never made, so a pull
         // short of room still writes nothing, and `found` reads in it.
-        let dir = match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
+        let dir = match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, Make::No)) {
             Ok(dir) => dir,
             Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
         };
         #[cfg(test)]
         after_walk(into);
-        match found(&cache, dir.as_ref(), blob) {
+        match found(&cache, dir.as_ref(), blob, None) {
             Ok(state) => states.push(state),
             Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
         }
@@ -755,7 +882,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         if matches!(state, Found::Present(_)) {
             continue;
         }
-        if let Err(e) = blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
+        if let Err(e) = blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, make_in(&cache))) {
             return p.ended(Status::Fault, &format!("{e:#}"));
         }
     }
@@ -796,7 +923,8 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         // review), the room for what is fetched into it checked first: at
         // step 3 for a blob unchanged since, and below for one looked at
         // again and changed.
-        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
+        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, make_in(&cache)))
+        {
             Ok(Some(dir)) => Ok(dir),
             Ok(None) => Err(Fetched::Fault(
                 format!("{}: the blobs folder could not be made", blob.paths[0].path),
@@ -851,7 +979,20 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
             )),
             Ok(Found::Present(_)) => None,
             Ok(Found::Partial(held, hasher, _)) => Some(match dir() {
-                Ok(dir) => fetch(&link, &agent, &cache, &dir, blob, held, *hasher, pace).await,
+                Ok(dir) => {
+                    fetch(
+                        &link,
+                        &agent,
+                        &cache,
+                        &dir,
+                        blob,
+                        (held, *hasher),
+                        pace,
+                        &Source::Plain,
+                        None,
+                    )
+                    .await
+                }
                 Err(fault) => fault,
             }),
             Ok(Found::Missing) => Some(match dir() {
@@ -862,9 +1003,10 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                         &cache,
                         &dir,
                         blob,
-                        0,
-                        Hasher::new(blob.bytes, false),
+                        (0, Hasher::new(blob.bytes, false)),
                         pace,
+                        &Source::Plain,
+                        None,
                     )
                     .await
                 }
@@ -976,17 +1118,20 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
 
 /// **Steps 4 to 6 for one blob**: asks from `held`, the bytes the partial
 /// holds and `hasher` has seen, writes and hashes what comes, retries a cut
-/// or a stall from the bytes written, and renames only on a match.
+/// or a stall from the bytes written, and renames only on a match. Each
+/// file is asked from `source`, and its bytes held reported to `progress`.
+/// Every name is the blob folder `dir`'s, walked from the locked place.
 #[allow(clippy::too_many_arguments)]
-async fn fetch(
+pub(crate) async fn fetch(
     link: &crate::link::client::Link,
     agent: &str,
     cache: &Cache,
     dir: &Dir,
     blob: &Blob,
-    mut held: u64,
-    mut hasher: Hasher,
+    (mut held, mut hasher): (u64, Hasher),
     pace: Pace,
+    source: &Source,
+    progress: Option<&Progress>,
 ) -> Fetched {
     let partial = match cache.incomplete(&blob.repository, &blob.name) {
         Ok(path) => path,
@@ -1009,10 +1154,7 @@ async fn fetch(
         let ask = FromClient::Setup {
             agent: agent.to_owned(),
             plane: Plane::Admin,
-            ask: SetupAsk::Pull {
-                blob: blob.name.clone(),
-                offset: held,
-            },
+            ask: source.ask(&blob.name, held),
         };
         let mut serving = match link.pull_within(ask, pace.ask).await {
             Pulled::Serving(serving) => serving,
@@ -1071,7 +1213,7 @@ async fn fetch(
                 sent,
             );
         }
-        let mut file = match open_partial(dir, &partial_name(blob), held) {
+        let mut file = match open_partial(dir, &partial_name(blob), held, cache.modes()) {
             Ok(file) => tokio::fs::File::from_std(file),
             Err(e) => return Fetched::Fault(format!("{}: {e}", partial.display()), sent),
         };
@@ -1101,6 +1243,9 @@ async fn fetch(
             hasher.update(&buffer[..n]);
             held += n as u64;
             sent += n as u64;
+            if let Some(progress) = progress {
+                progress.set(&blob.name, blob.bytes, held);
+            }
         };
         if let Err(e) = file.flush().await {
             return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
@@ -1119,7 +1264,7 @@ async fn fetch(
     // **An empty blob has a partial too** (#258's review): no byte
     // crossed, so the loop made none, and the rename needs one.
     if blob.bytes == 0
-        && let Err(e) = open_partial(dir, &partial_name(blob), 0)
+        && let Err(e) = open_partial(dir, &partial_name(blob), 0, cache.modes())
     {
         return Fetched::Fault(format!("{}: {e}", partial.display()), sent);
     }
@@ -1129,6 +1274,24 @@ async fn fetch(
             .filter(|e| e.kind() != std::io::ErrorKind::NotFound)
             .map(|e| e.to_string());
         return Fetched::Mismatch(sent, unremoved);
+    }
+    // **The transfer's mode, set on the partial before the rename** (Spec
+    // 8.3): made 0600 while it is written, the blob stands 0644. Set
+    // through a descriptor opened in `dir` without following a link.
+    if cache.modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let set = dir
+            .open(&partial_name(blob), libc::O_RDONLY | libc::O_NONBLOCK, 0)
+            .and_then(|file| {
+                if file.metadata()?.is_file() {
+                    file.set_permissions(std::fs::Permissions::from_mode(0o644))
+                } else {
+                    Err(std::io::Error::other("the partial is not a regular file"))
+                }
+            });
+        if let Err(e) = set {
+            return Fetched::Fault(format!("setting {}'s mode: {e}", partial.display()), sent);
+        }
     }
     if let Err(e) = dir.rename(&partial_name(blob), &blob.name) {
         return Fetched::Fault(
@@ -1141,16 +1304,22 @@ async fn fetch(
 
 /// **The partial, opened to append at `held`**, without following a link:
 /// created where `held` is 0, and checked to hold exactly `held` bytes, so
-/// no byte lands at another offset than the console served. **Opened
-/// without waiting** (`O_NONBLOCK`), so a FIFO raced in at its name fails
-/// the open, or is refused as not a regular file, and never blocks the
-/// runtime.
-pub(crate) fn open_partial(dir: &Dir, name: &str, held: u64) -> std::io::Result<std::fs::File> {
+/// no byte lands at another offset than the console served. `private`, it
+/// is created 0600, the transfer's while it is written. **Opened without
+/// waiting** (`O_NONBLOCK`), so a FIFO raced in at its name fails the open,
+/// or is refused as not a regular file, and never blocks the runtime.
+pub(crate) fn open_partial(
+    dir: &Dir,
+    name: &str,
+    held: u64,
+    private: bool,
+) -> std::io::Result<std::fs::File> {
     let create = if held == 0 { libc::O_CREAT } else { 0 };
+    let mode = if private { 0o600 } else { 0o666 };
     let file = dir.open(
         name,
         libc::O_WRONLY | libc::O_APPEND | libc::O_NONBLOCK | create,
-        0o666,
+        mode,
     )?;
     let meta = file.metadata()?;
     if !meta.is_file() {
@@ -1172,7 +1341,7 @@ pub(crate) fn open_partial(dir: &Dir, name: &str, held: u64) -> std::io::Result<
 /// **The place locked for one run**: an exclusive `flock` on the
 /// directory's own descriptor, opened without following a link, taken
 /// without waiting. Dropped, the descriptor closes and the lock goes.
-fn lock_place(into: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn lock_place(into: &Path) -> Result<std::fs::File, String> {
     use std::os::fd::AsRawFd;
     let place = std::fs::OpenOptions::new()
         .read(true)

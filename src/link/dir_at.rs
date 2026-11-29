@@ -15,6 +15,17 @@ use std::path::{Component, Path};
 /// it refuses: a folder gone again each time is not the walk's to chase.
 const WALK_TRIES: u32 = 3;
 
+/// **The mode of the inode `handle` holds, set**, whatever the handle's
+/// kind, an `O_PATH` one included (which `fchmod` refuses): through its
+/// `/proc/self/fd` entry, which names that inode and no path's.
+pub(crate) fn set_mode(handle: &std::fs::File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        format!("/proc/self/fd/{}", handle.as_raw_fd()),
+        std::fs::Permissions::from_mode(mode),
+    )
+}
+
 /// A directory, open.
 pub(crate) struct Dir(OwnedFd);
 
@@ -56,6 +67,18 @@ pub(crate) enum Standing {
     Other,
 }
 
+/// **What a walk does with a missing folder.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Make {
+    /// Nothing: the walk ends there, so a check makes nothing.
+    No,
+    /// Made as the umask makes it.
+    Yes,
+    /// Made 0700 and set 0755 once it stands, through its own descriptor,
+    /// whatever the umask: the transfer's folders (Spec 8.3).
+    Shared,
+}
+
 /// A walk that met something other than a directory on the way: the
 /// components walked to it, for its message.
 #[derive(Debug)]
@@ -89,12 +112,12 @@ impl Dir {
 
     /// **The directory at `rel` below this one**, each component a
     /// directory opened without following a link, by `O_PATH`, so a folder
-    /// the box may search and not list is walked as by its path. `None` where a component
-    /// is missing and `create` is false, so a check makes nothing; where
-    /// `create` is true a missing component is made. A component that
+    /// the box may search and not list is walked as by its path. `None`
+    /// where a component is missing and `make` is `No`, so a check makes
+    /// nothing; else a missing component is made as `make` says. A component that
     /// stands and is not a directory, a link among them, is a
     /// `NotADirectory` naming the path walked to it.
-    pub(crate) fn walk(&self, rel: &Path, create: bool) -> anyhow::Result<Option<Dir>> {
+    pub(crate) fn walk(&self, rel: &Path, make: Make) -> anyhow::Result<Option<Dir>> {
         let mut at = Dir(self.0.try_clone()?);
         let mut walked = std::path::PathBuf::new();
         for component in rel.components() {
@@ -132,14 +155,33 @@ impl Dir {
                 }
                 let e = io::Error::last_os_error();
                 match e.raw_os_error() {
-                    Some(libc::ENOENT) if create => {
+                    Some(libc::ENOENT) if make != Make::No => {
+                        let mode = if make == Make::Shared { 0o700 } else { 0o777 };
                         // SAFETY: as the open above.
-                        let made = unsafe { libc::mkdirat(at.0.as_raw_fd(), c.as_ptr(), 0o777) };
+                        let made = unsafe { libc::mkdirat(at.0.as_raw_fd(), c.as_ptr(), mode) };
                         if made != 0 {
                             let e = io::Error::last_os_error();
                             if e.raw_os_error() != Some(libc::EEXIST) {
                                 return Err(e.into());
                             }
+                        } else if make == Make::Shared {
+                            // Set through a descriptor of its own, opened
+                            // without following a link, never by name.
+                            // SAFETY: as the open above.
+                            let fd = checked(unsafe {
+                                libc::openat(
+                                    at.0.as_raw_fd(),
+                                    c.as_ptr(),
+                                    libc::O_RDONLY
+                                        | libc::O_DIRECTORY
+                                        | libc::O_NOFOLLOW
+                                        | libc::O_CLOEXEC,
+                                )
+                            })?;
+                            // SAFETY: `fd` was just returned by `openat`.
+                            let folder = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+                            use std::os::unix::fs::PermissionsExt;
+                            folder.set_permissions(std::fs::Permissions::from_mode(0o755))?;
                         }
                         #[cfg(test)]
                         vanish(&at, &c);

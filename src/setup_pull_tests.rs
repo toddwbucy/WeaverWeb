@@ -27,7 +27,7 @@ use crate::test_hold::{CEILING, eventually};
 
 /// The test's pace: the real bounds on an answer and a stall, and a short
 /// backoff, so a retried cut costs milliseconds.
-const PACE: Pace = Pace {
+pub(crate) const PACE: Pace = Pace {
     ask: Duration::from_secs(10),
     stall: Duration::from_secs(10),
     backoff: Duration::from_millis(10),
@@ -166,7 +166,7 @@ pub(crate) async fn replace_part(
 }
 
 /// The commit `org/split` resolves to in the fake.
-async fn decoder_commit(s: &Store, setup: &str) -> String {
+pub(crate) async fn decoder_commit(s: &Store, setup: &str) -> String {
     sqlx::query_scalar(
         "SELECT commit_id FROM agent_setup_model WHERE setup_id = $1 AND role = 'decoder'",
     )
@@ -178,11 +178,11 @@ async fn decoder_commit(s: &Store, setup: &str) -> String {
 
 /// A file's bytes read through its snapshot path under `root`, the link
 /// followed.
-fn through_snapshot(root: &Path, commit: &str, path: &str) -> Vec<u8> {
+pub(crate) fn through_snapshot(root: &Path, commit: &str, path: &str) -> Vec<u8> {
     std::fs::read(root.join(format!("models--org--split/snapshots/{commit}/{path}"))).unwrap()
 }
 
-fn blob_at(root: &Path, blob: &str) -> PathBuf {
+pub(crate) fn blob_at(root: &Path, blob: &str) -> PathBuf {
     root.join(format!("models--org--split/blobs/{blob}"))
 }
 

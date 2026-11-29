@@ -3,8 +3,9 @@
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-setup-describe-sends-ssh-keys-always-empty
 //!
-//! **The setup connection's two asks at the store** (Spec 8.3): what `admin-con
-//! setup describe` is answered, and where `admin-con setup report` lands. Each
+//! **The setup connection's three asks at the store** (Spec 8.3): what `admin-con
+//! setup describe` is answered, where `admin-con setup report` lands, and which
+//! blob `admin-con setup pull` may be served. Each
 //! serves the setup the row's pairing linked, the latest where a replacement
 //! linked a second, and each re-reads the asking credential as live inside its
 //! transaction, so a credential revoked since the connection's lookup is
@@ -26,6 +27,15 @@ use crate::link::frames::{
 use crate::store::Store;
 use crate::store::key::AgentId;
 use crate::store::tuple::Laying;
+
+/// **A blob a pull may be served** (Spec 8.3), as the store holds it: the
+/// pick's repository, the blob's name and the bytes its pull recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Servable {
+    pub repository: RepoId,
+    pub blob: String,
+    pub bytes: u64,
+}
 
 /// The setup a row's pairing linked, the latest of them.
 const LINKED_SETUP: &str = "SELECT setup_id, state, paired_as FROM agent_setup WHERE agent_id = $1 \
@@ -258,6 +268,71 @@ impl Store {
             );
         }
         Ok(Ok(()))
+    }
+
+    /// **Which cache file a pull may be served** (Spec 8.3): the blob only
+    /// where a pick of the setup the row's pairing linked names it, and only
+    /// from a pull row `verified`. Refused `not_live` where the asking
+    /// credential no longer is, `no_setup` where no pairing links the row,
+    /// `not_picked` where no pick of that setup names the blob, a blob of
+    /// another setup's picks or of a dropped pick among them, and
+    /// `not_verified` where every pick naming it is running, failed or
+    /// cancelled. **The blob is compared, never joined**: the answer names the
+    /// pick's repository and the blob as the store holds them, and the cache
+    /// file is opened from those alone. A blob two picks name, verified in
+    /// either, is served from the verified one.
+    pub async fn servable(
+        &self,
+        agent_id: &AgentId,
+        fingerprint: &str,
+        blob: &str,
+    ) -> anyhow::Result<Result<Servable, Refusal>> {
+        let mut tx = self.pool.begin().await?;
+        if asking_is_live(&mut tx, agent_id, fingerprint)
+            .await?
+            .is_none()
+        {
+            return Ok(Err(Refusal::NotLive));
+        }
+        let Some(setup) = sqlx::query(LINKED_SETUP)
+            .bind(agent_id.as_str())
+            .fetch_optional(&mut *tx)
+            .await?
+        else {
+            return Ok(Err(Refusal::NoSetup));
+        };
+        // The blob's name is Hugging Face's rule from the `lfs` flag, as
+        // `RepoFile::blob` reads it (#138).
+        let named = sqlx::query(
+            "SELECT m.repository, mp.state, f.size, \
+             CASE WHEN f.lfs AND f.sha256 IS NOT NULL THEN f.sha256 ELSE f.blob_id END AS blob \
+             FROM agent_setup_model m \
+             JOIN model_pull mp ON mp.pull_id = m.pull_id \
+             JOIN model_pull_file f ON f.pull_id = m.pull_id \
+             WHERE m.setup_id = $1 \
+             AND (CASE WHEN f.lfs AND f.sha256 IS NOT NULL THEN f.sha256 ELSE f.blob_id END) = $2 \
+             ORDER BY mp.state = 'verified' DESC, m.role",
+        )
+        .bind(setup.get::<String, _>("setup_id"))
+        .bind(blob)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let Some(first) = named.first() else {
+            return Ok(Err(Refusal::NotPicked));
+        };
+        if first.get::<String, _>("state") != "verified" {
+            return Ok(Err(Refusal::NotVerified));
+        }
+        let repository: String = first.get("repository");
+        let Some(repository) = RepoId::parse(&repository) else {
+            anyhow::bail!("the pick's repository {repository} is out of its shape");
+        };
+        Ok(Ok(Servable {
+            repository,
+            blob: first.get("blob"),
+            bytes: u64::try_from(first.get::<i64, _>("size"))?,
+        }))
     }
 
     /// **The setup's reports**, each stage's latest, verbatim, with the time it

@@ -5081,7 +5081,7 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 | Models | the repository and its branch, where a tag or a 40-hex commit is taken too, resolved to a commit; each choice by name, a `<details>` opening on a click to its parts, each by name and size, and its header's facts, read when it first opens; a gated repository with its accept link and a check again; the decoder's pick, which asks a pull (section 2.15) and lands on Adapter; the decoder's pane; the downloads' progress and record; the base's identity, computed from the cache; the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it; the roster beyond one decoder and its one adapter drawn and marked unbuilt | nothing on the console's side; the picks' files moved to the appliance by `admin-con setup pull` (section 8.3), what runs it on an appliance being an ask upstream (`toddwbucy/WeaverTools#39`) |
 | Adapter | the step right after Models, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to Placement; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
 | Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
-| Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted |
+| Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row; once asked, the transfer's file rows with each file's bar and result | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted, and writes the tuple only once the transfer puts every file on the models disk (section 8.3) |
 | Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5) | the board and the prompt tuple panel, held by the rulings |
 
 **In the Pair page's visible text the server is "Weaver Web", and "console" is the
@@ -5467,6 +5467,36 @@ mounted and the state drive's filesystem at 9 GiB or more. Until then Confirm ho
 says which members it waits on, naming the report, the drive or the ordinal. A post to
 Confirm with a member unread is refused, writing nothing. Confirm then goes to the build
 page.
+
+**Confirm runs the transfer as its last check** (the operator's ruling of 2026-11-29,
+"on the ticketed side connection, yes confirmed"; the transfer itself is section 8.3's).
+Once every member is read, Confirm's post asks admin-con, over the admin connection it
+holds, to copy every file of the picks onto the models disk, and **writes the tuple only
+once every file stands there and matches its SHA-256**. The operator initiates nothing at
+the appliance. In order:
+
+1. Every member is read as above, every queued and running pull and check on the server
+   among them. Otherwise Confirm holds, and its post is refused naming what it waits on.
+2. The post's first record is written, then the `transfer` frame is sent. Where the
+   agent's admin connection is not live, the post is refused saying the admin link is
+   down, and writes nothing. Where the connection offers no transfer, the post is refused
+   naming the reason admin-con gave and the recovery command, `admin-con setup pull`, at
+   the appliance's console.
+3. The transfer runs in a task the request cannot cut, and the page answers at once.
+   Confirm's pane re-fetches a fragment every 3 seconds that draws one row per file:
+   its path, its bytes, a bar while it is written, and its result (`found`, already on
+   the disk; `pulled`; or `failed`, with its reason).
+4. A transfer that ends with every file `found` or `pulled` writes the tuple as above,
+   under the version the post named, and the outcome record names the first. A failed
+   file is named, the setup stays open and the outcome is a refusal. Confirm again
+   resumes from the partials the box kept and skips every file already right. A setup
+   whose version moved during the transfer is refused as stale, writing no tuple.
+5. One transfer runs per setup at a time. A post while one runs is refused saying so. A
+   server restart ends a running transfer `ended`, and Confirm again resumes it.
+
+The transfer row and its file rows are the record of what the box reported (migration
+`0039`). The tuple's members stay the pull's record: the box's report proves the copy,
+it does not replace the console's SHA-256.
 
 **Confirm reads the box's reports inside its transaction**, this document's election of
 2026-11-17, once its update holds the setup's row. A report's write holds that row
@@ -8040,7 +8070,9 @@ listener admits it under every rule of a plane connection whose credential is li
 (section 8), with one difference: it serves the setup asks alone, opens no trace door,
 asks no `show` and counts for nothing in presence. **One live connection per credential
 holds**, so while admin-con's service holds its connection a setup ask is refused
-`already_connected` (4). The appliance's setup script enables the connectors' services at
+`already_connected` (4), **with one exception, the ticketed pull** (below; the operator's
+ruling of 2026-11-29): a connection presenting a live ticket of a transfer is admitted
+beside the live admin connection, serves one file and counts for nothing in presence. The appliance's setup script enables the connectors' services at
 the setup's end, and stops admin-con's service before a rerun and starts it after. A
 loaded agent keeps running while admin-con is stopped, since admin-con is a conduit
 (section 2.14). The setup an ask serves is the one the row's pairing linked (section
@@ -8304,13 +8336,73 @@ command and is left as it is. A partial longer than its blob is the command's ow
 removed. It never follows a link at a blob's or a partial's name, never writes outside
 `--into` and never runs anything privileged.
 
+**The transfer at Confirm** (the operator's ruling of 2026-11-29: "on the ticketed side
+connection, yes confirmed"; Confirm's order is section 6.2's). admin-con's service
+copies the picks' files onto the models disk when Confirm asks, over the admin link it
+already holds, so Weaver Web still calls no appliance, and the operator runs nothing at
+the appliance's console.
+
+- **`models_dir`**, an absolute path in admin-con's config, names the models place the
+  operator chose at the appliance. The appliance's kit writes it. admin-con's config
+  ignores a key it does not know, so a config naming it may meet an older admin-con. At
+  start admin-con checks the place: it stands, it is a directory, it is reached without
+  following a link, and admin-con's own user owns it. Where all hold, its hello's
+  capabilities carry `transfer`. Otherwise they do not, and the hello's `no_transfer`
+  member says why in one word: `not_configured`, `missing`, `not_a_directory`, `a_link`
+  or `not_own`. admin-con never refuses to start over the place.
+- **The `transfer` frame**, the server's ask on the admin connection: an `id`, a `ticket`
+  and the plan, the same `described` that `setup describe` answers. The server sends it
+  only where the connection's hello carried `transfer`, and only one per agent at a time.
+  Its first record, the person's Confirm, is committed before the frame (section 2.13).
+- **The ticket** is 32 random bytes, sent as 64 lower-case hexadecimal digits, held only
+  in the server's memory and never in the store, a log line or the audit. It is bound to
+  the agent's row, the setup and that transfer, and names exactly the plan's blobs. It
+  ends when the transfer ends, when the admin connection that carried it ends, when the
+  row is revoked, rotated or retired, or after `TRANSFER_BOUND` (24 hours).
+- **The ticketed pull**: admin-con dials one connection per file with the admin plane's
+  credential. Its `setup` frame's ask is `ticketed_pull`, with the `ticket`, the `blob`
+  and the `offset`. The listener admits it beside the live admin connection only where
+  the credential is live and the ticket is live, of that row, and names that blob.
+  Otherwise it is refused: `no_ticket` for a ticket unknown, ended or another row's, and
+  `not_picked` for a blob outside the ticket's plan. Admitted, it is answered exactly as
+  `pull` is, a `serving` line and the raw bytes, under the same bounds and
+  `TRANSFERS_IN_FLIGHT`. It never displaces the live connection, opens no door, asks no
+  `show`, and counts for nothing in presence. Large files never cross as frames, so the
+  trace relay and the verbs on the admin connection are never held behind them.
+- **Progress**: admin-con sends `transfer_progress` at most once a second, naming each
+  file's blob, its bytes and the bytes written. The listener keeps the latest in memory
+  for the page, and never in the store.
+- **The end**: admin-con sends `transfer_done` once, with the outcome, `done` or
+  `failed`, a reason where it failed, and one entry per path of the plan: its path, blob,
+  bytes, SHA-256 and result (`found`, `pulled` or `failed`, with its reason). The
+  listener lands the transfer's row and its file rows in the store (migration `0039`),
+  ends the ticket and answers the waiting Confirm.
+- **The box's steps** are the six of `setup pull` below, as a library both share, into
+  `models_dir`: a blob that stands and matches is `found` and moves no byte, a partial is
+  resumed from its length, the free space is checked first, the bytes are hashed while
+  written, and the partial is renamed only on a match. One transfer runs at a time, and
+  an orderly stop of admin-con keeps its partials for the next.
+- **Modes**: the transfer sets each file it writes 0644 and each folder it makes 0755 on
+  the partial before the rename, whatever admin-con's umask, so the agent's account reads
+  them. A file that stands and matches with another mode is set 0644 and reported
+  `found`, never sent again.
+- **The verified blobs are remembered** by path, size, inode, modification time and
+  SHA-256, in a hidden file in the models place itself (`.weaver-verified`), so it
+  travels with the disk and a later Confirm reads nothing of a blob that has not changed.
+  A blob whose size, inode or modification time differs is hashed again.
+- **Names outside the plan are left alone**, `lost+found` at a disk's root among them.
+  The box never removes a file it did not write.
+
+`admin-con setup pull` stays as the manual recovery command, for a box whose admin-con
+service is down or predates the transfer.
+
 **What the appliance's side waits on.** None of it gates this repository's code. The
 first appliance's pull and its load wait on three asks upstream:
 
-- what runs `setup pull` on an appliance, and when, which is the operator's to rule: the
-  ask is the appliance's setup script, once the models directory is mounted, stopping
-  admin-con's service before it and starting it after, and waiting while the answer is
-  `not_verified` (`toddwbucy/WeaverTools#39`)
+- what runs the copy on an appliance, and when: ruled on 2026-11-29, Confirm runs the
+  transfer above, and the setup script's pull and its pause of admin-con's link go once
+  the transfer is installed on both sides, the kit writing `models_dir` and handing the
+  place to admin-con's user (`toddwbucy/WeaverTools#39`)
 - which account owns the models mount's tree, so that admin-con's account writes it
   during the pull and the agent's account reads it after (`toddwbucy/WeaverAgent#615`)
 - whether admin's `load` and the harness's admit read an artifact named through a
@@ -9268,8 +9360,10 @@ a `web-` assertion beside `weaver-admin`'s.
   cache, over which connection and frame, and how an interrupted transfer continues. On
   the operator's rulings of 2026-11-18 (the model to the appliance) admin-con takes it,
   as `admin-con setup pull`, over the setup connection as built, one file per
-  connection, resumed by offset. The charter's sentence giving the network outside the
-  agent's edge to the two connectors stands.
+  connection, resumed by offset. On the operator's ruling of 2026-11-29 Confirm runs it
+  as the transfer, admin-con's service writing the files over ticketed side
+  connections, and `setup pull` stays as the manual recovery command. The charter's
+  sentence giving the network outside the agent's edge to the two connectors stands.
 - **A confirmed setup's cache repair, opened 2026-11-18** (section 8.3). A pull of a
   blob whose cache file fails the console's checks is refused `cache_fault`. A confirmed
   setup takes no pick, so its own pages offer no repair, and only a pick of the same

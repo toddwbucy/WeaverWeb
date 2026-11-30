@@ -26,6 +26,8 @@ pub mod claude;
 mod claude_code_tests;
 #[cfg(test)]
 mod claude_tests;
+#[cfg(test)]
+mod claude_units_tests;
 pub mod config;
 #[cfg(all(test, feature = "passkeys"))]
 mod confirm_transfer_tests;

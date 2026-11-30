@@ -1,0 +1,59 @@
+# weaver-wire-test, a draft's test run with no network (Spec 2.16 and 8.4):
+# its own unit, never started by the server. Each @NAME@ is a parameter with
+# no default, kept outside this repository; a list (the paths hidden) is
+# space-separated.
+#
+# The account is its own, with no login shell. It reads the drafts folder
+# and writes its scratch folder and its socket's folder alone. The service
+# has no network, and /run is hidden from it, so its socket's folder is not
+# beneath /run. The runner makes each test's user, network, mount and PID
+# namespaces and mounts in the test's own, which RestrictNamespaces and the
+# added @mount allow and no more. MemoryDenyWriteExecute stays off: Python's
+# ctypes needs writable executable memory. A test reads this file for every
+# directive Spec 8.4 names (src/claude_units_tests.rs).
+[Unit]
+Description=WeaverWeb weaver-wire-test, a draft's test with no network
+
+[Service]
+Type=simple
+User=@TEST_ACCOUNT@
+Group=@TEST_GROUP@
+DynamicUser=no
+UMask=0077
+ExecStart=@BINARIES@/weaver-wire-test --config @TEST_CONFIG@
+Restart=on-failure
+RestartSec=5
+
+ProtectSystem=strict
+ReadWritePaths=@SCRATCH@ @TEST_SOCKET_DIR@
+ReadOnlyPaths=@DRAFTS@
+ProtectHome=yes
+TemporaryFileSystem=@HIDDEN_STATE@
+TemporaryFileSystem=/run
+InaccessiblePaths=@SERVER_PRIVATE@
+PrivateTmp=yes
+
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=user net mnt pid
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service @mount
+SystemCallArchitectures=native
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+
+MemoryMax=@TEST_MEMORY_MAX@
+TasksMax=@TEST_TASKS_MAX@
+CPUQuota=@TEST_CPU_QUOTA@
+
+[Install]
+WantedBy=multi-user.target

@@ -3367,19 +3367,35 @@ slot**, counted and written under one advisory lock (`PULL_SLOTS_LOCK_KEY`), sin
 unique index cannot count to three, and taken only where its row is still queued, so a
 cancel that lands first is never undone. It waits queued, saying why, where:
 
-- **a running pull still downloads one of its files**, the same blob of the same
-  repository, since its partial is the one file both would write: once that pull ends,
-  this one finds the blob by its kept check and fetches nothing;
+- **another pull still downloads one of its files**, the same blob of the same
+  repository, its row running or its task still holding it (a re-pick writes the pull
+  it replaces `cancelled` before its task hears the cancel), since its partial is the one
+  file both would write: once that pull ends, this one finds the blob and fetches
+  nothing;
 - **the space**: the free space, less the bytes the running pulls still owe (each file
   not yet verified, less its partial), does not cover its own ("waits for space: N GB
   still owed to the downloads that run"); with nothing running it is never held back,
   and its step 3 refuses it where the disk is too small.
 
-The download stage takes up each part not yet verified: a part the check stage found
-wanting is not hashed again, but its blob's kept check is read, so a blob another pull
-fetched meanwhile is found. **A re-pick cancels the pull it replaces** where it still
-waits or runs and no other setup's role names it (the Planner's reading of 2026-11-29),
-in the pick's transaction, and the puller is told; an adapter's drop leaves its pull as
+**A waiting pull holds no other back**: the dispatcher passes over a checked pull that
+waits and gives the slot to the next one that can run. The page says what a queued pull
+waits for: its check, the space or another's file in the words above, or a download
+slot, all of them taken; never a count of the downloads ahead, which misleads where
+several run (the fix round of 2026-11-29).
+
+The download stage takes up each part not yet verified: its blob's kept check is read,
+and **a blob standing at the part's size is hashed even where the check stage found the
+part wanting**, so a blob another pull renamed into place meanwhile is found, its kept
+check written or not, and never fetched from zero; a blob standing as it stood at a
+failed check, by the fingerprint that check read, is not hashed again, the puller
+remembering each failed check in memory. **One writer per partial**: a
+download takes an exclusive lock on its partial, never waiting for it, and holds it to
+the rename; where another holds it, the pull stays running and is taken up again after
+a pause. A task's hold on its pull is given back however the task ends, a panic
+included, and a stopped puller spawns no task. **A re-pick cancels the pull it
+replaces** where it still waits or runs and no other setup's role names it (the
+Planner's reading of 2026-11-29), in the pick's transaction, and the puller is told
+before it is woken for the new pull; an adapter's drop leaves its pull as
 it stands (section 6.2). The pages draw a part marked to be fetched as its download with
 its bar, never as found. A pull running when the server stops resumes at the next start,
 and the queued ones are checked and wait their turn. An idle puller reads the store again at least every 15 s, so a pull whose
@@ -5125,12 +5141,19 @@ adapter as trained, 0 is the base alone. No default: every adapter pick sets it.
 naming the model picked, and a plain "No adapter, go on" while no adapter is picked.
 **The adapters this server already holds for the model picked are offered there** (the
 operator's addendum of 2026-11-29), each pickable with no download: every adapter a
-setup picked for a decoder of the same repository, commit and choice with its pull
-verified, and every adapter a confirmed tuple holds for that decoder, each choice once,
+setup picked while its decoder was of the same repository, commit and choice, with its
+pull verified (the adapter's row names that base, migration `0038`, so a decoder re-pick,
+which keeps the adapter's row, never offers it for the new decoder), and every adapter a confirmed tuple holds for that decoder, each choice once,
 offered only where every file of its pull still stands in the cache, and never the one
 the setup has picked. Its pick is an ordinary pick, at the setup's version with its
 scale, and its pull finds every file in the cache. A drop removes a setup's adapter row,
 so an adapter picked and dropped in a setup that never confirmed is not offered again.
+**A confirmed setup's adapter keeps no base where it was picked before migration
+`0038`**: the migration backfills an open setup's adapter from its decoder and leaves a
+confirmed setup's rows as they stand, since a confirmed setup never changes (0029's
+trigger refuses the write, and a migration that tried would stop the server's start).
+Nothing changes for that setup; its adapter is offered through its tuple, which names
+the decoder it was confirmed with, as before.
 
 **The adapter is optional**, on the operator's ruling of 2026-11-18, within the scope of
 the ruling of 2026-11-16: at most one adapter, from Hugging Face alone. A setup with no
@@ -8663,6 +8686,7 @@ two connectors report.
 | every pane of every setup page and of New agent carries a backing and a status word and no stage mark, every such page names its stage once, at its rail's head or above its title, and every such page carries at its foot the previous page on the left, or Start, and the next on the right where its condition holds, and a held pane names what it waits on with no input holding a value; no page of the setup names a Pairing step, its pages stand in the order Directories, Models, Placement, Confirm, Build, and no page holds "the image's setup script", "first boot" or the held setup command's pane | test in `src/setup_tests.rs`, `every_pane_carries_its_backing_and_status_and_each_page_its_foot`, walking every page's rendered panes in each state it draws, and `src/setup_place_tests.rs` walking the placement and confirm pages in each of theirs: drop a pane's status mark from a template, or fill a held pane's input, and the walk names the pane (both measured); judge a pane's text areas together, and an empty one masks another that holds a value (measured); the walk's own perturbations run on every build in `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`; New agent (held here; live in `new_agent_holds_what_an_agent_needs_the_steps_and_one_form` and `an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs`) and the Pair page before and after its box is paired are walked as the setup's pages are, for no stage mark and for their foot (the operator's walk notes of 2026-11-29): put a stage mark back on a pane, and the walk names it (`the_walk_names_a_pane_without_a_status_or_with_a_filled_input` holds the case); put it back on the rail's tab, drop the mark at the rail's head (measured 2026-11-29), drop a page's foot or give the directories page another previous, and `every_pane_carries_its_backing_and_status_and_each_page_its_foot` fails (measured 2026-11-29); put a Pairing step back on the setup's rail, Models before Directories, the held setup command's pane back, or the image's setup script in a pane's text, and the same test fails (each measured 2026-11-24) |
 | with one download slot, a pull asked while one runs is queued and runs when the one before it ends; a queued pull is cancelled and never runs; an ask past the queue's eight is refused, writing nothing | perturbation in `src/model_pull_tests.rs`, `a_pull_asked_while_one_runs_is_queued_and_runs_next`, `a_queued_pull_is_cancelled_and_never_runs` and `an_ask_past_the_queues_bound_is_refused_writing_nothing`: refuse an ask while one runs, as before migration `0035`, and the second ask is refused; cancel only a running pull, and the queued one's cancel is refused; drop the bound, and the ask past it is queued |
 | three pulls download at once at the default and a fourth waits queued; a pull the running ones' owed bytes would overrun waits for space, saying so, and runs when one ends; a found part's check runs while every download slot is taken | perturbation in `src/setup_slots_tests.rs`, `three_pulls_download_at_once_and_a_fourth_waits_queued`, and `src/model_pull_tests.rs`, `a_pull_waits_for_the_space_the_running_ones_still_owe` and `a_found_parts_check_runs_while_a_download_runs`: read the bound as one, count no running pull's owed bytes, or start no check while the slots are taken, and each fails (measured 2026-11-29) |
+| a pull of a file another download still writes waits for it, even once that download's row is cancelled, and a waiting pull holds no other back; a blob standing whole is found where its part was marked to fetch; a panic in a download gives its pull back; the page says what a queued pull waits for (section 2.15) | perturbations in `src/model_pull_tests.rs`: `a_pull_of_a_file_another_still_writes_waits_and_holds_no_other_back`, a second pull of a file held at its fetch waits naming the first, and with the first's row written `cancelled` unsignalled a later pull of another file runs while the second still waits, the file asked once; count only the rows that run, and the second fetches beside the first; stop at the oldest waiting pull, and the later one never runs. `a_standing_blob_is_found_where_its_part_was_marked_to_fetch`: the blob placed whole with no kept check, the second pull records it `found` and asks nothing; hash no part marked to fetch, and it fetches from zero. In `src/setup_reads_tests.rs`, `a_blobs_check_is_kept_and_the_next_pull_reads_none_of_it`, a changed blob is hashed once and fetched again; forget the failed check, and the download stage hashes it a second time. `a_panic_in_a_download_gives_its_pull_back`: the first task panics and the pull is verified; give the hold back after the task's match alone, and it is held. In `src/setup_slots_tests.rs`, `three_pulls_download_at_once_and_a_fourth_waits_queued`, the fourth's pane says it waits for a slot, all three taken; count the downloads ahead, and it says behind three. The partial's lock on the console and the stopped puller's spawn have no test, since the wait above keeps a second writer from starting: review, over `lock_partial` and `spawn` in `src/hugging_face/pull.rs` (each measured 2026-11-29) |
 | a part whose check failed is drawn as its download, never as found; a re-pick cancels the pull it replaces, queued or running, and a pull another setup names stands | perturbation in `src/setup_slots_tests.rs`, `a_part_whose_check_failed_is_drawn_as_its_download` and `a_re_pick_cancels_the_pull_it_replaces`: mark a part found wherever its blob stands at its size, or cancel nothing at a re-pick, and each fails (measured 2026-11-29) |
 | a part found on this server is marked at once, provisionally, while its check runs, and never drawn as a download; a pick made while that check runs is taken and queued; Confirm says it waits while a pull is queued or runs, and names a failed check with its reason | perturbation in `src/setup_queue_tests.rs`, `a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_check_runs` and `a_failed_check_is_named_at_confirm`, a found blob's check held as a long one would be: refuse an ask while a pull runs, and the adapter's pick is refused; read no blob's metadata for the mark, and the found parts show a download's bar; let a running pull's model be read, and Confirm no longer names the check it waits on; read the pull's state alone, and the failed part goes unnamed |
 | a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused past a full queue, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, New agent's Finalize): answer the write's own answer as it stands, and each refusal is the bare text again |
@@ -8719,7 +8743,8 @@ two connectors report.
 | the models directory's need, on the models page, counts a blob two paths share once | perturbation in `src/setup_models_tests.rs`, `the_models_drives_need_counts_a_shared_blob_once`: count each path's bytes, and two parts of the same bytes count twice (measured); drop the need's pane from the models page, and it fails (measured 2026-11-24) |
 | an adapter's pick carries a finite scale | perturbation in `src/setup_models_tests.rs`, `an_adapters_pick_carries_a_finite_scale`, and in `src/surfaces/setup/models.rs`'s tests: take a scale that is not finite, and the form no longer refuses it (measured). The store's CHECK (migration `0026`) holds a finite scale beside the form's |
 | the adapter's page has its own title, names the model picked and offers "No adapter, go on" while no adapter is picked, and the adapter's scale field carries its one line, on no decoder's header | perturbation in `src/setup_adapter_tests.rs`, `the_adapters_page_names_the_model_and_offers_no_adapter_and_the_scale_says_what_it_is`: drop the title, the model's line, the way on or the scale's line, and it fails (measured 2026-11-29) |
-| an adapter this server holds is offered for its base and not for another, only while its files stand in the cache, and its pick downloads nothing | perturbation in `src/setup_adapter_tests.rs`, `a_cached_adapter_is_offered_for_its_base_and_not_for_another`: drop the decoder's match from the read, or the cache's check, and it fails (measured 2026-11-29) |
+| an adapter this server holds is offered for its base and not for another, only while its files stand in the cache, by the base it was picked with, and its pick downloads nothing | perturbation in `src/setup_adapter_tests.rs`, `a_cached_adapter_is_offered_for_its_base_and_not_for_another`: drop the decoder's match from the read, match on the setup's current decoder (before migration `0038`), or drop the cache's check, and it fails; a decoder re-picked keeps its adapter's row, which is not offered for the new decoder (measured 2026-11-29) |
+| migration `0038` runs over a store holding a confirmed setup with an adapter, leaving it no base, and backfills an open setup's adapter from its decoder (section 6.2) | perturbation in `src/migration_0038_tests.rs`, `migration_0038_runs_over_a_confirmed_setups_adapter_and_leaves_it_no_base`: a database migrated to `0037` alone holds a confirmed setup and an open one, each with a decoder and an adapter, and the rest run; backfill a confirmed setup's rows too, and 0029's trigger refuses the migration (measured 2026-11-29) |
 | a blob's check is kept with its fingerprint and the next pull of an unchanged blob reads none of it, while a blob whose fingerprint moved is hashed again and a changed one is fetched again | perturbation in `src/setup_reads_tests.rs`, `a_blobs_check_is_kept_and_the_next_pull_reads_none_of_it`: drop the kept check's use in step 2, or the fingerprint's comparison, and it fails (measured 2026-11-29) |
 | the members the box is laid from are the confirmed tuple's, and none stand before Confirm | perturbation in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: read them from the open setup rather than the tuple, and they stand before Confirm (measured) |
 | a setup with no adapter's pick confirms a tuple with none, its confirm page reading "none picked: the agent loads its base alone" with no scale row, and its laying carries no adapter | perturbation, end to end from the pairing through Confirm in `src/enrollment_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_with_none` (a box enrolled against the real listener sends its reports through it, its adapter is picked and dropped, and its `setup describe` names the decoder alone), and in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none` (the page before Confirm and after it, from the tuple's row, and the tuple's six adapter columns absent): read a setup with no adapter row as one with an adapter unread, and Confirm holds on "no adapter is picked" in both (measured 2026-11-18) |

@@ -603,7 +603,13 @@ async fn page(
             crate::surfaces::Chrome::of(&store, &session.person_id).await?,
             store.setup_models(setup_id).await?,
             through(&store, seams).await?,
-            pulls_view(&store, seams.puller.cache(), setup_id).await?,
+            pulls_view(
+                &store,
+                seams.puller.cache(),
+                seams.puller.at_once(),
+                setup_id,
+            )
+            .await?,
             super::need(&store, setup_id).await?,
             store.reports(seams.boxes.as_ref(), setup_id).await?,
         ))
@@ -1065,6 +1071,7 @@ struct PullsFragment {
 async fn pulls_view(
     store: &Store,
     cache: Option<&Cache>,
+    at_once: usize,
     setup_id: &str,
 ) -> anyhow::Result<PullsView> {
     let rows = store.setup_models(setup_id).await?;
@@ -1117,12 +1124,22 @@ async fn pulls_view(
             _ if checking => Some(
                 "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
             ),
+            // **What a queued pull waits for** (the fix round of
+            // 2026-11-29): space or another's file, as the dispatcher wrote
+            // it; its check; or a download slot, all of them taken. A
+            // count of the downloads ahead misleads where several run.
             "queued" if waiting_for.is_some() => waiting_for,
-            "queued" => Some(match store.pulls_ahead(&row.pull_id).await? {
-                0 => "waits in the queue and runs next".to_owned(),
-                1 => "waits in the queue behind one download, and runs when it ends".to_owned(),
-                n => format!("waits in the queue behind {n} downloads, and runs when they end"),
-            }),
+            "queued" if !pull.as_ref().is_some_and(|p| p.checked) => Some(
+                "waits for its check of what this server already holds, then takes a download slot".to_owned(),
+            ),
+            "queued" => Some(
+                match usize::try_from(store.pulls_running().await?).unwrap_or(usize::MAX) {
+                    running if running >= at_once => format!(
+                        "waits for a download slot: all {at_once} are taken, and it starts when one ends"
+                    ),
+                    _ => "takes a free download slot next".to_owned(),
+                },
+            ),
             _ => None,
         };
         pulls.push(RolePullView {
@@ -1234,7 +1251,14 @@ async fn pulls(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     }
-    let pulls = match pulls_view(&store, seams.puller.cache(), setup_id).await {
+    let pulls = match pulls_view(
+        &store,
+        seams.puller.cache(),
+        seams.puller.at_once(),
+        setup_id,
+    )
+    .await
+    {
         Ok(pulls) => pulls,
         Err(e) => return fault(e),
     };
@@ -1550,24 +1574,23 @@ async fn pick(
             parts: &resolved.choice.parts,
         };
         let written = puller
-            .ask_with(&ask.commit, &resolved.choice.parts, || {
-                store.setup_pick(
-                    &session.person_id,
-                    session.session_id,
-                    &first,
-                    &setup_id,
-                    ask.version,
-                    &pick,
-                )
-            })
+            .ask_with(
+                &ask.commit,
+                &resolved.choice.parts,
+                replaced.as_deref(),
+                || {
+                    store.setup_pick(
+                        &session.person_id,
+                        session.session_id,
+                        &first,
+                        &setup_id,
+                        ask.version,
+                        &pick,
+                    )
+                },
+            )
             .await;
         settled(&store, &first, &written).await;
-        if let (Ok(Ok(())), Some(replaced)) = (&written, &replaced)
-            && let Ok(Some(pull)) = store.pull(replaced).await
-            && pull.state == "cancelled"
-        {
-            puller.cancel(replaced);
-        }
         // **Each pick lands on the adapter's page**, the step after the
         // model's, where the downloads' progress shows too.
         landed(written, &setup_id, Page::Adapter)

@@ -346,7 +346,7 @@ async fn the_build_page_says_the_account_is_laid_at_the_pairing() {
     let (ada, setup) = setup_of(&rig, "karl").await;
     let build = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
     assert!(
-        build.contains("<p>The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands."),
+        build.contains("<p class=\"lede\">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands."),
         "{build}"
     );
     assert!(

@@ -2069,3 +2069,32 @@ async fn the_register_page_and_the_agent_page_say_how_many_doors() {
         assert_eq!(server_of(&gate), data.unwrap_or(management));
     }
 }
+
+/// **The register's pages name their stage once, above the title** (the
+/// operator's design of 2026-11-29, grammar item 1): the register and the
+/// hand-over a registration answers each carry one `2 Provision` mark, in
+/// the page's head before its title, and none on a pane.
+///
+/// Perturbation: put the mark back on the register's pane header, and the
+/// register carries two.
+#[tokio::test]
+async fn the_register_names_provision_once_above_its_title() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let head = r#"<p class="page-stage"><span class="stage"><b>2</b> Provision</span></p>"#;
+    let (_, _, register) = send_as(&rig.app, "GET", "/admin/agents", None, &session).await;
+    let (status, _, handover) = rig
+        .post(
+            "/admin/agents/register",
+            form(&[("box", "box-a"), ("name", "karl")]),
+            &session,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{handover}");
+    for page in [&register, &handover] {
+        assert_eq!(page.matches(r#"<span class="stage">"#).count(), 1, "{page}");
+        let mark = page.find(head).unwrap_or_else(|| panic!("{page}"));
+        assert!(mark < page.find("<h1>").unwrap(), "{page}");
+    }
+}

@@ -1,0 +1,6 @@
+{#- **The build-status switch** (Spec 2.8; `src/surfaces/build_status.rs`):
+    off by default, so no pane's or stage's backing shows until the browser
+    turns it on. The box is not marked here: the server checks it, and sets
+    the root's attribute, before the page leaves. htmx posts on change and
+    reloads on the answer; without htmx, the button in `noscript` posts it. -#}
+<form method="post" action="/build-status" class="build-status"><label><input type="checkbox" name="show" value="on" hx-post="/build-status" hx-trigger="change"> Show build status</label><noscript><button type="submit">Set</button></noscript></form>

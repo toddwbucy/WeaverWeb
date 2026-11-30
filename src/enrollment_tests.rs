@@ -2549,12 +2549,14 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let ready = read(confirm.clone()).await;
     assert!(ready.contains(&action), "{ready}");
     assert!(ready.contains("card-b, 0000:07:00.0, 23.99 GiB"), "{ready}");
-    // The Build pane waits on Confirm until it stands, and then says so and
-    // names what it still waits on (the operator's walk of 2026-11-19).
+    // The Build page says what lays the agent, and then that Confirm
+    // stands; what it does not offer stands in its one note (the
+    // operator's walk of 2026-11-19 and design of 2026-11-29).
     let build = format!("/setup/{setup}/build");
     let waiting = read(build.clone()).await;
     assert!(
-        waiting.contains("<footer>Waits on Confirm. The board and the prompt tuple panel are held by the rulings.</footer>"),
+        waiting.contains("from the deployment tuple once Confirm stands.</p>")
+            && waiting.contains("<li>The board and the prompt tuple panel, held by the rulings."),
         "{waiting}"
     );
     assert!(crate::setup_tests::walk(&waiting).is_empty());
@@ -2569,7 +2571,8 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let built = read(build).await;
     assert!(
-        built.contains("<footer>Confirm stands. Waits on the rulings that hold the board and the prompt tuple panel.</footer>"),
+        built.contains("from the deployment tuple once Confirm stands, and Confirm stands.</p>")
+            && built.contains("<li>The board and the prompt tuple panel, held by the rulings."),
         "{built}"
     );
     assert!(!built.contains("Waits on Confirm"), "{built}");

@@ -17,8 +17,9 @@
 {% endblock %}
 {% block body %}
 {#- One agent, for a person holding a grant on it: Run's panes in the main
-    column, Observe's in the side stack, each with its own stage mark. No
-    inline script.
+    column, Observe's in the side stack, no pane carrying a stage mark: the
+    step bar names each of the eight once (the operator's design of
+    2026-11-29). No inline script.
     **An ask is answered in place** (Spec 2.13): each form still posts
     without a script, and htmx draws its answer in the slot below the pane
     that asked, disables the form's buttons for the request's life, drops a
@@ -44,7 +45,7 @@
 <div class="stack">
   {%- if let Some(prompt) = prompt %}
   <section class="pane decision">
-    <header><span class="stage"><b>4</b> Observe</span><h2>A decision is yours</h2><span class="backing built">built</span><span class="source">the alert's prompt</span></header>
+    <header><h2>A decision is yours</h2><span class="backing built">built</span><span class="source">the alert's prompt</span></header>
     <div class="body">
     <dialog open>
       <p>{{ prompt.summary }}</p>
@@ -75,7 +76,7 @@
   </div>
   {%- endfor %}
   <section class="pane">
-    <header><span class="stage"><b>3</b> Run</span><h2>Turn</h2><span class="backing built">built</span><span class="source">gate-con</span></header>
+    <header><h2>Turn</h2><span class="backing built">built</span><span class="source">gate-con</span></header>
     <div class="body">
     {% if turn_form %}
     <form method="post" action="/agents/{{ agent_id }}/turn" class="field" hx-post="/agents/{{ agent_id }}/turn" hx-target="#turn-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#turn-asked">
@@ -102,7 +103,7 @@
 </div>
 <div class="stack">
   <section class="pane">
-    <header><span class="stage"><b>4</b> Observe</span><h2>Connectors</h2><span class="backing built">built</span><span class="source">the listener's memory, every 15 s</span></header>
+    <header><h2>Connectors</h2><span class="backing built">built</span><span class="source">the listener's memory, every 15 s</span></header>
     <div class="body flush">
     <div id="planes" hx-get="/agents/{{ agent_id }}/availability" hx-trigger="every 15s" hx-swap="innerHTML">{% include "agent_planes.html" %}</div>
     <table>
@@ -117,7 +118,7 @@
     <footer>The connectors re-fetched every 15 s; the planes as the register holds them.</footer>
   </section>
   <section class="pane">
-    <header><span class="stage"><b>4</b> Observe</span><h2>Alerts</h2><span class="backing built">built</span><span class="source"><code>store::alerts</code></span></header>
+    <header><h2>Alerts</h2><span class="backing built">built</span><span class="source"><code>store::alerts</code></span></header>
     {% if alerts.is_empty() %}
     <div class="body"><p>No alert on this agent.</p></div>
     {% else %}
@@ -142,7 +143,7 @@
     <footer>The alerts as this page loaded them. Acknowledging, an operator's, takes the version read; an alert changed since is refused as stale.</footer>
   </section>
   <section class="pane">
-    <header><span class="stage"><b>4</b> Observe</span><h2>Live trace</h2><span class="backing built">built</span><span class="source">through admin-con's relay &middot; door {{ door }} &middot; boundary not in the register</span></header>
+    <header><h2>Live trace</h2><span class="backing built">built</span><span class="source">through admin-con's relay &middot; door {{ door }} &middot; boundary not in the register</span></header>
     <div class="body flush">
     <ul class="stream" data-stream="/agents/{{ agent_id }}/trace"></ul>
     <pre class="raw">no event received</pre>

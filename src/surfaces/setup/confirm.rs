@@ -126,6 +126,10 @@ fn member<T>(
     }
 }
 
+/// **One hash per part** (the operator's design of 2026-11-29, grammar
+/// item 5): a part kept in Git LFS is named in the cache by its SHA-256, so
+/// the hash is shown once, its label saying it is the blob's name too; a
+/// part whose blob is named otherwise, by Git's blob identity, shows both.
 fn model_rows(model: &Model) -> Vec<(String, String)> {
     let mut rows = vec![
         ("Repository".to_owned(), model.repository.clone()),
@@ -138,8 +142,15 @@ fn model_rows(model: &Model) -> Vec<(String, String)> {
             format!("Part {n}, under the models mount"),
             part.path.clone(),
         ));
-        rows.push((format!("Part {n}, blob"), part.blob.clone()));
-        rows.push((format!("Part {n}, SHA-256"), part.sha256.clone()));
+        if part.blob == part.sha256 {
+            rows.push((
+                format!("Part {n}, SHA-256, which is also its blob's name"),
+                part.sha256.clone(),
+            ));
+        } else {
+            rows.push((format!("Part {n}, blob"), part.blob.clone()));
+            rows.push((format!("Part {n}, SHA-256"), part.sha256.clone()));
+        }
         rows.push((format!("Part {n}, bytes"), part.bytes.to_string()));
     }
     rows

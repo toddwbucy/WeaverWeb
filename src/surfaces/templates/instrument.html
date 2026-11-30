@@ -37,6 +37,7 @@
     {#- An empty `.who` takes the free width, so the theme stands at the
         right here too. -#}
     <span class="who"></span>
+    {% include "build_status_switch.html" %}
     {% include "theme_select.html" %}
     {%- else %}
     <a href="/agents"{% if tab == "agents" %} class="here"{% endif %}>Agents</a>
@@ -50,6 +51,7 @@
     <a href="/agents" class="status fail">{{ chrome.open_alerts }} open alert{% if chrome.open_alerts != 1 %}s{% endif %}</a>
     {%- endif %}
     <form method="post" action="/sign-out" class="sign-out"><button type="submit">Sign out</button></form>
+    {% include "build_status_switch.html" %}
     {% include "theme_select.html" %}
     {%- endif %}
   </nav>

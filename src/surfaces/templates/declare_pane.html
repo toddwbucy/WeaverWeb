@@ -5,7 +5,7 @@
       admin alone. It fails by itself: a head this build does not read, or
       a read inside it that failed, is said here and never fails the page. -#}
   <section class="pane" id="declaration">
-    <header><span class="stage"><b>1</b> Declare</span><h2>Declaration</h2><span class="backing partly">partly</span><span class="source">the declaration saved under this name</span></header>
+    <header><h2>Declaration</h2><span class="backing partly">partly</span><span class="source">the declaration saved under this name</span></header>
     <div class="body">
     {%- if let Some(saved) = declaration.saved %}
     <p class="saved">The declaration saved under the name {{ declaration.name }}: version {{ saved.version }}, the head of its lineage, saved {{ saved.saved_at }} by {{ saved.author }}. It was saved on the declaration screen, now retired, and reads here as saved.</p>

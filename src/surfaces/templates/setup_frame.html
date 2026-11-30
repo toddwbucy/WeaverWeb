@@ -2,8 +2,10 @@
 {% block title %}{{ frame.name }}, a setup - weaver-web{% endblock %}
 {% block rail %}
 {#- The setup's pages in the path's order (Spec 6.2), each a link, the
-    current one marked. -#}
+    current one marked, after the page's one stage mark (the operator's
+    design of 2026-11-29: the stage appears once, at the rail's head). -#}
 <nav class="rail" aria-label="The setup of {{ frame.name }}">
+  <span class="stage"><b>1</b> Declare</span>
   {%- for step in frame.steps %}
   <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
   {%- endfor %}
@@ -16,6 +18,10 @@
 <div class="stack">
 {% block panes %}{% endblock %}
 </div>
+{#- **What this version does not offer** (the operator's design of
+    2026-11-29, grammar item 3): gathered in one quiet note below the
+    panes, out of the working flow, on the page that would offer it. -#}
+{% block not_in_version %}{% endblock %}
 {#- **The page's foot** (the operator's walk notes of 2026-11-29): the
     previous page on the left, or Start where there is none, and the next
     on the right where its condition holds. -#}

@@ -602,18 +602,27 @@ async fn two_parts_show_as_one_choice_with_their_total_size() {
     // Nothing asked: the form and the roles, every pane walked.
     let bare = page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(bare.contains("No decoder is picked."), "{bare}");
+    // The roster beyond one decoder and one adapter is not a pane but the
+    // page's one "Not in this version" note (the operator's design of
+    // 2026-11-29).
+    let note = crate::setup_tests::between(&bare, r#"<aside class="not-in-version""#, "</aside>")
+        .unwrap_or_else(|| panic!("the note: {bare}"));
     assert!(
-        bare.contains("<h2>Beyond one decoder and one adapter</h2>"),
-        "{bare}"
+        note.contains("<li>Extra models, adapter roles beyond the one decoder adapter")
+            && note.contains(
+                "a ruling that widens the roster beyond one decoder and at most one adapter"
+            ),
+        "{note}"
     );
     assert!(
-        bare.contains(
-            "<footer>Waits on a ruling that widens the roster beyond one decoder and at most one adapter.</footer>"
-        ),
+        !bare.contains("<h2>Beyond one decoder and one adapter</h2>"),
         "{bare}"
     );
     assert!(!bare.contains("first agent"), "{bare}");
-    assert!(bare.contains(r#"<span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>"#));
+    assert!(
+        !bare.contains(r#"<span class="backing unbuilt">"#),
+        "{bare}"
+    );
     assert!(walk(&bare).is_empty(), "{:?}", walk(&bare));
 }
 

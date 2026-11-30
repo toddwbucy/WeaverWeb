@@ -451,10 +451,14 @@ impl Store {
 
     /// **An admin's pick** (Spec 6.2), in one transaction under the
     /// identity exclusion: the setup's version checked and moved, the pull's
-    /// rows written (refused, naming it, where a pull runs), and the role's
-    /// row written or, for a role the setup holds, replaced, the earlier
-    /// pick's files staying in the cache. Refused where the setup was
-    /// written since the page read it, or is confirmed.
+    /// rows written queued (refused where the queue holds its most), and
+    /// the role's row written or, for a role the setup holds, replaced, the
+    /// earlier pick's files staying in the cache. **The pull a re-pick
+    /// replaces is cancelled** where it still waits or runs and no other
+    /// setup's role names it (the Planner's reading of 2026-11-29), so it
+    /// holds no slot and counts toward no bound; the caller tells the
+    /// puller. Refused where the setup was written since the page read it,
+    /// or is confirmed.
     pub async fn setup_pick(
         &self,
         admin: &str,
@@ -479,6 +483,19 @@ impl Store {
         if written.rows_affected() != 1 {
             return Ok(Err(Refusal::Stale));
         }
+        sqlx::query(
+            "UPDATE model_pull SET state = 'cancelled', finished_at = now(), cancelled_by = $3, \
+             waiting_for = NULL \
+             WHERE state IN ('queued', 'running') \
+             AND pull_id = (SELECT pull_id FROM agent_setup_model WHERE setup_id = $1 AND role = $2) \
+             AND NOT EXISTS (SELECT 1 FROM agent_setup_model o \
+               WHERE o.pull_id = model_pull.pull_id AND (o.setup_id, o.role) <> ($1, $2))",
+        )
+        .bind(setup_id)
+        .bind(pick.role)
+        .bind(admin)
+        .execute(&mut *tx)
+        .await?;
         if let Err(refusal) = insert_pull(
             &mut tx,
             admin,

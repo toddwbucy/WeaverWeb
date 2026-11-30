@@ -737,6 +737,7 @@ fn config(dir: &std::path::Path) -> crate::config::ServerConfig {
         gate_address: None,
         server_name: "weaver-web".into(),
         enrollment_token_hours: 24,
+        model_pulls_at_once: 3,
         origin: None,
         tls_certificate: None,
         tls_key: None,

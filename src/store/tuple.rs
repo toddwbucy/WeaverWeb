@@ -195,6 +195,8 @@ struct RoleRow {
     pull_state: String,
     /// Why the pull failed, where it did.
     pull_reason: Option<String>,
+    /// Whether a queued pull's check stage has ended (migration `0037`).
+    pull_checked: bool,
     scale: Option<f64>,
     header: serde_json::Value,
 }
@@ -211,12 +213,14 @@ async fn model_of(
     let pull = &row.pull_id;
     match row.pull_state.as_str() {
         "verified" => {}
-        "queued" => {
+        "queued" if row.pull_checked => {
             return Ok(Err(format!(
                 "the {role}'s download {pull} waits in the queue, and Confirm waits for it"
             )));
         }
-        "running" => {
+        // A queued pull still in its check stage, which takes no download
+        // slot (Spec 2.15), is named as the running one is.
+        "queued" | "running" => {
             return Ok(Err(format!(
                 "the {role}'s files are still being downloaded or checked ({pull}), and Confirm waits until every check has passed"
             )));
@@ -292,7 +296,7 @@ async fn members_on(
 ) -> anyhow::Result<Members> {
     let rows = sqlx::query(
         "SELECT m.role, m.repository, m.commit_id, m.choice, m.pull_id, mp.state AS pull_state, \
-         mp.reason AS pull_reason, m.scale, m.header FROM agent_setup_model m JOIN model_pull mp ON mp.pull_id = m.pull_id \
+         mp.reason AS pull_reason, mp.checked AS pull_checked, m.scale, m.header FROM agent_setup_model m JOIN model_pull mp ON mp.pull_id = m.pull_id \
          WHERE m.setup_id = $1",
     )
     .bind(setup_id)
@@ -308,6 +312,7 @@ async fn members_on(
                 pull_id: r.get("pull_id"),
                 pull_state: r.get("pull_state"),
                 pull_reason: r.get("pull_reason"),
+                pull_checked: r.get("pull_checked"),
                 scale: r.get("scale"),
                 header: r.get("header"),
             })

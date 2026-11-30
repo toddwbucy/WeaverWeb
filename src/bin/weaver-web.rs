@@ -493,16 +493,19 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // **Enrollment by token** where passkeys are on (design section 7): the
     // relying party from `rp_id` and `origin`, checked above.
     let passkeys = weaver_web::passkeys::Passkeys::from_config(&cfg)?;
-    // **The puller** (Spec 2.15): one task, which first resumes a pull the
-    // last stop interrupted, then runs each pull an admin asks, one at a
-    // time.
+    // **The puller** (Spec 2.15): a dispatcher that resumes the pulls the
+    // last stop interrupted, checks each asked pull's found parts, and
+    // downloads up to `model_pulls_at_once` pulls at once.
     let hugging_face = weaver_web::hugging_face::Client::new()?;
     let puller = weaver_web::hugging_face::pull::Puller::start(
         store.clone(),
         hugging_face.clone(),
         model_cache,
         cfg.authority_dir.clone(),
-        weaver_web::hugging_face::pull::Settings::default(),
+        weaver_web::hugging_face::pull::Settings {
+            at_once: cfg.model_pulls_at_once,
+            ..weaver_web::hugging_face::pull::Settings::default()
+        },
     );
     // **The base's identity** (Spec 6.2): one task, which hashes each
     // verified decoder's pull with no identity row, at start and at each

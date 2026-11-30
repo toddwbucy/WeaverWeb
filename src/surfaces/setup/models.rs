@@ -1080,13 +1080,18 @@ async fn pulls_view(
         let waiting = matches!(row.pull_state.as_str(), "queued" | "running");
         // **A found part is marked at once**, provisionally, while its
         // check waits or runs: a file still to verify whose blob stands at
-        // its size (the operator's ruling of 2026-11-29).
+        // its size (the operator's ruling of 2026-11-29). **A part whose
+        // check failed, or whose download has begun, is drawn as its
+        // download** with its bar, never the mark (the Planner's reading of
+        // 2026-11-29): the pull marks it to be fetched.
         let found: Vec<Option<&'static str>> = files
             .iter()
             .map(|f| match f.source.as_deref() {
                 Some("found") => Some("checked"),
                 Some(_) => None,
-                None if waiting && stands(cache, &row.repository, &f.file) => Some("checking"),
+                None if waiting && !f.fetching && stands(cache, &row.repository, &f.file) => {
+                    Some("checking")
+                }
                 None => None,
             })
             .collect();
@@ -1107,15 +1112,17 @@ async fn pulls_view(
                 .zip(&found)
                 .filter(|(f, _)| f.source.is_none())
                 .all(|(_, found)| *found == Some("checking"));
+        let waiting_for = pull.as_ref().and_then(|p| p.waiting_for.clone());
         let note = match row.pull_state.as_str() {
+            _ if checking => Some(
+                "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
+            ),
+            "queued" if waiting_for.is_some() => waiting_for,
             "queued" => Some(match store.pulls_ahead(&row.pull_id).await? {
                 0 => "waits in the queue and runs next".to_owned(),
                 1 => "waits in the queue behind one download, and runs when it ends".to_owned(),
                 n => format!("waits in the queue behind {n} downloads, and runs when they end"),
             }),
-            _ if checking => Some(
-                "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
-            ),
             _ => None,
         };
         pulls.push(RolePullView {
@@ -1127,11 +1134,11 @@ async fn pulls_view(
             pull_id: row.pull_id.clone(),
             hue: match row.pull_state.as_str() {
                 "verified" => "ok",
-                "running" if checking => "ok",
+                "queued" | "running" if checking => "ok",
                 "queued" | "running" | "cancelled" => "warn",
                 _ => "fail",
             },
-            state: if checking && row.pull_state == "running" {
+            state: if checking {
                 "checking".to_owned()
             } else {
                 row.pull_state.clone()
@@ -1517,6 +1524,15 @@ async fn pick(
     // since nothing past the resolve reads it.
     let account = through.account().map(str::to_owned);
     drop(through);
+    // The pull a re-pick replaces, which the pick cancels where no other
+    // setup names it: the puller is told once the store says so.
+    let replaced = match store.setup_models(&setup_id).await {
+        Ok(rows) => rows
+            .into_iter()
+            .find(|r| r.role == ask.role.as_str())
+            .map(|r| r.pull_id),
+        Err(e) => return fault(e),
+    };
     step_four(&seams.policy, async move {
         let first = match first_of(&store, &session, Target::Setup(&setup_id), ACTION).await {
             Ok(first) => first,
@@ -1546,6 +1562,12 @@ async fn pick(
             })
             .await;
         settled(&store, &first, &written).await;
+        if let (Ok(Ok(())), Some(replaced)) = (&written, &replaced)
+            && let Ok(Some(pull)) = store.pull(replaced).await
+            && pull.state == "cancelled"
+        {
+            puller.cancel(replaced);
+        }
         // **Each pick lands on the adapter's page**, the step after the
         // model's, where the downloads' progress shows too.
         landed(written, &setup_id, Page::Adapter)

@@ -483,6 +483,12 @@ fn spawn_refused(marker: &OwnedFd, e: &std::io::Error) -> Refusal {
     }
 }
 
+/// Whether `draft` is a draft's name the runner takes, as [`named`] reads
+/// it: the console offers a draft's test by it.
+pub fn is_draft_name(draft: &str) -> bool {
+    named(draft).is_ok()
+}
+
 /// **A draft's name in its own shape**: a lower-case letter, then lower-case
 /// letters, digits and `_`, at most [`NAME_BOUND`], neither a test's name
 /// nor a fixture's module. The message never repeats it.

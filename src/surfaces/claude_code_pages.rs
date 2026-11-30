@@ -1,0 +1,640 @@
+//! conforms: web-claude-code-pages-make-no-ask-at-their-load
+//! conforms: web-claude-code-answers-are-drawn-in-the-pane-that-asked
+//! conforms: web-claude-code-a-tokens-check-says-it-spends-a-turn
+//!
+//! **Claude Code's two pages** (Spec 2.16), mounted with the ask's route
+//! where the switch is on and nowhere else, for a session whose person
+//! holds a live admin grant:
+//!
+//! - `GET /admin/claude-code`, **the panel**: send a message, read a run
+//!   and the files it wrote, read one file, run a draft's test, and read
+//!   the missing-primitives report.
+//! - `GET /admin/claude-code/credential`, **the credential**: its status,
+//!   set, check and clear.
+//!
+//! **A page's load makes no ask and dials nothing.** Every ask is a form's
+//! post through [`super::claude_code::asked`], the one core the JSON route
+//! takes too, so each is the admin's write in section 2.13's order and is
+//! recorded; the credential's status is read by the page's own post at its
+//! load, which htmx makes, and by a button without it.
+//!
+//! **Each answer is drawn in the pane that asked**: through htmx, a
+//! fragment at 200, a refusal or a failure among them naming its status,
+//! since the page's htmx swaps no 413 or 502 and the admin would see
+//! nothing; without htmx, the answer's page at 200, or the bare words at
+//! their status as every other surface's refusal. A 401 is left as it
+//! came, which the page's frame draws as the way to sign in.
+//!
+//! **The credential's value enters no page**: the form posts it once, the
+//! core passes it to `weaver-claude`, and the answer drawn is the status,
+//! which never carries it.
+
+use askama::Template;
+use axum::Router;
+use axum::extract::rejection::FormRejection;
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use base64::Engine;
+use serde::Deserialize;
+
+use super::claude_code::{Seams, asked};
+use crate::claude::asks::{
+    Answer, Ask, ConsoleAsk, Context, Primitive, RunState, TestAsk, TestState, Written,
+};
+use crate::claude::credential::{Kind, Outcome, Secret, Status};
+use crate::claude::tester;
+use crate::store::Store;
+use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
+use crate::surfaces::gate;
+use crate::surfaces::hugging_face::bytes;
+use crate::surfaces::record::NoSession;
+
+/// The panel's path, and the credential page's.
+pub const PANEL: &str = "/admin/claude-code";
+pub const CREDENTIAL: &str = "/admin/claude-code/credential";
+
+/// The pages' routes, each answer kept by no cache.
+pub(super) fn routes(seams: Seams) -> Router<Store> {
+    macro_rules! page {
+        ($which:expr) => {{
+            let seams = seams.clone();
+            move |State(store): State<Store>, headers: HeaderMap| {
+                let seams = seams.clone();
+                async move { no_store(page(store, &seams, headers, $which).await) }
+            }
+        }};
+    }
+    macro_rules! posted {
+        ($form:ty, $back:expr) => {{
+            let seams = seams.clone();
+            move |State(store): State<Store>,
+                  headers: HeaderMap,
+                  form: Result<Form<$form>, FormRejection>| {
+                let seams = seams.clone();
+                async move {
+                    let answer = match form {
+                        Ok(Form(form)) => match form.ask() {
+                            Ok(ask) => post_ask(store, &seams, headers, ask, $back).await,
+                            Err(why) => (StatusCode::BAD_REQUEST, why).into_response(),
+                        },
+                        // The rejection's words could name what was posted,
+                        // a credential among it, so they are not carried.
+                        Err(_) => (StatusCode::BAD_REQUEST, NOT_OF_THE_FORM).into_response(),
+                    };
+                    no_store(answer)
+                }
+            }
+        }};
+    }
+    macro_rules! bare {
+        ($ask:expr, $back:expr) => {{
+            let seams = seams.clone();
+            move |State(store): State<Store>, headers: HeaderMap| {
+                let seams = seams.clone();
+                async move { no_store(post_ask(store, &seams, headers, $ask, $back).await) }
+            }
+        }};
+    }
+    Router::new()
+        .route(PANEL, get(page!(Which::Panel)))
+        .route(CREDENTIAL, get(page!(Which::Credential)))
+        .route(
+            "/admin/claude-code/send",
+            post(posted!(SendForm, Which::Panel)),
+        )
+        .route(
+            "/admin/claude-code/run",
+            post(posted!(RunForm, Which::Panel)),
+        )
+        .route(
+            "/admin/claude-code/stop",
+            post(posted!(StopForm, Which::Panel)),
+        )
+        .route(
+            "/admin/claude-code/read",
+            post(posted!(ReadForm, Which::Panel)),
+        )
+        .route(
+            "/admin/claude-code/test",
+            post(posted!(TestForm, Which::Panel)),
+        )
+        .route(
+            "/admin/claude-code/missing",
+            post(bare!(|| ConsoleAsk::Claude(Ask::Missing), Which::Panel)),
+        )
+        .route(
+            "/admin/claude-code/credential/set",
+            post(posted!(SetForm, Which::Credential)),
+        )
+        .route(
+            "/admin/claude-code/credential/check",
+            post(bare!(
+                || ConsoleAsk::Claude(Ask::CredentialCheck),
+                Which::Credential
+            )),
+        )
+        .route(
+            "/admin/claude-code/credential/clear",
+            post(bare!(
+                || ConsoleAsk::Claude(Ask::CredentialClear),
+                Which::Credential
+            )),
+        )
+        .route(
+            "/admin/claude-code/credential/status",
+            post(bare!(
+                || ConsoleAsk::Claude(Ask::CredentialStatus),
+                Which::Credential
+            )),
+        )
+}
+
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// The answer to a post whose fields are not the form's.
+const NOT_OF_THE_FORM: &str = "the post is not of its form's fields";
+
+/// Which page a post belongs to, for its answer's page and the way back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+    Panel,
+    Credential,
+}
+
+impl Which {
+    fn path(self) -> &'static str {
+        match self {
+            Which::Panel => PANEL,
+            Which::Credential => CREDENTIAL,
+        }
+    }
+}
+
+/// A form's post, made an ask.
+trait Asked {
+    fn ask(self) -> Result<ConsoleAsk, &'static str>;
+}
+
+#[derive(Deserialize)]
+struct SendForm {
+    message: String,
+    /// Paths of the drafts folder, one a line.
+    #[serde(default)]
+    context: String,
+}
+
+impl Asked for SendForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        let context = self
+            .context
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|path| Context::File(path.to_owned()))
+            .collect();
+        Ok(ConsoleAsk::Claude(Ask::Send {
+            message: self.message,
+            context,
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct RunForm {
+    run: String,
+}
+
+impl Asked for RunForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        Ok(ConsoleAsk::Claude(Ask::Run {
+            run: self.run.trim().to_owned(),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct StopForm {
+    run: String,
+}
+
+impl Asked for StopForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        Ok(ConsoleAsk::Claude(Ask::Stop {
+            run: self.run.trim().to_owned(),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct ReadForm {
+    path: String,
+}
+
+impl Asked for ReadForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        Ok(ConsoleAsk::Claude(Ask::Read {
+            path: self.path.trim().to_owned(),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct TestForm {
+    draft: String,
+}
+
+impl Asked for TestForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        Ok(ConsoleAsk::Test(TestAsk::Test {
+            draft: self.draft.trim().to_owned(),
+        }))
+    }
+}
+
+/// The credential's form: its kind and its value, which prints redacted.
+#[derive(Deserialize)]
+struct SetForm {
+    kind: Kind,
+    value: Secret,
+}
+
+impl Asked for SetForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        Ok(ConsoleAsk::Claude(Ask::CredentialSet {
+            kind: self.kind,
+            value: self.value,
+        }))
+    }
+}
+
+/// **An answer as a pane draws it**, carried from the core's `draw` to the
+/// post's handler on the answer's extensions, so the core stays one.
+#[derive(Clone)]
+enum Shown {
+    Sent(String),
+    Run(RunView),
+    File(FileView),
+    Missing(Vec<Primitive>),
+    Credential(CredentialView),
+    Tested(TestedView),
+    Refused {
+        word: String,
+        message: String,
+    },
+    /// Not answered by the service: refused before the ask, or the
+    /// service not reached, at its status.
+    Failed {
+        status: u16,
+        words: String,
+    },
+}
+
+#[derive(Clone)]
+struct FileRow {
+    path: String,
+    size: String,
+    sha256: String,
+    /// The draft's name, where the file is a draft whose test the runner
+    /// takes: `<name>.py` at the folder's root.
+    draft: Option<String>,
+}
+
+#[derive(Clone)]
+struct RunView {
+    run: String,
+    state: &'static str,
+    hue: &'static str,
+    running: bool,
+    exit: Option<i32>,
+    files: Vec<FileRow>,
+}
+
+#[derive(Clone)]
+struct FileView {
+    path: String,
+    size: String,
+    /// The file as text, where it is UTF-8 with no NUL.
+    text: Option<String>,
+}
+
+#[derive(Clone)]
+struct TestedView {
+    draft: String,
+    state: &'static str,
+    hue: &'static str,
+    exit: Option<i32>,
+    millis: u64,
+    output: String,
+    /// Where the output shown is its tail: every byte it wrote.
+    cut: Option<String>,
+}
+
+#[derive(Clone)]
+struct CredentialView {
+    /// `not_set`, `set` or `unreadable`.
+    state: &'static str,
+    kind: &'static str,
+    token: bool,
+    set_at: String,
+    check: Option<(&'static str, &'static str, String)>,
+    warn: bool,
+    reason: String,
+}
+
+fn when(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+}
+
+/// The draft a file of a run is, where it is one: `<name>.py` at the
+/// folder's root, whose name the runner takes.
+fn draft_of(path: &str) -> Option<String> {
+    let name = path.strip_suffix(".py")?;
+    tester::is_draft_name(name).then(|| name.to_owned())
+}
+
+fn file_row(w: Written) -> FileRow {
+    FileRow {
+        draft: draft_of(&w.path),
+        size: bytes(w.size),
+        sha256: w.sha256.unwrap_or_default(),
+        path: w.path,
+    }
+}
+
+impl Shown {
+    fn of(answer: Answer) -> Shown {
+        match answer {
+            Answer::Sent { run } => Shown::Sent(run),
+            Answer::Run {
+                run,
+                state,
+                exit,
+                files,
+            } => Shown::Run(RunView {
+                run,
+                state: match state {
+                    RunState::Running => "running",
+                    RunState::Done => "done",
+                    RunState::Failed => "failed",
+                    RunState::Cut => "cut at its bound",
+                    RunState::Stopped => "stopped",
+                },
+                hue: match state {
+                    RunState::Done => "ok",
+                    RunState::Running | RunState::Stopped => "warn",
+                    RunState::Failed | RunState::Cut => "fail",
+                },
+                running: state == RunState::Running,
+                exit,
+                files: files.into_iter().map(file_row).collect(),
+            }),
+            Answer::File { path, size, bytes } => {
+                let text = base64::engine::general_purpose::STANDARD
+                    .decode(bytes.as_bytes())
+                    .ok()
+                    .and_then(|raw| String::from_utf8(raw).ok())
+                    .filter(|text| !text.contains('\0'));
+                Shown::File(FileView {
+                    path,
+                    size: self::bytes(size),
+                    text,
+                })
+            }
+            Answer::Missing { missing } => Shown::Missing(missing),
+            Answer::Credential(status) => Shown::Credential(credential(status)),
+            Answer::Tested {
+                draft,
+                state,
+                exit,
+                millis,
+                output,
+                output_bytes,
+            } => Shown::Tested(TestedView {
+                draft,
+                state: match state {
+                    TestState::Passed => "passed",
+                    TestState::Failed => "failed",
+                    TestState::Cut => "cut at its bound",
+                },
+                hue: match state {
+                    TestState::Passed => "ok",
+                    TestState::Failed | TestState::Cut => "fail",
+                },
+                exit,
+                millis,
+                cut: (output_bytes > output.len() as u64).then(|| {
+                    format!(
+                        "the last {} of the {} it wrote",
+                        self::bytes(output.len() as u64),
+                        self::bytes(output_bytes)
+                    )
+                }),
+                output,
+            }),
+            Answer::Refused { word, message } => Shown::Refused { word, message },
+        }
+    }
+}
+
+fn credential(status: Status) -> CredentialView {
+    let mut view = CredentialView {
+        state: "not_set",
+        kind: "",
+        token: false,
+        set_at: String::new(),
+        check: None,
+        warn: false,
+        reason: String::new(),
+    };
+    match status {
+        Status::NotSet => {}
+        Status::Set {
+            kind,
+            set_at,
+            check,
+            warn,
+        } => {
+            view.state = "set";
+            view.token = kind == Kind::OauthToken;
+            view.kind = match kind {
+                Kind::ApiKey => "API key",
+                Kind::OauthToken => "long-lived token",
+            };
+            view.set_at = when(set_at);
+            view.check = check.map(|c| {
+                let (word, hue) = match c.outcome {
+                    Outcome::Accepted => ("accepted", "ok"),
+                    Outcome::Refused => ("refused", "fail"),
+                    Outcome::Unreachable => ("unreachable", "warn"),
+                };
+                (word, hue, when(c.at))
+            });
+            view.warn = warn;
+        }
+        Status::Unreadable { reason } => {
+            view.state = "unreadable";
+            view.reason = reason;
+        }
+    }
+    view
+}
+
+#[derive(Template)]
+#[template(path = "claude_code_answer.html")]
+struct AnswerFragment {
+    shown: Shown,
+}
+
+#[derive(Template)]
+#[template(path = "claude_code_answer_page.html")]
+struct AnswerPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    shown: Shown,
+    back: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "claude_code.html")]
+struct PanelPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    message_bound: usize,
+}
+
+#[derive(Template)]
+#[template(path = "claude_code_credential.html")]
+struct CredentialPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    value_bound: usize,
+}
+
+/// **A page's load**: the admin's session, the page, and no ask.
+async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> Response {
+    let session = match admin_session(&store, &seams.policy, &headers).await {
+        Ok(Ok(session)) => session,
+        Ok(Err(_)) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
+        Err(answer) => return answer,
+    };
+    let chrome = match super::Chrome::of(&store, &session.person_id).await {
+        Ok(chrome) => chrome,
+        Err(e) => return fault(e),
+    };
+    let rendered = match which {
+        Which::Panel => PanelPage {
+            here: "claude-code",
+            who: session.name,
+            admin: true,
+            chrome,
+            message_bound: crate::claude::run::MESSAGE_BOUND,
+        }
+        .render(),
+        Which::Credential => CredentialPage {
+            here: "claude-code",
+            who: session.name,
+            admin: true,
+            chrome,
+            value_bound: crate::claude::credential::VALUE_BOUND,
+        }
+        .render(),
+    };
+    match rendered {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **A form's post, asked and drawn**: the core's answer carried as
+/// [`Shown`], then drawn in place or as the answer's page.
+async fn post_ask<A: IntoAsk>(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    ask: A,
+    back: Which,
+) -> Response {
+    let htmx = super::reading::in_place(&headers);
+    let mut answer = asked(store.clone(), seams, &headers, ask.into_ask(), |answer| {
+        let mut drawn = StatusCode::OK.into_response();
+        drawn.extensions_mut().insert(Shown::of(answer));
+        drawn
+    })
+    .await;
+    let shown = match answer.extensions_mut().remove::<Shown>() {
+        Some(shown) => shown,
+        // A 401 is the frame's to draw, and a bare post's refusal is its
+        // words at its status, as every surface's is.
+        None if answer.status() == StatusCode::UNAUTHORIZED || !htmx => return answer,
+        None => {
+            let status = answer.status().as_u16();
+            let words = match axum::body::to_bytes(answer.into_body(), WORDS_BOUND).await {
+                Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+                Err(_) => "the answer could not be read".to_owned(),
+            };
+            Shown::Failed { status, words }
+        }
+    };
+    if htmx {
+        return match (AnswerFragment { shown }).render() {
+            Ok(html) => Html(html).into_response(),
+            Err(e) => fault(e),
+        };
+    }
+    let session = match gate::session_in_background(&store, &seams.policy, &headers).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return NoSession.into_response(),
+        Err(e) => return fault(e),
+    };
+    let chrome = match super::Chrome::of(&store, &session.person_id).await {
+        Ok(chrome) => chrome,
+        Err(e) => return fault(e),
+    };
+    let page = AnswerPage {
+        here: "claude-code",
+        who: session.name,
+        admin: true,
+        chrome,
+        shown,
+        back: back.path(),
+    };
+    match page.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// The most of a refusal's words a pane reads: every refusal of the core
+/// is a sentence.
+const WORDS_BOUND: usize = 16 << 10;
+
+/// What [`post_ask`] asks: a form's ask, or a bare post's.
+trait IntoAsk {
+    fn into_ask(self) -> ConsoleAsk;
+}
+
+impl IntoAsk for ConsoleAsk {
+    fn into_ask(self) -> ConsoleAsk {
+        self
+    }
+}
+
+impl<F: Fn() -> ConsoleAsk> IntoAsk for F {
+    fn into_ask(self) -> ConsoleAsk {
+        self()
+    }
+}

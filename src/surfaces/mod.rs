@@ -14,6 +14,7 @@ pub mod agents;
 pub mod alerts;
 pub mod build_status;
 pub mod claude_code;
+pub mod claude_code_pages;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -63,7 +64,7 @@ pub(crate) fn tab_of(here: &str) -> &'static str {
     match here {
         "declarations" | "pair" | "agents" => "agents",
         "record" => "operations",
-        "admin" | "grants" | "register" | "hugging-face" | "passkeys" => "iam",
+        "admin" | "grants" | "register" | "hugging-face" | "claude-code" | "passkeys" => "iam",
         _ => "",
     }
 }

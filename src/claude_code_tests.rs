@@ -560,3 +560,427 @@ async fn an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable
     let refused = client(&gone, &gone).ask(&test_ask()).await.unwrap_err();
     assert!(matches!(refused, Unanswered::Unreachable(_)), "{refused}");
 }
+
+/// A form posted to one of the pages' paths under a session's cookie,
+/// through the page's htmx or as a bare post.
+async fn post_form(
+    app: &axum::Router,
+    uri: &str,
+    fields: &[(&str, &str)],
+    session: &str,
+    htmx: bool,
+) -> (StatusCode, String) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if htmx {
+        request = request.header("hx-request", "true");
+    }
+    let body = crate::admin_tests::form(fields);
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let cache = response.headers().get(header::CACHE_CONTROL).cloned();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        cache.as_ref().map(|v| v.as_bytes()),
+        Some(&b"no-store"[..]),
+        "{uri}: every answer of the pages is kept by no cache"
+    );
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// A page read under a session's cookie.
+async fn get_page(app: &axum::Router, uri: &str, session: &str) -> (StatusCode, String) {
+    let request = Request::builder()
+        .uri(uri)
+        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// `weaver-claude` as the panel's fake: a run that wrote a draft, its
+/// test, and a note; each file's bytes; one missing primitive; and the
+/// credential's status as the test sets it.
+fn panel_answers(status: Arc<Mutex<String>>) -> impl Fn(&str) -> String + Send + Sync + 'static {
+    move |line| {
+        let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+        match ask["ask"].as_str().unwrap() {
+            "send" => format!(r#"{{"sent":{{"run":"{RUN}"}}}}"#),
+            "run" => format!(
+                r#"{{"run":{{"run":"{RUN}","state":"done","exit":0,"files":[{{"path":"board.py","size":12,"sha256":"{d}"}},{{"path":"test_board.py","size":30,"sha256":"{d}"}},{{"path":"notes.md","size":4,"sha256":null}}]}}}}"#,
+                d = "ab".repeat(32)
+            ),
+            "read" => {
+                let text = "print('<hi>')\n";
+                serde_json::json!({"file": {
+                    "path": ask["path"],
+                    "size": text.len(),
+                    "bytes": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, text),
+                }})
+                .to_string()
+            }
+            "missing" => {
+                r#"{"missing":{"missing":[{"primitive":"board_post","why":"the wire posts to the board"}]}}"#
+                    .into()
+            }
+            "stop" => r#"{"refused":{"word":"not_found","message":"no such run"}}"#.into(),
+            _ => status.lock().unwrap().clone(),
+        }
+    }
+}
+
+/// `weaver-wire-test` as the panel's fake: the draft passes, its output's
+/// tail shown of more it wrote.
+fn tested_answers(line: &str) -> String {
+    let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+    serde_json::json!({"tested": {
+        "draft": ask["draft"], "state": "passed", "exit": 0, "millis": 42,
+        "output": "ok <3 tests>", "output_bytes": 4096,
+    }})
+    .to_string()
+}
+
+/// The rig with the panel's fakes.
+async fn panel_rig(status: &Arc<Mutex<String>>) -> Option<Rig> {
+    let fresh = fresh_store().await?;
+    let web = app(&fresh.store, Some(passkeys()));
+    Some(Rig {
+        fresh,
+        web,
+        claude: Fake::start(panel_answers(status.clone())).await,
+        wire_test: Fake::start(tested_answers).await,
+    })
+}
+
+const NOT_SET: &str = r#"{"credential":{"state":"not_set"}}"#;
+
+/// **The pages stand with the switch alone, for an admin alone, and their
+/// load asks nothing**: off, both answer 404; on, a person without an
+/// admin grant is refused 403; an admin reads both, the bar naming Claude
+/// Code under IAM, and neither service is dialed.
+#[tokio::test]
+async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (_, ada) = rig.admin("ada").await;
+    let (_, bea) = signed_in(&rig.web, rig.store(), &mut authenticator(), "bea").await;
+    let (off, on) = (rig.mounted(None), rig.surface());
+    for uri in [
+        crate::surfaces::claude_code_pages::PANEL,
+        crate::surfaces::claude_code_pages::CREDENTIAL,
+    ] {
+        assert_eq!(
+            get_page(&off, uri, &ada).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+        assert_eq!(
+            get_page(&on, uri, &bea).await.0,
+            StatusCode::FORBIDDEN,
+            "{uri}"
+        );
+        let (code, page) = get_page(&on, uri, &ada).await;
+        assert_eq!(code, StatusCode::OK, "{uri}: {page}");
+        assert!(
+            page.contains(r#"<a href="/admin/claude-code" class="here">Claude Code</a>"#),
+            "{uri}: the bar names the page: {page}"
+        );
+    }
+    let (_, panel) = get_page(&on, crate::surfaces::claude_code_pages::PANEL, &ada).await;
+    for action in ["send", "run", "read", "test", "missing"] {
+        assert!(
+            panel.contains(&format!(r#"action="/admin/claude-code/{action}""#)),
+            "the panel posts {action}: {panel}"
+        );
+    }
+    let (_, credential) = get_page(&on, crate::surfaces::claude_code_pages::CREDENTIAL, &ada).await;
+    assert!(
+        credential.contains(
+            r#"hx-post="/admin/claude-code/credential/status" hx-trigger="load, submit""#
+        ),
+        "the status is the page's own post at its load: {credential}"
+    );
+    assert!(rig.claude.seen().is_empty(), "{:?}", rig.claude.seen());
+    assert!(
+        rig.wire_test.seen().is_empty(),
+        "{:?}",
+        rig.wire_test.seen()
+    );
+    assert_eq!(rig.rows().await.len(), 0, "a page's load records no ask");
+}
+
+/// **The panel's flow end to end against the two fakes**: send, the run
+/// and its files with a test offered for the draft alone, a file read as
+/// text and escaped, the draft's test with its output's tail, and the
+/// missing report; each drawn in the pane that asked, each one first
+/// record and its outcome; and a bare post drawn as the answer's page.
+#[tokio::test]
+async fn the_panels_flow_runs_end_to_end_against_the_fake_services() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (ada_id, ada) = rig.admin("ada").await;
+    let web = rig.surface();
+
+    let (code, sent) = post_form(
+        &web,
+        "/admin/claude-code/send",
+        &[
+            ("message", "draft a board wire"),
+            ("context", "board.py\n\n  notes.md \n"),
+        ],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{sent}");
+    assert!(!sent.contains("<html"), "a fragment, not a page: {sent}");
+    assert!(sent.contains(RUN) && sent.contains("sent"), "{sent}");
+    assert!(
+        sent.contains(&format!(r#"name="run" value="{RUN}""#)),
+        "{sent}"
+    );
+    let line: serde_json::Value = serde_json::from_str(&rig.claude.seen()[0]).unwrap();
+    assert_eq!(
+        line["context"],
+        serde_json::json!([{"file": "board.py"}, {"file": "notes.md"}]),
+        "one path a line, trimmed, the empty lines dropped"
+    );
+
+    let (code, run) = post_form(&web, "/admin/claude-code/run", &[("run", RUN)], &ada, true).await;
+    assert_eq!(code, StatusCode::OK, "{run}");
+    assert!(run.contains("done"), "{run}");
+    for path in ["board.py", "test_board.py", "notes.md"] {
+        assert!(
+            run.contains(&format!(r#"name="path" value="{path}""#)),
+            "{path} is offered to read: {run}"
+        );
+    }
+    assert_eq!(
+        run.matches(r#"name="draft""#).count(),
+        1,
+        "a test is offered for the draft alone: {run}"
+    );
+    assert!(run.contains(r#"name="draft" value="board""#), "{run}");
+    assert!(run.contains("past the listing's bound"), "{run}");
+    assert!(
+        !run.contains(r#"action="/admin/claude-code/stop""#),
+        "a run done offers no stop: {run}"
+    );
+
+    let (code, read) = post_form(
+        &web,
+        "/admin/claude-code/read",
+        &[("path", "board.py")],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{read}");
+    assert!(
+        read.contains("print(&#39;&#60;hi&#62;&#39;)"),
+        "the file as text, escaped: {read}"
+    );
+
+    let (code, tested) = post_form(
+        &web,
+        "/admin/claude-code/test",
+        &[("draft", "board")],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{tested}");
+    assert!(
+        tested.contains("passed") && tested.contains("42 ms"),
+        "{tested}"
+    );
+    assert!(tested.contains("ok &#60;3 tests&#62;"), "{tested}");
+    assert!(tested.contains("of the 4.00 KiB it wrote"), "{tested}");
+    assert_eq!(rig.wire_test.seen().len(), 1);
+
+    let (code, missing) = post_form(&web, "/admin/claude-code/missing", &[], &ada, true).await;
+    assert_eq!(code, StatusCode::OK, "{missing}");
+    assert!(
+        missing.contains("board_post") && missing.contains("posts to the board"),
+        "{missing}"
+    );
+
+    let (code, page) =
+        post_form(&web, "/admin/claude-code/run", &[("run", RUN)], &ada, false).await;
+    assert_eq!(code, StatusCode::OK, "{page}");
+    assert!(
+        page.contains("<html") && page.contains(r#"<a href="/admin/claude-code">Back</a>"#),
+        "{page}"
+    );
+
+    assert_eq!(rig.audited(&ada_id).await, (6, 6, 0, 0));
+    let words: Vec<String> = rig.rows().await.into_iter().map(|r| r.0).collect();
+    assert_eq!(words, ["send", "run", "read", "test", "missing", "run"]);
+}
+
+/// **A refusal or a failure is drawn in the pane that asked**, naming its
+/// status, since the page's htmx swaps no 413 or 502; a bare post's is its
+/// words at its status; and the service's own refusal is drawn with its
+/// word.
+#[tokio::test]
+async fn a_refusal_is_drawn_in_the_pane_that_asked() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (ada_id, ada) = rig.admin("ada").await;
+    let web = rig.surface();
+    let long = "x".repeat(crate::claude::run::MESSAGE_BOUND + 1);
+
+    let (code, drawn) = post_form(
+        &web,
+        "/admin/claude-code/send",
+        &[("message", &long)],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{drawn}");
+    assert!(
+        drawn.contains("413") && drawn.contains("at most 64 KiB"),
+        "{drawn}"
+    );
+    let (code, bare) = post_form(
+        &web,
+        "/admin/claude-code/send",
+        &[("message", &long)],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE, "{bare}");
+    assert!(!bare.contains("<html"), "{bare}");
+
+    let (code, stopped) =
+        post_form(&web, "/admin/claude-code/stop", &[("run", RUN)], &ada, true).await;
+    assert_eq!(code, StatusCode::OK, "{stopped}");
+    assert!(
+        stopped.contains("not_found") && stopped.contains("no such run"),
+        "{stopped}"
+    );
+
+    let (code, unread) = post_form(&web, "/admin/claude-code/send", &[], &ada, true).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{unread}");
+    assert!(
+        rig.claude.seen().iter().all(|l| !l.contains("send")),
+        "{:?}",
+        rig.claude.seen()
+    );
+    // The two refused before the ask record nothing; the stop is one first
+    // record and its failed outcome.
+    assert_eq!(rig.audited(&ada_id).await, (1, 0, 1, 0));
+}
+
+/// **The credential's page reads its status, and a token's check says it
+/// spends one turn**: a token eleven months old is warned of and offered
+/// "Check by one turn"; a key is offered "Check" with "accepted", never
+/// "works"; and the value set is in the fake's line alone, never in an
+/// answer, a row or a record.
+#[tokio::test]
+async fn the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value() {
+    let status = Arc::new(Mutex::new(
+        r#"{"credential":{"state":"set","kind":"oauth_token","set_at":"2025-12-01T00:00:00Z","check":{"outcome":"accepted","at":"2026-11-01T00:00:00Z"},"warn":true}}"#
+            .to_owned(),
+    ));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (_, ada) = rig.admin("ada").await;
+    let web = rig.surface();
+
+    let (code, token) = post_form(
+        &web,
+        "/admin/claude-code/credential/status",
+        &[],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{token}");
+    assert!(
+        token.contains("long-lived token") && token.contains("2025-12-01"),
+        "{token}"
+    );
+    assert!(token.contains(">Check by one turn</button>"), "{token}");
+    assert!(
+        token.contains("spends one turn of the subscription"),
+        "{token}"
+    );
+    assert!(token.contains("eleven months"), "{token}");
+
+    *status.lock().unwrap() =
+        r#"{"credential":{"state":"set","kind":"api_key","set_at":"2026-11-30T00:00:00Z","check":null,"warn":false}}"#
+            .to_owned();
+    let (code, key) = post_form(
+        &web,
+        "/admin/claude-code/credential/set",
+        &[("kind", "api_key"), ("value", VALUE)],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{key}");
+    assert!(
+        key.contains("API key") && key.contains(">Check</button>"),
+        "{key}"
+    );
+    assert!(
+        !key.contains("Check by one turn") && !key.contains("eleven months"),
+        "{key}"
+    );
+    assert!(
+        key.contains("Accepted means the API took the key, not that it works"),
+        "{key}"
+    );
+    assert!(!key.contains(VALUE), "{key}");
+    assert!(
+        rig.claude.seen().iter().any(|l| l.contains(VALUE)),
+        "the value reached the service"
+    );
+
+    let (code, bare) = post_form(
+        &web,
+        "/admin/claude-code/credential/set",
+        &[("kind", "a_password"), ("value", VALUE)],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{bare}");
+    assert!(!bare.contains(VALUE), "{bare}");
+
+    let rows = rig.rows().await;
+    assert!(
+        rows.iter()
+            .all(|r| r.1.as_deref().is_none_or(|m| !m.contains(VALUE)))
+    );
+    let audit: Vec<String> = sqlx::query_scalar("SELECT row_to_json(audit)::text FROM audit")
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+    assert!(audit.iter().all(|r| !r.contains(VALUE)), "{audit:?}");
+}

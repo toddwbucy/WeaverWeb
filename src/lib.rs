@@ -105,6 +105,8 @@ mod test_log;
 #[cfg(test)]
 mod timeouts_tests;
 pub mod traceview;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod transfer_link_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod transition_tests;
 #[cfg(all(test, feature = "passkeys"))]

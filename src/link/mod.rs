@@ -46,6 +46,7 @@ pub mod relay;
 pub mod request;
 pub mod service_invoker;
 pub mod setup_pull;
+pub mod transfers;
 pub mod verbs;
 
 #[cfg(test)]

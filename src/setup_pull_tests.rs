@@ -38,7 +38,7 @@ const PACE: Pace = Pace {
 /// whose decoder (`org/split`, two parts) is picked and verified, and a box
 /// enrolled for it. Answers the rig, the session, the setup, the box's
 /// folder (whose `admin-con.toml` is the config) and the cache's folder.
-async fn ready(
+pub(crate) async fn ready(
     fake_base: &str,
 ) -> Option<(
     crate::setup_tests::Rig,
@@ -103,7 +103,7 @@ fn files(lines: &[serde_json::Value]) -> Vec<&serde_json::Value> {
 
 /// The decoder's files as the store holds them: each path in its snapshot,
 /// its blob, its SHA-256 and its bytes.
-async fn decoder_files(s: &Store, setup: &str) -> Vec<(String, String, String, u64)> {
+pub(crate) async fn decoder_files(s: &Store, setup: &str) -> Vec<(String, String, String, u64)> {
     let pull = pull_of(s, setup, "decoder").await;
     let rows: Vec<(String, String, Option<String>, bool, i64)> = sqlx::query_as(
         "SELECT path, blob_id, sha256, lfs, size FROM model_pull_file WHERE pull_id = $1 \
@@ -122,7 +122,7 @@ async fn decoder_files(s: &Store, setup: &str) -> Vec<(String, String, String, u
         .collect()
 }
 
-fn split() -> RepoId {
+pub(crate) fn split() -> RepoId {
     RepoId::parse("org/split").unwrap()
 }
 
@@ -130,7 +130,7 @@ fn split() -> RepoId {
 /// in the store's row, by the `size` bytes `write` writes, hashed as they
 /// are written, so no file is held in memory. Answers the part's path in
 /// its snapshot and its new SHA-256, the blob's name.
-async fn replace_part(
+pub(crate) async fn replace_part(
     rig: &crate::setup_tests::Rig,
     setup: &str,
     index: usize,
@@ -200,7 +200,7 @@ async fn ask_pull(config: &Path, blob: &str, offset: u64) -> Pulled {
     link.pull_within(ask, Duration::from_secs(10)).await
 }
 
-fn refusal(pulled: Pulled) -> Refusal {
+pub(crate) fn refusal(pulled: Pulled) -> Refusal {
     match pulled {
         Pulled::Asked(Asked::Answer(ToClient::Refusal { reason })) => reason,
         Pulled::Serving(s) => panic!("served {} from {}", s.blob, s.offset),
@@ -264,7 +264,7 @@ async fn the_console_serves_a_verified_picks_blob_from_the_offset_asked() {
 
 /// The stream of a pull served, checked against what was asked, read to
 /// its end.
-async fn served(pulled: Pulled, blob: &str, bytes: u64, offset: u64) -> Vec<u8> {
+pub(crate) async fn served(pulled: Pulled, blob: &str, bytes: u64, offset: u64) -> Vec<u8> {
     read_served(pulled, blob, bytes, offset, false).await
 }
 
@@ -330,7 +330,7 @@ async fn at_most_four_transfers_run_at_once() {
 }
 
 /// `size` zero bytes, a MiB at a time.
-fn zeros(size: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
+pub(crate) fn zeros(size: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
     move |file, hasher| {
         use std::io::Write;
         let chunk = vec![0u8; 1 << 20];

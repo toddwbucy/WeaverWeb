@@ -1613,6 +1613,7 @@ pub async fn run<I: Invoker>(
                     // served under it** (Spec 7.2), so a close's `show`
                     // can be asked of it (Spec 8).
                     capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
+                    no_transfer: None,
                 })
             }
         },

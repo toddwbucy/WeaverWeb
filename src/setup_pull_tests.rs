@@ -1482,6 +1482,8 @@ async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
         Refusal::Busy,
         "no open starts beside four stalled ones"
     );
+    // Final, not read at one instant against an open still to come: a
+    // `busy` refusal is given in place of starting an open, never beside it.
     assert_eq!(opens.arrived(), TRANSFERS_IN_FLIGHT as u64, "no fifth open");
     rig.listener().set_setup_answer_bound(Duration::from_secs(
         crate::link::listener::SETUP_ANSWER_SECS,

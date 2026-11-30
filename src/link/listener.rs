@@ -7168,15 +7168,15 @@ mod transfer_tests {
     /// the bound and the two together pass it. The holds' lengths are
     /// floors: the fixed code ends at its deadline whatever they run to, and
     /// the perturbed code is caught unless a floor overruns by 800 ms. The
-    /// read hold's counted arrival makes the ending certain, never which
-    /// `select!` branch won (#268's review): a read reached means the
-    /// permit came within the deadline, so the kept read ends it
-    /// `ReadStalled`; no read reached means the transfer waited past the
-    /// deadline for the permit (the permit's floor overran) and ends
-    /// `ReadsHeld`. Neither streams whole.
+    /// ending decides what the read hold must show, never the reverse
+    /// (#268's review), and never which `select!` branch won: `ReadStalled`
+    /// means the read was handed to the blocking pool, so its arrival comes,
+    /// though perhaps after the writer has ended, and is waited for;
+    /// `ReadsHeld` means the permit's floor overran the deadline and no read
+    /// was handed over, so none ever arrives. Neither streams whole.
     ///
     /// Perturbation: end a read past the deadline `ReadsHeld`, and the
-    /// transfer whose read was reached ends with the wrong word.
+    /// transfer whose read was handed over ends with the wrong word.
     ///
     /// Perturbation: give the wait and the read a bound each, and the
     /// transfer streams whole.
@@ -7214,11 +7214,14 @@ mod transfer_tests {
             None => writing.await.unwrap(),
         }
         let ended = ended.await.unwrap().ended;
-        // Counted once the writer has ended, so no arrival comes after.
-        if read.arrived() > 0 {
-            assert!(matches!(ended, Ended::ReadStalled), "{ended:?}");
-        } else {
-            assert!(matches!(ended, Ended::ReadsHeld), "{ended:?}");
+        match ended {
+            // Handed to the pool: the blocking thread counts its arrival
+            // when it runs, which may be after the writer's deadline, so the
+            // count is waited for and never read at one instant.
+            Ended::ReadStalled => read.arrival(1).await,
+            // No read handed over: the count is final, nothing to come.
+            Ended::ReadsHeld => assert_eq!(read.arrived(), 0, "a read with no permit"),
+            other => panic!("ended {other:?}, not at the one deadline"),
         }
     }
 

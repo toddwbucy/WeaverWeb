@@ -411,7 +411,7 @@ async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
             .ensure_dir(&blobs)
             .map_err(|e| failed(format!("{}: {e:#}", file.path)))?;
         // Step 2: a blob that stands and hashes right is found.
-        if let Some(sha256) = found(cache, &repo, pull, file, &cancel).await? {
+        if let Some(sha256) = found(&inner.store, cache, &repo, pull, file, &cancel).await? {
             inner
                 .store
                 .pull_file_done(&pull.pull_id, &file.path, &sha256, Source::Found)
@@ -485,12 +485,39 @@ async fn cancelled(cancel: &mut watch::Receiver<HashSet<String>>, pull: &Pull) {
     }
 }
 
+/// **A blob's fingerprint**: its device, inode, size, modification time
+/// and change time, which any write to the file, its replacement or its
+/// rename moves (migration `0036`).
+fn fingerprint(meta: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!(
+        "{}:{}:{}:{}.{}:{}.{}",
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec()
+    )
+}
+
+/// **The blobs step 2 hashed**, for the tests alone, by path: a test reads
+/// whether a found blob was read again or its kept check served.
+#[cfg(test)]
+pub(crate) static HASHED_BLOBS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// **Step 2**: the file's blob, where it stands as a regular file of the
 /// file's size and hashes to its identity, linked from the snapshot and
-/// answered with its SHA-256. A blob that does not hash right is not
-/// trusted, and the file is fetched again. A cancel that lands during the
-/// check stops the file once the check finishes, before the link.
+/// answered with its SHA-256. **A blob whose fingerprint is the one its
+/// kept check read is not read again** (the operator's walk notes of
+/// 2026-11-29): the kept SHA-256 answers, so a model a second setup picks
+/// costs one stat and one row. Any other fingerprint hashes the blob and
+/// keeps its check. A blob that does not hash right is not trusted, and the
+/// file is fetched again. A cancel that lands during the check stops the
+/// file once the check finishes, before the link.
 async fn found(
+    store: &Store,
     cache: &Cache,
     repo: &RepoId,
     pull: &Pull,
@@ -502,15 +529,29 @@ async fn found(
         Ok(blob) => blob,
         Err(_) => return Ok(None),
     };
-    match blob.metadata() {
-        Ok(meta) if meta.len() == file.size => {}
+    let print = match blob.metadata() {
+        Ok(meta) if meta.len() == file.size => fingerprint(&meta),
         _ => return Ok(None),
+    };
+    let kept = store.blob_check(&repo.to_string(), &id).await?;
+    if let Some((_, sha256)) = kept.filter(|(was, sha256)| {
+        *was == print && file.sha256.as_ref().is_none_or(|want| want == sha256)
+    }) {
+        if is_cancelled(cancel, pull) {
+            return Err(Ended::Cancelled);
+        }
+        cache
+            .link(repo, &pull.commit, &file.path, &id)
+            .map_err(|e| failed(format!("{}: {e:#}", file.path)))?;
+        return Ok(Some(sha256));
     }
     let (size, in_git) = (file.size, file.in_git());
     #[cfg(test)]
     let checked = cache
         .blob(repo, &id)
         .map_err(|e| failed(format!("{e:#}")))?;
+    #[cfg(test)]
+    HASHED_BLOBS.lock().unwrap().push(checked.clone());
     let hashed = tokio::task::spawn_blocking(move || {
         let digest = hash_from_start(&mut blob, size, in_git);
         #[cfg(test)]
@@ -532,9 +573,23 @@ async fn found(
             cache
                 .link(repo, &pull.commit, &file.path, &id)
                 .map_err(|e| failed(format!("{}: {e:#}", file.path)))?;
+            keep_check(store, repo, &id, &print, &sha256).await;
             Ok(Some(sha256))
         }
         Err(_) => Ok(None),
+    }
+}
+
+/// **A blob's check kept**, the fingerprint the check read before it
+/// hashed, so a write during the hash leaves a fingerprint the next check
+/// does not match. A failure to keep it costs a later read, never this
+/// file, so it is logged and the file stands.
+async fn keep_check(store: &Store, repo: &RepoId, id: &str, print: &str, sha256: &str) {
+    if let Err(e) = store
+        .keep_blob_check(&repo.to_string(), id, print, sha256)
+        .await
+    {
+        tracing::warn!("the check of {repo}'s blob {id} was not kept: {e:#}");
     }
 }
 
@@ -757,6 +812,11 @@ async fn download(
     cache
         .link(repo, &pull.commit, &file.path, &id)
         .map_err(|e| named(&e))?;
+    // The blob's check kept, as step 2 keeps a found blob's: the renamed
+    // file's fingerprint, read without following a link.
+    if let Ok(meta) = std::fs::symlink_metadata(&blob) {
+        keep_check(&inner.store, repo, &id, &fingerprint(&meta), &sha256).await;
+    }
     Ok(sha256)
 }
 

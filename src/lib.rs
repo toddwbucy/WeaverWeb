@@ -71,6 +71,8 @@ mod setup_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_queue_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod setup_reads_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod setup_refusal_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_tests;

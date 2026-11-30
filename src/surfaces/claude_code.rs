@@ -1,0 +1,307 @@
+//! conforms: web-claude-code-off-answers-404-and-dials-nothing
+//! conforms: web-claude-code-every-ask-audited
+//!
+//! **Claude Code's asks through the server** (Spec 2.16): `POST
+//! /admin/claude-code/ask` takes one ask of section 2.16's vocabulary as a
+//! JSON object, for a session whose person holds a live admin grant, and
+//! answers the service's answer as JSON. The pages that ask it are a later
+//! child's.
+//!
+//! **The switch.** The surface is mounted only where `claude_code` is on
+//! ([`routes_for`]), so while it is off every path of it answers 404 and no
+//! socket is dialed: the client is never made.
+//!
+//! **Each ask takes the admin writes' order** (Spec 2.13): the body parsed
+//! to an ask and measured against its bounds, before anything is recorded;
+//! the admin gate with its one refusal record; then, in a task a dropped
+//! request cannot cut, the ask's first record, its row written in the
+//! identity transaction that re-checks the grant (`store::claude`), the
+//! service dialed, and the outcome: `ok` where the service answered with
+//! anything but a refusal, a `send`'s run committed with it, and `failed`
+//! where it refused or was not sent the ask. **An ask sent and given no
+//! readable answer has an unknown outcome**, left unwritten as
+//! `store::commit` leaves one, since the service may have acted on it.
+//!
+//! **The credential's value enters no record, log line or answer of this
+//! surface**: the row keeps its kind and its size, the ask's type prints
+//! it as redacted, and every answer is `no-store`.
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+
+use crate::claude::asks::{Answer, Ask, ConsoleAsk, Context, TestAsk};
+use crate::claude::client::Client;
+use crate::claude::credential::Kind;
+use crate::claude::{run, service, tester};
+use crate::config::ServerConfig;
+use crate::store::Store;
+use crate::store::audit::Target;
+use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
+use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
+use crate::surfaces::gate::Policy;
+
+/// The one path of this surface.
+pub const ASK_PATH: &str = "/admin/claude-code/ask";
+
+/// The longest path a `read` may carry, and the longest run identity a
+/// `run` or a `stop` may: the row's own bounds.
+const PATH_BOUND: usize = 4096;
+const RUN_BOUND: usize = 64;
+
+/// What the surface takes beside the store.
+#[derive(Clone)]
+pub struct Seams {
+    pub policy: Policy,
+    pub client: Client,
+}
+
+/// **The surface, where the switch is on**: `None` while `claude_code` is
+/// off, so the server mounts nothing and dials nothing; on, the surface
+/// over the two configured sockets. A switch on without both sockets is
+/// the config's refusal.
+pub fn routes_for(cfg: &ServerConfig, policy: Policy) -> anyhow::Result<Option<Router<Store>>> {
+    Ok(cfg.claude_code_sockets()?.map(|(claude, wire_test)| {
+        routes(Seams {
+            policy,
+            client: Client::new(claude, wire_test),
+        })
+    }))
+}
+
+pub fn routes(seams: Seams) -> Router<Store> {
+    Router::new()
+        .route(
+            ASK_PATH,
+            post(
+                move |State(store): State<Store>, headers: HeaderMap, body: Bytes| {
+                    let seams = seams.clone();
+                    async move { no_store(ask(store, &seams, headers, body).await) }
+                },
+            ),
+        )
+        .layer(DefaultBodyLimit::max(service::REQUEST_BOUND))
+}
+
+/// Every answer of this surface is kept by no cache.
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn bad(status: StatusCode, why: &'static str) -> Response {
+    (status, why).into_response()
+}
+
+/// **The ask's row**, measured against the bounds section 2.16 names, or
+/// the answer that it is out of them. A message past 64 KiB is refused
+/// here, so the record holds every message whole.
+fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
+    let mut row = AskRow {
+        ask: ask.word(),
+        ..AskRow::default()
+    };
+    match ask {
+        ConsoleAsk::Claude(Ask::Send { message, context }) => {
+            if message.len() > run::MESSAGE_BOUND {
+                return Err((StatusCode::PAYLOAD_TOO_LARGE, "a message is at most 64 KiB"));
+            }
+            let carried: usize = context
+                .iter()
+                .map(|c| match c {
+                    Context::File(path) => path.len(),
+                    Context::Text { name, text } => name.len() + text.len(),
+                })
+                .sum();
+            if carried > run::CONTEXT_BOUND {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "the context is at most 1 MiB in all",
+                ));
+            }
+            row.message = Some(message.clone());
+            row.context_items = i32::try_from(context.len()).ok();
+            row.context_bytes = i32::try_from(carried).ok();
+        }
+        ConsoleAsk::Claude(Ask::Run { run } | Ask::Stop { run }) => {
+            if run.len() > RUN_BOUND {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "a run's identity is cr- and sixteen lowercase hex",
+                ));
+            }
+            row.run_id = Some(run.clone());
+        }
+        ConsoleAsk::Claude(Ask::Read { path }) => {
+            if path.len() > PATH_BOUND {
+                return Err((StatusCode::BAD_REQUEST, "a path is at most 4096 bytes"));
+            }
+            row.path = Some(path.clone());
+        }
+        ConsoleAsk::Claude(Ask::CredentialSet { kind, value }) => {
+            let size = value.expose().len();
+            if size > crate::claude::credential::VALUE_BOUND {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "a credential is at most 8 KiB",
+                ));
+            }
+            row.credential_kind = Some(match kind {
+                Kind::ApiKey => "api_key",
+                Kind::OauthToken => "oauth_token",
+            });
+            row.value_bytes = i32::try_from(size).ok();
+        }
+        ConsoleAsk::Test(TestAsk::Test { draft }) => {
+            if draft.len() > tester::NAME_BOUND {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "a draft's name is at most 64 bytes",
+                ));
+            }
+            row.draft = Some(draft.clone());
+        }
+        ConsoleAsk::Claude(
+            Ask::Missing | Ask::CredentialCheck | Ask::CredentialClear | Ask::CredentialStatus,
+        ) => {}
+    }
+    Ok(row)
+}
+
+/// **One ask, end to end**, in the admin writes' order.
+async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Response {
+    let Ok(ask) = serde_json::from_slice::<ConsoleAsk>(&body) else {
+        return bad(
+            StatusCode::BAD_REQUEST,
+            "an ask is one JSON object of section 2.16's vocabulary",
+        );
+    };
+    drop(body);
+    let mut row = match row_of(&ask) {
+        Ok(row) => row,
+        Err((status, why)) => return bad(status, why),
+    };
+    // The line the service reads is at most its request bound, newline
+    // included.
+    let line = serde_json::to_vec(&ask).map(|line| line.len() + 1);
+    match line {
+        Ok(bytes) if bytes <= service::REQUEST_BOUND => {
+            row.line_bytes = i32::try_from(bytes).unwrap_or(i32::MAX);
+        }
+        _ => {
+            return bad(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "an ask's line is at most 2 MiB",
+            );
+        }
+    }
+    let ask_id = draw_ask_id();
+    let action = format!("claude-code {}", ask.word());
+    let session = match writer(
+        &store,
+        &seams.policy,
+        &headers,
+        Target::Ask(&ask_id),
+        &action,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let client = seams.client.clone();
+    step_four(&seams.policy, async move {
+        let first = match first_of(&store, &session, Target::Ask(&ask_id), &action).await {
+            Ok(first) => first,
+            Err(answer) => return answer,
+        };
+        match store
+            .claude_ask_row(
+                &session.person_id,
+                session.session_id,
+                &first,
+                &ask_id,
+                &row,
+            )
+            .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(refusal)) => {
+                failed(&store, &first).await;
+                return refused(&refusal);
+            }
+            Err(e) => {
+                failed(&store, &first).await;
+                return fault(e);
+            }
+        }
+        let answered = client.ask(&ask).await;
+        drop(ask);
+        let answer = match answered {
+            Ok(answer) => answer,
+            Err(unanswered) if unanswered.sent() => {
+                tracing::error!(
+                    %action,
+                    "an ask to Claude Code's services was sent and had no answer, its outcome unknown and {first} left with none: {unanswered}"
+                );
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    format!("{unanswered}; whether the service acted on the ask is unknown"),
+                )
+                    .into_response();
+            }
+            Err(unanswered) => {
+                tracing::warn!(%action, "an ask to Claude Code's services was not sent: {unanswered}");
+                failed(&store, &first).await;
+                return (StatusCode::BAD_GATEWAY, unanswered.to_string()).into_response();
+            }
+        };
+        let run = match &answer {
+            Answer::Sent { run } if !is_run_id(run) => {
+                failed(&store, &first).await;
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    "the service answered a run not of its shape",
+                )
+                    .into_response();
+            }
+            Answer::Sent { run } => Some(run.as_str()),
+            _ => None,
+        };
+        if matches!(answer, Answer::Refused { .. }) {
+            failed(&store, &first).await;
+        } else if let Err(e) = store
+            .claude_ask_answered(&first, &ask_id, &session.person_id, run)
+            .await
+        {
+            // An unknown outcome is left unwritten, so a later read of the
+            // audit can settle it (`store::commit`).
+            if !e.is::<crate::store::commit::OutcomeUnknown>() {
+                failed(&store, &first).await;
+            }
+            return fault(e);
+        }
+        match serde_json::to_string(&answer) {
+            Ok(json) => (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                json,
+            )
+                .into_response(),
+            Err(e) => fault(e),
+        }
+    })
+    .await
+}
+
+/// The ask's `failed` outcome, its failure to be written logged.
+async fn failed(store: &Store, first: &str) {
+    if let Err(e) = store.audit_outcome(first, false).await {
+        tracing::error!("the outcome record of {first} was not written: {e:#}");
+    }
+}

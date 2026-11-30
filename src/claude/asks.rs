@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::credential::{Kind, Secret, Status};
 
 /// **An ask**, by its `ask` member.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ask {
     /// A run of Claude Code on the message and its context.
@@ -54,7 +54,7 @@ impl Ask {
 
 /// **A part of a run's context**: a file of the drafts folder by its path,
 /// or a text the server sends under a name.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Context {
     File(String),
@@ -95,10 +95,30 @@ pub struct Primitive {
 
 /// **`weaver-wire-test`'s one ask** (Spec 2.16): a draft's test run, the
 /// draft named by its name alone.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TestAsk {
     Test { draft: String },
+}
+
+/// **An ask the console sends** (Spec 2.16): one of `weaver-claude`'s, or
+/// `weaver-wire-test`'s `test`, as the server's client half parses an
+/// admin's ask and writes it to the service that serves it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ConsoleAsk {
+    Claude(Ask),
+    Test(TestAsk),
+}
+
+impl ConsoleAsk {
+    /// The ask's word, as its `ask` member names it.
+    pub fn word(&self) -> &'static str {
+        match self {
+            ConsoleAsk::Claude(ask) => ask.word(),
+            ConsoleAsk::Test(TestAsk::Test { .. }) => "test",
+        }
+    }
 }
 
 /// How a draft's test ended.

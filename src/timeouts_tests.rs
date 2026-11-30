@@ -101,6 +101,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/exchange.rs", "run", Socket),      // the box's word, under the authority lock
     ("src/link/gate_con.rs", "serve", Channel),   // the turns declined at the grace
     ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
+    ("src/link/listener.rs", "write_transfer", Socket), // the serving line, by the setup's deadline
     ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the silence bound
     ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the silence bound
     ("src/link/listener.rs", "start_doors", Reads), // the lock's ping
@@ -113,6 +114,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "ask_held", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "ask_held", CommitsNothing), // the hold's commit
     ("src/link/listener.rs", "reserve", Reads),  // a channel permit
+    ("src/link/listener.rs", "credential_stands", Reads), // the sweep's read of the register
     ("src/link/listener.rs", "prove_lock", Channel),
     ("src/link/listener.rs", "quiesce", Join), // the connections, aborted after the grace
     ("src/link/listener.rs", "send", Channel),

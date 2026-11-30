@@ -299,7 +299,8 @@ impl Cache {
     }
 }
 
-fn relative_target(path: &str, id: &str) -> String {
+/// A snapshot's file's link to its blob, relative to the file.
+pub(crate) fn relative_target(path: &str, id: &str) -> String {
     let depth = path.split('/').count() - 1;
     format!("{}blobs/{id}", "../".repeat(2 + depth))
 }

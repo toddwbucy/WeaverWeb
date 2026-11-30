@@ -1,0 +1,254 @@
+//! **A directory held by its descriptor** (#258's second review): walked
+//! from a descriptor already held, one component at a time, each opened
+//! without following a link, and every later operation on a name in it
+//! (its metadata, an open, an unlink, a rename) made relative to the
+//! descriptor. A directory swapped for a link between a check and an
+//! operation is never followed, since no path is resolved again.
+
+use std::ffi::{CString, OsStr};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path};
+
+/// How many times a walk opens a component it made, or found made, before
+/// it refuses: a folder gone again each time is not the walk's to chase.
+const WALK_TRIES: u32 = 3;
+
+/// A directory, open.
+pub(crate) struct Dir(OwnedFd);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's lever: on this thread, a folder a walk makes is removed
+    /// again at once, this many more times.
+    static VANISH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// **A test's lever**: on the calling thread, the next `times` folders a
+/// walk makes are removed again at once, as another process would.
+#[cfg(test)]
+pub(crate) fn vanish_made_folders(times: u32) {
+    VANISH.with(|v| v.set(times));
+}
+
+#[cfg(test)]
+fn vanish(at: &Dir, name: &CString) {
+    if VANISH.with(|v| {
+        let n = v.get();
+        v.set(n.saturating_sub(1));
+        n > 0
+    }) {
+        // SAFETY: `unlinkat` on a descriptor `at` owns and a
+        // NUL-terminated name.
+        unsafe { libc::unlinkat(at.0.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
+    }
+}
+
+/// What stands at a name, read without following a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// A regular file of this many bytes.
+    File(u64),
+    /// A symbolic link.
+    Link,
+    /// Anything else: a directory, a device.
+    Other,
+}
+
+/// A walk that met something other than a directory on the way: the
+/// components walked to it, for its message.
+#[derive(Debug)]
+pub(crate) struct NotADirectory(pub String);
+
+impl std::fmt::Display for NotADirectory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} stands and is not a directory", self.0)
+    }
+}
+
+impl std::error::Error for NotADirectory {}
+
+fn c_name(name: &OsStr) -> io::Result<CString> {
+    CString::new(name.as_bytes()).map_err(|_| io::Error::other("a name holds a NUL byte"))
+}
+
+fn checked(ret: libc::c_int) -> io::Result<libc::c_int> {
+    if ret < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(ret)
+    }
+}
+
+impl Dir {
+    /// The directory `file` is open on, its descriptor duplicated.
+    pub(crate) fn of(file: &std::fs::File) -> io::Result<Dir> {
+        Ok(Dir(file.try_clone()?.into()))
+    }
+
+    /// **The directory at `rel` below this one**, each component a
+    /// directory opened without following a link, by `O_PATH`, so a folder
+    /// the box may search and not list is walked as by its path. `None` where a component
+    /// is missing and `create` is false, so a check makes nothing; where
+    /// `create` is true a missing component is made. A component that
+    /// stands and is not a directory, a link among them, is a
+    /// `NotADirectory` naming the path walked to it.
+    pub(crate) fn walk(&self, rel: &Path, create: bool) -> anyhow::Result<Option<Dir>> {
+        let mut at = Dir(self.0.try_clone()?);
+        let mut walked = std::path::PathBuf::new();
+        for component in rel.components() {
+            let Component::Normal(name) = component else {
+                anyhow::bail!("a directory's path is not of its shape");
+            };
+            walked.push(name);
+            let c = c_name(name)?;
+            // **A folder made and gone again is tried a bounded number of
+            // times**, so a folder another process keeps removing ends the
+            // walk with a refusal naming it, never a loop.
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                if tries > WALK_TRIES {
+                    anyhow::bail!(
+                        "{} was made and was gone again {WALK_TRIES} times; it is left as it is",
+                        walked.display()
+                    );
+                }
+                // SAFETY: `openat` on a descriptor this value owns and a
+                // NUL-terminated name; the result is checked before use.
+                let fd = unsafe {
+                    libc::openat(
+                        at.0.as_raw_fd(),
+                        c.as_ptr(),
+                        libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    )
+                };
+                if fd >= 0 {
+                    // SAFETY: `fd` was just returned by `openat` and is
+                    // owned by nothing else.
+                    at = Dir(unsafe { OwnedFd::from_raw_fd(fd) });
+                    break;
+                }
+                let e = io::Error::last_os_error();
+                match e.raw_os_error() {
+                    Some(libc::ENOENT) if create => {
+                        // SAFETY: as the open above.
+                        let made = unsafe { libc::mkdirat(at.0.as_raw_fd(), c.as_ptr(), 0o777) };
+                        if made != 0 {
+                            let e = io::Error::last_os_error();
+                            if e.raw_os_error() != Some(libc::EEXIST) {
+                                return Err(e.into());
+                            }
+                        }
+                        #[cfg(test)]
+                        vanish(&at, &c);
+                    }
+                    Some(libc::ENOENT) => return Ok(None),
+                    Some(libc::ELOOP | libc::ENOTDIR) => {
+                        return Err(NotADirectory(walked.display().to_string()).into());
+                    }
+                    _ => return Err(e.into()),
+                }
+            }
+        }
+        Ok(Some(at))
+    }
+
+    /// What stands at `name`, read without following a link; `None` where
+    /// nothing does.
+    pub(crate) fn standing(&self, name: &str) -> io::Result<Option<Standing>> {
+        let c = c_name(OsStr::new(name))?;
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `fstatat` writes the whole `stat` on success, which is
+        // checked before it is read.
+        let ret = unsafe {
+            libc::fstatat(
+                self.0.as_raw_fd(),
+                c.as_ptr(),
+                stat.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if ret != 0 {
+            let e = io::Error::last_os_error();
+            return if e.raw_os_error() == Some(libc::ENOENT) {
+                Ok(None)
+            } else {
+                Err(e)
+            };
+        }
+        // SAFETY: initialized by the successful call above.
+        let stat = unsafe { stat.assume_init() };
+        Ok(Some(match stat.st_mode & libc::S_IFMT {
+            libc::S_IFREG => Standing::File(stat.st_size as u64),
+            libc::S_IFLNK => Standing::Link,
+            _ => Standing::Other,
+        }))
+    }
+
+    /// `name` opened with `flags` (and `mode` where it is made), never
+    /// following a link.
+    pub(crate) fn open(
+        &self,
+        name: &str,
+        flags: libc::c_int,
+        mode: libc::mode_t,
+    ) -> io::Result<std::fs::File> {
+        let c = c_name(OsStr::new(name))?;
+        // SAFETY: as `walk`'s open; the mode is passed as the variadic
+        // argument `openat` reads only with `O_CREAT`.
+        let fd = checked(unsafe {
+            libc::openat(
+                self.0.as_raw_fd(),
+                c.as_ptr(),
+                flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                libc::c_uint::from(mode),
+            )
+        })?;
+        // SAFETY: `fd` was just returned by `openat` and is owned by
+        // nothing else.
+        Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    /// **The bytes free** on the file system this directory is on, from
+    /// `fstatvfs`: what an unprivileged writer may use.
+    pub(crate) fn free_space(&self) -> io::Result<u64> {
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: `fstatvfs` writes the whole struct on success, which is
+        // checked before it is read.
+        checked(unsafe { libc::fstatvfs(self.0.as_raw_fd(), stat.as_mut_ptr()) })?;
+        // SAFETY: initialized by the successful call above.
+        let stat = unsafe { stat.assume_init() };
+        // The two members are `u64` on x86_64 with glibc, where the casts
+        // change nothing, and narrower on other targets, where they widen.
+        #[allow(
+            clippy::unnecessary_cast,
+            reason = "statvfs's f_bavail and f_frsize are not u64 on every target"
+        )]
+        let free = stat.f_bavail as u64 * stat.f_frsize as u64;
+        Ok(free)
+    }
+
+    /// `name` unlinked.
+    pub(crate) fn unlink(&self, name: &str) -> io::Result<()> {
+        let c = c_name(OsStr::new(name))?;
+        // SAFETY: as `walk`'s open.
+        checked(unsafe { libc::unlinkat(self.0.as_raw_fd(), c.as_ptr(), 0) }).map(|_| ())
+    }
+
+    /// `from` renamed over `to`, both in this directory.
+    pub(crate) fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        let (f, t) = (c_name(OsStr::new(from))?, c_name(OsStr::new(to))?);
+        let fd = self.0.as_raw_fd();
+        // SAFETY: as `walk`'s open.
+        checked(unsafe { libc::renameat(fd, f.as_ptr(), fd, t.as_ptr()) }).map(|_| ())
+    }
+
+    /// A symbolic link to `target` made at `name`.
+    pub(crate) fn symlink(&self, target: &str, name: &str) -> io::Result<()> {
+        let (t, n) = (c_name(OsStr::new(target))?, c_name(OsStr::new(name))?);
+        // SAFETY: as `walk`'s open.
+        checked(unsafe { libc::symlinkat(t.as_ptr(), self.0.as_raw_fd(), n.as_ptr()) }).map(|_| ())
+    }
+}

@@ -80,8 +80,17 @@ fn lines_of(p: Printer<Vec<u8>, Vec<u8>>) -> (Vec<serde_json::Value>, String) {
 
 /// `setup pull` into `into`, at the test's pace.
 async fn pull_into(config: &Path, into: &Path) -> (Status, Vec<serde_json::Value>, String) {
+    pull_into_paced(config, into, PACE).await
+}
+
+/// `setup pull` into `into`, at `pace`.
+async fn pull_into_paced(
+    config: &Path,
+    into: &Path,
+    pace: Pace,
+) -> (Status, Vec<serde_json::Value>, String) {
     let mut p = Printer::new("test", Vec::new(), Vec::new());
-    let status = setup_pull_paced(&mut p, config, into, PACE).await;
+    let status = setup_pull_paced(&mut p, config, into, pace).await;
     let (lines, err) = lines_of(p);
     (status, lines, err)
 }
@@ -1165,8 +1174,9 @@ fn place(into: &Path) -> crate::hugging_face::cache::Cache {
 
 /// **One writer in the place at a time** (#258's review): with the place
 /// locked as a running pull holds it, a second pull exits `fault` saying
-/// another pull runs, with no file line, no file written and no file asked;
-/// once the lock goes, the same pull is `done`.
+/// another pull runs, with no file line, no file written and no setup ask
+/// of any kind reaching the console, its describe included; once the lock
+/// goes, the same pull is `done`.
 ///
 /// Perturbation: take no lock, and the second pull runs beside the first.
 #[tokio::test]
@@ -1179,6 +1189,7 @@ async fn a_second_pull_into_the_place_is_refused_while_one_runs() {
     let config = on_box.path().join("admin-con.toml");
     let into = crate::test_dir::tempdir().unwrap();
     let held = std::fs::File::open(into.path()).unwrap();
+    let asks = rig.listener().setup_asks();
     // SAFETY: `flock` on a descriptor this test owns.
     assert_eq!(
         unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
@@ -1190,6 +1201,11 @@ async fn a_second_pull_into_the_place_is_refused_while_one_runs() {
     assert!(files(&lines).is_empty(), "{lines:?}");
     assert!(walk(into.path()).is_empty(), "nothing written");
     assert_eq!(rig.listener().transfers_served(), 0);
+    assert_eq!(
+        rig.listener().setup_asks(),
+        asks,
+        "the contending run asks the console nothing"
+    );
     drop(held);
     let (status, lines, err) = pull_into(&config, into.path()).await;
     assert_eq!(status, Status::Done, "{lines:?} {err}");
@@ -1311,15 +1327,15 @@ async fn an_empty_verified_file_is_placed() {
 }
 
 /// **A partial that cannot be removed is named** (#258's review): with a
-/// whole-length partial of the wrong bytes left at each blob's name and the
-/// blobs folder made read-only, the pull exits `fault` saying the partial
-/// remains and naming it, and it stands.
+/// whole-length partial of the wrong bytes left at each blob's name and
+/// every partial's unlink under the place made to fail at the call (a mode
+/// would not stop a process holding `CAP_DAC_OVERRIDE`), the pull exits
+/// `fault` saying the partial remains and naming it, and it stands.
 ///
 /// Perturbation: drop the removal's error, and the reason says the partial
 /// is removed.
 #[tokio::test]
 async fn a_partial_that_cannot_be_removed_is_named() {
-    use std::os::unix::fs::PermissionsExt;
     let (_fake, base) = crate::setup_models_tests::fake().await;
     let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
         return;
@@ -1336,9 +1352,9 @@ async fn a_partial_that_cannot_be_removed_is_named() {
         std::fs::write(&partial, vec![0x5au8; *size as usize]).unwrap();
         partials.push(partial);
     }
-    std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let failing = crate::link::setup_pull::fail_unlinks_under(into.path());
     let (status, lines, err) = pull_into(&config, into.path()).await;
-    std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    drop(failing);
     assert_eq!(status, Status::Fault, "{lines:?} {err}");
     assert!(err.contains("remains"), "{err}");
     assert!(
@@ -1352,4 +1368,347 @@ async fn a_partial_that_cannot_be_removed_is_named() {
         assert!(partial.is_file(), "{} stands", partial.display());
     }
     assert_eq!(rig.listener().transfers_served(), 0);
+}
+
+/// The admin credential's fingerprint of the box enrolled at `on_box`.
+async fn admin_fingerprint_of(rig: &crate::setup_tests::Rig, on_box: &Path) -> String {
+    let config = std::fs::read_to_string(on_box.join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    sqlx::query_scalar("SELECT admin_fingerprint FROM agent WHERE agent_id = $1")
+        .bind(config["agent_id"].as_str().unwrap())
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap()
+}
+
+/// **A sweep that cannot read a row reads it again** (Spec 8.3; #258's
+/// second review): with a box holding a transfer open and reading nothing,
+/// its admin credential revoked behind the listener's back and the sweep's
+/// first three reads of the register failing, the sweep's later read finds
+/// the credential no longer live and frees the transfer's permit within two
+/// seconds.
+///
+/// Perturbation: skip a row the sweep cannot read, as before, and the
+/// permit is held past the two seconds.
+#[tokio::test]
+async fn a_sweep_that_cannot_read_a_row_reads_it_again() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    sqlx::query(
+        "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
+    )
+    .bind(&agent)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+    rig.listener().fail_sweep_reads(3);
+    rig.listener().sweep_revoked().await;
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT - 1,
+        "the sweep's first read failed, so nothing is closed on it"
+    );
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            std::time::Instant::now() < until,
+            "the permit is still held two seconds after a sweep whose reads failed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
+}
+
+/// **A file's ask waits out the last file's claim** (Spec 8.3; #258's
+/// second review): with the console holding each pull's claim 400 ms past
+/// its last byte, so the next file's ask meets it, a pull of the decoder's
+/// two parts is still `done`, each `pulled`, since `already_connected` is a
+/// setback the box retries within its bound. The pace's backoff is 100 ms,
+/// so its six setbacks span 1.5 s (the real pace's span 75 s).
+///
+/// Perturbation: retry `busy` and `store_unavailable` alone, as before, and
+/// the second file is refused `already_connected`.
+#[tokio::test]
+async fn a_files_ask_waits_out_the_last_files_claim() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, _setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    rig.listener().linger_claims(400);
+    let into = crate::test_dir::tempdir().unwrap();
+    let pace = Pace {
+        backoff: Duration::from_millis(100),
+        ..PACE
+    };
+    let (status, lines, err) = pull_into_paced(&config, into.path(), pace).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    assert_eq!(files(&lines).len(), 2, "{lines:?}");
+    assert!(
+        files(&lines).iter().all(|l| l["result"] == "pulled"),
+        "{lines:?}"
+    );
+}
+
+/// **A stalled models disk cannot pile opens past the bound** (Spec 8.3;
+/// #258's second review): with the setup's deadline at 300 ms and each of
+/// four asks' cache opens stalled for three seconds, each is refused
+/// `store_unavailable` at the deadline while its open runs on and holds its
+/// permit, so a fifth ask is refused `busy` with no open started; once the
+/// stalled opens return, an ask is served.
+///
+/// Perturbation: let the open's permit go with the refusal, and the fifth
+/// ask is served beside four stalled opens.
+#[tokio::test]
+async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let blob = decoder_files(rig.store(), &setup).await[0].1.clone();
+    rig.listener()
+        .set_setup_answer_bound(Duration::from_millis(300));
+    for _ in 0..TRANSFERS_IN_FLIGHT {
+        rig.listener().stall_next_cache_open();
+        assert_eq!(
+            refusal(ask_pull(&config, &blob, 0).await),
+            Refusal::StoreUnavailable
+        );
+    }
+    assert_eq!(rig.listener().opens_free(), 0, "four opens still run");
+    assert_eq!(
+        refusal(ask_pull(&config, &blob, 0).await),
+        Refusal::Busy,
+        "no open starts beside four stalled ones"
+    );
+    rig.listener().set_setup_answer_bound(Duration::from_secs(
+        crate::link::listener::SETUP_ANSWER_SECS,
+    ));
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while rig.listener().opens_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            std::time::Instant::now() < until,
+            "the stalled opens returned"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(matches!(
+        ask_pull(&config, &blob, 0).await,
+        Pulled::Serving(_)
+    ));
+}
+
+/// **The `serving` line is written by the setup's deadline or not at all**
+/// (Spec 8.3; #258's second review): with the deadline at 500 ms and the
+/// line's write held 1.5 s, the box hears no `serving` line, the connection
+/// ending without one; with the hold gone, the next ask is served.
+///
+/// Perturbation: bound the line's write by the silence bound, as a frame's,
+/// and the late line is served.
+#[tokio::test]
+async fn the_serving_line_is_written_by_the_setup_deadline_or_not_at_all() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let blob = decoder_files(rig.store(), &setup).await[0].1.clone();
+    rig.listener()
+        .set_setup_answer_bound(Duration::from_millis(500));
+    rig.listener().delay_next_serving(1500);
+    let pulled = ask_pull(&config, &blob, 0).await;
+    assert!(
+        !matches!(pulled, Pulled::Serving(_)),
+        "a serving line past the deadline was written"
+    );
+    rig.listener().set_setup_answer_bound(Duration::from_secs(
+        crate::link::listener::SETUP_ANSWER_SECS,
+    ));
+    assert!(matches!(
+        ask_pull(&config, &blob, 0).await,
+        Pulled::Serving(_)
+    ));
+}
+
+/// **A credential's close ends a pull's ask while it waits** (Spec 8.3;
+/// #258's second review): with the store's approval stalled, the
+/// credential's close answers the ask `not_live` within a second, not at
+/// the setup's deadline of ten; with the cache's open stalled for three
+/// seconds, the close answers it `not_live` within a second too, before
+/// the open returns and before any `serving` line.
+///
+/// Perturbations: wait for the approval whatever the close, and the first
+/// ask is answered at the deadline; wait for the open whatever the close,
+/// and the second is answered at the open's end.
+#[tokio::test]
+async fn a_credentials_close_ends_a_pulls_ask_while_it_waits() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let blob = decoder_files(rig.store(), &setup).await[0].1.clone();
+    let fp = admin_fingerprint_of(&rig, on_box.path()).await;
+    rig.listener()
+        .set_setup_answer_bound(Duration::from_secs(10));
+    for stall in ["the approval", "the open"] {
+        if stall == "the approval" {
+            rig.listener().stall_next_setup_ask();
+        } else {
+            rig.listener().stall_next_cache_open();
+        }
+        let asking = {
+            let config = config.clone();
+            let blob = blob.clone();
+            tokio::spawn(async move { ask_pull(&config, &blob, 0).await })
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let started = std::time::Instant::now();
+        rig.listener().close_credential(&fp);
+        let pulled = tokio::time::timeout(Duration::from_secs(5), asking)
+            .await
+            .unwrap_or_else(|_| panic!("{stall}: the ask was not answered within five seconds"))
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{stall}: answered {:?} after the close",
+            started.elapsed()
+        );
+        assert_eq!(refusal(pulled), Refusal::NotLive, "{stall}");
+    }
+    rig.listener().set_setup_answer_bound(Duration::from_secs(
+        crate::link::listener::SETUP_ANSWER_SECS,
+    ));
+}
+
+/// **A folder swapped after the walk is never followed** (Spec 8.3; #258's
+/// second review): with the repository's folder standing when step 2 walks
+/// to its blobs folder, and swapped for a link to a folder outside `--into`
+/// holding an oversized partial before step 2 reads, the pull reads in the
+/// folder it walked to, never the link: it exits `fault` at the link and
+/// the partial outside stands whole.
+///
+/// Perturbation: open the blobs folder by its path again for the read, and
+/// the partial outside is removed.
+#[tokio::test]
+async fn a_folder_swapped_after_the_walk_is_never_followed() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let want = decoder_files(rig.store(), &setup).await;
+    let (_, blob, _, size) = want[0].clone();
+    let into = crate::test_dir::tempdir().unwrap();
+    let outside = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir(outside.path().join("blobs")).unwrap();
+    let partial = outside
+        .path()
+        .join("blobs")
+        .join(format!("{blob}.incomplete"));
+    std::fs::write(&partial, vec![0u8; size as usize + 1]).unwrap();
+    let blobs = place(into.path()).blobs(&split());
+    std::fs::create_dir_all(&blobs).unwrap();
+    let repository = blobs.parent().unwrap().to_path_buf();
+    let moved = into.path().join("moved-aside");
+    let target = outside.path().to_path_buf();
+    crate::link::setup_pull::after_walk_into(into.path(), move || {
+        std::fs::rename(&repository, &moved).unwrap();
+        std::os::unix::fs::symlink(&target, &repository).unwrap();
+    });
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Fault, "{lines:?} {err}");
+    assert!(err.contains("is not a directory"), "{err}");
+    assert_eq!(
+        std::fs::metadata(&partial).unwrap().len(),
+        size + 1,
+        "the partial outside the place stands whole"
+    );
+    assert_eq!(rig.listener().transfers_served(), 0);
+}
+
+/// **An empty blob alone has its folder made** (the code review of #258's
+/// second round): with both of the decoder's parts empty, so one blob of no
+/// bytes and nothing left to write, a pull into an empty place makes the
+/// blobs folder, places the empty blob and links both paths, `done`.
+///
+/// Perturbation: make the folders only where bytes are left, and the pull
+/// exits `fault`.
+#[tokio::test]
+async fn an_empty_blob_alone_has_its_folder_made() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let (_, sha256) = replace_part(&rig, &setup, 0, 0, zeros(0)).await;
+    let (_, again) = replace_part(&rig, &setup, 1, 0, zeros(0)).await;
+    assert_eq!(sha256, again, "one empty blob");
+    let into = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    assert_eq!(files(&lines).len(), 2, "{lines:?}");
+    assert!(
+        files(&lines).iter().all(|l| l["result"] == "pulled"),
+        "{lines:?}"
+    );
+    let blob = place(into.path()).blob(&split(), &sha256).unwrap();
+    assert_eq!(std::fs::metadata(&blob).unwrap().len(), 0);
+}
+
+/// **A retry worker that panics lets a later sweep retry** (the Planner's
+/// point 1 of 2026-11-30): with a box holding a transfer open, its admin
+/// credential revoked behind the listener's back, the sweep's read failing
+/// and its retry worker panicking before it reads, the permit is still held;
+/// a later sweep whose read fails too starts a worker of its own, which
+/// frees the permit within two seconds.
+///
+/// Perturbation: leave the worker's guard unarmed, and the panicked
+/// worker's flag stays up, no worker starts, and the permit is held.
+#[tokio::test]
+async fn a_retry_worker_that_panics_lets_a_later_sweep_retry() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    sqlx::query(
+        "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
+    )
+    .bind(&agent)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+    rig.listener().panic_sweep_worker();
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT - 1,
+        "the worker panicked before it read, so nothing is closed"
+    );
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            std::time::Instant::now() < until,
+            "no worker retried the row after the first one panicked"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
 }

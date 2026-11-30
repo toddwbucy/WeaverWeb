@@ -41,8 +41,11 @@ src/
                 service among them. The link of this entry is a connection and
                 not the seam kind the clause below names
   adapters/     gate.rs, gate-con's client of the gate (section 7.1)
-  bin/          weaver-web, the server, and gate-con and admin-con, the two
-                connectors of section 8
+  claude/       weaver-claude, Claude Code beside the console (sections 2.16
+                and 8.4): its socket, its asks, the drafts folder, the one
+                credential and the run
+  bin/          weaver-web, the server, gate-con and admin-con, the two
+                connectors of section 8, and weaver-claude (section 8.4)
   alerting.rs   the alerts' worker and the operations log of section 2.14
   config.rs     each process's configuration
   fault.rs      the one answer to a fault, shared by every surface
@@ -3490,9 +3493,14 @@ client is the server. The server starts no program, switches no user and reads n
 credential, so section 9's privilege row holds unchanged and the two binaries are files
 it scans like any other.
 
-**The asks.** One request line of JSON and one answer line, over a connection the
-service admits only where the peer's uid, read from the socket at its accept, is the one
-its config names. Every bound is a constant with its entry in `src/timeouts_tests.rs`.
+**The asks.** One request line of JSON, its `ask` member naming it, and one answer line whose one
+member names its kind (`sent`, `run`, `file`, `missing`, `credential` or `refused`), over
+a connection the service admits only where the peer's uid, read from the socket at its
+accept, is the one its config names; any other is answered `refused` with the word
+`not_admitted` and closed. A refusal carries a word and a message, and a message never
+repeats what the ask carried: a line not of its shape is `malformed`, naming the line and
+column alone. At most eight connections are served at once, and one ask line is at most
+2 MiB, read within 10 s. Every bound is a constant with its entry in `src/timeouts_tests.rs`.
 
 | Ask | Served by | Carries | Answer | Bounds |
 |---|---|---|---|---|
@@ -3501,13 +3509,22 @@ its config names. Every bound is a constant with its entry in `src/timeouts_test
 | `read` | `weaver-claude` | a path relative to the drafts folder | the file's bytes, base64 | 1 MiB; a path leaving the folder, a link on the way, or a file that is not regular is refused |
 | `missing` | `weaver-claude` | nothing | the missing-primitives report the last run wrote, read against its shape | 256 KiB |
 | `stop` | `weaver-claude` | a run's identity | the run ended | 10 s, then its process group is killed |
-| `credential` `set`, `check`, `clear`, `status` | `weaver-claude` | the kind and, for `set` alone, the value | section 2.16's status, never the value | value 8 KiB, check 30 s |
+| `credential_set`, `credential_check`, `credential_clear`, `credential_status` | `weaver-claude` | the kind and, for `credential_set` alone, the value | the status below, never the value | value 8 KiB, check 30 s |
 | `test` | `weaver-wire-test` | a draft's name | the test's exit, its output's tail and its time | 120 s, 256 KiB of output kept |
 
 A run asks Claude Code once, `claude -p`, in the drafts folder, with its tools limited to
 reading and writing files there: no shell tool and no web tool. Claude writes code and
-tests and runs neither; `weaver-wire-test` runs them. The tools allowed are a constant of
-`weaver-claude`, never taken from an ask. **The missing-primitives report** is the file
+tests and runs neither; `weaver-wire-test` runs them. **That holds because nothing in the
+drafts folder can make Claude Code run a command**: its project settings carry hooks,
+which run shell commands, and its MCP configuration and memory files carry servers and
+instructions, so the run reads none of them. It runs in safe mode, which loads no hook,
+MCP server, memory file, skill or plugin; it reads the user's settings alone, those in
+its own config folder in the service's state folder, never the working folder's; it
+takes no MCP configuration but one named on its command, and none is; its writes are
+allowed under the working folder alone and denied to `.claude/`, `.mcp.json`,
+`CLAUDE.md` and `CLAUDE.local.md` there; and `weaver-claude` refuses a `send`, as
+`planted`, while any of those four stands at the drafts folder's root. The tools allowed
+are a constant of `weaver-claude`, never taken from an ask. **The missing-primitives report** is the file
 `missing.json` at the drafts folder's root, one JSON object whose one member `missing`
 is a list of objects each holding `primitive` and `why`, both strings; a file of any
 other shape is answered as unreadable, never as an empty list. This is this document's
@@ -3525,9 +3542,11 @@ server's memory once**, in the `set` the admin's post becomes, and lands in no r
 log line, audit field or answer of the server's. The page says so. Its other way in, the
 file placed at install with root's authority, is the runbook's.
 
-**The status** answers the kind, the date it was set, the last check's outcome and time,
-and for a token whether it is past eleven months, never the value or any part of it, and
-`not_set` where no file stands.
+**The status** answers, under its `state`, `not_set` where no file stands; `set` with the
+kind, the date it was set, the last check's outcome and time, and `warn`, true for a token
+eleven months or more after it was set; or `unreadable` with the reason, where a file
+stands that is not the service's own, may be read by a group or others, or is not of its
+shape. Never the value or any part of it.
 
 **The check** (the operator, 2026-11-30: "show the date it was set and warn at eleven
 months, plus a button that spends one turn to check it"):
@@ -8741,13 +8760,26 @@ environment and sets exactly: `CLAUDE_CONFIG_DIR` at its state folder, so no oth
 login's state is read; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; a fixed `PATH`,
 the config's; `HOME` at its state folder; and the one credential's variable, of the kind
 stored. No other credential variable stands, so the precedence among them never decides
-which account pays. The child runs in a process group of its own, so a stop or a bound
-ends all of it. **The run's command is a constant**: `claude -p`, its built-in tools
-restricted to `Read`, `Edit` and `Write` (`--tools`), the two writes pre-approved and
-every other call denied (`--permission-mode dontAsk`), every MCP tool removed, and JSON
-output. The message and its context go in on standard input, which is closed after
-them, since one argument cannot carry a megabyte. The token's check is the same command
-with no tool at all and one turn (`--max-turns 1`).
+which account pays. The child runs in a process group of its own, and **every end of a
+run ends the whole group** before the next run is admitted, an exit as much as a stop or
+the bound: the group is sent `SIGTERM`, and `SIGKILL` once the grace passes with any
+member left, whether the child itself exited or not, so a process that ignores
+`SIGTERM` or that the child left behind ends with it. **The run's command is a
+constant**: `claude -p`; `--safe-mode`; `--setting-sources user`;
+`--strict-mcp-config`; its built-in tools restricted to `Read`, `Edit` and `Write`
+(`--tools`); writes pre-approved as `Edit(./**)` and `Write(./**)`; every MCP tool and
+the writes to the four files above denied (`--disallowedTools`), and every other call
+denied (`--permission-mode dontAsk`); and JSON output. Not `--bare`, which reads no
+long-lived token. The message and its context go in on standard input, which is closed
+after them, since one argument cannot carry a megabyte. The token's check is the same
+command, safe mode and settings included, with no tool at all, so one turn is all it can
+spend. The model the key's token count names is a config value, `claude-opus-5-5` by
+default. **The config is refused** where it is not a regular file, is owned by anyone but
+root or the service's own uid, or may be written by a group or others, since it names the
+program run; its API base is an `https` origin. A temporary copy of the credential that a
+cut write left is removed at the service's start and at a clear. The drafts folder is
+listed, for what a run wrote, from its own descriptor with `openat` and `O_NOFOLLOW`, as
+a `read` walks it.
 
 **The runner runs a draft's test with no network and a fixed Python.**
 `weaver-wire-test` copies the named draft and the two fixtures into a fresh scratch
@@ -9108,10 +9140,14 @@ a local address, through the same seam that sets the API's base.
 | admin-con's one box fact, `admin_socket`, chooses the invoker, a retired member is refused naming it, and the door with no agent laid is closed for that reason (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, `one_box_fact_chooses_the_invoker_and_retired_members_are_refused`: drop the empty path's branch in `dial_relay`, and the door answers the relay's dial error (measured 2026-11-25); drop the refusal of a retired member, `weaver_admin`, `trace_socket` or `admin_log`, and the old config loads with the member ignored (measured 2026-11-27) |
 | an admission on a plane a pairing set to not enrolled is refused `not_live`, never as a store failure (section 8) | perturbation in `src/link/tests.rs`, `an_admission_on_a_plane_set_to_none_is_refused_not_live`: read the fingerprint as a string, and the admission fails decoding (measured 2026-11-25) |
 | a mistyped `local_address` is refused naming the member and never its value (section 8) | perturbation in `src/link/admin_con_tests.rs`, `a_mistyped_local_address_is_refused_naming_the_member`: drop the member from admin-con's list, and the refusal names none; drop the check by name in `client::parse_config`, and the refusal names the file's first member, since serde's flatten drops the member's place (each measured 2026-11-25) |
-| the credential's value is in no answer or log line of `weaver-claude`, and in no file but its credential file | owed to child 1 of `act/claude-code-on-the-console`, which names its tests here |
-| `weaver-claude` admits a connection only from the uid its config names | owed to child 1 |
-| Claude Code's environment holds exactly one credential variable and nothing inherited | owed to child 1 |
-| a draft's path that leaves the drafts folder, passes a link or names a file that is not regular is refused | owed to child 1 |
+| the credential's value is in no answer or log line of `weaver-claude`, and in no file but its credential file | perturbation in `src/claude_tests.rs`: `the_credential_is_one_its_files_own_and_its_value_in_no_answer` sets a key and replaces it with a token, and no answer carries either value; the file is 0600 and holds the token alone; four malformed `credential_set` lines are each refused `malformed` with no value in the refusal, the stored token standing; a file others may read answers `unreadable` and a send is refused; let a malformed ask's refusal quote its line, and the value is answered; drop the file's mode check, and the readable file is used. `the_credentials_value_is_in_no_log_line` captures every line logged over a set, a check, a status, a malformed set and a run, through `test_log::scoped`, and finds neither value. `the_childs_environment_holds_one_credential_and_nothing_inherited` reads the one file the value reaches besides the credential's, the child's environment (each measured 2026-11-30) |
+| `weaver-claude` admits a connection only from the uid its config names | perturbation in `src/claude_tests.rs`, `a_peer_of_another_uid_is_refused`: a config naming another uid than the test's, a `send` and a `credential_status` are each answered `not_admitted` and the program never runs; drop the uid check, and the send is answered (measured 2026-11-30) |
+| Claude Code's environment holds exactly one credential variable and nothing inherited | perturbation in `src/claude_tests.rs`: `the_childs_environment_holds_one_credential_and_nothing_inherited`, a stand-in `claude` writing its environment, finds exactly `PATH` (the configured folder alone), `HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `ANTHROPIC_API_KEY`, the shell's own names set aside; a token set in the key's place gives `CLAUDE_CODE_OAUTH_TOKEN` and no key; start the child without clearing its environment, and the test's own variables reach it. `a_spawn_under_test_needs_the_stand_in_alone`: under test the program spawns only from a folder carrying the stand-in's mark and only with that folder as its whole `PATH`; drop the check, and a `PATH` with another folder in it runs the program. `a_second_send_is_busy_and_a_stop_ends_the_whole_group` and `a_run_past_its_bound_is_cut`: a stop and the bound each end the child's whole process group; signal the child alone, and its own child outlives it (each measured 2026-11-30) |
+| a draft's path that leaves the drafts folder, passes a link or names a file that is not regular is refused | perturbation in `src/claude_tests.rs`, `a_drafts_path_outside_through_a_link_or_not_regular_is_refused`: a file in a folder is read; `../x`, an absolute path, `sub/../a.txt`, `./a.txt` and the empty path are `outside`, a link at the end and a linked folder on the way are `a_link`, a FIFO and a folder `not_regular`, a missing name `not_found` and a file past the bound `too_large`; admit a parent component, and `../x` reads the file beside the drafts folder (measured 2026-11-30) |
+| Claude Code reads nothing of its working folder as settings, MCP servers or memory, and so runs no command a run wrote | perturbation in `src/claude_tests.rs`: `a_run_is_sent_and_answers_what_it_wrote` and `a_tokens_check_spends_one_turn` read the arguments the stand-in was given, `--safe-mode`, `--setting-sources user` and `--strict-mcp-config` on both, no `--bare` and no `--max-turns`, writes allowed as `Edit(./**)` and `Write(./**)` and denied to `.claude/`, `.mcp.json`, `CLAUDE.md` and `CLAUDE.local.md`; drop `--safe-mode` from the run, and the test fails. `a_send_is_refused_while_settings_are_planted`: each of the four planted at the drafts folder's root, `.claude/settings.json` with a hook and a link at `.claude` among them, refuses a `send` `planted` and the program never runs; drop the check, and the stand-in runs beside the hook (each measured 2026-11-30) |
+| every end of a run ends its whole process group before the next run is admitted, a process ignoring `SIGTERM` included | perturbation in `src/claude_tests.rs`: `a_process_ignoring_sigterm_ends_with_a_stop`, a grandchild that ignores `SIGTERM` under a leader that dies of it; send `SIGKILL` only where the leader outlives the grace, and the grandchild outlives the stop. `a_run_that_exits_leaves_nothing_of_its_group`, a run that exits 0 leaving such a process behind; end the group only on a stop or a cut, and the process outlives the run (each measured 2026-11-30) |
+| the config and the credential's file are read only where root or the service's own uid owns them, the API's base is `https`, and no temporary copy of the credential outlives a start or a clear | perturbation in `src/claude_tests.rs`: `the_config_is_refused_unless_its_own_shape`, a config of neither owner refused through the owner's seam; drop the check, and it loads. `a_credential_file_of_another_owner_is_unreadable`; drop the check, and the foreign file is read. `the_api_base_is_https_but_for_loopback_under_test`; take `http` to any host, and `http://api.example/` is taken. `a_cut_writes_copy_is_swept_at_start_and_at_clear`; skip the sweep at start, and the planted copy stands (each measured 2026-11-30) |
+| what a run wrote is listed from the drafts folder's own descriptor, never through a link | perturbation in `src/claude_tests.rs`, `what_a_run_wrote_is_listed_without_following_a_link`: a file written through a link to a folder outside is not listed, one in a real subfolder is, with its digest; follow links in the walk's status and open, and the outside file is listed (measured 2026-11-30). No test races the walk; the descriptor is the claim's mechanism |
 | a wire's test reaches no network and runs under the appliance profile's Python | owed to child 2 |
 | the board fixture is WeaverAgent's byte for byte | owed to child 2 |
 | with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | owed to child 3 |

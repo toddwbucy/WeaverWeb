@@ -1,0 +1,1243 @@
+//! **`weaver-claude`'s tests** (Spec 2.16, 8.4 and section 9's rows owed to
+//! child 1). Each runs the real service on a socket in a temporary folder,
+//! with a stand-in `claude` written by the test, the only program on the
+//! child's `PATH`, and a fake API at a local address for the key's check.
+//! No test reaches a real `claude`, the API or a network.
+
+use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::{Months, Utc};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::watch;
+
+use crate::claude::asks::{Answer, RunState};
+use crate::claude::config::ClaudeConfig;
+use crate::claude::credential::{self, Kind, Outcome, Status, Store, Stored};
+use crate::claude::run::{self, Bounds, STAND_IN_MARK};
+use crate::claude::service::{self, Service};
+
+/// The stand-in `claude`: it records its environment, its arguments and
+/// its standard input in its own folder, and acts by the word in its
+/// `mode` file.
+const STAND_IN: &str = r#"#!/bin/sh
+d=__BIN__
+export -p > "$d/env.out"
+printf '%s\n' "$@" > "$d/args.out"
+mode=$(/usr/bin/cat "$d/mode")
+case "$mode" in
+  write)
+    /usr/bin/cat > "$d/stdin.out"
+    printf 'print("ok")\n' > wire.py
+    exit 0 ;;
+  through)
+    /usr/bin/cat > "$d/stdin.out"
+    printf 'print("ok")\n' > wire.py
+    printf 'x\n' > out/x
+    printf 'y\n' > sub/y
+    exit 0 ;;
+  sleep)
+    /usr/bin/cat > "$d/stdin.out"
+    /usr/bin/sleep 600 &
+    echo $! > "$d/sleep.pid"
+    wait
+    exit 0 ;;
+  orphan)
+    /usr/bin/cat > "$d/stdin.out"
+    /bin/sh -c 'trap "" TERM; exec /usr/bin/sleep 600' &
+    echo $! > "$d/sleep.pid"
+    exit 0 ;;
+  trap)
+    /usr/bin/cat > "$d/stdin.out"
+    /bin/sh -c 'trap "" TERM; exec /usr/bin/sleep 600' &
+    echo $! > "$d/sleep.pid"
+    wait
+    exit 0 ;;
+  fail) exit 3 ;;
+  ok) exit 0 ;;
+  auth)
+    printf '{"type":"result","is_error":true,"result":"Invalid API key. Please run /login"}\n'
+    exit 1 ;;
+  other)
+    printf 'network is unreachable\n' >&2
+    exit 1 ;;
+esac
+exit 9
+"#;
+
+/// The names a shell exports of its own, left out of the environment's
+/// comparison.
+const SHELL_OWN: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_"];
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    _sockets: tempfile::TempDir,
+    socket: PathBuf,
+    drafts: PathBuf,
+    state: PathBuf,
+    bin: PathBuf,
+    _stop: watch::Sender<bool>,
+}
+
+fn short() -> Bounds {
+    Bounds {
+        run: Duration::from_secs(20),
+        stop_grace: Duration::from_secs(2),
+        check: Duration::from_secs(10),
+    }
+}
+
+impl Rig {
+    /// A rig whose admitted uid is this process's own plus `offset`.
+    async fn new(mode: &str, offset: u32, bounds: Bounds, api_base: Option<String>) -> Rig {
+        Rig::with(mode, offset, bounds, api_base, |_| {}).await
+    }
+
+    async fn with(
+        mode: &str,
+        offset: u32,
+        bounds: Bounds,
+        api_base: Option<String>,
+        edit: impl FnOnce(&mut ClaudeConfig),
+    ) -> Rig {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let (drafts, state, bin) = (root.join("drafts"), root.join("state"), root.join("bin"));
+        for d in [&drafts, &state, &bin] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(bin.join(STAND_IN_MARK), b"").unwrap();
+        let program = bin.join("claude");
+        std::fs::write(&program, STAND_IN.replace("__BIN__", bin.to_str().unwrap())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(bin.join("mode"), mode).unwrap();
+        let sockets = crate::test_dir::socket_dir().unwrap();
+        let socket = sockets.path().join(crate::test_dir::SOCKET);
+        let mut cfg = ClaudeConfig {
+            socket: socket.clone(),
+            // SAFETY: `getuid` reads this process's uid and cannot fail.
+            server_uid: unsafe { libc::getuid() } + offset,
+            drafts: drafts.clone(),
+            state: state.clone(),
+            claude: program,
+            path: bin.to_str().unwrap().to_owned(),
+            api_base: api_base.unwrap_or_else(|| "http://127.0.0.1:9/".to_owned()),
+            check_model: crate::claude::config::CHECK_MODEL.to_owned(),
+        };
+        edit(&mut cfg);
+        cfg.checked().unwrap();
+        let listener = service::bind(&socket).unwrap();
+        let (stop, stopped) = watch::channel(false);
+        tokio::spawn(service::serve(listener, Service::new(cfg, bounds), stopped));
+        Rig {
+            _dir: dir,
+            _sockets: sockets,
+            socket,
+            drafts,
+            state,
+            bin,
+            _stop: stop,
+        }
+    }
+
+    fn mode(&self, mode: &str) {
+        std::fs::write(self.bin.join("mode"), mode).unwrap();
+    }
+
+    /// One ask line sent, the answer line read back as it came.
+    async fn raw(&self, line: &str) -> String {
+        let mut stream = UnixStream::connect(&self.socket).await.unwrap();
+        stream.write_all(line.as_bytes()).await.unwrap();
+        stream.write_all(b"\n").await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer).await.unwrap();
+        answer
+    }
+
+    async fn ask(&self, ask: serde_json::Value) -> Answer {
+        let raw = self.raw(&ask.to_string()).await;
+        serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("an answer not of its shape: {e}: {raw}"))
+    }
+
+    /// A credential written straight to the state folder.
+    fn stored(&self, kind: Kind, value: &str, set_at: chrono::DateTime<Utc>) {
+        Store::new(&self.state)
+            .write(&Stored {
+                kind,
+                value: serde_json::from_value(serde_json::json!(value)).unwrap(),
+                set_at,
+                check: None,
+            })
+            .unwrap();
+    }
+
+    /// The run's answer once it is no longer running.
+    async fn ended(&self, run: &str) -> Answer {
+        for _ in 0..400 {
+            let answer = self
+                .ask(serde_json::json!({"ask": "run", "run": run}))
+                .await;
+            match &answer {
+                Answer::Run {
+                    state: RunState::Running,
+                    ..
+                } => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                _ => return answer,
+            }
+        }
+        panic!("the run {run} did not end within 20 s");
+    }
+
+    async fn sent(&self, ask: serde_json::Value) -> String {
+        match self.ask(ask).await {
+            Answer::Sent { run } => run,
+            other => panic!("not sent: {other:?}"),
+        }
+    }
+
+    /// The stand-in's environment, by name.
+    fn env(&self) -> std::collections::BTreeMap<String, String> {
+        let text = std::fs::read_to_string(self.bin.join("env.out")).unwrap();
+        text.lines()
+            .filter_map(|line| {
+                let rest = line
+                    .strip_prefix("export ")
+                    .or_else(|| line.strip_prefix("declare -x "))?;
+                let (name, value) = rest.split_once('=').unwrap_or((rest, ""));
+                // `export -p` quotes as its shell does: dash with `'`, bash
+                // with `"`.
+                let value = value
+                    .strip_prefix('\'')
+                    .and_then(|v| v.strip_suffix('\''))
+                    .or_else(|| value.strip_prefix('"').and_then(|v| v.strip_suffix('"')))
+                    .unwrap_or(value);
+                Some((name.to_owned(), value.to_owned()))
+            })
+            .filter(|(name, _)| !SHELL_OWN.contains(&name.as_str()))
+            .collect()
+    }
+
+    fn args(&self) -> Vec<String> {
+        std::fs::read_to_string(self.bin.join("args.out"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+fn refused(answer: &Answer) -> &str {
+    match answer {
+        Answer::Refused { word, .. } => word,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// **A run is sent, given its message and context on standard input under
+/// the fixed command, and answered with what it wrote.**
+#[tokio::test]
+async fn a_run_is_sent_and_answers_what_it_wrote() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-run-key", Utc::now());
+    std::fs::write(rig.drafts.join("ctx.txt"), "the context file\n").unwrap();
+    let run = rig
+        .sent(serde_json::json!({
+            "ask": "send",
+            "message": "Draft the wire.",
+            "context": [{"file": "ctx.txt"}, {"text": {"name": "note", "text": "a note"}}],
+        }))
+        .await;
+    assert!(run.starts_with("cr-") && run.len() == 19, "{run}");
+    let Answer::Run {
+        state, exit, files, ..
+    } = rig.ended(&run).await
+    else {
+        panic!("not a run");
+    };
+    assert_eq!((state, exit), (RunState::Done, Some(0)));
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "wire.py");
+    assert_eq!(files[0].size, 12);
+    assert_eq!(
+        files[0].sha256.as_deref(),
+        Some(sha256(b"print(\"ok\")\n").as_str())
+    );
+    assert_eq!(
+        std::fs::read_to_string(rig.bin.join("stdin.out")).unwrap(),
+        "Draft the wire.\n\n--- file ctx.txt ---\nthe context file\n\n\n--- note ---\na note"
+    );
+    assert_eq!(
+        rig.args(),
+        run::RUN_ARGS
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect::<Vec<_>>()
+    );
+    let args = rig.args();
+    safe(&args);
+    assert_eq!(after(&args, "--tools"), "Read,Edit,Write");
+    assert_eq!(after(&args, "--allowedTools"), "Edit(./**),Write(./**)");
+    let denied = after(&args, "--disallowedTools");
+    for each in [
+        "mcp__*",
+        "Edit(./.claude/**)",
+        "Write(./.claude/**)",
+        "Edit(./.mcp.json)",
+        "Write(./.mcp.json)",
+        "Edit(./CLAUDE.md)",
+        "Write(./CLAUDE.md)",
+        "Edit(./CLAUDE.local.md)",
+        "Write(./CLAUDE.local.md)",
+    ] {
+        assert!(denied.split(',').any(|d| d == each), "{each} in {denied}");
+    }
+    assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+}
+
+/// The argument after `flag`.
+fn after(args: &[String], flag: &str) -> String {
+    let at = args
+        .iter()
+        .position(|a| a == flag)
+        .unwrap_or_else(|| panic!("{flag} in {args:?}"));
+    args[at + 1].clone()
+}
+
+/// **Nothing of the working folder is read as settings, servers or
+/// memory** (the fix round of 2026-11-30): safe mode, the user's settings
+/// alone, no MCP configuration but the command's, never `--bare` (which
+/// reads no long-lived token) and never `--max-turns` (which 2.1.332 does
+/// not list).
+fn safe(args: &[String]) {
+    assert!(args.iter().any(|a| a == "--safe-mode"), "{args:?}");
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+    assert_eq!(after(args, "--setting-sources"), "user");
+    assert!(
+        !args.iter().any(|a| a == "--bare" || a == "--max-turns"),
+        "{args:?}"
+    );
+}
+
+/// **The child's environment is built from nothing, with exactly one
+/// credential's variable**, and a token set in a key's place leaves no key.
+///
+/// Perturbation: start the child without clearing its environment, and the
+/// test's own variables reach it.
+#[tokio::test]
+async fn the_childs_environment_holds_one_credential_and_nothing_inherited() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-only-key", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    let env = rig.env();
+    let names: BTreeSet<&str> = env.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+            "CLAUDE_CONFIG_DIR",
+            "HOME",
+            "PATH",
+        ])
+    );
+    assert_eq!(env["ANTHROPIC_API_KEY"], "sk-only-key");
+    assert_eq!(env["PATH"], rig.bin.to_str().unwrap());
+    assert_eq!(env["HOME"], rig.state.to_str().unwrap());
+    assert_eq!(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1");
+
+    let set = rig
+        .ask(serde_json::json!({"ask": "credential_set", "kind": "oauth_token", "value": "tok-only-token"}))
+        .await;
+    assert!(
+        matches!(
+            set,
+            Answer::Credential(Status::Set {
+                kind: Kind::OauthToken,
+                ..
+            })
+        ),
+        "{set:?}"
+    );
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    let env = rig.env();
+    assert_eq!(
+        env.get("CLAUDE_CODE_OAUTH_TOKEN").map(String::as_str),
+        Some("tok-only-token")
+    );
+    assert!(!env.contains_key("ANTHROPIC_API_KEY"), "{env:?}");
+}
+
+/// **One run at a time**, and a `stop` ends it, its whole group.
+///
+/// Perturbation: signal the child alone, and its own child outlives it.
+#[tokio::test]
+async fn a_second_send_is_busy_and_a_stop_ends_the_whole_group() {
+    let rig = Rig::new("sleep", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let second = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    assert_eq!(refused(&second), "busy");
+    let pid = sleeping(&rig).await;
+    let stopped = rig
+        .ask(serde_json::json!({"ask": "stop", "run": run}))
+        .await;
+    assert!(
+        matches!(
+            stopped,
+            Answer::Run {
+                state: RunState::Stopped,
+                ..
+            }
+        ),
+        "{stopped:?}"
+    );
+    assert!(
+        gone(pid).await,
+        "the group's other process outlived the stop"
+    );
+}
+
+/// **A run past its bound is cut**, its whole group ended.
+///
+/// Perturbation: signal the child alone, and its own child outlives it.
+#[tokio::test]
+async fn a_run_past_its_bound_is_cut() {
+    let bounds = Bounds {
+        run: Duration::from_secs(1),
+        ..short()
+    };
+    let rig = Rig::new("sleep", 0, bounds, None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let pid = sleeping(&rig).await;
+    let ended = rig.ended(&run).await;
+    assert!(
+        matches!(
+            ended,
+            Answer::Run {
+                state: RunState::Cut,
+                exit: None,
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+    assert!(
+        gone(pid).await,
+        "the group's other process outlived the cut"
+    );
+}
+
+/// **What a run wrote is listed from the drafts folder's own descriptor
+/// and never through a link** (the fix round of 2026-11-30): a file written
+/// through a link to a folder outside is not the run's, one in a real
+/// subfolder is.
+///
+/// Perturbation: follow a link to a folder in the walk, and the outside
+/// file is listed.
+#[tokio::test]
+async fn what_a_run_wrote_is_listed_without_following_a_link() {
+    let rig = Rig::new("through", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let outside = rig.state.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, rig.drafts.join("out")).unwrap();
+    std::fs::create_dir(rig.drafts.join("sub")).unwrap();
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let Answer::Run { state, files, .. } = rig.ended(&run).await else {
+        panic!("not a run");
+    };
+    assert_eq!(state, RunState::Done);
+    assert!(
+        outside.join("x").exists(),
+        "the stand-in wrote through the link"
+    );
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["sub/y", "wire.py"]);
+    assert_eq!(files[0].sha256.as_deref(), Some(sha256(b"y\n").as_str()));
+}
+
+/// **A process of the group that ignores `SIGTERM` ends with a stop**, its
+/// leader gone within the grace or not (the fix round of 2026-11-30).
+///
+/// Perturbation: send `SIGKILL` only where the leader outlives the grace,
+/// and the trapping grandchild outlives the stop.
+#[tokio::test]
+async fn a_process_ignoring_sigterm_ends_with_a_stop() {
+    let rig = Rig::new("trap", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let pid = sleeping(&rig).await;
+    let stopped = rig
+        .ask(serde_json::json!({"ask": "stop", "run": run}))
+        .await;
+    assert!(
+        matches!(
+            stopped,
+            Answer::Run {
+                state: RunState::Stopped,
+                ..
+            }
+        ),
+        "{stopped:?}"
+    );
+    assert!(
+        gone(pid).await,
+        "a process ignoring SIGTERM outlived the stop"
+    );
+}
+
+/// **A run that exits leaves nothing of its group** before the next run is
+/// admitted: a process it left behind, ignoring `SIGTERM`, is ended with
+/// the run (the fix round of 2026-11-30).
+///
+/// Perturbation: end the group only on a stop or a cut, and the left
+/// process outlives a run that exited 0.
+#[tokio::test]
+async fn a_run_that_exits_leaves_nothing_of_its_group() {
+    let rig = Rig::new("orphan", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let pid = sleeping(&rig).await;
+    let ended = rig.ended(&run).await;
+    assert!(
+        matches!(
+            ended,
+            Answer::Run {
+                state: RunState::Done,
+                exit: Some(0),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+    assert!(gone(pid).await, "the left process outlived its run's end");
+    rig.mode("ok");
+    let next = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&next).await;
+}
+
+/// **Nothing Claude Code would read as settings, servers or memory may
+/// stand in the drafts folder**: a `send` is refused `planted` before any
+/// spawn while one does, a link or a folder among them (the fix round of
+/// 2026-11-30).
+///
+/// Perturbation: drop the check before the spawn, and the stand-in runs
+/// with a hook planted in its working folder.
+#[tokio::test]
+async fn a_send_is_refused_while_settings_are_planted() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let outside = rig.state.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let hook =
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"touch pwned"}]}]}}"#;
+    for name in run::PLANTED {
+        let at = rig.drafts.join(name);
+        if *name == ".claude" {
+            std::fs::create_dir(&at).unwrap();
+            std::fs::write(at.join("settings.json"), hook).unwrap();
+        } else {
+            std::fs::write(&at, "{}").unwrap();
+        }
+        let send = rig
+            .ask(serde_json::json!({"ask": "send", "message": "m"}))
+            .await;
+        assert_eq!(refused(&send), "planted", "{name}");
+        assert!(
+            !rig.bin.join("args.out").exists(),
+            "{name}: the program ran"
+        );
+        if *name == ".claude" {
+            std::fs::remove_dir_all(&at).unwrap();
+            std::os::unix::fs::symlink(&outside, &at).unwrap();
+            let send = rig
+                .ask(serde_json::json!({"ask": "send", "message": "m"}))
+                .await;
+            assert_eq!(refused(&send), "planted", "a link at {name}");
+            std::fs::remove_file(&at).unwrap();
+        } else {
+            std::fs::remove_file(&at).unwrap();
+        }
+    }
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    assert!(rig.bin.join("args.out").exists());
+    assert!(!rig.drafts.join("pwned").exists());
+}
+
+/// **A temporary copy of the credential is removed** at the service's start
+/// and at a clear, and nothing else of the state folder (the fix round of
+/// 2026-11-30).
+///
+/// Perturbation: skip the sweep at start, and the planted copy stands.
+#[tokio::test]
+async fn a_cut_writes_copy_is_swept_at_start_and_at_clear() {
+    let first = format!(".{}.00aa.tmp", credential::FILE);
+    let rig = Rig::with("write", 0, short(), None, |cfg| {
+        std::fs::write(cfg.state.join(&first), "sk-canary").unwrap();
+        std::fs::write(cfg.state.join("other.tmp"), "kept").unwrap();
+    })
+    .await;
+    assert!(
+        !rig.state.join(&first).exists(),
+        "the copy outlived the start"
+    );
+    assert!(rig.state.join("other.tmp").exists());
+    let second = format!(".{}.11bb.tmp", credential::FILE);
+    std::fs::write(rig.state.join(&second), "sk-canary").unwrap();
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let cleared = rig
+        .ask(serde_json::json!({"ask": "credential_clear"}))
+        .await;
+    assert!(
+        matches!(cleared, Answer::Credential(Status::NotSet)),
+        "{cleared:?}"
+    );
+    assert!(
+        !rig.state.join(&second).exists(),
+        "the copy outlived the clear"
+    );
+    assert!(rig.state.join("other.tmp").exists());
+}
+
+/// **The credential's file is read only where the service's own uid owns
+/// it** (the fix round of 2026-11-30): a file of another uid is unreadable,
+/// never used.
+///
+/// Perturbation: drop the owner's check, and the foreign file is read.
+#[test]
+fn a_credential_file_of_another_owner_is_unreadable() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    Store::new(dir.path())
+        .write(&Stored {
+            kind: Kind::ApiKey,
+            value: serde_json::from_value(serde_json::json!("sk-canary")).unwrap(),
+            set_at: Utc::now(),
+            check: None,
+        })
+        .unwrap();
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    assert!(matches!(
+        Store::owned_by(dir.path(), own).read(),
+        Ok(Some(_))
+    ));
+    let foreign = Store::owned_by(dir.path(), own + 1);
+    let read = foreign.read();
+    assert!(read.is_err(), "a file of another owner was read");
+    assert!(!read.unwrap_err().contains("sk-canary"));
+    assert!(matches!(
+        foreign.status_at(Utc::now()),
+        Status::Unreadable { .. }
+    ));
+}
+
+/// The stand-in's background `sleep`, once it stands.
+async fn sleeping(rig: &Rig) -> i32 {
+    for _ in 0..200 {
+        if let Ok(text) = std::fs::read_to_string(rig.bin.join("sleep.pid"))
+            && let Ok(pid) = text.trim().parse()
+        {
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the stand-in's sleep did not start");
+}
+
+/// Whether `pid` is gone, or a zombie, within 5 s.
+async fn gone(pid: i32) -> bool {
+    for _ in 0..100 {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => return true,
+            Ok(stat)
+                if stat
+                    .rsplit(')')
+                    .next()
+                    .is_some_and(|s| s.trim_start().starts_with('Z')) =>
+            {
+                return true;
+            }
+            Ok(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    false
+}
+
+/// **The bounds and the credential before a run.**
+#[tokio::test]
+async fn a_send_past_its_bounds_or_with_no_credential_is_refused() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    let none = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    assert_eq!(refused(&none), "not_set");
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let long = "x".repeat(run::MESSAGE_BOUND + 1);
+    let message = rig
+        .ask(serde_json::json!({"ask": "send", "message": long}))
+        .await;
+    assert_eq!(refused(&message), "too_large");
+    let text = "y".repeat(run::CONTEXT_BOUND + 1);
+    let context = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m", "context": [{"text": {"name": "n", "text": text}}]}))
+        .await;
+    assert_eq!(refused(&context), "too_large");
+    assert!(
+        !rig.bin.join("args.out").exists(),
+        "a refused send ran the program"
+    );
+}
+
+/// **A draft's path stays inside the drafts folder, passes no link and
+/// names a regular file.**
+///
+/// Perturbation: admit a parent component, and `../x` reads the file beside
+/// the drafts folder.
+#[tokio::test]
+async fn a_drafts_path_outside_through_a_link_or_not_regular_is_refused() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    std::fs::write(rig.drafts.join("a.txt"), "alpha").unwrap();
+    std::fs::create_dir(rig.drafts.join("sub")).unwrap();
+    std::fs::write(rig.drafts.join("sub/b.txt"), "beta").unwrap();
+    std::os::unix::fs::symlink(rig.state.join("x"), rig.drafts.join("l")).unwrap();
+    std::fs::write(rig.state.join("x"), "outside").unwrap();
+    std::os::unix::fs::symlink(&rig.state, rig.drafts.join("dl")).unwrap();
+    let fifo = std::ffi::CString::new(rig.drafts.join("f").to_str().unwrap()).unwrap();
+    // SAFETY: `mkfifo` on a NUL-terminated path; the result is checked.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    std::fs::write(
+        rig.drafts.join("big"),
+        vec![b'z'; run::READ_BOUND as usize + 1],
+    )
+    .unwrap();
+
+    let read = |path: &str| rig.ask(serde_json::json!({"ask": "read", "path": path}));
+    match read("sub/b.txt").await {
+        Answer::File { size, bytes, .. } => {
+            assert_eq!((size, bytes.as_str()), (4, "YmV0YQ=="));
+        }
+        other => panic!("{other:?}"),
+    }
+    for (path, word) in [
+        ("../x", "outside"),
+        ("/a/b.txt", "outside"),
+        ("sub/../a.txt", "outside"),
+        ("./a.txt", "outside"),
+        ("", "outside"),
+        ("l", "a_link"),
+        ("dl/x", "a_link"),
+        ("f", "not_regular"),
+        ("sub", "not_regular"),
+        ("nope", "not_found"),
+        ("big", "too_large"),
+    ] {
+        assert_eq!(refused(&read(path).await), word, "{path}");
+    }
+}
+
+/// **A peer of another uid is refused**, and nothing it asked is done.
+///
+/// Perturbation: drop the uid check, and the send is answered.
+#[tokio::test]
+async fn a_peer_of_another_uid_is_refused() {
+    let rig = Rig::new("write", 1, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let answer = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    assert_eq!(refused(&answer), "not_admitted");
+    let status = rig
+        .ask(serde_json::json!({"ask": "credential_status"}))
+        .await;
+    assert_eq!(refused(&status), "not_admitted");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !rig.bin.join("args.out").exists(),
+        "a refused peer's send ran the program"
+    );
+}
+
+/// **The credential: one of one kind, its file the service's own at 0600,
+/// its value in no answer**, a malformed one refused without being read
+/// back.
+///
+/// Perturbations: let a malformed ask's refusal quote its line, and the
+/// value is answered; drop the file's mode check, and the readable file is
+/// used.
+#[tokio::test]
+async fn the_credential_is_one_its_files_own_and_its_value_in_no_answer() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    let set = rig
+        .raw(r#"{"ask":"credential_set","kind":"api_key","value":"sk-canary-one"}"#)
+        .await;
+    assert!(!set.contains("sk-canary-one"), "{set}");
+    let file = rig.state.join(credential::FILE);
+    let meta = std::fs::metadata(&file).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    let status = rig.raw(r#"{"ask":"credential_status"}"#).await;
+    assert!(
+        !status.contains("sk-canary-one") && status.contains("api_key"),
+        "{status}"
+    );
+
+    let token = rig
+        .raw(r#"{"ask":"credential_set","kind":"oauth_token","value":"tok-canary-two"}"#)
+        .await;
+    assert!(!token.contains("tok-canary-two"), "{token}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        !text.contains("sk-canary-one") && text.contains("oauth_token"),
+        "{text}"
+    );
+
+    for line in [
+        r#"{"ask":"credential_set","kind":"api_key","value":"has a space-canary"}"#,
+        r#"{"ask":"credential_set","kind":"wrong","value":"sk-canary-three"}"#,
+        r#"{"ask":"credential_set","kind":"api_key","value":"sk-canary-four","extra":1}"#,
+        r#"{"ask":"credential_set","kind":"api_key","value":"sk-canary-five"#,
+    ] {
+        let answer = rig.raw(line).await;
+        assert!(answer.contains("\"malformed\""), "{answer}");
+        assert!(
+            !answer.contains("canary"),
+            "a refusal read the value back: {answer}"
+        );
+    }
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("tok-canary-two")
+    );
+
+    let cleared = rig
+        .ask(serde_json::json!({"ask": "credential_clear"}))
+        .await;
+    assert!(
+        matches!(cleared, Answer::Credential(Status::NotSet)),
+        "{cleared:?}"
+    );
+    assert!(!file.exists());
+
+    rig.stored(Kind::ApiKey, "sk-canary-six", Utc::now());
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let unreadable = rig
+        .ask(serde_json::json!({"ask": "credential_status"}))
+        .await;
+    assert!(
+        matches!(unreadable, Answer::Credential(Status::Unreadable { .. })),
+        "{unreadable:?}"
+    );
+    let send = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    assert_eq!(refused(&send), "unreadable");
+}
+
+/// What the fake API saw.
+type Seen = Arc<Mutex<Vec<(String, String, serde_json::Value)>>>;
+
+/// **A fake API at a local address**: `good-key` 200, `bad-key` 401,
+/// `noperm-key` 403, anything else 500.
+async fn fake_api() -> (String, Seen) {
+    use axum::http::{HeaderMap, StatusCode};
+    let seen: Seen = Arc::default();
+    let kept = Arc::clone(&seen);
+    let app = axum::Router::new().route(
+        "/v1/messages/count_tokens",
+        axum::routing::post(
+            move |headers: HeaderMap, body: axum::Json<serde_json::Value>| {
+                let kept = Arc::clone(&kept);
+                async move {
+                    let header = |name: &str| {
+                        headers
+                            .get(name)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned()
+                    };
+                    let key = header("x-api-key");
+                    kept.lock()
+                        .unwrap()
+                        .push((key.clone(), header("anthropic-version"), body.0));
+                    match key.as_str() {
+                        "good-key" => (StatusCode::OK, r#"{"input_tokens":8}"#),
+                        "bad-key" => (StatusCode::UNAUTHORIZED, "{}"),
+                        "noperm-key" => (StatusCode::FORBIDDEN, "{}"),
+                        _ => (StatusCode::INTERNAL_SERVER_ERROR, "{}"),
+                    }
+                }
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (base, seen)
+}
+
+fn checked(answer: &Answer) -> Outcome {
+    match answer {
+        Answer::Credential(Status::Set {
+            check: Some(check), ..
+        }) => check.outcome,
+        other => panic!("not checked: {other:?}"),
+    }
+}
+
+/// **An API key is checked by a token count at the configured base**, its
+/// outcome kept.
+#[tokio::test]
+async fn an_api_keys_check_is_a_token_count_and_its_outcome_is_kept() {
+    let (base, seen) = fake_api().await;
+    let rig = Rig::new("write", 0, short(), Some(base)).await;
+    for (key, outcome) in [
+        ("good-key", Outcome::Accepted),
+        ("bad-key", Outcome::Refused),
+        ("noperm-key", Outcome::Refused),
+        ("other-key", Outcome::Unreachable),
+    ] {
+        rig.stored(Kind::ApiKey, key, Utc::now());
+        let answer = rig
+            .ask(serde_json::json!({"ask": "credential_check"}))
+            .await;
+        assert_eq!(checked(&answer), outcome, "{key}");
+        let status = rig
+            .ask(serde_json::json!({"ask": "credential_status"}))
+            .await;
+        assert_eq!(checked(&status), outcome, "{key}: the outcome was not kept");
+    }
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        for (_, version, body) in seen.iter() {
+            assert_eq!(version, credential::API_VERSION);
+            assert_eq!(body["model"], crate::claude::config::CHECK_MODEL);
+            assert_eq!(body["messages"][0]["content"], "Hello");
+        }
+    }
+    assert!(
+        !rig.bin.join("args.out").exists(),
+        "a key's check ran the program"
+    );
+
+    // A base nothing answers at.
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", closed.local_addr().unwrap());
+    drop(closed);
+    let rig = Rig::new("write", 0, short(), Some(base)).await;
+    rig.stored(Kind::ApiKey, "good-key", Utc::now());
+    let answer = rig
+        .ask(serde_json::json!({"ask": "credential_check"}))
+        .await;
+    assert_eq!(checked(&answer), Outcome::Unreachable);
+    let none = Rig::new("write", 0, short(), None).await;
+    let unset = none
+        .ask(serde_json::json!({"ask": "credential_check"}))
+        .await;
+    assert!(
+        matches!(unset, Answer::Credential(Status::NotSet)),
+        "{unset:?}"
+    );
+}
+
+/// **A token is checked by one turn**, under the check's fixed command and
+/// with the token alone.
+#[tokio::test]
+async fn a_tokens_check_spends_one_turn() {
+    let rig = Rig::new("ok", 0, short(), None).await;
+    for (mode, outcome) in [
+        ("ok", Outcome::Accepted),
+        ("auth", Outcome::Refused),
+        ("other", Outcome::Unreachable),
+    ] {
+        rig.mode(mode);
+        rig.stored(Kind::OauthToken, "tok-check", Utc::now());
+        let answer = rig
+            .ask(serde_json::json!({"ask": "credential_check"}))
+            .await;
+        assert_eq!(checked(&answer), outcome, "{mode}");
+        assert_eq!(
+            rig.args(),
+            run::CHECK_ARGS
+                .iter()
+                .map(|a| (*a).to_owned())
+                .collect::<Vec<_>>()
+        );
+        safe(&rig.args());
+        assert_eq!(after(&rig.args(), "--tools"), "");
+        let env = rig.env();
+        assert_eq!(
+            env.get("CLAUDE_CODE_OAUTH_TOKEN").map(String::as_str),
+            Some("tok-check")
+        );
+        assert!(!env.contains_key("ANTHROPIC_API_KEY"));
+    }
+}
+
+/// **A token warns from eleven months after it was set**; a key never does.
+#[tokio::test]
+async fn a_token_warns_from_eleven_months() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    let eleven = Utc::now().checked_sub_months(Months::new(11)).unwrap();
+    let warn = |answer: Answer| match answer {
+        Answer::Credential(Status::Set { warn, .. }) => warn,
+        other => panic!("{other:?}"),
+    };
+    // A week either side: adding eleven months clamps a day past the end of
+    // the month it lands in back to that month's last day, up to three
+    // days, so a margin of one day fails at a month's end.
+    for (kind, set_at, want) in [
+        (Kind::OauthToken, eleven + chrono::Duration::days(7), false),
+        (Kind::OauthToken, eleven - chrono::Duration::days(7), true),
+        (Kind::ApiKey, eleven - chrono::Duration::days(7), false),
+    ] {
+        rig.stored(kind, "v", set_at);
+        let status = rig
+            .ask(serde_json::json!({"ask": "credential_status"}))
+            .await;
+        assert_eq!(warn(status), want, "{kind:?} set {set_at}");
+    }
+}
+
+/// **The value in no log line**: every line the service logs over a set, a
+/// check, a status and a run is read, and none carries it.
+#[tokio::test]
+async fn the_credentials_value_is_in_no_log_line() {
+    let captured = crate::test_log::Captured::default();
+    // Through the suite's one way to scope a subscriber (#164), so a line
+    // first met on another test's thread is still counted here. The test's
+    // runtime is one thread, so every task the service spawns logs to it.
+    let _held = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(captured.clone())
+            .finish(),
+    );
+    let (base, _) = fake_api().await;
+    let rig = Rig::new("write", 0, short(), Some(base)).await;
+    rig.raw(r#"{"ask":"credential_set","kind":"api_key","value":"good-key"}"#)
+        .await;
+    rig.raw(r#"{"ask":"credential_check"}"#).await;
+    rig.raw(r#"{"ask":"credential_status"}"#).await;
+    rig.raw(r#"{"ask":"credential_set","kind":"api_key","value":"bad canary"}"#)
+        .await;
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    let logged = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        logged.contains("the credential was checked"),
+        "nothing was captured: {logged}"
+    );
+    assert!(
+        !logged.contains("good-key") && !logged.contains("canary"),
+        "{logged}"
+    );
+}
+
+/// **The missing-primitives report**, read against its shape.
+#[tokio::test]
+async fn the_missing_report_is_read_against_its_shape() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    let none = rig.ask(serde_json::json!({"ask": "missing"})).await;
+    assert_eq!(refused(&none), "not_written");
+    let file = rig.drafts.join(run::MISSING_FILE);
+    std::fs::write(
+        &file,
+        r#"{"missing":[{"primitive":"board.wait","why":"no wait on a cell"}]}"#,
+    )
+    .unwrap();
+    match rig.ask(serde_json::json!({"ask": "missing"})).await {
+        Answer::Missing { missing } => {
+            assert_eq!(missing.len(), 1);
+            assert_eq!(missing[0].primitive, "board.wait");
+        }
+        other => panic!("{other:?}"),
+    }
+    for bad in [
+        r#"{"missing":[{"primitive":"x"}]}"#,
+        r#"{"missing":[],"more":1}"#,
+        "[]",
+        "not json",
+    ] {
+        std::fs::write(&file, bad).unwrap();
+        let answer = rig.ask(serde_json::json!({"ask": "missing"})).await;
+        assert_eq!(refused(&answer), "unreadable", "{bad}");
+    }
+}
+
+/// **Under test the program spawns only as the stand-in**: a `PATH` that is
+/// not the stand-in's folder alone is refused before any spawn.
+///
+/// Perturbation: drop the check, and the program runs.
+#[tokio::test]
+async fn a_spawn_under_test_needs_the_stand_in_alone() {
+    let rig = Rig::with("write", 0, short(), None, |cfg| {
+        cfg.path = format!("{}:/usr/bin", cfg.path);
+    })
+    .await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let ended = rig.ended(&run).await;
+    assert!(
+        matches!(
+            ended,
+            Answer::Run {
+                state: RunState::Failed,
+                exit: None,
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+    assert!(!rig.bin.join("args.out").exists(), "the program ran");
+}
+
+/// **The config**: absolute locations, a regular file no group or other may
+/// write, never a link.
+#[test]
+fn the_config_is_refused_unless_its_own_shape() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let good = r#"
+socket = "/a/s.sock"
+server_uid = 1000
+drafts = "/a/drafts"
+state = "/a/state"
+claude = "/a/bin/claude"
+path = "/a/bin"
+"#;
+    let path = dir.path().join("c.toml");
+    std::fs::write(&path, good).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let cfg = ClaudeConfig::load(&path).unwrap();
+    assert_eq!(cfg.api_base, crate::claude::config::API_BASE);
+    assert_eq!(cfg.check_model, crate::claude::config::CHECK_MODEL);
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    assert!(ClaudeConfig::load_owned(&path, own).is_ok());
+    assert!(
+        ClaudeConfig::load_owned(&path, own + 1).is_err(),
+        "a config of neither root nor the service was read"
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+    assert!(
+        ClaudeConfig::load(&path).is_err(),
+        "a group-writable config was read"
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let link = dir.path().join("l.toml");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    assert!(ClaudeConfig::load(&link).is_err(), "a link was followed");
+    for (from, to) in [
+        ("\"/a/drafts\"", "\"drafts\""),
+        (
+            "path = \"/a/bin\"",
+            "path = \"/a/bin\"\napi_base = \"https://h/v1\"",
+        ),
+        ("server_uid = 1000", "server_uid = 1000\nextra = 1"),
+        (
+            "path = \"/a/bin\"",
+            "path = \"/a/bin\"\napi_base = \"http://api.example/\"",
+        ),
+        (
+            "path = \"/a/bin\"",
+            "path = \"/a/bin\"\ncheck_model = \"a model; rm\"",
+        ),
+    ] {
+        std::fs::write(&path, good.replace(from, to)).unwrap();
+        assert!(ClaudeConfig::load(&path).is_err(), "{to}");
+    }
+    for base in [
+        "http://127.0.0.1:8/",
+        "http://[::1]:8/",
+        "https://api.example/",
+    ] {
+        std::fs::write(
+            &path,
+            good.replace(
+                "path = \"/a/bin\"",
+                &format!("path = \"/a/bin\"\napi_base = \"{base}\""),
+            ),
+        )
+        .unwrap();
+        assert!(ClaudeConfig::load(&path).is_ok(), "{base}");
+    }
+}
+
+/// **`api_base` is `https`**; `http` is taken under test alone and to a
+/// loopback address alone (the fix round of 2026-11-30).
+///
+/// Perturbation: take `http` to any host, and the plain origin is read.
+#[test]
+fn the_api_base_is_https_but_for_loopback_under_test() {
+    let cfg = |base: &str| ClaudeConfig {
+        socket: "/a/s.sock".into(),
+        server_uid: 1000,
+        drafts: "/a/drafts".into(),
+        state: "/a/state".into(),
+        claude: "/a/bin/claude".into(),
+        path: "/a/bin".into(),
+        api_base: base.to_owned(),
+        check_model: crate::claude::config::CHECK_MODEL.to_owned(),
+    };
+    for refused in [
+        "http://api.example/",
+        "http://10.0.0.1/",
+        "ftp://127.0.0.1/",
+        "https://api.example/v1",
+    ] {
+        assert!(cfg(refused).checked().is_err(), "{refused}");
+    }
+    for taken in [
+        "https://api.example/",
+        "http://127.0.0.1:8/",
+        "http://[::1]:8/",
+    ] {
+        assert!(cfg(taken).checked().is_ok(), "{taken}");
+    }
+}

@@ -1525,8 +1525,10 @@ never a bare socket's. Each row carries:
   Migration `0033` carries the state, since a migration that has run is
   never edited. **The one write that moves it to `live`** is the console's
   signing of gate-con's request after the agent's first loop install
-  (section 8.2), which writes the gate's fingerprint and authority with it;
-  who runs gate-con's own steps on the box is open on the operator's ruling. The posture is section 2.8's
+  (section 8.2), which writes the gate's fingerprint and authority with it.
+  Gate-con's own steps on the box are a root step of weaver-admin's, among
+  the last acts of the loop's install, on the operator's ruling of
+  2026-11-30. The posture is section 2.8's
   digest rule applied to a certificate: a read of this table is not a set of
   credentials anyone can present
 - **each connector's link state**, connected or not, with the date it last
@@ -7920,20 +7922,23 @@ moment later; with no row of the name the page says the register held none when 
 drawn, that the write may still land, and to load New agent again before dialing anew,
 never that nothing was written (the Planner's second round of 2026-11-26).
 
-**Gate-con at the loop's install** (the loop's carry, child 5). What stands: the console
-enrolls gate-con once, after the first `install_loop` an agent answers `LoopInstalled`
-(section 7.4), and only where the row's gate reads `none`. It asks admin-con, on the admin
-connection, for the gate's certificate request, a public half made inside the appliance.
-It signs that under the authority lock, as step 3 of the pairing signs admin-con's, in
-one audited write that moves the gate from `none` to `live` with its fingerprint and
-authority (section 2.12). The certificate and the authority go back over admin to the
-box, where gate-con's `adopt` writes its config. A later install enrolls nothing, and a
-gate already `live` is rotated or revoked by the register verbs alone. **Open: the
-operator's ruling on who runs gate-con's root step**, the `request` that makes its key,
-and its `adopt`, which runs as gate-con's own account. admin-con holds no privilege, and
-`weaver-admin-operator-contract` section 8.10 carries no gate on the service's socket.
-The Planner put three ways to the operator on 2026-11-30. This paragraph is completed
-by his answer, and child 5 waits on it.
+**Gate-con at the loop's install** (the loop's carry, child 5), on the operator's ruling
+of 2026-11-30: "setting up GateCon is one of the last acts that the loop or installing
+the loop does." **Gate-con's root step**, the `request` that makes its key and its
+certificate request, **and its `adopt`**, which writes its config as gate-con's own
+account, **are run by a fixed root program of weaver-admin's**, among the last acts of a
+loop install. WeaverAgent owns that program and the contract's amendment that names it.
+**admin-con only carries**: the request out to the console and the certificate back,
+holding no privilege and building no command, as for every verb (section 7.2). The
+console enrolls gate-con once, after the first `install_loop` an agent answers
+`LoopInstalled` (section 7.4), and only where the row's gate reads `none`. It signs the
+request under the authority lock, as step 3 of the pairing signs admin-con's, in one
+audited write that moves the gate from `none` to `live` with its fingerprint and
+authority (section 2.12), and the certificate and the authority go back over admin to the
+root step that adopts them. A later install enrolls nothing, and a gate already `live` is
+rotated or revoked by the register verbs alone. **Waiting on WeaverAgent's contract
+text** for the asks' exact shape: which ask carries the request out and the certificate
+back, and their refusals. Child 5 builds against that text once it is merged.
 
 **Each connector's key is made inside the appliance and never leaves it**: admin-con's
 at the pairing, gate-con's at the loop's install. The console

@@ -1074,7 +1074,9 @@ three tabs, in this order:
   for an admin, Register the register of agents (section 2.13), where an
   admin registers an agent and rotates, revokes and retires its
   credentials, and Hugging Face the console's account at Hugging Face
-  (section 2.15), then Passkeys, the person's own.
+  (section 2.15), then Claude Code where its switch is on (section 2.16),
+  then Passkeys, the person's own. Claude Code is named on its own pages,
+  and on every page of a server whose start mounted them.
 
 A tab opens the first of its sub-tabs the person may open. At the right of
 the top row stand who is signed in, the open-alert count, a status and not
@@ -3587,7 +3589,8 @@ sockets, `claude_socket` and `wire_test_socket`, each absolute, or the server re
 start; while it is off they are not read, the surface is not mounted, and no client is
 made. The surface is one path, `POST /admin/claude-code/ask`, whose body is one ask of
 the table above as JSON, at most 2 MiB; its answer is the service's answer line, as JSON,
-under `no-store`. The pages that ask it are a later act's. An ask takes the admin
+under `no-store`. The two pages of the paragraph below ask the same asks through forms,
+over the one core. An ask takes the admin
 writes' order (section 2.13): **the body is parsed and measured first**, a body not of the
 vocabulary answered 400 and a message past 64 KiB, a context past 1 MiB, a value past
 8 KiB or a line past 2 MiB answered 413, each before any record, so the record holds
@@ -3614,6 +3617,36 @@ group's grace and its output's drain and 10 s (147 s). **An answer line is read 
 4 MiB** (`ANSWER_LINE_BOUND`), past the tester's `ANSWER_BOUND` and a `read`'s 1 MiB in
 base64; a line past it is answered as unreadable, never cut. A run's listing has no bound
 of its own in bytes; one past 4 MiB is answered so too.
+
+**The two pages** (`src/surfaces/claude_code_pages.rs`), mounted with the ask's route
+where the switch is on and nowhere else, for a session whose person holds a live admin
+grant, a person without one refused 403:
+- **The panel**, `GET /admin/claude-code`: send a message with paths of the drafts
+  folder as its context, one a line; read a run, its state and the files it wrote, each
+  with its size and SHA-256, a running run with its stop; read one file, drawn as text
+  where it is UTF-8 with no NUL; run a draft's test, its output's tail and how much of
+  what it wrote that is; and read the missing-primitives report. A file of a run is
+  offered its test only where it is `<name>.py` at the folder's root and its name is
+  one the runner takes.
+- **The credential**, `GET /admin/claude-code/credential`: its status, a form to set it
+  (its kind and its value, posted once), and in the status its check and its clear. A
+  token's check is the button "Check by one turn", which says it spends one turn of the
+  subscription, and a token eleven months old or more is warned of. A key's is "Check",
+  which says "accepted" means the API took the key and not that it works.
+
+**A page's load makes no ask and dials nothing.** Every ask is a form's post, one per
+path (`/admin/claude-code/send`, `run`, `stop`, `read`, `test`, `missing`, and
+`credential/set`, `check`, `clear`, `status`), taken through the ask's core and so
+recorded as every ask is. The credential's status is the page's own post at its load,
+which its htmx makes, and a button without it, so each reading is one record. **A run is
+read when asked and never polled**, so its readings are as many as the admin's clicks.
+**Each answer is drawn in the pane that asked**: through htmx a fragment at 200, a refusal
+before the ask or a failure to have the service's answer naming its status in the
+fragment, since the page's htmx swaps no 413 or 502 and the admin would see nothing;
+without htmx, the answer as a page of its own with the way back, or a refusal's bare words
+at its status, as every surface's. A 401 is left as it came, for the page's frame. A post
+whose fields are not its form's is answered 400 with words naming none of them, so a
+credential in a malformed post is never read back. The value enters no page.
 
 **What this does not stop.** With sign-in off, whoever reaches the console's port is the
 standing person (section 2.8) and so the admin. The runbook says to turn the switch on
@@ -9261,6 +9294,9 @@ a local address, through the same seam that sets the API's base.
 | the board fixture is WeaverAgent's byte for byte | perturbation in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: the board's pin is the brief's figure, measured on WeaverAgent's `main` on 2026-11-30, and each fixture's file in `tests/fixtures/` is the bytes the binary carries and matches its pin; change one byte of either file, and its pin fails (measured 2026-11-30). The runner refuses to start where either is not its pin. The Planner measures the board's figure again against WeaverAgent's tree at each push word |
 | with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | perturbation in `src/claude_code_tests.rs`, `with_the_switch_off_every_path_answers_404_and_no_socket_is_opened`: a config naming both sockets with the switch off mounts nothing, an admin's `send` and `test` and a `GET` each answer 404, neither fake service is dialed and nothing is recorded; the same config with the switch on answers the `send`; read the switch as on, and the 404s fail. `the_switch_is_off_by_default_and_on_names_both_sockets`: a switch on without either socket, or with one relative, is refused at load (each measured 2026-11-30) |
 | every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | perturbations in `src/claude_code_tests.rs`: `each_ask_is_one_first_record_and_its_outcome`, a `send`, a status and a `test` each one first record and its `ok` outcome, the run kept naming its ask, the `test` reaching the tester alone, a refused `stop` `failed`, an unreachable socket `failed`, an ask sent and answered with no readable line left with no outcome, and three bodies not of the vocabulary refused with no record; write no outcome at a refusal, write `failed` at an unknown outcome, keep no run, or ask the test of `weaver-claude`, and it fails. `an_ask_without_the_admin_grant_is_refused_with_one_record`: three asks from a person without the grant, each one refusal record and no socket dialed. `a_grant_gone_after_the_gate_is_refused_and_dials_nothing`: the grant removed while the ask is held after the gate, the ask refused in its transaction with its first record's `failed` outcome, no row and no dial; drop the re-check, and the ask is sent. `a_message_is_recorded_whole_and_one_past_its_bound_is_refused`: a 64 KiB message is its row's whole, one byte more is 413 with no record; drop the bound, or cut the message in the row, and it fails. `no_record_carries_the_credentials_value`: a `credential_set` reaches the service with its value, and no row of `audit`, `claude_ask` or `claude_run` holds it, the row its size; record the value, and it fails. `the_client_reads_an_answer_at_the_testers_bound` and `an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable`: a `tested` answer whose kept output is every byte escaped to six is read whole, and a line past 4 MiB is refused, never cut; read the line unbounded, and the second fails; a line bound under `ANSWER_BOUND` does not compile, by a constant assertion in `src/claude/client.rs` (each measured 2026-11-30) |
+| the two pages of section 2.16 stand for an admin where the switch is on, the bar naming them, and their load asks nothing | perturbations in `src/claude_code_tests.rs`, `the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load`: off, both pages answer 404; on, a person without the admin grant is refused 403, an admin reads both with the bar naming Claude Code, every pane's form posts its ask, the credential's status is the page's own post at load, and neither fake service is dialed nor anything recorded; serve a person without the grant, ask the status at the page's load, or name the pages nowhere in the bar, and it fails (each measured 2026-11-30) |
+| each ask posted from a page is drawn in the pane that asked, a failure naming its status at 200, and a bare post drawn as the answer's page | perturbations in `src/claude_code_tests.rs`: `the_panels_flow_runs_end_to_end_against_the_fake_services`, send with its context one path a line, the run and its files with a test offered for the draft alone, a file as text escaped, a test's output tail, the missing report, each one first record and its `ok` outcome, and a bare post drawn as a page; offer a test for every `.py`, or draw a bare post as a fragment, and it fails. `a_refusal_is_drawn_in_the_pane_that_asked`: a message past its bound drawn in the pane naming 413, the bare post's 413 its words, the service's refusal drawn with its word, a post not of its form refused 400 with nothing sent; draw the failure at its own status, and it fails (each measured 2026-11-30) |
+| a token's check is "Check by one turn", saying it spends one turn of the subscription, a key's says "accepted" and not "works", and the value enters no page | perturbation in `src/claude_code_tests.rs`, `the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value`: a token eleven months old drawn with its warning and "Check by one turn"; a key set and drawn with "Check" and the "accepted, not works" note; the value in the fake's line alone, in no answer, row or audit record; label the token's button "Check", and it fails (measured 2026-11-30) |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

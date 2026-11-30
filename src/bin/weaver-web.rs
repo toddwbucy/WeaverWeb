@@ -595,6 +595,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     let instrument = match weaver_web::surfaces::claude_code::routes_for(&cfg, policy.clone())? {
         Some(claude_code) => {
             tracing::info!("Claude Code beside the console is on (claude_code)");
+            weaver_web::surfaces::claude_code::mark_mounted();
             instrument.merge(weaver_web::surfaces::script_policy(claude_code))
         }
         None => instrument,

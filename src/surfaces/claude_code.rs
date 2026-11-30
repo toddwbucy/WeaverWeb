@@ -4,8 +4,9 @@
 //! **Claude Code's asks through the server** (Spec 2.16): `POST
 //! /admin/claude-code/ask` takes one ask of section 2.16's vocabulary as a
 //! JSON object, for a session whose person holds a live admin grant, and
-//! answers the service's answer as JSON. The pages that ask it are a later
-//! child's.
+//! answers the service's answer as JSON. The two pages that ask the same
+//! asks through forms, drawing each answer in the pane that asked, are
+//! [`super::claude_code_pages`], over the one core here, [`asked`].
 //!
 //! **The switch.** The surface is mounted only where `claude_code` is on
 //! ([`routes_for`]), so while it is off every path of it answers 404 and no
@@ -72,8 +73,23 @@ pub fn routes_for(cfg: &ServerConfig, policy: Policy) -> anyhow::Result<Option<R
     }))
 }
 
+/// **Whether the bar names Claude Code's pages**: on the pages themselves,
+/// and on every page of a server that mounted them, which the binary marks
+/// at its start ([`mark_mounted`]). A test's server never marks it, so the
+/// bar of every other test's pages stands as it did.
+pub(crate) fn shown(here: &str) -> bool {
+    here == "claude-code" || MOUNTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static MOUNTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The binary's mark that the switch is on and the pages are mounted.
+pub fn mark_mounted() {
+    MOUNTED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn routes(seams: Seams) -> Router<Store> {
-    Router::new()
+    super::claude_code_pages::routes(seams.clone())
         .route(
             ASK_PATH,
             post(
@@ -173,7 +189,8 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
     Ok(row)
 }
 
-/// **One ask, end to end**, in the admin writes' order.
+/// **One ask posted as JSON**: parsed, then [`asked`], its answer drawn as
+/// the service's answer line.
 async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(ask) = serde_json::from_slice::<ConsoleAsk>(&body) else {
         return bad(
@@ -182,6 +199,35 @@ async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Re
         );
     };
     drop(body);
+    asked(
+        store,
+        seams,
+        &headers,
+        ask,
+        |answer| match serde_json::to_string(&answer) {
+            Ok(json) => (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                json,
+            )
+                .into_response(),
+            Err(e) => fault(e),
+        },
+    )
+    .await
+}
+
+/// **One ask, end to end**, in the admin writes' order, the service's
+/// answer drawn by `draw` once its outcome is written: the JSON route's
+/// answer line, or a page's pane. Every other answer, a refusal before the
+/// ask or a failure to have the service's, is this function's own.
+pub(crate) async fn asked(
+    store: Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    ask: ConsoleAsk,
+    draw: impl FnOnce(Answer) -> Response + Send + 'static,
+) -> Response {
     let mut row = match row_of(&ask) {
         Ok(row) => row,
         Err((status, why)) => return bad(status, why),
@@ -205,7 +251,7 @@ async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Re
     let session = match writer(
         &store,
         &seams.policy,
-        &headers,
+        headers,
         Target::Ask(&ask_id),
         &action,
     )
@@ -286,15 +332,7 @@ async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Re
             }
             return fault(e);
         }
-        match serde_json::to_string(&answer) {
-            Ok(json) => (
-                StatusCode::OK,
-                [(header::CONTENT_TYPE, "application/json")],
-                json,
-            )
-                .into_response(),
-            Err(e) => fault(e),
-        }
+        draw(answer)
     })
     .await
 }

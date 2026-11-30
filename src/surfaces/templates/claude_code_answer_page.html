@@ -1,0 +1,12 @@
+{% extends "instrument.html" %}
+{% block title %}Claude Code - weaver-web{% endblock %}
+{% block body %}
+{#- An ask's answer as a page of its own, for a post made without htmx:
+    the fragment the pane draws in place, and the way back. No inline
+    script. -#}
+<h1>Claude Code</h1>
+<div class="stack">
+{% include "claude_code_answer.html" %}
+<p class="back"><a href="{{ back }}">Back</a></p>
+</div>
+{% endblock %}

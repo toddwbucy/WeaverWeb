@@ -210,12 +210,58 @@ fn is_hex(text: &str, lengths: &[usize]) -> bool {
 
 /// Where a blob stands on the box before any byte.
 enum Found {
-    /// The blob stands and hashes to its SHA-256.
-    Present,
+    /// The blob stands and hashes to its SHA-256, seen as this inode at this
+    /// size and these times before it was hashed.
+    Present(Seen),
     /// A partial of this many bytes, hashed again, to resume.
     Partial(u64, Box<Hasher>),
     /// Nothing yet.
     Missing,
+}
+
+/// **What a blob was seen as** when it was hashed: its inode, size and
+/// times, so a later look finds whether it is still that file unchanged
+/// without hashing it again. A write or a mode change moves its change time,
+/// which no unprivileged writer can set back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl Seen {
+    fn of(meta: &std::fs::Metadata) -> Seen {
+        use std::os::unix::fs::MetadataExt;
+        Seen {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+/// **A `present` blob looked at again before its paths are linked** (Spec
+/// 8.3; #258's third review): step 2 hashed it, and earlier blobs may have
+/// taken hours to transfer since. Where it stands as the file step 2 saw,
+/// unchanged, it is still present and is not read again; otherwise it is
+/// found again, hashed or resumed or missing, and fetched as any other blob.
+/// What is left is the moment between this look and the link.
+fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::Result<Found> {
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+        return Ok(Found::Missing);
+    };
+    match dir.open(&blob.name, libc::O_PATH, 0) {
+        Ok(file) if Seen::of(&file.metadata()?) == seen => return Ok(Found::Present(seen)),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    found(cache, Some(&dir), blob)
 }
 
 /// **Step 2**: the blob, where it stands, hashed; else the partial, hashed
@@ -236,8 +282,9 @@ fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found>
     match dir.standing(&blob.name)? {
         Some(Standing::File(_)) => {
             let mut file = dir.open(&blob.name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            let meta = file.metadata()?;
             anyhow::ensure!(
-                file.metadata()?.is_file(),
+                meta.is_file(),
                 "{} stands and is not a regular file",
                 at.display()
             );
@@ -247,7 +294,7 @@ fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found>
                 "{} stands and is not the blob's bytes; it is left as it is",
                 at.display()
             );
-            return Ok(Found::Present);
+            return Ok(Found::Present(Seen::of(&meta)));
         }
         Some(Standing::Link | Standing::Other) => {
             anyhow::bail!("{} stands and is not a regular file", at.display())
@@ -337,6 +384,32 @@ pub(crate) fn after_walk_into(into: &Path, act: impl FnOnce() + Send + 'static) 
 fn after_walk(into: &Path) {
     let act = {
         let mut acts = AFTER_WALK.lock().unwrap();
+        acts.iter()
+            .position(|(at, _)| at == into)
+            .map(|i| acts.remove(i).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
+#[cfg(test)]
+static BEFORE_RECHECK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: `act` runs once, the first time a pull into `into`
+/// looks again at a blob step 2 found present, before it looks.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn before_recheck_into(into: &Path, act: impl FnOnce() + Send + 'static) {
+    BEFORE_RECHECK
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(test)]
+fn before_recheck(into: &Path) {
+    let act = {
+        let mut acts = BEFORE_RECHECK.lock().unwrap();
         acts.iter()
             .position(|(at, _)| at == into)
             .map(|i| acts.remove(i).1)
@@ -626,7 +699,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         .iter()
         .zip(&states)
         .map(|(blob, state)| match state {
-            Found::Present => 0,
+            Found::Present(_) => 0,
             Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
             Found::Missing => blob.bytes,
         })
@@ -635,7 +708,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     // too, though it adds nothing to the room (#258's second review's own
     // check): its partial is made in that folder at step 4.
     for (blob, state) in blobs.iter().zip(&states) {
-        if matches!(state, Found::Present) {
+        if matches!(state, Found::Present(_)) {
             continue;
         }
         if let Err(e) = blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
@@ -675,13 +748,25 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
             )),
             Err(e) => Err(Fetched::Fault(format!("{e:#}"), 0)),
         };
+        let state = match state {
+            Found::Present(seen) => {
+                #[cfg(test)]
+                before_recheck(into);
+                present_again(&cache, &root, blob, seen)
+            }
+            other => Ok(other),
+        };
         let fetched = match state {
-            Found::Present => None,
-            Found::Partial(held, hasher) => Some(match dir() {
+            Err(e) => Some(Fetched::Fault(
+                format!("{}: looked at again: {e:#}", blob.paths[0].path),
+                0,
+            )),
+            Ok(Found::Present(_)) => None,
+            Ok(Found::Partial(held, hasher)) => Some(match dir() {
                 Ok(dir) => fetch(&link, &agent, &cache, &dir, blob, held, *hasher, pace).await,
                 Err(fault) => fault,
             }),
-            Found::Missing => Some(match dir() {
+            Ok(Found::Missing) => Some(match dir() {
                 Ok(dir) => {
                     fetch(
                         &link,

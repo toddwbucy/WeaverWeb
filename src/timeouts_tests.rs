@@ -101,7 +101,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/exchange.rs", "run", Socket),      // the box's word, under the authority lock
     ("src/link/gate_con.rs", "serve", Channel),   // the turns declined at the grace
     ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
-    ("src/link/listener.rs", "write_transfer", Socket), // the serving line, by the setup's deadline
+    ("src/link/listener.rs", "write_transfer", Join), // a cache read, its thread not cancelled
     ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the silence bound
     ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the silence bound
     ("src/link/listener.rs", "start_doors", Reads), // the lock's ping

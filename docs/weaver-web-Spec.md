@@ -5673,7 +5673,7 @@ names `show`, and an operator's adds `validate`, `load`, `unload`, `stop`,
 `save-point`, `restore` and `force-unload`. At the contract's version 2
 (section 7.4) an observer's also names `read-loop` and an operator's
 `install-loop`, the role split of `weaver-admin-Spec` section 2 at
-WeaverAgent #680's head `68746e82`. **The agent's page offers each
+WeaverAgent `c247b5bc`, #680's merge. **The agent's page offers each
 lifecycle verb that both the person's grants on the agent and the
 connection's ceiling carry**, `save-point`, `restore` and `force-unload`
 among them; the prompt of section 2.14 asks `save-point` then `unload`, or
@@ -6458,10 +6458,12 @@ owed.
 
 **An agent's loop goes in from the console and is read back from it**, on the operator's
 words of 2026-11-29, "On the loop one, it needs to be in and out", through version 2 of
-`weaver-admin-operator-contract`, section 8.9. **This section is drafted against
-WeaverAgent #680's head `68746e82`** and is checked again against its merge commit before
-any code child of the loop's carry builds on it. No code builds against the unmerged
-contract (`process/WeaverTools-Suite-Workflow.md` section 7).
+`weaver-admin-operator-contract`, section 8.9, **at WeaverAgent `c247b5bc`, the merge of
+#680 on 2026-11-30**. This section was drafted against #680's head `68746e82` and checked
+against the merge before any code child of the loop's carry builds on it, since no code
+builds against an unmerged contract (`process/WeaverTools-Suite-Workflow.md` section 7).
+The documents it cites, the operator contract, the harness contract and
+`weaver-admin-Spec`, are the same at both.
 
 **The contract's two asks.** Version 2 adds two control asks, run through two fixed
 root lines beside the eight, `install-loop` and `read-loop`:
@@ -6518,7 +6520,8 @@ then `load`**, on the operator's ruling of 2026-11-30, and two reloads are Weave
 compared, never assumed**:
 - the read names what is laid;
 - the trace's `load` event names what the running load composed with, its composer's
-  `file` and `sha256`;
+  `file` and `sha256`, which every serving load names (`weaver-trace-Spec` at
+  `c247b5bc`; a diagnostic run composes no loop and writes no `load`);
 - the console's version names what was saved.
 
 The page shows the three digests side by side. **A serving load with no loop laid is

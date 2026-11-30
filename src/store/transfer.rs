@@ -16,6 +16,36 @@ use sqlx::{Postgres, Row, Transaction};
 use crate::link::frames::{Described, TransferFile, transfer_result};
 use crate::store::Store;
 
+/// **How long an end the store refused waits before it is written again**
+/// (#276's review).
+pub const END_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[cfg(test)]
+static FAIL_ENDS: std::sync::Mutex<BTreeMap<String, u32>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// **A test's lever**: the next `times` ends of `transfer_id` are refused
+/// as the store would refuse them, before any statement. Keyed by the
+/// transfer, so tests running beside each other never take each other's.
+#[cfg(test)]
+pub(crate) fn fail_next_ends(transfer_id: &str, times: u32) {
+    FAIL_ENDS
+        .lock()
+        .unwrap()
+        .insert(transfer_id.to_owned(), times);
+}
+
+#[cfg(test)]
+fn end_refused(transfer_id: &str) -> bool {
+    let mut fail = FAIL_ENDS.lock().unwrap();
+    match fail.get_mut(transfer_id) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// One transfer's row and its file rows.
 #[derive(Debug, Clone)]
 pub struct Transfer {
@@ -282,6 +312,10 @@ impl Store {
     /// ended, its bound passed, or its end could not be landed. False where
     /// it had already ended.
     pub async fn end_transfer(&self, transfer_id: &str, why: &str) -> anyhow::Result<bool> {
+        #[cfg(test)]
+        if end_refused(transfer_id) {
+            anyhow::bail!("the test's lever refused the end of {transfer_id}");
+        }
         let mut tx = self.pool.begin().await?;
         let ended = end_row(
             &mut tx,
@@ -294,6 +328,42 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(ended)
+    }
+
+    /// **A running transfer ended, and written again until it lands**
+    /// (#276's review): one write now; where the store refuses it, a task of
+    /// its own writes it again every [`END_RETRY`] until it lands or the
+    /// store is closed, so a refusal during an outage never leaves the row
+    /// `running`, which refuses every later Confirm of its setup, until the
+    /// next start. The row's `running` guard keeps a write again from
+    /// overwriting an end that landed meanwhile. True where this first
+    /// write landed.
+    pub async fn end_transfer_until_landed(&self, transfer_id: &str, why: &str) -> bool {
+        let first = match self.end_transfer(transfer_id, why).await {
+            Ok(_) => return true,
+            Err(e) => e,
+        };
+        tracing::error!(
+            "transfer {transfer_id}: could not be ended ({why}): {first:#}; it is written again every {} s",
+            END_RETRY.as_secs()
+        );
+        let (store, transfer_id, why) = (self.clone(), transfer_id.to_owned(), why.to_owned());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(END_RETRY).await;
+                if store.pool.is_closed() {
+                    return;
+                }
+                match store.end_transfer(&transfer_id, &why).await {
+                    Ok(_) => {
+                        tracing::info!("transfer {transfer_id}: its end landed on a later write");
+                        return;
+                    }
+                    Err(e) => tracing::warn!("transfer {transfer_id}: still not ended: {e:#}"),
+                }
+            }
+        });
+        false
     }
 
     /// **Every running transfer ended at the listener's start** (Spec 6.2,

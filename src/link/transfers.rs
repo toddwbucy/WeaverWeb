@@ -192,17 +192,20 @@ impl Transfers {
 
     /// **admin-con's progress**, kept where it names the agent's running
     /// transfer on the connection that carried it; false where it names
-    /// none.
+    /// none. **Only a blob of the transfer's plan is kept** (#276's
+    /// review): the page draws the blobs it holds, so a name the box made
+    /// up, one of no shape among them, is never drawn.
     pub fn progress(
         &self,
         agent: &str,
         incarnation: i64,
         transfer: &str,
-        files: Vec<TransferProgress>,
+        mut files: Vec<TransferProgress>,
     ) -> bool {
         let mut running = self.running.lock().unwrap();
         match running.get_mut(agent) {
             Some(r) if r.transfer == transfer && r.incarnation == incarnation => {
+                files.retain(|f| r.blobs.contains(&f.blob));
                 r.progress = files;
                 true
             }

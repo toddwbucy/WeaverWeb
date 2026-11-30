@@ -54,6 +54,32 @@ fn check_model() -> String {
     CHECK_MODEL.to_owned()
 }
 
+/// **A service's config file's text**, read without following a link: a
+/// regular file owned by root or `own` that no group or other may write, of
+/// at most 64 KiB, since it names the program the service runs.
+/// `weaver-claude`'s config and `weaver-wire-test`'s are read alike.
+pub(crate) fn read_owned(path: &Path, own: u32) -> anyhow::Result<String> {
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| anyhow::anyhow!("the config could not be opened: {e}"))?;
+    let meta = file.metadata()?;
+    anyhow::ensure!(meta.is_file(), "the config is not a regular file");
+    anyhow::ensure!(
+        meta.uid() == 0 || meta.uid() == own,
+        "the config is owned by neither root nor this service, and it names the program run"
+    );
+    anyhow::ensure!(
+        meta.mode() & 0o022 == 0,
+        "the config may be written by a group or by others, and it names the program run"
+    );
+    anyhow::ensure!(meta.len() <= CONFIG_BOUND, "the config is past 64 KiB");
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
 impl ClaudeConfig {
     /// **The config at `path`**, read without following a link, a regular
     /// file owned by root or this process's effective uid that no group or
@@ -66,25 +92,7 @@ impl ClaudeConfig {
     /// As [`Self::load`], `own` standing for the service's uid: the seam a
     /// test drives, since no test can make a file another uid owns.
     pub(crate) fn load_owned(path: &Path, own: u32) -> anyhow::Result<ClaudeConfig> {
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|e| anyhow::anyhow!("the config could not be opened: {e}"))?;
-        let meta = file.metadata()?;
-        anyhow::ensure!(meta.is_file(), "the config is not a regular file");
-        anyhow::ensure!(
-            meta.uid() == 0 || meta.uid() == own,
-            "the config is owned by neither root nor this service, and it names the program run"
-        );
-        anyhow::ensure!(
-            meta.mode() & 0o022 == 0,
-            "the config may be written by a group or by others, and it names the program run"
-        );
-        anyhow::ensure!(meta.len() <= CONFIG_BOUND, "the config is past 64 KiB");
-        let mut text = String::new();
-        file.read_to_string(&mut text)?;
-        let config: ClaudeConfig = toml::from_str(&text)?;
+        let config: ClaudeConfig = toml::from_str(&read_owned(path, own)?)?;
         config.checked()?;
         Ok(config)
     }

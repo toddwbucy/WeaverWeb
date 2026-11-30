@@ -43,9 +43,12 @@ src/
   adapters/     gate.rs, gate-con's client of the gate (section 7.1)
   claude/       weaver-claude, Claude Code beside the console (sections 2.16
                 and 8.4): its socket, its asks, the drafts folder, the one
-                credential and the run
+                credential and the run; and weaver-wire-test's runner, a
+                draft's test run with no network, with the two fixtures it
+                carries
   bin/          weaver-web, the server, gate-con and admin-con, the two
-                connectors of section 8, and weaver-claude (section 8.4)
+                connectors of section 8, and weaver-claude and
+                weaver-wire-test (section 8.4)
   alerting.rs   the alerts' worker and the operations log of section 2.14
   config.rs     each process's configuration
   fault.rs      the one answer to a fault, shared by every surface
@@ -3494,7 +3497,7 @@ credential, so section 9's privilege row holds unchanged and the two binaries ar
 it scans like any other.
 
 **The asks.** One request line of JSON, its `ask` member naming it, and one answer line whose one
-member names its kind (`sent`, `run`, `file`, `missing`, `credential` or `refused`), over
+member names its kind (`sent`, `run`, `file`, `missing`, `credential`, `tested` or `refused`), over
 a connection the service admits only where the peer's uid, read from the socket at its
 accept, is the one its config names; any other is answered `refused` with the word
 `not_admitted` and closed. A refusal carries a word and a message, and a message never
@@ -3510,7 +3513,7 @@ column alone. At most eight connections are served at once, and one ask line is 
 | `missing` | `weaver-claude` | nothing | the missing-primitives report the last run wrote, read against its shape | 256 KiB |
 | `stop` | `weaver-claude` | a run's identity | the run ended | 10 s, then its process group is killed |
 | `credential_set`, `credential_check`, `credential_clear`, `credential_status` | `weaver-claude` | the kind and, for `credential_set` alone, the value | the status below, never the value | value 8 KiB, check 30 s |
-| `test` | `weaver-wire-test` | a draft's name | the test's exit, its output's tail and its time | 120 s, 256 KiB of output kept |
+| `test` | `weaver-wire-test` | a draft's name: a lower-case letter, then lower-case letters, digits and `_`, at most 64, neither `test_` first nor a fixture's module (`bad_name`) | `tested`: the draft, its end (`passed`, `failed`, `cut`), its exit, its time in milliseconds, its output's tail, standard output and error together, and the count of every byte it wrote | 120 s, 256 KiB of output kept, one test at a time (a second is `busy`); a draft file 1 MiB, read as `read` reads one |
 
 A run asks Claude Code once, `claude -p`, in the drafts folder, with its tools limited to
 reading and writing files there: no shell tool and no web tool. Claude writes code and
@@ -8781,15 +8784,43 @@ cut write left is removed at the service's start and at a clear. The drafts fold
 listed, for what a run wrote, from its own descriptor with `openat` and `O_NOFOLLOW`, as
 a `read` walks it.
 
-**The runner runs a draft's test with no network and a fixed Python.**
-`weaver-wire-test` copies the named draft and the two fixtures into a fresh scratch
-folder, runs `python3 -I` on the draft's test with its environment cleared, under the
-wall-clock bound, and keeps at most the output bound. It refuses to start where the
-Python it finds is not the major and minor version the appliance profile names, so a
-result on the console stands for the appliance. The two fixtures stand in
-`tests/fixtures/`: WeaverAgent's `loop-runner/weaver_board.py` carried byte for byte and
-pinned by its SHA-256, and a fake harness end, a standard-library script that answers the
-harness's asks with fixed frames and reaches no agent, pinned the same way.
+**The runner runs a draft's test with no network and a fixed Python.** A draft is two
+files at the drafts folder's root, named by the draft's name: `<name>.py`, the wire, and
+`test_<name>.py`, its test, each read as `read` reads a file. `weaver-wire-test` copies
+the two and the two fixtures into a fresh folder of its own in its scratch folder (0700,
+each file written new at 0600, the folder removed after the test and any a stop left
+removed at the next start), and runs the configured Python there as `python -I -B` on a
+fixed launcher that puts the folder first on the module path, which `-I` leaves off, and
+runs the draft's test as `__main__`; nothing of the ask enters the launcher. The child's
+environment is built from nothing: `HOME` at its folder and `LC_ALL=C.UTF-8`. It runs
+under the wall-clock bound in a process group of its own, which every end of the test
+ends as a run's is ended (section 2.16), and the output's last 256 KiB are kept. One test
+runs at a time.
+
+**The test's network is taken away twice.** The unit's namespace holds none, and the
+runner takes its child's network away as well: between its fork and its exec, the child
+enters a user namespace of its own, which needs no privilege, and a network namespace in
+it, whose one interface is a loopback that is down, so every dial fails and nothing on
+the console's machine is reached either. The child's uid and gid are unchanged on every
+file it touches. Where the namespace cannot be made, the test is refused `no_isolation`
+and not run; the unit therefore must not forbid the user and network namespaces to the
+runner. A process that leaves the test's process group (by `setsid`) is outside the
+group's ending, and the unit's cgroup and task bound hold it.
+
+**The appliance's Python is 3.14.** The appliance profile pins its packages to the Arch
+Linux Archive's snapshot of 2026-11-15, whose `python` is 3.14.10 (measured from the
+snapshot's package database on 2026-11-30); the profile names the snapshot and not the
+version, so the runner's constant cites the snapshot and moves with it. The runner
+refuses to start, and refuses a test (`wrong_python`), where the configured Python's
+major and minor version is another, so a result on the console stands for the appliance.
+
+**The two fixtures** stand in `tests/fixtures/` and are carried in the binary, so no
+install path names them: WeaverAgent's `loop-runner/weaver_board.py`, byte for byte, and
+the fake harness end, `fake_harness.py`, this repository's own, a standard-library script
+that runs one pass of a wire over a socket pair it makes itself, answering each ask of
+the closed list with a fixed frame of the contract's form, and reaches no agent. Each is
+pinned by its SHA-256 in a constant, and the runner refuses to start where either is not
+its pin. A wire's test imports the wire, `fake_harness` and through it `weaver_board`.
 
 **No test reaches a real `claude`, the API or a network.** A fake `claude`, written by
 the test at its start, is the only `claude` on the child's `PATH`, and `weaver-claude`
@@ -9148,8 +9179,8 @@ a local address, through the same seam that sets the API's base.
 | every end of a run ends its whole process group before the next run is admitted, a process ignoring `SIGTERM` included | perturbation in `src/claude_tests.rs`: `a_process_ignoring_sigterm_ends_with_a_stop`, a grandchild that ignores `SIGTERM` under a leader that dies of it; send `SIGKILL` only where the leader outlives the grace, and the grandchild outlives the stop. `a_run_that_exits_leaves_nothing_of_its_group`, a run that exits 0 leaving such a process behind; end the group only on a stop or a cut, and the process outlives the run (each measured 2026-11-30) |
 | the config and the credential's file are read only where root or the service's own uid owns them, the API's base is `https`, and no temporary copy of the credential outlives a start or a clear | perturbation in `src/claude_tests.rs`: `the_config_is_refused_unless_its_own_shape`, a config of neither owner refused through the owner's seam; drop the check, and it loads. `a_credential_file_of_another_owner_is_unreadable`; drop the check, and the foreign file is read. `the_api_base_is_https_but_for_loopback_under_test`; take `http` to any host, and `http://api.example/` is taken. `a_cut_writes_copy_is_swept_at_start_and_at_clear`; skip the sweep at start, and the planted copy stands (each measured 2026-11-30) |
 | what a run wrote is listed from the drafts folder's own descriptor, never through a link | perturbation in `src/claude_tests.rs`, `what_a_run_wrote_is_listed_without_following_a_link`: a file written through a link to a folder outside is not listed, one in a real subfolder is, with its digest; follow links in the walk's status and open, and the outside file is listed (measured 2026-11-30). No test races the walk; the descriptor is the claim's mechanism |
-| a wire's test reaches no network and runs under the appliance profile's Python | owed to child 2 |
-| the board fixture is WeaverAgent's byte for byte | owed to child 2 |
+| a wire's test reaches no network and runs under the appliance profile's Python | perturbation in `src/wire_test_tests.rs`: `a_draft_that_dials_out_reaches_nothing`, a draft dialing a listener the test holds on loopback, fails its dial and the listener is never reached; drop the namespace, and the dial reaches the listener. `a_wrong_python_is_refused`: a start expecting another version is refused, and a Python changed since the start refuses a test `wrong_python`; drop the check at a test, and the changed Python runs it. `a_draft_that_passes_runs_with_the_fixtures_beside_it` finds the child's environment exactly `HOME` and `LC_ALL` and `-I` in force; start the child without clearing its environment, and the test's own variables reach it. `a_draft_that_loops_is_cut_and_its_group_ended`: a test past its bound is cut, its whole group ended, a forked process ignoring `SIGTERM` among them; end the group only where the test exits, and the forked process outlives the cut (each measured 2026-11-30) |
+| the board fixture is WeaverAgent's byte for byte | perturbation in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: the board's pin is the brief's figure, measured on WeaverAgent's `main` on 2026-11-30, and each fixture's file in `tests/fixtures/` is the bytes the binary carries and matches its pin; change one byte of either file, and its pin fails (measured 2026-11-30). The runner refuses to start where either is not its pin. The Planner measures the board's figure again against WeaverAgent's tree at each push word |
 | with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | owed to child 3 |
 | every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | owed to child 3 |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |

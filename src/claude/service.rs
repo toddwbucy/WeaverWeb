@@ -100,28 +100,10 @@ pub async fn serve(listener: UnixListener, service: Arc<Service>, mut stop: watc
 
 /// One connection: admitted, one ask read, one answer written.
 async fn connection(mut stream: UnixStream, service: Arc<Service>) {
-    let uid = match stream.peer_cred() {
-        Ok(cred) => cred.uid(),
-        Err(e) => {
-            tracing::warn!("a connection's peer could not be read, so it is closed: {e}");
-            return;
-        }
-    };
-    if uid != service.cfg.server_uid {
-        tracing::warn!(
-            uid,
-            "a connection from a uid that is not the server's was refused"
-        );
-        let refused = Refusal::new("not_admitted", "this service answers the server alone");
-        write_answer(&mut stream, &refused.into()).await;
-        return;
-    }
-    let Ok(_slot) = Arc::clone(&service.slots).try_acquire_owned() else {
-        let busy = Refusal::new("busy", "the service holds as many connections as it serves");
-        write_answer(&mut stream, &busy.into()).await;
+    let Some(_slot) = admit(&mut stream, service.cfg.server_uid, &service.slots).await else {
         return;
     };
-    let answer = match read_ask(&mut stream).await {
+    let answer = match read_ask::<Ask>(&mut stream, REQUEST_BOUND).await {
         Ok(ask) => {
             tracing::info!(ask = ask.word(), "an ask");
             service.answer(ask).await
@@ -131,12 +113,47 @@ async fn connection(mut stream: UnixStream, service: Arc<Service>) {
     write_answer(&mut stream, &answer).await;
 }
 
-/// **One ask line**, within its length and its time. A line not of the
-/// ask's shape is `malformed`, its message naming the place and never what
-/// was there, since a credential may be what was sent.
-async fn read_ask(stream: &mut UnixStream) -> Result<Ask, Refusal> {
+/// **A connection admitted**: the peer's uid, read from the socket, must be
+/// `server_uid`, and a slot must be free; otherwise it is answered
+/// `not_admitted` or `busy` and closed. The slot is held while it is kept.
+pub(crate) async fn admit(
+    stream: &mut UnixStream,
+    server_uid: u32,
+    slots: &Arc<Semaphore>,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    let uid = match stream.peer_cred() {
+        Ok(cred) => cred.uid(),
+        Err(e) => {
+            tracing::warn!("a connection's peer could not be read, so it is closed: {e}");
+            return None;
+        }
+    };
+    if uid != server_uid {
+        tracing::warn!(
+            uid,
+            "a connection from a uid that is not the server's was refused"
+        );
+        let refused = Refusal::new("not_admitted", "this service answers the server alone");
+        write_answer(stream, &refused.into()).await;
+        return None;
+    }
+    let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
+        let busy = Refusal::new("busy", "the service holds as many connections as it serves");
+        write_answer(stream, &busy.into()).await;
+        return None;
+    };
+    Some(slot)
+}
+
+/// **One ask line** of the ask type `T`, within `limit` bytes and its time.
+/// A line not of the ask's shape is `malformed`, its message naming the
+/// place and never what was there, since a credential may be what was sent.
+pub(crate) async fn read_ask<T: serde::de::DeserializeOwned>(
+    stream: &mut UnixStream,
+    limit: usize,
+) -> Result<T, Refusal> {
     let mut line = Vec::new();
-    let mut reader = BufReader::new(stream).take(REQUEST_BOUND as u64 + 1);
+    let mut reader = BufReader::new(stream).take(limit as u64 + 1);
     match tokio::time::timeout(READ_ASK_BOUND, reader.read_until(b'\n', &mut line)).await {
         Ok(Ok(_)) => {}
         Ok(Err(e)) => {
@@ -152,13 +169,13 @@ async fn read_ask(stream: &mut UnixStream) -> Result<Ask, Refusal> {
             ));
         }
     }
-    if line.len() > REQUEST_BOUND {
+    if line.len() > limit {
         return Err(Refusal::new(
             "too_large",
-            format!("an ask's line is at most {REQUEST_BOUND} bytes"),
+            format!("an ask's line is at most {limit} bytes"),
         ));
     }
-    serde_json::from_slice::<Ask>(&line).map_err(|e| {
+    serde_json::from_slice::<T>(&line).map_err(|e| {
         Refusal::new(
             "malformed",
             format!(
@@ -171,7 +188,7 @@ async fn read_ask(stream: &mut UnixStream) -> Result<Ask, Refusal> {
 }
 
 /// One answer line written within its bound; a peer gone is let go.
-async fn write_answer(stream: &mut UnixStream, answer: &Answer) {
+pub(crate) async fn write_answer(stream: &mut UnixStream, answer: &Answer) {
     let Ok(mut line) = serde_json::to_vec(answer) else {
         return;
     };

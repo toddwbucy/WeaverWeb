@@ -19,8 +19,11 @@
   </tbody>
 </table>
 {%- endif %}
-{%- if t.state == "done" %}
-<p>Every file stands on the models disk and matches its SHA-256. The deployment tuple is written next; if this page has not gone to the build page, Confirm again: it finds every file and writes the tuple.</p>
+{%- if let Some(why) = t.tuple_refused %}
+<p>Every file stands on the models disk and matches its SHA-256, but the deployment tuple was not written: <span class="status fail">refused</span> <span class="note read">{{ why }}</span></p>
+<p><a href="/setup/{{ t.setup_id }}/confirm">Read the setup again</a> and Confirm: the copy finds every file already right and moves no byte.</p>
+{%- else if t.state == "done" %}
+<p>Every file stands on the models disk and matches its SHA-256. The deployment tuple is written next; if this page has not gone to the build page, <a href="/setup/{{ t.setup_id }}/confirm">read the setup again</a> and Confirm: it finds every file and writes the tuple.</p>
 {%- else if !t.running %}
 <p>Confirm again resumes the copy from what the appliance kept, and skips every file already right.</p>
 {%- endif %}

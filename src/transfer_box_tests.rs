@@ -643,6 +643,28 @@ async fn a_large_part_transfers_whole_and_its_throughput_and_peak_are_measured()
     assert!(files.iter().all(|f| f.result == "pulled"), "{files:?}");
     let blob = blob_at(models.path(), &sha256);
     assert_eq!(std::fs::metadata(&blob).unwrap().len(), size);
+    // **Its bytes, not its length alone** (the fix round of 2026-11-30):
+    // the placed blob hashes to its name, read in 1 MiB pieces.
+    {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let mut placed = std::fs::File::open(&blob).unwrap();
+        let mut hasher = Sha256::new();
+        let mut piece = vec![0u8; 1 << 20];
+        loop {
+            let n = placed.read(&mut piece).unwrap();
+            if n == 0 {
+                break;
+            }
+            hasher.update(&piece[..n]);
+        }
+        let hashed: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(hashed, sha256, "the placed blob does not hash to its name");
+    }
     let commit = decoder_commit(rig.store(), &setup).await;
     let in_snapshot = path
         .rsplit_once(&format!("{commit}/"))

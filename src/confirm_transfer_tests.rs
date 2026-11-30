@@ -23,6 +23,7 @@ use crate::setup_tests::{Rig, audited};
 use crate::link::frames::{Described, TransferFile, TransferProgress, transfer_result};
 use crate::link::listener::{Listener, TransferAskError, TransferOffer};
 use crate::link::transfers::{TransferAsk, TransferEnd};
+use crate::store::transfer::{Plan, plan_of};
 use crate::store::{AgentId, Store};
 
 /// **What the stand-in does when Confirm asks.**
@@ -44,6 +45,7 @@ pub(crate) enum Mode {
 struct Held {
     transfer: String,
     files: Vec<TransferFile>,
+    plan: Plan,
     end: oneshot::Sender<TransferEnd>,
 }
 
@@ -121,7 +123,7 @@ impl Stand {
             None => "done",
         };
         self.store
-            .land_transfer(&held.transfer, outcome, None, &files)
+            .land_transfer(&held.transfer, outcome, None, &files, &held.plan)
             .await
             .unwrap();
         let _ = held.end.send(TransferEnd::Done {
@@ -140,10 +142,10 @@ fn plan_files(described: &Described) -> Vec<TransferFile> {
         .flat_map(|models| models.values())
         .flat_map(|model| {
             model.files.iter().map(|f| TransferFile {
-                path: format!("{}/{}", model.repository, f.path),
+                path: f.path.clone(),
                 blob: f.blob.clone(),
                 bytes: f.bytes,
-                sha256: Some(f.sha256.clone().unwrap_or_else(|| f.blob.clone())),
+                sha256: f.sha256.clone(),
                 result: transfer_result::FOUND.to_owned(),
                 reason: None,
             })
@@ -187,20 +189,22 @@ impl TransferAsk for Stand {
                 *held = Some(Held {
                     transfer: transfer.to_owned(),
                     files: plan_files(&described),
+                    plan: plan_of(&described),
                     end,
                 });
                 Ok(heard)
             }
             Mode::Instant => {
                 let (end, heard) = oneshot::channel();
-                let (store, transfer, files) = (
+                let (store, transfer, files, plan) = (
                     self.store.clone(),
                     transfer.to_owned(),
                     plan_files(&described),
+                    plan_of(&described),
                 );
                 tokio::spawn(async move {
                     store
-                        .land_transfer(&transfer, "done", None, &files)
+                        .land_transfer(&transfer, "done", None, &files, &plan)
                         .await
                         .unwrap();
                     let _ = end.send(TransferEnd::Done {
@@ -274,6 +278,50 @@ async fn at_confirm() -> Option<(Rig, String, String, i64, Box<dyn std::any::Any
         version,
         Box::new((fake, cache, identities, reported)),
     ))
+}
+
+/// **The pane draws a tuple refused after `done`** (the fix round of
+/// 2026-11-30): the fragment, read by `session`, names the refusal, holds
+/// the way back to the Confirm page, and stops its re-fetch.
+async fn refusal_drawn(rig: &Rig, setup: &str, session: &str, why: &str) {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while rig
+        .store()
+        .transfer_of(setup)
+        .await
+        .unwrap()
+        .unwrap()
+        .tuple_refused
+        .is_none()
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "the refusal was not recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (status, _, body) = crate::admin_tests::send_as(
+        &rig.app,
+        "GET",
+        &format!("/setup/{setup}/confirm/transfer"),
+        None,
+        session,
+    )
+    .await;
+    assert_eq!(status.as_u16(), 286, "the re-fetch stops: {body}");
+    assert!(body.contains(">refused<") && body.contains(why), "{body}");
+    assert!(
+        body.contains(&format!(
+            r#"<a href="/setup/{setup}/confirm">Read the setup again</a>"#
+        )),
+        "{body}"
+    );
+    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), session).await;
+    assert!(page.contains(why), "{page}");
+    assert!(
+        page.contains(r#"name="version""#),
+        "the form stands: {page}"
+    );
 }
 
 /// **Confirm writes the tuple only once its transfer's end is landed
@@ -468,6 +516,47 @@ async fn a_version_moved_during_the_transfer_writes_no_tuple() {
     }
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
     assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+    refusal_drawn(
+        &rig,
+        &setup,
+        &ada,
+        "that row changed since the page was read",
+    )
+    .await;
+}
+
+/// **A stale page asks no transfer** (the fix round of 2026-11-30): a
+/// Confirm naming a version the setup no longer holds is refused before
+/// any record, and no transfer is asked, so no copy runs to a refusal at
+/// its end.
+///
+/// Perturbation: check the version only at the tuple's write, and the
+/// transfer is asked.
+#[tokio::test]
+async fn a_stale_page_asks_no_transfer() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    rig.transfers.set(Mode::Held);
+    let records = audited(s, "setup confirm").await;
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &(version + 1).to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("changed since the page was read"), "{body}");
+    assert_eq!(rig.transfers.asked(), 0, "no transfer is asked");
+    assert_eq!(
+        audited(s, "setup confirm").await,
+        records,
+        "nothing recorded"
+    );
+    assert!(s.transfer_of(&setup).await.unwrap().is_none());
 }
 
 /// **The tuple's write after the transfer re-checks the admin's grant, not
@@ -543,4 +632,13 @@ async fn a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does
     }
     assert_eq!(s.setup(&second).await.unwrap().unwrap().state, "open");
     assert!(s.deployment_tuple(&second).await.unwrap().is_none());
+    // A third admin reads the page the withdrawn one no longer can.
+    let (_, cleo) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "cleo",
+    )
+    .await;
+    refusal_drawn(&rig, &second, &cleo, "no longer stands").await;
 }

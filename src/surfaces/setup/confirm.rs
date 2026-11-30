@@ -442,6 +442,9 @@ struct TransferView {
     state: &'static str,
     hue: &'static str,
     reason: Option<String>,
+    /// **Why Confirm wrote no tuple after the transfer's `done`**, drawn
+    /// with the way back; the pane stops re-fetching once it stands.
+    tuple_refused: Option<String>,
     rows: Vec<TransferRow>,
 }
 
@@ -520,6 +523,7 @@ async fn transfer_view(
     };
     let waits_for_tuple = t.state == "done"
         && setup.state == "open"
+        && t.tuple_refused.is_none()
         && t.finished_at
             .is_some_and(|at| chrono::Utc::now() - at < chrono::Duration::seconds(TUPLE_WAIT_SECS));
     Ok(Some(TransferView {
@@ -529,6 +533,7 @@ async fn transfer_view(
         state,
         hue,
         reason: t.reason,
+        tuple_refused: t.tuple_refused,
         rows,
     }))
 }
@@ -747,6 +752,13 @@ async fn confirm(
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     };
+    // **A stale page asks no transfer** (the fix round of 2026-11-30): the
+    // version is checked here, with no record, as a member unread is, so a
+    // page read before the setup moved does not run a copy of every file
+    // to a refusal at its end. The tuple's write checks it again.
+    if setup.version != version {
+        return refused(&Refusal::Stale);
+    }
     match store.members(&setup, seams.boxes.as_ref()).await {
         Ok(members) => {
             if let Err(unread) = members.tuple() {
@@ -918,6 +930,7 @@ impl Finishing {
                 None
             }
         };
+        let done = landed.as_ref().is_some_and(|l| l.state == "done");
         let written = match landed {
             Some(landed) if landed.state == "done" => {
                 store
@@ -942,6 +955,21 @@ impl Finishing {
         };
         if let Ok(Err(refusal)) = &written {
             tracing::info!("setup {}: Confirm wrote no tuple: {refusal}", self.setup_id);
+        }
+        // **A refusal after `done` reaches the page** (the fix round of
+        // 2026-11-30): it is recorded on the transfer's row, which the pane
+        // draws with the way back. A failed or ended transfer's row already
+        // says why.
+        if done
+            && let Ok(Err(refusal)) = &written
+            && let Err(e) = store
+                .refuse_tuple(&self.transfer_id, &refusal.to_string())
+                .await
+        {
+            tracing::error!(
+                "transfer {}: the tuple's refusal was not recorded: {e:#}",
+                self.transfer_id
+            );
         }
         settled(store, &self.first, &written).await;
     }

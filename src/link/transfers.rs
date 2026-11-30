@@ -2,8 +2,10 @@
 //!
 //! **The transfers the listener holds** (Spec 8.3): one per agent at a
 //! time, each bound to the admin connection that carried its frame (by its
-//! incarnation), with its ticket's digest, the blobs of its plan, its bound
-//! and the progress admin-con last sent, and the waiting Confirm's end.
+//! incarnation), with its ticket's digest, its plan (each path with its
+//! blob, size and SHA-256, which admin-con's `done` must cover exactly), its
+//! bound and the progress admin-con last sent, and the waiting Confirm's
+//! end.
 //!
 //! **The ticket is held only as its SHA-256** here, and the ticket itself
 //! only in the frame the listener sends: never in the store, a log line or
@@ -18,6 +20,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
 use crate::link::frames::{TransferFile, TransferProgress};
+use crate::store::transfer::Plan;
 
 /// **What Confirm asks of the transfer** (Spec 6.2, 8.3): whether the
 /// agent's admin connection takes one, the ask itself, and each file's
@@ -84,6 +87,7 @@ struct Running {
     incarnation: i64,
     digest: [u8; 32],
     blobs: BTreeSet<String>,
+    plan: Plan,
     until: Instant,
     progress: Vec<TransferProgress>,
     end: oneshot::Sender<TransferEnd>,
@@ -141,10 +145,11 @@ impl Transfers {
         transfer: &str,
         incarnation: i64,
         ticket: &str,
-        blobs: BTreeSet<String>,
+        plan: Plan,
         bound: Duration,
         end: oneshot::Sender<TransferEnd>,
     ) -> Result<(), oneshot::Sender<TransferEnd>> {
+        let blobs = plan.values().map(|p| p.blob.clone()).collect();
         let mut running = self.running.lock().unwrap();
         if running.contains_key(agent) {
             return Err(end);
@@ -157,6 +162,7 @@ impl Transfers {
                 incarnation,
                 digest: digest(ticket),
                 blobs,
+                plan,
                 until: Instant::now() + bound,
                 progress: Vec::new(),
                 end,
@@ -215,14 +221,15 @@ impl Transfers {
 
     /// **admin-con's end taken**: the agent's transfer, where the end names
     /// it on the connection that carried it, comes out, its ticket ending,
-    /// and its waiter is handed back for the caller to tell once the end is
-    /// landed; `None` where it names none.
+    /// and its waiter and its plan are handed back for the caller to judge
+    /// the end against and tell once it is landed; `None` where it names
+    /// none.
     pub fn take(
         &self,
         agent: &str,
         incarnation: i64,
         transfer: &str,
-    ) -> Option<oneshot::Sender<TransferEnd>> {
+    ) -> Option<(oneshot::Sender<TransferEnd>, Plan)> {
         let mut running = self.running.lock().unwrap();
         let ours = running
             .get(agent)
@@ -230,7 +237,7 @@ impl Transfers {
         if !ours {
             return None;
         }
-        running.remove(agent).map(|gone| gone.end)
+        running.remove(agent).map(|gone| (gone.end, gone.plan))
     }
 
     /// **The connection of `incarnation` ended**: its transfer comes out
@@ -274,7 +281,15 @@ mod tests {
             "tr-1",
             7,
             ticket,
-            ["b1".to_owned()].into(),
+            [(
+                "p1".to_owned(),
+                crate::store::transfer::Planned {
+                    blob: "b1".to_owned(),
+                    bytes: 1,
+                    sha256: None,
+                },
+            )]
+            .into(),
             bound,
             tx,
         )
@@ -321,7 +336,7 @@ mod tests {
                 "tr-2",
                 7,
                 &ticket,
-                BTreeSet::new(),
+                Plan::new(),
                 Duration::from_secs(60),
                 other
             )

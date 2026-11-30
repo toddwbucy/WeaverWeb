@@ -107,6 +107,29 @@ const SWEEP_RETRY_BASE: Duration = Duration::from_secs(1);
 const SWEEP_RETRY_BASE: Duration = Duration::from_millis(50);
 const SWEEP_RETRY_CAP: Duration = Duration::from_secs(30);
 
+/// **The bound on one of the sweep's reads of the register**, so a store
+/// that hangs holds neither the revocation channel nor the retry worker:
+/// a read past it counts as one that failed, and is read again.
+const SWEEP_READ_BOUND: Duration = Duration::from_secs(10);
+
+/// **The sweep's retry worker's flag, lowered when the worker ends** by a
+/// panic or an early return; disarmed where the worker lowers the flag
+/// itself under the rows' lock.
+struct SweepWorker {
+    inner: std::sync::Weak<Inner>,
+    armed: bool,
+}
+
+impl Drop for SweepWorker {
+    fn drop(&mut self) {
+        if self.armed
+            && let Some(inner) = self.inner.upgrade()
+        {
+            inner.sweep_retrying.store(false, Ordering::Release);
+        }
+    }
+}
+
 /// The largest read of a served file before its write: the one buffer a
 /// transfer holds, so no file is held in memory.
 const TRANSFER_CHUNK: usize = 256 * 1024;
@@ -944,6 +967,12 @@ struct Inner {
     /// whether the one worker that reads them runs (#258's second review).
     sweep_unread: Mutex<Vec<(AgentId, Plane, String)>>,
     sweep_retrying: std::sync::atomic::AtomicBool,
+    /// Told when a sweep adds a row the worker did not hold, so the worker
+    /// reads again from the backoff's first step.
+    sweep_arrived: Arc<tokio::sync::Notify>,
+    /// A test's lever: the retry worker panics at its next pass, once.
+    #[cfg(test)]
+    panic_sweep_worker: std::sync::atomic::AtomicBool,
     /// The places of `HELD_ASKS`.
     held: tokio::sync::Semaphore,
     /// **The alerts' raising half** (Spec 2.14): never waited on.
@@ -1003,7 +1032,8 @@ struct Inner {
     /// reading again can be watched.
     #[cfg(test)]
     fail_sweep_reads: std::sync::atomic::AtomicUsize,
-    /// A test's reading: the setup asks admitted to their claim.
+    /// A test's reading: every setup ask that reached `serve_setup`,
+    /// counted on arrival, before its admission or claim.
     #[cfg(test)]
     setup_asks: std::sync::atomic::AtomicUsize,
     /// A lever: a pull's claim held this many milliseconds past its last
@@ -1197,6 +1227,9 @@ impl Listener {
                 reconciling: std::sync::atomic::AtomicBool::new(false),
                 sweep_unread: Mutex::new(Vec::new()),
                 sweep_retrying: std::sync::atomic::AtomicBool::new(false),
+                sweep_arrived: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                panic_sweep_worker: std::sync::atomic::AtomicBool::new(false),
                 held: tokio::sync::Semaphore::new(HELD_ASKS),
                 alerts,
                 outstanding: Arc::new(tokio::sync::Semaphore::new(OUTSTANDING_ASKS)),
@@ -1667,11 +1700,17 @@ impl Listener {
         self.inner.fail_sweep_reads.store(n, Ordering::Relaxed);
     }
 
-    /// A test's reading: the setup asks admitted to their claim since the
-    /// start.
+    /// A test's reading: every setup ask that reached `serve_setup` since
+    /// the start, counted on arrival, before its admission or claim.
     #[cfg(test)]
     pub fn setup_asks(&self) -> usize {
         self.inner.setup_asks.load(Ordering::Relaxed)
+    }
+
+    /// Make the sweep's retry worker panic at its next pass, once.
+    #[cfg(test)]
+    pub fn panic_sweep_worker(&self) {
+        self.inner.panic_sweep_worker.store(true, Ordering::Relaxed);
     }
 
     /// Close the credential `fp` as its revoke's notification closes it,
@@ -2767,23 +2806,47 @@ impl Inner {
         if unread.is_empty() {
             return;
         }
-        {
+        let arrived = {
             let mut waiting = self.sweep_unread.lock().unwrap();
+            let mut arrived = false;
             for row in unread {
                 if !waiting.contains(&row) {
                     waiting.push(row);
+                    arrived = true;
                 }
             }
+            arrived
+        };
+        if arrived {
+            self.sweep_arrived.notify_one();
         }
         if self.sweep_retrying.swap(true, Ordering::AcqRel) {
             return;
         }
         let weak = Arc::downgrade(self);
+        let arrived = self.sweep_arrived.clone();
         tokio::spawn(async move {
+            // **The flag goes down with the worker however it ends**, a
+            // panic included, so a later sweep's rows start a worker.
+            let mut guard = SweepWorker {
+                inner: weak.clone(),
+                armed: true,
+            };
             let mut backoff = SWEEP_RETRY_BASE;
             loop {
-                tokio::time::sleep(backoff).await;
+                tokio::select! {
+                    () = tokio::time::sleep(backoff) => {}
+                    () = arrived.notified() => {
+                        // New rows: read from the backoff's first step.
+                        backoff = SWEEP_RETRY_BASE;
+                        continue;
+                    }
+                }
                 let Some(inner) = weak.upgrade() else { return };
+                #[cfg(test)]
+                if inner.panic_sweep_worker.swap(false, Ordering::Relaxed) {
+                    panic!("the test's lever panics the sweep's retry worker");
+                }
                 let rows = std::mem::take(&mut *inner.sweep_unread.lock().unwrap());
                 let mut still = Vec::new();
                 for (agent, plane, fp) in rows {
@@ -2808,8 +2871,10 @@ impl Inner {
                     }
                     if waiting.is_empty() {
                         // Under the lock, so a sweep that adds a row after
-                        // this finds the flag down and starts a worker.
+                        // this finds the flag down and starts a worker; the
+                        // guard is disarmed, so it lowers no later worker's.
                         inner.sweep_retrying.store(false, Ordering::Release);
+                        guard.armed = false;
                         return;
                     }
                 }
@@ -2834,7 +2899,12 @@ impl Inner {
         {
             anyhow::bail!("the test's lever failed the sweep's read");
         }
-        Ok(match self.store.agent(agent).await? {
+        let row = tokio::time::timeout(SWEEP_READ_BOUND, self.store.agent(agent))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!("the register did not answer within {SWEEP_READ_BOUND:?}")
+            })??;
+        Ok(match row {
             Some(row) => {
                 let credential = row.credential(plane);
                 credential.fingerprint.as_deref() == Some(fp)
@@ -4322,7 +4392,10 @@ async fn serve_pull(
     // would hold both past the box's ask and answer its retry
     // `already_connected`. Past the deadline the ask is refused
     // `store_unavailable`, which the box retries; the blocking thread is not
-    // cancelled, and the permit goes when this function returns.
+    // cancelled. The transfer's permit goes when this function returns; the
+    // open's permit is moved into the blocking thread and goes only when
+    // that thread's open returns, so stalled opens cannot pile past the
+    // bound.
     let opening = tokio::task::spawn_blocking(move || -> anyhow::Result<std::fs::File> {
         use std::io::Seek;
         let _open_permit = open_permit;
@@ -4381,13 +4454,22 @@ async fn serve_pull(
     // review): it rides the transfer and the writer writes it, the frame
     // channel closed, within `until`, and the bytes behind it within the
     // silence bound each.
-    let Ok(mut head) = serde_json::to_string(&ToClient::Serving {
+    let mut head = match serde_json::to_string(&ToClient::Serving {
         blob: servable.blob.clone(),
         bytes: servable.bytes,
         offset,
-    }) else {
-        refuse(tx, writer, Refusal::Malformed).await;
-        return;
+    }) {
+        Ok(head) => head,
+        Err(e) => {
+            // The console's own failure, never the box's: `malformed`
+            // would name the box's frame.
+            let refusal = refused(
+                Refusal::StoreUnavailable,
+                format!("the serving line could not be written: {e}"),
+            );
+            refuse(tx, writer, refusal).await;
+            return;
+        }
     };
     head.push('\n');
     let (done_tx, done_rx) = oneshot::channel();

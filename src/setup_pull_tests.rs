@@ -1663,3 +1663,52 @@ async fn an_empty_blob_alone_has_its_folder_made() {
     let blob = place(into.path()).blob(&split(), &sha256).unwrap();
     assert_eq!(std::fs::metadata(&blob).unwrap().len(), 0);
 }
+
+/// **A retry worker that panics lets a later sweep retry** (the Planner's
+/// point 1 of 2026-11-30): with a box holding a transfer open, its admin
+/// credential revoked behind the listener's back, the sweep's read failing
+/// and its retry worker panicking before it reads, the permit is still held;
+/// a later sweep whose read fails too starts a worker of its own, which
+/// frees the permit within two seconds.
+///
+/// Perturbation: leave the worker's guard unarmed, and the panicked
+/// worker's flag stays up, no worker starts, and the permit is held.
+#[tokio::test]
+async fn a_retry_worker_that_panics_lets_a_later_sweep_retry() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    sqlx::query(
+        "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
+    )
+    .bind(&agent)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+    rig.listener().panic_sweep_worker();
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT - 1,
+        "the worker panicked before it read, so nothing is closed"
+    );
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            std::time::Instant::now() < until,
+            "no worker retried the row after the first one panicked"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
+}

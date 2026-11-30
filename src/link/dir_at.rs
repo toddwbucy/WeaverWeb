@@ -11,8 +11,39 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 
+/// How many times a walk opens a component it made, or found made, before
+/// it refuses: a folder gone again each time is not the walk's to chase.
+const WALK_TRIES: u32 = 3;
+
 /// A directory, open.
 pub(crate) struct Dir(OwnedFd);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's lever: on this thread, a folder a walk makes is removed
+    /// again at once, this many more times.
+    static VANISH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// **A test's lever**: on the calling thread, the next `times` folders a
+/// walk makes are removed again at once, as another process would.
+#[cfg(test)]
+pub(crate) fn vanish_made_folders(times: u32) {
+    VANISH.with(|v| v.set(times));
+}
+
+#[cfg(test)]
+fn vanish(at: &Dir, name: &CString) {
+    if VANISH.with(|v| {
+        let n = v.get();
+        v.set(n.saturating_sub(1));
+        n > 0
+    }) {
+        // SAFETY: `unlinkat` on a descriptor `at` owns and a
+        // NUL-terminated name.
+        unsafe { libc::unlinkat(at.0.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
+    }
+}
 
 /// What stands at a name, read without following a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +103,18 @@ impl Dir {
             };
             walked.push(name);
             let c = c_name(name)?;
+            // **A folder made and gone again is tried a bounded number of
+            // times**, so a folder another process keeps removing ends the
+            // walk with a refusal naming it, never a loop.
+            let mut tries = 0;
             loop {
+                tries += 1;
+                if tries > WALK_TRIES {
+                    anyhow::bail!(
+                        "{} was made and was gone again {WALK_TRIES} times; it is left as it is",
+                        walked.display()
+                    );
+                }
                 // SAFETY: `openat` on a descriptor this value owns and a
                 // NUL-terminated name; the result is checked before use.
                 let fd = unsafe {
@@ -99,6 +141,8 @@ impl Dir {
                                 return Err(e.into());
                             }
                         }
+                        #[cfg(test)]
+                        vanish(&at, &c);
                     }
                     Some(libc::ENOENT) => return Ok(None),
                     Some(libc::ELOOP | libc::ENOTDIR) => {

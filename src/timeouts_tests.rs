@@ -114,6 +114,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "ask_held", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "ask_held", CommitsNothing), // the hold's commit
     ("src/link/listener.rs", "reserve", Reads),  // a channel permit
+    ("src/link/listener.rs", "credential_stands", Reads), // the sweep's read of the register
     ("src/link/listener.rs", "prove_lock", Channel),
     ("src/link/listener.rs", "quiesce", Join), // the connections, aborted after the grace
     ("src/link/listener.rs", "send", Channel),

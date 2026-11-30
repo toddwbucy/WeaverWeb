@@ -28,6 +28,8 @@ pub mod box_commands;
 pub mod box_line;
 pub mod client;
 pub(crate) mod dir_at;
+#[cfg(test)]
+mod dir_at_tests;
 pub mod entries;
 #[cfg(feature = "enrollment")]
 pub mod exchange;

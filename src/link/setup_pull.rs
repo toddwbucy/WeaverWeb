@@ -968,10 +968,17 @@ async fn fetch(
 
 /// **The partial, opened to append at `held`**, without following a link:
 /// created where `held` is 0, and checked to hold exactly `held` bytes, so
-/// no byte lands at another offset than the console served.
-fn open_partial(dir: &Dir, name: &str, held: u64) -> std::io::Result<std::fs::File> {
+/// no byte lands at another offset than the console served. **Opened
+/// without waiting** (`O_NONBLOCK`), so a FIFO raced in at its name fails
+/// the open, or is refused as not a regular file, and never blocks the
+/// runtime.
+pub(crate) fn open_partial(dir: &Dir, name: &str, held: u64) -> std::io::Result<std::fs::File> {
     let create = if held == 0 { libc::O_CREAT } else { 0 };
-    let file = dir.open(name, libc::O_WRONLY | libc::O_APPEND | create, 0o666)?;
+    let file = dir.open(
+        name,
+        libc::O_WRONLY | libc::O_APPEND | libc::O_NONBLOCK | create,
+        0o666,
+    )?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(std::io::Error::other("the partial is not a regular file"));

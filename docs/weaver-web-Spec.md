@@ -8037,7 +8037,10 @@ credential is no longer live on its row as it closes a live connection, so a rev
 notification was lost while the channel was down still ends the pull. **A row the sweep
 cannot read is read again**, at a backoff from one second doubling to thirty, for as long
 as the connection it would judge stands on the same fingerprint, and the connection is
-closed only on a read that finds its credential no longer live. A revoke that lands between the hello's lookup and the claim finds no
+closed only on a read that finds its credential no longer live. A read the register does
+not answer within ten seconds is one it could not read. One worker reads them, from the
+backoff's first step again when a sweep adds a row, and its end, a panic included, lets
+the next sweep's rows start another. A revoke that lands between the hello's lookup and the claim finds no
 claim to close, and needs none: every setup ask re-reads its credential, live on its row,
 in its own transaction after the claim is held (the pull's lookup, the describe and the
 report alike), and is refused `not_live`. Past it,
@@ -8068,13 +8071,15 @@ having read and written nothing.
    snapshot's link) is made relative to the folder so opened, never by its path again.
    So a partial is never read or removed outside `--into`, even where a folder is
    swapped for a link after it was opened; a folder not yet made ends the walk, and
-   nothing is made until step 3. A blob that
+   nothing is made until step 3. A folder made and gone again three times ends the walk
+   with a fault naming it. A blob that
    stands under `--into` and hashes to `describe`'s SHA-256 is found and not fetched, and
    its snapshot links are written again. A partial is hashed again from its start.
 3. The free space under `--into` is checked against the bytes left, less what each
    partial holds, before any byte.
 4. It asks one `pull` per blob it lacks, its offset the partial's length.
-5. It opens `<blob>.incomplete` without following a link and hashes it as it is written.
+5. It opens `<blob>.incomplete` without following a link and without waiting, so a FIFO
+   raced in at its name fails the open, and hashes it as it is written.
    A stall, a cut, or a `busy`, `store_unavailable` or `already_connected` answer is
    retried by offset after 5 seconds times the setbacks so far, and the sixth setback
    fails the command. `already_connected` is a setback here because the console holds a
@@ -8538,6 +8543,8 @@ two connectors report.
 | a revoke of a pull's credential ends the pull in flight and frees its permit (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_revoke_ends_a_transfer_in_flight_and_lets_its_permit_go`: a 32 MiB transfer the box does not read holds its permit while the credential is live, and the admin credential's revoke frees it within a second; signal no setup connection from the listener's close, and the permit is held past that second (measured 2026-11-29) |
 | a revoke whose notification was lost ends a pull in flight at the listener's sweep (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_lost_revoke_ends_a_transfer_at_the_sweep`: the admin credential revoked at the store with no notification, the transfer streams on until the sweep, which frees its permit within a second; sweep the live connections alone, and the permit is held (measured 2026-11-29) |
 | a sweep that cannot read a row reads it again while the connection stands, and closes only on a read that finds the credential no longer live (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_sweep_that_cannot_read_a_row_reads_it_again`: the credential revoked at the store with no notification and the sweep's first three reads failing, its permit is freed within two seconds; skip a row the sweep cannot read, and the permit is held (measured 2026-11-29) |
+| the sweep's retry worker, ended by a panic, lets a later sweep's rows start another (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_retry_worker_that_panics_lets_a_later_sweep_retry`: the worker panicking before its read, a later sweep whose read fails starts a worker that frees the permit within two seconds; leave the worker's guard unarmed, and the permit is held (measured 2026-11-30) |
+| a FIFO at a partial's name is refused without waiting; a folder made and gone again ends the walk (section 8.3) | perturbations in `src/link/dir_at_tests.rs`: `a_fifo_at_a_partials_name_is_refused_without_waiting`, the open returns an error within two seconds; open without `O_NONBLOCK`, and it waits for a reader. `a_folder_gone_again_each_time_ends_the_walk_with_a_refusal`, every folder made removed again ten times, the walk refuses naming it after three tries; try a hundred times, and the walk stands (each measured 2026-11-30) |
 | a file's ask waits out the last file's claim: `already_connected` is a setback within the bound (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_files_ask_waits_out_the_last_files_claim`: each pull's claim held 400 ms past its last byte, a two-part pull is `done`; retry `busy` and `store_unavailable` alone, and the second file is refused `already_connected` (measured 2026-11-29) |
 | a cache open holds a permit of its own until it returns, and an ask with none free is refused `busy` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_stalled_disk_cannot_pile_opens_past_the_bound`: four opens stalled past a 300 ms deadline are refused and still hold their permits, and a fifth ask is refused `busy`; let the permit go with the refusal, and the fifth is served (measured 2026-11-29) |
 | the `serving` line is written by the setup's deadline or not at all (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_serving_line_is_written_by_the_setup_deadline_or_not_at_all`: the line's write held past a 500 ms deadline, the box hears no `serving`; bound the line by the silence bound, and the late line is served (measured 2026-11-29) |

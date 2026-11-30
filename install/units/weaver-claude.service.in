@@ -1,0 +1,58 @@
+# weaver-claude, Claude Code beside the console (Spec 2.16 and 8.4): its own
+# unit, never started by the server. Each @NAME@ is a parameter with no
+# default, kept outside this repository; a list (the paths hidden, the
+# addresses allowed) is space-separated.
+#
+# The account is its own, with no login shell, never the server's, so
+# Claude's code never reaches the authority, the store or the Hugging Face
+# token. The drafts folder, its state folder and its socket's folder are the
+# only places it writes. It reaches the API's published addresses and the
+# resolver, and nothing else. MemoryDenyWriteExecute stays off: Node's JIT
+# needs writable executable memory. A test reads this file for every
+# directive Spec 8.4 names (src/claude_units_tests.rs).
+[Unit]
+Description=WeaverWeb weaver-claude, Claude Code beside the console
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=@CLAUDE_ACCOUNT@
+Group=@CLAUDE_GROUP@
+DynamicUser=no
+UMask=0077
+ExecStart=@BINARIES@/weaver-claude --config @CLAUDE_CONFIG@
+Restart=on-failure
+RestartSec=5
+
+ProtectSystem=strict
+ReadWritePaths=@DRAFTS@ @CLAUDE_STATE@ @CLAUDE_SOCKET_DIR@
+ProtectHome=yes
+TemporaryFileSystem=@HIDDEN_STATE@
+InaccessiblePaths=@SERVER_PRIVATE@
+PrivateTmp=yes
+
+IPAddressDeny=any
+IPAddressAllow=@API_ADDRESSES@
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+
+MemoryMax=@CLAUDE_MEMORY_MAX@
+TasksMax=@CLAUDE_TASKS_MAX@
+CPUQuota=@CLAUDE_CPU_QUOTA@
+
+[Install]
+WantedBy=multi-user.target

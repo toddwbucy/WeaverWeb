@@ -8794,17 +8794,26 @@ starting a unit takes a privilege the server must not hold. So the test runner i
 second long-running unit whose namespace holds no network, and the server asks it
 directly.
 
-**Their units are templates under `install/units/`**, staged as section 8.1 stages the
-others: every location, account, group and address is a named parameter with no default,
-read from the file the operator keeps outside the repository. A test reads each template
-for every directive below, so a dropped one fails.
+**Their units are templates under `install/units/`**, `weaver-claude.service.in` and
+`weaver-wire-test.service.in`: every location, account, group, address and bound is a
+named parameter with no default, read from the file the operator keeps outside the
+repository, a list space-separated. `src/stage.rs` names each template's parameters
+(`CLAUDE_PARAMETERS`, `WIRE_TEST_PARAMETERS`) and renders it (`claude_unit`,
+`wire_test_unit`), refusing a template that names a parameter the list does not, as section
+8.1 renders the others. **The staging tool does not yet take them**: its parameter file
+has no member for the two services, so their units are rendered and placed by hand until
+it does. `src/claude_units_tests.rs` reads each template for every directive below, with
+the value the table names, and for the directives the other unit alone sets, so a dropped
+or loosened one fails. Each unit also writes its socket's folder, since its socket is
+bound there under `ProtectSystem=strict`; `weaver-wire-test`'s is not beneath `/run`,
+which its unit hides.
 
 | Directive | `weaver-claude` | `weaver-wire-test` | What it guards |
 |---|---|---|---|
 | `User=`, `Group=` | its own service user, no login shell | its own | Claude's code never runs as the server's user, so it never reaches the authority, the store or the Hugging Face token |
 | `DynamicUser=` | no | no | a fixed user owns the credential file and the drafts across restarts |
 | `ProtectSystem=strict` | yes | yes | the filesystem is read-only to it |
-| `ReadWritePaths=` | the drafts folder and its state folder | its scratch folder | the drafts folder is the one place Claude writes |
+| `ReadWritePaths=` | the drafts folder, its state folder and its socket's folder | its scratch folder and its socket's folder | the drafts folder is the one place Claude writes |
 | `ReadOnlyPaths=` | none | the drafts folder | a test reads the draft and cannot change it |
 | `ProtectHome=yes`, `TemporaryFileSystem=` over other state | yes | yes | no home, checkout or model cache is seen |
 | `InaccessiblePaths=` | the server's config, authority, model cache and operations log | the same | a second wall past file modes |
@@ -9297,6 +9306,7 @@ a local address, through the same seam that sets the API's base.
 | the two pages of section 2.16 stand for an admin where the switch is on, the bar naming them, and their load asks nothing | perturbations in `src/claude_code_tests.rs`, `the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load`: off, both pages answer 404; on, a person without the admin grant is refused 403, an admin reads both with the bar naming Claude Code, every pane's form posts its ask, the credential's status is the page's own post at load, and neither fake service is dialed nor anything recorded; serve a person without the grant, ask the status at the page's load, or name the pages nowhere in the bar, and it fails (each measured 2026-11-30) |
 | each ask posted from a page is drawn in the pane that asked, a failure naming its status at 200, and a bare post drawn as the answer's page | perturbations in `src/claude_code_tests.rs`: `the_panels_flow_runs_end_to_end_against_the_fake_services`, send with its context one path a line, the run and its files with a test offered for the draft alone, a file as text escaped, a test's output tail, the missing report, each one first record and its `ok` outcome, and a bare post drawn as a page; offer a test for every `.py`, or draw a bare post as a fragment, and it fails. `a_refusal_is_drawn_in_the_pane_that_asked`: a message past its bound drawn in the pane naming 413, the bare post's 413 its words, the service's refusal drawn with its word, a post not of its form refused 400 with nothing sent; draw the failure at its own status, and it fails (each measured 2026-11-30) |
 | a token's check is "Check by one turn", saying it spends one turn of the subscription, a key's says "accepted" and not "works", and the value enters no page | perturbation in `src/claude_code_tests.rs`, `the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value`: a token eleven months old drawn with its warning and "Check by one turn"; a key set and drawn with "Check" and the "accepted, not works" note; the value in the fake's line alone, in no answer, row or audit record; label the token's button "Check", and it fails (measured 2026-11-30) |
+| each of Claude Code's two units carries every directive of section 8.4 with the value it names, and the other unit's alone not at all | perturbation in `src/claude_units_tests.rs`: `weaver_claudes_unit_carries_every_directive_spec_8_4_names` and `weaver_wire_tests_unit_carries_every_directive_spec_8_4_names` read each template; drop `PrivateNetwork=yes` from the wire test's unit, loosen its `RestrictAddressFamilies` to the claude unit's, give the claude unit `PrivateNetwork=yes`, or turn `MemoryDenyWriteExecute` on, and it fails. `each_unit_renders_from_its_parameters_and_refuses_one_unfilled`: every parameter filled leaves none, and one left out is refused naming it (each measured 2026-11-30) |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

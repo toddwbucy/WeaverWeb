@@ -21,6 +21,9 @@ mod alerts_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
+pub mod claude;
+#[cfg(test)]
+mod claude_tests;
 pub mod config;
 #[cfg(all(test, feature = "passkeys"))]
 mod confirm_transfer_tests;

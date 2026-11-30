@@ -22,6 +22,8 @@ pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
 pub mod claude;
+#[cfg(all(test, feature = "passkeys"))]
+mod claude_code_tests;
 #[cfg(test)]
 mod claude_tests;
 pub mod config;

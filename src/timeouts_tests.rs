@@ -69,6 +69,9 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/alerting.rs", "stop", Channel), // the worker's stop note
     ("src/alerting.rs", "stop", Join),    // the worker, at its stop
     ("src/alerting.rs", "drain", Reads),  // `claim_entry`, rolled back when dropped
+    ("src/claude/client.rs", "ask", Socket), // the service's socket connected, nothing sent
+    ("src/claude/client.rs", "ask", Socket), // the ask's line, the connection dropped past it
+    ("src/claude/client.rs", "ask", Socket), // the answer's line, the connection dropped past it
     ("src/claude/credential.rs", "check_key", Reads), // the API key's token count, which writes nothing
     ("src/claude/service.rs", "read_ask", Socket),    // an ask's line, the connection ended past it
     ("src/claude/service.rs", "write_answer", Socket), // an answer's line, the connection ended past it

@@ -45,7 +45,7 @@ src/
                 and 8.4): its socket, its asks, the drafts folder, the one
                 credential and the run; and weaver-wire-test's runner, a
                 draft's test run with no network, with the two fixtures it
-                carries
+                carries; and the server's client half of both
   bin/          weaver-web, the server, gate-con and admin-con, the two
                 connectors of section 8, and weaver-claude and
                 weaver-wire-test (section 8.4)
@@ -3580,6 +3580,40 @@ months, plus a button that spends one turn to check it"):
    The credential's value enters no record.
 4. **Each socket admits the server alone**, by the peer's uid at every accept.
 5. **The spend is bounded:** one run at a time, 15 minutes each, and the switch.
+
+**The server's half** (`src/surfaces/claude_code.rs`, `src/claude/client.rs`,
+`src/store/claude.rs`, migration `0040`). Where the switch is on, the config names both
+sockets, `claude_socket` and `wire_test_socket`, each absolute, or the server refuses to
+start; while it is off they are not read, the surface is not mounted, and no client is
+made. The surface is one path, `POST /admin/claude-code/ask`, whose body is one ask of
+the table above as JSON, at most 2 MiB; its answer is the service's answer line, as JSON,
+under `no-store`. The pages that ask it are a later act's. An ask takes the admin
+writes' order (section 2.13): **the body is parsed and measured first**, a body not of the
+vocabulary answered 400 and a message past 64 KiB, a context past 1 MiB, a value past
+8 KiB or a line past 2 MiB answered 413, each before any record, so the record holds
+every message whole; then the admin gate, whose refusal is one record; then, in a task a
+dropped request cannot cut, the ask's first record, with the target kind `ask` naming the
+ask's own identity (`ca-` and 16 hex digits), and **the ask's row in the identity
+transaction that re-checks the grant**, a grant gone since the gate refused there with
+the first record's `failed` outcome and no socket dialed. The row (`claude_ask`) holds the
+ask's word, its line's size, for `send` the message whole and the context's count and
+bytes, for `run` and `stop` the run named, for `read` the path, for `test` the draft, and
+for `credential_set` the kind and the value's size alone. Only then is the service
+dialed. **The outcome is `ok` where the service answered with anything but `refused`**,
+a `send`'s run (`claude_run`, its `cr-` identity, the ask and the person) committed with
+it; **`failed` where it answered `refused`**, its answer carried to the admin as it came;
+and `failed` where the ask was not sent, its socket unreachable or its line not written,
+answered 502 naming the step that failed and never the ask. **An ask sent and given no
+readable answer has an unknown outcome**: the service may have acted, so no outcome is
+written, as section 2.13's store leaves an unknown commit's, the first record standing
+alone as a crash leaves one, an error logged, and the 502 saying it is unknown. Both tables are append-only by trigger, as the audit is. The client gives each
+step its own bound: the connection 2 s, the ask's line 10 s, and the answer's wait by the
+ask, 10 s, the run's stop grace and 10 s for `stop`, the check's bound and 10 s for
+`credential_check`, and for `test` the Python's version read, the test's bound, its
+group's grace and its output's drain and 10 s (147 s). **An answer line is read within
+4 MiB** (`ANSWER_LINE_BOUND`), past the tester's `ANSWER_BOUND` and a `read`'s 1 MiB in
+base64; a line past it is answered as unreadable, never cut. A run's listing has no bound
+of its own in bytes; one past 4 MiB is answered so too.
 
 **What this does not stop.** With sign-in off, whoever reaches the console's port is the
 standing person (section 2.8) and so the admin. The runbook says to turn the switch on
@@ -8848,6 +8882,16 @@ python = "<the agent's Python, absolute>"
 python_version = "3.15"
 ```
 
+**The server dials the two sockets its own config names** (section 2.16), each the
+install's and absolute, with the switch that mounts the asks' path:
+
+```toml
+# The server's config, the lines for Claude Code, an example.
+claude_code = true
+claude_socket = "<weaver-claude's socket, absolute>"
+wire_test_socket = "<the runner's socket, absolute>"
+```
+
 **The two fixtures** stand in `tests/fixtures/` and are carried in the binary, so no
 install path names them: WeaverAgent's `loop-runner/weaver_board.py`, byte for byte, and
 the fake harness end, `fake_harness.py`, this repository's own, a standard-library script
@@ -9215,8 +9259,8 @@ a local address, through the same seam that sets the API's base.
 | what a run wrote is listed from the drafts folder's own descriptor, never through a link | perturbation in `src/claude_tests.rs`, `what_a_run_wrote_is_listed_without_following_a_link`: a file written through a link to a folder outside is not listed, one in a real subfolder is, with its digest; follow links in the walk's status and open, and the outside file is listed (measured 2026-11-30). No test races the walk; the descriptor is the claim's mechanism |
 | a wire's test is held apart (no network, no socket under `/run`, no sight of the runner, nothing outliving it) and runs under the Python the config names | perturbation in `src/wire_test_tests.rs`: `a_draft_that_dials_out_reaches_nothing`, a draft dialing a listener the test holds on loopback, fails its dial; drop the network namespace, and the dial reaches the listener. `a_socket_outside_the_tests_folder_is_not_reached`: `/run` is empty to the test and a socket the test holds in a hidden folder is not reached; drop the mounts, and both are seen. `a_test_cannot_signal_the_runner`: a `SIGSTOP` to the runner's pid and to the test's parent reaches neither; drop the PID namespace, and both are stopped. `nothing_of_a_test_outlives_it`: a process that left the group by `setsid` ends with the test; drop the PID namespace, and it outlives the test. `a_draft_that_loops_is_cut_and_its_group_ended`: a test past its bound is cut and a forked process ignoring `SIGTERM` ends with it; end the leader alone and drop the PID namespace, and it outlives the cut. `a_test_dropped_mid_run_leaves_no_folder_and_nothing_running`: make the folder's drop do nothing, and its folder stays. `a_test_that_cannot_be_held_apart_is_refused_no_isolation` and `a_spawn_error_not_the_isolations_is_refused_failed`: answer every spawn error one way, and one of the two fails. `a_wrong_python_is_refused`: a start on another version is refused, and a Python changed since the start refuses a test `wrong_python`; drop the check at a test, and the changed Python runs it. `a_draft_that_passes_runs_with_the_fixtures_beside_it` finds the environment exactly `HOME` and `LC_ALL`, `-I` in force and the test its namespace's init; start the child without clearing its environment, and the test's own variables reach it. In `tests/wire_test_start.rs`, `the_runner_is_not_dumpable`: the real binary's environment is not readable through `/proc` by a process of its uid; drop the call, and it is (each measured 2026-11-30) |
 | the board fixture is WeaverAgent's byte for byte | perturbation in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: the board's pin is the brief's figure, measured on WeaverAgent's `main` on 2026-11-30, and each fixture's file in `tests/fixtures/` is the bytes the binary carries and matches its pin; change one byte of either file, and its pin fails (measured 2026-11-30). The runner refuses to start where either is not its pin. The Planner measures the board's figure again against WeaverAgent's tree at each push word |
-| with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | owed to child 3 |
-| every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | owed to child 3 |
+| with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | perturbation in `src/claude_code_tests.rs`, `with_the_switch_off_every_path_answers_404_and_no_socket_is_opened`: a config naming both sockets with the switch off mounts nothing, an admin's `send` and `test` and a `GET` each answer 404, neither fake service is dialed and nothing is recorded; the same config with the switch on answers the `send`; read the switch as on, and the 404s fail. `the_switch_is_off_by_default_and_on_names_both_sockets`: a switch on without either socket, or with one relative, is refused at load (each measured 2026-11-30) |
+| every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | perturbations in `src/claude_code_tests.rs`: `each_ask_is_one_first_record_and_its_outcome`, a `send`, a status and a `test` each one first record and its `ok` outcome, the run kept naming its ask, the `test` reaching the tester alone, a refused `stop` `failed`, an unreachable socket `failed`, an ask sent and answered with no readable line left with no outcome, and three bodies not of the vocabulary refused with no record; write no outcome at a refusal, write `failed` at an unknown outcome, keep no run, or ask the test of `weaver-claude`, and it fails. `an_ask_without_the_admin_grant_is_refused_with_one_record`: three asks from a person without the grant, each one refusal record and no socket dialed. `a_grant_gone_after_the_gate_is_refused_and_dials_nothing`: the grant removed while the ask is held after the gate, the ask refused in its transaction with its first record's `failed` outcome, no row and no dial; drop the re-check, and the ask is sent. `a_message_is_recorded_whole_and_one_past_its_bound_is_refused`: a 64 KiB message is its row's whole, one byte more is 413 with no record; drop the bound, or cut the message in the row, and it fails. `no_record_carries_the_credentials_value`: a `credential_set` reaches the service with its value, and no row of `audit`, `claude_ask` or `claude_run` holds it, the row its size; record the value, and it fails. `the_client_reads_an_answer_at_the_testers_bound` and `an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable`: a `tested` answer whose kept output is every byte escaped to six is read whole, and a line past 4 MiB is refused, never cut; read the line unbounded, and the second fails; a line bound under `ANSWER_BOUND` does not compile, by a constant assertion in `src/claude/client.rs` (each measured 2026-11-30) |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

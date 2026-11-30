@@ -22,12 +22,15 @@
 //! - [`fixtures`]: the board and the fake harness end, pinned by SHA-256.
 //! - [`tester`]: `weaver-wire-test`, a draft's test run with no network,
 //!   on the same vocabulary and the same admission.
+//! - [`client`]: the server's client half, one ask line to a service's
+//!   socket and one answer line back.
 //!
 //! **The credential's value goes nowhere but its file and the child's
 //! environment**: no answer, log line or error names it, and its type
 //! prints as redacted.
 
 pub mod asks;
+pub mod client;
 pub mod config;
 pub mod credential;
 pub mod drafts;

@@ -164,31 +164,42 @@ impl TransferSlot {
         let id = transfer.clone();
         let task = tokio::spawn(async move {
             let progress = Arc::new(Progress::default());
+            // **The ticker goes with the transfer's task** (the fix round
+            // of 2026-11-30): it holds a sender of the connection's write
+            // path, which the connection's close waits on, so it is aborted
+            // when the task's future is dropped, an abort at the link's end
+            // included, and it ends of itself once that path is closed.
             let ticker = {
                 let progress = progress.clone();
                 let tx = tx.clone();
                 let transfer = transfer.clone();
-                tokio::spawn(async move {
+                AbortOnDrop(tokio::spawn(async move {
                     let mut every =
                         tokio::time::interval(Duration::from_secs(TRANSFER_PROGRESS_SECS));
                     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                     loop {
                         every.tick().await;
-                        if let Some(files) = progress.take_changed() {
-                            let _ = tx.try_send(FromClient::TransferProgress {
-                                transfer: transfer.clone(),
-                                files,
-                            });
+                        if tx.is_closed() {
+                            return;
+                        }
+                        if let Some(files) = progress.take_changed()
+                            && let Err(mpsc::error::TrySendError::Closed(_)) =
+                                tx.try_send(FromClient::TransferProgress {
+                                    transfer: transfer.clone(),
+                                    files,
+                                })
+                        {
+                            return;
                         }
                     }
-                })
+                }))
             };
             let agent = link.config().agent.clone();
             let done = lay(
                 &link, &agent, &cache, &transfer, &ticket, &described, pace, &progress,
             )
             .await;
-            ticker.abort();
+            drop(ticker);
             if let Some(files) = progress.take_changed() {
                 let _ = tx.try_send(FromClient::TransferProgress {
                     transfer: transfer.clone(),
@@ -209,6 +220,16 @@ impl TransferSlot {
             task.abort();
             tracing::info!("{transfer} ends with its connection; its partials are kept");
         }
+    }
+}
+
+/// **A task aborted when this is dropped**, so a task spawned apart ends
+/// with the future that holds it.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

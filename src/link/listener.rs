@@ -524,6 +524,12 @@ struct LiveConnection {
     /// **Why it takes none**, the hello's `no_transfer` word where it gave
     /// one of [`no_transfer::ALL`].
     no_transfer: Option<String>,
+    /// **Set under the live map's lock when the teardown begins** (Spec
+    /// 8.3), before the transfer's loss is taken: a transfer is never asked
+    /// of a connection whose teardown has begun, so no transfer can be
+    /// bound to an incarnation whose loss was already taken and wait out
+    /// its bound.
+    torn: bool,
     /// **Each verb ask's record, by its ask** (Spec 2.13, 7.2): the verb
     /// asked and its first record, where the ask is audited. The
     /// connection task's own, filled before the frame enters the channel
@@ -1045,6 +1051,9 @@ pub enum AskPoint {
     /// Not an ask's: a connection's teardown written and its row released,
     /// its in-flight acts not yet raised.
     AfterTeardown,
+    /// Not an ask's: an admin connection's teardown past its transfer's
+    /// loss, its live entry not yet removed.
+    AfterTransferLoss,
 }
 
 /// A test's stop in a person's ask: reached, then released.
@@ -1354,9 +1363,13 @@ async fn land_transfer_end(
     outcome: &str,
     reason: Option<String>,
     files: Vec<crate::link::frames::TransferFile>,
+    plan: &crate::store::transfer::Plan,
 ) -> crate::link::transfers::TransferEnd {
     use crate::link::transfers::TransferEnd;
-    match store.land_transfer(transfer, outcome, reason, &files).await {
+    match store
+        .land_transfer(transfer, outcome, reason, &files, plan)
+        .await
+    {
         Ok(Some(landed)) => TransferEnd::Done {
             outcome: landed.state,
             reason: landed.reason,
@@ -1962,14 +1975,12 @@ impl Listener {
         transfer: &str,
         described: crate::link::frames::Described,
     ) -> Result<oneshot::Receiver<crate::link::transfers::TransferEnd>, TransferAskError> {
-        let blobs: BTreeSet<String> = described
-            .models
-            .iter()
-            .flat_map(|models| models.values())
-            .flat_map(|model| model.files.iter().map(|f| f.blob.clone()))
-            .collect();
+        let plan = crate::store::transfer::plan_of(&described);
         let live = self.inner.live.lock().unwrap();
-        let connection = match live.get(&(agent.clone(), Plane::Admin)).filter(|c| c.ready) {
+        let connection = match live
+            .get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready && !c.torn)
+        {
             None => return Err(TransferAskError::NotConnected),
             Some(c) if !c.takes_transfer => {
                 return Err(TransferAskError::NotOffered(c.no_transfer.clone()));
@@ -1987,7 +1998,7 @@ impl Listener {
                 transfer,
                 connection.incarnation,
                 &ticket,
-                blobs,
+                plan,
                 transfer_bound(&self.inner),
                 end_tx,
             )
@@ -3778,6 +3789,15 @@ impl Inner {
 
     /// Remove the connection from the live map if it is still the one
     /// installed for its plane. Answers whether it was.
+    /// **The live entry of `incarnation` marked torn**, so no transfer is
+    /// asked of it (Spec 8.3); an entry of another incarnation is left.
+    fn mark_torn(&self, key: &(AgentId, Plane), incarnation: i64) {
+        let mut live = self.live.lock().unwrap();
+        if let Some(c) = live.get_mut(key).filter(|c| c.incarnation == incarnation) {
+            c.torn = true;
+        }
+    }
+
     fn remove_if_mine(&self, key: &(AgentId, Plane), incarnation: i64) -> bool {
         let mut live = self.live.lock().unwrap();
         if live.get(key).map(|c| c.incarnation) == Some(incarnation) {
@@ -5852,6 +5872,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         close_shows,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
+                        torn: false,
                         asks: asks.clone(),
                         claims: Arc::new(Mutex::new(HashMap::new())),
                         person_slots: Arc::new(tokio::sync::Semaphore::new(PERSON_SLOTS)),
@@ -6176,12 +6197,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     ) {
                         // **Landed before Confirm hears it** (Spec 8.3), in
                         // a task of its own so the connection reads on.
-                        Some(waiter) => {
+                        Some((waiter, plan)) => {
                             let store = inner.store.clone();
                             tokio::spawn(async move {
-                                let end =
-                                    land_transfer_end(&store, &transfer, &outcome, reason, files)
-                                        .await;
+                                let end = land_transfer_end(
+                                    &store, &transfer, &outcome, reason, files, &plan,
+                                )
+                                .await;
                                 let _ = waiter.send(end);
                             });
                         }
@@ -6889,7 +6911,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         .await;
     }
     // **A transfer ends with the connection that carried it** (Spec 8.3),
-    // and its ticket with it.
+    // and its ticket with it. The entry is marked torn first, under the
+    // live map's lock, which `ask_transfer` holds across its check and its
+    // begin: a transfer begun before the mark is taken by the loss below,
+    // and none begins after it.
+    if plane == Plane::Admin {
+        inner.mark_torn(&key, incarnation);
+    }
     if plane == Plane::Admin
         && let Some((transfer, waiter)) = inner
             .asked_transfers
@@ -6898,6 +6926,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         let why = format!("the admin link ended ({reason})");
         end_transfer_row(&inner.store, &transfer, &why).await;
         let _ = waiter.send(crate::link::transfers::TransferEnd::Lost(why));
+    }
+    #[cfg(test)]
+    if plane == Plane::Admin {
+        inner.pause_at(AskPoint::AfterTransferLoss).await;
     }
 
     // **Contact lost, raised where the entry comes out, under the row's

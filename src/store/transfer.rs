@@ -8,10 +8,12 @@
 //! restart. These writes are the server's, about a transfer an audited post
 //! began, and carry no audit record of their own.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Row, Transaction};
 
-use crate::link::frames::{TransferFile, transfer_result};
+use crate::link::frames::{Described, TransferFile, transfer_result};
 use crate::store::Store;
 
 /// One transfer's row and its file rows.
@@ -25,7 +27,77 @@ pub struct Transfer {
     /// `running`, `done`, `failed` or `ended`.
     pub state: String,
     pub reason: Option<String>,
+    /// **Why Confirm wrote no tuple after a `done`** (the fix round of
+    /// 2026-11-30): the refusal the tuple's write answered, which the page
+    /// draws with the way back.
+    pub tuple_refused: Option<String>,
     pub files: Vec<TransferFile>,
+}
+
+/// **One path of a transfer's plan**, as Confirm described it to the box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    pub blob: String,
+    pub bytes: u64,
+    /// Absent while a file kept in git is still downloading; the box plans
+    /// no transfer then, so a `done` over such a path compares the rest.
+    pub sha256: Option<String>,
+}
+
+/// **A transfer's plan, by path** (Spec 8.3): what `done` must cover
+/// exactly.
+pub type Plan = BTreeMap<String, Planned>;
+
+/// **The plan a description sends**: every file of every role's pick, by
+/// its path under the models place, as admin-con names it in its end.
+pub fn plan_of(described: &Described) -> Plan {
+    described
+        .models
+        .iter()
+        .flat_map(|models| models.values())
+        .flat_map(|model| model.files.iter())
+        .map(|f| {
+            (
+                f.path.clone(),
+                Planned {
+                    blob: f.blob.clone(),
+                    bytes: f.bytes,
+                    sha256: f.sha256.clone(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// **Whether the box's paths are the plan's, exactly**: each path named
+/// once, of the plan, with its blob, its size and its SHA-256, and every
+/// path of the plan named. The refusal names the first path that is not.
+fn covered(files: &[TransferFile], plan: &Plan) -> Result<(), String> {
+    let mut named = BTreeSet::new();
+    for f in files {
+        let Some(planned) = plan.get(&f.path) else {
+            return Err(format!(
+                "the box named {}, which is not a path of the plan",
+                f.path
+            ));
+        };
+        if !named.insert(f.path.as_str()) {
+            return Err(format!("the box named {} twice", f.path));
+        }
+        if f.blob != planned.blob
+            || f.bytes != planned.bytes
+            || (planned.sha256.is_some() && f.sha256 != planned.sha256)
+        {
+            return Err(format!(
+                "the box's {} is not the plan's file: its blob, size or SHA-256 differs",
+                f.path
+            ));
+        }
+    }
+    match plan.keys().find(|path| !named.contains(path.as_str())) {
+        Some(path) => Err(format!("the box named no result for {path}")),
+        None => Ok(()),
+    }
 }
 
 /// **A transfer already runs for the setup** (Spec 6.2, step 5).
@@ -44,22 +116,27 @@ pub struct Landed {
 pub const TRANSFER_FILES_BOUND: usize = 1024;
 
 /// **The outcome a box's end lands as** (Spec 8.3): `done` only where the
-/// box said `done`, named at least one path, and every path is `found` or
-/// `pulled`; anything else is `failed` with a reason.
-fn judged(outcome: &str, reason: Option<String>, files: &[TransferFile]) -> Landed {
+/// box said `done`, named at least one path, every path is `found` or
+/// `pulled`, and its paths are the plan's exactly ([`covered`]); anything
+/// else is `failed` with a reason. The server never takes the box's word
+/// for `done` over a short or a foreign list.
+fn judged(outcome: &str, reason: Option<String>, files: &[TransferFile], plan: &Plan) -> Landed {
     let every_right = !files.is_empty()
         && files
             .iter()
             .all(|f| f.result == transfer_result::FOUND || f.result == transfer_result::PULLED);
-    if outcome == "done" && every_right {
+    let coverage = covered(files, plan);
+    if outcome == "done" && every_right && coverage.is_ok() {
         return Landed {
             state: "done".to_owned(),
             reason: None,
         };
     }
     let reason = reason.filter(|r| !r.is_empty()).unwrap_or_else(|| {
-        if outcome == "done" {
+        if outcome == "done" && !every_right {
             "the box said done but named a path not on the disk".to_owned()
+        } else if outcome == "done" {
+            coverage.err().unwrap_or_default()
         } else {
             match files.iter().find(|f| f.result == transfer_result::FAILED) {
                 Some(f) => format!("{} failed", f.path),
@@ -124,8 +201,9 @@ impl Store {
         outcome: &str,
         reason: Option<String>,
         files: &[TransferFile],
+        plan: &Plan,
     ) -> anyhow::Result<Option<Landed>> {
-        let landed = judged(outcome, reason, files);
+        let landed = judged(outcome, reason, files, plan);
         if files.len() <= TRANSFER_FILES_BOUND {
             match self.land_with_files(transfer_id, &landed, files).await {
                 Ok(done) => return Ok(done.then_some(landed)),
@@ -182,6 +260,22 @@ impl Store {
         }
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// **The tuple's refusal after a `done`, recorded on its transfer**
+    /// (the fix round of 2026-11-30), so the page draws it: written once,
+    /// on a `done` row alone.
+    pub async fn refuse_tuple(&self, transfer_id: &str, why: &str) -> anyhow::Result<bool> {
+        Ok(sqlx::query(
+            "UPDATE setup_transfer SET tuple_refused = $2 \
+             WHERE transfer_id = $1 AND state = 'done' AND tuple_refused IS NULL",
+        )
+        .bind(transfer_id)
+        .bind(why)
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            == 1)
     }
 
     /// **A running transfer ended** `ended`, with why: its connection
@@ -245,7 +339,8 @@ impl Store {
     /// **The setup's latest transfer** with its file rows, by path.
     pub async fn transfer_of(&self, setup_id: &str) -> anyhow::Result<Option<Transfer>> {
         let Some(row) = sqlx::query(
-            "SELECT transfer_id, setup_id, asked_by, asked_at, finished_at, state, reason \
+            "SELECT transfer_id, setup_id, asked_by, asked_at, finished_at, state, reason, \
+             tuple_refused \
              FROM setup_transfer WHERE setup_id = $1 \
              ORDER BY asked_at DESC, transfer_id DESC LIMIT 1",
         )
@@ -281,6 +376,7 @@ impl Store {
             finished_at: row.get("finished_at"),
             state: row.get("state"),
             reason: row.get("reason"),
+            tuple_refused: row.get("tuple_refused"),
             files,
         }))
     }
@@ -314,24 +410,88 @@ mod tests {
             path: path.to_owned(),
             blob: "a".repeat(64),
             bytes: 1,
-            sha256: None,
+            sha256: Some("c".repeat(64)),
             result: result.to_owned(),
             reason: None,
         }
+    }
+
+    /// The plan of `paths`, each of the blob, size and SHA-256 `file` gives.
+    fn plan(paths: &[&str]) -> Plan {
+        paths
+            .iter()
+            .map(|p| {
+                (
+                    (*p).to_owned(),
+                    Planned {
+                        blob: "a".repeat(64),
+                        bytes: 1,
+                        sha256: Some("c".repeat(64)),
+                    },
+                )
+            })
+            .collect()
     }
 
     /// **`done` lands only where every path is on the disk**: a box that
     /// says done over a failed path, or over no path, lands `failed`.
     #[test]
     fn done_lands_only_where_every_path_is_on_the_disk() {
+        let ab = plan(&["a", "b"]);
         let right = [file("a", "found"), file("b", "pulled")];
-        assert_eq!(judged("done", None, &right).state, "done");
+        assert_eq!(judged("done", None, &right, &ab).state, "done");
         let one_failed = [file("a", "found"), file("b", "failed")];
-        assert_eq!(judged("done", None, &one_failed).state, "failed");
-        assert_eq!(judged("done", None, &[]).state, "failed");
-        let said = judged("failed", None, &one_failed);
+        assert_eq!(judged("done", None, &one_failed, &ab).state, "failed");
+        assert_eq!(judged("done", None, &[], &ab).state, "failed");
+        let said = judged("failed", None, &one_failed, &ab);
         assert_eq!(said.reason.as_deref(), Some("b failed"));
-        let given = judged("failed", Some("no space".to_owned()), &one_failed);
+        let given = judged("failed", Some("no space".to_owned()), &one_failed, &ab);
         assert_eq!(given.reason.as_deref(), Some("no space"));
+    }
+
+    /// **`done` covers the plan exactly** (the fix round of 2026-11-30):
+    /// a short list, a path outside the plan, a path named twice and a path
+    /// whose blob, size or SHA-256 is not the plan's each land `failed`,
+    /// naming the path.
+    ///
+    /// Perturbation: take the box's word for `done`, and the short list
+    /// lands `done`.
+    #[test]
+    fn done_covers_the_plan_exactly() {
+        let ab = plan(&["a", "b"]);
+        let short = [file("a", "found")];
+        let landed = judged("done", None, &short, &ab);
+        assert_eq!(
+            (landed.state.as_str(), landed.reason.as_deref()),
+            ("failed", Some("the box named no result for b"))
+        );
+        let foreign = [file("a", "found"), file("b", "found"), file("z", "pulled")];
+        let landed = judged("done", None, &foreign, &ab);
+        assert_eq!(
+            landed.reason.as_deref(),
+            Some("the box named z, which is not a path of the plan")
+        );
+        let twice = [file("a", "found"), file("a", "found"), file("b", "found")];
+        assert_eq!(
+            judged("done", None, &twice, &ab).reason.as_deref(),
+            Some("the box named a twice")
+        );
+        for change in [
+            |f: &mut TransferFile| f.blob = "b".repeat(64),
+            |f: &mut TransferFile| f.bytes = 2,
+            |f: &mut TransferFile| f.sha256 = Some("d".repeat(64)),
+        ] {
+            let mut changed = [file("a", "found"), file("b", "found")];
+            assert_eq!(judged("done", None, &changed, &ab).state, "done");
+            change(&mut changed[1]);
+            let landed = judged("done", None, &changed, &ab);
+            assert_eq!(landed.state, "failed");
+            assert!(
+                landed
+                    .reason
+                    .unwrap()
+                    .contains("the box's b is not the plan's file")
+            );
+        }
     }
 }

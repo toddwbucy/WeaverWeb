@@ -18,7 +18,7 @@ use crate::link::frames::{
     Described, FromClient, Plane, Refusal, SetupAsk, ToClient, TransferFile, TransferProgress,
     capability,
 };
-use crate::link::listener::{TransferAskError, TransferOffer};
+use crate::link::listener::{AskPoint, TransferAskError, TransferOffer};
 use crate::link::transfers::TransferEnd;
 use crate::setup_pull_tests::{decoder_files, ready, refusal, replace_part, served, split, zeros};
 use crate::store::{AgentId, Store};
@@ -131,12 +131,32 @@ async fn asked(
     (transfer, end)
 }
 
-fn file(path: &str, blob: &str, bytes: u64, result: &str) -> TransferFile {
+/// **Every path of the plan as admin-con names it in its end**: the
+/// described file's path under the models place, its blob, size and
+/// SHA-256, each with `result`.
+fn reported(described: &Described, result: &str) -> Vec<TransferFile> {
+    described
+        .models
+        .iter()
+        .flat_map(|models| models.values())
+        .flat_map(|model| model.files.iter())
+        .map(|f| TransferFile {
+            path: f.path.clone(),
+            blob: f.blob.clone(),
+            bytes: f.bytes,
+            sha256: f.sha256.clone(),
+            result: result.to_owned(),
+            reason: None,
+        })
+        .collect()
+}
+
+fn file(path: &str, blob: &str, sha256: &str, bytes: u64, result: &str) -> TransferFile {
     TransferFile {
         path: path.to_owned(),
         blob: blob.to_owned(),
         bytes,
-        sha256: Some(blob.to_owned()),
+        sha256: Some(sha256.to_owned()),
         result: result.to_owned(),
         reason: (result == "failed").then(|| "mismatch".to_owned()),
     }
@@ -222,10 +242,7 @@ async fn a_ticket_admits_a_pull_beside_the_live_link_and_nothing_else_does() {
         transfer: transfer.clone(),
         outcome: "done".to_owned(),
         reason: None,
-        files: files
-            .iter()
-            .map(|(path, blob, _, bytes)| file(path, blob, *bytes, "pulled"))
-            .collect(),
+        files: reported(&described, "pulled"),
     });
     match tokio::time::timeout(Duration::from_secs(10), end).await {
         Ok(Ok(TransferEnd::Done { outcome, .. })) => assert_eq!(outcome, "done"),
@@ -428,10 +445,110 @@ async fn a_transfer_is_asked_only_where_offered_and_ends_with_its_link() {
     );
 }
 
+/// **No transfer is asked of an admin connection whose teardown has begun**
+/// (Spec 8.3; the fix round of 2026-11-30): the teardown held past its
+/// transfer's loss, its live entry still standing and still read as
+/// offering the transfer, a transfer asked then is refused `not_connected`,
+/// never bound to the dying incarnation to wait out its bound with no form
+/// on the page.
+///
+/// Perturbation: mark no entry torn, and the ask is taken and its waiter
+/// hears nothing.
+#[tokio::test]
+async fn no_transfer_is_asked_of_a_connection_whose_teardown_began() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let con = admin_con(&config, &[capability::TRANSFER], None).await;
+    let (reached, release) = rig.listener().pause_ask_at(AskPoint::AfterTransferLoss);
+    drop(con);
+    tokio::time::timeout(Duration::from_secs(10), reached.notified())
+        .await
+        .expect("the teardown did not reach its transfer's loss");
+    assert_eq!(
+        rig.listener().transfer_offer(&agent),
+        TransferOffer::Offered,
+        "the window is not the one between the loss and the entry's removal"
+    );
+    let transfer = s.mint_key("tr").await.unwrap();
+    let ada = person(s, "ada").await;
+    s.begin_transfer(&transfer, &setup, &ada)
+        .await
+        .unwrap()
+        .unwrap();
+    let described = s.described(&agent, &fingerprint).await.unwrap().unwrap();
+    let asked = rig
+        .listener()
+        .ask_transfer(&agent, &setup, &transfer, described)
+        .map(|_| ());
+    release.notify_one();
+    assert_eq!(asked, Err(TransferAskError::NotConnected));
+}
+
+/// **admin-con's progress ticker ends with its transfer** (Spec 8.3; the
+/// fix round of 2026-11-30): a transfer run by admin-con's slot, its file's
+/// read held at the listener so the transfer stands mid-copy and its ticker
+/// runs, is ended as a lost link ends it; within five seconds no sender of
+/// the connection's write path is left, so the connection's close waits on
+/// nothing.
+///
+/// Perturbation: spawn the ticker apart with no guard, and its sender
+/// outlives the transfer.
+#[tokio::test]
+async fn a_transfers_ticker_ends_with_it() {
+    use crate::link::admin_con::AdminConConfig;
+    use crate::link::transfer_box::TransferSlot;
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    let (transfer, _end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, ticket, described) = next_transfer(&mut con).await;
+    let models = crate::test_dir::tempdir().unwrap();
+    let slot = TransferSlot::paced(
+        Some(models.path().to_path_buf()),
+        crate::setup_pull_tests::PACE,
+    );
+    let link = AdminConConfig::load(&on_box.path().join("admin-con.toml"))
+        .unwrap()
+        .link;
+    slot.at_hello(&link).unwrap();
+    let hold = rig.listener().read_hold();
+    hold.keep_all();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    slot.start(tx, transfer, ticket, *described).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while hold.arrived() == 0 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the transfer never reached a read"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    slot.end();
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        while rx.recv().await.is_some() {}
+    })
+    .await;
+    hold.open();
+    assert!(
+        closed.is_ok(),
+        "a sender of the connection's write path outlived its transfer"
+    );
+    drop(con);
+}
+
 /// **admin-con's end is landed before Confirm hears it, and `done` only
 /// where every path is right** (Spec 8.3, 6.2): an end saying done over a
 /// failed path lands `failed` with its file rows, and the waiter hears
-/// `failed`; an end whose report the store refuses lands `failed` saying
+/// `failed`; a `done` leaving a path of the plan out lands `failed` naming
+/// it; an end whose report the store refuses lands `failed` saying
 /// so, with no file rows; and a restart's start ends a running transfer.
 ///
 /// Perturbations: tell the waiter before landing, and the row still runs
@@ -449,11 +566,8 @@ async fn a_transfers_end_is_landed_first_and_done_only_where_every_path_is_right
     let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
 
     let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
-    let _ = next_transfer(&mut con).await;
-    let mut said: Vec<TransferFile> = files
-        .iter()
-        .map(|(path, blob, _, bytes)| file(path, blob, *bytes, "found"))
-        .collect();
+    let (_, _, described) = next_transfer(&mut con).await;
+    let mut said = reported(&described, "found");
     said[1].result = "failed".to_owned();
     said[1].reason = Some("mismatch".to_owned());
     con.send(FromClient::TransferDone {
@@ -476,13 +590,38 @@ async fn a_transfers_end_is_landed_first_and_done_only_where_every_path_is_right
     assert_eq!(row.files.len(), files.len());
     assert_eq!(row.files.iter().filter(|f| f.result == "failed").count(), 1);
 
+    // **A short list is not `done`** (the fix round of 2026-11-30): the
+    // plan the listener kept with the transfer names the path left out.
+    let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, _, described) = next_transfer(&mut con).await;
+    let mut short = reported(&described, "found");
+    let left_out = short.remove(0);
+    con.send(FromClient::TransferDone {
+        transfer: transfer.clone(),
+        outcome: "done".to_owned(),
+        reason: None,
+        files: short,
+    });
+    match tokio::time::timeout(Duration::from_secs(10), end).await {
+        Ok(Ok(TransferEnd::Done {
+            outcome, reason, ..
+        })) => {
+            assert_eq!(outcome, "failed");
+            assert_eq!(
+                reason,
+                Some(format!("the box named no result for {}", left_out.path))
+            );
+        }
+        other => panic!("expected the end, got {other:?}"),
+    }
+
     let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
     let _ = next_transfer(&mut con).await;
     con.send(FromClient::TransferDone {
         transfer: transfer.clone(),
         outcome: "done".to_owned(),
         reason: None,
-        files: vec![file("a", "not a blob", 1, "pulled")],
+        files: vec![file("a", "not a blob", "not a digest", 1, "pulled")],
     });
     match tokio::time::timeout(Duration::from_secs(10), end).await {
         Ok(Ok(TransferEnd::Done {

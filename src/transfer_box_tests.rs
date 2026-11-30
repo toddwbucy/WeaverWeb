@@ -21,6 +21,7 @@ use crate::link::admin_con::{self, AdminConConfig, NoVerbs};
 use crate::link::client::{Backoff, LinkStatus};
 use crate::link::frames::{TransferFile, no_transfer};
 use crate::link::listener::TransferOffer;
+use crate::link::setup_pull::Pace;
 use crate::link::transfers::TransferEnd;
 use crate::setup_models_tests::{ended, pick, post_pick, pull_of};
 use crate::setup_pull_tests::{
@@ -53,6 +54,16 @@ async fn admin_con_on(
     on_box: &Path,
     models: Option<&Path>,
 ) -> (Running, AgentId, String) {
+    admin_con_on_paced(rig, on_box, models, PACE).await
+}
+
+/// As [`admin_con_on`], its transfer at `pace`.
+async fn admin_con_on_paced(
+    rig: &crate::setup_tests::Rig,
+    on_box: &Path,
+    models: Option<&Path>,
+    pace: Pace,
+) -> (Running, AgentId, String) {
     let path = on_box.join("admin-con.toml");
     if let Some(models) = models {
         use std::io::Write;
@@ -72,7 +83,7 @@ async fn admin_con_on(
     }
     let mut cfg = AdminConConfig::load(&path).unwrap();
     cfg.stop_grace = Duration::from_secs(5);
-    cfg.transfer_pace = PACE;
+    cfg.transfer_pace = pace;
     let agent: AgentId = cfg.link.agent_id.parse().unwrap();
     let fingerprint: String =
         sqlx::query_scalar("SELECT admin_fingerprint FROM agent WHERE agent_id = $1")
@@ -104,6 +115,17 @@ async fn transferred(
     fingerprint: &str,
     setup: &str,
 ) -> (String, Option<String>, Vec<TransferFile>) {
+    transferred_within(rig, agent, fingerprint, setup, Duration::from_secs(60)).await
+}
+
+/// As [`transferred`], waiting at most `bound` for its end.
+async fn transferred_within(
+    rig: &crate::setup_tests::Rig,
+    agent: &AgentId,
+    fingerprint: &str,
+    setup: &str,
+    bound: Duration,
+) -> (String, Option<String>, Vec<TransferFile>) {
     let s = rig.store();
     let transfer = s.mint_key("tr").await.unwrap();
     let ada: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
@@ -119,7 +141,7 @@ async fn transferred(
         .listener()
         .ask_transfer(agent, setup, &transfer, described)
         .unwrap();
-    match tokio::time::timeout(Duration::from_secs(60), end).await {
+    match tokio::time::timeout(bound, end).await {
         Ok(Ok(TransferEnd::Done {
             outcome,
             reason,
@@ -554,5 +576,119 @@ async fn admin_con_offers_the_transfer_only_where_its_place_stands() {
         rig.listener().transfer_offer(&agent),
         TransferOffer::NotOffered(Some(no_transfer::NOT_CONFIGURED.to_owned()))
     );
+    admin_con.stop().await;
+}
+
+/// The process's peak resident set, in KiB (`VmHWM`).
+fn peak_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap()
+}
+
+/// **A large part transfers whole, and its throughput and peak memory are
+/// measured** (Spec 8.3, the brief's child 5): the decoder's first part is
+/// replaced, in the store and in the console's cache, by `WWT_TRANSFER_MIB`
+/// MiB (64 by default) of pseudo-random bytes, and the transfer is asked as
+/// Confirm asks it, through the real listener and the real admin-con with
+/// the default pace. The part lands whole under its SHA-256 and is read
+/// back through its snapshot link. The process's peak resident set is
+/// reset before the transfer (`clear_refs`) and read after it; the run
+/// prints the time, the throughput and the peak's growth: this machine's
+/// loopback through TLS, the console and the box in one process, not an
+/// appliance's. Where `WWT_TRANSFER_MIB` is set, the run is a measurement
+/// run alone, and the peak's growth must stay under 256 MiB, whatever the
+/// part's size: the bytes stream and are never held whole.
+#[tokio::test]
+async fn a_large_part_transfers_whole_and_its_throughput_and_peak_are_measured() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let measuring = std::env::var("WWT_TRANSFER_MIB").ok();
+    let mib: u64 = measuring
+        .as_deref()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64);
+    let size = mib << 20;
+    let (path, sha256) = crate::setup_pull_tests::replace_part(
+        &rig,
+        &setup,
+        0,
+        size,
+        crate::setup_pull_tests::pseudo_random(mib),
+    )
+    .await;
+    let models = crate::test_dir::tempdir().unwrap();
+    let (admin_con, agent, fingerprint) =
+        admin_con_on_paced(&rig, on_box.path(), Some(models.path()), Pace::default()).await;
+
+    std::fs::write("/proc/self/clear_refs", b"5").unwrap();
+    let before = peak_kib();
+    let started = std::time::Instant::now();
+    let (outcome, reason, files) = transferred_within(
+        &rig,
+        &agent,
+        &fingerprint,
+        &setup,
+        Duration::from_secs(1800),
+    )
+    .await;
+    let took = started.elapsed();
+    let grew = peak_kib().saturating_sub(before);
+    assert_eq!((outcome.as_str(), reason), ("done", None), "{files:?}");
+    assert!(files.iter().all(|f| f.result == "pulled"), "{files:?}");
+    let blob = blob_at(models.path(), &sha256);
+    assert_eq!(std::fs::metadata(&blob).unwrap().len(), size);
+    // **Its bytes, not its length alone** (the fix round of 2026-11-30):
+    // the placed blob hashes to its name, read in 1 MiB pieces.
+    {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let mut placed = std::fs::File::open(&blob).unwrap();
+        let mut hasher = Sha256::new();
+        let mut piece = vec![0u8; 1 << 20];
+        loop {
+            let n = placed.read(&mut piece).unwrap();
+            if n == 0 {
+                break;
+            }
+            hasher.update(&piece[..n]);
+        }
+        let hashed: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(hashed, sha256, "the placed blob does not hash to its name");
+    }
+    let commit = decoder_commit(rig.store(), &setup).await;
+    let in_snapshot = path
+        .rsplit_once(&format!("{commit}/"))
+        .map_or(path.as_str(), |p| p.1);
+    let linked = models.path().join(format!(
+        "models--org--split/snapshots/{commit}/{in_snapshot}"
+    ));
+    assert_eq!(
+        std::fs::canonicalize(&linked).unwrap(),
+        std::fs::canonicalize(&blob).unwrap()
+    );
+    eprintln!(
+        "measured: the transfer took {:.3} s for {mib} MiB and the small part, {:.1} MiB/s, \
+         the peak resident set grew {:.1} MiB, over loopback TLS, the console and the box in \
+         one process",
+        took.as_secs_f64(),
+        mib as f64 / took.as_secs_f64(),
+        grew as f64 / 1024.0
+    );
+    if measuring.is_some() {
+        assert!(
+            grew < 256 << 10,
+            "the peak grew {grew} KiB for {mib} MiB: the part was held, not streamed"
+        );
+    }
     admin_con.stop().await;
 }

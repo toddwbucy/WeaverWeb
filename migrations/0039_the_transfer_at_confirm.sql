@@ -19,6 +19,9 @@ CREATE TABLE setup_transfer (
     state IS NOT NULL AND state IN ('running', 'done', 'failed', 'ended')
   ),
   reason TEXT,
+  -- Why Confirm wrote no tuple after this transfer's `done`: the refusal
+  -- the tuple's write answered, drawn on the page with the way back.
+  tuple_refused TEXT CHECK (tuple_refused IS NULL OR state = 'done'),
   CONSTRAINT setup_transfer_ends_once CHECK (
     state IS NOT NULL AND ((state = 'running') = (finished_at IS NULL))
   ),

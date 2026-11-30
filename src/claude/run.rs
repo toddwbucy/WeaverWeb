@@ -392,28 +392,8 @@ impl Runner {
         end
     }
 
-    /// **The group ended, whatever its leader did**: `SIGTERM` to it, then,
-    /// once the leader is reaped and no member stands, done; otherwise
-    /// `SIGKILL` to the group when the grace passes, the leader exited or
-    /// not, and the leader reaped.
     async fn end_group(&self, child: &mut Child, group: Option<libc::pid_t>) {
-        let Some(group) = group else {
-            return;
-        };
-        signal_group(group, libc::SIGTERM);
-        let until = tokio::time::Instant::now() + self.bounds.stop_grace;
-        loop {
-            let reaped = matches!(child.try_wait(), Ok(Some(_)));
-            if reaped && !group_stands(group) {
-                return;
-            }
-            if tokio::time::Instant::now() >= until {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        signal_group(group, libc::SIGKILL);
-        let _ = child.wait().await;
+        end_group(child, group, self.bounds.stop_grace).await;
     }
 
     /// **`run`**: a kept run's state and what it wrote.
@@ -668,6 +648,31 @@ async fn keep(mut stream: impl tokio::io::AsyncRead + Unpin, kept: Arc<Mutex<Vec
             }
         }
     }
+}
+
+/// **A child's process group ended, whatever its leader did**: `SIGTERM`
+/// to it, then, once the leader is reaped and no member stands, done;
+/// otherwise `SIGKILL` to the group when `grace` passes, the leader exited
+/// or not, and the leader reaped. `weaver-claude`'s runs and
+/// `weaver-wire-test`'s tests end alike.
+pub(crate) async fn end_group(child: &mut Child, group: Option<libc::pid_t>, grace: Duration) {
+    let Some(group) = group else {
+        return;
+    };
+    signal_group(group, libc::SIGTERM);
+    let until = tokio::time::Instant::now() + grace;
+    loop {
+        let reaped = matches!(child.try_wait(), Ok(Some(_)));
+        if reaped && !group_stands(group) {
+            return;
+        }
+        if tokio::time::Instant::now() >= until {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    signal_group(group, libc::SIGKILL);
+    let _ = child.wait().await;
 }
 
 /// `signal` sent to the process group `group`, the child's, which it

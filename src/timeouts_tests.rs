@@ -72,6 +72,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/claude/credential.rs", "check_key", Reads), // the API key's token count, which writes nothing
     ("src/claude/service.rs", "read_ask", Socket),    // an ask's line, the connection ended past it
     ("src/claude/service.rs", "write_answer", Socket), // an answer's line, the connection ended past it
+    ("src/claude/tester.rs", "run", Reads), // the output's read past the test's end, dropped at the bound
+    ("src/claude/tester.rs", "python_version", Reads), // the Python's version, the child killed past it
     ("src/hugging_face/base_identity.rs", "work", Reads), // the idle hasher's wait for its word
     ("src/hugging_face/mod.rs", "api_get", Reads),     // a read of Hugging Face's API
     ("src/hugging_face/mod.rs", "header", Reads),      // a header's range read

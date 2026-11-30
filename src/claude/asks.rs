@@ -93,6 +93,26 @@ pub struct Primitive {
     pub why: String,
 }
 
+/// **`weaver-wire-test`'s one ask** (Spec 2.16): a draft's test run, the
+/// draft named by its name alone.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TestAsk {
+    Test { draft: String },
+}
+
+/// How a draft's test ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestState {
+    /// Exit 0.
+    Passed,
+    /// Another exit, or ended by a signal of its own.
+    Failed,
+    /// Ended at the test's bound.
+    Cut,
+}
+
 /// **An answer**, by its one member's name.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,6 +136,17 @@ pub enum Answer {
         missing: Vec<Primitive>,
     },
     Credential(Status),
+    /// A draft's test, run: its end, its exit, its time, and the tail of
+    /// its output, standard output and error together, with the count of
+    /// every byte it wrote.
+    Tested {
+        draft: String,
+        state: TestState,
+        exit: Option<i32>,
+        millis: u64,
+        output: String,
+        output_bytes: u64,
+    },
     Refused {
         word: String,
         message: String,

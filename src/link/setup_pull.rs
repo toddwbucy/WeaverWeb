@@ -213,8 +213,9 @@ enum Found {
     /// The blob stands and hashes to its SHA-256, seen as this inode at this
     /// size and these times before it was hashed.
     Present(Seen),
-    /// A partial of this many bytes, hashed again, to resume.
-    Partial(u64, Box<Hasher>),
+    /// A partial of this many bytes, hashed again, to resume, seen as this
+    /// inode at this size and these times before it was hashed.
+    Partial(u64, Box<Hasher>, Seen),
     /// Nothing yet.
     Missing,
 }
@@ -259,6 +260,35 @@ fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::
     };
     match dir.open(&blob.name, libc::O_PATH, 0) {
         Ok(file) if Seen::of(&file.metadata()?) == seen => return Ok(Found::Present(seen)),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    found(cache, Some(&dir), blob)
+}
+
+/// **A partial looked at again before it resumes** (#258's fourth review):
+/// as a present blob is, since the hours an earlier blob's transfer takes
+/// leave its folder or its partial time to go. Where the partial stands as
+/// the file step 2 hashed, unchanged, it resumes from the offset and hasher
+/// step 2 found; otherwise it is found again, so a partial gone, its folder
+/// with it or not, starts at offset zero with a fresh hasher, never asking
+/// the console for an offset no partial holds.
+fn partial_again(
+    cache: &Cache,
+    root: &Dir,
+    blob: &Blob,
+    held: u64,
+    hasher: Box<Hasher>,
+    seen: Seen,
+) -> anyhow::Result<Found> {
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+        return Ok(Found::Missing);
+    };
+    match dir.open(&partial_name(blob), libc::O_PATH, 0) {
+        Ok(file) if Seen::of(&file.metadata()?) == seen => {
+            return Ok(Found::Partial(held, hasher, seen));
+        }
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
@@ -312,13 +342,14 @@ fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found>
                 return Ok(Found::Missing);
             }
             let mut file = dir.open(&name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            let meta = file.metadata()?;
             anyhow::ensure!(
-                file.metadata()?.is_file(),
+                meta.is_file(),
                 "{} stands and is not a regular file",
                 partial.display()
             );
             let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
-            resumed(&partial, read, hasher, blob.bytes)
+            resumed(&partial, read, hasher, blob.bytes, Seen::of(&meta))
         }
         Some(Standing::Link | Standing::Other) => {
             anyhow::bail!("{} stands and is not a regular file", partial.display())
@@ -447,13 +478,28 @@ impl Drop for UnlinksFail {
 /// no more than its blob's: a partial that grew past them between its
 /// length's check and its hash is not the command's to trust, and is a
 /// fault, left as it is.
-fn resumed(partial: &Path, read: u64, hasher: Hasher, bytes: u64) -> anyhow::Result<Found> {
+fn resumed(
+    partial: &Path,
+    read: u64,
+    hasher: Hasher,
+    bytes: u64,
+    seen: Seen,
+) -> anyhow::Result<Found> {
     anyhow::ensure!(
         read <= bytes,
         "{} grew past its blob's {bytes} bytes while it was read; it is left as it is",
         partial.display()
     );
-    Ok(Found::Partial(read, Box::new(hasher)))
+    Ok(Found::Partial(read, Box::new(hasher), seen))
+}
+
+/// What a blob in this state still needs written.
+fn need(blob: &Blob, state: &Found) -> u64 {
+    match state {
+        Found::Present(_) => 0,
+        Found::Partial(held, _, _) => blob.bytes.saturating_sub(*held),
+        Found::Missing => blob.bytes,
+    }
 }
 
 /// **A snapshot's place, free for the box's link** (Spec 8.3): nothing
@@ -700,11 +746,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     let left: u64 = blobs
         .iter()
         .zip(&states)
-        .map(|(blob, state)| match state {
-            Found::Present(_) => 0,
-            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
-            Found::Missing => blob.bytes,
-        })
+        .map(|(blob, state)| need(blob, state))
         .sum();
     // Every blob not standing whole has its folder made, an empty one's
     // too, though it adds nothing to the room (#258's second review's own
@@ -745,58 +787,70 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     let needs: Vec<u64> = blobs
         .iter()
         .zip(&states)
-        .map(|(blob, state)| match state {
-            Found::Present(_) => 0,
-            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
-            Found::Missing => blob.bytes,
-        })
+        .map(|(blob, state)| need(blob, state))
         .collect();
     let (mut present, mut pulled, mut sent_all) = (0usize, 0usize, 0u64);
     let mut failed: Option<String> = None;
     for (i, (blob, state)) in blobs.iter().zip(states).enumerate() {
-        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
+        // **The folder made where it went since step 3** (#258's fourth
+        // review), the room for what is fetched into it checked first: at
+        // step 3 for a blob unchanged since, and below for one looked at
+        // again and changed.
+        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
             Ok(Some(dir)) => Ok(dir),
             Ok(None) => Err(Fetched::Fault(
-                format!("{}: the blobs folder no longer stands", blob.paths[0].path),
+                format!("{}: the blobs folder could not be made", blob.paths[0].path),
                 0,
             )),
             Err(e) => Err(Fetched::Fault(format!("{e:#}"), 0)),
         };
-        let state = match state {
+        // A blob found present or partial at step 2 is looked at again, and
+        // one changed since is checked against the room with every later
+        // blob's need (the code review of #258's third round, the Planner's
+        // point 8 and #258's fourth review).
+        let looked = match state {
+            Found::Missing => Ok((Found::Missing, false)),
             Found::Present(seen) => {
                 #[cfg(test)]
                 before_recheck(into);
-                present_again(&cache, &root, blob, seen).and_then(|state| {
-                    let need = match &state {
-                        Found::Present(_) => return Ok(state),
-                        Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
-                        Found::Missing => blob.bytes,
-                    };
-                    // The room first, then the folder, as at step 3.
-                    let left = needs[i + 1..]
-                        .iter()
-                        .try_fold(need, |sum, later| sum.checked_add(*later))
-                        .ok_or_else(|| anyhow::anyhow!("the bytes left pass a u64"))?;
-                    let free = root.free_space()?;
-                    anyhow::ensure!(
-                        free >= left,
-                        "it is gone or changed since step 2, and {} has {free} bytes free with {left} left to write; it was not fetched again",
-                        into.display()
-                    );
-                    root.walk(&blobs_rel(&cache, blob)?, true)?
-                        .ok_or_else(|| anyhow::anyhow!("the blobs folder could not be made"))?;
-                    Ok(state)
+                present_again(&cache, &root, blob, seen).map(|state| {
+                    let same = matches!(state, Found::Present(now) if now == seen);
+                    (state, !same)
                 })
             }
-            other => Ok(other),
+            Found::Partial(held, hasher, seen) => {
+                #[cfg(test)]
+                before_recheck(into);
+                partial_again(&cache, &root, blob, held, hasher, seen).map(|state| {
+                    let same =
+                        matches!(&state, Found::Partial(h, _, now) if *h == held && *now == seen);
+                    (state, !same)
+                })
+            }
         };
+        let state = looked.and_then(|(state, changed)| {
+            let need = need(blob, &state);
+            if changed && need > 0 {
+                let left = needs[i + 1..]
+                    .iter()
+                    .try_fold(need, |sum, later| sum.checked_add(*later))
+                    .ok_or_else(|| anyhow::anyhow!("the bytes left pass a u64"))?;
+                let free = root.free_space()?;
+                anyhow::ensure!(
+                    free >= left,
+                    "it is gone or changed since step 2, and {} has {free} bytes free with {left} left to write; it was not fetched again",
+                    into.display()
+                );
+            }
+            Ok(state)
+        });
         let fetched = match state {
             Err(e) => Some(Fetched::Fault(
                 format!("{}: looked at again: {e:#}", blob.paths[0].path),
                 0,
             )),
             Ok(Found::Present(_)) => None,
-            Ok(Found::Partial(held, hasher)) => Some(match dir() {
+            Ok(Found::Partial(held, hasher, _)) => Some(match dir() {
                 Ok(dir) => fetch(&link, &agent, &cache, &dir, blob, held, *hasher, pace).await,
                 Err(fault) => fault,
             }),
@@ -1206,7 +1260,14 @@ mod tests {
     fn a_partial_that_grew_past_its_blob_is_refused() {
         let partial = Path::new("blobs/x.incomplete");
         let hasher = || Hasher::new(7, false);
-        let err = match resumed(partial, 8, hasher(), 7) {
+        let seen = Seen {
+            dev: 0,
+            ino: 0,
+            size: 0,
+            mtime: (0, 0),
+            ctime: (0, 0),
+        };
+        let err = match resumed(partial, 8, hasher(), 7, seen) {
             Err(e) => format!("{e:#}"),
             Ok(_) => panic!("a partial of 8 bytes was resumed for a blob of 7"),
         };
@@ -1215,12 +1276,12 @@ mod tests {
             "{err}"
         );
         assert!(matches!(
-            resumed(partial, 7, hasher(), 7),
-            Ok(Found::Partial(7, _))
+            resumed(partial, 7, hasher(), 7, seen),
+            Ok(Found::Partial(7, _, _))
         ));
         assert!(matches!(
-            resumed(partial, 3, hasher(), 7),
-            Ok(Found::Partial(3, _))
+            resumed(partial, 3, hasher(), 7, seen),
+            Ok(Found::Partial(3, _, _))
         ));
     }
 

@@ -85,6 +85,8 @@ mod survey_tests;
 #[cfg(test)]
 mod test_dir;
 #[cfg(test)]
+mod test_hold;
+#[cfg(test)]
 mod test_log;
 #[cfg(test)]
 mod timeouts_tests;

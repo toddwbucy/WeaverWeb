@@ -249,14 +249,14 @@ impl Seen {
 /// 8.3; #258's third review): step 2 hashed it, and earlier blobs may have
 /// taken hours to transfer since. Where it stands as the file step 2 saw,
 /// unchanged, it is still present and is not read again; otherwise it is
-/// found again, hashed or resumed or missing, and fetched as any other blob,
-/// its folder made again where it went with it (the code review of #258's
-/// third round). What is left is the moment between this look and the
-/// link.
+/// found again, hashed or resumed or missing, and fetched as any other blob
+/// (a folder gone with it is missing, made again by the caller once the
+/// room is checked; the Planner's point 8 of 2026-11-30). What is left is
+/// the moment between this look and the link.
 fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::Result<Found> {
-    let dir = root
-        .walk(&blobs_rel(cache, blob)?, true)?
-        .ok_or_else(|| anyhow::anyhow!("the blobs folder could not be made"))?;
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+        return Ok(Found::Missing);
+    };
     match dir.open(&blob.name, libc::O_PATH, 0) {
         Ok(file) if Seen::of(&file.metadata()?) == seen => return Ok(Found::Present(seen)),
         Ok(_) => {}
@@ -772,13 +772,19 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                         Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
                         Found::Missing => blob.bytes,
                     };
-                    let left = need + needs[i + 1..].iter().sum::<u64>();
+                    // The room first, then the folder, as at step 3.
+                    let left = needs[i + 1..]
+                        .iter()
+                        .try_fold(need, |sum, later| sum.checked_add(*later))
+                        .ok_or_else(|| anyhow::anyhow!("the bytes left pass a u64"))?;
                     let free = root.free_space()?;
                     anyhow::ensure!(
                         free >= left,
                         "it is gone or changed since step 2, and {} has {free} bytes free with {left} left to write; it was not fetched again",
                         into.display()
                     );
+                    root.walk(&blobs_rel(&cache, blob)?, true)?
+                        .ok_or_else(|| anyhow::anyhow!("the blobs folder could not be made"))?;
                     Ok(state)
                 })
             }

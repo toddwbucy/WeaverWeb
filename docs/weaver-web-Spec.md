@@ -8026,10 +8026,14 @@ ended.
 The silence bound governs each write of the bytes behind it, **and each read of the
 cache file behind them**: a read runs in a blocking thread holding one of four read
 permits until it returns, and a read past the bound ends the transfer, its claim and its
-transfer permit going then, while its thread keeps its read permit. A transfer waits for
-a read permit within the same bound, so a healthy one waits out a read that returns
-late, and one that finds every permit held by stalled reads past it ends; stalled reads
-cannot pile up. No deadline covers the whole file. **A credential's close is watched from the
+transfer permit going then, while its thread keeps its read permit. **One deadline, the
+silence bound from the wait's start, covers a read permit's wait and its read
+together**, so the box never hears nothing for longer than that bound: a healthy
+transfer waits out a read that returns late, and one that finds every permit held by
+stalled reads past it ends; stalled reads cannot pile up. **The first read's permit is
+taken before the `serving` line**, so where stalled reads hold all four the ask is
+refused `busy`, which the box retries, and is never sent a line it would wait a bound
+behind. No deadline covers the whole file. **A credential's close is watched from the
 ask's claim**: a revoke while the store's approval or the cache's open is pending answers
 the ask `not_live` then, and the close is read again before the `serving` line is handed
 to the connection's writer, so a credential closed by then is sent neither the line nor a
@@ -8050,13 +8054,17 @@ as the connection it would judge stands on the same fingerprint, and the connect
 closed only on a read that finds its credential no longer live. A read the register does
 not answer within ten seconds is one it could not read. One worker reads them, from the
 backoff's first step again when a sweep adds a row. A row stays waiting until it is
-settled, and the worker's end, a panic included, starts another where rows still wait.
+settled, and the worker's end, a panic included, starts another where rows still wait,
+at the backoff the ended worker had reached, so a worker that ends at every pass still
+backs off.
 **The sweep runs on a task of its own**, after the re-subscription, so the channel's
 loop never waits on it and a notification arriving during a sweep closes its credential
 at once. One sweep runs at a time: a loss of the channel during a sweep makes it run
 once more after, the losses coalescing; a sweep's end, a panic included, starts another
-where one was asked meanwhile. The listener's stop aborts a running sweep with its other
-tasks, before the lock goes, and starts none after. A revoke that lands between the hello's lookup and the claim finds no
+where one was asked meanwhile. **The listener's stop aborts its workers with its other
+tasks, before the lock goes**: the sweep, the retry worker and the teardowns'
+reconciliation each start under one lock and none once the stop has marked it, so none
+runs or starts after the stop. A revoke that lands between the hello's lookup and the claim finds no
 claim to close, and needs none: every setup ask re-reads its credential, live on its row,
 in its own transaction after the claim is held (the pull's lookup, the describe and the
 report alike), and is refused `not_live`. Past it,
@@ -8094,8 +8102,8 @@ having read and written nothing.
    **Before a found blob's links are written**, at step 6's place in its turn, it is
    looked at again: where it stands as the file step 2 hashed (its inode, size and
    times), it is not read again; where it is gone or changed it is found again, as at
-   this step, its folder made again where it went too, and fetched where it is not
-   whole, after the free space is checked against its bytes and every later blob's, so
+   this step, and fetched where it is not whole, after the free space is checked against
+   its bytes and every later blob's and then its folder made again where it went, so
    no link is written to a blob removed while earlier files transferred.
 3. The free space under `--into` is checked against the bytes left, less what each
    partial holds, before any byte.
@@ -8571,10 +8579,10 @@ two connectors report.
 | the `serving` line is written by the setup's deadline or not at all (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_serving_line_is_written_by_the_setup_deadline_or_not_at_all`: the line's write held past a 500 ms deadline, the ask waited for at the writer's held write, the box hears no `serving`; bound the line by the silence bound, and the late line is served (measured 2026-11-29) |
 | a credential's close ends a pull's ask while its approval or open waits, `not_live`, and one read before the hand-over keeps a closed credential from its `serving` line (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_credentials_close_ends_a_pulls_ask_while_it_waits`: with the approval stalled, then the open, the close answers each ask `not_live` within a second, sent only once the stall's hook says it began; wait for either whatever the close, and the ask is answered at the deadline or the open's end (measured 2026-11-29; the hook's entry waited for since 2026-11-30) |
 | the sweep's retry worker, ended by a panic with rows waiting, starts another, and the reconnect sweep runs on a task of its own, one at a time, so a notification during it closes at once (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_panicked_retry_worker_hands_its_rows_to_a_new_one`, the worker panicking at its first pass and no later sweep, the permit is freed within 1.5 s, short of the rig's four-second silence bound; let the guard lower the flag alone, or leave it unarmed, and it is held (this replaces the second review's `a_retry_worker_that_panics_lets_a_later_sweep_retry`). `a_revoke_notified_during_a_reconnect_sweep_closes_at_once`, each sweep read held three seconds, a revoke raised during the sweep frees the permit within a second, and two more losses during it make two passes in all, never two at once; await the sweep in the channel's loop, and the revoke waits out the read (each measured 2026-11-30) |
-| the `serving` line's deadline is read before its write is polled, and each cache read is bounded by the silence bound under a read permit it holds until it returns (section 8.3) | perturbations in `src/link/listener.rs`'s `transfer_tests`: `a_serving_line_past_its_deadline_is_never_written`, a sink that takes every byte at once, a past deadline writes nothing and ends `Late`, a deadline ahead writes everything; bound the line by tokio's `timeout_at`, and the late line is written. `a_stalled_cache_read_ends_its_transfer_at_the_bound`, a read held two seconds under a 200 ms bound ends the transfer within a second with its transfer permit free and its read permit held, a second transfer ends `ReadsHeld` at its bound, a third whose bound outlasts the read waits and streams whole, and a three-chunk file streams whole; read without the bound, and the transfer waits out the read (each measured 2026-11-30) |
+| the `serving` line's deadline is read before its write is polled, and each cache read is bounded by the silence bound under a read permit it holds until it returns (section 8.3) | perturbations in `src/link/listener.rs`'s `transfer_tests`: `a_serving_line_past_its_deadline_is_never_written`, a sink that takes every byte at once, a past deadline writes nothing and ends `Late`, a deadline ahead writes everything; bound the line by tokio's `timeout_at`, and the late line is written. `one_deadline_covers_the_permits_wait_and_the_read`, the permit held 150 ms and the read 150 ms under a 200 ms bound, the transfer ends `ReadStalled`; give the wait and the read a bound each, and it streams whole. `a_stalled_cache_read_ends_its_transfer_at_the_bound`, a read held two seconds under a 200 ms bound ends the transfer within a second with its transfer permit free and its read permit held, a second transfer ends `ReadsHeld` at its bound, a third whose bound outlasts the read waits and streams whole, and a three-chunk file streams whole; read without the bound, and the transfer waits out the read (each measured 2026-11-30) |
 | a blob found present is looked at again before its links are written, and fetched where it is gone (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_present_blob_gone_before_its_link_is_pulled_again`: the first blob removed after step 2 found it, the pull fetches it, its path reads the part's bytes, `pulled`, and with the whole blobs folder removed both are fetched, `done`; link without looking again, and the path dangles, counted `present`; look again without making the folder, and the pull ends `fault` (measured 2026-11-30) |
-| the listener's stop aborts a running reconnect sweep before the lock goes (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_listeners_stop_takes_a_running_sweep_with_it`: a sweep holding its read three seconds, the stop returns within two and the sweep has ended; leave the sweep out of the stop, and it runs on (measured 2026-11-30) |
-| a row a sweep fails again while the retry worker reads it stays waiting, so the worker's own settled read does not remove it (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_row_failed_again_while_the_worker_reads_it_is_kept`: the worker's read answering `live` and held a second, the credential revoked and a second sweep failing the row during the hold, the permit is freed within two seconds; let the sweep leave a waiting row as it is, and the worker removes it while the permit is held (measured 2026-11-30) |
+| the listener's stop aborts its workers before the lock goes, and none starts after it; a retry worker that ends at every pass still backs off; an ask finding every read permit held is refused `busy` before its `serving` line (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `the_listeners_stop_takes_a_running_sweep_with_it`, a sweep holding its read three seconds and asked again, the stop returns within two, the sweep has ended and no pass follows; leave the sweep out of the stop, and it runs on; let a sweep start whatever the stop, and the aborted sweep's guard starts one. `a_worker_that_panics_on_every_pass_backs_off`, the worker panicking at every pass passes at most eight times in two seconds; restart each worker at the first step, and it passes about forty. `an_ask_is_refused_busy_while_stalled_reads_hold_every_permit`, the four read permits held, an ask is refused `busy`, and served once they go; take no permit before the line, and it is served (each measured 2026-11-30) |
+| a row a sweep fails again while the retry worker reads it stays waiting, so the worker's own settled read does not remove it (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_row_failed_again_while_the_worker_reads_it_is_kept`: the worker's read answering `live` and held a second (a hold no sweep read takes, so its signal is the worker's), the credential revoked and a second sweep failing the row during the hold, the permit is freed within two seconds; let the sweep leave a waiting row as it is, and the worker removes it while the permit is held (measured 2026-11-30) |
 | a write stalled past the silence bound drops the transfer and lets its slot go (section 8.3) | **owed**: a reader that stops reading sees the connection dropped within the silence bound, and its slot is let go; write with no bound, and the stalled transfer holds its slot |
 | at most four transfers run at once (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `at_most_four_transfers_run_at_once`: with three of the transfers' permits held, as three transfers in flight hold them, a pull is served, with four held it is refused `busy`, and once they are let go it is served; allow eight, and the pull beside four held is served (measured 2026-11-29). One box holds one setup connection at a time, so the bound binds across boxes |
 | a transfer ends with its connection: at the listener's halt it ends at once, and a connection task aborted takes its writer with it, so no transfer streams on with its permit past the credential's claim (section 8.3) | perturbations in `src/setup_pull_tests.rs`, with a box holding a 32 MiB transfer open and reading nothing: `a_halt_ends_a_transfer_in_flight_and_lets_its_permit_go`, the orderly stop returns within two seconds with the permit free; wait for the writer whatever the halt, and the stop waits on the writer's silence bound; `an_aborted_connection_takes_its_transfer_with_it`, every connection task aborted with no halt frees the permit within a second; let the writer's handle go without aborting it, and the permit is held past that second (each measured 2026-11-29) |

@@ -1,4 +1,4 @@
-//! conforms: web-every-setup-pane-carries-its-stage-backing-and-status
+//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-start-page-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //!
@@ -312,8 +312,9 @@ pub(crate) async fn paired(s: &Store, setup: &str) {
 }
 
 /// The stage mark of Declare's panes, and of Provision's.
+/// The stage mark the setup's pages carried until the operator's walk notes
+/// of 2026-11-29, which no pane of them carries now.
 pub(crate) const DECLARE: &str = r#"<span class="stage"><b>1</b> Declare</span>"#;
-pub(crate) const PROVISION: &str = r#"<span class="stage"><b>2</b> Provision</span>"#;
 
 pub(crate) async fn setups(s: &Store) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM agent_setup")
@@ -377,22 +378,13 @@ fn tags<'a>(html: &'a str, kind: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// **The walk**: every pane of `page` carries the stage mark `1 Declare`
-/// (`walk_staged` takes another stage), a backing (`built`, `partly` or `unbuilt`) and a status word in a status
-/// mark (`ok`, `hold` or `fail`) in its header, and a held pane says in its
-/// footer what it waits on and holds no input with a value, no checked box
-/// and no selected option. Each pane that fails, named by its heading and
-/// its fault.
+/// **The walk**: every pane of `page` carries no stage mark (the
+/// operator's walk notes of 2026-11-29), a backing (`built`, `partly` or
+/// `unbuilt`) and a status word in a status mark (`ok`, `hold` or `fail`)
+/// in its header, and a held pane says in its footer what it waits on and
+/// holds no input with a value, no checked box and no selected option. Each
+/// pane that fails, named by its heading and its fault.
 pub(crate) fn walk(page: &str) -> Vec<String> {
-    walk_staged(page, DECLARE)
-}
-
-/// The walk, every pane carrying the stage mark `stage`.
-pub(crate) fn walk_staged(page: &str, stage: &str) -> Vec<String> {
-    let mark = stage
-        .replace(r#"<span class="stage"><b>"#, "")
-        .replace("</b>", "")
-        .replace("</span>", "");
     let mut faults = Vec::new();
     let all = panes(page);
     if all.is_empty() {
@@ -402,8 +394,8 @@ pub(crate) fn walk_staged(page: &str, stage: &str) -> Vec<String> {
         let header = between(pane, "<header>", "</header>").unwrap_or("");
         let name = between(header, "<h2>", "</h2>").unwrap_or("a pane without a heading");
         let mut fault = |why: &str| faults.push(format!("{name}: {why}"));
-        if !header.contains(stage) {
-            fault(&format!("no stage mark {mark}"));
+        if header.contains(r#"<span class="stage">"#) {
+            fault("a stage mark");
         }
         if !["built", "partly", "unbuilt"]
             .iter()
@@ -456,8 +448,8 @@ pub(crate) fn walk_staged(page: &str, stage: &str) -> Vec<String> {
 /// perturbations of the claim, run on every build.
 #[test]
 fn the_walk_names_a_pane_without_a_status_or_with_a_filled_input() {
-    let held = r#"<section class="pane"><header><span class="stage"><b>1</b> Declare</span><h2>Held</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header><div class="body"><p>x</p></div><footer>Waits on the box.</footer></section>"#;
-    let live = r#"<section class="pane"><header><span class="stage"><b>1</b> Declare</span><h2>Live</h2><span class="backing built">built</span><span class="status ok">ok</span></header><div class="body"><input name="a" value="b"></div></section>"#;
+    let held = r#"<section class="pane"><header><h2>Held</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header><div class="body"><p>x</p></div><footer>Waits on the box.</footer></section>"#;
+    let live = r#"<section class="pane"><header><h2>Live</h2><span class="backing built">built</span><span class="status ok">ok</span></header><div class="body"><input name="a" value="b"></div></section>"#;
     assert!(walk(&format!("{held}{live}")).is_empty());
     let unmarked = live.replace(r#"<span class="status ok">ok</span>"#, "");
     assert_eq!(walk(&unmarked), ["Live: no status word"]);
@@ -479,16 +471,10 @@ fn the_walk_names_a_pane_without_a_status_or_with_a_filled_input() {
         walk(&silent),
         ["Held: held, and its footer names nothing it waits on"]
     );
-    let unstaged = live.replace(r#"<span class="stage"><b>1</b> Declare</span>"#, "");
-    assert_eq!(walk(&unstaged), ["Live: no stage mark 1 Declare"]);
+    let staged = live.replace("<header>", &format!("<header>{DECLARE}"));
+    assert_eq!(walk(&staged), ["Live: a stage mark"]);
     let unbacked = live.replace(r#"<span class="backing built">built</span>"#, "");
     assert_eq!(walk(&unbacked), ["Live: no backing"]);
-    assert_eq!(
-        walk_staged(live, PROVISION),
-        ["Live: no stage mark 2 Provision"]
-    );
-    let provisioned = live.replace(DECLARE, PROVISION);
-    assert!(walk_staged(&provisioned, PROVISION).is_empty());
 }
 
 /// **A name outside the start page's rule opens no setup**, held on New
@@ -768,24 +754,27 @@ async fn a_second_open_setup_of_one_name_is_refused() {
     }
 }
 
-/// **Every pane of every page carries its stage, its backing and its
-/// status**, and a held pane names what it waits on with no input holding
-/// a value, over every page of the setup in each state it draws: New
+/// **Every pane of every page carries its backing and its status and no
+/// stage mark, and every page carries at its foot the previous page on the
+/// left, or Start, and the next on the right where its condition holds**
+/// (the operator's walk notes of 2026-11-29), and a held pane names what it
+/// waits on with no input holding a value, over every page of the setup in
+/// each state it draws: New
 /// agent (held, the rig serving no pairing; walked live in
 /// `new_agent_holds_what_an_agent_needs_the_steps_and_one_form`), the Pair
 /// page before
 /// and after its box is paired, as a virtual machine at a loopback address
 /// and with the console at an unspecified one, the directories page with no key and then with one, the
-/// placement and confirm pages with nothing read, and the build page. Every
-/// pane carries `1 Declare`, New agent's pages being the first of stage 1
-/// (the operator's ruling of 2026-11-25). **No page of
+/// placement and confirm pages with nothing read, and the build page. No
+/// page of the setup, New agent and the Pair page among them, carries a
+/// stage mark, on its panes or its rail. **No page of
 /// the setup names a Pairing step**: its rail holds the five pages of the
 /// declaration, Directories first, and the old pairing and drives pages
 /// answer as no route does. **No page waits on the image's setup script**:
 /// none holds "the image's setup script", "first boot" or the held setup
 /// command's pane.
 #[tokio::test]
-async fn every_pane_carries_its_stage_backing_and_status() {
+async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     let cache = crate::test_dir::tempdir().unwrap();
     let Some(rig) = rig_with("127.0.0.1:8081", None, Some(cache.path().to_path_buf())).await else {
         return;
@@ -869,7 +858,7 @@ async fn every_pane_carries_its_stage_backing_and_status() {
     ]
     .iter()
     .map(|t| {
-        rail.find(&format!("</span> {t}"))
+        rail.find(&format!("\">{t}</a>"))
             .unwrap_or_else(|| panic!("{t}: {rail}"))
     })
     .collect();
@@ -881,6 +870,50 @@ async fn every_pane_carries_its_stage_backing_and_status() {
         )),
         "{rail}"
     );
+    // **No stage mark, and the foot**: the previous page on the left, or
+    // Start, and the next after it.
+    let previous = |p: &str| {
+        format!(
+            r#"<a href="/setup/{setup}/{}">Previous: {}</a>"#,
+            p.to_lowercase(),
+            p
+        )
+    };
+    let feet = [
+        format!(r#"<a href="/pair/{setup}">Previous: Pair</a>"#),
+        previous("Directories"),
+        previous("Adapter"),
+        previous("Placement"),
+        previous("Confirm"),
+        previous("Models"),
+    ];
+    for (at, foot) in feet.iter().enumerate() {
+        let pager = between(&walked[at].1, r#"<nav class="pager""#, "</nav>")
+            .unwrap_or_else(|| panic!("{}: no foot", walked[at].0));
+        assert!(pager.contains(foot.as_str()), "{}: {pager}", walked[at].0);
+        if let Some(next) = pager.find("Next: ") {
+            assert!(pager.find("Previous: ").unwrap() < next, "{pager}");
+        }
+    }
+    let start = between(&new_agent[0].1, r#"<nav class="pager""#, "</nav>").unwrap();
+    assert!(
+        start.contains(r#"<span class="start">Start</span>"#),
+        "{start}"
+    );
+    for (uri, page) in &new_agent[1..] {
+        let pager = between(page, r#"<nav class="pager""#, "</nav>").unwrap_or("");
+        assert!(
+            pager.contains(r#"<a href="/pair">Previous: New agent</a>"#),
+            "{uri}: {pager}"
+        );
+    }
+    for (uri, page) in walked.iter().chain(&new_agent) {
+        assert!(
+            !page.contains(r#"<span class="stage">"#),
+            "{uri}: a stage mark"
+        );
+        assert_eq!(page.matches(r#"<nav class="pager""#).count(), 1, "{uri}");
+    }
     for (uri, page) in &walked {
         assert!(!page.contains("Pairing"), "{uri}: {page}");
         assert!(!page.contains(&format!("/setup/{setup}/pairing")), "{uri}");
@@ -913,15 +946,15 @@ async fn every_pane_carries_its_stage_backing_and_status() {
         "{rail}"
     );
     for (at, next) in [
-        (0, "models\">Models"),
-        (1, "adapter\">Adapter"),
-        (5, "placement\">Placement"),
-        (2, "confirm\">Confirm"),
+        (0, "models\">Next: Models"),
+        (1, "adapter\">Next: Adapter"),
+        (5, "placement\">Next: Placement"),
+        (2, "confirm\">Next: Confirm"),
     ] {
         assert!(
             walked[at]
                 .1
-                .contains(&format!(r#"Next: <a href="/setup/{setup}/{next}</a>"#)),
+                .contains(&format!(r#"<a href="/setup/{setup}/{next}</a>"#)),
             "{}: {}",
             walked[at].0,
             walked[at].1

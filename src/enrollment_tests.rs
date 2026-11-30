@@ -487,7 +487,7 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     assert!(pairing.contains("not enrolled"), "{pairing}");
     assert!(
         pairing.contains(&format!(
-            r#"<p class="next">Next: <a href="/setup/{setup}/directories">Directories</a></p>"#
+            r#"<a href="/setup/{setup}/directories">Next: Directories</a>"#
         )),
         "{pairing}"
     );
@@ -3247,7 +3247,7 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     let pairing = page(&rig.app, &location, &ada).await;
     assert!(
         pairing.contains(&format!(
-            r#"<p class="next">Next: <a href="/setup/{setup}/directories">Directories</a></p>"#
+            r#"<a href="/setup/{setup}/directories">Next: Directories</a>"#
         )),
         "{pairing}"
     );

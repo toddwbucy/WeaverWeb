@@ -103,9 +103,9 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
     ("src/link/listener.rs", "write_transfer", Reads), // a read permit, a semaphore
     ("src/link/listener.rs", "write_transfer", Join), // a cache read, its thread not cancelled
-    ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the silence bound
-    ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the silence bound
-    ("src/link/listener.rs", "start_doors", Reads), // the lock's ping
+    ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the chunk's deadline
+    ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the last chunk's deadline
+    ("src/link/listener.rs", "start_doors", Reads),     // the lock's ping
     ("src/link/listener.rs", "record_ask", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "ask", Channel),
     ("src/link/listener.rs", "ask_held", Reads), // the held asks' semaphore

@@ -276,7 +276,7 @@ impl std::fmt::Display for Ended {
         match self {
             Ended::Complete => f.write_str("complete"),
             Ended::Stalled => f.write_str(
-                "a chunk was not written within its deadline (the silence bound from the chunk's start, its read included), dropped",
+                "a chunk was not written, or the last one flushed, within its deadline (the silence bound from the chunk's start, its read included), dropped",
             ),
             Ended::PeerGone(why) => write!(f, "the box went away: {why}"),
             Ended::Unread(why) => write!(f, "the cache file failed: {why}"),
@@ -1466,7 +1466,7 @@ impl Listener {
                     (tx, Mutex::new(Some(rx)))
                 },
                 #[cfg(test)]
-                losses_taken: crate::test_hold::Hold::new(),
+                losses_taken: crate::test_hold::Hold::new("losses_taken"),
                 #[cfg(test)]
                 sweep_passes: AtomicU64::new(0),
                 #[cfg(test)]
@@ -1474,23 +1474,23 @@ impl Listener {
                 #[cfg(test)]
                 sweeps_at_once: AtomicU64::new(0),
                 #[cfg(test)]
-                read_hold: crate::test_hold::Hold::new(),
+                read_hold: crate::test_hold::Hold::new("read_hold"),
                 #[cfg(test)]
-                sweep_read_hold: crate::test_hold::Hold::new(),
+                sweep_read_hold: crate::test_hold::Hold::new("sweep_read_hold"),
                 #[cfg(test)]
-                worker_read_hold: crate::test_hold::Hold::new(),
+                worker_read_hold: crate::test_hold::Hold::new("worker_read_hold"),
                 #[cfg(test)]
-                setup_stalls: crate::test_hold::Hold::new(),
+                setup_stalls: crate::test_hold::Hold::new("setup_stalls"),
                 #[cfg(test)]
-                open_hold: crate::test_hold::Hold::new(),
+                open_hold: crate::test_hold::Hold::new("open_hold"),
                 #[cfg(test)]
-                serving_hold: crate::test_hold::Hold::new(),
+                serving_hold: crate::test_hold::Hold::new("serving_hold"),
                 #[cfg(test)]
-                claim_hold: crate::test_hold::Hold::new(),
+                claim_hold: crate::test_hold::Hold::new("claim_hold"),
                 #[cfg(test)]
-                already_connected: crate::test_hold::Hold::new(),
+                already_connected: crate::test_hold::Hold::new("already_connected"),
                 #[cfg(test)]
-                worker_passes: crate::test_hold::Hold::new(),
+                worker_passes: crate::test_hold::Hold::new("worker_passes"),
                 #[cfg(test)]
                 worker_pass_times: Mutex::new(Vec::new()),
                 #[cfg(test)]
@@ -7167,9 +7167,12 @@ mod transfer_tests {
     /// in its thread, is let go 1.2 s after it is seen reading, so each fits
     /// the bound and the two together pass it. The holds' lengths are
     /// floors: the fixed code ends at its deadline whatever they run to, and
-    /// the perturbed code is caught unless a floor overruns by 800 ms. The transfer ends at the
-    /// one deadline, `ReadStalled` (or `ReadsHeld`, where the permit's
-    /// release itself came late), never streaming whole.
+    /// the perturbed code is caught unless a floor overruns by 800 ms. The
+    /// order the holds see makes the ending certain: a read seen means the
+    /// permit came within the deadline, so the kept read ends it
+    /// `ReadStalled`; a transfer ended before its read was seen waited past
+    /// the deadline for the permit (the permit's floor overran) and ends
+    /// `ReadsHeld`. Neither streams whole.
     ///
     /// Perturbation: give the wait and the read a bound each, and the
     /// transfer streams whole.
@@ -7180,7 +7183,7 @@ mod transfer_tests {
         let ahead = tokio::time::Instant::now() + CEILING;
         let held = reads.clone().try_acquire_owned().unwrap();
         let (mut t, ended, _dir) = transfer(64, ahead, &transfers, &reads);
-        let (wait, read) = (Hold::new(), Hold::new());
+        let (wait, read) = (Hold::new("permit wait"), Hold::new("read"));
         read.keep_all();
         t.permit_wait = Some(wait.clone());
         t.read_hold = Some(read.clone());
@@ -7190,29 +7193,30 @@ mod transfer_tests {
         wait.arrival(1).await;
         tokio::time::sleep(Duration::from_millis(1200)).await;
         drop(held);
-        tokio::select! {
+        let read_seen = tokio::select! {
             () = read.arrival(1) => {
                 tokio::time::sleep(Duration::from_millis(1200)).await;
                 read.open();
+                true
             }
-            _ = &mut writing => {}
-        }
+            _ = &mut writing => false,
+        };
         read.open();
         let _ = writing.await;
         let ended = ended.await.unwrap().ended;
-        assert!(
-            matches!(ended, Ended::ReadStalled | Ended::ReadsHeld),
-            "{ended:?}"
-        );
+        if read_seen {
+            assert!(matches!(ended, Ended::ReadStalled), "{ended:?}");
+        } else {
+            assert!(matches!(ended, Ended::ReadsHeld), "{ended:?}");
+        }
     }
 
     /// **One deadline covers a chunk's read and its write** (#258's fourth
     /// review): under a bound of two seconds, the read, kept in its thread,
     /// is let go 1.2 s after it is seen reading, and the box reads nothing
     /// until 1.2 s after that, so the chunk's write waits on a full socket.
-    /// The waits are floors, as in the test above.
-    /// The transfer ends at the one deadline, `Stalled` (or `ReadStalled`,
-    /// where the read's release itself came late), never streaming whole.
+    /// The waits are floors, as in the test above. The transfer ends at the
+    /// one deadline, never streaming whole.
     ///
     /// Perturbation: give the write a bound of its own, and the transfer
     /// streams whole.
@@ -7222,7 +7226,7 @@ mod transfer_tests {
         let reads = Arc::new(tokio::sync::Semaphore::new(1));
         let ahead = tokio::time::Instant::now() + CEILING;
         let (mut t, ended, _dir) = transfer(64, ahead, &transfers, &reads);
-        let read = Hold::new();
+        let read = Hold::new("read");
         read.keep_all();
         t.read_hold = Some(read.clone());
         // Room for the line alone, so the chunk's write waits for the box.
@@ -7241,6 +7245,12 @@ mod transfer_tests {
         writing.await.unwrap();
         let _ = reading.await;
         let ended = ended.await.unwrap().ended;
+        // Two endings stand, since no hold can show which side of the
+        // deadline the read's release fell: the deadline starts at the
+        // chunk's start, before the read is seen, and only a clock tells
+        // whether the 1.2 s floor ran past it. Within it the write waits on
+        // the full socket and ends `Stalled`; past it the read ends
+        // `ReadStalled`. The perturbation streams whole either way.
         assert!(
             matches!(ended, Ended::Stalled | Ended::ReadStalled),
             "{ended:?}"
@@ -7267,7 +7277,7 @@ mod transfer_tests {
         let reads = Arc::new(tokio::sync::Semaphore::new(1));
         let ahead = tokio::time::Instant::now() + 2 * CEILING;
         let bound = Duration::from_millis(200);
-        let read = Hold::new();
+        let read = Hold::new("read");
         read.keep(1);
         let (mut stalled, ended, _dir) = transfer(64, ahead, &transfers, &reads);
         stalled.read_hold = Some(read.clone());
@@ -7296,7 +7306,7 @@ mod transfer_tests {
         // A transfer seen waiting for its permit gets it when the stalled
         // read returns, and streams whole (the code review of #258's third
         // round).
-        let wait = Hold::new();
+        let wait = Hold::new("permit wait");
         let (mut waits, ended, _dir) = transfer(64, ahead, &transfers, &reads);
         waits.permit_wait = Some(wait.clone());
         let writing = tokio::spawn(async move {

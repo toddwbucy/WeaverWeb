@@ -24,16 +24,27 @@ struct State {
     released: u64,
 }
 
-#[derive(Default)]
+/// How long a kept arrival waits to be let go before it fails the test:
+/// past every test's ceiling, so a test that fails before it lets a kept
+/// arrival go still ends, a runtime's end waiting for its blocking threads.
+const KEPT_LIMIT: Duration = Duration::from_secs(60);
+
 pub struct Hold {
+    /// The hold's name, in every line it fails a test with.
+    name: &'static str,
     state: Mutex<State>,
     changed: Condvar,
     notify: tokio::sync::Notify,
 }
 
 impl Hold {
-    pub fn new() -> std::sync::Arc<Hold> {
-        std::sync::Arc::new(Hold::default())
+    pub fn new(name: &'static str) -> std::sync::Arc<Hold> {
+        std::sync::Arc::new(Hold {
+            name,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            notify: tokio::sync::Notify::new(),
+        })
     }
 
     /// Keep the next `n` arrivals.
@@ -46,10 +57,12 @@ impl Hold {
         self.keep(u64::MAX);
     }
 
-    /// Let one kept arrival go, the earliest still kept.
+    /// Let one kept arrival go, the earliest still kept. A release given
+    /// before its arrival is counted, and the arrival it is for passes
+    /// when it comes, never kept for good.
     pub fn release_one(&self) {
         let mut state = self.state.lock().unwrap();
-        state.released = (state.released + 1).min(state.kept);
+        state.released += 1;
         drop(state);
         self.bump();
     }
@@ -58,7 +71,7 @@ impl Hold {
     pub fn open(&self) {
         let mut state = self.state.lock().unwrap();
         state.keep = 0;
-        state.released = state.kept;
+        state.released = state.released.max(state.kept);
         drop(state);
         self.bump();
     }
@@ -73,27 +86,37 @@ impl Hold {
         let reached = tokio::time::timeout(CEILING, self.until(|s| s.arrived >= n)).await;
         assert!(
             reached.is_ok(),
-            "arrival {n} did not come within {CEILING:?}"
+            "the {} hold: arrival {n} did not come within {CEILING:?}",
+            self.name
         );
     }
 
     /// The code under test's side: count the arrival and, where it is to be
-    /// kept, wait until the test lets it go.
+    /// kept, wait until the test lets it go, failing the test past
+    /// `KEPT_LIMIT` rather than running on as though let go.
     pub async fn pass(&self) {
         let Some(ticket) = self.arrive() else { return };
-        self.until(|s| s.released >= ticket).await;
+        let released = tokio::time::timeout(KEPT_LIMIT, self.until(|s| s.released >= ticket)).await;
+        assert!(
+            released.is_ok(),
+            "the {} hold: arrival {ticket} kept past {KEPT_LIMIT:?}, never let go",
+            self.name
+        );
     }
 
-    /// As [`Hold::pass`], on a blocking thread, which gives the wait up at
-    /// six ceilings: a runtime's end waits for its blocking threads, so a
-    /// test that fails before it lets a kept thread go would never end.
+    /// As [`Hold::pass`], on a blocking thread.
     pub fn pass_blocking(&self) {
         let Some(ticket) = self.arrive() else { return };
         let state = self.state.lock().unwrap();
-        let _released = self
+        let (_state, waited) = self
             .changed
-            .wait_timeout_while(state, 6 * CEILING, |s| s.released < ticket)
+            .wait_timeout_while(state, KEPT_LIMIT, |s| s.released < ticket)
             .unwrap();
+        assert!(
+            !waited.timed_out(),
+            "the {} hold: arrival {ticket} kept past {KEPT_LIMIT:?}, never let go",
+            self.name
+        );
     }
 
     fn arrive(&self) -> Option<u64> {
@@ -161,7 +184,7 @@ mod tests {
     /// let go by its own release.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn arrivals_and_releases_are_counted() {
-        let hold = Hold::new();
+        let hold = Hold::new("test");
         hold.keep(2);
         let (a, b) = (hold.clone(), hold.clone());
         let first = tokio::spawn(async move { a.pass().await });
@@ -173,5 +196,18 @@ mod tests {
         hold.release_one();
         first.await.unwrap();
         second.await.unwrap();
+    }
+
+    /// A release given before its arrival is counted: the arrival it is
+    /// for passes when it comes.
+    #[tokio::test]
+    async fn a_release_given_early_lets_its_arrival_pass() {
+        let hold = Hold::new("test");
+        hold.keep(1);
+        hold.release_one();
+        tokio::time::timeout(CEILING, hold.pass())
+            .await
+            .expect("the early release let its arrival pass");
+        assert_eq!(hold.arrived(), 1);
     }
 }

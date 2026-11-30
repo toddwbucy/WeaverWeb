@@ -1,7 +1,10 @@
 {#- The setup's downloads and the base's identity (Spec 6.2), the page's
     own and the fragment it re-fetches every 3 s: each pull, each of its
     files by name and every file in all, as bytes done of the size, a
-    whole percentage and a bar, a <progress> element, so no script. -#}
+    whole percentage and a bar, a <progress> element, so no script. A
+    queued pull says its place; a part found on this server shows a
+    provisional mark at once and never a download's bar while its SHA-256
+    is checked (the operator's ruling of 2026-11-29). -#}
 {%- if pulls.pulls.is_empty() %}
 <p>No download has been asked for this setup.</p>
 {%- else %}
@@ -9,9 +12,13 @@
   <thead><tr><th>Download</th><th>State</th><th>Done</th><th>Progress</th></tr></thead>
   <tbody>
   {%- for p in pulls.pulls %}
-  <tr><th>The {{ p.role }}, <span class="mono">{{ p.pull_id }}</span></th><td><span class="status {{ p.hue }}">{{ p.state }}</span>{% if let Some(reason) = p.reason %} <span class="note read">{{ reason }}</span>{% endif %}</td><td>{{ p.progress.done }} of {{ p.progress.size }}, {{ p.progress.percent }}%</td><td><progress value="{{ p.progress.value }}" max="{{ p.progress.max }}">{{ p.progress.percent }}%</progress></td></tr>
+  <tr><th>The {{ p.role }}, <span class="mono">{{ p.pull_id }}</span></th><td><span class="status {{ p.hue }}">{{ p.state }}</span>{% if let Some(reason) = p.reason %} <span class="note read">{{ reason }}</span>{% endif %}{% if let Some(note) = p.note %} <span class="note read">{{ note }}</span>{% endif %}</td>{% if p.checking %}<td colspan="2">{{ p.progress.size }}, found on this server</td>{% else %}<td>{{ p.progress.done }} of {{ p.progress.size }}, {{ p.progress.percent }}%</td><td><progress value="{{ p.progress.value }}" max="{{ p.progress.max }}">{{ p.progress.percent }}%</progress></td>{% endif %}</tr>
   {%- for f in p.files %}
+  {%- if f.found.is_some() %}
+  <tr><td class="mono">{{ f.name }}</td><td><span class="status ok">found</span>{% if f.provisional %} <span class="note read">provisional: on this server, its SHA-256 being checked</span>{% else %} <span class="note read">on this server, its SHA-256 checked</span>{% endif %}</td><td colspan="2">{{ f.progress.size }}, nothing downloaded</td></tr>
+  {%- else %}
   <tr><td class="mono">{{ f.name }}</td><td></td><td>{{ f.progress.done }} of {{ f.progress.size }}, {{ f.progress.percent }}%</td><td><progress value="{{ f.progress.value }}" max="{{ f.progress.max }}">{{ f.progress.percent }}%</progress></td></tr>
+  {%- endif %}
   {%- endfor %}
   {%- endfor %}
   <tr><th>In all</th><td></td><td>{{ pulls.total.done }} of {{ pulls.total.size }}, {{ pulls.total.percent }}%</td><td><progress value="{{ pulls.total.value }}" max="{{ pulls.total.max }}">{{ pulls.total.percent }}%</progress></td></tr>

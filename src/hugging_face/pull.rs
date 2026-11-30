@@ -7,9 +7,10 @@
 //! conforms: web-an-admins-cancel-stops-the-running-pull-and-keeps-its-partial
 //!
 //! **The puller** (Spec 2.15): one task that runs the pull the store names
-//! `running`, file after file, and waits for the next ask. One pull runs at
-//! a time, so a pull of one model fills the link alone and the free-space
-//! check stays true. **A pull running when the server stops resumes at the
+//! `running`, file after file, then takes the oldest `queued` one, and waits
+//! for the next ask where none waits. One pull runs at a time, so a pull of
+//! one model fills the link alone and the free-space check stays true, and
+//! an ask never waits for the one that runs. **A pull running when the server stops resumes at the
 //! next start**: the task's first act is to read the running pull, and a
 //! file's partial resumes by range after its bytes are hashed again. **The
 //! account is read again before each file and each retry**, so a pull
@@ -229,7 +230,7 @@ impl Puller {
     /// **An admin's ask of a pull**, after its first record: the rows
     /// written in the admin's transaction with the `ok` outcome, then the
     /// task woken. Refused where no cache is set, where a file's path is out
-    /// of its shape or no file is asked, and where another pull runs.
+    /// of its shape or no file is asked, and where the queue is full.
     #[allow(clippy::too_many_arguments)]
     pub async fn ask(
         &self,
@@ -254,8 +255,8 @@ impl Puller {
     /// record: the setup's pick writes its pull with its role's row in one
     /// transaction (Spec 6.2), and the cache's page writes it alone.
     /// Refused before `write` where no cache is set, where a file's path is
-    /// out of its shape or no file is asked, and by `write` where another
-    /// pull runs. Every answer of `write` wakes the puller.
+    /// out of its shape or no file is asked, and by `write` where the queue
+    /// is full. Every answer of `write` wakes the puller.
     pub async fn ask_with<F, Fut>(
         &self,
         commit: &str,
@@ -293,7 +294,7 @@ impl Puller {
 
 async fn work(inner: Arc<Inner>) {
     loop {
-        match inner.store.running_pull().await {
+        match inner.store.next_pull().await {
             Ok(Some(pull)) => {
                 match run(&inner, &pull).await {
                     Ok(()) => finish(&inner, &pull, None).await,

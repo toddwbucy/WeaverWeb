@@ -104,50 +104,44 @@ fn step_here(setup: &str, slug: &str) -> String {
     format!(r#"<a class="step here" href="/setup/{setup}/{slug}">"#)
 }
 
-/// **The pick refused while a download runs** (the operator's walk of
-/// 2026-11-29): the adapter's pick, while a model's download runs, is the
-/// Adapter page again with its notice saying plainly that the download
-/// still runs and the adapter can be picked once it ends; to htmx, that
-/// notice alone.
+/// **The pick refused past a full queue** (the operator's walk of
+/// 2026-11-29; a pick made while work runs is queued, so a full queue is
+/// the one way a pick meets other downloads as a refusal): the adapter's
+/// pick is the Adapter page again with its notice saying the queue holds
+/// its most; to htmx, that notice alone.
 #[tokio::test]
-async fn a_pick_refused_while_a_download_runs_stays_on_the_adapter_page() {
+async fn a_pick_past_a_full_queue_stays_on_the_adapter_page() {
     let Some((rig, _fake, _base, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
         return;
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
     decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await).await;
-    // The decoder's own download ends first, so the one held below is
-    // the one that runs.
-    let mut waited = 0;
-    while sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM model_pull WHERE state = 'running')",
-    )
-    .fetch_one(&s.pool)
-    .await
-    .unwrap()
-    {
-        waited += 1;
-        assert!(waited < 300, "the decoder's download never ended");
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    // The puller stops, so the row held below runs for as long as the
-    // test asks: a running puller would take it and, with no parts, end it.
+    // The puller stops, so the rows held below wait for as long as the
+    // test asks: a running puller would take each and, with no parts, end
+    // it.
     rig.puller.stop();
-    let held = s.mint_key("mp").await.unwrap();
-    sqlx::query(
-        "INSERT INTO model_pull (pull_id, repository, commit_id, asked_by, state) \
-         VALUES ($1, 'org/other', $2, $3, 'running')",
-    )
-    .bind(&held)
-    .bind("27b350a791e81d9a4d1ddca1c49282e9ec533768")
-    .bind(person_named(s, "ada").await)
-    .execute(&s.pool)
-    .await
-    .unwrap();
+    let ada_id = person_named(s, "ada").await;
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM model_pull WHERE state IN ('queued', 'running')")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+    for _ in queued..crate::store::model_pull::QUEUE_BOUND as i64 {
+        sqlx::query(
+            "INSERT INTO model_pull (pull_id, repository, commit_id, asked_by, state) \
+             VALUES ($1, 'org/other', $2, $3, 'queued')",
+        )
+        .bind(s.mint_key("mp").await.unwrap())
+        .bind("27b350a791e81d9a4d1ddca1c49282e9ec533768")
+        .bind(&ada_id)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    }
     let uri = format!("/setup/{setup}/models");
     let ask = || pick("2", "adapter", "org/adapter", "adapter.gguf", Some("0.5"));
-    let words = "the model's download is still running";
+    let words = "downloads already wait or run, the most the queue holds";
     let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(ask()), &ada).await;
     on_its_page(
         status,
@@ -156,19 +150,8 @@ async fn a_pick_refused_while_a_download_runs_stays_on_the_adapter_page() {
         &step_here(&setup, "adapter"),
         words,
     );
-    let said = notice_of(&body).unwrap();
-    assert!(said.contains(&held), "{said}");
-    assert!(
-        said.contains("the adapter can be picked once it ends"),
-        "{said}"
-    );
     let (status, headers, body) = send_htmx(&rig.app, &uri, ask(), &ada).await;
-    in_place(
-        status,
-        &headers,
-        &body,
-        "the adapter can be picked once it ends",
-    );
+    in_place(status, &headers, &body, words);
 }
 
 /// **The drop refused** with no adapter picked: the Adapter page again,

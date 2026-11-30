@@ -193,6 +193,8 @@ struct RoleRow {
     choice: String,
     pull_id: String,
     pull_state: String,
+    /// Why the pull failed, where it did.
+    pull_reason: Option<String>,
     scale: Option<f64>,
     header: serde_json::Value,
 }
@@ -203,8 +205,30 @@ async fn model_of(
     role: &str,
     row: &RoleRow,
 ) -> anyhow::Result<Result<Model, String>> {
-    if row.pull_state != "verified" {
-        return Ok(Err(format!("the {role}'s pull is {}", row.pull_state)));
+    // **Confirm waits for every queued and running pull** and says so in
+    // words, and a failed check is named with its reason, which names the
+    // part (the operator's ruling of 2026-11-29).
+    let pull = &row.pull_id;
+    match row.pull_state.as_str() {
+        "verified" => {}
+        "queued" => {
+            return Ok(Err(format!(
+                "the {role}'s download {pull} waits in the queue, and Confirm waits for it"
+            )));
+        }
+        "running" => {
+            return Ok(Err(format!(
+                "the {role}'s files are still being downloaded or checked ({pull}), and Confirm waits until every check has passed"
+            )));
+        }
+        "failed" => {
+            let reason = row
+                .pull_reason
+                .as_deref()
+                .unwrap_or("no reason was recorded");
+            return Ok(Err(format!("the {role}'s pull {pull} failed: {reason}")));
+        }
+        state => return Ok(Err(format!("the {role}'s pull {pull} is {state}"))),
     }
     let Some(repo) = RepoId::parse(&row.repository) else {
         anyhow::bail!(
@@ -268,7 +292,7 @@ async fn members_on(
 ) -> anyhow::Result<Members> {
     let rows = sqlx::query(
         "SELECT m.role, m.repository, m.commit_id, m.choice, m.pull_id, mp.state AS pull_state, \
-         m.scale, m.header FROM agent_setup_model m JOIN model_pull mp ON mp.pull_id = m.pull_id \
+         mp.reason AS pull_reason, m.scale, m.header FROM agent_setup_model m JOIN model_pull mp ON mp.pull_id = m.pull_id \
          WHERE m.setup_id = $1",
     )
     .bind(setup_id)
@@ -283,6 +307,7 @@ async fn members_on(
                 choice: r.get("choice"),
                 pull_id: r.get("pull_id"),
                 pull_state: r.get("pull_state"),
+                pull_reason: r.get("pull_reason"),
                 scale: r.get("scale"),
                 header: r.get("header"),
             })

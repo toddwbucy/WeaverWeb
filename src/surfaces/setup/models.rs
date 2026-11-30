@@ -52,6 +52,7 @@ use super::{
     Frame, MALFORMED_SETUP, Page, Seams, admin_read, declaration_state, frame, landed, when,
 };
 use crate::gguf::{self, Header, KvHeads};
+use crate::hugging_face::cache::Cache;
 use crate::hugging_face::choice::{self, Choice, part_of};
 use crate::hugging_face::seal::SealKey;
 use crate::hugging_face::{
@@ -544,7 +545,7 @@ async fn page(
             crate::surfaces::Chrome::of(&store, &session.person_id).await?,
             store.setup_models(setup_id).await?,
             through(&store, seams).await?,
-            pulls_view(&store, setup_id).await?,
+            pulls_view(&store, seams.puller.cache(), setup_id).await?,
             super::need(&store, setup_id).await?,
             store.reports(seams.boxes.as_ref(), setup_id).await?,
         ))
@@ -871,6 +872,13 @@ struct RolePullView {
     state: String,
     hue: &'static str,
     reason: Option<String>,
+    /// **What the state means in words**, where a word alone would not
+    /// say it: a queued pull's place, a found model's check.
+    note: Option<String>,
+    /// Whether every file still to verify is found on this server, so the
+    /// pull is a check and never a download (the operator's ruling of
+    /// 2026-11-29): no bar is drawn for it.
+    checking: bool,
     progress: Progress,
     files: Vec<FileProgress>,
 }
@@ -914,6 +922,26 @@ impl Progress {
 struct FileProgress {
     name: String,
     progress: Progress,
+    /// `checking` where the file's blob stands on this server at its size
+    /// and its SHA-256 is still to be checked, a provisional mark; `checked`
+    /// where it was found and its check passed; none for a download.
+    found: Option<&'static str>,
+    /// Whether the mark is provisional, `found` being `checking`.
+    provisional: bool,
+}
+
+/// **Whether a file's blob stands in the cache at its size**, read from the
+/// file system's metadata alone, never its bytes: a found part shows at
+/// once, before its check (the operator's ruling of 2026-11-29).
+fn stands(cache: Option<&Cache>, repository: &str, file: &crate::hugging_face::RepoFile) -> bool {
+    let (Some(cache), Some(repo)) = (cache, RepoId::parse(repository)) else {
+        return false;
+    };
+    cache
+        .blob(&repo, file.blob())
+        .ok()
+        .and_then(|path| std::fs::symlink_metadata(path).ok())
+        .is_some_and(|m| m.is_file() && m.len() == file.size)
 }
 
 /// The base's identity as the page shows it.
@@ -960,7 +988,11 @@ struct PullsFragment {
     pulls: PullsView,
 }
 
-async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> {
+async fn pulls_view(
+    store: &Store,
+    cache: Option<&Cache>,
+    setup_id: &str,
+) -> anyhow::Result<PullsView> {
     let rows = store.setup_models(setup_id).await?;
     let mut pulls = Vec::new();
     let (mut all_done, mut all_size) = (0u64, 0u64);
@@ -971,13 +1003,47 @@ async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> 
         if row.role == "decoder" {
             decoder_ended = pull.as_ref().and_then(|p| p.finished_at);
         }
-        let done_of = |f: &crate::store::model_pull::PullFile| {
-            u64::try_from(f.bytes_done).unwrap_or(0).min(f.file.size)
+        let waiting = matches!(row.pull_state.as_str(), "queued" | "running");
+        // **A found part is marked at once**, provisionally, while its
+        // check waits or runs: a file still to verify whose blob stands at
+        // its size (the operator's ruling of 2026-11-29).
+        let found: Vec<Option<&'static str>> = files
+            .iter()
+            .map(|f| match f.source.as_deref() {
+                Some("found") => Some("checked"),
+                Some(_) => None,
+                None if waiting && stands(cache, &row.repository, &f.file) => Some("checking"),
+                None => None,
+            })
+            .collect();
+        let done_of = |(f, found): (&crate::store::model_pull::PullFile, &Option<&str>)| {
+            if found.is_some() {
+                f.file.size
+            } else {
+                u64::try_from(f.bytes_done).unwrap_or(0).min(f.file.size)
+            }
         };
         let size = bytes_in_all(files.iter().map(|f| f.file.size));
-        let done = bytes_in_all(files.iter().map(done_of));
+        let done = bytes_in_all(files.iter().zip(&found).map(done_of));
         all_done = all_done.saturating_add(done);
         all_size = all_size.saturating_add(size);
+        let checking = waiting
+            && files
+                .iter()
+                .zip(&found)
+                .filter(|(f, _)| f.source.is_none())
+                .all(|(_, found)| *found == Some("checking"));
+        let note = match row.pull_state.as_str() {
+            "queued" => Some(match store.pulls_ahead(&row.pull_id).await? {
+                0 => "waits in the queue and runs next".to_owned(),
+                1 => "waits in the queue behind one download, and runs when it ends".to_owned(),
+                n => format!("waits in the queue behind {n} downloads, and runs when they end"),
+            }),
+            _ if checking => Some(
+                "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
+            ),
+            _ => None,
+        };
         pulls.push(RolePullView {
             role: if row.role == "decoder" {
                 "decoder"
@@ -987,17 +1053,27 @@ async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> 
             pull_id: row.pull_id.clone(),
             hue: match row.pull_state.as_str() {
                 "verified" => "ok",
-                "running" | "cancelled" => "warn",
+                "running" if checking => "ok",
+                "queued" | "running" | "cancelled" => "warn",
                 _ => "fail",
             },
-            state: row.pull_state.clone(),
+            state: if checking && row.pull_state == "running" {
+                "checking".to_owned()
+            } else {
+                row.pull_state.clone()
+            },
             reason: pull.and_then(|p| p.reason),
+            note,
+            checking,
             progress: Progress::of(done, size),
             files: files
                 .iter()
-                .map(|f| FileProgress {
+                .zip(&found)
+                .map(|(f, found)| FileProgress {
                     name: f.file.path.clone(),
-                    progress: Progress::of(done_of(f), f.file.size),
+                    progress: Progress::of(done_of((f, found)), f.file.size),
+                    found: *found,
+                    provisional: *found == Some("checking"),
                 })
                 .collect(),
         });
@@ -1042,7 +1118,10 @@ async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> 
     let owed = decoder.is_some_and(|d| d.pull_state == "verified")
         && identity.blake3.is_none()
         && !stalled;
-    let settled = rows.iter().all(|r| r.pull_state != "running") && !owed;
+    let settled = rows
+        .iter()
+        .all(|r| !matches!(r.pull_state.as_str(), "queued" | "running"))
+        && !owed;
     Ok(PullsView {
         pulls,
         total: Progress::of(all_done, all_size),
@@ -1074,7 +1153,7 @@ async fn pulls(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     }
-    let pulls = match pulls_view(&store, setup_id).await {
+    let pulls = match pulls_view(&store, seams.puller.cache(), setup_id).await {
         Ok(pulls) => pulls,
         Err(e) => return fault(e),
     };
@@ -1393,19 +1472,6 @@ async fn pick(
             })
             .await;
         settled(&store, &first, &written).await;
-        // **A pick meeting a download that runs says so plainly** (the
-        // operator's walk of 2026-11-29), drawn on the page it was posted
-        // from, where that download's progress shows.
-        if let Ok(Err(Refusal::PullRunning(which))) = &written {
-            return (
-                StatusCode::CONFLICT,
-                format!(
-                    "the model's download is still running ({which}), and one download runs at a time, so the {} can be picked once it ends: its progress shows under the downloads on this page",
-                    ask.role.as_str()
-                ),
-            )
-                .into_response();
-        }
         // **Each pick lands on the adapter's page**, the step after the
         // model's, where the downloads' progress shows too.
         landed(written, &setup_id, Page::Adapter)

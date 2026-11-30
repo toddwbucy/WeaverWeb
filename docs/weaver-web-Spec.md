@@ -7936,9 +7936,28 @@ request under the authority lock, as step 3 of the pairing signs admin-con's, in
 audited write that moves the gate from `none` to `live` with its fingerprint and
 authority (section 2.12), and the certificate and the authority go back over admin to the
 root step that adopts them. A later install enrolls nothing, and a gate already `live` is
-rotated or revoked by the register verbs alone. **Waiting on WeaverAgent's contract
-text** for the asks' exact shape: which ask carries the request out and the certificate
-back, and their refusals. Child 5 builds against that text once it is merged.
+rotated or revoked by the register verbs alone. **WeaverAgent's plan, accepted on
+2026-11-30:**
+- **Two fixed root lines of weaver-admin**, `gate-request <agent>` and `gate-adopt
+  <agent>`, at the operator contract's version 3 (a new section 8.11). Versions 1 and 2
+  stand unchanged.
+- `gate-request` runs this repository's `gate-con request` as root and answers the PKCS #10
+  request, one line.
+- `gate-adopt` takes the console's answer as section 8.2's frame, runs `gate-con adopt` as
+  gate-con's account, installs gate-con's config, and answers the certificate's
+  fingerprint, which the console checks against the one it signed.
+- **The console's install is three asks on one connection:** `install_loop`, then, while
+  the row's gate reads `none`, `gate_request` and `gate_adopt`. A later install skips the
+  two gate asks.
+- **admin never starts a connector.** gate-con's unit starts by a path condition on its
+  config file, in this repository's install templates, so the config's arrival starts it.
+- **The console's answer in the `gate_adopt` frame** is the agent's name and identity,
+  the box's and the server's names, and two certificates in PEM, the authority's and
+  gate-con's, each over a P-256 key (the only kind `request::verify` takes). It is a
+  few kilobytes, well within the 64 KiB bound WeaverAgent proposes.
+
+**Waiting on WeaverAgent's contract text** for the asks' exact shape and their refusals.
+Child 5 builds against that text once it is merged.
 
 **Each connector's key is made inside the appliance and never leaves it**: admin-con's
 at the pairing, gate-con's at the loop's install. The console

@@ -1133,7 +1133,7 @@ async fn a_large_part_streams_whole_with_no_adapter_and_with_one() {
 }
 
 /// `mib` MiB of pseudo-random bytes, a MiB at a time.
-fn pseudo_random(mib: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
+pub(crate) fn pseudo_random(mib: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
     move |file, hasher| {
         use std::io::Write;
         let mut state = 0x2545_f491_4f6c_dd1du64;

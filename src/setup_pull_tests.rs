@@ -1507,9 +1507,12 @@ async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
 }
 
 /// **The `serving` line is written by the setup's deadline or not at all**
-/// (Spec 8.3; #258's second review): with the deadline at 500 ms and the
-/// line's write held 1.5 s, the box hears no `serving` line, the connection
-/// ending without one; with the hold gone, the next ask is served.
+/// (Spec 8.3; #258's second and third reviews): with the deadline at 500 ms
+/// and the line's write held 1.5 s, the first ask reaches the writer's held
+/// write (its entry is waited for, so an approval or open that ran out the
+/// deadline cannot pass the test), and the box hears no `serving` line, the
+/// connection ending without one; with the hold spent on that ask, the next
+/// ask is served.
 ///
 /// Perturbation: bound the line's write by the silence bound, as a frame's,
 /// and the late line is served.
@@ -1524,7 +1527,15 @@ async fn the_serving_line_is_written_by_the_setup_deadline_or_not_at_all() {
     rig.listener()
         .set_setup_answer_bound(Duration::from_millis(500));
     rig.listener().delay_next_serving(1500);
-    let pulled = ask_pull(&config, &blob, 0).await;
+    let entered = rig.listener().serving_delay_entered();
+    let asking = {
+        let (config, blob) = (config.clone(), blob.clone());
+        tokio::spawn(async move { ask_pull(&config, &blob, 0).await })
+    };
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("the first ask reached the writer's held serving line");
+    let pulled = asking.await.unwrap();
     assert!(
         !matches!(pulled, Pulled::Serving(_)),
         "a serving line past the deadline was written"
@@ -1539,7 +1550,9 @@ async fn the_serving_line_is_written_by_the_setup_deadline_or_not_at_all() {
 }
 
 /// **A credential's close ends a pull's ask while it waits** (Spec 8.3;
-/// #258's second review): with the store's approval stalled, the
+/// #258's second and third reviews; the close is sent only once the stall's
+/// hook says it began, so no fixed sleep decides it): with the store's
+/// approval stalled, the
 /// credential's close answers the ask `not_live` within a second, not at
 /// the setup's deadline of ten; with the cache's open stalled for three
 /// seconds, the close answers it `not_live` within a second too, before
@@ -1560,17 +1573,21 @@ async fn a_credentials_close_ends_a_pulls_ask_while_it_waits() {
     rig.listener()
         .set_setup_answer_bound(Duration::from_secs(10));
     for stall in ["the approval", "the open"] {
-        if stall == "the approval" {
+        let entered = if stall == "the approval" {
             rig.listener().stall_next_setup_ask();
+            rig.listener().setup_stall_entered()
         } else {
             rig.listener().stall_next_cache_open();
-        }
+            rig.listener().open_stall_entered()
+        };
         let asking = {
             let config = config.clone();
             let blob = blob.clone();
             tokio::spawn(async move { ask_pull(&config, &blob, 0).await })
         };
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap_or_else(|_| panic!("{stall}: the stall's hook was not entered"));
         let started = std::time::Instant::now();
         rig.listener().close_credential(&fp);
         let pulled = tokio::time::timeout(Duration::from_secs(5), asking)
@@ -1664,17 +1681,19 @@ async fn an_empty_blob_alone_has_its_folder_made() {
     assert_eq!(std::fs::metadata(&blob).unwrap().len(), 0);
 }
 
-/// **A retry worker that panics lets a later sweep retry** (the Planner's
-/// point 1 of 2026-11-30): with a box holding a transfer open, its admin
-/// credential revoked behind the listener's back, the sweep's read failing
-/// and its retry worker panicking before it reads, the permit is still held;
-/// a later sweep whose read fails too starts a worker of its own, which
-/// frees the permit within two seconds.
+/// **A panicked retry worker hands its rows to a new one** (Spec 8.3; #258's
+/// third review, which supersedes the second's test that a later sweep
+/// starts one): with a box holding a transfer open, its admin credential
+/// revoked behind the listener's back, the sweep's read failing once and its
+/// retry worker panicking at its first pass, no later sweep runs, and still
+/// the permit is freed within a second and a half (the rig's silence bound,
+/// which would free it too, is four): the worker's guard, finding the row
+/// waiting, starts a worker of its own, which reads it.
 ///
-/// Perturbation: leave the worker's guard unarmed, and the panicked
-/// worker's flag stays up, no worker starts, and the permit is held.
+/// Perturbations: let the guard lower the flag alone, as before, or leave
+/// it unarmed, and the row waits while the permit is held.
 #[tokio::test]
-async fn a_retry_worker_that_panics_lets_a_later_sweep_retry() {
+async fn a_panicked_retry_worker_hands_its_rows_to_a_new_one() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
     let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
         return;
@@ -1682,8 +1701,6 @@ async fn a_retry_worker_that_panics_lets_a_later_sweep_retry() {
     let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
     let config: toml::Value = toml::from_str(&config).unwrap();
     let agent = config["agent_id"].as_str().unwrap().to_owned();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
     sqlx::query(
         "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
     )
@@ -1691,24 +1708,287 @@ async fn a_retry_worker_that_panics_lets_a_later_sweep_retry() {
     .execute(&rig.store().pool)
     .await
     .unwrap();
+    rig.listener().fail_sweep_reads(1);
     rig.listener().panic_sweep_worker();
-    rig.listener().fail_sweep_reads(1);
     rig.listener().sweep_revoked().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(
-        rig.listener().transfers_free(),
-        TRANSFERS_IN_FLIGHT - 1,
-        "the worker panicked before it read, so nothing is closed"
-    );
-    rig.listener().fail_sweep_reads(1);
-    rig.listener().sweep_revoked().await;
-    let until = std::time::Instant::now() + Duration::from_secs(2);
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
     while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
         assert!(
             std::time::Instant::now() < until,
-            "no worker retried the row after the first one panicked"
+            "the permit is still held 1.5 s after the worker panicked"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     drop(serving);
+}
+
+/// **A revoke notified during a reconnect sweep closes at once** (Spec 8.3;
+/// #258's third review): with a box holding a transfer open, the revocation
+/// channel taken as lost and found again, and each of the sweep's reads held
+/// three seconds, a revoke raised while the sweep reads frees the transfer's
+/// permit within a second, since the channel's loop reads on beside the
+/// sweep. Two more losses while that sweep runs make it run once more, never
+/// a second sweep beside it.
+///
+/// Perturbation: await the sweep in the channel's loop, as before, and the
+/// revoke waits out the sweep's held read.
+#[tokio::test]
+async fn a_revoke_notified_during_a_reconnect_sweep_closes_at_once() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    let entered = rig.listener().sweep_read_entered();
+    rig.listener().delay_sweep_reads(3000);
+    let passes = rig.listener().sweep_passes();
+    rig.listener().lose_revocation_channel();
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("the reconnect sweep began its read");
+    rig.listener().lose_revocation_channel();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    rig.listener().lose_revocation_channel();
+    let started = std::time::Instant::now();
+    let revoked = crate::link::verbs::revoke(rig.store(), &agent, Plane::Admin, None).await;
+    assert!(revoked.ok, "{}", revoked.value);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the permit is still held a second after the revoke, behind the sweep"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while rig.listener().sweeping() {
+        assert!(std::time::Instant::now() < until, "the sweeps ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    rig.listener().delay_sweep_reads(0);
+    assert_eq!(
+        rig.listener().sweep_passes() - passes,
+        2,
+        "three asks, the last two while one ran: two passes, one at a time"
+    );
+    assert_eq!(
+        rig.listener().sweeps_at_once(),
+        1,
+        "never two sweeps at once"
+    );
+    drop(serving);
+}
+
+/// **A blob found present and gone before its link is pulled again** (Spec
+/// 8.3; #258's third review): with the decoder's two parts pulled into the
+/// place, a second pull finds both present at step 2, and the first blob is
+/// removed before step 4 links its path; the pull looks at the blob again,
+/// fetches it, and links a path that reads the part's bytes, `pulled`, the
+/// other blob `present` and not sent.
+///
+/// Then the whole blobs folder is removed before step 4: the folder is made
+/// again and both blobs are fetched, `done` (the code review of #258's third
+/// round).
+///
+/// Perturbations: link a present blob without looking again, and the path
+/// is linked to nothing and counted `present`; look again without making
+/// the folder, and the second pull ends `fault`.
+#[tokio::test]
+async fn a_present_blob_gone_before_its_link_is_pulled_again() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let into = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    assert_eq!(rig.listener().transfers_served(), 2);
+    let want = decoder_files(rig.store(), &setup).await;
+    let (path, blob, _, _) = want[0].clone();
+    let gone = blob_at(into.path(), &blob);
+    crate::link::setup_pull::before_recheck_into(into.path(), move || {
+        std::fs::remove_file(&gone).unwrap();
+    });
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    let line = files(&lines)
+        .into_iter()
+        .find(|l| l["path"].as_str().unwrap().ends_with(&format!("/{path}")))
+        .unwrap();
+    assert_eq!(line["result"], "pulled", "{lines:?}");
+    assert_eq!(rig.listener().transfers_served(), 3, "the gone blob alone");
+    let commit = decoder_commit(rig.store(), &setup).await;
+    assert_eq!(
+        through_snapshot(into.path(), &commit, &path),
+        through_snapshot(cache.path(), &commit, &path),
+        "the path reads the part's bytes"
+    );
+    let folder = blob_at(into.path(), &blob).parent().unwrap().to_path_buf();
+    crate::link::setup_pull::before_recheck_into(into.path(), move || {
+        std::fs::remove_dir_all(&folder).unwrap();
+    });
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    assert!(
+        files(&lines).iter().all(|l| l["result"] == "pulled"),
+        "{lines:?}"
+    );
+    assert_eq!(rig.listener().transfers_served(), 5, "both blobs again");
+    for (path, _, _, _) in &want {
+        assert_eq!(
+            through_snapshot(into.path(), &commit, path),
+            through_snapshot(cache.path(), &commit, path),
+        );
+    }
+}
+
+/// **The listener's stop takes a running sweep with it** (the code review of
+/// #258's third round): with the reconnect sweep holding its read three
+/// seconds and a second loss asking it again, the stop returns within two
+/// seconds and the sweep's task has ended by then, so no teardown of it is
+/// written after the lock goes; and no sweep starts after the stop, though
+/// the aborted sweep's guard finds one asked (the Planner's point 3 of
+/// 2026-11-30).
+///
+/// Perturbations: leave the sweep's task out of the stop, and it runs on
+/// after the stop returns; let a sweep start whatever the stop, and the
+/// guard starts one after it.
+#[tokio::test]
+async fn the_listeners_stop_takes_a_running_sweep_with_it() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let entered = rig.listener().sweep_read_entered();
+    rig.listener().delay_sweep_reads(3000);
+    rig.listener().lose_revocation_channel();
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("the reconnect sweep began its read");
+    assert!(rig.listener().sweeping());
+    rig.listener().lose_revocation_channel();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let passes = rig.listener().sweep_passes();
+    let started = std::time::Instant::now();
+    rig.listener().stop().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        !rig.listener().sweeping(),
+        "the sweep runs on past the stop"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!rig.listener().sweeping(), "a sweep started after the stop");
+    assert_eq!(
+        rig.listener().sweep_passes(),
+        passes,
+        "no pass after the stop"
+    );
+    drop(serving);
+}
+
+/// **A row a sweep fails again while the worker reads it is kept** (the
+/// code review of #258's third round): with a box holding a transfer open,
+/// the sweep's read failing once so its retry worker reads the row, and that
+/// worker's read answering `live` but held a second before it is acted on,
+/// the credential is revoked behind the listener's back and a second sweep
+/// fails the row again during the hold; the worker settles its own read and
+/// still keeps the row the second sweep failed, reads it again and frees the
+/// permit within two seconds of the hold's start (the rig's silence bound,
+/// which would free it too, comes later).
+///
+/// Perturbation: let a sweep that finds the row waiting leave it as it is,
+/// as before, and the worker removes it as settled while the permit is held.
+#[tokio::test]
+async fn a_row_failed_again_while_the_worker_reads_it_is_kept() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    // The worker's own hold, which no sweep read takes, set before the
+    // worker starts: its signal can only be the worker's read of this row.
+    let entered = rig.listener().worker_read_entered();
+    rig.listener().delay_worker_reads(1000);
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("the worker's read began its hold");
+    let held = std::time::Instant::now();
+    rig.listener().delay_worker_reads(0);
+    sqlx::query(
+        "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
+    )
+    .bind(&agent)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            held.elapsed() < Duration::from_secs(2),
+            "the permit is still held two seconds after the worker's read"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
+}
+
+/// **A worker that panics on every pass backs off** (the Planner's point 5
+/// of 2026-11-30): with a box holding a transfer open, the sweep's read
+/// failing once and the retry worker panicking at every pass, its guard
+/// restarts it at the backoff it had reached, so in two seconds it passes
+/// at most eight times (50 ms doubling), not once every 50 ms.
+///
+/// Perturbation: restart each worker at the backoff's first step, and it
+/// passes about forty times.
+#[tokio::test]
+async fn a_worker_that_panics_on_every_pass_backs_off() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    rig.listener().panic_sweep_worker_times(u64::MAX);
+    let before = rig.listener().worker_passes();
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let passes = rig.listener().worker_passes() - before;
+    rig.listener().panic_sweep_worker_times(0);
+    assert!((2..=8).contains(&passes), "{passes} passes in two seconds");
+    drop(serving);
+}
+
+/// **An ask is refused `busy` while stalled reads hold every read permit**
+/// (the Planner's point 2 of 2026-11-30): with the four read permits held,
+/// a pull's ask is refused `busy` before any `serving` line, and once they
+/// are let go the next ask is served.
+///
+/// Perturbation: take no read permit before the line, and the ask is
+/// served a line its transfer then waits a bound behind.
+#[tokio::test]
+async fn an_ask_is_refused_busy_while_stalled_reads_hold_every_permit() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let config = on_box.path().join("admin-con.toml");
+    let blob = decoder_files(rig.store(), &setup).await[0].1.clone();
+    let held = rig.listener().hold_every_read();
+    assert_eq!(refusal(ask_pull(&config, &blob, 0).await), Refusal::Busy);
+    drop(held);
+    assert!(matches!(
+        ask_pull(&config, &blob, 0).await,
+        Pulled::Serving(_)
+    ));
 }

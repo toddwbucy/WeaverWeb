@@ -112,9 +112,20 @@ const SWEEP_RETRY_CAP: Duration = Duration::from_secs(30);
 /// a read past it counts as one that failed, and is read again.
 const SWEEP_READ_BOUND: Duration = Duration::from_secs(10);
 
+/// A row the sweep could not read: the agent, the plane and the
+/// credential's fingerprint.
+type SweepRow = (AgentId, Plane, String);
+
+/// A duration in whole milliseconds, for an atomic.
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// **The sweep's retry worker's flag, lowered when the worker ends** by a
 /// panic or an early return; disarmed where the worker lowers the flag
-/// itself under the rows' lock.
+/// itself under the rows' lock. **Rows still waiting start a new worker**
+/// (#258's third review): a sweep that added rows while this worker ran
+/// found the flag up and started none, so the guard starts one.
 struct SweepWorker {
     inner: std::sync::Weak<Inner>,
     armed: bool,
@@ -122,10 +133,67 @@ struct SweepWorker {
 
 impl Drop for SweepWorker {
     fn drop(&mut self) {
-        if self.armed
-            && let Some(inner) = self.inner.upgrade()
-        {
+        if !self.armed {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let waiting = {
+            let rows = inner
+                .sweep_unread
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.sweep_retrying.store(false, Ordering::Release);
+            !rows.is_empty()
+        };
+        if waiting && tokio::runtime::Handle::try_current().is_ok() {
+            inner.retry_unread();
+        }
+    }
+}
+
+/// **The listener's workers' tasks, and whether its stop has begun.**
+#[derive(Default)]
+struct Workers {
+    stopped: bool,
+    sweep: Option<tokio::task::JoinHandle<()>>,
+    retry: Option<tokio::task::JoinHandle<()>>,
+    teardowns: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Workers {
+    /// The stop's first step: no worker starts after it, and the running
+    /// ones are handed back to be aborted outside the lock.
+    fn stop(&mut self) -> Vec<tokio::task::JoinHandle<()>> {
+        self.stopped = true;
+        [self.sweep.take(), self.retry.take(), self.teardowns.take()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
+
+/// **The coalesced sweep's flag, lowered when its task ends**, a panic
+/// included; disarmed where the task lowers it itself. A sweep asked for
+/// meanwhile starts another, as the retry worker's guard does.
+struct SweepRunning {
+    inner: std::sync::Weak<Inner>,
+    armed: bool,
+}
+
+impl Drop for SweepRunning {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        inner.sweep_running.store(false, Ordering::SeqCst);
+        if inner.sweep_again.load(Ordering::SeqCst) && tokio::runtime::Handle::try_current().is_ok()
+        {
+            inner.request_sweep();
         }
     }
 }
@@ -143,12 +211,24 @@ struct Transfer {
     /// The `serving` line, written first, by `head_by`.
     head: Vec<u8>,
     head_by: tokio::time::Instant,
-    /// A test's delay before the line's write.
+    /// A test's delay before the line's write, and the signal that it
+    /// began.
     #[cfg(test)]
     delay_head: Duration,
-    file: tokio::fs::File,
+    #[cfg(test)]
+    head_entered: Option<Arc<tokio::sync::Notify>>,
+    /// The cache file, read by position in blocking threads, from `offset`.
+    file: Arc<std::fs::File>,
+    offset: u64,
     /// The bytes to send, the file's from the offset to its end.
     len: u64,
+    /// The cache reads' permits: each read holds one until it returns. The
+    /// first chunk's, taken at admission before the `serving` line.
+    reads: Arc<tokio::sync::Semaphore>,
+    first_read: Option<tokio::sync::OwnedSemaphorePermit>,
+    /// A test's stall of the first read, held in its thread this long.
+    #[cfg(test)]
+    stall_read: Duration,
     done: oneshot::Sender<TransferEnd>,
     _permit: tokio::sync::OwnedSemaphorePermit,
     /// A test's cut, after this many bytes.
@@ -175,6 +255,11 @@ enum Ended {
     Unread(String),
     /// The `serving` line was not written by the setup's deadline.
     Late,
+    /// A read of the cache file did not return within the bound.
+    ReadStalled,
+    /// No read permit came free within the bound: earlier reads, stalled,
+    /// hold them all.
+    ReadsHeld,
 }
 
 impl std::fmt::Display for Ended {
@@ -185,6 +270,12 @@ impl std::fmt::Display for Ended {
             Ended::PeerGone(why) => write!(f, "the box went away: {why}"),
             Ended::Unread(why) => write!(f, "the cache file failed: {why}"),
             Ended::Late => f.write_str("the serving line was not written by the setup's deadline"),
+            Ended::ReadStalled => f.write_str(
+                "a read of the cache file did not return within the silence bound, dropped",
+            ),
+            Ended::ReadsHeld => f.write_str(
+                "no read permit came free within the silence bound, every one held by a stalled read; dropped",
+            ),
         }
     }
 }
@@ -192,17 +283,34 @@ impl std::fmt::Display for Ended {
 /// **Write a transfer's bytes** on the connection's write half, each read
 /// of at most `TRANSFER_CHUNK` and each write within `bound`, the silence
 /// bound: a box that stops reading drops its transfer and lets its slot go.
+/// **The `serving` line goes first, by the setup's deadline read before
+/// the write is polled** (`deadline::before`, #258's third review), so a
+/// writer first polled past the deadline writes nothing. **Each read of
+/// the cache is bounded by `bound` too** (#258's third review): it runs in
+/// a blocking thread holding one of the reads' permits until it returns, so
+/// a read a stalled disk holds ends the transfer at the bound, its claim
+/// and permit with it, and stalled reads cannot pile past the permits. No
+/// deadline covers the whole file.
 async fn write_transfer<W: tokio::io::AsyncWrite + Unpin>(
     write: &mut W,
-    mut transfer: Transfer,
+    transfer: Transfer,
     bound: Duration,
 ) {
-    use tokio::io::AsyncReadExt;
-    let head = tokio::time::timeout_at(transfer.head_by, async {
-        #[cfg(test)]
-        tokio::time::sleep(transfer.delay_head).await;
-        write.write_all(&transfer.head).await
-    })
+    #[cfg(test)]
+    let head_entered = transfer.head_entered.clone();
+    let head = crate::deadline::before(
+        async {
+            #[cfg(test)]
+            if !transfer.delay_head.is_zero() {
+                if let Some(entered) = &head_entered {
+                    entered.notify_one();
+                }
+                tokio::time::sleep(transfer.delay_head).await;
+            }
+            write.write_all(&transfer.head).await
+        },
+        transfer.head_by,
+    )
     .await;
     match head {
         Ok(Ok(())) => {}
@@ -221,6 +329,9 @@ async fn write_transfer<W: tokio::io::AsyncWrite + Unpin>(
     }
     let mut buffer = vec![0u8; TRANSFER_CHUNK];
     let mut sent = 0u64;
+    let mut first_read = transfer.first_read;
+    #[cfg(test)]
+    let mut stall_read = transfer.stall_read;
     let ended = loop {
         #[cfg(test)]
         if transfer.cut_at.is_some_and(|cut| sent >= cut) {
@@ -241,12 +352,52 @@ async fn write_transfer<W: tokio::io::AsyncWrite + Unpin>(
         if let Some(cut) = transfer.cut_at {
             want = want.min(usize::try_from(cut - sent).unwrap_or(usize::MAX));
         }
-        let n = match transfer.file.read(&mut buffer[..want]).await {
-            Ok(0) => {
-                break Ended::Unread(format!("it ended after {sent} of {} bytes", transfer.len));
+        // **One deadline covers the permit's wait and the read** (the
+        // Planner's point 1 of 2026-11-30), so the box never hears nothing
+        // for longer than the silence bound. A permit an ended transfer's
+        // read still holds comes back when that read returns, and a healthy
+        // transfer waits for it within the deadline. The first chunk's
+        // permit was taken before the `serving` line.
+        let read_by = tokio::time::Instant::now() + bound;
+        let read_permit = match first_read.take() {
+            Some(permit) => permit,
+            None => {
+                match tokio::time::timeout_at(read_by, transfer.reads.clone().acquire_owned()).await
+                {
+                    Ok(Ok(permit)) => permit,
+                    Ok(Err(_)) => break Ended::Unread("the read permits are closed".to_owned()),
+                    Err(_) => break Ended::ReadsHeld,
+                }
             }
-            Ok(n) => n,
-            Err(e) => break Ended::Unread(e.to_string()),
+        };
+        let file = transfer.file.clone();
+        let at = transfer.offset + sent;
+        #[cfg(test)]
+        let stall = std::mem::take(&mut stall_read);
+        let reading = tokio::task::spawn_blocking(move || {
+            use std::os::unix::fs::FileExt;
+            let _read_permit = read_permit;
+            #[cfg(test)]
+            std::thread::sleep(stall);
+            let read = file.read_at(&mut buffer[..want], at);
+            (buffer, read)
+        });
+        let n = match tokio::time::timeout_at(read_by, reading).await {
+            Ok(Ok((back, read))) => {
+                buffer = back;
+                match read {
+                    Ok(0) => {
+                        break Ended::Unread(format!(
+                            "it ended after {sent} of {} bytes",
+                            transfer.len
+                        ));
+                    }
+                    Ok(n) => n,
+                    Err(e) => break Ended::Unread(e.to_string()),
+                }
+            }
+            Ok(Err(e)) => break Ended::Unread(format!("the read did not finish: {e}")),
+            Err(_) => break Ended::ReadStalled,
         };
         match tokio::time::timeout(bound, write.write_all(&buffer[..n])).await {
             Ok(Ok(())) => sent += n as u64,
@@ -965,14 +1116,75 @@ struct Inner {
     reconciling: std::sync::atomic::AtomicBool,
     /// The rows a sweep could not read, waiting to be read again, and
     /// whether the one worker that reads them runs (#258's second review).
-    sweep_unread: Mutex<Vec<(AgentId, Plane, String)>>,
+    /// Each row carries the epoch of the sweep's last failed read of it, so
+    /// a worker removes a row it settled only where no sweep failed it
+    /// again since the worker took its copy (the code review of #258's
+    /// third round).
+    sweep_unread: Mutex<std::collections::HashMap<SweepRow, u64>>,
+    sweep_epoch: AtomicU64,
     sweep_retrying: std::sync::atomic::AtomicBool,
     /// Told when a sweep adds a row the worker did not hold, so the worker
     /// reads again from the backoff's first step.
     sweep_arrived: Arc<tokio::sync::Notify>,
+    /// Whether the coalesced sweep's task runs, and whether a sweep was
+    /// asked since its pass began (#258's third review).
+    sweep_running: std::sync::atomic::AtomicBool,
+    sweep_again: std::sync::atomic::AtomicBool,
+    /// **The listener's workers**: the coalesced sweep, the retry worker
+    /// and the teardowns' reconciliation, each started under this lock and
+    /// none once it says stopped, which the stop sets under it before it
+    /// aborts and joins them (the Planner's points 3 and 4 of 2026-11-30).
+    workers: Mutex<Workers>,
+    /// The retry worker's next backoff, kept so a worker that ends, a panic
+    /// included, is restarted at it (the Planner's point 5).
+    sweep_backoff_ms: AtomicU64,
+    /// **The cache reads in flight**, `TRANSFERS_IN_FLIGHT` permits, each
+    /// held by its blocking read until that read returns, so reads a
+    /// stalled disk holds past their bound cannot pile up (#258's third
+    /// review).
+    reads: Arc<tokio::sync::Semaphore>,
+    /// A test's lever: the revocation channel's loop takes the next signal
+    /// as a lost and re-established channel.
+    #[cfg(test)]
+    lose_channel: Arc<tokio::sync::Notify>,
+    /// A test's counts: the coalesced sweep's passes, the passes running
+    /// now, and the most that ever ran at once.
+    #[cfg(test)]
+    sweep_passes: AtomicU64,
+    #[cfg(test)]
+    sweeps_now: AtomicU64,
+    #[cfg(test)]
+    sweeps_at_once: AtomicU64,
+    /// A test's lever: the next transfer's first cache read held this many
+    /// milliseconds in its thread.
+    #[cfg(test)]
+    stall_next_read_ms: AtomicU64,
+    /// A test's levers: each sweep read, its answer in, waits this long
+    /// before it is acted on, and says it began waiting.
+    #[cfg(test)]
+    delay_sweep_reads_ms: AtomicU64,
+    #[cfg(test)]
+    sweep_read_entered: Arc<tokio::sync::Notify>,
+    /// A test's levers: the retry worker's read, its answer in, waits this
+    /// long before it is acted on, and says it began waiting.
+    #[cfg(test)]
+    delay_worker_reads_ms: AtomicU64,
+    #[cfg(test)]
+    worker_read_entered: Arc<tokio::sync::Notify>,
+    /// A test's signals: a stalled setup ask, a stalled cache open, a
+    /// delayed `serving` line and a stalled cache read each say they began.
+    #[cfg(test)]
+    setup_stall_entered: Arc<tokio::sync::Notify>,
+    #[cfg(test)]
+    open_stall_entered: Arc<tokio::sync::Notify>,
+    #[cfg(test)]
+    serving_delay_entered: Arc<tokio::sync::Notify>,
     /// A test's lever: the retry worker panics at its next pass, once.
     #[cfg(test)]
-    panic_sweep_worker: std::sync::atomic::AtomicBool,
+    panic_sweep_worker: AtomicU64,
+    /// A test's count of the retry worker's passes.
+    #[cfg(test)]
+    worker_passes: AtomicU64,
     /// The places of `HELD_ASKS`.
     held: tokio::sync::Semaphore,
     /// **The alerts' raising half** (Spec 2.14): never waited on.
@@ -1225,11 +1437,43 @@ impl Listener {
                 halting: watch::channel(false).0,
                 failed_teardowns: Mutex::new(Vec::new()),
                 reconciling: std::sync::atomic::AtomicBool::new(false),
-                sweep_unread: Mutex::new(Vec::new()),
+                sweep_unread: Mutex::new(std::collections::HashMap::new()),
+                sweep_epoch: AtomicU64::new(0),
                 sweep_retrying: std::sync::atomic::AtomicBool::new(false),
                 sweep_arrived: Arc::new(tokio::sync::Notify::new()),
+                sweep_running: std::sync::atomic::AtomicBool::new(false),
+                sweep_again: std::sync::atomic::AtomicBool::new(false),
+                workers: Mutex::new(Workers::default()),
+                sweep_backoff_ms: AtomicU64::new(millis(SWEEP_RETRY_BASE)),
+                reads: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 #[cfg(test)]
-                panic_sweep_worker: std::sync::atomic::AtomicBool::new(false),
+                lose_channel: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                sweep_passes: AtomicU64::new(0),
+                #[cfg(test)]
+                sweeps_now: AtomicU64::new(0),
+                #[cfg(test)]
+                sweeps_at_once: AtomicU64::new(0),
+                #[cfg(test)]
+                stall_next_read_ms: AtomicU64::new(0),
+                #[cfg(test)]
+                delay_sweep_reads_ms: AtomicU64::new(0),
+                #[cfg(test)]
+                sweep_read_entered: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                delay_worker_reads_ms: AtomicU64::new(0),
+                #[cfg(test)]
+                worker_read_entered: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                setup_stall_entered: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                open_stall_entered: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                serving_delay_entered: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                panic_sweep_worker: AtomicU64::new(0),
+                #[cfg(test)]
+                worker_passes: AtomicU64::new(0),
                 held: tokio::sync::Semaphore::new(HELD_ASKS),
                 alerts,
                 outstanding: Arc::new(tokio::sync::Semaphore::new(OUTSTANDING_ASKS)),
@@ -1315,9 +1559,18 @@ impl Listener {
         // swept. (sqlx records the channel again on each explicit listen;
         // a duplicate LISTEN is a no-op, one entry per outage survived.)
         let weak = Arc::downgrade(&listener.inner);
+        #[cfg(test)]
+        let lose = listener.inner.lose_channel.clone();
         let notify = tokio::spawn(async move {
             loop {
-                match notifications.try_recv().await {
+                #[cfg(test)]
+                let received = tokio::select! {
+                    received = notifications.try_recv() => received,
+                    () = lose.notified() => Ok(None),
+                };
+                #[cfg(not(test))]
+                let received = notifications.try_recv().await;
+                match received {
                     Ok(Some(notification)) => {
                         let Some(inner) = weak.upgrade() else { return };
                         inner.close_fingerprint(notification.payload());
@@ -1346,9 +1599,11 @@ impl Listener {
                         }
                     }
                 }
+                // **Never awaited here** (#258's third review): the sweep
+                // runs on its own task, after the re-subscription above, and
+                // this loop goes back to the channel at once.
                 let Some(inner) = weak.upgrade() else { return };
-                inner.sweep_revoked().await;
-                inner.reconcile_teardowns().await;
+                inner.request_sweep();
             }
         });
         // **The lock's session is monitored, and its loss halts the
@@ -1445,8 +1700,12 @@ impl Listener {
         if let Some(alert_tasks) = self.inner.alert_tasks.lock().unwrap().take() {
             alert_tasks.abort();
         }
+        let workers = self.inner.workers.lock().unwrap().stop();
         for task in self.inner.tasks.lock().unwrap().drain(..) {
             task.abort();
+        }
+        for worker in workers {
+            worker.abort();
         }
         self.inner.connections.lock().unwrap().abort_all();
         if let Some(monitor) = self.inner.monitor.lock().unwrap().take() {
@@ -1707,10 +1966,105 @@ impl Listener {
         self.inner.setup_asks.load(Ordering::Relaxed)
     }
 
+    /// Make the revocation channel's loop take its next turn as a lost and
+    /// re-established channel, which asks a sweep.
+    #[cfg(test)]
+    pub fn lose_revocation_channel(&self) {
+        self.inner.lose_channel.notify_one();
+    }
+
+    /// Make the sweep's retry worker panic at each of its next `n` passes.
+    #[cfg(test)]
+    pub fn panic_sweep_worker_times(&self, n: u64) {
+        self.inner.panic_sweep_worker.store(n, Ordering::Relaxed);
+    }
+
+    /// The retry worker's passes so far.
+    #[cfg(test)]
+    pub fn worker_passes(&self) -> u64 {
+        self.inner.worker_passes.load(Ordering::SeqCst)
+    }
+
+    /// The coalesced sweep's passes so far, the most that ran at once, and
+    /// whether its task runs.
+    #[cfg(test)]
+    pub fn sweep_passes(&self) -> u64 {
+        self.inner.sweep_passes.load(Ordering::SeqCst)
+    }
+    #[cfg(test)]
+    pub fn sweeps_at_once(&self) -> u64 {
+        self.inner.sweeps_at_once.load(Ordering::SeqCst)
+    }
+    #[cfg(test)]
+    pub fn sweeping(&self) -> bool {
+        self.inner.sweep_running.load(Ordering::SeqCst)
+    }
+
+    /// Make each sweep read wait `ms` first.
+    #[cfg(test)]
+    pub fn delay_sweep_reads(&self, ms: u64) {
+        self.inner.delay_sweep_reads_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// Signals for a test to wait on: a sweep read began; a stalled setup
+    /// ask, a stalled cache open, a delayed `serving` line began.
+    #[cfg(test)]
+    pub fn sweep_read_entered(&self) -> Arc<tokio::sync::Notify> {
+        self.inner.sweep_read_entered.clone()
+    }
+
+    /// Hold the retry worker's reads `ms`, their answers in, each saying it
+    /// began on the signal answered.
+    #[cfg(test)]
+    pub fn delay_worker_reads(&self, ms: u64) {
+        self.inner
+            .delay_worker_reads_ms
+            .store(ms, Ordering::Relaxed);
+    }
+    #[cfg(test)]
+    pub fn worker_read_entered(&self) -> Arc<tokio::sync::Notify> {
+        self.inner.worker_read_entered.clone()
+    }
+    #[cfg(test)]
+    pub fn setup_stall_entered(&self) -> Arc<tokio::sync::Notify> {
+        self.inner.setup_stall_entered.clone()
+    }
+    #[cfg(test)]
+    pub fn open_stall_entered(&self) -> Arc<tokio::sync::Notify> {
+        self.inner.open_stall_entered.clone()
+    }
+    #[cfg(test)]
+    pub fn serving_delay_entered(&self) -> Arc<tokio::sync::Notify> {
+        self.inner.serving_delay_entered.clone()
+    }
+
+    /// Hold the next transfer's first cache read `ms` in its thread.
+    #[cfg(test)]
+    pub fn stall_next_read(&self, ms: u64) {
+        self.inner.stall_next_read_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// The cache reads' free permits.
+    #[cfg(test)]
+    pub fn reads_free(&self) -> usize {
+        self.inner.reads.available_permits()
+    }
+
+    /// Hold every cache read permit, as stalled reads would, until the
+    /// answer is dropped.
+    #[cfg(test)]
+    pub fn hold_every_read(&self) -> tokio::sync::OwnedSemaphorePermit {
+        self.inner
+            .reads
+            .clone()
+            .try_acquire_many_owned(TRANSFERS_IN_FLIGHT as u32)
+            .expect("every read permit free")
+    }
+
     /// Make the sweep's retry worker panic at its next pass, once.
     #[cfg(test)]
     pub fn panic_sweep_worker(&self) {
-        self.inner.panic_sweep_worker.store(true, Ordering::Relaxed);
+        self.panic_sweep_worker_times(1);
     }
 
     /// Close the credential `fp` as its revoke's notification closes it,
@@ -1817,9 +2171,10 @@ impl Listener {
         self.inner.failed_teardowns.lock().unwrap().len()
     }
 
-    /// Close every live connection whose credential the register no longer
-    /// holds live: what the notification task does after an error, and
-    /// what an operator's tooling may ask for.
+    /// **A test's sweep, run at once** beside any coalesced one (the
+    /// Planner's point 6 of 2026-11-30): the listener's own sweeps go
+    /// through `request_sweep`, one at a time.
+    #[cfg(test)]
     pub async fn sweep_revoked(&self) {
         self.inner.sweep_revoked().await
     }
@@ -2765,8 +3120,15 @@ impl Inner {
         if !start {
             return;
         }
+        let mut workers = self.workers.lock().unwrap();
+        if workers.stopped {
+            // The stop has begun: the entry waits for the next start's
+            // reset, which reconciles every row.
+            self.reconciling.store(false, Ordering::Release);
+            return;
+        }
         let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
+        workers.teardowns = Some(tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let Some(inner) = weak.upgrade() else { return };
@@ -2777,7 +3139,58 @@ impl Inner {
                     return;
                 }
             }
-        });
+        }));
+    }
+
+    /// **A sweep asked for, run on a task of its own** (#258's third
+    /// review), so the revocation channel's loop never waits on one and a
+    /// notification arriving during a sweep closes its connection at once.
+    /// One sweep runs at a time: an ask while one runs makes it run once
+    /// more after, so asks coalesce. The teardowns' reconciliation follows
+    /// each sweep, as it followed the inline one.
+    fn request_sweep(self: &Arc<Self>) {
+        let mut workers = self.workers.lock().unwrap();
+        if workers.stopped {
+            return;
+        }
+        self.sweep_again.store(true, Ordering::SeqCst);
+        if self.sweep_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        workers.sweep = Some(tokio::spawn(async move {
+            let mut guard = SweepRunning {
+                inner: weak.clone(),
+                armed: true,
+            };
+            loop {
+                let Some(inner) = weak.upgrade() else { return };
+                inner.sweep_again.store(false, Ordering::SeqCst);
+                #[cfg(test)]
+                {
+                    inner.sweep_passes.fetch_add(1, Ordering::SeqCst);
+                    let now = inner.sweeps_now.fetch_add(1, Ordering::SeqCst) + 1;
+                    inner.sweeps_at_once.fetch_max(now, Ordering::SeqCst);
+                }
+                inner.sweep_revoked().await;
+                inner.reconcile_teardowns().await;
+                #[cfg(test)]
+                inner.sweeps_now.fetch_sub(1, Ordering::SeqCst);
+                if inner.sweep_again.load(Ordering::SeqCst) {
+                    continue;
+                }
+                inner.sweep_running.store(false, Ordering::SeqCst);
+                // An ask between the load and the store found the flag up
+                // and started nothing: take it here.
+                if inner.sweep_again.load(Ordering::SeqCst)
+                    && !inner.sweep_running.swap(true, Ordering::SeqCst)
+                {
+                    continue;
+                }
+                guard.armed = false;
+                return;
+            }
+        }));
     }
 
     /// Close every live connection, and end every setup connection's pull,
@@ -2810,8 +3223,10 @@ impl Inner {
             let mut waiting = self.sweep_unread.lock().unwrap();
             let mut arrived = false;
             for row in unread {
-                if !waiting.contains(&row) {
-                    waiting.push(row);
+                let epoch = self.sweep_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+                // Failed again, a worker's copy taken before now no longer
+                // settles it; new, the worker reads from its first step.
+                if waiting.insert(row, epoch).is_none() {
                     arrived = true;
                 }
             }
@@ -2820,67 +3235,109 @@ impl Inner {
         if arrived {
             self.sweep_arrived.notify_one();
         }
-        if self.sweep_retrying.swap(true, Ordering::AcqRel) {
+        self.retry_unread();
+    }
+
+    /// **The one retry worker, started where none runs**, to read again the
+    /// rows a sweep could not read. A row stays in the set until it is
+    /// settled (read, closed, or its connection gone), so a worker that ends
+    /// early, a panic included, leaves every unsettled row for the next.
+    fn retry_unread(self: &Arc<Self>) {
+        let mut workers = self.workers.lock().unwrap();
+        if workers.stopped || self.sweep_retrying.swap(true, Ordering::AcqRel) {
             return;
         }
         let weak = Arc::downgrade(self);
         let arrived = self.sweep_arrived.clone();
-        tokio::spawn(async move {
+        let mut backoff = Duration::from_millis(self.sweep_backoff_ms.load(Ordering::Relaxed));
+        workers.retry = Some(tokio::spawn(async move {
             // **The flag goes down with the worker however it ends**, a
-            // panic included, so a later sweep's rows start a worker.
+            // panic included, and rows still waiting start another, at the
+            // backoff this one had reached.
             let mut guard = SweepWorker {
                 inner: weak.clone(),
                 armed: true,
             };
-            let mut backoff = SWEEP_RETRY_BASE;
             loop {
                 tokio::select! {
                     () = tokio::time::sleep(backoff) => {}
                     () = arrived.notified() => {
                         // New rows: read from the backoff's first step.
                         backoff = SWEEP_RETRY_BASE;
+                        if let Some(inner) = weak.upgrade() {
+                            inner.sweep_backoff_ms.store(millis(backoff), Ordering::Relaxed);
+                        }
                         continue;
                     }
                 }
                 let Some(inner) = weak.upgrade() else { return };
+                // The next step is kept before the pass, so a worker that
+                // ends in it is restarted there, not at the first step.
+                let next = (backoff * 2).min(SWEEP_RETRY_CAP);
+                inner
+                    .sweep_backoff_ms
+                    .store(millis(next), Ordering::Relaxed);
                 #[cfg(test)]
-                if inner.panic_sweep_worker.swap(false, Ordering::Relaxed) {
-                    panic!("the test's lever panics the sweep's retry worker");
-                }
-                let rows = std::mem::take(&mut *inner.sweep_unread.lock().unwrap());
-                let mut still = Vec::new();
-                for (agent, plane, fp) in rows {
-                    if !inner.holds_credential(&agent, plane, &fp) {
-                        continue;
+                {
+                    inner.worker_passes.fetch_add(1, Ordering::SeqCst);
+                    if inner
+                        .panic_sweep_worker
+                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                        .is_ok()
+                    {
+                        panic!("the test's lever panics the sweep's retry worker");
                     }
-                    match inner.credential_stands(&agent, plane, &fp).await {
-                        Ok(true) => {}
-                        Ok(false) => inner.close_fingerprint(&fp),
-                        Err(e) => {
-                            tracing::error!("sweep could not read {agent} again: {e:#}");
-                            still.push((agent, plane, fp));
+                }
+                let rows: Vec<(SweepRow, u64)> = inner
+                    .sweep_unread
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(row, epoch)| (row.clone(), *epoch))
+                    .collect();
+                let mut settled = std::collections::HashMap::new();
+                for ((agent, plane, fp), epoch) in rows {
+                    if inner.holds_credential(&agent, plane, &fp) {
+                        let stands = inner.credential_stands(&agent, plane, &fp).await;
+                        // A test's hold of the worker's own read, its
+                        // answer in; a sweep's reads are never held by it.
+                        #[cfg(test)]
+                        {
+                            let ms = inner.delay_worker_reads_ms.load(Ordering::Relaxed);
+                            if ms > 0 {
+                                inner.worker_read_entered.notify_one();
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                            }
+                        }
+                        match stands {
+                            Ok(true) => {}
+                            Ok(false) => inner.close_fingerprint(&fp),
+                            Err(e) => {
+                                tracing::error!("sweep could not read {agent} again: {e:#}");
+                                continue;
+                            }
                         }
                     }
+                    settled.insert((agent, plane, fp), epoch);
                 }
                 {
                     let mut waiting = inner.sweep_unread.lock().unwrap();
-                    for row in still {
-                        if !waiting.contains(&row) {
-                            waiting.push(row);
-                        }
-                    }
+                    waiting.retain(|row, epoch| settled.get(row) != Some(epoch));
                     if waiting.is_empty() {
                         // Under the lock, so a sweep that adds a row after
                         // this finds the flag down and starts a worker; the
                         // guard is disarmed, so it lowers no later worker's.
                         inner.sweep_retrying.store(false, Ordering::Release);
+                        inner
+                            .sweep_backoff_ms
+                            .store(millis(SWEEP_RETRY_BASE), Ordering::Relaxed);
                         guard.armed = false;
                         return;
                     }
                 }
-                backoff = (backoff * 2).min(SWEEP_RETRY_CAP);
+                backoff = next;
             }
-        });
+        }));
     }
 
     /// Whether the credential `fp` is the live one on the agent's row for
@@ -2904,6 +3361,18 @@ impl Inner {
             .map_err(|_| {
                 anyhow::anyhow!("the register did not answer within {SWEEP_READ_BOUND:?}")
             })??;
+        // A test's hold of a read that has its answer, so the register can
+        // move before the answer is acted on.
+        #[cfg(test)]
+        {
+            // Signalled only where a hold is set, so no read before the
+            // test's lever leaves a stale permit (the Planner's point 7).
+            let ms = self.delay_sweep_reads_ms.load(Ordering::Relaxed);
+            if ms > 0 {
+                self.sweep_read_entered.notify_one();
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
+        }
         Ok(match row {
             Some(row) => {
                 let credential = row.credential(plane);
@@ -2992,10 +3461,21 @@ impl Inner {
         // before the set is taken: an accept that had just completed
         // could otherwise spawn into the replacement set after this one
         // was drained, and the lock would be released with it untracked.
+        let workers = self.workers.lock().unwrap().stop();
         let tasks: Vec<_> = self.tasks.lock().unwrap().drain(..).collect();
         for task in tasks {
             task.abort();
             let _ = task.await;
+        }
+        // **The workers are aborted and joined too** (the code review of
+        // #258's third round; the Planner's points 3 and 4): the coalesced
+        // sweep, the retry worker and the teardowns' reconciliation run on
+        // tasks of their own, and their writes must end before the lock
+        // goes. None starts after `stop` above, which set the flag under
+        // the same lock every start takes.
+        for worker in workers {
+            worker.abort();
+            let _ = worker.await;
         }
         let _ = self.halting.send(true);
         let closes: Vec<watch::Sender<bool>> = self
@@ -4169,6 +4649,7 @@ async fn serve_setup(
     let stalled = async {
         #[cfg(test)]
         if inner.stall_next_setup.swap(false, Ordering::Relaxed) {
+            inner.setup_stall_entered.notify_one();
             std::future::pending::<()>().await;
         }
     };
@@ -4292,6 +4773,7 @@ async fn serve_pull(
     let stalled = async {
         #[cfg(test)]
         if inner.stall_next_setup.swap(false, Ordering::Relaxed) {
+            inner.setup_stall_entered.notify_one();
             std::future::pending::<()>().await;
         }
     };
@@ -4359,6 +4841,18 @@ async fn serve_pull(
         refuse(tx, writer, refusal).await;
         return;
     };
+    // **A read permit before the `serving` line** (the Planner's point 2 of
+    // 2026-11-30): where stalled reads hold all four, the ask is refused
+    // `busy`, which the box retries, never served a line it would wait a
+    // bound behind. The permit is the transfer's first read's.
+    let Ok(first_read) = inner.reads.clone().try_acquire_owned() else {
+        let refusal = refused(
+            Refusal::Busy,
+            "every cache read is held by a stalled read".to_owned(),
+        );
+        refuse(tx, writer, refusal).await;
+        return;
+    };
     let cache = inner.models.read().unwrap().clone();
     let Some(cache) = cache else {
         let refusal = refused(
@@ -4387,6 +4881,8 @@ async fn serve_pull(
     };
     #[cfg(test)]
     let stall = inner.stall_next_open.swap(false, Ordering::Relaxed);
+    #[cfg(test)]
+    let stall_entered = inner.open_stall_entered.clone();
     // **The open by the setup's one deadline** (#258's review): the claim
     // and the permit are held while it runs, so a stalled models disk
     // would hold both past the box's ask and answer its retry
@@ -4397,19 +4893,18 @@ async fn serve_pull(
     // that thread's open returns, so stalled opens cannot pile past the
     // bound.
     let opening = tokio::task::spawn_blocking(move || -> anyhow::Result<std::fs::File> {
-        use std::io::Seek;
         let _open_permit = open_permit;
         #[cfg(test)]
         if stall {
+            stall_entered.notify_one();
             std::thread::sleep(Duration::from_secs(3));
         }
-        let mut file = cache.open(&repository, &name)?;
+        let file = cache.open(&repository, &name)?;
         let len = file.metadata()?.len();
         anyhow::ensure!(
             len == bytes,
             "the cache file holds {len} bytes, and its pull recorded {bytes}"
         );
-        file.seek(std::io::SeekFrom::Start(offset))?;
         Ok(file)
     });
     let opened = tokio::select! {
@@ -4429,7 +4924,7 @@ async fn serve_pull(
         return;
     };
     let file = match opened {
-        Ok(Ok(file)) => tokio::fs::File::from_std(file),
+        Ok(Ok(file)) => Arc::new(file),
         Ok(Err(e)) => {
             let refusal = refused(Refusal::CacheFault, format!("{e:#}"));
             refuse(tx, writer, refusal).await;
@@ -4480,8 +4975,15 @@ async fn serve_pull(
         head_by: until,
         #[cfg(test)]
         delay_head: Duration::from_millis(inner.delay_next_serving_ms.swap(0, Ordering::Relaxed)),
+        #[cfg(test)]
+        head_entered: Some(inner.serving_delay_entered.clone()),
         file,
+        offset,
         len: servable.bytes - offset,
+        reads: inner.reads.clone(),
+        first_read: Some(first_read),
+        #[cfg(test)]
+        stall_read: Duration::from_millis(inner.stall_next_read_ms.swap(0, Ordering::Relaxed)),
         done: done_tx,
         _permit: permit,
         #[cfg(test)]
@@ -6557,5 +7059,172 @@ mod bounded_tests {
         let ended = bounded_at(landing, deadline, &mut close_rx).await;
         assert!(matches!(ended, Bounded::Done(())));
         assert!(polled.load(Ordering::Relaxed));
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    /// A transfer of `bytes` of a temporary file, with `transfers` and
+    /// `reads` its semaphores.
+    fn transfer(
+        bytes: usize,
+        head_by: tokio::time::Instant,
+        transfers: &Arc<tokio::sync::Semaphore>,
+        reads: &Arc<tokio::sync::Semaphore>,
+        stall_read: Duration,
+    ) -> (Transfer, oneshot::Receiver<TransferEnd>, tempfile::TempDir) {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let at = dir.path().join("blob");
+        let body: Vec<u8> = (0..bytes).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&at, &body).unwrap();
+        let (done, ended) = oneshot::channel();
+        let transfer = Transfer {
+            head: b"{\"serving\":true}\n".to_vec(),
+            head_by,
+            delay_head: Duration::ZERO,
+            head_entered: None,
+            file: Arc::new(std::fs::File::open(&at).unwrap()),
+            offset: 0,
+            len: bytes as u64,
+            reads: reads.clone(),
+            first_read: None,
+            stall_read,
+            done,
+            _permit: transfers.clone().try_acquire_owned().unwrap(),
+            cut_at: None,
+        };
+        (transfer, ended, dir)
+    }
+
+    /// **A `serving` line whose deadline has passed is never written**
+    /// (Spec 8.3; #258's third review): to a sink that takes every byte at
+    /// its first poll, a transfer whose line's deadline passed before the
+    /// writer ran writes nothing and ends `Late`; one whose deadline is
+    /// ahead writes its line and every byte, `Complete`.
+    ///
+    /// Perturbation: bound the line by tokio's `timeout_at`, which polls the
+    /// write before its timer, and the late line is written.
+    #[tokio::test]
+    async fn a_serving_line_past_its_deadline_is_never_written() {
+        let transfers = Arc::new(tokio::sync::Semaphore::new(1));
+        let reads = Arc::new(tokio::sync::Semaphore::new(1));
+        let past = tokio::time::Instant::now() - Duration::from_millis(1);
+        let (late, ended, _dir) = transfer(64, past, &transfers, &reads, Duration::ZERO);
+        let mut sink = Vec::new();
+        write_transfer(&mut sink, late, Duration::from_secs(5)).await;
+        assert_eq!(ended.await.unwrap().ended, Ended::Late);
+        assert!(
+            sink.is_empty(),
+            "{} bytes written past the deadline",
+            sink.len()
+        );
+        let ahead = tokio::time::Instant::now() + Duration::from_secs(5);
+        let (timely, ended, _dir) = transfer(64, ahead, &transfers, &reads, Duration::ZERO);
+        let head = timely.head.clone();
+        write_transfer(&mut sink, timely, Duration::from_secs(5)).await;
+        assert_eq!(
+            ended.await.unwrap(),
+            TransferEnd {
+                sent: 64,
+                ended: Ended::Complete
+            }
+        );
+        assert_eq!(sink.len(), head.len() + 64);
+        assert_eq!(transfers.available_permits(), 1);
+    }
+
+    /// **One deadline covers the read permit's wait and the read** (the
+    /// Planner's point 1 of 2026-11-30): with the one permit held 150 ms and
+    /// the read then held 150 ms in its thread, under a 200 ms bound, the
+    /// transfer ends `ReadStalled`, since the two together pass the bound.
+    ///
+    /// Perturbation: give the wait and the read a bound each, and the
+    /// transfer streams whole after 300 ms of silence.
+    #[tokio::test]
+    async fn one_deadline_covers_the_permits_wait_and_the_read() {
+        let transfers = Arc::new(tokio::sync::Semaphore::new(1));
+        let reads = Arc::new(tokio::sync::Semaphore::new(1));
+        let ahead = tokio::time::Instant::now() + Duration::from_secs(5);
+        let held = reads.clone().try_acquire_owned().unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            drop(held);
+        });
+        let (late, ended, _dir) =
+            transfer(64, ahead, &transfers, &reads, Duration::from_millis(150));
+        write_transfer(&mut Vec::new(), late, Duration::from_millis(200)).await;
+        assert_eq!(ended.await.unwrap().ended, Ended::ReadStalled);
+    }
+
+    /// **A stalled cache read ends its transfer at the bound** (Spec 8.3;
+    /// #258's third review): with the first read held two seconds in its
+    /// thread and the bound at 200 ms, the transfer ends `ReadStalled`
+    /// within a second, its transfer permit free, while the read's permit
+    /// stays with the thread, so a second transfer finds none within its
+    /// bound and ends `ReadsHeld`, while a third, whose bound outlasts the
+    /// stalled read, waits for the permit and streams whole. A healthy file
+    /// of three chunks streams whole under the same bound, which covers
+    /// each read and never the file.
+    ///
+    /// Perturbation: read without the bound, and the transfer waits out the
+    /// stalled read.
+    #[tokio::test]
+    async fn a_stalled_cache_read_ends_its_transfer_at_the_bound() {
+        let transfers = Arc::new(tokio::sync::Semaphore::new(2));
+        let reads = Arc::new(tokio::sync::Semaphore::new(1));
+        let ahead = tokio::time::Instant::now() + Duration::from_secs(5);
+        let bound = Duration::from_millis(200);
+        let (stalled, ended, _dir) =
+            transfer(64, ahead, &transfers, &reads, Duration::from_secs(2));
+        let started = std::time::Instant::now();
+        let mut sink = Vec::new();
+        write_transfer(&mut sink, stalled, bound).await;
+        assert_eq!(ended.await.unwrap().ended, Ended::ReadStalled);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            transfers.available_permits(),
+            2,
+            "the transfer's permit is free"
+        );
+        assert_eq!(
+            reads.available_permits(),
+            0,
+            "the stalled read holds its own"
+        );
+        let (next, ended, _dir) = transfer(64, ahead, &transfers, &reads, Duration::ZERO);
+        write_transfer(&mut Vec::new(), next, bound).await;
+        assert_eq!(
+            ended.await.unwrap().ended,
+            Ended::ReadsHeld,
+            "no read piles up"
+        );
+        // A transfer whose bound outlasts the stalled read waits for its
+        // permit and streams whole (the code review of #258's third round).
+        let (waits, ended, _dir) = transfer(64, ahead, &transfers, &reads, Duration::ZERO);
+        let mut sink = Vec::new();
+        write_transfer(&mut sink, waits, Duration::from_secs(5)).await;
+        assert_eq!(
+            ended.await.unwrap().ended,
+            Ended::Complete,
+            "it waited for the permit"
+        );
+        assert_eq!(reads.available_permits(), 1);
+        let bytes = 2 * TRANSFER_CHUNK + 1000;
+        let (healthy, ended, _dir) = transfer(bytes, ahead, &transfers, &reads, Duration::ZERO);
+        let mut sink = Vec::new();
+        write_transfer(&mut sink, healthy, bound).await;
+        assert_eq!(
+            ended.await.unwrap(),
+            TransferEnd {
+                sent: bytes as u64,
+                ended: Ended::Complete
+            }
+        );
     }
 }

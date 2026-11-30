@@ -9,17 +9,30 @@
 //! draft's name: `<name>.py`, the wire, and `test_<name>.py`, its test. Each
 //! is read as `read` reads a file, without following a link.
 //!
-//! **No network.** The unit's namespace holds none (section 8.4), and the
-//! runner takes its child's network away itself as well: the child enters
-//! a user and a network namespace of its own before it runs Python, so its
-//! only interface is a loopback that is down and every dial fails. Where
-//! the namespace cannot be made, the test is not run.
+//! **The test is held apart** (section 8.4), by namespaces that need no
+//! privilege, entered between the fork and the exec ([`isolate`]): a user
+//! namespace of its own, and in it a network namespace (its one interface a
+//! loopback that is down, so every dial fails), a mount namespace in which
+//! `/run` is an empty tmpfs (so no socket the machine's services listen on
+//! there is reached), and a PID namespace whose init is the test's Python.
+//! The test sees no process of the runner's, so it can neither signal nor
+//! trace it, and nothing of a test outlives its end: when the init ends,
+//! the kernel ends every process in the namespace. Where the namespaces
+//! cannot be made, the test is refused `no_isolation` and not run. The
+//! runner's own binary makes itself not dumpable at its start
+//! ([`not_dumpable`]), so no process of its uid reads or traces it.
 //!
-//! **The appliance's Python.** The runner refuses to start, and refuses a
-//! test, where the configured Python's major and minor version is not
-//! [`PROFILE_PYTHON`], so a result on the console stands for the appliance.
+//! **The agent's one Python.** The config names the Python and the major
+//! and minor version it must be (the operator's ruling of 2026-11-29: an
+//! agent has exactly one Python, from the distribution's default
+//! repositories). The runner refuses to start, and refuses a test, where
+//! the Python is another version, so a result on the console stands for the
+//! agent.
 
-use std::io::{Read, Write};
+use std::ffi::CString;
+use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -27,6 +40,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use tokio::io::AsyncReadExt;
+use tokio::net::unix::pipe;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::Command;
 use tokio::sync::{Semaphore, watch};
@@ -35,16 +50,16 @@ use super::asks::{Answer, Refusal, TestAsk, TestState};
 use super::service::{admit, read_ask, write_answer};
 use super::{drafts, fixtures, run};
 
-/// **The appliance's Python, major and minor**: the `python` package of the
-/// Arch Linux Archive's snapshot of 2026-11-15, which the appliance profile
-/// pins its packages to (3.14.10, measured from the snapshot's `core`
-/// database on 2026-11-30). The profile names the snapshot, not the
-/// version; this constant moves with the snapshot.
-pub const PROFILE_PYTHON: &str = "3.14";
 /// A test's wall clock.
 pub const TEST_BOUND: Duration = Duration::from_secs(120);
 /// The most of a test's output kept: its tail.
 pub const OUTPUT_KEPT: usize = 256 << 10;
+/// **The longest `tested` answer line**, after JSON's escaping: the kept
+/// output at most six times its bytes (a control byte escapes to six, as
+/// `\u0001`; an invalid byte answers as U+FFFD, three), and 1 KiB for the
+/// rest. A client reads the answer within this, not within
+/// [`OUTPUT_KEPT`].
+pub const ANSWER_BOUND: usize = 6 * OUTPUT_KEPT + 1024;
 /// The largest draft file copied.
 pub const DRAFT_BOUND: u64 = 1 << 20;
 /// How long a test's group is given to end after `SIGTERM`, before
@@ -52,8 +67,8 @@ pub const DRAFT_BOUND: u64 = 1 << 20;
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 /// The Python's version, read within this.
 pub const VERSION_BOUND: Duration = Duration::from_secs(10);
-/// How long the output is read past the test's end, for a writer that left
-/// the group: past it, the tail read so far is answered.
+/// How long the output is read past the test's end: past it the read is
+/// dropped, its end of the pipe closed, and the tail read so far answered.
 pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 /// The longest ask line: a draft's name.
 pub const REQUEST_BOUND: usize = 4 << 10;
@@ -63,6 +78,9 @@ pub const CONNECTIONS: usize = 8;
 pub const NAME_BOUND: usize = 64;
 /// A test's scratch folder's prefix, in the scratch folder.
 const RUN_PREFIX: &str = "wt-";
+/// The folder a test sees empty: where the machine's services keep their
+/// sockets.
+pub const HIDDEN: &str = "/run";
 
 /// **The fixed launcher**: the run's folder first on the module path, which
 /// `-I` leaves off, and the draft's test run as `__main__`, named by the one
@@ -90,8 +108,10 @@ pub struct TesterConfig {
     pub drafts: PathBuf,
     /// The scratch folder, absolute: each test's folder is made in it.
     pub scratch: PathBuf,
-    /// The Python, absolute.
+    /// The Python, absolute: the agent's one Python.
     pub python: PathBuf,
+    /// The major and minor version that Python must be, as `3.15`.
+    pub python_version: String,
 }
 
 impl TesterConfig {
@@ -104,8 +124,12 @@ impl TesterConfig {
         Ok(config)
     }
 
-    /// Every location absolute.
+    /// Every location absolute, and the version a major and a minor.
     pub fn checked(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            version_shaped(&self.python_version),
+            "`python_version` is not a major and a minor version, as 3.15"
+        );
         for (name, path) in [
             ("socket", &self.socket),
             ("drafts", &self.drafts),
@@ -118,13 +142,13 @@ impl TesterConfig {
     }
 }
 
-/// The bounds and the Python expected, a seam the tests set.
+/// The bounds and the folders a test sees empty, a seam the tests set.
 #[derive(Debug, Clone)]
 pub struct Limits {
     pub test: Duration,
     pub grace: Duration,
-    /// The major and minor version the Python must be.
-    pub python: String,
+    /// Each folder an empty tmpfs in the test's mount namespace: [`HIDDEN`].
+    pub hidden: Vec<PathBuf>,
 }
 
 impl Default for Limits {
@@ -132,7 +156,7 @@ impl Default for Limits {
         Limits {
             test: TEST_BOUND,
             grace: STOP_GRACE,
-            python: PROFILE_PYTHON.to_owned(),
+            hidden: vec![PathBuf::from(HIDDEN)],
         }
     }
 }
@@ -146,15 +170,16 @@ pub struct Tester {
 
 impl Tester {
     /// **The runner, once its start is sound**: both fixtures their pins, the
-    /// Python the one expected, and any test's folder a stop left removed.
+    /// Python the version the config names, and any test's folder a stop
+    /// left removed.
     pub async fn new(cfg: TesterConfig, limits: Limits) -> anyhow::Result<Tester> {
         cfg.checked()?;
         fixtures::verify().map_err(anyhow::Error::msg)?;
         let found = python_version(&cfg.python).await?;
         anyhow::ensure!(
-            found == limits.python,
-            "the Python is {found}, not {}, the appliance's: a result here would not stand for the appliance",
-            limits.python
+            found == cfg.python_version,
+            "the Python is {found}, not {}, the version the config names: a result here would not stand for the agent",
+            cfg.python_version
         );
         sweep(&cfg.scratch);
         Ok(Tester {
@@ -176,12 +201,12 @@ impl Tester {
         let found = python_version(&self.cfg.python)
             .await
             .map_err(|e| Refusal::new("wrong_python", format!("{e:#}")))?;
-        if found != self.limits.python {
+        if found != self.cfg.python_version {
             return Err(Refusal::new(
                 "wrong_python",
                 format!(
-                    "the Python is {found}, not {}, the appliance's",
-                    self.limits.python
+                    "the Python is {found}, not {}, the version the config names",
+                    self.cfg.python_version
                 ),
             ));
         }
@@ -199,7 +224,7 @@ impl Tester {
         let folder = made(&self.cfg.scratch)
             .map_err(|e| Refusal::new("failed", format!("the test's folder: {e}")))?;
         let laid = lay(
-            &folder,
+            folder.path(),
             &[
                 (wire.as_str(), wire_bytes.as_slice()),
                 (test.as_str(), test_bytes.as_slice()),
@@ -208,23 +233,26 @@ impl Tester {
             ],
         );
         let answer = match laid {
-            Ok(()) => self.run(draft, &folder, &test).await,
+            Ok(()) => self.run(draft, folder.path(), &test).await,
             Err(e) => Err(Refusal::new(
                 "failed",
                 format!("the test's folder could not be laid: {e}"),
             )),
         };
-        let gone = folder.clone();
-        let _ = tokio::task::spawn_blocking(move || removed(&gone)).await;
+        folder.remove().await;
         answer
     }
 
-    /// The test run in `folder`, its group ended on every end.
+    /// The test run in `folder`, held apart, its group ended on every end.
     async fn run(&self, draft: &str, folder: &Path, test: &str) -> Result<Answer, Refusal> {
         let (reader, writer) = std::io::pipe()
             .map_err(|e| Refusal::new("failed", format!("the output's pipe: {e}")))?;
         let error = writer
             .try_clone()
+            .map_err(|e| Refusal::new("failed", format!("the output's pipe: {e}")))?;
+        // Read through the runtime, so a read past the test's end is
+        // dropped at its bound and its end of the pipe closed with it.
+        let mut receiver = pipe::Receiver::from_owned_fd(OwnedFd::from(reader))
             .map_err(|e| Refusal::new("failed", format!("the output's pipe: {e}")))?;
         let mut child = {
             let mut command = Command::new(&self.cfg.python);
@@ -239,42 +267,54 @@ impl Tester {
                 .stderr(Stdio::from(error))
                 .process_group(0)
                 .kill_on_drop(true);
-            no_network(&mut command);
-            // The command, and with it this process's ends of the pipe, is
-            // dropped at the block's end, so the reader meets its end of
-            // file once the test's last writer closes.
-            command.spawn().map_err(|e| {
+            let marker = isolate(&mut command, &self.limits.hidden).map_err(|e| {
                 Refusal::new(
                     "no_isolation",
-                    format!(
-                        "the test could not start in a namespace with no network, so it is not run: {e}"
-                    ),
+                    format!("the test's isolation could not be prepared, so it is not run: {e}"),
                 )
-            })?
+            })?;
+            // The command, and with it this process's ends of the pipes, is
+            // dropped at the block's end, so the reader meets its end of
+            // file once the test's last writer closes.
+            match command.spawn() {
+                Ok(child) => child,
+                Err(e) => return Err(spawn_refused(&marker, &e)),
+            }
         };
         let group = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok());
         let started = Instant::now();
-        let output = tokio::task::spawn_blocking(move || tail(reader));
-        let (state, exit) = tokio::select! {
-            status = child.wait() => match status {
-                Ok(status) if status.code() == Some(0) => (TestState::Passed, Some(0)),
-                Ok(status) => (TestState::Failed, status.code()),
-                Err(_) => (TestState::Failed, None),
-            },
-            () = tokio::time::sleep(self.limits.test) => (TestState::Cut, None),
+        let mut tail = Tail::default();
+        // Boxed, so dropping it after the drain ends its borrows.
+        let mut reading = Box::pin(read_into(&mut receiver, &mut tail));
+        let mut read = false;
+        let deadline = tokio::time::sleep(self.limits.test);
+        tokio::pin!(deadline);
+        let (state, exit) = loop {
+            tokio::select! {
+                status = child.wait() => break match status {
+                    Ok(status) if status.code() == Some(0) => (TestState::Passed, Some(0)),
+                    Ok(status) => (TestState::Failed, status.code()),
+                    Err(_) => (TestState::Failed, None),
+                },
+                () = &mut deadline => break (TestState::Cut, None),
+                () = &mut reading, if !read => read = true,
+            }
         };
         let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         run::end_group(&mut child, group, self.limits.grace).await;
-        let (kept, bytes) = match tokio::time::timeout(OUTPUT_DRAIN, output).await {
-            Ok(Ok(read)) => read,
-            _ => {
-                tracing::warn!(
-                    draft,
-                    "a test's output was still held open past its end, so none is answered"
-                );
-                (Vec::new(), 0)
-            }
-        };
+        if !read
+            && tokio::time::timeout(OUTPUT_DRAIN, &mut reading)
+                .await
+                .is_err()
+        {
+            tracing::warn!(
+                draft,
+                "a test's output was still held open past its end, so the tail read so far is answered"
+            );
+        }
+        drop(reading);
+        drop(receiver);
+        let (kept, bytes) = tail.into_parts();
         tracing::info!(draft, state = ?state, exit = ?exit, millis, "a draft's test ran");
         Ok(Answer::Tested {
             draft: draft.to_owned(),
@@ -287,22 +327,159 @@ impl Tester {
     }
 }
 
-/// **The child's network taken away**: before it runs Python it enters a
-/// user namespace of its own, which needs no privilege, and a network
-/// namespace in it, whose one interface is a loopback that is down. Its
-/// uid and gid are unchanged on every file it touches.
-fn no_network(command: &mut Command) {
+/// **The runner's process made not dumpable**, at its binary's start: no
+/// process of its uid, a test's among them, may then read its memory or its
+/// environment through `/proc` or trace it, which would need a capability
+/// no test holds. Called by the binary and not by [`Tester::new`], since it
+/// is the whole process's.
+pub fn not_dumpable() -> std::io::Result<()> {
+    // SAFETY: `prctl(PR_SET_DUMPABLE, 0)` sets a flag of this process and
+    // reads no memory.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0 as libc::c_ulong) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// The options of the tmpfs a hidden folder becomes.
+const HIDDEN_OPTIONS: &std::ffi::CStr = c"mode=0755,size=64k";
+
+/// **The child held apart**, between its fork and its exec, by namespaces
+/// that need no privilege. The child (the group's leader, the runner's own
+/// child) enters a user namespace of its own and in it a network, a mount
+/// and a PID namespace; makes its mounts private and each of `hidden` an
+/// empty tmpfs; and forks. The fork is the PID namespace's init: it asks to
+/// be killed when the leader ends, and execs the Python. The leader closes
+/// every descriptor, waits for the init and ends as it ended, so the
+/// runner's wait and its signals to the group reach the test through it;
+/// when the init ends, the kernel ends every process of the namespace.
+///
+/// Answers the read end of a marker pipe the child writes one byte to where
+/// a namespace, a mount or the fork fails, so a spawn's error says whether
+/// the isolation failed ([`spawn_refused`]). Every path is made a C string
+/// here, since nothing is allocated between the fork and the exec.
+fn isolate(command: &mut Command, hidden: &[PathBuf]) -> std::io::Result<OwnedFd> {
+    let hidden: Vec<CString> = hidden
+        .iter()
+        .map(|p| CString::new(p.as_os_str().as_bytes()))
+        .collect::<Result<_, _>>()
+        .map_err(std::io::Error::other)?;
+    let mut fds = [0; 2];
+    // SAFETY: `pipe2` writes two descriptors into the array of two it is
+    // given.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `pipe2` returned these two descriptors, each owned once here.
+    let (marker, mark) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
     // SAFETY: the closure runs in the child between fork and exec and calls
-    // `unshare` alone, which is async-signal-safe and touches no memory of
-    // the parent's.
+    // only async-signal-safe functions (`unshare`, `mount`, `fork`, `prctl`,
+    // `write`, and in the leader `close_range`, `signal`, `waitpid`, `kill`
+    // and `_exit`), over memory made before the fork, allocating nothing.
     unsafe {
-        command.pre_exec(|| {
-            if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
+        command.pre_exec(move || {
+            let failed = |mark: &OwnedFd| {
+                let e = std::io::Error::last_os_error();
+                libc::write(mark.as_raw_fd(), c"i".as_ptr().cast(), 1);
+                Err(e)
+            };
+            let spaces =
+                libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS | libc::CLONE_NEWPID;
+            if libc::unshare(spaces) != 0 {
+                return failed(&mark);
+            }
+            let private = libc::MS_REC | libc::MS_PRIVATE;
+            if libc::mount(
+                c"none".as_ptr(),
+                c"/".as_ptr(),
+                std::ptr::null(),
+                private,
+                std::ptr::null(),
+            ) != 0
+            {
+                return failed(&mark);
+            }
+            for folder in &hidden {
+                if libc::mount(
+                    c"tmpfs".as_ptr(),
+                    folder.as_ptr(),
+                    c"tmpfs".as_ptr(),
+                    libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+                    HIDDEN_OPTIONS.as_ptr().cast(),
+                ) != 0
+                {
+                    return failed(&mark);
+                }
+            }
+            match libc::fork() {
+                -1 => failed(&mark),
+                0 => {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
+                        return failed(&mark);
+                    }
+                    Ok(())
+                }
+                init => leader_waits(init),
             }
         });
+    }
+    Ok(marker)
+}
+
+/// **The leader's part**: every descriptor closed (the output's pipe and
+/// the spawn's own among them, so neither waits on the leader), every
+/// signal's handler the default (a signal to the group ends the leader, and
+/// with it the init), the init waited for, and its end taken as the
+/// leader's own: its exit status, or the signal that killed it.
+///
+/// # Safety
+///
+/// Called only in the child between fork and exec, where it never returns.
+unsafe fn leader_waits(init: libc::pid_t) -> ! {
+    // SAFETY: each call is async-signal-safe and touches only this
+    // process's own state and the `status` it is given.
+    unsafe {
+        libc::syscall(libc::SYS_close_range, 0u32, u32::MAX, 0u32);
+        for signal in 1..32 {
+            if signal != libc::SIGKILL && signal != libc::SIGSTOP {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+        }
+        let mut status = 0;
+        loop {
+            if libc::waitpid(init, &mut status, 0) == init {
+                break;
+            }
+            if *libc::__errno_location() != libc::EINTR {
+                libc::_exit(127);
+            }
+        }
+        if libc::WIFEXITED(status) {
+            libc::_exit(libc::WEXITSTATUS(status));
+        }
+        if libc::WIFSIGNALED(status) {
+            libc::kill(libc::getpid(), libc::WTERMSIG(status));
+        }
+        libc::_exit(127)
+    }
+}
+
+/// **A spawn's error as its refusal**: `no_isolation` where the child marked
+/// that a namespace, a mount or the fork failed, else `failed`, as where the
+/// Python could not be run.
+fn spawn_refused(marker: &OwnedFd, e: &std::io::Error) -> Refusal {
+    let mut byte = [0u8; 1];
+    // SAFETY: reads at most one byte into a buffer of one, from a
+    // descriptor borrowed for the call and opened non-blocking.
+    let marked = unsafe { libc::read(marker.as_raw_fd(), byte.as_mut_ptr().cast(), 1) } == 1;
+    if marked {
+        Refusal::new(
+            "no_isolation",
+            format!("the test could not be held apart, so it is not run: {e}"),
+        )
+    } else {
+        Refusal::new("failed", format!("the test could not start: {e}"))
     }
 }
 
@@ -354,27 +531,71 @@ async fn python_version(python: &Path) -> anyhow::Result<String> {
         })?
         .map_err(|e| anyhow::anyhow!("the Python's version could not be read: {e}"))?;
     let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let shaped = said.len() <= 16
-        && said.split_once('.').is_some_and(|(a, b)| {
-            !a.is_empty()
-                && !b.is_empty()
-                && a.bytes().all(|c| c.is_ascii_digit())
-                && b.bytes().all(|c| c.is_ascii_digit())
-        });
     anyhow::ensure!(
-        out.status.success() && shaped,
+        out.status.success() && version_shaped(&said),
         "the Python did not say a version"
     );
     Ok(said)
 }
 
+/// A major and a minor version, as `3.15`.
+fn version_shaped(version: &str) -> bool {
+    version.len() <= 16
+        && version.split_once('.').is_some_and(|(a, b)| {
+            !a.is_empty()
+                && !b.is_empty()
+                && a.bytes().all(|c| c.is_ascii_digit())
+                && b.bytes().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// **A test's folder, removed on every end**: by [`Folder::remove`] after
+/// the test, and by its drop where the test's future was dropped or
+/// unwound before that.
+struct Folder {
+    path: PathBuf,
+    removed: bool,
+}
+
+impl Folder {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Removed, and awaited, so the answer follows the removal.
+    async fn remove(mut self) {
+        self.removed = true;
+        let path = self.path.clone();
+        let _ = tokio::task::spawn_blocking(move || removed(&path)).await;
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if self.removed {
+            return;
+        }
+        self.removed = true;
+        let path = self.path.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn_blocking(move || removed(&path));
+            }
+            Err(_) => removed(&path),
+        }
+    }
+}
+
 /// **A fresh folder for one test** in the scratch folder, 0700.
-fn made(scratch: &Path) -> std::io::Result<PathBuf> {
+fn made(scratch: &Path) -> std::io::Result<Folder> {
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).map_err(|e| std::io::Error::other(e.to_string()))?;
-    let folder = scratch.join(format!("{RUN_PREFIX}{}", drafts::hex(&nonce)));
-    std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
-    Ok(folder)
+    let path = scratch.join(format!("{RUN_PREFIX}{}", drafts::hex(&nonce)));
+    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+    Ok(Folder {
+        path,
+        removed: false,
+    })
 }
 
 /// Each file written new into `folder`, 0600.
@@ -416,7 +637,8 @@ fn removed(folder: &Path) {
     }
 }
 
-/// **Every test's folder a stop left**, removed at the start.
+/// **Every test's folder a stop left**, removed at the start: a folder named
+/// with the prefix, never a link of that name, which is left as it is.
 fn sweep(scratch: &Path) {
     let Ok(entries) = std::fs::read_dir(scratch) else {
         return;
@@ -432,28 +654,40 @@ fn sweep(scratch: &Path) {
     }
 }
 
-/// **The output's tail**: every byte read to its end of file, at most
-/// [`OUTPUT_KEPT`] of the last kept, and the count of all.
-fn tail(mut reader: std::io::PipeReader) -> (Vec<u8>, u64) {
-    let mut kept: Vec<u8> = Vec::new();
-    let mut total = 0u64;
-    let mut buf = vec![0u8; 64 << 10];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                total += n as u64;
-                kept.extend_from_slice(&buf[..n]);
-                if kept.len() > 2 * OUTPUT_KEPT {
-                    kept.drain(..kept.len() - OUTPUT_KEPT);
-                }
-            }
+/// **The output's tail**: at most [`OUTPUT_KEPT`] of the last bytes kept,
+/// and the count of all.
+#[derive(Default)]
+struct Tail {
+    kept: Vec<u8>,
+    total: u64,
+}
+
+impl Tail {
+    fn push(&mut self, bytes: &[u8]) {
+        self.total += bytes.len() as u64;
+        self.kept.extend_from_slice(bytes);
+        if self.kept.len() > 2 * OUTPUT_KEPT {
+            self.kept.drain(..self.kept.len() - OUTPUT_KEPT);
         }
     }
-    if kept.len() > OUTPUT_KEPT {
-        kept.drain(..kept.len() - OUTPUT_KEPT);
+
+    fn into_parts(mut self) -> (Vec<u8>, u64) {
+        if self.kept.len() > OUTPUT_KEPT {
+            self.kept.drain(..self.kept.len() - OUTPUT_KEPT);
+        }
+        (self.kept, self.total)
     }
-    (kept, total)
+}
+
+/// Every byte of the output read into `tail`, to its end of file.
+async fn read_into(receiver: &mut pipe::Receiver, tail: &mut Tail) {
+    let mut buf = vec![0u8; 64 << 10];
+    while let Ok(n) = receiver.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        tail.push(&buf[..n]);
+    }
 }
 
 /// **Connections served until `stop`.**

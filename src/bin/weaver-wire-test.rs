@@ -1,9 +1,10 @@
 //! weaver-wire-test: a draft's test run with no network (Spec 2.16 and
-//! 8.4), run by its own unit and never by the server. Reads its config,
-//! refuses to start where a fixture is not its pin or the Python is not the
-//! appliance's, binds its socket, and answers the server's `test` asks
-//! until `SIGTERM` or `SIGINT`. The config's path has no default: a default
-//! would be a box path in the repository.
+//! 8.4), run by its own unit and never by the server. Makes itself not
+//! dumpable, reads its config, refuses to start where a fixture is not its
+//! pin or the Python is not the version the config names, binds its socket,
+//! and answers the server's `test` asks until `SIGTERM` or `SIGINT`. The
+//! config's path has no default: a default would be a box path in the
+//! repository.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,7 +19,7 @@ use weaver_web::claude::tester::{self, Limits, Tester, TesterConfig};
 #[derive(Parser)]
 #[command(
     name = "weaver-wire-test",
-    about = "A draft's test run with no network, under the appliance's Python."
+    about = "A draft's test run with no network, under the agent's one Python."
 )]
 struct Args {
     /// Path to weaver-wire-test's TOML config.
@@ -35,6 +36,10 @@ async fn main() -> ExitCode {
         )
         .init();
     let args = Args::parse();
+    if let Err(e) = tester::not_dumpable() {
+        tracing::error!("weaver-wire-test cannot make itself not dumpable: {e}");
+        return ExitCode::FAILURE;
+    }
     let cfg = match TesterConfig::load(&args.config) {
         Ok(cfg) => cfg,
         Err(e) => {

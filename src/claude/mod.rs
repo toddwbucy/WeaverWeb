@@ -2,7 +2,7 @@
 //! conforms: web-claude-admits-the-server-alone
 //! conforms: web-claude-one-credential-nothing-inherited
 //! conforms: web-claude-draft-paths-stay-inside
-//! conforms: web-wire-test-no-network-profile-python
+//! conforms: web-wire-test-held-apart-agent-python
 //! conforms: web-wire-test-board-byte-for-byte
 //!
 //! **`weaver-claude`: Claude Code beside the console** (Spec 2.16 and 8.4;

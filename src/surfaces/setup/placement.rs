@@ -31,11 +31,13 @@
 
 use askama::Template;
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 
+use super::refusal::{Here, on_the_page};
 use super::{
     Frame, MALFORMED_SETUP, Page, Seams, declaration_read, declaration_state, frame, landed,
 };
@@ -81,9 +83,18 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
             move |State(store): State<Store>,
                   headers: HeaderMap,
                   Path(setup): Path<String>,
-                  Form(fields): Form<Vec<(String, String)>>| {
+                  fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
                 let seams = save_seams.clone();
-                async move { save(store, &seams, headers, &setup, fields).await }
+                async move {
+                    let answer = match fields {
+                        Ok(Form(fields)) => {
+                            save(store.clone(), &seams, headers.clone(), &setup, fields).await
+                        }
+                        Err(rejected) => rejected.into_response(),
+                    };
+                    let here = Here::Setup(Page::Placement);
+                    on_the_page(store, &seams, headers, &setup, here, answer).await
+                }
             },
         ),
     )
@@ -222,7 +233,12 @@ struct PlacementPage {
     layers: Option<LayersView>,
 }
 
-async fn page(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) -> Response {
+pub(super) async fn page(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+) -> Response {
     let (session, setup) = match declaration_read(&store, seams, &headers, setup_id).await {
         Ok(read) => read,
         Err(answer) => return answer,

@@ -48,6 +48,8 @@ pub mod link;
 pub mod listen;
 #[cfg(test)]
 mod listen_tests;
+#[cfg(test)]
+mod migration_0038_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -59,6 +61,10 @@ mod passkeys_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod setup_adapter_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod setup_grammar_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod setup_models_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_panes_tests;
@@ -66,6 +72,14 @@ mod setup_panes_tests;
 mod setup_place_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod setup_pull_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod setup_queue_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod setup_reads_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod setup_refusal_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod setup_slots_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_tests;
 #[cfg(all(test, feature = "passkeys"))]

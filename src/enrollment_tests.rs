@@ -487,7 +487,7 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     assert!(pairing.contains("not enrolled"), "{pairing}");
     assert!(
         pairing.contains(&format!(
-            r#"<p class="next">Next: <a href="/setup/{setup}/directories">Directories</a></p>"#
+            r#"<a href="/setup/{setup}/directories">Next: Directories</a>"#
         )),
         "{pairing}"
     );
@@ -2376,7 +2376,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let admin_config = on_box.path().join("admin-con.toml");
     let placement = format!("/setup/{setup}/placement");
     let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}">"#);
+    let action = format!(r#"<form method="post" action="{confirm}" "#);
     let read = |uri: String| {
         let app = rig.app.clone();
         let ada = ada.clone();
@@ -2487,7 +2487,10 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
             )
             .await;
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
-            assert!(body.contains(reason), "{reason}: {body}");
+            assert!(
+                crate::setup_refusal_tests::refusal_of(&body).contains(reason),
+                "{reason}: {body}"
+            );
             assert_eq!(rig.store().deployment_tuple(&setup).await.unwrap(), None);
         }
     };
@@ -2546,12 +2549,14 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let ready = read(confirm.clone()).await;
     assert!(ready.contains(&action), "{ready}");
     assert!(ready.contains("card-b, 0000:07:00.0, 23.99 GiB"), "{ready}");
-    // The Build pane waits on Confirm until it stands, and then says so and
-    // names what it still waits on (the operator's walk of 2026-11-19).
+    // The Build page says what lays the agent, and then that Confirm
+    // stands; what it does not offer stands in its one note (the
+    // operator's walk of 2026-11-19 and design of 2026-11-29).
     let build = format!("/setup/{setup}/build");
     let waiting = read(build.clone()).await;
     assert!(
-        waiting.contains("<footer>Waits on Confirm. The board and the prompt tuple panel are held by the rulings.</footer>"),
+        waiting.contains("from the deployment tuple once Confirm stands.</p>")
+            && waiting.contains("<li>The board and the prompt tuple panel, held by the rulings."),
         "{waiting}"
     );
     assert!(crate::setup_tests::walk(&waiting).is_empty());
@@ -2566,7 +2571,8 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let built = read(build).await;
     assert!(
-        built.contains("<footer>Confirm stands. Waits on the rulings that hold the board and the prompt tuple panel.</footer>"),
+        built.contains("from the deployment tuple once Confirm stands, and Confirm stands.</p>")
+            && built.contains("<li>The board and the prompt tuple panel, held by the rulings."),
         "{built}"
     );
     assert!(!built.contains("Waits on Confirm"), "{built}");
@@ -2736,7 +2742,7 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_with_none() {
     let confirm = format!("/setup/{setup}/confirm");
     let ready = crate::setup_place_tests::read(&rig.app, &confirm, &ada).await;
     assert!(
-        ready.contains(&format!(r#"<form method="post" action="{confirm}">"#)),
+        ready.contains(&format!(r#"<form method="post" action="{confirm}" "#)),
         "{ready}"
     );
     assert!(
@@ -3244,7 +3250,7 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     let pairing = page(&rig.app, &location, &ada).await;
     assert!(
         pairing.contains(&format!(
-            r#"<p class="next">Next: <a href="/setup/{setup}/directories">Directories</a></p>"#
+            r#"<a href="/setup/{setup}/directories">Next: Directories</a>"#
         )),
         "{pairing}"
     );
@@ -3659,7 +3665,10 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN);
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        crate::surfaces::admin::NOT_AN_ADMIN
+    );
     assert_eq!(pair_audit(s, "pair").await, (0, 0, 0), "no record of any");
     assert_eq!(setups_named(s, "karl").await, 0);
     assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");

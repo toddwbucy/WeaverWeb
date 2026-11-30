@@ -2,7 +2,7 @@
     the fragment it re-fetches every 15 s (`GET /agents/{ag}/run`), one view
     so a warning never outlives its reading. No inline script. -#}
   <section class="pane">
-    <header><span class="stage"><b>3</b> Run</span><h2>Load state</h2><span class="backing built">built</span><span class="source">admin-con, <code>show</code> or the trace's event{% if !run.state_at.is_empty() %}, {{ run.state_at }}{% endif %}</span></header>
+    <header><h2>Load state</h2><span class="backing built">built</span><span class="source">admin-con, <code>show</code> or the trace's event{% if !run.state_at.is_empty() %}, {{ run.state_at }}{% endif %}</span></header>
     <div class="body flush">
     <table>
       <tbody>
@@ -20,7 +20,7 @@
     <footer>The row's facts, each with its own date. Nothing here is inferred from the link being up.</footer>
   </section>
   <section class="pane">
-    <header><span class="stage"><b>3</b> Run</span><h2>Verbs</h2><span class="backing built">built</span><span class="source">admin-con, the ceiling it declared</span></header>
+    <header><h2>Verbs</h2><span class="backing built">built</span><span class="source">admin-con, the ceiling it declared</span></header>
     <div class="body row">
     {%- for v in run.verbs %}
     {%- match v.why %}

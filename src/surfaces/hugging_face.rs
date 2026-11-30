@@ -215,10 +215,11 @@ async fn pull_view(store: &Store, pull: Pull) -> anyhow::Result<PullView> {
     Ok(PullView {
         hue: match pull.state.as_str() {
             "verified" => "ok",
-            "running" | "cancelled" => "warn",
+            "queued" | "running" | "cancelled" => "warn",
             _ => "fail",
         },
-        running: pull.state == "running",
+        // A queued pull is cancelled as a running one is (Spec 2.15).
+        running: matches!(pull.state.as_str(), "queued" | "running"),
         cancelled_by: pull.cancelled_by,
         pull_id: pull.pull_id,
         repository: pull.repository,
@@ -526,7 +527,7 @@ async fn cancel(store: Store, seams: &Seams, headers: HeaderMap, pull_id: &str) 
         Err(answer) => return answer,
     };
     match store.pull(pull_id).await {
-        Ok(Some(pull)) if pull.state == "running" => {}
+        Ok(Some(pull)) if matches!(pull.state.as_str(), "queued" | "running") => {}
         Ok(Some(_)) => return refused(&Refusal::PullNotRunning(pull_id.to_owned())),
         Ok(None) => return (StatusCode::NOT_FOUND, "no such pull").into_response(),
         Err(e) => return fault(e),

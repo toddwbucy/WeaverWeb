@@ -24,14 +24,14 @@
 <p><button type="button" hx-get="{{ href }}" hx-target="closest .header-facts" hx-swap="outerHTML">Read again</button></p>
 {%- endif %}
 {%- if let Some(role) = role %}
-<form method="post" action="/setup/{{ setup_id }}/models" class="field">
+<form method="post" action="/setup/{{ setup_id }}/models" hx-post="/setup/{{ setup_id }}/models" hx-target="#refusal" hx-swap="innerHTML" class="field">
   <input type="hidden" name="version" value="{{ version }}">
   <input type="hidden" name="role" value="{{ role }}">
   <input type="hidden" name="repository" value="{{ repository }}">
   <input type="hidden" name="commit" value="{{ commit }}">
   <input type="hidden" name="choice" value="{{ choice }}">
   {%- if adapter %}
-  <label>Scale <input type="text" name="scale" inputmode="decimal" required></label>
+  <label>Scale <input type="text" name="scale" inputmode="decimal" required></label> <span class="note">The scale is a volume knob on the adapter&#39;s change to the model: 1.0 is the adapter as trained, 0 is the base alone. No default: every adapter pick sets it.</span>
   {%- endif %}
   <button type="submit">Pick as the {{ role }}</button>
 </form>

@@ -5,11 +5,14 @@
 //!
 //! **An admin's ask is an admin write** (Spec 2.13): the identity exclusion,
 //! the session and the admin grant re-checked inside its transaction, and
-//! its `ok` outcome committed with it. **One pull runs at a time**: the ask
-//! is refused, naming the pull that runs, where one runs, and a partial
-//! unique index holds it at the store. The puller's own writes (progress, a
-//! file done, the pull's end) are the server's, about a pull an audited ask
-//! began, and carry no audit record of their own.
+//! its `ok` outcome committed with it. **A pull is asked `queued`, and one
+//! runs at a time** (migration `0035`; the operator's words of 2026-11-29:
+//! a pick made while work runs is acknowledged and queued): the puller takes
+//! the oldest queued pull to `running` where none runs, and a partial unique
+//! index holds the one at the store. An ask is refused only where the queue
+//! holds [`QUEUE_BOUND`] pulls. The puller's own writes (taking a pull,
+//! progress, a file done, the pull's end) are the server's, about a pull an
+//! audited ask began, and carry no audit record of their own.
 
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Row, Transaction};
@@ -34,6 +37,10 @@ pub struct Pull {
     pub reason: Option<String>,
     /// The name of the admin whose cancel ended the pull.
     pub cancelled_by: Option<String>,
+    /// Whether its found parts' check stage has ended (migration `0037`).
+    pub checked: bool,
+    /// Why a checked pull still waits queued, where it waits for space.
+    pub waiting_for: Option<String>,
 }
 
 /// A file's row.
@@ -45,6 +52,9 @@ pub struct PullFile {
     pub bytes_done: i64,
     /// `downloaded` or `found`, once the file is verified.
     pub source: Option<String>,
+    /// Whether the file is to be fetched: its blob missing, or its check
+    /// failed (migration `0037`).
+    pub fetching: bool,
 }
 
 /// Where a file's bytes came from.
@@ -63,8 +73,12 @@ impl Source {
     }
 }
 
+/// **The advisory key the running pulls are counted under** (Spec 2.15),
+/// as each take counts them before it writes.
+pub const PULL_SLOTS_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverps");
+
 const PULL: &str = "SELECT m.pull_id, m.repository, m.commit_id, m.account, p.name AS asked_by, \
-     m.asked_at, m.finished_at, m.state, m.reason, c.name AS cancelled_by \
+     m.asked_at, m.finished_at, m.state, m.reason, c.name AS cancelled_by, m.checked, m.waiting_for \
      FROM model_pull m JOIN person p ON p.person_id = m.asked_by \
      LEFT JOIN person c ON c.person_id = m.cancelled_by";
 
@@ -80,13 +94,20 @@ fn pull_of(r: &sqlx::postgres::PgRow) -> Pull {
         state: r.get("state"),
         reason: r.get("reason"),
         cancelled_by: r.get("cancelled_by"),
+        checked: r.get("checked"),
+        waiting_for: r.get("waiting_for"),
     }
 }
 
-/// **A pull's rows in an admin's transaction**: the pull's row, `running`,
-/// and a row for each file, in the order given. Refused, naming the pull
-/// that runs, where one runs. The setup's pick writes its pull through
-/// this too, in its own transaction (Spec 6.2).
+/// **How many pulls the queue holds**, queued and running together: an ask
+/// past them is refused.
+pub const QUEUE_BOUND: usize = 8;
+
+/// **A pull's rows in an admin's transaction**: the pull's row, `queued`,
+/// and a row for each file, in the order given; the puller takes it when
+/// its turn comes. Refused where the queue holds [`QUEUE_BOUND`] pulls. The
+/// setup's pick writes its pull through this too, in its own transaction
+/// (Spec 6.2).
 pub(crate) async fn insert_pull(
     tx: &mut Transaction<'_, Postgres>,
     admin: &str,
@@ -96,19 +117,16 @@ pub(crate) async fn insert_pull(
     account: Option<&str>,
     files: &[RepoFile],
 ) -> anyhow::Result<Result<(), Refusal>> {
-    let running: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT pull_id, repository, commit_id FROM model_pull WHERE state = 'running'",
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some((running, repository, commit)) = running {
-        return Ok(Err(Refusal::PullRunning(format!(
-            "{running}, of {repository} at {commit}"
-        ))));
+    let held: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM model_pull WHERE state IN ('queued', 'running')")
+            .fetch_one(&mut **tx)
+            .await?;
+    if usize::try_from(held).unwrap_or(usize::MAX) >= QUEUE_BOUND {
+        return Ok(Err(Refusal::QueueFull(QUEUE_BOUND)));
     }
     sqlx::query(
         "INSERT INTO model_pull (pull_id, repository, commit_id, account, asked_by, state) \
-         VALUES ($1, $2, $3, $4, $5, 'running')",
+         VALUES ($1, $2, $3, $4, $5, 'queued')",
     )
     .bind(pull_id)
     .bind(repo.to_string())
@@ -136,8 +154,8 @@ pub(crate) async fn insert_pull(
 }
 
 impl Store {
-    /// **An admin's ask of a pull**: the pull's row, `running`, and a row
-    /// for each file, in the order given. Refused where another pull runs.
+    /// **An admin's ask of a pull**: the pull's row, `queued`, and a row
+    /// for each file, in the order given. Refused where the queue is full.
     #[allow(clippy::too_many_arguments)]
     pub async fn ask_pull(
         &self,
@@ -163,10 +181,10 @@ impl Store {
         Ok(Ok(()))
     }
 
-    /// **An admin's cancel of a running pull**: the pull ends `cancelled`,
-    /// naming the admin, in the admin's transaction with the `ok` outcome.
-    /// Its files' partials stay on disk, so a later pull of the same files
-    /// resumes from them. Refused where the pull no longer runs.
+    /// **An admin's cancel of a queued or running pull**: the pull ends
+    /// `cancelled`, naming the admin, in the admin's transaction with the
+    /// `ok` outcome. Its files' partials stay on disk, so a later pull of
+    /// the same files resumes from them. Refused where the pull has ended.
     pub async fn cancel_pull(
         &self,
         admin: &str,
@@ -179,8 +197,8 @@ impl Store {
             return Ok(Err(refusal));
         }
         let written = sqlx::query(
-            "UPDATE model_pull SET state = 'cancelled', finished_at = now(), cancelled_by = $2 \
-             WHERE pull_id = $1 AND state = 'running'",
+            "UPDATE model_pull SET state = 'cancelled', finished_at = now(), cancelled_by = $2, \
+             waiting_for = NULL WHERE pull_id = $1 AND state IN ('queued', 'running')",
         )
         .bind(pull_id)
         .bind(admin)
@@ -193,14 +211,116 @@ impl Store {
         Ok(Ok(()))
     }
 
-    /// The pull that runs, if one does.
-    pub async fn running_pull(&self) -> anyhow::Result<Option<Pull>> {
-        let query = format!("{PULL} WHERE m.state = 'running'");
+    /// **Every running pull**, the oldest first: each holds a download
+    /// slot.
+    pub async fn running_pulls(&self) -> anyhow::Result<Vec<Pull>> {
+        let query = format!("{PULL} WHERE m.state = 'running' ORDER BY m.asked_at, m.pull_id");
         Ok(sqlx::query(sqlx::AssertSqlSafe(query))
-            .fetch_optional(&self.pool)
+            .fetch_all(&self.pool)
             .await?
-            .as_ref()
-            .map(pull_of))
+            .iter()
+            .map(pull_of)
+            .collect())
+    }
+
+    /// **The queued pulls whose check stage has not ended**, the oldest
+    /// first.
+    pub async fn unchecked_pulls(&self) -> anyhow::Result<Vec<Pull>> {
+        let query = format!(
+            "{PULL} WHERE m.state = 'queued' AND NOT m.checked ORDER BY m.asked_at, m.pull_id"
+        );
+        Ok(sqlx::query(sqlx::AssertSqlSafe(query))
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(pull_of)
+            .collect())
+    }
+
+    /// **The queued pulls whose check stage has ended**, the oldest first,
+    /// each to take a download slot unless it waits.
+    pub async fn checked_pulls(&self) -> anyhow::Result<Vec<Pull>> {
+        let query =
+            format!("{PULL} WHERE m.state = 'queued' AND m.checked ORDER BY m.asked_at, m.pull_id");
+        Ok(sqlx::query(sqlx::AssertSqlSafe(query))
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(pull_of)
+            .collect())
+    }
+
+    /// **A pull's check stage ended**, where it still waits queued.
+    pub async fn pull_checked(&self, pull_id: &str) -> anyhow::Result<()> {
+        sqlx::query("UPDATE model_pull SET checked = true WHERE pull_id = $1 AND state = 'queued'")
+            .bind(pull_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// **Why a checked pull waits**, or that it no longer does, where it
+    /// still waits queued.
+    pub async fn pull_waits(&self, pull_id: &str, why: Option<&str>) -> anyhow::Result<()> {
+        sqlx::query(
+            "UPDATE model_pull SET waiting_for = $2 WHERE pull_id = $1 AND state = 'queued'",
+        )
+        .bind(pull_id)
+        .bind(why)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// **A queued, checked pull taken to `running`**, where fewer than
+    /// `at_once` run (Spec 2.15): counted and written under one advisory
+    /// lock, so two takes never pass the bound, and taken only where the
+    /// row is still queued, so a cancel that lands first is never undone.
+    /// Whether it was taken.
+    pub async fn start_pull(&self, pull_id: &str, at_once: usize) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(PULL_SLOTS_LOCK_KEY)
+            .execute(&mut *tx)
+            .await?;
+        let running: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM model_pull WHERE state = 'running'")
+                .fetch_one(&mut *tx)
+                .await?;
+        if running >= i64::try_from(at_once)? {
+            return Ok(false);
+        }
+        let taken = sqlx::query(
+            "UPDATE model_pull SET state = 'running', waiting_for = NULL \
+             WHERE pull_id = $1 AND state = 'queued' AND checked",
+        )
+        .bind(pull_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(taken.rows_affected() == 1)
+    }
+
+    /// **A file to be fetched**: its blob missing, or its check failed.
+    pub async fn pull_file_fetching(&self, pull_id: &str, path: &str) -> anyhow::Result<()> {
+        sqlx::query(
+            "UPDATE model_pull_file SET fetching = true \
+             WHERE pull_id = $1 AND path = $2 AND source IS NULL",
+        )
+        .bind(pull_id)
+        .bind(path)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// **How many pulls download now**, the rows that run.
+    pub async fn pulls_running(&self) -> anyhow::Result<i64> {
+        Ok(
+            sqlx::query_scalar("SELECT count(*) FROM model_pull WHERE state = 'running'")
+                .fetch_one(&self.pool)
+                .await?,
+        )
     }
 
     /// A pull by its identity.
@@ -229,7 +349,7 @@ impl Store {
     /// A pull's files, in the order asked.
     pub async fn pull_files(&self, pull_id: &str) -> anyhow::Result<Vec<PullFile>> {
         let rows = sqlx::query(
-            "SELECT path, size, blob_id, sha256, lfs, bytes_done, source FROM model_pull_file \
+            "SELECT path, size, blob_id, sha256, lfs, bytes_done, source, fetching FROM model_pull_file \
              WHERE pull_id = $1 ORDER BY ordinal",
         )
         .bind(pull_id)
@@ -247,6 +367,7 @@ impl Store {
                     },
                     bytes_done: r.get("bytes_done"),
                     source: r.get("source"),
+                    fetching: r.get("fetching"),
                 })
             })
             .collect()
@@ -261,6 +382,46 @@ impl Store {
         .bind(pull_id)
         .bind(path)
         .bind(i64::try_from(bytes)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// **A blob's kept check** (migration `0036`): the fingerprint the
+    /// check read and the SHA-256 it verified, where one is kept.
+    pub async fn blob_check(
+        &self,
+        repository: &str,
+        blob_id: &str,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let row = sqlx::query(
+            "SELECT fingerprint, sha256 FROM blob_check WHERE repository = $1 AND blob_id = $2",
+        )
+        .bind(repository)
+        .bind(blob_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| (r.get("fingerprint"), r.get("sha256"))))
+    }
+
+    /// **A blob's check kept**, replacing an earlier one of the same blob.
+    pub async fn keep_blob_check(
+        &self,
+        repository: &str,
+        blob_id: &str,
+        fingerprint: &str,
+        sha256: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO blob_check (repository, blob_id, fingerprint, sha256) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (repository, blob_id) DO UPDATE \
+             SET fingerprint = EXCLUDED.fingerprint, sha256 = EXCLUDED.sha256, checked_at = now()",
+        )
+        .bind(repository)
+        .bind(blob_id)
+        .bind(fingerprint)
+        .bind(sha256)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -289,12 +450,14 @@ impl Store {
         Ok(())
     }
 
-    /// **A pull ended**: `verified`, or `failed` with its reason.
+    /// **A pull ended**: `verified`, or `failed` with its reason, from the
+    /// queue (a pull whose every part was found takes no download slot) or
+    /// from `running`.
     pub async fn pull_finished(&self, pull_id: &str, failed: Option<&str>) -> anyhow::Result<()> {
         sqlx::query(
-            "UPDATE model_pull SET finished_at = now(), \
+            "UPDATE model_pull SET finished_at = now(), waiting_for = NULL, \
              state = CASE WHEN $2::text IS NULL THEN 'verified' ELSE 'failed' END, reason = $2 \
-             WHERE pull_id = $1 AND state = 'running'",
+             WHERE pull_id = $1 AND state IN ('queued', 'running')",
         )
         .bind(pull_id)
         .bind(failed)

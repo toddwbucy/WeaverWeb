@@ -5,7 +5,7 @@
 //! conforms: web-the-deployment-tuple-refuses-any-update-or-delete-and-a-setup-is-confirmed-once
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
-//! conforms: web-every-setup-pane-carries-its-stage-backing-and-status
+//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
 //! conforms: web-a-tuples-adapter-members-are-all-present-or-all-absent
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
@@ -196,7 +196,10 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("waits on a decoder"), "{body}");
+    assert!(
+        crate::setup_refusal_tests::refusal_of(&body).contains("waits on a decoder"),
+        "{body}"
+    );
 
     decoder_picked(&rig, &ada, &setup, "1").await;
     let picked = read(&rig.app, &uri, &ada).await;
@@ -242,7 +245,10 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
     ] {
         let (status, body, _) = post(&rig, &ada, &setup, "placement", &fields).await;
         assert_eq!(status, want, "{fields:?}: {body}");
-        assert!(body.contains(why), "{fields:?}: {body}");
+        assert!(
+            crate::setup_refusal_tests::refusal_of(&body).contains(why),
+            "{fields:?}: {body}"
+        );
     }
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!((kept.context_length, kept.version), (None, 2));
@@ -319,7 +325,8 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     let (status, body, _) = post(&rig, &ada, &setup, "placement", &at("4095")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("at least the box's max-tokens-per-turn of 4096"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("at least the box's max-tokens-per-turn of 4096"),
         "{body}"
     );
     let kept = s.setup(&setup).await.unwrap().unwrap();
@@ -509,14 +516,15 @@ async fn the_devices_and_the_fit_are_held_until_the_survey_reports() {
         "{shown}"
     );
     assert!(!shown.contains(r#"name="device""#), "{shown}");
+    // The fit is not offered in this version: it stands in the page's
+    // one note, never as a pane (the operator's design of 2026-11-29).
+    let note = crate::setup_tests::between(&shown, r#"<aside class="not-in-version""#, "</aside>")
+        .unwrap_or_else(|| panic!("the note: {shown}"));
     assert!(
-        shown.contains("planned, from the box's room plan"),
-        "{shown}"
+        note.contains("<li>The fit: ") && note.contains("It waits on the room plan's answer"),
+        "{note}"
     );
-    assert!(
-        shown.contains("Waits on the room plan's answer over TLS"),
-        "{shown}"
-    );
+    assert!(!shown.contains("<h2>The fit</h2>"), "{shown}");
     assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
     let (status, body, _) = post(
         &rig,
@@ -532,7 +540,8 @@ async fn the_devices_and_the_fit_are_held_until_the_survey_reports() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("the devices wait on the survey's report"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("the devices wait on the survey's report"),
         "{body}"
     );
     let kept = s.setup(&setup).await.unwrap().unwrap();
@@ -596,7 +605,10 @@ async fn the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal() {
     ] {
         let (status, body, _) = post(&rig, &ada, &setup, "placement", &fields).await;
         assert_eq!(status, want, "{fields:?}: {body}");
-        assert!(body.contains(why), "{fields:?}: {body}");
+        assert!(
+            crate::setup_refusal_tests::refusal_of(&body).contains(why),
+            "{fields:?}: {body}"
+        );
     }
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!((kept.devices, kept.version), (None, 1));
@@ -669,7 +681,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     );
     let (ada, setup) = setup_of(&rig, "karl").await;
     let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}">"#);
+    let action = format!(r#"<form method="post" action="{confirm}" "#);
 
     let held = read(&rig.app, &confirm, &ada).await;
     assert!(walk(&held).is_empty(), "{:?}", walk(&held));
@@ -725,7 +737,10 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert!(waiting.contains("Waits on the box's members"), "{waiting}");
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "4")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("is not mounted"), "{body}");
+    assert!(
+        crate::setup_refusal_tests::refusal_of(&body).contains("is not mounted"),
+        "{body}"
+    );
     assert_eq!(count(s, "deployment_tuple").await, 0);
     let open = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!((open.state.as_str(), open.version), ("open", 4));
@@ -782,7 +797,8 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "4")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("card 1 is not among the survey's cards"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("card 1 is not among the survey's cards"),
         "{body}"
     );
     assert_eq!(count(s, "deployment_tuple").await, 0);
@@ -854,7 +870,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(
-        body,
+        crate::setup_refusal_tests::refusal_of(&body),
         crate::store::admin::Refusal::SetupConfirmed.to_string()
     );
     assert_eq!(audited(s, "setup pairing").await, before, "no record");
@@ -962,7 +978,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert!(!shown.contains(&action), "{shown}");
     assert!(
         shown.contains(&format!(
-            r#"Next: <a href="/setup/{setup}/build">Build</a>"#
+            r#"<a href="/setup/{setup}/build">Next: Build</a>"#
         )),
         "{shown}"
     );
@@ -970,7 +986,10 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     // A second Confirm, and any write to the confirmed setup, is refused.
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "5")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("the setup is confirmed"), "{body}");
+    assert!(
+        crate::setup_refusal_tests::refusal_of(&body).contains("the setup is confirmed"),
+        "{body}"
+    );
     let (status, body, _) = post(
         &rig,
         &ada,
@@ -980,7 +999,10 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("the setup is confirmed"), "{body}");
+    assert!(
+        crate::setup_refusal_tests::refusal_of(&body).contains("the setup is confirmed"),
+        "{body}"
+    );
     assert_eq!(audited(s, "setup confirm").await, (1, 1, 0, 0));
     assert_eq!(audited(s, "setup placement").await, (1, 1, 0, 0));
 
@@ -1309,7 +1331,7 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
 
     let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}">"#);
+    let action = format!(r#"<form method="post" action="{confirm}" "#);
     let none = "none picked: the agent loads its base alone";
     let ready = read(&rig.app, &confirm, &ada).await;
     assert!(walk(&ready).is_empty(), "{:?}", walk(&ready));
@@ -1816,7 +1838,7 @@ async fn a_placement_and_a_confirm_dropped_at_their_first_records_still_land() {
 
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}">"#);
+    let action = format!(r#"<form method="post" action="{confirm}" "#);
     assert!(read(&rig.app, &confirm, &ada).await.contains(&action));
     dropped_at_the_hold(&rig.app, &person, &ada, &confirm, form(&[("version", "4")])).await;
     assert_eq!(outcome_of(s, &person, "setup confirm").await, "ok");

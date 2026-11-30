@@ -41,6 +41,7 @@ use crate::passkeys_tests::{ORIGIN, app, authenticator, passkeys};
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::model_pull::QUEUE_BOUND;
 use crate::store::read::tests::{Fresh, fresh_store};
 use crate::surfaces::gate;
 
@@ -412,7 +413,7 @@ impl Rig {
     async fn ended(&self, pull_id: &str) -> (String, Option<String>) {
         for _ in 0..200 {
             let pull = self.store().pull(pull_id).await.unwrap().unwrap();
-            if pull.state != "running" {
+            if !matches!(pull.state.as_str(), "queued" | "running") {
                 return (pull.state, pull.reason);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -539,6 +540,7 @@ fn quick() -> Settings {
         backoff: Duration::from_millis(10),
         free_space: plenty,
         idle_recheck: crate::hugging_face::pull::IDLE_RECHECK,
+        at_once: crate::hugging_face::pull::PULLS_AT_ONCE,
     }
 }
 
@@ -880,24 +882,109 @@ async fn a_pull_running_at_the_stop_resumes_at_the_next_start() {
     puller.stop();
 }
 
-/// **One pull runs at a time**: an ask while one runs is refused, naming
-/// the one that runs, and no row is written for it.
+/// The pull's state as the store holds it.
+async fn state_of(rig: &Rig, pull_id: &str) -> String {
+    rig.store().pull(pull_id).await.unwrap().unwrap().state
+}
+
+/// Waits until the puller has taken `pull_id` from the queue, within ten
+/// seconds.
+async fn taken(rig: &Rig, pull_id: &str) {
+    for _ in 0..200 {
+        if state_of(rig, pull_id).await != "queued" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the puller never took {pull_id}");
+}
+
+/// **A pull asked while one runs is queued, and runs when the one before
+/// it ends** (the operator's words of 2026-11-29: a pick made while work
+/// runs is acknowledged and queued, never refused), with one download
+/// slot (`at_once` 1): the ask is taken and
+/// its row is `queued`, one ahead of it, and the one that runs still runs
+/// alone; once it ends, the queued one runs and is verified.
+///
+/// Perturbation: refuse an ask while one runs, as before migration
+/// `0035`, and the second ask is refused.
 #[tokio::test]
-async fn one_pull_runs_at_a_time() {
+async fn a_pull_asked_while_one_runs_is_queued_and_runs_next() {
     let Some(rig) = rig().await else { return };
-    rig.fakes.modes.lock().unwrap().push_back(Mode::Stall);
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
     let puller = rig.puller(Settings {
-        stall: Duration::from_secs(60),
+        at_once: 1,
         ..quick()
     });
-    let (running, _) = rig.ask(&puller, &[model_file()]).await;
+    let (running, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &running).await;
     let (second, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(state_of(&rig, &second).await, "queued");
+    assert_eq!(rig.store().pulls_running().await.unwrap(), 1);
+    assert_eq!(state_of(&rig, &running).await, "running");
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&running).await, ("verified".into(), None));
+    assert_eq!(rig.ended(&second).await, ("verified".into(), None));
+    puller.stop();
+}
+
+/// **A queued pull is cancelled as a running one is, and never runs**: the
+/// admin's cancel through the page ends it `cancelled`, naming the admin,
+/// and once the one before it ends nothing of it is fetched.
+///
+/// Perturbation: cancel only a running pull, as before, and the queued
+/// one's cancel is refused.
+#[tokio::test]
+async fn a_queued_pull_is_cancelled_and_never_runs() {
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(Settings {
+        at_once: 1,
+        ..quick()
+    });
+    let (running, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &running).await;
+    let (second, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    cancel_through_the_page(&rig, &puller, &second).await;
+    let pull = rig.store().pull(&second).await.unwrap().unwrap();
+    assert_eq!(pull.state, "cancelled");
+    assert!(pull.cancelled_by.is_some(), "{pull:?}");
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&running).await, ("verified".into(), None));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(state_of(&rig, &second).await, "cancelled");
+    let files = rig.store().pull_files(&second).await.unwrap();
+    assert_eq!(files[0].source, None, "{files:?}");
+    puller.stop();
+}
+
+/// **The queue holds [`QUEUE_BOUND`] pulls, and an ask past them is
+/// refused**, naming the bound, and writes no row.
+///
+/// Perturbation: drop the bound, and the ask past it is queued.
+#[tokio::test]
+async fn an_ask_past_the_queues_bound_is_refused_writing_nothing() {
+    let Some(rig) = rig().await else { return };
+    // The puller stops, so no pull it takes can end while the queue fills.
+    let puller = rig.puller(quick());
+    puller.stop();
+    let mut asked_ids = Vec::new();
+    for _ in 0..QUEUE_BOUND {
+        let (pull_id, asked) = rig.ask(&puller, &[model_file()]).await;
+        asked.unwrap();
+        asked_ids.push(pull_id);
+    }
+    let (past, asked) = rig.ask(&puller, &[config_file()]).await;
     match asked {
-        Err(Refusal::PullRunning(which)) => assert!(which.contains(&running), "{which}"),
+        Err(Refusal::QueueFull(held)) => assert_eq!(held, QUEUE_BOUND),
         other => panic!("{other:?}"),
     }
-    assert!(rig.store().pull(&second).await.unwrap().is_none());
-    puller.stop();
+    assert!(rig.store().pull(&past).await.unwrap().is_none());
+    assert_eq!(asked_ids.len(), QUEUE_BOUND);
 }
 
 /// **No cache, no pull**: an ask where `model_cache` is unset is refused
@@ -1970,5 +2057,243 @@ async fn a_cancel_dropped_at_its_first_record_still_lands_and_tells_the_puller()
     let (_, _, body) = send_as(&web, "GET", "/admin/hugging-face/pulls", None, &rig.cookie).await;
     assert!(body.contains("cancelled by ada"), "{body}");
     rig.fakes.release.notify_one();
+    puller.stop();
+}
+
+/// **A disk one byte short of the model and the config together**, its
+/// free space fixed whatever is written.
+fn short_of_both(_: &Path) -> std::io::Result<u64> {
+    Ok((MODEL_LEN + CONFIG.len() - 1) as u64)
+}
+
+/// **A pull the running ones' owed bytes would overrun waits for space,
+/// and starts when one ends** (the operator's ruling of 2026-11-29, Spec
+/// 2.15): with the model's pull held at its fetch, still owing every byte,
+/// a pull of the config on a disk one byte short of both waits queued,
+/// checked, saying it waits for space and what the running ones still owe;
+/// once the model's pull ends, the config's runs and is verified.
+///
+/// Perturbation: count no running pull's owed bytes, and the config's pull
+/// runs beside the model's.
+#[tokio::test]
+async fn a_pull_waits_for_the_space_the_running_ones_still_owe() {
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(Settings {
+        free_space: short_of_both,
+        ..quick()
+    });
+    let (model, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &model).await;
+    let (config, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    let mut why = None;
+    for _ in 0..200 {
+        let pull = rig.store().pull(&config).await.unwrap().unwrap();
+        if pull.waiting_for.is_some() {
+            why = Some(pull);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let waiting = why.expect("the config's pull says why it waits");
+    assert_eq!(waiting.state, "queued");
+    assert!(waiting.checked);
+    let why = waiting.waiting_for.unwrap();
+    assert!(
+        why.starts_with("waits for space: ")
+            && why.contains("still owed to the downloads that run"),
+        "{why}"
+    );
+    assert_eq!(state_of(&rig, &model).await, "running");
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&model).await, ("verified".into(), None));
+    assert_eq!(rig.ended(&config).await, ("verified".into(), None));
+    assert_eq!(
+        rig.store()
+            .pull(&config)
+            .await
+            .unwrap()
+            .unwrap()
+            .waiting_for,
+        None
+    );
+    puller.stop();
+}
+
+/// **A found part's check takes no download slot** (the operator's ruling
+/// of 2026-11-29, Spec 2.15): with one download slot, held by the model's
+/// pull at its fetch, a pull of the config, whose blob the cache already
+/// holds, is checked, found and verified while the model's pull still
+/// runs, and nothing of the config is fetched.
+///
+/// Perturbation: start no check while every download slot is taken, and
+/// the config's pull waits for the model's.
+#[tokio::test]
+async fn a_found_parts_check_runs_while_a_download_runs() {
+    let Some(rig) = rig().await else { return };
+    std::fs::create_dir_all(rig.blobs()).unwrap();
+    std::fs::write(rig.blobs().join(config_file().blob_id), CONFIG).unwrap();
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(Settings {
+        at_once: 1,
+        ..quick()
+    });
+    let (model, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &model).await;
+    let (config, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(rig.ended(&config).await, ("verified".into(), None));
+    assert_eq!(state_of(&rig, &model).await, "running");
+    let files = rig.store().pull_files(&config).await.unwrap();
+    assert_eq!(files[0].source.as_deref(), Some("found"));
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&model).await, ("verified".into(), None));
+    puller.stop();
+}
+
+/// A pull's row written `cancelled` as a re-pick writes the pull it
+/// replaces, with no word to the puller: the gap before the cancel's
+/// signal, in which the pull's task still downloads.
+async fn cancelled_unsignalled(rig: &Rig, pull_id: &str) {
+    sqlx::query(
+        "UPDATE model_pull SET state = 'cancelled', finished_at = now(), cancelled_by = $2, \
+         waiting_for = NULL WHERE pull_id = $1",
+    )
+    .bind(pull_id)
+    .bind(&rig.admin)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+}
+
+/// Waits until `pull_id` says why it waits, within ten seconds.
+async fn waits(rig: &Rig, pull_id: &str) -> String {
+    for _ in 0..200 {
+        let pull = rig.store().pull(pull_id).await.unwrap().unwrap();
+        if let Some(why) = pull.waiting_for {
+            return why;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the pull {pull_id} never said why it waits");
+}
+
+/// **A pull of a file another download still writes waits for it, even
+/// once that download's row is cancelled, and holds no other pull back**
+/// (the fix round of 2026-11-29): with the model's pull held at its fetch,
+/// a second pull of the model waits, saying it waits for the first's
+/// download of the same file. With the first's row written `cancelled` and
+/// no word yet to the puller, as a re-pick leaves it, a pull of the config
+/// asked after it runs and is verified, and the second still waits, the
+/// file asked of the CDN once. Once the first hears its cancel and stops,
+/// the second runs and is verified.
+///
+/// Perturbations: count only the rows that run, and the second pull
+/// fetches the file beside the first; stop the dispatcher at the oldest
+/// checked pull that waits, and the config's pull never runs.
+#[tokio::test]
+async fn a_pull_of_a_file_another_still_writes_waits_and_holds_no_other_back() {
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    // The header's wait held past any the test takes, so the first never
+    // retries its fetch while it holds the file.
+    let puller = rig.puller(Settings {
+        stall: Duration::from_secs(60),
+        ..quick()
+    });
+    let (first, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    cdn_asked(&rig, 1).await;
+    let (second, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    let why = waits(&rig, &second).await;
+    assert_eq!(
+        why,
+        format!(
+            "waits for the download {first} of the same file to end, then finds it in the cache"
+        )
+    );
+    cancelled_unsignalled(&rig, &first).await;
+    let (config, asked) = rig.ask(&puller, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(rig.ended(&config).await, ("verified".into(), None));
+    let still = rig.store().pull(&second).await.unwrap().unwrap();
+    assert_eq!(still.state, "queued");
+    assert_eq!(still.waiting_for.as_deref(), Some(why.as_str()));
+    assert_eq!(rig.cdn().len(), 1, "{:?}", rig.cdn());
+    puller.cancel(&first);
+    assert_eq!(rig.ended(&second).await, ("verified".into(), None));
+    puller.stop();
+}
+
+/// **A blob standing whole is found, never fetched from zero, where its
+/// part was marked to be fetched** (the fix round of 2026-11-29): a second
+/// pull of the model, checked while the first's download held the file and
+/// so marked to fetch it, waits; the blob then stands whole with no kept
+/// check, as a download whose kept check was never written leaves it, and
+/// once the first is cancelled the second finds the blob by its hash,
+/// recorded `found`, and asks the CDN nothing.
+///
+/// Perturbation: hash no part the check stage marked to fetch, and the
+/// second pull fetches the file from zero.
+#[tokio::test]
+async fn a_standing_blob_is_found_where_its_part_was_marked_to_fetch() {
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    // The header's wait held past any the test takes, so the first never
+    // retries its fetch while it holds the file.
+    let puller = rig.puller(Settings {
+        stall: Duration::from_secs(60),
+        ..quick()
+    });
+    let (first, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    cdn_asked(&rig, 1).await;
+    let (second, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    waits(&rig, &second).await;
+    let files = rig.store().pull_files(&second).await.unwrap();
+    assert!(files[0].fetching, "the second's part is marked to fetch");
+    std::fs::write(
+        rig.blobs().join(model_file().sha256.unwrap()),
+        model_bytes(),
+    )
+    .unwrap();
+    cancel_through_the_page(&rig, &puller, &first).await;
+    assert_eq!(rig.ended(&second).await, ("verified".into(), None));
+    let files = rig.store().pull_files(&second).await.unwrap();
+    assert_eq!(files[0].source.as_deref(), Some("found"));
+    assert_eq!(rig.cdn().len(), 1, "{:?}", rig.cdn());
+    puller.stop();
+}
+
+/// **A panic in a download gives its pull back** (the fix round of
+/// 2026-11-29): the first download task of a pull panics, and the
+/// dispatcher takes the pull up again and it is verified.
+///
+/// Perturbation: give the hold back after the task's match alone, as
+/// before, and the pull is held until a restart.
+#[tokio::test]
+async fn a_panic_in_a_download_gives_its_pull_back() {
+    let Some(rig) = rig().await else { return };
+    let puller = rig.puller(quick());
+    crate::hugging_face::pull::PANIC_NEXT_DOWNLOAD
+        .lock()
+        .unwrap()
+        .push(rig.root());
+    let (pull, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    assert_eq!(rig.ended(&pull).await, ("verified".into(), None));
+    assert!(
+        crate::hugging_face::pull::PANIC_NEXT_DOWNLOAD
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|root| *root != rig.root()),
+        "the panic was taken"
+    );
     puller.stop();
 }

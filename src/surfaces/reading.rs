@@ -83,8 +83,9 @@ const STAGES: [(u8, &str, &str); 8] = [
     (8, "Retire", "partly"),
 ];
 
-/// **The agent page is Run's**: its own forms are Run's, and the Observe
-/// panes beside them carry their own stage mark.
+/// **The agent page is Run's**: its own forms are Run's, the Observe panes
+/// stand beside them, and the step bar alone names a stage, each of the
+/// eight once (the operator's design of 2026-11-29).
 const CURRENT_STAGE: u8 = 3;
 
 /// One stage on the rail.

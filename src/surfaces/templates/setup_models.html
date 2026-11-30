@@ -12,9 +12,65 @@
 {#- The adapter is optional: its pane is ok with none picked, the agent
     then loading its base alone, and a picked one is dropped by its own
     form while the setup is open. -#}
+{#- **The adapter's step looks like its own** (the operator's walk notes of
+    2026-11-29): its own title, the model picked, and a plain way on with
+    no adapter; then the adapters this server already holds for that model
+    (the addendum of the same day), each picked with no download. -#}
+{#- **A confirmed setup's page is its record** (the operator's design of
+    2026-11-29, grammar item 4): the picks, the downloads and the need as
+    they stand, and no form, browse or pick, since a confirmed setup never
+    changes. -#}
+{%- if adapter_step && frame.state == "open" %}
+<section class="pane">
+  <header><h2>Choose an adapter for this model, or none</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the decoder's pick</span></header>
+  <div class="body">
+  {%- if let Some(model) = decoder_line %}
+  <p>The model picked: <span class="mono">{{ model }}</span>.</p>
+  {%- else %}
+  <p>No model is picked yet: Models picks it, and an adapter is chosen for it here.</p>
+  {%- endif %}
+  <p>An adapter is optional: without one the agent loads its base alone.</p>
+  {%- if !adapter_picked %}
+  <form method="get" action="/setup/{{ frame.setup_id }}/placement"><button type="submit">No adapter, go on</button></form>
+  {%- endif %}
+  </div>
+</section>
+{%- if decoder_line.is_some() %}
+<section class="pane">
+  <header><h2>Adapters already on this server for this model</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">earlier picks and the cache</span></header>
+  <div class="body">
+  {%- if cached.is_empty() %}
+  <p>This server holds no adapter picked before for this model. Pick one from a repository below.</p>
+  {%- else %}
+  <table>
+    <thead><tr><th>Repository</th><th>Choice</th><th>Size</th><th>Pick</th></tr></thead>
+    <tbody>
+    {%- for c in cached %}
+    <tr><td class="mono">{{ c.repository }}<br><span class="note">at {{ c.commit }}</span></td><td class="mono">{{ c.choice }}</td><td>{{ c.size }}</td><td>
+    {%- if no_pick.is_none() %}
+    <form method="post" action="/setup/{{ frame.setup_id }}/models" hx-post="/setup/{{ frame.setup_id }}/models" hx-target="#refusal" hx-swap="innerHTML" class="field">
+      <input type="hidden" name="version" value="{{ version }}">
+      <input type="hidden" name="role" value="adapter">
+      <input type="hidden" name="repository" value="{{ c.repository }}">
+      <input type="hidden" name="commit" value="{{ c.commit }}">
+      <input type="hidden" name="choice" value="{{ c.choice }}">
+      <label>Scale <input type="text" name="scale" inputmode="decimal" required></label> <span class="note">The scale is a volume knob on the adapter&#39;s change to the model: 1.0 is the adapter as trained, 0 is the base alone. No default: every adapter pick sets it.</span>
+      <button type="submit">Pick this adapter</button>
+    </form>
+    {%- endif %}
+    </td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  </div>
+  <footer>Each was picked before for this model, in this or another setup, and its files stand in this server's cache, so its pick downloads nothing.</footer>
+</section>
+{%- endif %}
+{%- endif %}
 {%- for role in roles %}
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>{{ role.title }}</h2><span class="backing built">built</span>{% if role.picked.is_some() || role.optional %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">the pick, and its header</span></header>
+  <header><h2>{{ role.title }}</h2><span class="backing built">built</span>{% if role.picked.is_some() || role.optional %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">the pick, and its header</span></header>
   <div class="body">
   {%- if let Some(picked) = role.picked %}
   <table>
@@ -34,18 +90,22 @@
     </tbody>
   </table>
   {%- if let Some(version) = role.drop %}
-  <form method="post" action="/setup/{{ frame.setup_id }}/models/drop">
+  <form method="post" action="/setup/{{ frame.setup_id }}/models/drop" hx-post="/setup/{{ frame.setup_id }}/models/drop" hx-target="#refusal" hx-swap="innerHTML">
     <input type="hidden" name="version" value="{{ version }}">
     <button type="submit">Drop the {{ role.name }}</button>
   </form>
   {%- endif %}
+  {%- else if role.optional && frame.state != "open" %}
+  <p>No {{ role.name }} was picked: the agent loads its base alone.</p>
   {%- else if role.optional %}
   <p>No {{ role.name }} is picked: the agent loads its base alone. Pick one from a repository below, or go on to Placement with none.</p>
   {%- else %}
   <p>No {{ role.name }} is picked.</p>
   {%- endif %}
   </div>
-  {%- if role.picked.is_none() && role.optional %}
+  {%- if frame.state != "open" %}
+  <footer>The setup is {{ frame.state }}, and a confirmed setup never changes.</footer>
+  {%- else if role.picked.is_none() && role.optional %}
   <footer>A pick from a repository below adds one, and none is needed.</footer>
   {%- else if role.picked.is_none() %}
   <footer>Waits on a pick from a repository below.</footer>
@@ -56,23 +116,9 @@
   {%- endif %}
 </section>
 {%- endfor %}
-{%- if !adapter_step %}
+{%- if frame.state == "open" %}
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Beyond one decoder and one adapter</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>
-  <div class="body">
-  <ul>
-    <li>Extra models</li>
-    <li>Adapter roles beyond the one decoder adapter</li>
-    <li>A classifier-only agent</li>
-    <li>Placement on the CPU</li>
-  </ul>
-  <p>A pick that names any of these is refused, saving nothing.</p>
-  </div>
-  <footer>Waits on a ruling that widens the roster beyond one decoder and at most one adapter.</footer>
-</section>
-{%- endif %}
-<section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>A repository</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">Hugging Face's listing</span></header>
+  <header><h2>A repository</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">Hugging Face's listing</span></header>
   <div class="body">
   <form method="get" action="/setup/{{ frame.setup_id }}/{{ step }}" class="field">
     <label>Repository <input type="text" name="repository" placeholder="owner/name" required{% if let Some(l) = listing %} value="{{ l.repository }}"{% endif %}></label>
@@ -88,7 +134,7 @@
 </section>
 {%- if let Some(l) = listing %}
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>{{ l.repository }} at {{ l.revision }}</h2><span class="backing built">built</span>{% if l.trouble.is_some() %}<span class="status fail">fail</span>{% else if l.gated.is_some() %}<span class="status hold">hold</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">Hugging Face's listing</span></header>
+  <header><h2>{{ l.repository }} at {{ l.revision }}</h2><span class="backing built">built</span>{% if l.trouble.is_some() %}<span class="status fail">fail</span>{% else if l.gated.is_some() %}<span class="status hold">hold</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">Hugging Face's listing</span></header>
   <div class="body">
   {%- if let Some(why) = l.trouble %}
   <p>{{ why }}</p>
@@ -126,8 +172,9 @@
   {%- endif %}
 </section>
 {%- endif %}
+{%- endif %}
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>The downloads and the base's identity</h2><span class="backing built">built</span>{% if pulls.pulls.is_empty() %}<span class="status hold">hold</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the puller, and the console's hash of the cached parts</span></header>
+  <header><h2>The downloads and the base's identity</h2><span class="backing built">built</span>{% if pulls.pulls.is_empty() %}<span class="status hold">hold</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the puller, and the console's hash of the cached parts</span></header>
   <div class="body" id="pulls" hx-get="/setup/{{ frame.setup_id }}/models/pull" hx-trigger="every 3s" hx-swap="innerHTML">{% include "setup_models_pull.html" %}</div>
   {%- if pulls.pulls.is_empty() %}
   <footer>Waits on a pick: a file's download starts at its pick.</footer>
@@ -136,7 +183,7 @@
   {%- endif %}
 </section>
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>The models directory's need</h2><span class="backing built">built</span>{% if need.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">the picks, from Hugging Face's listing, and the box's latest survey</span></header>
+  <header><h2>The models directory's need</h2><span class="backing built">built</span>{% if need.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">the picks, from Hugging Face's listing, and the box's latest survey</span></header>
   <div class="body">
   {%- if let Some(need) = need %}
   <p>{{ need.bytes }}: the {{ need.blobs }} distinct blob{% if need.blobs != 1 %}s{% endif %} of the setup's {{ need.picks }} pick{% if need.picks != 1 %}s{% endif %}, a blob two paths share counted once.</p>
@@ -161,4 +208,14 @@
   <footer>The models directory holds at least this, in Hugging Face's layout. Free space short of it is a warning, and nothing is refused for it alone.</footer>
   {%- endif %}
 </section>
+{% endblock %}
+{% block not_in_version %}
+{%- if !adapter_step && frame.state == "open" %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>Extra models, adapter roles beyond the one decoder adapter, a classifier-only agent, and placement on the CPU. A pick that names any of these is refused, saving nothing. They wait on a ruling that widens the roster beyond one decoder and at most one adapter.</li>
+  </ul>
+</aside>
+{%- endif %}
 {% endblock %}

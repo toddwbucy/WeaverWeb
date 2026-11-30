@@ -362,7 +362,63 @@ pub struct Pick<'a> {
     pub parts: &'a [RepoFile],
 }
 
+/// **An adapter picked before for a base**, as a setup's row or a
+/// confirmed tuple holds it, with the pull that verified its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedAdapter {
+    pub repository: String,
+    pub commit: String,
+    pub choice: String,
+    pub pull_id: String,
+}
+
 impl Store {
+    /// **The adapters picked before for the base `repository`, `commit`,
+    /// `choice`** (the operator's words of 2026-11-29: "we should be caching
+    /// that with the model as a potential LoRA that it could be deployed
+    /// with if chosen"): every adapter of a setup picked with that base as
+    /// its decoder (migration `0038`), its pull verified, and every adapter of a confirmed tuple whose
+    /// decoder is that base, each choice once, by repository, commit and
+    /// choice. Whether its files still stand in the cache is the caller's
+    /// to read.
+    pub async fn cached_adapters(
+        &self,
+        repository: &str,
+        commit: &str,
+        choice: &str,
+    ) -> anyhow::Result<Vec<CachedAdapter>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (repository, commit_id, choice) repository, commit_id, choice, pull_id \
+             FROM ( \
+               SELECT a.repository, a.commit_id, a.choice, a.pull_id \
+               FROM agent_setup_model a \
+               JOIN model_pull p ON p.pull_id = a.pull_id AND p.state = 'verified' \
+               WHERE a.role = 'adapter' \
+                 AND a.base_repository = $1 AND a.base_commit = $2 AND a.base_choice = $3 \
+               UNION ALL \
+               SELECT t.adapter_repository, t.adapter_commit, t.adapter_choice, t.adapter_pull \
+               FROM deployment_tuple t \
+               WHERE t.adapter_pull IS NOT NULL \
+                 AND t.decoder_repository = $1 AND t.decoder_commit = $2 AND t.decoder_choice = $3 \
+             ) held \
+             ORDER BY repository, commit_id, choice, pull_id",
+        )
+        .bind(repository)
+        .bind(commit)
+        .bind(choice)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| CachedAdapter {
+                repository: r.get("repository"),
+                commit: r.get("commit_id"),
+                choice: r.get("choice"),
+                pull_id: r.get("pull_id"),
+            })
+            .collect())
+    }
+
     /// **A setup's model roles**, the decoder first.
     pub async fn setup_models(&self, setup_id: &str) -> anyhow::Result<Vec<SetupModel>> {
         let rows = sqlx::query(
@@ -394,10 +450,14 @@ impl Store {
 
     /// **An admin's pick** (Spec 6.2), in one transaction under the
     /// identity exclusion: the setup's version checked and moved, the pull's
-    /// rows written (refused, naming it, where a pull runs), and the role's
-    /// row written or, for a role the setup holds, replaced, the earlier
-    /// pick's files staying in the cache. Refused where the setup was
-    /// written since the page read it, or is confirmed.
+    /// rows written queued (refused where the queue holds its most), and
+    /// the role's row written or, for a role the setup holds, replaced, the
+    /// earlier pick's files staying in the cache. **The pull a re-pick
+    /// replaces is cancelled** where it still waits or runs and no other
+    /// setup's role names it (the Planner's reading of 2026-11-29), so it
+    /// holds no slot and counts toward no bound; the caller tells the
+    /// puller. Refused where the setup was written since the page read it,
+    /// or is confirmed.
     pub async fn setup_pick(
         &self,
         admin: &str,
@@ -422,6 +482,19 @@ impl Store {
         if written.rows_affected() != 1 {
             return Ok(Err(Refusal::Stale));
         }
+        sqlx::query(
+            "UPDATE model_pull SET state = 'cancelled', finished_at = now(), cancelled_by = $3, \
+             waiting_for = NULL \
+             WHERE state IN ('queued', 'running') \
+             AND pull_id = (SELECT pull_id FROM agent_setup_model WHERE setup_id = $1 AND role = $2) \
+             AND NOT EXISTS (SELECT 1 FROM agent_setup_model o \
+               WHERE o.pull_id = model_pull.pull_id AND (o.setup_id, o.role) <> ($1, $2))",
+        )
+        .bind(setup_id)
+        .bind(pick.role)
+        .bind(admin)
+        .execute(&mut *tx)
+        .await?;
         if let Err(refusal) = insert_pull(
             &mut tx,
             admin,
@@ -436,13 +509,22 @@ impl Store {
             return Ok(Err(refusal));
         }
         sqlx::query(
+            // **An adapter names the base it was picked with** (migration
+            // `0038`), the setup's decoder as it stands in this
+            // transaction, so a decoder re-pick never offers it for another.
             "INSERT INTO agent_setup_model \
-             (setup_id, role, repository, commit_id, choice, pull_id, scale, header, picked_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             (setup_id, role, repository, commit_id, choice, pull_id, scale, header, picked_by, \
+              base_repository, base_commit, base_choice) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, \
+              d.repository, d.commit_id, d.choice \
+             FROM (SELECT 1) one LEFT JOIN agent_setup_model d \
+              ON d.setup_id = $1 AND d.role = 'decoder' AND $2 = 'adapter' \
              ON CONFLICT (setup_id, role) DO UPDATE SET repository = EXCLUDED.repository, \
              commit_id = EXCLUDED.commit_id, choice = EXCLUDED.choice, \
              pull_id = EXCLUDED.pull_id, scale = EXCLUDED.scale, header = EXCLUDED.header, \
-             picked_by = EXCLUDED.picked_by, picked_at = now()",
+             picked_by = EXCLUDED.picked_by, picked_at = now(), \
+             base_repository = EXCLUDED.base_repository, base_commit = EXCLUDED.base_commit, \
+             base_choice = EXCLUDED.base_choice",
         )
         .bind(setup_id)
         .bind(pick.role)

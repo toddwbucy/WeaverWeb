@@ -641,6 +641,13 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn fresh_store() -> Option<Fresh> {
+        fresh_store_to(None).await
+    }
+
+    /// **A test's database migrated up to `target` alone**, where a test
+    /// lays rows as an older schema held them before the next migration
+    /// runs; `None` runs every migration, as `fresh_store` does.
+    pub(crate) async fn fresh_store_to(target: Option<i64>) -> Option<Fresh> {
         let Ok(url) = std::env::var("DATABASE_URL") else {
             eprintln!(
                 "skipped: DATABASE_URL is not set, and a store-wide rule is tested against one"
@@ -670,10 +677,12 @@ pub(crate) mod tests {
             name,
             base,
         };
-        sqlx::migrate!("./migrations")
-            .run(&fresh.store.pool)
-            .await
-            .expect("migrate");
+        let migrator = sqlx::migrate!("./migrations");
+        match target {
+            Some(target) => migrator.run_to(target, &fresh.store.pool).await,
+            None => migrator.run(&fresh.store.pool).await,
+        }
+        .expect("migrate");
         // Whose it is: the test, named by its thread as the harness names
         // it, and the latest migration it ran.
         let latest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")

@@ -40,16 +40,19 @@
 
 use askama::Template;
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
 
+use super::refusal::{Here, on_the_page};
 use super::{
     Frame, MALFORMED_SETUP, Page, Seams, admin_read, declaration_state, frame, landed, when,
 };
 use crate::gguf::{self, Header, KvHeads};
+use crate::hugging_face::cache::Cache;
 use crate::hugging_face::choice::{self, Choice, part_of};
 use crate::hugging_face::seal::SealKey;
 use crate::hugging_face::{
@@ -108,9 +111,21 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(setup): Path<String>,
-                      Form(fields): Form<Vec<(String, String)>>| {
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
                     let seams = pick_seams.clone();
-                    async move { pick(store, &seams, headers, &setup, fields).await }
+                    async move {
+                        let (answer, here) = match fields {
+                            Ok(Form(fields)) => {
+                                let here = posted_from(&fields);
+                                let answer =
+                                    pick(store.clone(), &seams, headers.clone(), &setup, fields)
+                                        .await;
+                                (answer, here)
+                            }
+                            Err(rejected) => (rejected.into_response(), Page::Models),
+                        };
+                        on_the_page(store, &seams, headers, &setup, Here::Setup(here), answer).await
+                    }
                 },
             ),
         )
@@ -141,9 +156,19 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(setup): Path<String>,
-                      Form(fields): Form<Vec<(String, String)>>| {
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
                     let seams = drop_seams.clone();
-                    async move { drop_adapter(store, &seams, headers, &setup, fields).await }
+                    async move {
+                        let answer = match fields {
+                            Ok(Form(fields)) => {
+                                drop_adapter(store.clone(), &seams, headers.clone(), &setup, fields)
+                                    .await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        let here = Here::Setup(Page::Adapter);
+                        on_the_page(store, &seams, headers, &setup, here, answer).await
+                    }
                 },
             ),
         )
@@ -405,6 +430,64 @@ struct ModelsPage {
     /// The models directory, or why none is judged: no report, or the
     /// report refused.
     models_directory: Result<super::report::DriveRow, String>,
+    /// **The model picked**, as the adapter's page names it (the operator's
+    /// walk notes of 2026-11-29), where the decoder is picked.
+    decoder_line: Option<String>,
+    /// Whether an adapter is picked in this setup.
+    adapter_picked: bool,
+    /// **The adapters this server already holds for the model picked**,
+    /// each pickable with no download (the operator's addendum of
+    /// 2026-11-29).
+    cached: Vec<CachedView>,
+    /// The setup's version, which a cached adapter's pick posts.
+    version: i64,
+}
+
+/// An adapter the cache holds for the model picked.
+struct CachedView {
+    repository: String,
+    commit: String,
+    choice: String,
+    size: String,
+}
+
+/// **The adapters picked before for this setup's decoder whose every file
+/// still stands in the cache**, but the one this setup has picked.
+async fn cached_view(
+    store: &Store,
+    cache: Option<&Cache>,
+    rows: &[SetupModel],
+) -> anyhow::Result<Vec<CachedView>> {
+    let Some(decoder) = rows.iter().find(|r| r.role == "decoder") else {
+        return Ok(Vec::new());
+    };
+    let picked = rows.iter().find(|r| r.role == "adapter");
+    let mut views = Vec::new();
+    for held in store
+        .cached_adapters(&decoder.repository, &decoder.commit, &decoder.choice)
+        .await?
+    {
+        if picked.is_some_and(|p| {
+            (&p.repository, &p.commit, &p.choice) == (&held.repository, &held.commit, &held.choice)
+        }) {
+            continue;
+        }
+        let files = store.pull_files(&held.pull_id).await?;
+        if files.is_empty()
+            || !files
+                .iter()
+                .all(|f| stands(cache, &held.repository, &f.file))
+        {
+            continue;
+        }
+        views.push(CachedView {
+            size: bytes(bytes_in_all(files.iter().map(|f| f.file.size))),
+            repository: held.repository,
+            commit: held.commit,
+            choice: held.choice,
+        });
+    }
+    Ok(views)
 }
 
 /// The models directory as the report shows it, judged against `need`,
@@ -476,6 +559,32 @@ fn no_pick(seams: &Seams, through: &Through, state: &str) -> Option<String> {
     (state != "open").then(|| format!("the setup is {state}, so its picks are kept"))
 }
 
+/// **The Models or the Adapter page drawn as a link opens it**, no
+/// repository looked up: what a refused write draws its notice on.
+pub(super) async fn drawn(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+    here: Page,
+) -> Response {
+    let look = Look {
+        repository: None,
+        revision: None,
+    };
+    page(store, seams, headers, setup_id, look, here).await
+}
+
+/// **The page a pick was posted from**: an adapter's from the Adapter
+/// page, a decoder's from Models.
+fn posted_from(fields: &[(String, String)]) -> Page {
+    if fields.iter().any(|(k, v)| k == "role" && v == "adapter") {
+        Page::Adapter
+    } else {
+        Page::Models
+    }
+}
+
 async fn page(
     store: Store,
     seams: &Seams,
@@ -494,7 +603,13 @@ async fn page(
             crate::surfaces::Chrome::of(&store, &session.person_id).await?,
             store.setup_models(setup_id).await?,
             through(&store, seams).await?,
-            pulls_view(&store, setup_id).await?,
+            pulls_view(
+                &store,
+                seams.puller.cache(),
+                seams.puller.at_once(),
+                setup_id,
+            )
+            .await?,
             super::need(&store, setup_id).await?,
             store.reports(seams.boxes.as_ref(), setup_id).await?,
         ))
@@ -519,6 +634,18 @@ async fn page(
         }
     };
     let no_pick = no_pick(seams, &through, &setup.state);
+    let decoder_line = rows
+        .iter()
+        .find(|r| r.role == "decoder")
+        .map(|d| format!("{}, {} at commit {}", d.choice, d.repository, d.commit));
+    let cached = if here == Page::Adapter {
+        match cached_view(&store, seams.puller.cache(), &rows).await {
+            Ok(cached) => cached,
+            Err(e) => return fault(e),
+        }
+    } else {
+        Vec::new()
+    };
     let rendered = ModelsPage {
         here: "declarations",
         who: session.name.clone(),
@@ -533,6 +660,10 @@ async fn page(
         pulls,
         models_directory: models_directory(&reports, need.as_ref()),
         need,
+        decoder_line,
+        adapter_picked: rows.iter().any(|r| r.role == "adapter"),
+        cached,
+        version: setup.version,
     }
     .render();
     match rendered {
@@ -821,6 +952,13 @@ struct RolePullView {
     state: String,
     hue: &'static str,
     reason: Option<String>,
+    /// **What the state means in words**, where a word alone would not
+    /// say it: a queued pull's place, a found model's check.
+    note: Option<String>,
+    /// Whether every file still to verify is found on this server, so the
+    /// pull is a check and never a download (the operator's ruling of
+    /// 2026-11-29): no bar is drawn for it.
+    checking: bool,
     progress: Progress,
     files: Vec<FileProgress>,
 }
@@ -864,6 +1002,26 @@ impl Progress {
 struct FileProgress {
     name: String,
     progress: Progress,
+    /// `checking` where the file's blob stands on this server at its size
+    /// and its SHA-256 is still to be checked, a provisional mark; `checked`
+    /// where it was found and its check passed; none for a download.
+    found: Option<&'static str>,
+    /// Whether the mark is provisional, `found` being `checking`.
+    provisional: bool,
+}
+
+/// **Whether a file's blob stands in the cache at its size**, read from the
+/// file system's metadata alone, never its bytes: a found part shows at
+/// once, before its check (the operator's ruling of 2026-11-29).
+fn stands(cache: Option<&Cache>, repository: &str, file: &crate::hugging_face::RepoFile) -> bool {
+    let (Some(cache), Some(repo)) = (cache, RepoId::parse(repository)) else {
+        return false;
+    };
+    cache
+        .blob(&repo, file.blob())
+        .ok()
+        .and_then(|path| std::fs::symlink_metadata(path).ok())
+        .is_some_and(|m| m.is_file() && m.len() == file.size)
 }
 
 /// The base's identity as the page shows it.
@@ -910,7 +1068,12 @@ struct PullsFragment {
     pulls: PullsView,
 }
 
-async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> {
+async fn pulls_view(
+    store: &Store,
+    cache: Option<&Cache>,
+    at_once: usize,
+    setup_id: &str,
+) -> anyhow::Result<PullsView> {
     let rows = store.setup_models(setup_id).await?;
     let mut pulls = Vec::new();
     let (mut all_done, mut all_size) = (0u64, 0u64);
@@ -921,13 +1084,64 @@ async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> 
         if row.role == "decoder" {
             decoder_ended = pull.as_ref().and_then(|p| p.finished_at);
         }
-        let done_of = |f: &crate::store::model_pull::PullFile| {
-            u64::try_from(f.bytes_done).unwrap_or(0).min(f.file.size)
+        let waiting = matches!(row.pull_state.as_str(), "queued" | "running");
+        // **A found part is marked at once**, provisionally, while its
+        // check waits or runs: a file still to verify whose blob stands at
+        // its size (the operator's ruling of 2026-11-29). **A part whose
+        // check failed, or whose download has begun, is drawn as its
+        // download** with its bar, never the mark (the Planner's reading of
+        // 2026-11-29): the pull marks it to be fetched.
+        let found: Vec<Option<&'static str>> = files
+            .iter()
+            .map(|f| match f.source.as_deref() {
+                Some("found") => Some("checked"),
+                Some(_) => None,
+                None if waiting && !f.fetching && stands(cache, &row.repository, &f.file) => {
+                    Some("checking")
+                }
+                None => None,
+            })
+            .collect();
+        let done_of = |(f, found): (&crate::store::model_pull::PullFile, &Option<&str>)| {
+            if found.is_some() {
+                f.file.size
+            } else {
+                u64::try_from(f.bytes_done).unwrap_or(0).min(f.file.size)
+            }
         };
         let size = bytes_in_all(files.iter().map(|f| f.file.size));
-        let done = bytes_in_all(files.iter().map(done_of));
+        let done = bytes_in_all(files.iter().zip(&found).map(done_of));
         all_done = all_done.saturating_add(done);
         all_size = all_size.saturating_add(size);
+        let checking = waiting
+            && files
+                .iter()
+                .zip(&found)
+                .filter(|(f, _)| f.source.is_none())
+                .all(|(_, found)| *found == Some("checking"));
+        let waiting_for = pull.as_ref().and_then(|p| p.waiting_for.clone());
+        let note = match row.pull_state.as_str() {
+            _ if checking => Some(
+                "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
+            ),
+            // **What a queued pull waits for** (the fix round of
+            // 2026-11-29): space or another's file, as the dispatcher wrote
+            // it; its check; or a download slot, all of them taken. A
+            // count of the downloads ahead misleads where several run.
+            "queued" if waiting_for.is_some() => waiting_for,
+            "queued" if !pull.as_ref().is_some_and(|p| p.checked) => Some(
+                "waits for its check of what this server already holds, then takes a download slot".to_owned(),
+            ),
+            "queued" => Some(
+                match usize::try_from(store.pulls_running().await?).unwrap_or(usize::MAX) {
+                    running if running >= at_once => format!(
+                        "waits for a download slot: all {at_once} are taken, and it starts when one ends"
+                    ),
+                    _ => "takes a free download slot next".to_owned(),
+                },
+            ),
+            _ => None,
+        };
         pulls.push(RolePullView {
             role: if row.role == "decoder" {
                 "decoder"
@@ -937,17 +1151,27 @@ async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> 
             pull_id: row.pull_id.clone(),
             hue: match row.pull_state.as_str() {
                 "verified" => "ok",
-                "running" | "cancelled" => "warn",
+                "queued" | "running" if checking => "ok",
+                "queued" | "running" | "cancelled" => "warn",
                 _ => "fail",
             },
-            state: row.pull_state.clone(),
+            state: if checking {
+                "checking".to_owned()
+            } else {
+                row.pull_state.clone()
+            },
             reason: pull.and_then(|p| p.reason),
+            note,
+            checking,
             progress: Progress::of(done, size),
             files: files
                 .iter()
-                .map(|f| FileProgress {
+                .zip(&found)
+                .map(|(f, found)| FileProgress {
                     name: f.file.path.clone(),
-                    progress: Progress::of(done_of(f), f.file.size),
+                    progress: Progress::of(done_of((f, found)), f.file.size),
+                    found: *found,
+                    provisional: *found == Some("checking"),
                 })
                 .collect(),
         });
@@ -992,7 +1216,10 @@ async fn pulls_view(store: &Store, setup_id: &str) -> anyhow::Result<PullsView> 
     let owed = decoder.is_some_and(|d| d.pull_state == "verified")
         && identity.blake3.is_none()
         && !stalled;
-    let settled = rows.iter().all(|r| r.pull_state != "running") && !owed;
+    let settled = rows
+        .iter()
+        .all(|r| !matches!(r.pull_state.as_str(), "queued" | "running"))
+        && !owed;
     Ok(PullsView {
         pulls,
         total: Progress::of(all_done, all_size),
@@ -1024,7 +1251,14 @@ async fn pulls(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     }
-    let pulls = match pulls_view(&store, setup_id).await {
+    let pulls = match pulls_view(
+        &store,
+        seams.puller.cache(),
+        seams.puller.at_once(),
+        setup_id,
+    )
+    .await
+    {
         Ok(pulls) => pulls,
         Err(e) => return fault(e),
     };
@@ -1314,6 +1548,15 @@ async fn pick(
     // since nothing past the resolve reads it.
     let account = through.account().map(str::to_owned);
     drop(through);
+    // The pull a re-pick replaces, which the pick cancels where no other
+    // setup names it: the puller is told once the store says so.
+    let replaced = match store.setup_models(&setup_id).await {
+        Ok(rows) => rows
+            .into_iter()
+            .find(|r| r.role == ask.role.as_str())
+            .map(|r| r.pull_id),
+        Err(e) => return fault(e),
+    };
     step_four(&seams.policy, async move {
         let first = match first_of(&store, &session, Target::Setup(&setup_id), ACTION).await {
             Ok(first) => first,
@@ -1331,16 +1574,21 @@ async fn pick(
             parts: &resolved.choice.parts,
         };
         let written = puller
-            .ask_with(&ask.commit, &resolved.choice.parts, || {
-                store.setup_pick(
-                    &session.person_id,
-                    session.session_id,
-                    &first,
-                    &setup_id,
-                    ask.version,
-                    &pick,
-                )
-            })
+            .ask_with(
+                &ask.commit,
+                &resolved.choice.parts,
+                replaced.as_deref(),
+                || {
+                    store.setup_pick(
+                        &session.person_id,
+                        session.session_id,
+                        &first,
+                        &setup_id,
+                        ask.version,
+                        &pick,
+                    )
+                },
+            )
             .await;
         settled(&store, &first, &written).await;
         // **Each pick lands on the adapter's page**, the step after the

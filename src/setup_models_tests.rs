@@ -536,11 +536,12 @@ pub(crate) async fn pull_of(s: &Store, setup: &str, role: &str) -> String {
         .unwrap()
 }
 
-/// The pull's state once it leaves `running`, within twenty seconds.
+/// The pull's state once it leaves the queue and `running`, within twenty
+/// seconds.
 pub(crate) async fn ended(s: &Store, pull_id: &str) -> String {
     for _ in 0..400 {
         let state = s.pull(pull_id).await.unwrap().unwrap().state;
-        if state != "running" {
+        if !matches!(state.as_str(), "queued" | "running") {
             return state;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -601,18 +602,27 @@ async fn two_parts_show_as_one_choice_with_their_total_size() {
     // Nothing asked: the form and the roles, every pane walked.
     let bare = page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(bare.contains("No decoder is picked."), "{bare}");
+    // The roster beyond one decoder and one adapter is not a pane but the
+    // page's one "Not in this version" note (the operator's design of
+    // 2026-11-29).
+    let note = crate::setup_tests::between(&bare, r#"<aside class="not-in-version""#, "</aside>")
+        .unwrap_or_else(|| panic!("the note: {bare}"));
     assert!(
-        bare.contains("<h2>Beyond one decoder and one adapter</h2>"),
-        "{bare}"
+        note.contains("<li>Extra models, adapter roles beyond the one decoder adapter")
+            && note.contains(
+                "a ruling that widens the roster beyond one decoder and at most one adapter"
+            ),
+        "{note}"
     );
     assert!(
-        bare.contains(
-            "<footer>Waits on a ruling that widens the roster beyond one decoder and at most one adapter.</footer>"
-        ),
+        !bare.contains("<h2>Beyond one decoder and one adapter</h2>"),
         "{bare}"
     );
     assert!(!bare.contains("first agent"), "{bare}");
-    assert!(bare.contains(r#"<span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>"#));
+    assert!(
+        !bare.contains(r#"<span class="backing unbuilt">"#),
+        "{bare}"
+    );
     assert!(walk(&bare).is_empty(), "{:?}", walk(&bare));
 }
 
@@ -945,7 +955,10 @@ async fn a_crafted_pick_is_refused_saving_nothing() {
     ] {
         let (status, body) = post_pick(&rig, &ada, &setup, crafted).await;
         assert_eq!(
-            (status, body.as_str()),
+            (
+                status,
+                crate::setup_refusal_tests::refusal_of(&body).as_str()
+            ),
             (StatusCode::BAD_REQUEST, words.as_str())
         );
     }
@@ -1021,7 +1034,8 @@ async fn an_adapters_pick_carries_a_finite_scale() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("the file is an adapter's, and the pick's role is the decoder"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("the file is an adapter's, and the pick's role is the decoder"),
         "{body}"
     );
     let (status, body) = post_pick(
@@ -1033,7 +1047,8 @@ async fn an_adapters_pick_carries_a_finite_scale() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("the file is a decoder's, and the pick's role is the adapter"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("the file is a decoder's, and the pick's role is the adapter"),
         "{body}"
     );
     assert_eq!(count(s, "agent_setup_model").await, 0);
@@ -1118,7 +1133,10 @@ async fn a_pick_asks_hugging_face_only_after_the_admin_gate() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body, crate::surfaces::admin::NOT_AN_ADMIN);
+    assert_eq!(
+        crate::setup_refusal_tests::refusal_of(&body),
+        crate::surfaces::admin::NOT_AN_ADMIN
+    );
     assert_eq!(fake.requests.load(Ordering::SeqCst), 0);
     assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 1));
     assert_eq!(count(s, "model_pull").await, 0);
@@ -1756,7 +1774,7 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
     );
     assert!(
         models_page.contains(&format!(
-            r#"<p class="next">Next: <a href="/setup/{setup}/adapter">Adapter</a></p>"#
+            r#"<a href="/setup/{setup}/adapter">Next: Adapter</a>"#
         )),
         "{models_page}"
     );
@@ -1802,7 +1820,7 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
     assert!(adapter_page.contains("&#38;role=adapter"), "{adapter_page}");
     assert!(
         adapter_page.contains(&format!(
-            r#"<p class="next">Next: <a href="/setup/{setup}/placement">Placement</a></p>"#
+            r#"<a href="/setup/{setup}/placement">Next: Placement</a>"#
         )),
         "{adapter_page}"
     );

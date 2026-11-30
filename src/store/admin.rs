@@ -94,8 +94,9 @@ pub enum Refusal {
     SealDoesNotOpen,
     /// No `model_cache` is set, so no pull can run (Spec 2.15).
     NoModelCache,
-    /// A pull runs, named here, and one runs at a time (Spec 2.15).
-    PullRunning(String),
+    /// The pulls' queue holds as many pulls as it takes, the count here
+    /// (Spec 2.15).
+    QueueFull(usize),
     /// The pull named has ended, so there is nothing to cancel (Spec 2.15).
     PullNotRunning(String),
     /// An open setup holds the name, and one holds a name at a time (Spec
@@ -225,9 +226,9 @@ impl std::fmt::Display for Refusal {
                 f,
                 "no model_cache is set, so the console has nowhere to keep a model, and the install sets it"
             ),
-            Refusal::PullRunning(which) => write!(
+            Refusal::QueueFull(held) => write!(
                 f,
-                "the pull {which} runs, and one pull runs at a time, so ask again once it ends"
+                "{held} downloads already wait or run, the most the queue holds, so ask again once one of them ends: their progress shows under the downloads"
             ),
             Refusal::PullNotRunning(which) => write!(
                 f,

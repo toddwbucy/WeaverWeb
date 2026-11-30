@@ -695,7 +695,7 @@ async fn the_hand_over_leads_on_to_the_agents_page_or_says_why_not() {
     assert!(
         next.contains(&format!(r#"href="/agents/{karl}""#))
             && !next.contains("/admin/grants")
-            && text(&next).contains("3 Run"),
+            && text(&next).contains("Next, Run"),
         "a grant: the agent's page: {next}"
     );
     assert!(text(&next).contains("install both configs"), "{next}");

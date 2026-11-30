@@ -1,4 +1,4 @@
-//! conforms: web-every-setup-pane-carries-its-stage-backing-and-status
+//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-start-page-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
@@ -45,6 +45,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -70,7 +71,10 @@ mod confirm;
 mod models;
 mod pair;
 mod placement;
+mod refusal;
 mod report;
+
+use refusal::{Here, on_the_page};
 
 pub use pair::Enrollment;
 
@@ -204,9 +208,17 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(setup): Path<String>,
-                      Form(ask): Form<PairingAsk>| {
+                      ask: Result<Form<PairingAsk>, FormRejection>| {
                     let seams = pairing_seams.clone();
-                    async move { pairing(store, &seams, headers, &setup, ask).await }
+                    async move {
+                        let answer = match ask {
+                            Ok(Form(ask)) => {
+                                pairing(store.clone(), &seams, headers.clone(), &setup, ask).await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        on_the_page(store, &seams, headers, &setup, Here::Pair, answer).await
+                    }
                 },
             ),
         );
@@ -239,8 +251,8 @@ struct Step {
     here: bool,
 }
 
-/// **What every setup page carries**: the setup, its rail, and the way on
-/// to the next page.
+/// **What every setup page carries**: the setup, its rail, and at its foot
+/// the way back to the previous page and the way on to the next.
 struct Frame {
     setup_id: String,
     name: String,
@@ -248,10 +260,13 @@ struct Frame {
     begun_by: String,
     begun_at: String,
     steps: Vec<Step>,
+    /// The previous page: the one before on the rail, or the setup's Pair
+    /// page before the first.
+    previous: Option<Next>,
     next: Option<Next>,
 }
 
-/// The way on: the next page.
+/// A way to another page: the next, or the previous.
 struct Next {
     href: String,
     title: &'static str,
@@ -283,6 +298,16 @@ fn frame(setup: &Setup, here: Page) -> Frame {
                 here: *p == here,
             })
             .collect(),
+        previous: Some(match at.checked_sub(1).and_then(|p| Page::ALL.get(p)) {
+            Some(p) => Next {
+                href: format!("/setup/{}/{}", setup.setup_id, p.slug()),
+                title: p.title(),
+            },
+            None => Next {
+                href: pair_href(&setup.setup_id),
+                title: "Pair",
+            },
+        }),
         next,
     }
 }

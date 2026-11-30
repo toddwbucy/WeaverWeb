@@ -15,13 +15,15 @@
     2026-11-28, part 2). **A refused Finalize draws its reason at the top of
     the form**, in a fail status, and the form posts to `/pair#finalize`, so
     the browser lands on it without a script. -#}
+<p class="page-stage"><span class="stage"><b>1</b> Declare</span></p>
 <h1>New agent</h1>
+<div id="refusal" class="refusal" aria-live="polite"></div>
 <p>This page pairs an appliance with Weaver Web and names its agent.</p>
 <p class="note">Weaver Web and its appliances are not meant to be deployed on a network you do not trust. They are meant for a trusted network, the same place you would deploy a hypervisor.</p>
 {%- if !live %}{% include "pair_refused.html" %}{% endif %}
 <div class="stack">
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>What an agent needs</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the operator's rulings</span></header>
+  <header><h2>What an agent needs</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the operator's rulings</span></header>
   <div class="body">
   <ul>
     <li>An agent runs in a VM made from the appliance. This version covers VMs only. One agent per VM is the recommendation.</li>
@@ -35,7 +37,7 @@
   <footer>The operator's rulings of 2026-11-23, 2026-11-24 and 2026-11-25. The declaration's first page shows the two directories as the appliance reports them.</footer>
 </section>
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>At the appliance</h2><span class="backing built">built</span>{% if loopback_warning || unspecified_warning %}<span class="status fail">fail</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the appliance's setup script, and Weaver Web's config: <code>link_address</code>, else <code>link_listen</code></span></header>
+  <header><h2>At the appliance</h2><span class="backing built">built</span>{% if loopback_warning || unspecified_warning %}<span class="status fail">fail</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the appliance's setup script, and Weaver Web's config: <code>link_address</code>, else <code>link_listen</code></span></header>
   <div class="body">
   <ol>
     <li>Start the appliance with its two disks attached, and sign in at its console as {{ starting_user }}. {{ first_password }} is changed at the first login.</li>
@@ -57,7 +59,7 @@
 <form method="post" action="/pair#finalize" id="finalize" class="stack">
 {%- include "pair_refused.html" %}
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Weaver Web's fingerprint</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the authority Weaver Web loaded</span></header>
+  <header><h2>Weaver Web's fingerprint</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the authority Weaver Web loaded</span></header>
   <div class="body">
   <p class="mono">{% for row in fingerprint %}{% if !loop.first %}<br>{% endif %}{{ row }}{% endfor %}</p>
   <label><input type="checkbox" name="compared" value="on" required> The fingerprint the appliance shows is Weaver Web's, above, row by row and group for group.</label>
@@ -65,7 +67,7 @@
   <footer>The appliance's console shows the same four rows of four groups. Compare them before the code.</footer>
 </section>
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Appliances awaiting final initialization</h2><span class="backing built">built</span>{% if any_loopback %}<span class="status fail">fail</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the link port, each by the name typed in its setup script</span></header>
+  <header><h2>Appliances awaiting final initialization</h2><span class="backing built">built</span>{% if any_loopback %}<span class="status fail">fail</span>{% else %}<span class="status ok">ok</span>{% endif %}<span class="source">the link port, each by the name typed in its setup script</span></header>
   <div class="body">
   {%- if waiting.is_empty() %}
   <p>No appliance is waiting. Run the setup script on the appliance; it is listed here once it dials.</p>
@@ -85,7 +87,7 @@
   <footer>Each appliance is listed by the name typed in its setup script, as it claims it, until its code is entered or its ten minutes pass.</footer>
 </section>
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Name the agent</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the start page's rule</span></header>
+  <header><h2>Name the agent</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the start page's rule</span></header>
   <div class="body">
   <label>Name the agent: <input type="text" name="name" value="{{ name }}" maxlength="{{ name_most }}" autocomplete="off" spellcheck="false" required></label>
   <label>Code from the appliance's console: <input type="text" name="code" autocomplete="off" spellcheck="false" maxlength="16" required></label>
@@ -98,18 +100,10 @@
   <footer>A lowercase letter, then lowercase letters and digits, 2 to {{ name_most }} characters in all. The appliance names the agent's accounts, its directories and its admin entry after it, so the name is one it can take. Once paired, the appliance's setup script lays the agent's account and its folder under this name, and the agent's Pair page shows the appliance's report and leads on to its declaration.</footer>
 </section>
 </form>
-{%- else %}
-<section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Appliances awaiting final initialization</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header>
-  <div class="body">
-  <p>The appliance's setup script shows Weaver Web's fingerprint and a code. The appliance is listed here, and the agent named and the code entered here.</p>
-  </div>
-  <footer>Waits on the enrollment, which this build of Weaver Web does not serve.</footer>
-</section>
 {%- endif %}
 {%- if !unpaired.is_empty() %}
 <section class="pane">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Setups not yet paired</h2><span class="backing built">built</span><span class="status hold">hold</span><span class="source">the open setups whose appliance is not paired</span></header>
+  <header><h2>Setups not yet paired</h2><span class="backing built">built</span><span class="status hold">hold</span><span class="source">the open setups whose appliance is not paired</span></header>
   <div class="body">
   <p>Each was begun before New agent and holds its name until its appliance is paired. Pair it on its own Pair page:</p>
   <ul>
@@ -122,4 +116,17 @@
 </section>
 {%- endif %}
 </div>
+{%- if !live %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>Appliances awaiting final initialization: the appliance's setup script shows Weaver Web's fingerprint and a code, and the appliance would be listed here, the agent named and the code entered. It waits on the enrollment, which this build of Weaver Web does not serve.</li>
+  </ul>
+</aside>
+{%- endif %}
+{#- The page's foot: New agent is the first page, so Start stands on the
+    left, and its way on is the Finalize above. -#}
+<nav class="pager" aria-label="Previous and next">
+  <span class="start">Start</span>
+</nav>
 {% endblock %}

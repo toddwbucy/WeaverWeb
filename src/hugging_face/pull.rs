@@ -309,9 +309,16 @@ impl Puller {
     /// Refused before `write` where no cache is set, where a file's path is
     /// out of its shape or no file is asked, and by `write` where the queue
     /// is full. Every answer of `write` wakes the puller. **A pull the
-    /// write replaced** is told of its cancel before the wake, where the
-    /// write landed and the row reads `cancelled`, so its task stops before
-    /// the new pull is dispatched.
+    /// write replaced** is told of its cancel before the wake, so its task
+    /// stops before the new pull is dispatched: where the write landed and
+    /// the row reads `cancelled`, or the row could not be read back (#263's
+    /// review); and **where the write's outcome is unknown, without a
+    /// read-back** (#282's review), since its COMMIT may still be in
+    /// flight, a read-back could read the row as it stood, and the commit
+    /// would land after it with no cancel sent. A cancel of a
+    /// pull that still runs stops its task once, and the pull is taken
+    /// again from its partial, so a read that fails costs a resume where a
+    /// skipped cancel would leave a replaced download running to its end.
     pub async fn ask_with<F, Fut>(
         &self,
         commit: &str,
@@ -341,11 +348,25 @@ impl Puller {
             ))));
         }
         let written = write().await;
-        if let (Ok(Ok(())), Some(replaced)) = (&written, replaced)
-            && let Ok(Some(pull)) = self.inner.store.pull(replaced).await
-            && pull.state == "cancelled"
+        if let Some(replaced) = replaced
+            && !matches!(written, Ok(Err(_)))
         {
-            self.cancel(replaced);
+            let cancelled = if crate::store::commit::outcome_unknown(&written) {
+                true
+            } else {
+                match read_back(&self.inner.store, replaced).await {
+                    Ok(pull) => pull.is_some_and(|p| p.state == "cancelled"),
+                    Err(e) => {
+                        tracing::warn!(
+                            "the pull {replaced} a pick replaced could not be read back, so its task is told of a cancel: {e:#}"
+                        );
+                        true
+                    }
+                }
+            };
+            if cancelled {
+                self.cancel(replaced);
+            }
         }
         // Every answer wakes the puller, which acts on the store's rows
         // alone: a commit whose answer was lost may have landed.
@@ -356,7 +377,8 @@ impl Puller {
 
 /// **The dispatcher** (Spec 2.15; the operator's ruling of 2026-11-29 that
 /// several downloads run at once): each round takes up a running pull no
-/// task holds, as a restart finds one, starts the checks of the queued
+/// task holds, as a restart finds one, while fewer than `at_once`
+/// download, starts the checks of the queued
 /// pulls, at most `at_once` at once and apart from the download slots, and
 /// gives the oldest checked pulls a download slot each, while fewer than
 /// `at_once` download and the free space allows. Woken by an ask and by
@@ -375,6 +397,23 @@ async fn work(inner: Arc<Inner>) {
         // wake, with nothing else to wake the puller.
         let _ = tokio::time::timeout(inner.settings.idle_recheck, inner.wake.notified()).await;
     }
+}
+
+/// **The replaced pull read back** after a pick's write, failing where a
+/// test asks it to.
+async fn read_back(store: &Store, pull_id: &str) -> anyhow::Result<Option<Pull>> {
+    #[cfg(test)]
+    if READ_BACK_FAILS.with(|f| f.get()) {
+        anyhow::bail!("the read-back failed, as the test asked");
+    }
+    store.pull(pull_id).await
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's read-back of a replaced pull made to fail, on its thread.
+    pub(crate) static READ_BACK_FAILS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// How many pulls the puller's tasks hold at `stage`.
@@ -435,7 +474,14 @@ impl Drop for Leaving {
 /// One round of the dispatcher (its doc on [`work`]).
 async fn dispatch(inner: &Arc<Inner>) -> anyhow::Result<()> {
     let at_once = inner.settings.at_once.clamp(1, MAX_PULLS_AT_ONCE);
+    // **A running pull is taken up only within `at_once`** (#263's
+    // review): a restart with fewer slots than pulls left running resumes
+    // the oldest and leaves the rest to later rounds. Their rows still run,
+    // so `start_pull` takes no queued pull past them.
     for pull in inner.store.running_pulls().await? {
+        if holding(inner, Stage::Downloading) >= at_once {
+            break;
+        }
         if hold(inner, &pull.pull_id, Stage::Downloading) {
             spawn(inner, download_task(inner.clone(), pull));
         }

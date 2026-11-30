@@ -12,6 +12,58 @@
 {#- The adapter is optional: its pane is ok with none picked, the agent
     then loading its base alone, and a picked one is dropped by its own
     form while the setup is open. -#}
+{#- **The adapter's step looks like its own** (the operator's walk notes of
+    2026-11-29): its own title, the model picked, and a plain way on with
+    no adapter; then the adapters this server already holds for that model
+    (the addendum of the same day), each picked with no download. -#}
+{%- if adapter_step %}
+<section class="pane">
+  <header><h2>Choose an adapter for this model, or none</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the decoder's pick</span></header>
+  <div class="body">
+  {%- if let Some(model) = decoder_line %}
+  <p>The model picked: <span class="mono">{{ model }}</span>.</p>
+  {%- else %}
+  <p>No model is picked yet: Models picks it, and an adapter is chosen for it here.</p>
+  {%- endif %}
+  <p>An adapter is optional: without one the agent loads its base alone.</p>
+  {%- if !adapter_picked %}
+  <form method="get" action="/setup/{{ frame.setup_id }}/placement"><button type="submit">No adapter, go on</button></form>
+  {%- endif %}
+  </div>
+</section>
+{%- if decoder_line.is_some() %}
+<section class="pane">
+  <header><h2>Adapters already on this server for this model</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">earlier picks and the cache</span></header>
+  <div class="body">
+  {%- if cached.is_empty() %}
+  <p>This server holds no adapter picked before for this model. Pick one from a repository below.</p>
+  {%- else %}
+  <table>
+    <thead><tr><th>Repository</th><th>Choice</th><th>Size</th><th>Pick</th></tr></thead>
+    <tbody>
+    {%- for c in cached %}
+    <tr><td class="mono">{{ c.repository }}<br><span class="note">at {{ c.commit }}</span></td><td class="mono">{{ c.choice }}</td><td>{{ c.size }}</td><td>
+    {%- if no_pick.is_none() %}
+    <form method="post" action="/setup/{{ frame.setup_id }}/models" hx-post="/setup/{{ frame.setup_id }}/models" hx-target="#refusal" hx-swap="innerHTML" class="field">
+      <input type="hidden" name="version" value="{{ version }}">
+      <input type="hidden" name="role" value="adapter">
+      <input type="hidden" name="repository" value="{{ c.repository }}">
+      <input type="hidden" name="commit" value="{{ c.commit }}">
+      <input type="hidden" name="choice" value="{{ c.choice }}">
+      <label>Scale <input type="text" name="scale" inputmode="decimal" required></label> <span class="note">The scale is a volume knob on the adapter&#39;s change to the model: 1.0 is the adapter as trained, 0 is the base alone. No default: every adapter pick sets it.</span>
+      <button type="submit">Pick this adapter</button>
+    </form>
+    {%- endif %}
+    </td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  </div>
+  <footer>Each was picked before for this model, in this or another setup, and its files stand in this server's cache, so its pick downloads nothing.</footer>
+</section>
+{%- endif %}
+{%- endif %}
 {%- for role in roles %}
 <section class="pane">
   <header><h2>{{ role.title }}</h2><span class="backing built">built</span>{% if role.picked.is_some() || role.optional %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">the pick, and its header</span></header>

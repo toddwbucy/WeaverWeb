@@ -589,6 +589,23 @@ pub enum Asked {
 /// The bound on a setup ask from the dial to its answer.
 pub const ASK_SECS: u64 = 30;
 
+/// **How a pull ended** (Spec 8.3): served, or answered as any setup ask.
+pub enum Pulled {
+    Serving(Serving),
+    Asked(Asked),
+}
+
+/// **A pull served**: the `serving` line's members and the stream past it,
+/// whose next `bytes - offset` bytes are the file's.
+pub struct Serving {
+    pub blob: String,
+    pub bytes: u64,
+    pub offset: u64,
+    pub body: tokio::io::BufReader<tokio::io::ReadHalf<tokio_rustls::client::TlsStream<TcpStream>>>,
+    /// Held so the connection stays whole while the body is read.
+    _write: tokio::io::WriteHalf<tokio_rustls::client::TlsStream<TcpStream>>,
+}
+
 /// Whether a handshake error is the server's certificate failing under the
 /// pinned authority: unknown issuer or a bad signature.
 fn untrusted(e: &std::io::Error) -> bool {
@@ -656,7 +673,56 @@ impl Link {
     pub async fn ask_within(&self, ask: FromClient, bound: Duration) -> Asked {
         let sent = AtomicBool::new(false);
         let ended = tokio::time::timeout(bound, self.first_frame(&ask, &sent)).await;
-        let sent = sent.load(Ordering::SeqCst);
+        self.asked(ended, sent.load(Ordering::SeqCst), bound)
+    }
+
+    /// **A pull** (Spec 8.3): `ask_within`, except that a `serving` answer
+    /// hands back the connection, its reader past the line, so the file's
+    /// raw bytes are read from it. The bound reaches the answer alone; the
+    /// bytes are the caller's to bound.
+    pub async fn pull_within(&self, ask: FromClient, bound: Duration) -> Pulled {
+        let sent = AtomicBool::new(false);
+        let ended = tokio::time::timeout(bound, self.first_frame(&ask, &sent)).await;
+        match ended {
+            Ok(Ok((
+                _,
+                reader,
+                write,
+                ToClient::Serving {
+                    blob,
+                    bytes,
+                    offset,
+                },
+            ))) => Pulled::Serving(Serving {
+                blob,
+                bytes,
+                offset,
+                body: reader.into_raw(),
+                _write: write,
+            }),
+            ended => Pulled::Asked(self.asked(ended, sent.load(Ordering::SeqCst), bound)),
+        }
+    }
+
+    /// How a first frame's exchange ended, as a setup ask's outcome.
+    #[allow(clippy::type_complexity)]
+    fn asked(
+        &self,
+        ended: Result<
+            Result<
+                (
+                    std::os::fd::RawFd,
+                    LineReader<tokio::io::ReadHalf<tokio_rustls::client::TlsStream<TcpStream>>>,
+                    tokio::io::WriteHalf<tokio_rustls::client::TlsStream<TcpStream>>,
+                    ToClient,
+                ),
+                Failure,
+            >,
+            tokio::time::error::Elapsed,
+        >,
+        sent: bool,
+        bound: Duration,
+    ) -> Asked {
         match ended {
             Ok(Ok((_, _, _, answer))) => Asked::Answer(answer),
             Ok(Err(Failure::Unreachable(why) | Failure::Untrusted(why))) => Asked::Unreachable(why),
@@ -797,6 +863,7 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::Refusal { .. } => "refusal",
         ToClient::Described { .. } => "described",
         ToClient::Accepted => "accepted",
+        ToClient::Serving { .. } => "serving",
     }
 }
 

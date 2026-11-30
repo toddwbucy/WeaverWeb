@@ -97,8 +97,8 @@ impl FakeRelay {
     /// A fake relay for the trace at `trace`, not yet running: the door is
     /// closed until `start`.
     pub(crate) fn new(trace: &Path) -> Self {
-        let dir = crate::test_dir::tempdir().unwrap();
-        let socket = dir.path().join("trace.sock");
+        let dir = crate::test_dir::socket_dir().unwrap();
+        let socket = dir.path().join(crate::test_dir::SOCKET);
         Self {
             _dir: dir,
             socket,

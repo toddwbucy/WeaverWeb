@@ -165,6 +165,32 @@ impl Cache {
             .join(path))
     }
 
+    /// **A directory under the root checked, never made**: every component
+    /// that stands is a directory, never a symbolic link; the first missing
+    /// one ends the check, since nothing stands below it.
+    pub fn check_dir(&self, dir: &Path) -> anyhow::Result<()> {
+        let rest = dir
+            .strip_prefix(&self.root)
+            .map_err(|_| anyhow::anyhow!("a directory outside the cache"))?;
+        let mut at = self.root.clone();
+        for component in rest.components() {
+            let Component::Normal(name) = component else {
+                anyhow::bail!("a directory's path is not of its shape");
+            };
+            at.push(name);
+            match std::fs::symlink_metadata(&at) {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => anyhow::bail!(
+                    "{} stands in the cache and is not a directory",
+                    at.strip_prefix(&self.root).unwrap_or(&at).display()
+                ),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
     /// **A directory under the root, made where it is missing**: every
     /// component found as a directory, never a symbolic link, or created.
     pub fn ensure_dir(&self, dir: &Path) -> anyhow::Result<()> {
@@ -238,8 +264,8 @@ impl Cache {
 
     /// **A blob opened to read**, without following a symbolic link and
     /// without waiting, so a FIFO at its name opens at once and is refused
-    /// as not a regular file: what the box's pull from the cache reads
-    /// (Spec 8.3, a later act).
+    /// as not a regular file: what the console serves a box's `setup pull`
+    /// from (Spec 8.3).
     pub fn open(&self, repo: &RepoId, id: &str) -> anyhow::Result<File> {
         let path = self.blob(repo, id)?;
         let file = OpenOptions::new()
@@ -273,7 +299,8 @@ impl Cache {
     }
 }
 
-fn relative_target(path: &str, id: &str) -> String {
+/// A snapshot's file's link to its blob, relative to the file.
+pub(crate) fn relative_target(path: &str, id: &str) -> String {
     let depth = path.split('/').count() - 1;
     format!("{}blobs/{id}", "../".repeat(2 + depth))
 }

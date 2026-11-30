@@ -529,7 +529,7 @@ async fn the_directories_page_draws_the_directories_as_mounted_with_their_judgme
             v["drives"][1]["free_bytes"] = json!(free);
         }));
         let warning = format!(
-            r#"<span class="status hold">warning</span> Its free space is under the picks' need of {need}: a warning and not a hold, since the box's pull is an act of its own."#
+            r#"<span class="status hold">warning</span> Its free space is under the picks' need of {need}: a warning and not a hold, since admin-con setup pull refuses before any byte where the free space is short of what it has left to write."#
         );
         let room = format!(
             r#"<span class="status ok">room</span> Its free space holds the picks' need of {need}."#

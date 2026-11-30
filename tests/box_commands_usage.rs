@@ -5,6 +5,10 @@
 //! stage, `pairing`. The paths name nothing that exists, and the console's
 //! address is a documentation address, so a run that went past the
 //! arguments would fail otherwise.
+//!
+//! **`admin-con setup pull --config <file> --into <dir>` is the pull's
+//! form** (Spec 8.3), which the appliance's walk names: the form is read
+//! and goes on to the config, and a form without `--into` is usage.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -73,4 +77,33 @@ fn pair_with_a_drives_report_is_usage() {
         err.contains("unexpected argument '--drives-report' found"),
         "{err}"
     );
+}
+
+#[test]
+fn setup_pull_takes_a_config_and_an_into_and_nothing_less() {
+    let (status, out, err) = admin_con(
+        &[
+            "setup",
+            "pull",
+            "--config",
+            "/nonexistent/admin-con.toml",
+            "--into",
+            "/nonexistent/models",
+        ],
+        b"",
+    );
+    assert_eq!(status, Some(2), "{out}{err}");
+    assert_eq!(out, "{\"event\":\"usage\"}\n", "{err}");
+    assert!(
+        err.starts_with("admin-con setup pull: opening /nonexistent:"),
+        "the form was read and the config is what failed: {err}"
+    );
+
+    let (status, out, err) = admin_con(
+        &["setup", "pull", "--config", "/nonexistent/admin-con.toml"],
+        b"",
+    );
+    assert_eq!(status, Some(2), "{out}{err}");
+    assert_eq!(out, "{\"event\":\"usage\"}\n", "{err}");
+    assert!(err.contains("--into <INTO>"), "{err}");
 }

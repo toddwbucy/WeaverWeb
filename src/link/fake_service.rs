@@ -239,8 +239,8 @@ impl FakeService {
     /// A fake service standing at a temporary socket, granting `grants` and
     /// answering `show` with `state`.
     pub(crate) fn start(grants: &[&str], state: &str) -> Self {
-        let dir = crate::test_dir::tempdir().unwrap();
-        let socket = dir.path().join("service.sock");
+        let dir = crate::test_dir::socket_dir().unwrap();
+        let socket = dir.path().join(crate::test_dir::SOCKET);
         let state = Arc::new(Mutex::new(State {
             instance: draw(),
             refuse: None,

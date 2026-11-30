@@ -2742,7 +2742,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   and the audited write, which holds the identity exclusion shared and
   re-reads the row under its lock inside its transaction, refusing a plane
   or a row revoked since step three, and tells the running listener each
-  credential it revokes, so the live connection closes in the act. **A
+  credential it revokes, so the live connection closes in the act, and a
+  setup connection's pull in flight ends with it (section 8.3). **A
   grant on a retired agent stands**: the row is never live again, so the
   grant names an agent that will not answer, and the grants page marks it
   for an admin to revoke. `authority init` and `authority rotate` stay host
@@ -3240,9 +3241,11 @@ to: web-a-connector-never-acts-on-the-agent
 **Hugging Face is the one model source**, on the operator's rulings of 2026-11-16 (setup
 pages), and its layout is the declared standard for an agent's models. This section
 holds the console's side: the account, the client, the pull, its record and the cache.
-The box's side, the size a box asks for and its pull from the cache over TLS, is section
-8.3's and waits on the interface the image or WeaverAgent meets (`weaver-web-PRD`
-section 8). The decisions this section takes are this document's election of 2026-11-16.
+What the console serves an appliance from the cache, the size a box asks for and each
+file of its picks, is section 8.3's, where Weaver Web moves the model to the appliance
+and the appliance contacts no model source. The cache is read to serve a box, by blob,
+and never written by one. The decisions this section takes are this document's election
+of 2026-11-16.
 
 **The account is one row, a console setting, written by an admin alone** (migration
 `0024`). It holds the account's name and the token's role as Hugging Face's `whoami-v2`
@@ -4954,7 +4957,7 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 | New agent | in order: "New agent"; "This page pairs an appliance with Weaver Web and names its agent."; the trusted network; **What an agent needs**: an agent runs in a VM made from the appliance, this version covering VMs only, one agent per VM the recommendation; the operator's part, "The operator holds the hypervisor, the cards, the disks and the network between VMs." (the operator's words of 2026-11-23); the two disks, on the operator's rulings of 2026-11-23, 2026-11-24 and 2026-11-25: the appliance comes with neither, "It comes with itself.", the operator adds both in the hypervisor, sized to their need, a models disk at least 10 GB larger than the model and a state disk of at least 10 GiB, the margin guidance and never judged; the setup script lists the drives, the operator picks each, its mount path preset to the default and another typed if the operator chooses, and a disk holding data kept or erased at the script's ask; the note, "GB10 Spark-class devices are hardware we want to deploy to and do not have yet."; **At the appliance**, five steps: start it with its two disks and sign in at its console as its starting user, its first password changed at the first login, neither named until the operator rules (`STARTING_USER`, `FIRST_PASSWORD`); run the command (`SETUP_COMMAND`, the script's name at the WeaverAgent seat's head and written in one place); the script prepares the disks, marks the cards and asks for Weaver Web's address on the management plane; step 4, that address, `link_address` else `link_listen` and never the data door's, with "Both planes share one door." where one door serves both (section 8); the script asks the appliance's name and dials, and the console shows the fingerprint and the code; the loopback and unspecified warnings of the Pair page on that address, the setup being a virtual machine; **Weaver Web's fingerprint** in four rows of four groups and the comparison's box; **Appliances awaiting final initialization**, each by the name typed in its setup script, its peer address and its wait, a choice by its handle, a loopback peer warned, "No appliance is waiting." with none, and "Refresh the list", a plain link to `/pair` with no polling; **Name the agent**, its field bounded by the start page's rule with the number from `NAME_MOST` stated, the code's field and Finalize the pairing, a button only once an appliance is listed, its footer saying that once paired the appliance's setup script lays the agent's account and its folder under that name. The last three panes are one form, its choice, comparison's box, name and code each `required`. After the form, **Setups not yet paired**, drawn only where an open setup's box is not paired, each such setup by its name with a link to its own Pair page, the one way to pair a setup begun before New agent; it releases and deletes nothing (the Planner's decision of 2026-11-26 on the review of pull request 214, the operator's to overrule). It names no CPU requirement and offers no host install and no replacement | the appliances, their form and the fingerprint, where the console's build serves no enrollment: the enrollment |
 | Pair | for a setup begun the old way and not yet paired, as built, reached from New agent's list of setups not yet paired: what to do at the appliance: log in at its console, where the setup prompt at the first console login starts the appliance's setup script, which ends in pairing, give the script Weaver Web's address and port, and compare the fingerprint row by row before entering the code, naming no command until the script is merged; the checkbox, virtual machine or host, starting checked; the console's link address and port (`link_address`, else `link_listen`), which the box's setup asks for, and that the box must reach them; the warning where that address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, `0.0.0.0` or `::`, for a host and a virtual machine alike, since a listener binds it for every interface and it names no machine to dial (RFC 1122 admits `0.0.0.0` as a source alone, and RFC 4291 refuses `::` as a destination); the waiting boxes, each by the name it claims, its peer address and its wait, the console's fingerprint in four rows of four groups, the fingerprint's confirmation and the code's field, where the console's build serves the enrollment (section 8.2); once the box is paired, the paired line, saying the appliance's setup script now lays the agent's account and its folder under its name, then finishes the box's side; the survey's report at the `pairing` stage in a pane that holds no form, read or refused by section 8.3's reader and shown as below, saying before it arrives that none has and that the appliance's setup script sends it, and the way on to the directories page; before the box is paired, no report pane | nothing on the console's side; a box that dials: the appliance's setup script |
 | Directories | the two directories as the operator lays them before pairing; the directories as mounted, from the report, with the judgments below; the host's form drawn and marked unbuilt, its models directory prefilled from `model_cache` where set | nothing on the console's side: Weaver Web lists and formats no disk, and the box reports its directories |
-| Models | the repository and its branch, where a tag or a 40-hex commit is taken too, resolved to a commit; each choice by name, a `<details>` opening on a click to its parts, each by name and size, and its header's facts, read when it first opens; a gated repository with its accept link and a check again; the decoder's pick, which asks a pull (section 2.15) and lands on Adapter; the decoder's pane; the downloads' progress and record; the base's identity, computed from the cache; the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it; the roster beyond one decoder and its one adapter drawn and marked unbuilt | nothing on the console's side; the box's pull from the cache: the act of the box's pull (section 10) |
+| Models | the repository and its branch, where a tag or a 40-hex commit is taken too, resolved to a commit; each choice by name, a `<details>` opening on a click to its parts, each by name and size, and its header's facts, read when it first opens; a gated repository with its accept link and a check again; the decoder's pick, which asks a pull (section 2.15) and lands on Adapter; the decoder's pane; the downloads' progress and record; the base's identity, computed from the cache; the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it; the roster beyond one decoder and its one adapter drawn and marked unbuilt | nothing on the console's side; the picks' files moved to the appliance by `admin-con setup pull` (section 8.3), what runs it on an appliance being an ask upstream (`toddwbucy/WeaverTools#39`) |
 | Adapter | the step right after Models: a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
 | Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
 | Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted |
@@ -5235,7 +5238,9 @@ quota. Three judgments, each shown on the directory:
   less than its disk: a 10 GiB disk formatted ext4 with its defaults reports about
   9.75 GiB, which clears the figure.
 - A models directory whose free space is under the models directory's need is a warning
-  and not a hold, since the box's pull is an act of its own (section 10).
+  and not a hold, since moving the model to the appliance is an act of its own: `admin-con
+  setup pull` refuses before any byte where the free space is short of what it has left
+  to write (section 8.3).
 - **No page judges the models disk's margin**, on the operator's ruling of 2026-11-24:
   "C. The 10 GB margin is guidance only, stated on the requirements page. No page
   warns." No judgment, warning, footer or held state names it, and a models directory
@@ -7853,17 +7858,19 @@ model crosses over TLS from the console, never from Hugging Face, as on an appli
 **The console's side is built** (section 2.15): the account, its token sealed as the
 stated exception to the digest rule, the pull a pick starts in the background, its
 record, the hash after download with the rename only on a match, and the cache in
-Hugging Face's layout. **The box's side is not built**: the machine reads the models
-drive's need and each file's path, size and digest from `setup describe` (below), and
-pulls the model from the cache over TLS when the download finishes, checking its
-digests. As built, the link carries frames of one line bounded at 4 MiB
-(`link::frames::LINE_BOUND`), so a model's transfer from the console's cache is not a
-frame on it. Which component in the appliance pulls, over which connection, and how an
-interrupted transfer continues, are section 10's. The charter gives the network outside
-the agent's edge to the two connectors and to nothing else (`weaver-web-PRD` section
-3.0), so a puller other than a connector would move that sentence. Whether a pulled
-model is an artifact of section 2.3 is section 10's too. The console never writes to
-Hugging Face except on an explicit push in Train, on the same rulings.
+Hugging Face's layout. **The appliance contacts no model source**, on the operator's
+word of 2026-11-18: every model and adapter byte on it comes from Weaver Web's verified
+cache over the setup connection, so it holds no source's token and dials no host but
+the console it was paired to. **Weaver Web moves the model to the appliance**, on the
+operator's rulings of 2026-11-18 (the model to the appliance): the console serves each
+file of the picks from its cache to `admin-con setup pull` (below), which checks each
+against `describe`'s SHA-256. The link carries frames of one line bounded at 4 MiB
+(`link::frames::LINE_BOUND`), so a file crosses as raw bytes after one `serving` line
+and never as frames. The charter gives the network outside the agent's edge to the two
+connectors and to nothing else (`weaver-web-PRD` section 3.0), and admin-con is one, so
+the sentence stands. Whether a pulled model is an artifact of section 2.3 is section
+10's. The console never writes to Hugging Face except on an explicit push in Train, on
+the same rulings.
 
 **The setup connection**, on this document's election of 2026-11-17, is `admin-con
 setup`, a one-shot mode of admin-con under its own account, reading its own config. It
@@ -7889,14 +7896,15 @@ ask meets no `already_connected`.
 Its lines and exit statuses are section 8.2's.
 **The hello naming the setup purpose is the `setup` frame**,
 the connection's first, carrying the agent's name, the plane and the ask itself. The
-listener answers it with one `described`, `accepted` or `refusal` frame and closes, and
-a `setup` frame after a hello is refused as malformed. **Both asks run with the admin
+listener answers it with one `described`, `accepted`, `serving` or `refusal` frame and
+closes, a `serving` frame followed by a file's raw bytes before the close, and a `setup`
+frame after a hello is refused as malformed. **The three asks run with the admin
 connector's group as their effective group**: they read admin-con's config and key
 under section 8's trust rule, as admin-con does, so they run as admin-con's own account
 or with that group named for the run, and run with root's group they are refused, the
 refusal naming the file's group and the effective group found and adding that these
 commands run with the admin connector's group (the review of child 6, 2026-11-27). It
-makes two asks:
+makes three asks:
 - **`admin-con setup describe`.** In: its config alone. Out: one `described` line (0)
   with these members:
   - `agent` and `agent_id`, the register row's name and identity
@@ -7933,12 +7941,32 @@ makes two asks:
   keeps it verbatim on the setup, the latest, with the time it arrived. A
   report for a confirmed setup is refused `setup_closed`, since a confirmed setup never
   changes (section 6.2).
+- **`admin-con setup pull --config <file> --into <dir>`**, on the operator's rulings of
+  2026-11-18 (the model to the appliance): admin-con is the puller, under the same
+  account and config as `describe` and `report`, over the setup connection as built,
+  with no ALPN of its own. In: its config and `--into`, an absolute directory that
+  stands and is not a link, into which the setup script passes its own models mount.
+  Out, through section 8.2's printer, one `file` line per path of the picks, with its
+  `path`, its `size`, the bytes `sent` this run for its blob (0 for a second path of a
+  blob already counted), its `sha256` and its `result`: `present`, `pulled`,
+  `mismatch`, `refused`, `unreachable` or `failed`. Then one line for the whole:
+  - `pulled` (0), naming the `files`, those `present` and those `pulled`, and the bytes
+    `sent`, only where every file stands and matches its SHA-256
+  - `refused` (4) with the console's reason: `not_verified` is the one a script waits
+    on, and `cache_fault` one it stops on
+  - `unreachable` (3), where the first dial reaches no console
+  - `fault` (1), for a digest mismatch, a models directory short of room, a spent retry,
+    or a blob standing under `--into` with other bytes
+  - `usage` (2), for `--into` or the config
+
+  A rerun is the resume. The command runs the six steps below.
 
 **Every path `describe` answers is under the models mount, in Hugging Face's layout**
 (`models--<owner>--<name>/snapshots/<commit>/<file>`, a relative link to the blob), the
 layout of the console's cache (section 2.15). The mount is the box's, so no mount enters
-the answer, and the setup script joins its own mount to each path. Where `models` is
-absent the script says the model is picked in Weaver Web first, and where `laying` is
+the answer, and the setup script joins its own mount to each path and passes it to
+`setup pull` as `--into`. Where `models` is absent the script says the model is picked
+in Weaver Web first, and where `laying` is
 absent it says the setup waits on Confirm and asks again. A laying with no `adapter` is
 a base-only load, and the script's passing none of the agent-creation tool's adapter
 options there is the image's, a sentence in `toddwbucy/WeaverTools#39`. A rerun asks
@@ -7951,6 +7979,168 @@ merged by `toddwbucy/WeaverTools#37`, is refused by its version's name (that doc
 section 7). **What follows the laying**, whether the agent starts at once, at boot or at
 the console's Start, is section 10's, in a cell that cites the operator's answers of
 2026-11-16 on `toddwbucy/WeaverAgent#579` and names the four passages that bear on it.
+
+**What `pull` serves.** Only a blob that a pick of the setup the asking row's pairing
+linked names, from a pull row `verified`. The box names the blob's identity, and the
+console compares it with the picks' file rows and opens the cache file from the row's
+repository and blob identity (`Cache::open`), so nothing from the link becomes a path,
+as nothing from the link enters a privileged command (section 7.2). The file is opened
+without following a link and must be a regular file whose length is the row's bytes.
+The setup frame's ask is `pull` with `blob` and `offset`, and the console answers with
+one `serving` line naming the blob, its bytes and the offset, then writes the file's
+raw bytes from the offset to its end and closes. The connection's writer takes the
+transfer only once its frames end, so no frame lands inside a file's bytes, and the box
+reads them past the line and never as frames. Beside the setup ask's own refusals, a
+pull is refused `not_verified` where the pick's pull is running, failed or cancelled,
+`not_picked` where the blob is none of the linked setup's picks', another box's setup
+or a dropped pick among them, `busy` past the bound on transfers, and `cache_fault`
+where the server holds no cache or the cache file fails its checks. A blob out of its
+shape, 40 or 64 lower-case hexadecimal digits, and an offset past the file's bytes are
+`malformed`. **One file crosses per connection**, so the credential's claim is let go
+between files and a retry is a fresh dial. The pull serves an open setup and a confirmed
+one alike, as `describe` does, so a box whose models directory is replaced asks again.
+These are this document's election of 2026-11-18.
+
+**A `cache_fault` tells the box neither to wait nor to retry**, since the fault is the
+console's and no rerun clears it. The console logs it, naming the agent, the blob and
+the cause. On an open setup the operator repairs the cache by picking the choice again
+on the models page, which asks a new pull that finds each blob hashing to its SHA-256
+and fetches the one that does not (section 2.15), and the box's next `setup pull` is
+served once that pull is verified. A confirmed setup takes no pick (section 6.2), so its
+own pages offer no repair. A pick of the same files on an open setup repairs it, since
+the cache is shared by blob, and a repair of a confirmed setup's own is section 10's.
+
+**The pull's bounds.** The setup's one deadline reaches the `serving` line, the cache
+file's open included: an open held past it, as a stalled models disk holds it, is
+refused `store_unavailable`, which the box retries, and the claim and the transfer's
+permit go at the refusal. **An open holds a permit of its own**, one of four, until its
+blocking read of the disk returns, since a timed-out open is not cancelled; an ask that
+finds none free is refused `busy` at once and starts no open, so a stalled disk cannot
+pile opens past the bound. **The `serving` line itself is written by that deadline**:
+it rides the transfer to the connection's writer, the frame channel closed, and the
+deadline is read before the line's write is polled, so a line not written by then is not
+written, the connection ending without it, even where the writer first runs past it.
+A line the deadline cuts partway through a write is followed by the connection's end,
+so the box reads no whole line and takes it as a setback, as it takes a connection that
+ended.
+The silence bound governs each write of the bytes behind it, **and each read of the
+cache file behind them**: a read runs in a blocking thread holding one of four read
+permits until it returns, and a read past the bound ends the transfer, its claim and its
+transfer permit going then, while its thread keeps its read permit. **One deadline, the
+silence bound from the wait's start, covers a read permit's wait and its read
+together**, so the box never hears nothing for longer than that bound: a healthy
+transfer waits out a read that returns late, and one that finds every permit held by
+stalled reads past it ends; stalled reads cannot pile up. **The first read's permit is
+taken before the `serving` line**, so where stalled reads hold all four the ask is
+refused `busy`, which the box retries, and is never sent a line it would wait a bound
+behind. No deadline covers the whole file. **A credential's close is watched from the
+ask's claim**: a revoke while the store's approval or the cache's open is pending answers
+the ask `not_live` then, and the close is read again before the `serving` line is handed
+to the connection's writer, so a credential closed by then is sent neither the line nor a
+byte; a close after the hand-over ends the transfer at once, its writer aborted, so at
+most the line and the chunk being written reach the box, which never sees the digest
+match on a cut transfer. **A revoke, rotate or retire of the credential ends its pull
+in flight**, as it closes a live connection, since a pull can run for hours: the setup
+connection's claim holds the credential's fingerprint and a close signal, the listener's
+close of that fingerprint signals it, and the transfer's writer is aborted and its permit
+freed (the Planner's decision of 2026-11-29 on `toddwbucy/WeaverWeb#258`'s review). **The
+register is the word and the notification only the prompt**: an ordinary notification
+closes the credential it names and sweeps nothing, while the listener's sweep, which runs
+once its revocation channel stands again after a loss, signals a setup connection whose
+credential is no longer live on its row as it closes a live connection, so a revoke whose
+notification was lost while the channel was down still ends the pull. **A row the sweep
+cannot read is read again**, at a backoff from one second doubling to thirty, for as long
+as the connection it would judge stands on the same fingerprint, and the connection is
+closed only on a read that finds its credential no longer live. A read the register does
+not answer within ten seconds is one it could not read. One worker reads them, from the
+backoff's first step again when a sweep adds a row. A row stays waiting until it is
+settled, and the worker's end, a panic included, starts another where rows still wait,
+at the backoff the ended worker had reached, so a worker that ends at every pass still
+backs off.
+**The sweep runs on a task of its own**, after the re-subscription, so the channel's
+loop never waits on it and a notification arriving during a sweep closes its credential
+at once. One sweep runs at a time: a loss of the channel during a sweep makes it run
+once more after, the losses coalescing; a sweep's end, a panic included, starts another
+where one was asked meanwhile. **The listener's stop aborts its workers with its other
+tasks, before the lock goes**: the sweep, the retry worker and the teardowns'
+reconciliation each start under one lock and none once the stop has marked it, so none
+runs or starts after the stop. A revoke that lands between the hello's lookup and the claim finds no
+claim to close, and needs none: every setup ask re-reads its credential, live on its row,
+in its own transaction after the claim is held (the pull's lookup, the describe and the
+report alike), and is refused `not_live`. Past it,
+each write of at most 256 KiB completes within the silence bound or the transfer is
+dropped, and the file passes through that one buffer, so the console never holds a file
+and reads each byte once. At most four transfers run at once across every box
+(`TRANSFERS_IN_FLIGHT`). On the box, the ask's 30 seconds reach the `serving` line, and
+after it a read that brings no byte within 60 seconds is a stall, as a pull's read is in
+section 2.15. **The console records one log line per transfer**, naming the agent, the
+blob, the offset, the bytes sent and how it ended. It keeps no store row and draws no
+page, since the proof is the box's check of the digest, which the console cannot see.
+
+**The box's six steps**, mirroring a pull's retries in section 2.15. **One run writes
+into `--into` at a time**: the command takes an exclusive lock on the directory's own
+descriptor before step 1, never waiting for it, and holds it to its end, so it leaves no
+file behind; a second run while one holds it exits `fault` saying another pull runs,
+having read and written nothing.
+
+1. It asks `describe`. Every pick must be `verified` and every file must carry its
+   SHA-256, else it prints `refused` with `not_verified`. Every path is checked as its
+   repository's snapshot path at its commit, its part in the snapshot holding no `..`,
+   no `.`, no empty component and no control byte, and every blob identity as 64 or 40
+   lower-case hexadecimal digits, before any byte. Two paths naming one blob must name
+   one size and one SHA-256, and the blob is taken once.
+2. Each folder on the way to a blob is opened from the locked directory's own
+   descriptor, one at a time and never through a link, before anything there is read,
+   and every later act on a name in it (its metadata, an open, an unlink, a rename, a
+   snapshot's link) is made relative to the folder so opened, never by its path again.
+   So a partial is never read or removed outside `--into`, even where a folder is
+   swapped for a link after it was opened; a folder not yet made ends the walk, and
+   nothing is made until step 3. A folder made and gone again three times ends the walk
+   with a fault naming it. A blob that
+   stands under `--into` and hashes to `describe`'s SHA-256 is found and not fetched, and
+   its snapshot links are written again. A partial is hashed again from its start.
+   **Before a found blob's links are written**, at step 6's place in its turn, it is
+   looked at again: where it stands as the file step 2 hashed (its inode, size and
+   times), it is not read again; where it is gone or changed it is found again, as at
+   this step, and fetched where it is not whole, after the free space is checked against
+   its bytes and every later blob's and then its folder made again where it went, so
+   no link is written to a blob removed while earlier files transferred.
+3. The free space under `--into` is checked against the bytes left, less what each
+   partial holds, before any byte.
+4. It asks one `pull` per blob it lacks, its offset the partial's length.
+5. It opens `<blob>.incomplete` without following a link and without waiting, so a FIFO
+   raced in at its name fails the open, and hashes it as it is written.
+   A stall, a cut, or a `busy`, `store_unavailable` or `already_connected` answer is
+   retried by offset after 5 seconds times the setbacks so far, and the sixth setback
+   fails the command. `already_connected` is a setback here because the console holds a
+   setup connection's claim until its writer ends, after the last byte, so this run's own
+   describe or last file can still hold it when the next ask arrives; a run beside
+   admin-con's own connection is refused at its describe, before any pull, so two admin
+   sessions still never stand at once.
+6. Only a SHA-256 match renames the partial to its blob. An empty blob's partial is made
+   empty, since no byte crosses for it. Each snapshot's relative link is then written
+   under a random name and renamed over its place. A mismatch removes the partial and
+   fails, saying so, or, where the removal fails, names the partial that remains and
+   why. **A mismatch keeps its precedence**: a later blob's refusal or an unreachable
+   console ends the run `fault` naming the mismatch, never `refused`.
+
+**The box never removes a file it did not write**, so a changed pick's old blobs stay
+and the free-space check names the need, and a blob standing with other bytes fails the
+command and is left as it is. A partial longer than its blob is the command's own and is
+removed. It never follows a link at a blob's or a partial's name, never writes outside
+`--into` and never runs anything privileged.
+
+**What the appliance's side waits on.** None of it gates this repository's code. The
+first appliance's pull and its load wait on three asks upstream:
+
+- what runs `setup pull` on an appliance, and when, which is the operator's to rule: the
+  ask is the appliance's setup script, once the models directory is mounted, stopping
+  admin-con's service before it and starting it after, and waiting while the answer is
+  `not_verified` (`toddwbucy/WeaverTools#39`)
+- which account owns the models mount's tree, so that admin-con's account writes it
+  during the pull and the agent's account reads it after (`toddwbucy/WeaverAgent#615`)
+- whether admin's `load` and the harness's admit read an artifact named through a
+  snapshot link to a blob on the same mount (`toddwbucy/WeaverAgent#616`)
 
 **The pages read the survey's report through one reader** (`src/survey.rs`), which
 takes a report only as `weaver-survey/2` and refuses the whole report for any cause of
@@ -8374,6 +8564,41 @@ two connectors report.
 | a tuple's adapter members are all present or all absent, and its base's identity is required either way | perturbation at the schema in `src/setup_place_tests.rs`, `a_tuples_adapter_members_are_whole_or_absent`: copies of a confirmed tuple under a second setup, each with one of the six adapter members absent, are each refused by the check, one with all six and the base's identity absent by the base's own constraint, and one with all six absent accepted; drop migration `0032`'s check, and a tuple holding five of the six adapter members lands (measured 2026-11-18) |
 | an open setup's adapter pick can be dropped, in a task the request cannot cancel, and a confirmed setup's cannot | perturbation in `src/setup_models_tests.rs`: `an_open_setups_adapter_pick_is_dropped_and_a_confirmed_setups_is_not`, the drop's refusals (a field beside the version 400 and no record, a stale version 409 after its first record, no adapter picked 409 and no record), the drop landing (the adapter's row gone, the version moved, the pane `ok` saying the agent loads its base alone and drawing no Drop, the dropped pick's files in the cache), and a confirmed setup's drop refused 409 with no record and its adapter row standing: drop the handler's check that the setup is open, and the confirmed setup's drop writes a first record before the store refuses it as stale; `a_pick_and_a_drop_dropped_at_their_first_records_still_land`: run the drop's step four in the request's own future, and a drop whose request is dropped at the hold leaves its first record without its outcome (each measured 2026-11-18) |
 | `describe`'s laying names an adapter only where the tuple holds one | perturbation through the real listener in `src/enrollment_tests.rs`: `a_setup_with_no_adapter_confirms_a_tuple_with_none`, the box reading a laying with no `adapter` member, and `the_reports_a_box_sends_feed_placement_and_confirm`, the box reading a tuple's adapter back whole (its artifact, SHA-256, base's identity and scale); and `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none` in `src/setup_place_tests.rs`: answer the laying's `adapter` member always, and the laying of a tuple with no adapter carries the member, null, in both (measured 2026-11-18) |
+| the console serves only a blob a pick of the linked setup names (section 8.3) | perturbation through the real listener in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a blob no pick names, one another box's setup's pick names and one of an adapter dropped from this setup are each refused `not_picked`; drop the check against the linked setup, and the other box is served (measured 2026-11-29) |
+| the console serves a blob only from a pull row `verified` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a pull of a pick whose pull no longer reads `verified` is refused `not_verified`; drop the check of the pull's state, and the blob is served (measured 2026-11-29) |
+| nothing from the link becomes a path (section 8.3) | review, over `serve_pull` in `src/link/listener.rs` and `Store::servable`: the cache file is opened through `Cache::open` from the store row's repository and blob identity, and the frame's blob is checked as a blob's name, compared with the rows and joined to no path |
+| a cache file failing the console's checks, a link at its name or a file short of the row's bytes, or a server holding no cache, is refused `cache_fault` with no `serving` line (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a link at the blob's name, a file one byte short of the row's and a server holding no cache are each refused `cache_fault`; open the file without `O_NOFOLLOW`, and the link's target is served; drop the length check, and the short file is served (each measured 2026-11-29) |
+| a pull's `serving` line comes within the setup's one deadline (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a pull whose lookup is held past a deadline shortened to 300 ms is refused `store_unavailable`; push the deadline an hour out, and the box's ask meets its own bound unanswered (measured 2026-11-29) |
+| a pull's cache open is bounded by the setup's one deadline, and the claim goes at the refusal (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_box`: a cache open held three seconds past a 300 ms deadline is refused `store_unavailable` within two seconds, and the next ask is answered by its own refusal, not `already_connected`; drop the open's bound, and the stalled open is served (measured 2026-11-29) |
+| a revoke of a pull's credential ends the pull in flight and frees its permit (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_revoke_ends_a_transfer_in_flight_and_lets_its_permit_go`: a 32 MiB transfer the box does not read holds its permit while the credential is live, and the admin credential's revoke frees it within a second; signal no setup connection from the listener's close, and the permit is held past that second (measured 2026-11-29) |
+| a revoke whose notification was lost ends a pull in flight at the listener's sweep (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_lost_revoke_ends_a_transfer_at_the_sweep`: the admin credential revoked at the store with no notification, the transfer streams on until the sweep, which frees its permit within a second; sweep the live connections alone, and the permit is held (measured 2026-11-29) |
+| a sweep that cannot read a row reads it again while the connection stands, and closes only on a read that finds the credential no longer live (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_sweep_that_cannot_read_a_row_reads_it_again`: the credential revoked at the store with no notification and the sweep's first three reads failing, its permit is freed within two seconds; skip a row the sweep cannot read, and the permit is held (measured 2026-11-29) |
+| a FIFO at a partial's name is refused without waiting; a folder made and gone again ends the walk (section 8.3) | perturbations in `src/link/dir_at_tests.rs`: `a_fifo_at_a_partials_name_is_refused_without_waiting`, the open returns an error within two seconds; open without `O_NONBLOCK`, and it waits for a reader. `a_folder_gone_again_each_time_ends_the_walk_with_a_refusal`, every folder made removed again ten times, the walk refuses naming it after three tries; try a hundred times, and the walk stands (each measured 2026-11-30) |
+| a file's ask waits out the last file's claim: `already_connected` is a setback within the bound (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_files_ask_waits_out_the_last_files_claim`: each pull's claim held 400 ms past its last byte, a two-part pull is `done`; retry `busy` and `store_unavailable` alone, and the second file is refused `already_connected` (measured 2026-11-29) |
+| a cache open holds a permit of its own until it returns, and an ask with none free is refused `busy` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_stalled_disk_cannot_pile_opens_past_the_bound`: four opens stalled past a 300 ms deadline are refused and still hold their permits, and a fifth ask is refused `busy`; let the permit go with the refusal, and the fifth is served (measured 2026-11-29) |
+| the `serving` line is written by the setup's deadline or not at all (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_serving_line_is_written_by_the_setup_deadline_or_not_at_all`: the line's write held past a 500 ms deadline, the ask waited for at the writer's held write, the box hears no `serving`; bound the line by the silence bound, and the late line is served (measured 2026-11-29) |
+| a credential's close ends a pull's ask while its approval or open waits, `not_live`, and one read before the hand-over keeps a closed credential from its `serving` line (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_credentials_close_ends_a_pulls_ask_while_it_waits`: with the approval stalled, then the open, the close answers each ask `not_live` within a second, sent only once the stall's hook says it began; wait for either whatever the close, and the ask is answered at the deadline or the open's end (measured 2026-11-29; the hook's entry waited for since 2026-11-30) |
+| the sweep's retry worker, ended by a panic with rows waiting, starts another, and the reconnect sweep runs on a task of its own, one at a time, so a notification during it closes at once (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_panicked_retry_worker_hands_its_rows_to_a_new_one`, the worker panicking at its first pass and no later sweep, the permit is freed within 1.5 s, short of the rig's four-second silence bound; let the guard lower the flag alone, or leave it unarmed, and it is held (this replaces the second review's `a_retry_worker_that_panics_lets_a_later_sweep_retry`). `a_revoke_notified_during_a_reconnect_sweep_closes_at_once`, each sweep read held three seconds, a revoke raised during the sweep frees the permit within a second, and two more losses during it make two passes in all, never two at once; await the sweep in the channel's loop, and the revoke waits out the read (each measured 2026-11-30) |
+| the `serving` line's deadline is read before its write is polled, and each cache read is bounded by the silence bound under a read permit it holds until it returns (section 8.3) | perturbations in `src/link/listener.rs`'s `transfer_tests`: `a_serving_line_past_its_deadline_is_never_written`, a sink that takes every byte at once, a past deadline writes nothing and ends `Late`, a deadline ahead writes everything; bound the line by tokio's `timeout_at`, and the late line is written. `one_deadline_covers_the_permits_wait_and_the_read`, the permit held 150 ms and the read 150 ms under a 200 ms bound, the transfer ends `ReadStalled`; give the wait and the read a bound each, and it streams whole. `a_stalled_cache_read_ends_its_transfer_at_the_bound`, a read held two seconds under a 200 ms bound ends the transfer within a second with its transfer permit free and its read permit held, a second transfer ends `ReadsHeld` at its bound, a third whose bound outlasts the read waits and streams whole, and a three-chunk file streams whole; read without the bound, and the transfer waits out the read (each measured 2026-11-30) |
+| a blob found present is looked at again before its links are written, and fetched where it is gone (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_present_blob_gone_before_its_link_is_pulled_again`: the first blob removed after step 2 found it, the pull fetches it, its path reads the part's bytes, `pulled`, and with the whole blobs folder removed both are fetched, `done`; link without looking again, and the path dangles, counted `present`; look again without making the folder, and the pull ends `fault` (measured 2026-11-30) |
+| the listener's stop aborts its workers before the lock goes, and none starts after it; a retry worker that ends at every pass still backs off; an ask finding every read permit held is refused `busy` before its `serving` line (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `the_listeners_stop_takes_a_running_sweep_with_it`, a sweep holding its read three seconds and asked again, the stop returns within two, the sweep has ended and no pass follows; leave the sweep out of the stop, and it runs on; let a sweep start whatever the stop, and the aborted sweep's guard starts one. `a_worker_that_panics_on_every_pass_backs_off`, the worker panicking at every pass passes at most eight times in two seconds; restart each worker at the first step, and it passes about forty. `an_ask_is_refused_busy_while_stalled_reads_hold_every_permit`, the four read permits held, an ask is refused `busy`, and served once they go; take no permit before the line, and it is served (each measured 2026-11-30) |
+| a row a sweep fails again while the retry worker reads it stays waiting, so the worker's own settled read does not remove it (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_row_failed_again_while_the_worker_reads_it_is_kept`: the worker's read answering `live` and held a second (a hold no sweep read takes, so its signal is the worker's), the credential revoked and a second sweep failing the row during the hold, the permit is freed within two seconds; let the sweep leave a waiting row as it is, and the worker removes it while the permit is held (measured 2026-11-30) |
+| a write stalled past the silence bound drops the transfer and lets its slot go (section 8.3) | **owed**: a reader that stops reading sees the connection dropped within the silence bound, and its slot is let go; write with no bound, and the stalled transfer holds its slot |
+| at most four transfers run at once (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `at_most_four_transfers_run_at_once`: with three of the transfers' permits held, as three transfers in flight hold them, a pull is served, with four held it is refused `busy`, and once they are let go it is served; allow eight, and the pull beside four held is served (measured 2026-11-29). One box holds one setup connection at a time, so the bound binds across boxes |
+| a transfer ends with its connection: at the listener's halt it ends at once, and a connection task aborted takes its writer with it, so no transfer streams on with its permit past the credential's claim (section 8.3) | perturbations in `src/setup_pull_tests.rs`, with a box holding a 32 MiB transfer open and reading nothing: `a_halt_ends_a_transfer_in_flight_and_lets_its_permit_go`, the orderly stop returns within two seconds with the permit free; wait for the writer whatever the halt, and the stop waits on the writer's silence bound; `an_aborted_connection_takes_its_transfer_with_it`, every connection task aborted with no halt frees the permit within a second; let the writer's handle go without aborting it, and the permit is held past that second (each measured 2026-11-29) |
+| a pull beside a live admin connection of the same credential is refused `already_connected` (section 8.3) | perturbation in `src/enrollment_tests.rs`, `a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_nothing`: a pull beside the standing admin connection is refused `already_connected`, as `describe` and `report` are; drop the live connection from the setup's admission, and the pull is answered (measured 2026-11-29) |
+| a file crosses as raw bytes after one `serving` line, from the offset asked, with no frame inside them, and the box never reads them as frames (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_serves_a_verified_picks_blob_from_the_offset_asked`: a pull from byte five reads the cache file's bytes from it to its end, a transfer cut after seven bytes ends there, and a part whose bytes are frame lines, refusals among them, reads back whole as bytes; seek to the start whatever the offset, and the bytes differ (measured 2026-11-29) |
+| the box resumes from its partial's length, the partial hashed again, after a cut within a run and after an earlier run (section 8.3) | perturbations through the real listener in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a transfer the console cuts after seven bytes is retried from them, each byte counted once, and a partial an earlier run left sends only its rest; retry a cut from zero, and the bytes count twice; take a partial for nothing, and it sends its whole (each measured 2026-11-29) |
+| the box renames only on a SHA-256 match, and a mismatch removes the partial and exits `fault` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a byte flipped in the console's cache file reads `mismatch`, leaves no blob and no partial, and exits `fault`; rename on the length alone, and the command exits 0 with the flipped blob standing (measured 2026-11-29) |
+| a blob standing with its digest is found and not fetched (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_fills_the_directory_with_no_adapter_and_with_one`: once an adapter is picked, a run reads the decoder's parts `present` with nothing sent and the console serves the adapter's file alone, and a run with every file standing serves none; take a standing blob for missing, and the console serves the decoder's parts again (measured 2026-11-29) |
+| the box refuses before any byte where the free space is short, or where a path is out of its snapshot or a blob out of its shape (section 8.3) | perturbations in `src/setup_pull_tests.rs`, `a_pull_short_of_room_writes_nothing`: a need past the free space exits `fault` naming both, with no `file` line, no file written and no file asked; drop the space check, and the command goes on to ask the console for the file; and in `src/link/setup_pull.rs`, `a_path_out_of_its_snapshot_or_a_blob_out_of_its_shape_is_refused_at_the_plan`: a path with `..`, `.`, an empty component or a control byte, another commit's or repository's, and a blob out of its shape are each refused at the plan; drop the check of a path's part in its snapshot, and the `..` path is planned (each measured 2026-11-29) |
+| one `setup pull` writes into `--into` at a time; a linked folder on the way to a blob is refused before any partial is read or removed; an empty verified file is placed, its folder made though no byte is left to write; a mismatch keeps its precedence over a later refusal, and a partial that cannot be removed is named (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_second_pull_into_the_place_is_refused_while_one_runs`, the place locked, a pull exits `fault` saying another runs, nothing written and no setup ask, its describe included, reaching the console (counted at the listener), and once the lock goes it is `done`; take no lock, and it runs. `a_linked_folder_on_the_way_to_a_blob_is_refused_before_any_partial_is_touched`: the repository's folder a link outside `--into` holding an oversized partial, the pull exits `fault` and the partial stands whole; let the walk from the locked directory follow a link, and it is removed. `a_folder_swapped_after_the_walk_is_never_followed`: the repository's folder swapped for such a link after step 2 opened its blobs folder, the pull exits `fault` and the partial outside stands whole; open the blobs folder by its path again for the read, or let the walk follow a link, and it is removed or cut. `an_empty_verified_file_is_placed`: an empty part is `done`, a link to an empty blob; make no partial for it, and the rename fails the pull. `an_empty_blob_alone_has_its_folder_made`: both parts empty, so one empty blob and no byte left, the pull is `done`; make the folders only where bytes are left, and it exits `fault`. `a_mismatch_keeps_its_precedence_over_a_later_refusal`: the first blob flipped and the second short at the console, the run exits `fault` naming both; return the refusal whatever came before, and it exits `refused`. `a_partial_that_cannot_be_removed_is_named`: whole-length partials of wrong bytes and every partial's unlink under the place made to fail at the call, whatever the test process's privileges, the run names the partial that remains, and it stands; drop the removal's error, and the reason says it is removed (each measured 2026-11-29) |
+| the box never replaces what stands at a snapshot's place unless it is a link: a file there is a fault naming it, before any byte and again at the link, and is left (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_file_at_a_snapshots_place_is_left_and_refused`: a regular file at the decoder's first part's place exits `fault` naming it, with no `file` line and no file asked, and stands with its bytes; a link leading nowhere at the same place is replaced and the part reads through it; take any place as free, and the link is renamed over the file and the command exits 0 (measured 2026-11-29) |
+| a partial that grew past its blob between its length's check and its hash is never resumed (section 8.3) | perturbation in `src/link/setup_pull.rs`, `a_partial_that_grew_past_its_blob_is_refused`: hashed bytes past the blob's are a fault naming the partial, and the blob's bytes or fewer are resumed from; take the bytes read whatever they are, and the grown partial is resumed (measured 2026-11-29); the room's sum never subtracts past zero. The growth itself is not raced |
+| a pick not verified ends `setup pull` `refused` `not_verified` before any byte (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_of_a_pick_not_verified_is_refused_before_any_byte`: the command writes no `file` line and nothing under `--into`, and asks for no file; pass over the pick's state in the plan, and the command asks the console for the first file and writes its `file` line (measured 2026-11-29) |
+| `setup pull` writes one `file` line per path and one line for the whole, and exits 0 only where every file stands and matches (section 8.3) | tests in `src/setup_pull_tests.rs`, `a_pull_fills_the_directory_with_no_adapter_and_with_one` and `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: each run's lines name every path with its size, bytes sent, SHA-256 and result, then the whole's with its counts, exit 0 where every file stands and `fault` on a mismatch |
+| the appliance dials no host but the console its config names, for every byte of a model (section 8.3) | review, over `src/link/setup_pull.rs`: every dial is the setup link's, `box_commands::setup_link` over admin-con's config, to its `server`, and the command reads no token and names no other host |
+| a part of any size streams whole through the console and the box, with no adapter and with one, and neither holds a file in memory (section 8.3) | test in `src/setup_pull_tests.rs`, `a_large_part_streams_whole_with_no_adapter_and_with_one`: a 64 MiB part, written and hashed a MiB at a time, is laid whole under its SHA-256 with the other part, and once an adapter is picked the next run pulls its file alone; review, over `write_transfer` in `src/link/listener.rs` and `fetch` in `src/link/setup_pull.rs`: each passes the file through one buffer of 256 KiB, written out before the next read; measured 2026-11-29, a 4 GiB part laid at a peak resident set of 56.5 and 56.6 MiB in two runs, the console, the box and the test in one process. The built binary is not run against the in-process listener, since a connector's config and key must be root's and a test makes none; the usage test in `tests/box_commands_usage.rs` runs it on the command's form |
 | each door refuses the other plane's credential `wrong_door` before the first frame, and admits its own (section 8) | perturbation in `src/link/tests.rs`, `each_door_refuses_the_other_planes_certificate`: drop the door check, and a gate credential at the management door is not refused (measured 2026-11-25) |
 | one door for both planes admits both and says so on the register page and the agent page (section 8) | perturbation in `src/link/tests.rs`, `a_shared_door_admits_both_planes_and_says_so`: let the shared door admit the admin plane alone, and the gate's admission fails; in `src/agents_tests.rs`, `the_register_page_and_the_agent_page_say_how_many_doors`: drop the line from the register page, and it fails (each measured 2026-11-25) |
 | the data door never serves the pairing protocol (section 8) | perturbation in `src/link/pairing_tests.rs`, `the_data_door_never_serves_the_pairing_protocol`: serve the pairing at every door, and a box dialing the data door waits there (measured 2026-11-25) |
@@ -8389,7 +8614,10 @@ two connectors report.
 act that lands it states what removal makes it fail and confirms it does.
 
 **A row marked owed has no instrument and is not counted as enforced.**
-Two stand so marked as of 2026-10-16. The pull request of the in-transition
+Two stand so marked as of 2026-10-16, and one more as of 2026-11-29, the stalled
+write of a pull's transfer, which the act moving the model onto the appliance's models
+disk leaves owed. The pull request of the
+in-transition
 `show` of 2026-10-16 stood up an `in_transition` claiming no state and ended
 by the next state, each clause shown to fail with its guard removed. Act 12's pull request of the
 connectors' entries of 2026-10-15 stood up an alert only for a box line that
@@ -8847,15 +9075,18 @@ a `web-` assertion beside `weaver-admin`'s.
   download and the rename only on a match, on the operator's rulings of 2026-11-16
   (setup pages). Open: whether a pulled model is an artifact of section 2.3, which the
   charter's section 9 holds as whether a fetch is an import. Settled by the operator.
-- **The model store's transfer, opened 2026-11-15** (section 8.3). On the operator's
-  rulings of 2026-11-16 (setup pages) the appliance reads the models drive's need from
-  `setup describe` (section 8.3), and pulls the model from the console's cache over TLS
-  when the background download finishes. The cache's layout is Hugging Face's (section
-  2.15). Open: which component in the appliance pulls, over which connection and frame,
-  and how an interrupted transfer continues. The charter gives the network outside the
-  agent's edge to the two connectors and to nothing else, so a puller other than a
-  connector moves that sentence of the charter. Settled by the act of the box's pull,
-  after the enrollment's.
+- **The model store's transfer, closed 2026-11-18 by section 8.3**, opened 2026-11-15
+  (section 8.3): which component in the appliance takes the model from the console's
+  cache, over which connection and frame, and how an interrupted transfer continues. On
+  the operator's rulings of 2026-11-18 (the model to the appliance) admin-con takes it,
+  as `admin-con setup pull`, over the setup connection as built, one file per
+  connection, resumed by offset. The charter's sentence giving the network outside the
+  agent's edge to the two connectors stands.
+- **A confirmed setup's cache repair, opened 2026-11-18** (section 8.3). A pull of a
+  blob whose cache file fails the console's checks is refused `cache_fault`. A confirmed
+  setup takes no pick, so its own pages offer no repair, and only a pick of the same
+  files on an open setup repairs the cache. Open: a pull again of a confirmed setup's
+  files, from its pages or from the Hugging Face page. Settled by the operator.
 - **The console as the model store, opened 2026-11-15** (section 8.3): the model count
   or fleet size at which its cache stops being tolerable. No measurement exists, because
   the fleet is one. Settled by a measurement on a fleet larger than one.
@@ -8935,12 +9166,13 @@ a `web-` assertion beside `weaver-admin`'s.
   placement page's placement on a device. Settled by the operator, then by the act that
   builds each page.
 - **What crosses the link for the setup, opened 2026-11-16** (section 8.2), narrowed
-  2026-11-17 by sections 8.2 and 8.3. The code crosses in no frame, the pairing's first
-  frame and its answer are section 8.2's, and the survey's report, the SSH public keys
-  and the model's size cross as the setup connection's two asks of section 8.3. Open:
-  the pull of the model, its connection, frame and bounds, and the image's or
-  WeaverAgent's side of it, none of which exists, an ask upstream (`weaver-web-PRD`
-  section 8). Settled by those asks, then by the act of the box's pull.
+  2026-11-17 by sections 8.2 and 8.3 and 2026-11-18 by section 8.3. The code crosses in
+  no frame, the pairing's first frame and its answer are section 8.2's, the survey's
+  report, the SSH public keys and the model's size cross as the setup connection's
+  `describe` and `report`, and the picks' files cross as its `pull`, with its frame and
+  bounds (section 8.3). Open: the appliance's and WeaverAgent's side of the pull, the
+  three asks section 8.3 names (`toddwbucy/WeaverTools#39`, `toddwbucy/WeaverAgent#615`
+  and `toddwbucy/WeaverAgent#616`). Settled by those asks.
 - **Where the console holds the operator's SSH public key, closed 2026-11-16 by section
   6.2**, opened the same day (section 8.2): a console setting, one or more keys, an
   admin's write, which the setup script fetches after pairing with `admin-con setup
@@ -8981,12 +9213,14 @@ a `web-` assertion beside `weaver-admin`'s.
   declared the identity it was converted against could be compared with it at the pick,
   and no repository met so far declares one. Open: whether and where an
   adapter declares it. Settled by the operator.
-- **The laying's three members, opened 2026-11-16** (section 6.2). The box's
-  agent-creation tool at WeaverAgent's `6b91747e` takes the artifact, the adapter's four
-  members and the store, the four all or none at `be56d8c2`, none being a base-only
-  load, writes the devices and the context length fixed and writes no turn context.
-  Open: its taking those three, `toddwbucy/WeaverAgent#580`. Settled by WeaverAgent's
-  act and the image's, which lays the agent after Confirm.
+- **The laying's three members, closed 2026-11-17 by `toddwbucy/WeaverAgent#582`**,
+  opened 2026-11-16 (section 6.2). The box's agent-creation tool at WeaverAgent's
+  `6b91747e` took the artifact, the adapter's four members and the store, the four all
+  or none at `be56d8c2`, none being a base-only load, wrote the devices and the context
+  length fixed and wrote no turn context. At `e6c1097e`, the merge of
+  `toddwbucy/WeaverAgent#582`, it takes the devices, the context capacity and the turn
+  context too, closing `toddwbucy/WeaverAgent#580`. The appliance's laying of the agent
+  after Confirm is the cell on what follows the laying.
 - **The trace kept outside the agent's reach, opened 2026-11-17 and closed the same day
   by the operator** (sections 6.1 and 8.3). The operator's words of 2026-11-17 that
   opened it: "remember that the trace doesnt get written to state or anywhere the agent

@@ -1,0 +1,1291 @@
+//! conforms: web-the-box-takes-only-the-picks-files-from-the-console-and-renames-each-only-on-its-sha256
+//!
+//! **`admin-con setup pull`** (Spec 8.3): Weaver Web moves the model to the
+//! appliance, and the appliance contacts no model source. admin-con asks
+//! `describe` for the picks' files, then takes each file it lacks from the
+//! console as a third setup ask, one file per connection, into the directory
+//! `--into` names, in Hugging Face's layout:
+//!
+//! 1. `describe`: every pick `verified` and every file carrying its SHA-256,
+//!    else `refused` `not_verified`; every path and blob checked before any
+//!    byte.
+//! 2. A blob that stands and hashes to its SHA-256 is found and not fetched;
+//!    a partial is hashed again and resumed from its length.
+//! 3. The free space is checked against the bytes left before any byte.
+//! 4. One `pull` per file, from the partial's length.
+//! 5. The bytes are written to `<blob>.incomplete`, opened without following
+//!    a link, and hashed as they come. A cut or a stall is a setback, retried
+//!    from the bytes written after `backoff` times the setbacks so far; the
+//!    sixth fails the command.
+//! 6. Only a SHA-256 match renames the partial to its blob, and each of the
+//!    blob's snapshot paths is linked to it. A mismatch removes the partial
+//!    and fails the command.
+//!
+//! **One JSON line per file** on standard output, then one line for the
+//! whole: `pulled` (0), `refused` (4), `unreachable` (3), `fault` (1) or
+//! `usage` (2). The box never removes a file it did not write, never writes
+//! outside `--into` and dials no host but the console its config names.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::hugging_face::cache::{Cache, Hasher, hash_from_start};
+use crate::hugging_face::{RepoId, is_commit, is_repo_path};
+use crate::link::box_line::{Printer, Status};
+use crate::link::client::{ASK_SECS, Asked, Pulled};
+use crate::link::dir_at::{Dir, Standing};
+use crate::link::frames::{Described, FromClient, Plane, Refusal, SetupAsk, ToClient};
+
+/// **The pull's pace** (Spec 8.3): the bound on each ask's answer, the
+/// longest wait for a byte before a stall, the backoff's step and the
+/// setbacks a file may take before the command fails.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    pub ask: Duration,
+    pub stall: Duration,
+    pub backoff: Duration,
+    pub setbacks: u32,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Pace {
+            ask: Duration::from_secs(ASK_SECS),
+            stall: Duration::from_secs(STALL_SECS),
+            backoff: Duration::from_secs(BACKOFF_SECS),
+            setbacks: SETBACKS,
+        }
+    }
+}
+
+/// A read that brings no byte within this is a stall, as a pull's read is
+/// on the console (Spec 2.15).
+pub const STALL_SECS: u64 = 60;
+/// The backoff's step: a retry waits this times the setbacks so far.
+pub const BACKOFF_SECS: u64 = 5;
+/// The setback that fails the command.
+pub const SETBACKS: u32 = 6;
+/// The one buffer a file's bytes pass through.
+const CHUNK: usize = 256 * 1024;
+
+/// One path of the picks, as `describe` named it and this command checked
+/// it.
+#[derive(Debug, Clone)]
+struct Wanted {
+    /// The path under `--into`, in Hugging Face's layout.
+    path: String,
+    commit: String,
+    /// The file's path in its snapshot.
+    in_snapshot: String,
+    bytes: u64,
+    sha256: String,
+}
+
+/// One blob to have, and the paths that link to it.
+#[derive(Debug, Clone)]
+struct Blob {
+    repository: RepoId,
+    name: String,
+    bytes: u64,
+    sha256: String,
+    paths: Vec<Wanted>,
+}
+
+/// Why `describe`'s answer cannot be pulled yet, or at all.
+enum Unplanned {
+    /// A pick not verified, or a file without its SHA-256: the one answer a
+    /// script waits on.
+    NotVerified(String),
+    /// No pick at all.
+    NotPicked,
+    /// An answer out of its shape: a path, a blob or a size.
+    Fault(String),
+}
+
+/// **Step 1's checks**: every pick verified and every file whole, every
+/// path a snapshot path of its own repository and commit, and every blob a
+/// blob's name, before any byte. Blobs are keyed by repository, as the
+/// layout keeps them.
+fn plan(described: &Described) -> Result<Vec<Blob>, Unplanned> {
+    let Some(models) = &described.models else {
+        return Err(Unplanned::NotPicked);
+    };
+    let mut blobs: BTreeMap<(String, String), Blob> = BTreeMap::new();
+    for (role, model) in models {
+        if model.pull != "verified" {
+            return Err(Unplanned::NotVerified(format!(
+                "the {role}'s pull is {}",
+                model.pull
+            )));
+        }
+        let Some(repository) = RepoId::parse(&model.repository) else {
+            return Err(Unplanned::Fault(format!(
+                "the {role}'s repository is out of its shape"
+            )));
+        };
+        if !is_commit(&model.commit) {
+            return Err(Unplanned::Fault(format!(
+                "the {role}'s commit is out of its shape"
+            )));
+        }
+        let prefix = format!(
+            "models--{}--{}/snapshots/{}/",
+            repository.owner(),
+            repository.name(),
+            model.commit
+        );
+        for file in &model.files {
+            let Some(sha256) = file.sha256.clone() else {
+                return Err(Unplanned::NotVerified(format!(
+                    "{} carries no SHA-256 yet",
+                    file.path
+                )));
+            };
+            if !is_hex(&sha256, &[64]) {
+                return Err(Unplanned::Fault(format!(
+                    "{}'s SHA-256 is out of its shape",
+                    file.path
+                )));
+            }
+            if !is_hex(&file.blob, &[40, 64]) {
+                return Err(Unplanned::Fault(format!(
+                    "{}'s blob is not a blob's name",
+                    file.path
+                )));
+            }
+            let in_snapshot = match file.path.strip_prefix(&prefix) {
+                Some(rest) if is_repo_path(rest) => rest.to_owned(),
+                _ => {
+                    return Err(Unplanned::Fault(format!(
+                        "{} is not a path in its snapshot",
+                        file.path
+                    )));
+                }
+            };
+            let wanted = Wanted {
+                path: file.path.clone(),
+                commit: model.commit.clone(),
+                in_snapshot,
+                bytes: file.bytes,
+                sha256: sha256.clone(),
+            };
+            let key = (model.repository.clone(), file.blob.clone());
+            match blobs.get_mut(&key) {
+                Some(blob) if blob.bytes == file.bytes && blob.sha256 == sha256 => {
+                    blob.paths.push(wanted);
+                }
+                Some(_) => {
+                    return Err(Unplanned::Fault(format!(
+                        "two paths name the blob {} with different contents",
+                        file.blob
+                    )));
+                }
+                None => {
+                    blobs.insert(
+                        key,
+                        Blob {
+                            repository: repository.clone(),
+                            name: file.blob.clone(),
+                            bytes: file.bytes,
+                            sha256,
+                            paths: vec![wanted],
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(blobs.into_values().collect())
+}
+
+fn is_hex(text: &str, lengths: &[usize]) -> bool {
+    lengths.contains(&text.len()) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Where a blob stands on the box before any byte.
+enum Found {
+    /// The blob stands and hashes to its SHA-256, seen as this inode at this
+    /// size and these times before it was hashed.
+    Present(Seen),
+    /// A partial of this many bytes, hashed again, to resume.
+    Partial(u64, Box<Hasher>),
+    /// Nothing yet.
+    Missing,
+}
+
+/// **What a blob was seen as** when it was hashed: its inode, size and
+/// times, so a later look finds whether it is still that file unchanged
+/// without hashing it again. A write or a mode change moves its change time,
+/// which no unprivileged writer can set back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl Seen {
+    fn of(meta: &std::fs::Metadata) -> Seen {
+        use std::os::unix::fs::MetadataExt;
+        Seen {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+/// **A `present` blob looked at again before its paths are linked** (Spec
+/// 8.3; #258's third review): step 2 hashed it, and earlier blobs may have
+/// taken hours to transfer since. Where it stands as the file step 2 saw,
+/// unchanged, it is still present and is not read again; otherwise it is
+/// found again, hashed or resumed or missing, and fetched as any other blob
+/// (a folder gone with it is missing, made again by the caller once the
+/// room is checked; the Planner's point 8 of 2026-11-30). What is left is
+/// the moment between this look and the link.
+fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::Result<Found> {
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+        return Ok(Found::Missing);
+    };
+    match dir.open(&blob.name, libc::O_PATH, 0) {
+        Ok(file) if Seen::of(&file.metadata()?) == seen => return Ok(Found::Present(seen)),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    found(cache, Some(&dir), blob)
+}
+
+/// **Step 2**: the blob, where it stands, hashed; else the partial, hashed
+/// again; else nothing. A link at either name, or a blob that stands with
+/// other bytes, is a fault, since the box never removes a file it did not
+/// write. A partial longer than its blob is this command's own and is
+/// removed.
+///
+/// **Every name is read in the blobs folder's own descriptor** (#258's
+/// second review), walked from the locked place without following a link,
+/// so a folder swapped between the walk and a read is never followed.
+/// `None` is a folder that does not stand, where nothing does.
+fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found> {
+    let Some(dir) = dir else {
+        return Ok(Found::Missing);
+    };
+    let at = cache.blob(&blob.repository, &blob.name)?;
+    match dir.standing(&blob.name)? {
+        Some(Standing::File(_)) => {
+            let mut file = dir.open(&blob.name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            let meta = file.metadata()?;
+            anyhow::ensure!(
+                meta.is_file(),
+                "{} stands and is not a regular file",
+                at.display()
+            );
+            let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
+            anyhow::ensure!(
+                read == blob.bytes && hasher.finish().0 == blob.sha256,
+                "{} stands and is not the blob's bytes; it is left as it is",
+                at.display()
+            );
+            return Ok(Found::Present(Seen::of(&meta)));
+        }
+        Some(Standing::Link | Standing::Other) => {
+            anyhow::bail!("{} stands and is not a regular file", at.display())
+        }
+        None => {}
+    }
+    let partial = cache.incomplete(&blob.repository, &blob.name)?;
+    let name = partial_name(blob);
+    match dir.standing(&name)? {
+        Some(Standing::File(len)) => {
+            if len > blob.bytes {
+                remove_partial(dir, &name, &partial)?;
+                return Ok(Found::Missing);
+            }
+            let mut file = dir.open(&name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            anyhow::ensure!(
+                file.metadata()?.is_file(),
+                "{} stands and is not a regular file",
+                partial.display()
+            );
+            let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
+            resumed(&partial, read, hasher, blob.bytes)
+        }
+        Some(Standing::Link | Standing::Other) => {
+            anyhow::bail!("{} stands and is not a regular file", partial.display())
+        }
+        None => Ok(Found::Missing),
+    }
+}
+
+/// A blob's partial's name in its blobs folder, the cache's own.
+fn partial_name(blob: &Blob) -> String {
+    format!("{}{}", blob.name, crate::hugging_face::cache::INCOMPLETE)
+}
+
+/// A blob's repository's blobs folder, relative to the place.
+fn blobs_rel(cache: &Cache, blob: &Blob) -> anyhow::Result<std::path::PathBuf> {
+    let rel = cache
+        .blobs(&blob.repository)
+        .strip_prefix(cache.root())
+        .map(Path::to_path_buf)
+        .map_err(|_| anyhow::anyhow!("a blobs folder outside the place"))?;
+    anyhow::ensure!(
+        rel.components().next().is_some(),
+        "a blobs folder that is the place itself"
+    );
+    Ok(rel)
+}
+
+/// **A partial of this command's removed**, the one unlink of its own
+/// partials. A test makes it fail under a folder it names, whatever the
+/// test process's privileges (#258's review: a mode does not stop a
+/// process holding `CAP_DAC_OVERRIDE`).
+fn remove_partial(dir: &Dir, name: &str, shown: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if UNLINKS_FAIL
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|under| shown.starts_with(under))
+    {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    }
+    #[cfg(not(test))]
+    let _ = shown;
+    dir.unlink(name)
+}
+
+/// The acts a test runs once between step 2's walk and its read, by the
+/// place they are for.
+#[cfg(test)]
+type AfterWalk = Vec<(std::path::PathBuf, Box<dyn FnOnce() + Send>)>;
+#[cfg(test)]
+static AFTER_WALK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: `act` runs once, the first time a pull into `into`
+/// has walked to a blobs folder and before it reads in it.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn after_walk_into(into: &Path, act: impl FnOnce() + Send + 'static) {
+    AFTER_WALK
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(test)]
+fn after_walk(into: &Path) {
+    let act = {
+        let mut acts = AFTER_WALK.lock().unwrap();
+        acts.iter()
+            .position(|(at, _)| at == into)
+            .map(|i| acts.remove(i).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
+#[cfg(test)]
+static BEFORE_RECHECK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: `act` runs once, the first time a pull into `into`
+/// looks again at a blob step 2 found present, before it looks.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn before_recheck_into(into: &Path, act: impl FnOnce() + Send + 'static) {
+    BEFORE_RECHECK
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(test)]
+fn before_recheck(into: &Path) {
+    let act = {
+        let mut acts = BEFORE_RECHECK.lock().unwrap();
+        acts.iter()
+            .position(|(at, _)| at == into)
+            .map(|i| acts.remove(i).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
+/// The folders under which a test makes `remove_partial` fail.
+#[cfg(test)]
+static UNLINKS_FAIL: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: every partial's unlink under `under` fails until the
+/// answer is dropped.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn fail_unlinks_under(under: &Path) -> UnlinksFail {
+    UNLINKS_FAIL.lock().unwrap().push(under.to_path_buf());
+    UnlinksFail(under.to_path_buf())
+}
+
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) struct UnlinksFail(std::path::PathBuf);
+
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+impl Drop for UnlinksFail {
+    fn drop(&mut self) {
+        UNLINKS_FAIL.lock().unwrap().retain(|p| p != &self.0);
+    }
+}
+
+/// **A partial's bytes, hashed, taken to resume from** only where they are
+/// no more than its blob's: a partial that grew past them between its
+/// length's check and its hash is not the command's to trust, and is a
+/// fault, left as it is.
+fn resumed(partial: &Path, read: u64, hasher: Hasher, bytes: u64) -> anyhow::Result<Found> {
+    anyhow::ensure!(
+        read <= bytes,
+        "{} grew past its blob's {bytes} bytes while it was read; it is left as it is",
+        partial.display()
+    );
+    Ok(Found::Partial(read, Box::new(hasher)))
+}
+
+/// **A snapshot's place, free for the box's link** (Spec 8.3): nothing
+/// stands there, or a link does, which the box replaces. Anything else, a
+/// file copied there by hand or a folder, the box did not write and never
+/// removes: a fault naming the place, which is left as it is.
+///
+/// Read in the snapshot folder's own descriptor, walked from the locked
+/// place without following a link (#258's second review); a folder that
+/// does not stand holds nothing.
+fn place_free(
+    cache: &Cache,
+    root: &Dir,
+    repository: &RepoId,
+    wanted: &Wanted,
+) -> anyhow::Result<()> {
+    let place = cache.snapshot(repository, &wanted.commit, &wanted.in_snapshot)?;
+    let (folder, name) = snapshot_rel(cache, &place)?;
+    let Some(dir) = root.walk(&folder, false)? else {
+        return Ok(());
+    };
+    match dir.standing(&name)? {
+        Some(Standing::Link) | None => Ok(()),
+        Some(_) => anyhow::bail!(
+            "{} stands and is not a link; the box never removes a file it did not write, so it is left as it is",
+            place.display()
+        ),
+    }
+}
+
+/// A snapshot's file's folder, relative to the place, and its name.
+fn snapshot_rel(cache: &Cache, place: &Path) -> anyhow::Result<(std::path::PathBuf, String)> {
+    let rel = place
+        .strip_prefix(cache.root())
+        .map_err(|_| anyhow::anyhow!("a snapshot's place outside the place"))?;
+    let name = rel
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| anyhow::anyhow!("a snapshot's file has no name"))?
+        .to_owned();
+    Ok((
+        rel.parent().map(Path::to_path_buf).unwrap_or_default(),
+        name,
+    ))
+}
+
+/// **A snapshot's link written** in the snapshot folder's own descriptor,
+/// walked from the locked place and made where it is missing: written
+/// under a random name and renamed over its place, as the cache's own
+/// `link` does by path.
+fn link_at(cache: &Cache, root: &Dir, blob: &Blob, wanted: &Wanted) -> anyhow::Result<()> {
+    let place = cache.snapshot(&blob.repository, &wanted.commit, &wanted.in_snapshot)?;
+    let (folder, name) = snapshot_rel(cache, &place)?;
+    let dir = root
+        .walk(&folder, true)?
+        .ok_or_else(|| anyhow::anyhow!("the snapshot's folder could not be made"))?;
+    let target = crate::hugging_face::cache::relative_target(&wanted.in_snapshot, &blob.name);
+    let mut tag = [0u8; 8];
+    getrandom::fill(&mut tag).expect("the operating system's random source answers");
+    let staged = format!(".weaver-web-link-{}", crate::store::identity::hex(&tag));
+    dir.symlink(&target, &staged)?;
+    if let Err(e) = dir.rename(&staged, &name) {
+        let _ = dir.unlink(&staged);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// One file's line.
+#[derive(Serialize)]
+struct FileLine<'a> {
+    path: &'a str,
+    size: u64,
+    /// The bytes this run took from the console for the path's blob, 0 for
+    /// a second path of the same blob.
+    sent: u64,
+    sha256: &'a str,
+    result: &'a str,
+}
+
+/// The whole's line when every file stands.
+#[derive(Serialize)]
+struct PulledLine {
+    files: usize,
+    present: usize,
+    pulled: usize,
+    sent: u64,
+}
+
+#[derive(Serialize)]
+struct ReasonLine<'a> {
+    reason: &'a str,
+}
+
+#[derive(Serialize)]
+struct AddressLine<'a> {
+    address: &'a str,
+}
+
+/// How one blob's fetch ended.
+enum Fetched {
+    /// Renamed into place, with the bytes this run took.
+    Placed(u64),
+    /// The digest differed: the partial is removed, or the removal's error
+    /// where it remains.
+    Mismatch(u64, Option<String>),
+    Refused(Refusal, u64),
+    Unreachable(String, u64),
+    Fault(String, u64),
+}
+
+/// **`admin-con setup pull`** (Spec 8.3).
+pub async fn setup_pull<O: Write, E: Write>(
+    p: &mut Printer<O, E>,
+    config: &Path,
+    into: &Path,
+) -> Status {
+    setup_pull_paced(p, config, into, Pace::default()).await
+}
+
+/// `setup pull` at `pace`.
+pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
+    p: &mut Printer<O, E>,
+    config: &Path,
+    into: &Path,
+    pace: Pace,
+) -> Status {
+    let link = match crate::link::box_commands::setup_link(config) {
+        Ok(link) => link,
+        Err(why) => return p.ended(Status::Usage, &why),
+    };
+    let cache = match Cache::at(into) {
+        Ok(cache) => cache,
+        Err(e) => {
+            return p.ended(
+                Status::Usage,
+                &format!("--into {}: {e:#}", into.display()).replace("model_cache", "--into"),
+            );
+        }
+    };
+    // **One writer in the place at a time** (#258's review): two runs that
+    // both plan a missing blob would append to one partial, or one would
+    // truncate what the other wrote. The lock is on the directory's own
+    // descriptor, held to the run's end and never waited for, so it leaves
+    // no file behind; a second run is refused before it reads anything.
+    let place = match lock_place(into) {
+        Ok(place) => place,
+        Err(why) => return p.ended(Status::Fault, &why),
+    };
+    let root = match Dir::of(&place) {
+        Ok(root) => root,
+        Err(e) => return p.ended(Status::Fault, &format!("--into {}: {e}", into.display())),
+    };
+    let address = link.config().server.clone();
+    let agent = link.config().agent.clone();
+
+    // 1. `describe`.
+    let ask = FromClient::Setup {
+        agent: agent.clone(),
+        plane: Plane::Admin,
+        ask: SetupAsk::Describe,
+    };
+    let described = match link.ask_within(ask, pace.ask).await {
+        Asked::Answer(ToClient::Described { described }) => *described,
+        Asked::Answer(ToClient::Refusal { reason }) => {
+            return p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: reason.as_str(),
+                },
+            );
+        }
+        Asked::Answer(other) => {
+            return p.ended(
+                Status::Fault,
+                &format!(
+                    "the console answered describe with a {} frame",
+                    crate::link::client::to_client_name(&other)
+                ),
+            );
+        }
+        Asked::Unreachable(why) => {
+            p.reason(&why);
+            return p.outcome(
+                Status::Unreachable,
+                "unreachable",
+                &AddressLine { address: &address },
+            );
+        }
+        Asked::Fault(why) | Asked::Ended(why) => return p.ended(Status::Fault, &why),
+    };
+    let blobs = match plan(&described) {
+        Ok(blobs) => blobs,
+        Err(Unplanned::NotVerified(why)) => {
+            p.reason(&why);
+            return p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: Refusal::NotVerified.as_str(),
+                },
+            );
+        }
+        Err(Unplanned::NotPicked) => {
+            p.reason("no model is picked: pick it in Weaver Web first");
+            return p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: Refusal::NotPicked.as_str(),
+                },
+            );
+        }
+        Err(Unplanned::Fault(why)) => return p.ended(Status::Fault, &why),
+    };
+
+    // 2. What stands.
+    let mut states = Vec::with_capacity(blobs.len());
+    for blob in &blobs {
+        for wanted in &blob.paths {
+            if let Err(e) = place_free(&cache, &root, &blob.repository, wanted) {
+                return p.ended(Status::Fault, &format!("{e:#}"));
+            }
+        }
+        // **No link on the way to the blob** (#258's reviews): `found`
+        // reads and may remove a partial, so a linked `models--*` or
+        // `blobs` directory would take it outside the place. The folder is
+        // walked from the locked place's descriptor, never made, so a pull
+        // short of room still writes nothing, and `found` reads in it.
+        let dir = match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
+            Ok(dir) => dir,
+            Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
+        };
+        #[cfg(test)]
+        after_walk(into);
+        match found(&cache, dir.as_ref(), blob) {
+            Ok(state) => states.push(state),
+            Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
+        }
+    }
+
+    // 3. The room, before any byte.
+    let left: u64 = blobs
+        .iter()
+        .zip(&states)
+        .map(|(blob, state)| match state {
+            Found::Present(_) => 0,
+            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+            Found::Missing => blob.bytes,
+        })
+        .sum();
+    // Every blob not standing whole has its folder made, an empty one's
+    // too, though it adds nothing to the room (#258's second review's own
+    // check): its partial is made in that folder at step 4.
+    for (blob, state) in blobs.iter().zip(&states) {
+        if matches!(state, Found::Present(_)) {
+            continue;
+        }
+        if let Err(e) = blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
+            return p.ended(Status::Fault, &format!("{e:#}"));
+        }
+    }
+    if left > 0 {
+        match root.free_space() {
+            Ok(free) if free >= left => {}
+            Ok(free) => {
+                return p.ended(
+                    Status::Fault,
+                    &format!(
+                        "{} has {free} bytes free and the pull has {left} left to write; nothing was written",
+                        into.display()
+                    ),
+                );
+            }
+            Err(e) => {
+                return p.ended(
+                    Status::Fault,
+                    &format!("the free space of {}: {e}", into.display()),
+                );
+            }
+        }
+    }
+
+    // 4 to 6. Each blob, then its paths. What each blob still needed at
+    // step 3, so a blob fetched again after it was found present is checked
+    // against the room with every later blob's need (the code review of
+    // #258's third round).
+    let needs: Vec<u64> = blobs
+        .iter()
+        .zip(&states)
+        .map(|(blob, state)| match state {
+            Found::Present(_) => 0,
+            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+            Found::Missing => blob.bytes,
+        })
+        .collect();
+    let (mut present, mut pulled, mut sent_all) = (0usize, 0usize, 0u64);
+    let mut failed: Option<String> = None;
+    for (i, (blob, state)) in blobs.iter().zip(states).enumerate() {
+        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
+            Ok(Some(dir)) => Ok(dir),
+            Ok(None) => Err(Fetched::Fault(
+                format!("{}: the blobs folder no longer stands", blob.paths[0].path),
+                0,
+            )),
+            Err(e) => Err(Fetched::Fault(format!("{e:#}"), 0)),
+        };
+        let state = match state {
+            Found::Present(seen) => {
+                #[cfg(test)]
+                before_recheck(into);
+                present_again(&cache, &root, blob, seen).and_then(|state| {
+                    let need = match &state {
+                        Found::Present(_) => return Ok(state),
+                        Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+                        Found::Missing => blob.bytes,
+                    };
+                    // The room first, then the folder, as at step 3.
+                    let left = needs[i + 1..]
+                        .iter()
+                        .try_fold(need, |sum, later| sum.checked_add(*later))
+                        .ok_or_else(|| anyhow::anyhow!("the bytes left pass a u64"))?;
+                    let free = root.free_space()?;
+                    anyhow::ensure!(
+                        free >= left,
+                        "it is gone or changed since step 2, and {} has {free} bytes free with {left} left to write; it was not fetched again",
+                        into.display()
+                    );
+                    root.walk(&blobs_rel(&cache, blob)?, true)?
+                        .ok_or_else(|| anyhow::anyhow!("the blobs folder could not be made"))?;
+                    Ok(state)
+                })
+            }
+            other => Ok(other),
+        };
+        let fetched = match state {
+            Err(e) => Some(Fetched::Fault(
+                format!("{}: looked at again: {e:#}", blob.paths[0].path),
+                0,
+            )),
+            Ok(Found::Present(_)) => None,
+            Ok(Found::Partial(held, hasher)) => Some(match dir() {
+                Ok(dir) => fetch(&link, &agent, &cache, &dir, blob, held, *hasher, pace).await,
+                Err(fault) => fault,
+            }),
+            Ok(Found::Missing) => Some(match dir() {
+                Ok(dir) => {
+                    fetch(
+                        &link,
+                        &agent,
+                        &cache,
+                        &dir,
+                        blob,
+                        0,
+                        Hasher::new(blob.bytes, false),
+                        pace,
+                    )
+                    .await
+                }
+                Err(fault) => fault,
+            }),
+        };
+        let (result, sent) = match &fetched {
+            None => ("present", 0),
+            Some(Fetched::Placed(sent)) => ("pulled", *sent),
+            Some(Fetched::Mismatch(sent, _)) => ("mismatch", *sent),
+            Some(Fetched::Refused(_, sent)) => ("refused", *sent),
+            Some(Fetched::Unreachable(_, sent)) => ("unreachable", *sent),
+            Some(Fetched::Fault(_, sent)) => ("failed", *sent),
+        };
+        sent_all += sent;
+        let placed = matches!(fetched, None | Some(Fetched::Placed(_)));
+        for (i, wanted) in blob.paths.iter().enumerate() {
+            let mut result = result;
+            if placed {
+                if let Err(e) = place_free(&cache, &root, &blob.repository, wanted)
+                    .and_then(|()| link_at(&cache, &root, blob, wanted))
+                {
+                    p.reason(&format!("linking {}: {e:#}", wanted.path));
+                    result = "failed";
+                    failed.get_or_insert_with(|| format!("{} could not be linked", wanted.path));
+                } else if fetched.is_none() {
+                    present += 1;
+                } else {
+                    pulled += 1;
+                }
+            }
+            let line = FileLine {
+                path: &wanted.path,
+                size: wanted.bytes,
+                sent: if i == 0 { sent } else { 0 },
+                sha256: &wanted.sha256,
+                result,
+            };
+            if let Err(why) = p.line("file", &line) {
+                p.reason(&why);
+                failed.get_or_insert(why);
+            }
+        }
+        match fetched {
+            Some(Fetched::Mismatch(_, ref unremoved)) => {
+                let why = match unremoved {
+                    None => format!(
+                        "{}: its bytes do not hash to describe's SHA-256; the partial is removed",
+                        blob.paths[0].path
+                    ),
+                    Some(e) => format!(
+                        "{}: its bytes do not hash to describe's SHA-256; the partial {} remains: {e}",
+                        blob.paths[0].path,
+                        cache
+                            .incomplete(&blob.repository, &blob.name)
+                            .map(|at| at.display().to_string())
+                            .unwrap_or_default()
+                    ),
+                };
+                p.reason(&why);
+                failed.get_or_insert(why);
+            }
+            // **A fault already met keeps its precedence** (#258's review): a
+            // later refusal or an unreachable console ends the run, and the
+            // run ends `fault` naming the first.
+            Some(Fetched::Refused(reason, _)) if failed.is_some() => {
+                p.reason(&format!("then refused {}", reason.as_str()));
+                return p.ended(Status::Fault, failed.as_deref().unwrap_or_default());
+            }
+            Some(Fetched::Unreachable(why, _)) if failed.is_some() => {
+                p.reason(&why);
+                return p.ended(Status::Fault, failed.as_deref().unwrap_or_default());
+            }
+            Some(Fetched::Refused(reason, _)) => {
+                return p.outcome(
+                    Status::Refused,
+                    "refused",
+                    &ReasonLine {
+                        reason: reason.as_str(),
+                    },
+                );
+            }
+            Some(Fetched::Unreachable(why, _)) => {
+                p.reason(&why);
+                return p.outcome(
+                    Status::Unreachable,
+                    "unreachable",
+                    &AddressLine { address: &address },
+                );
+            }
+            Some(Fetched::Fault(why, _)) => return p.ended(Status::Fault, &why),
+            None | Some(Fetched::Placed(_)) => {}
+        }
+    }
+    if let Some(why) = failed {
+        return p.ended(Status::Fault, &why);
+    }
+    p.outcome(
+        Status::Done,
+        "pulled",
+        &PulledLine {
+            files: present + pulled,
+            present,
+            pulled,
+            sent: sent_all,
+        },
+    )
+}
+
+/// **Steps 4 to 6 for one blob**: asks from `held`, the bytes the partial
+/// holds and `hasher` has seen, writes and hashes what comes, retries a cut
+/// or a stall from the bytes written, and renames only on a match.
+#[allow(clippy::too_many_arguments)]
+async fn fetch(
+    link: &crate::link::client::Link,
+    agent: &str,
+    cache: &Cache,
+    dir: &Dir,
+    blob: &Blob,
+    mut held: u64,
+    mut hasher: Hasher,
+    pace: Pace,
+) -> Fetched {
+    let partial = match cache.incomplete(&blob.repository, &blob.name) {
+        Ok(path) => path,
+        Err(e) => return Fetched::Fault(format!("{e:#}"), 0),
+    };
+    let mut sent = 0u64;
+    let mut setbacks = 0u32;
+    let mut buffer = vec![0u8; CHUNK];
+    while held < blob.bytes {
+        let setback = |why: String, setbacks: &mut u32| -> Option<String> {
+            *setbacks += 1;
+            (*setbacks >= pace.setbacks).then(|| {
+                format!(
+                    "{}: {why}; the {} setback fails the pull",
+                    blob.paths[0].path,
+                    ordinal(*setbacks)
+                )
+            })
+        };
+        let ask = FromClient::Setup {
+            agent: agent.to_owned(),
+            plane: Plane::Admin,
+            ask: SetupAsk::Pull {
+                blob: blob.name.clone(),
+                offset: held,
+            },
+        };
+        let mut serving = match link.pull_within(ask, pace.ask).await {
+            Pulled::Serving(serving) => serving,
+            // **`already_connected` is a setback too** (#258's review): the
+            // console holds a setup claim until its connection's writer ends,
+            // after the last byte, so this run's own describe or last file
+            // can still hold it when the next ask arrives. A run beside
+            // admin-con's own connection is refused at its describe, before
+            // any pull, so the guard against two admin sessions stands.
+            Pulled::Asked(Asked::Answer(ToClient::Refusal { reason }))
+                if matches!(
+                    reason,
+                    Refusal::Busy | Refusal::StoreUnavailable | Refusal::AlreadyConnected
+                ) =>
+            {
+                if let Some(why) = setback(format!("refused {reason}"), &mut setbacks) {
+                    return Fetched::Fault(why, sent);
+                }
+                tokio::time::sleep(pace.backoff * setbacks).await;
+                continue;
+            }
+            Pulled::Asked(Asked::Answer(ToClient::Refusal { reason })) => {
+                return Fetched::Refused(reason, sent);
+            }
+            Pulled::Asked(Asked::Answer(other)) => {
+                return Fetched::Fault(
+                    format!(
+                        "the console answered a pull with a {} frame",
+                        crate::link::client::to_client_name(&other)
+                    ),
+                    sent,
+                );
+            }
+            Pulled::Asked(Asked::Unreachable(why)) if sent == 0 && setbacks == 0 => {
+                return Fetched::Unreachable(why, sent);
+            }
+            Pulled::Asked(Asked::Unreachable(why) | Asked::Ended(why) | Asked::Fault(why)) => {
+                if let Some(why) = setback(why, &mut setbacks) {
+                    return Fetched::Fault(why, sent);
+                }
+                tokio::time::sleep(pace.backoff * setbacks).await;
+                continue;
+            }
+        };
+        if serving.blob != blob.name || serving.bytes != blob.bytes || serving.offset != held {
+            return Fetched::Fault(
+                format!(
+                    "{}: the console served {} of {} bytes from {}, and the pull asked {} of {} bytes from {held}",
+                    blob.paths[0].path,
+                    serving.blob,
+                    serving.bytes,
+                    serving.offset,
+                    blob.name,
+                    blob.bytes
+                ),
+                sent,
+            );
+        }
+        let mut file = match open_partial(dir, &partial_name(blob), held) {
+            Ok(file) => tokio::fs::File::from_std(file),
+            Err(e) => return Fetched::Fault(format!("{}: {e}", partial.display()), sent),
+        };
+        let cut = loop {
+            if held == blob.bytes {
+                break None;
+            }
+            let want = usize::try_from(blob.bytes - held)
+                .unwrap_or(usize::MAX)
+                .min(CHUNK);
+            let n = match tokio::time::timeout(pace.stall, serving.body.read(&mut buffer[..want]))
+                .await
+            {
+                Ok(Ok(0)) => break Some(format!("the transfer was cut at byte {held}")),
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => break Some(format!("the transfer failed at byte {held}: {e}")),
+                Err(_) => {
+                    break Some(format!(
+                        "no byte within {} s at byte {held}",
+                        pace.stall.as_secs_f64()
+                    ));
+                }
+            };
+            if let Err(e) = file.write_all(&buffer[..n]).await {
+                return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
+            }
+            hasher.update(&buffer[..n]);
+            held += n as u64;
+            sent += n as u64;
+        };
+        if let Err(e) = file.flush().await {
+            return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
+        }
+        if let Some(why) = cut {
+            if let Some(why) = setback(why, &mut setbacks) {
+                return Fetched::Fault(why, sent);
+            }
+            tokio::time::sleep(pace.backoff * setbacks).await;
+            continue;
+        }
+        if let Err(e) = file.sync_all().await {
+            return Fetched::Fault(format!("syncing {}: {e}", partial.display()), sent);
+        }
+    }
+    // **An empty blob has a partial too** (#258's review): no byte
+    // crossed, so the loop made none, and the rename needs one.
+    if blob.bytes == 0
+        && let Err(e) = open_partial(dir, &partial_name(blob), 0)
+    {
+        return Fetched::Fault(format!("{}: {e}", partial.display()), sent);
+    }
+    if hasher.finish().0 != blob.sha256 {
+        let unremoved = remove_partial(dir, &partial_name(blob), &partial)
+            .err()
+            .filter(|e| e.kind() != std::io::ErrorKind::NotFound)
+            .map(|e| e.to_string());
+        return Fetched::Mismatch(sent, unremoved);
+    }
+    if let Err(e) = dir.rename(&partial_name(blob), &blob.name) {
+        return Fetched::Fault(
+            format!("renaming {} into place: {e}", partial.display()),
+            sent,
+        );
+    }
+    Fetched::Placed(sent)
+}
+
+/// **The partial, opened to append at `held`**, without following a link:
+/// created where `held` is 0, and checked to hold exactly `held` bytes, so
+/// no byte lands at another offset than the console served. **Opened
+/// without waiting** (`O_NONBLOCK`), so a FIFO raced in at its name fails
+/// the open, or is refused as not a regular file, and never blocks the
+/// runtime.
+pub(crate) fn open_partial(dir: &Dir, name: &str, held: u64) -> std::io::Result<std::fs::File> {
+    let create = if held == 0 { libc::O_CREAT } else { 0 };
+    let file = dir.open(
+        name,
+        libc::O_WRONLY | libc::O_APPEND | libc::O_NONBLOCK | create,
+        0o666,
+    )?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("the partial is not a regular file"));
+    }
+    if meta.len() != held {
+        if held == 0 {
+            file.set_len(0)?;
+        } else {
+            return Err(std::io::Error::other(format!(
+                "the partial holds {} bytes and the pull resumes from {held}",
+                meta.len()
+            )));
+        }
+    }
+    Ok(file)
+}
+
+/// **The place locked for one run**: an exclusive `flock` on the
+/// directory's own descriptor, opened without following a link, taken
+/// without waiting. Dropped, the descriptor closes and the lock goes.
+fn lock_place(into: &Path) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    let place = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(into)
+        .map_err(|e| format!("--into {}: {e}", into.display()))?;
+    // SAFETY: `flock` on a descriptor this function owns, open for the
+    // call's length.
+    if unsafe { libc::flock(place.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(if e.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            format!(
+                "another pull runs into {}; nothing was read or written",
+                into.display()
+            )
+        } else {
+            format!("locking --into {}: {e}", into.display())
+        });
+    }
+    Ok(place)
+}
+
+fn ordinal(n: u32) -> String {
+    match n {
+        1 => "first".to_owned(),
+        2 => "second".to_owned(),
+        3 => "third".to_owned(),
+        4 => "fourth".to_owned(),
+        5 => "fifth".to_owned(),
+        6 => "sixth".to_owned(),
+        n => format!("{n}th"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::frames::{DescribedFile, DescribedModel};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn file(path: &str, blob: &str, bytes: u64) -> DescribedFile {
+        DescribedFile {
+            path: path.to_owned(),
+            blob: blob.to_owned(),
+            bytes,
+            sha256: Some(SHA.to_owned()),
+        }
+    }
+
+    fn described(pull: &str, files: Vec<DescribedFile>) -> Described {
+        let model = DescribedModel {
+            repository: "org/m".to_owned(),
+            commit: COMMIT.to_owned(),
+            artifact: format!("models--org--m/snapshots/{COMMIT}/m.gguf"),
+            files,
+            pull: pull.to_owned(),
+        };
+        Described {
+            agent: "karl".to_owned(),
+            agent_id: "ag-0000000000000000".to_owned(),
+            replacement: false,
+            models: Some([("decoder".to_owned(), model)].into_iter().collect()),
+            bytes: 0,
+            laying: None,
+            ssh_keys: Vec::new(),
+        }
+    }
+
+    fn at(rest: &str) -> String {
+        format!("models--org--m/snapshots/{COMMIT}/{rest}")
+    }
+
+    /// **A partial longer than its blob is never resumed** (Spec 8.3): a
+    /// partial whose hash read more bytes than its blob holds, as one that
+    /// grew between its length's check and its hash does, is a fault naming
+    /// it; one that read its blob's bytes or fewer is resumed from them.
+    /// The growth itself is not raced here: the check stands on the bytes
+    /// the hash read, whatever the length read before.
+    ///
+    /// Perturbation: take the bytes read whatever they are, and the grown
+    /// partial is resumed from past its blob's end.
+    #[test]
+    fn a_partial_that_grew_past_its_blob_is_refused() {
+        let partial = Path::new("blobs/x.incomplete");
+        let hasher = || Hasher::new(7, false);
+        let err = match resumed(partial, 8, hasher(), 7) {
+            Err(e) => format!("{e:#}"),
+            Ok(_) => panic!("a partial of 8 bytes was resumed for a blob of 7"),
+        };
+        assert!(
+            err.contains("x.incomplete grew past its blob's 7 bytes"),
+            "{err}"
+        );
+        assert!(matches!(
+            resumed(partial, 7, hasher(), 7),
+            Ok(Found::Partial(7, _))
+        ));
+        assert!(matches!(
+            resumed(partial, 3, hasher(), 7),
+            Ok(Found::Partial(3, _))
+        ));
+    }
+
+    /// **Step 1's checks refuse before any byte** (Spec 8.3): a path that
+    /// is not its repository's snapshot path at its commit, or whose part
+    /// in the snapshot holds `..`, `.`, an empty component or a control
+    /// byte, a blob out of its shape and two paths naming one blob with
+    /// different bytes are each a fault at the plan; a file without its
+    /// SHA-256 or a pick not verified is `not_verified`, and no pick
+    /// `not_picked`. Two paths of one blob plan one blob.
+    ///
+    /// Perturbation: drop the check of a path's part in its snapshot, and
+    /// the `..` path is planned.
+    #[test]
+    fn a_path_out_of_its_snapshot_or_a_blob_out_of_its_shape_is_refused_at_the_plan() {
+        let fault = |d: &Described| matches!(plan(d), Err(Unplanned::Fault(_)));
+        let shared = described(
+            "verified",
+            vec![file(&at("a.gguf"), SHA, 7), file(&at("b.gguf"), SHA, 7)],
+        );
+        let blobs = plan(&shared).ok().expect("planned");
+        assert_eq!(blobs.len(), 1, "one blob for its two paths");
+        assert_eq!(blobs[0].paths.len(), 2);
+
+        let other = "fedcba9876543210fedcba9876543210fedcba98";
+        for path in [
+            at("../m.gguf"),
+            at("sub/../m.gguf"),
+            at("./m.gguf"),
+            at("sub//m.gguf"),
+            at("m.gguf/"),
+            at("m\u{1}.gguf"),
+            format!("models--org--m/snapshots/{other}/m.gguf"),
+            format!("models--org--x/snapshots/{COMMIT}/m.gguf"),
+            format!("/models--org--m/snapshots/{COMMIT}/m.gguf"),
+            "m.gguf".to_owned(),
+        ] {
+            assert!(
+                fault(&described("verified", vec![file(&path, SHA, 7)])),
+                "planned {path:?}"
+            );
+        }
+        for blob in [&SHA.to_uppercase(), &SHA[1..], "../../etc", ""] {
+            assert!(
+                fault(&described("verified", vec![file(&at("m.gguf"), blob, 7)])),
+                "planned the blob {blob:?}"
+            );
+        }
+        assert!(fault(&described(
+            "verified",
+            vec![file(&at("a.gguf"), SHA, 7), file(&at("b.gguf"), SHA, 8)],
+        )));
+
+        let mut unhashed = file(&at("m.gguf"), SHA, 7);
+        unhashed.sha256 = None;
+        assert!(matches!(
+            plan(&described("verified", vec![unhashed])),
+            Err(Unplanned::NotVerified(_))
+        ));
+        assert!(matches!(
+            plan(&described("running", vec![file(&at("m.gguf"), SHA, 7)])),
+            Err(Unplanned::NotVerified(_))
+        ));
+        let mut none = described("verified", Vec::new());
+        none.models = None;
+        assert!(matches!(plan(&none), Err(Unplanned::NotPicked)));
+    }
+}

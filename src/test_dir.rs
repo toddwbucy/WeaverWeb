@@ -10,6 +10,13 @@
 //! temporary directory only through [`tempdir`], which the guard below
 //! holds for `src/`. The integration tests under `tests/` are crates of
 //! their own and keep `tempfile`'s names.
+//!
+//! **A test's socket stands in a [`socket_dir`]** (#170), of a shorter
+//! shape, `wws<8 hex of the Unix seconds><6 hex>`, under the name
+//! [`SOCKET`], since Linux holds a socket's path in 107 bytes: a root of
+//! up to 87 bytes leaves room for the two, where the 31 bytes of
+//! [`tempdir`]'s names and a socket's name of 10 left 64. The sweep knows
+//! both shapes.
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -41,6 +48,37 @@ pub(crate) fn tempdir() -> std::io::Result<tempfile::TempDir> {
         .tempdir()
 }
 
+/// The one name a test's socket takes in its [`socket_dir`].
+pub(crate) const SOCKET: &str = "s";
+
+/// **A directory for a test's socket** (#170): [`tempdir`]'s in all but
+/// its shorter name, so a socket at [`SOCKET`] in it stays within the
+/// path's bound under a temporary root of up to 87 bytes.
+pub(crate) fn socket_dir() -> std::io::Result<tempfile::TempDir> {
+    socket_dir_in(&std::env::temp_dir())
+}
+
+/// [`socket_dir`] under `root`. Six hex digits draw from fewer names than
+/// sixteen, so a name another test took in the same second is drawn again.
+fn socket_dir_in(root: &Path) -> std::io::Result<tempfile::TempDir> {
+    let mut tries = 0;
+    loop {
+        let at = unix_now();
+        let made = tempfile::Builder::new()
+            .prefix(&format!(
+                "wws{at:08x}{}",
+                &uuid::Uuid::new_v4().simple().to_string()[..6]
+            ))
+            .rand_bytes(0)
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(root);
+        match made {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+            made => return made,
+        }
+    }
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -57,8 +95,17 @@ fn named(at: u64) -> String {
 }
 
 /// The Unix seconds a name carries, where it is `wwt-`, ten digits, `-`
-/// and sixteen lowercase hex digits.
+/// and sixteen lowercase hex digits, or a socket directory's `wws` and
+/// fourteen lowercase hex digits, the first eight the seconds.
 fn dated(name: &str) -> Option<u64> {
+    if let Some(hex) = name.strip_prefix("wws") {
+        let shaped = hex.len() == 14 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        return if shaped {
+            u64::from_str_radix(&hex[..8], 16).ok()
+        } else {
+            None
+        };
+    }
     let (secs, hex) = name.strip_prefix("wwt-")?.split_once('-')?;
     let shaped = secs.len() == 10
         && secs.bytes().all(|b| b.is_ascii_digit())
@@ -175,14 +222,22 @@ mod tests {
         let stale = format!("wwt-{:010}-{hex}", at - STALE - 1);
         let at_bound = format!("wwt-{:010}-{hex}", at - STALE);
         let old = at - STALE - 60;
+        let stale_socket = format!("wws{:08x}abcdef", at - STALE - 1);
+        let at_bound_socket = format!("wws{:08x}abcdef", at - STALE);
         let others = [
             ".tmpAbC123".to_owned(),
             format!("wwt_{old:010}_{hex}"),
             format!("wwt-{old:010}-0123456789ABCDEF"),
             format!("wwt-{old:010}-0123456789abcde"),
             format!("wwt-{old}0-{hex}"),
+            format!("wws{old:08x}ABCDEF"),
+            format!("wws{old:08x}abcde"),
+            format!("wws{old:08x}abcdef0"),
         ];
-        for name in [&stale, &at_bound].into_iter().chain(&others) {
+        for name in [&stale, &at_bound, &stale_socket, &at_bound_socket]
+            .into_iter()
+            .chain(&others)
+        {
             std::fs::create_dir(parent.path().join(name)).unwrap();
             std::fs::write(parent.path().join(name).join("held"), b"x").unwrap();
         }
@@ -196,9 +251,17 @@ mod tests {
 
         let swept = sweep(parent.path(), at, STALE);
 
-        assert_eq!(swept, vec![stale.clone()]);
+        let mut swept = swept;
+        swept.sort();
+        let mut want = vec![stale.clone(), stale_socket.clone()];
+        want.sort();
+        assert_eq!(swept, want);
         assert!(!parent.path().join(&stale).exists());
-        for kept in [&at_bound, &file, &link].into_iter().chain(&others) {
+        assert!(!parent.path().join(&stale_socket).exists());
+        for kept in [&at_bound, &at_bound_socket, &file, &link]
+            .into_iter()
+            .chain(&others)
+        {
             assert!(
                 std::fs::symlink_metadata(parent.path().join(kept)).is_ok(),
                 "{kept} was swept"
@@ -208,6 +271,81 @@ mod tests {
             target.join("held").exists(),
             "the link's target was emptied"
         );
+    }
+
+    /// **A test's socket binds under a temporary root of 85 bytes** (#170):
+    /// a socket directory made under a root of exactly 85 bytes takes a
+    /// socket at [`SOCKET`], and every socket a test binds or names under
+    /// `src/` stands at that name in such a directory, no `.sock` name
+    /// joined to a directory anywhere.
+    ///
+    /// Perturbations (measured 2026-11-29): name the socket directories as
+    /// [`tempdir`]'s, and the bind fails, the path past its bound; join
+    /// `trace.sock` again in the fake relay, and the guard names it. Run
+    /// with a temporary root of 84 bytes, or one ending in `/`, the older
+    /// padding panicked (measured 2026-11-29); this one binds at 86 and 85.
+    #[test]
+    fn a_tests_socket_binds_under_a_temporary_root_of_85_bytes() {
+        // **A root padded to 85 bytes directly under the run's temporary
+        // root** wherever that root is shorter (#258's review: padding
+        // under a `tempdir` of its own fell back to the bare root when
+        // that root was 53 to 84 bytes), owned so it goes with the test;
+        // the run's own temporary root where it is already that long.
+        // **A trailing `/` is dropped** (the Planner's note of 2026-11-29),
+        // so the length counted is the path's, and the padding's name is
+        // one character at least: a root of exactly 84 bytes would ask for
+        // an empty name, so it pads to 86, within the socket directory's
+        // bound of 87.
+        let temporary: std::path::PathBuf = std::env::temp_dir().components().collect();
+        let length = temporary.as_os_str().len();
+        let name = 85usize.saturating_sub(length + 1).max(1);
+        let padded = (length < 85).then(|| {
+            tempfile::Builder::new()
+                .prefix("")
+                .rand_bytes(name)
+                .tempdir_in(&temporary)
+                .unwrap()
+        });
+        let root = padded
+            .as_ref()
+            .map_or(temporary.clone(), |padded| padded.path().to_owned());
+        let expected = if length < 85 {
+            length + 1 + name
+        } else {
+            length
+        };
+        assert_eq!(root.as_os_str().len(), expected, "{}", root.display());
+        let dir = socket_dir_in(&root).unwrap();
+        let socket = dir.path().join(SOCKET);
+        let bound = std::os::unix::net::UnixListener::bind(&socket);
+        assert!(
+            bound.is_ok(),
+            "{} ({} bytes): {:?}",
+            socket.display(),
+            socket.as_os_str().len(),
+            bound.err()
+        );
+        let made = dated(dir.path().file_name().unwrap().to_str().unwrap());
+        assert!(
+            made.is_some(),
+            "the sweep knows the socket directory's shape"
+        );
+
+        let named: Vec<String> = rust_sources()
+            .into_iter()
+            .filter(|(path, _)| !path.ends_with("src/test_dir.rs"))
+            .flat_map(|(path, text)| {
+                text.lines()
+                    .enumerate()
+                    .filter(|(_, line)| {
+                        line.contains(".sock\")")
+                            && (line.contains("join(") || line.contains("with_file_name("))
+                    })
+                    .map(|(at, _)| format!("{}:{}", path.display(), at + 1))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(named.is_empty(), "a socket named past the bound: {named:?}");
     }
 
     /// **A test makes a temporary directory only through [`tempdir`]**, so

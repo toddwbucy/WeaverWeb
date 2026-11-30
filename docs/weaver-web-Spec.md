@@ -136,7 +136,10 @@ access**, appended 2026-10-02 on the same reasoning: the person, the role and th
 and the audit record of every verb asked, about who may act on an agent rather than about
 the work. **Section 2.15 is the Hugging Face account and the model pulls**, appended
 2026-11-16 on the same reasoning: a console setting and the record of what the console
-fetched, about the models an agent will declare rather than about the work. **The
+fetched, about the models an agent will declare rather than about the work. **Section 2.16 is
+Claude Code beside the console**, appended 2026-11-30 on the same reasoning: the record
+of what the console asked Claude Code and its runs, about drafting a wire rather than
+about the work. **The
 grouping is stated here rather than carried by the numbering**, which is the cost of a
 document whose sections are cited by number.
 
@@ -3470,6 +3473,96 @@ no Hugging Face tool is needed on the machine:
    next pull of it reads none of it. A mismatch removes the partial and fails the pull
    with its reason. A check that cannot be kept is logged and costs a later read, never
    the file.
+
+### 2.16 Claude Code beside the console
+
+**Claude Code drafts a wire and its test beside the console, and a second service runs
+that test**, on the operator's answers of 2026-11-30 to the Executor's plan of
+2026-11-29 (`docs/project/brief-2026-11-30-claude-code-on-the-console.md`). The Loop
+page is their first reader and is not this section's. The two services, their units and
+what each directive guards are section 8.4's. This section holds what the console sees:
+the asks, the credential, its check, the switch and the record.
+
+**Neither service is the server's child.** `weaver-claude` runs Claude Code on the drafts
+folder, and `weaver-wire-test` runs a draft's test with no network. Each is a binary of
+this repository run by its own unit, and each listens on a local stream socket whose one
+client is the server. The server starts no program, switches no user and reads neither
+credential, so section 9's privilege row holds unchanged and the two binaries are files
+it scans like any other.
+
+**The asks.** One request line of JSON and one answer line, over a connection the
+service admits only where the peer's uid, read from the socket at its accept, is the one
+its config names. Every bound is a constant with its entry in `src/timeouts_tests.rs`.
+
+| Ask | Served by | Carries | Answer | Bounds |
+|---|---|---|---|---|
+| `send` | `weaver-claude` | the message, and the context: named files of the drafts folder or texts the server sends | a run's identity, `cr-` and 16 hex digits, at once; the run goes on in the service | message 64 KiB, context 1 MiB in all, one run at a time (a second is `busy`), 15 min |
+| `run` | `weaver-claude` | a run's identity | its state (`running`, `done`, `failed`, `cut`, `stopped`) and the files it wrote, each with its size and SHA-256 | 2 s |
+| `read` | `weaver-claude` | a path relative to the drafts folder | the file's bytes, base64 | 1 MiB; a path leaving the folder, a link on the way, or a file that is not regular is refused |
+| `missing` | `weaver-claude` | nothing | the missing-primitives report the last run wrote, read against its shape | 256 KiB |
+| `stop` | `weaver-claude` | a run's identity | the run ended | 10 s, then its process group is killed |
+| `credential` `set`, `check`, `clear`, `status` | `weaver-claude` | the kind and, for `set` alone, the value | section 2.16's status, never the value | value 8 KiB, check 30 s |
+| `test` | `weaver-wire-test` | a draft's name | the test's exit, its output's tail and its time | 120 s, 256 KiB of output kept |
+
+A run asks Claude Code once, `claude -p`, in the drafts folder, with its tools limited to
+reading and writing files there: no shell tool and no web tool. Claude writes code and
+tests and runs neither; `weaver-wire-test` runs them. The tools allowed are a constant of
+`weaver-claude`, never taken from an ask. **The missing-primitives report** is the file
+`missing.json` at the drafts folder's root, one JSON object whose one member `missing`
+is a list of objects each holding `primitive` and `why`, both strings; a file of any
+other shape is answered as unreadable, never as an empty list. This is this document's
+election of 2026-11-30, and the Loop act may widen it.
+
+**The credential is one, of one named kind** (the operator, 2026-11-30: "pasted on the
+page, and stored only in Claude Code's own folder"). Claude Code reads an API key from
+`ANTHROPIC_API_KEY` and a long-lived token from `CLAUDE_CODE_OAUTH_TOKEN`, and where both
+stand the key wins and the work bills to the API. So `weaver-claude` keeps one credential
+of one kind, `api_key` or `oauth_token`, in its own state folder: a file of its own at
+0600, written to a temporary file in that folder and renamed into place, holding the
+kind, the value, when it was set and the last check's outcome and time. A `set` replaces
+whatever stood, of either kind. `clear` removes the file. **The value crosses the
+server's memory once**, in the `set` the admin's post becomes, and lands in no row, file,
+log line, audit field or answer of the server's. The page says so. Its other way in, the
+file placed at install with root's authority, is the runbook's.
+
+**The status** answers the kind, the date it was set, the last check's outcome and time,
+and for a token whether it is past eleven months, never the value or any part of it, and
+`not_set` where no file stands.
+
+**The check** (the operator, 2026-11-30: "show the date it was set and warn at eleven
+months, plus a button that spends one turn to check it"):
+
+- **An API key** is checked by a token count of a one-word message, which the API does
+  not bill: 200 is `accepted`; 401 and 403 are `refused`; no answer within the bound, or
+  any other status, is `unreachable`. The page says "accepted", never "works", since a key
+  whose organization cannot pay passes this check and fails on a real message.
+- **A token** has no free check. The status carries the date it was set and, from eleven
+  months after it, a warning, since such a token lasts a year. Its check is the one turn:
+  a minimal `claude -p` turn with no tools, whose exit 0 is `accepted` and whose refusal
+  for authentication is `refused`. The page's button says it spends one turn of the
+  subscription.
+- The check runs in `weaver-claude`. The server sees `accepted`, `refused`, `not_set` or
+  `unreachable` and the time.
+
+**The posture.** These gates hold in order, and each is tested:
+
+1. **The switch.** `claude_code` in the server's config is off by default. While it is
+   off, every page of this section answers 404 and the server never opens either socket.
+2. **The admin grant**, read in the identity transaction at each ask, as an admin write
+   reads it (section 2.13).
+3. **Every ask is audited** through the audit's one writer: a first record before the
+   ask and an outcome after, with the person, the ask and its sizes, and for `send` **the
+   message text itself, bounded at 64 KiB**, since the operator asked that what is sent to
+   Claude Code be recorded. A turn's text enters no record (section 2.13); a message to
+   Claude Code is the console's own act, spending the console's credential, so it does.
+   The credential's value enters no record.
+4. **Each socket admits the server alone**, by the peer's uid at every accept.
+5. **The spend is bounded:** one run at a time, 15 minutes each, and the switch.
+
+**What this does not stop.** With sign-in off, whoever reaches the console's port is the
+standing person (section 2.8) and so the admin. The runbook says to turn the switch on
+only where the operator holds the port, until sign-in is on. Sign-in is the fix, and it is
+not this act's.
 
 ## 3. The write path
 
@@ -8600,6 +8693,77 @@ admin and its grant does not grow. Nothing the console offers powers off a machi
 this crate reaches a hypervisor. What it knows of an appliance is what the appliance's
 two connectors report.
 
+### 8.4 The two services beside the console
+
+**`weaver-claude` and `weaver-wire-test` run as units of their own on the console's
+machine**, beside the server and never started by it, on the operator's answers of
+2026-11-30. What the console asks them is section 2.16's. This section holds how they
+run: their units, their egress, the environment Claude Code is given, and the runner.
+
+**Why two units and not one.** A unit cannot take its network away from one child, and
+starting a unit takes a privilege the server must not hold. So the test runner is a
+second long-running unit whose namespace holds no network, and the server asks it
+directly.
+
+**Their units are templates under `install/units/`**, staged as section 8.1 stages the
+others: every location, account, group and address is a named parameter with no default,
+read from the file the operator keeps outside the repository. A test reads each template
+for every directive below, so a dropped one fails.
+
+| Directive | `weaver-claude` | `weaver-wire-test` | What it guards |
+|---|---|---|---|
+| `User=`, `Group=` | its own service user, no login shell | its own | Claude's code never runs as the server's user, so it never reaches the authority, the store or the Hugging Face token |
+| `DynamicUser=` | no | no | a fixed user owns the credential file and the drafts across restarts |
+| `ProtectSystem=strict` | yes | yes | the filesystem is read-only to it |
+| `ReadWritePaths=` | the drafts folder and its state folder | its scratch folder | the drafts folder is the one place Claude writes |
+| `ReadOnlyPaths=` | none | the drafts folder | a test reads the draft and cannot change it |
+| `ProtectHome=yes`, `TemporaryFileSystem=` over other state | yes | yes | no home, checkout or model cache is seen |
+| `InaccessiblePaths=` | the server's config, authority, model cache and operations log | the same | a second wall past file modes |
+| `PrivateTmp=yes` | yes | yes | no temporary folder shared with the server |
+| `PrivateNetwork=yes` | no | yes | a test dials nothing |
+| `IPAddressDeny=any` and `IPAddressAllow=` | the API's published address ranges and the resolver | none needed | Claude Code reaches the API and nothing else: no appliance, no link, no LAN |
+| `RestrictAddressFamilies=` | `AF_UNIX AF_INET AF_INET6` | `AF_UNIX` | no raw or netlink socket |
+| `NoNewPrivileges=yes`, an empty `CapabilityBoundingSet=`, `RestrictSUIDSGID=yes` | yes | yes | no setuid helper raises it |
+| `SystemCallFilter=@system-service`, `SystemCallArchitectures=native` | yes | yes | a narrower kernel surface |
+| `ProtectKernelTunables=`, `ProtectKernelModules=`, `ProtectKernelLogs=`, `ProtectControlGroups=`, all `yes`; `ProtectProc=invisible`, `ProcSubset=pid` | yes | yes | no view of the server's process or its environment |
+| `LockPersonality=yes` | yes | yes | no execution domain change |
+| `MemoryDenyWriteExecute=` | no | no | Node's JIT and Python's ctypes need writable executable memory, so it stays off, and this row says why |
+| `MemoryMax=`, `TasksMax=`, `CPUQuota=` | bounded | bounded tighter | a runaway session or test cannot starve the server |
+| `UMask=0077` | yes | yes | what each writes is its own |
+
+**Egress is by address** (the operator, 2026-11-30: "the addresses first, with the proxy
+possible later"). `IPAddressAllow=` takes the API's published address ranges as an
+install parameter, and the runbook says where they are read. A forward proxy that admits
+the API's host by name, reached through `HTTPS_PROXY`, is a later act's.
+
+**Claude Code's environment is built from nothing.** `weaver-claude` clears the child's
+environment and sets exactly: `CLAUDE_CONFIG_DIR` at its state folder, so no other
+login's state is read; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; a fixed `PATH`,
+the config's; `HOME` at its state folder; and the one credential's variable, of the kind
+stored. No other credential variable stands, so the precedence among them never decides
+which account pays. The child runs in a process group of its own, so a stop or a bound
+ends all of it. **The run's command is a constant**: `claude -p`, its built-in tools
+restricted to `Read`, `Edit` and `Write` (`--tools`), the two writes pre-approved and
+every other call denied (`--permission-mode dontAsk`), every MCP tool removed, and JSON
+output. The message and its context go in on standard input, which is closed after
+them, since one argument cannot carry a megabyte. The token's check is the same command
+with no tool at all and one turn (`--max-turns 1`).
+
+**The runner runs a draft's test with no network and a fixed Python.**
+`weaver-wire-test` copies the named draft and the two fixtures into a fresh scratch
+folder, runs `python3 -I` on the draft's test with its environment cleared, under the
+wall-clock bound, and keeps at most the output bound. It refuses to start where the
+Python it finds is not the major and minor version the appliance profile names, so a
+result on the console stands for the appliance. The two fixtures stand in
+`tests/fixtures/`: WeaverAgent's `loop-runner/weaver_board.py` carried byte for byte and
+pinned by its SHA-256, and a fake harness end, a standard-library script that answers the
+harness's asks with fixed frames and reaches no agent, pinned the same way.
+
+**No test reaches a real `claude`, the API or a network.** A fake `claude`, written by
+the test at its start, is the only `claude` on the child's `PATH`, and `weaver-claude`
+refuses to spawn under test without it. The API's check is tested against a fake API at
+a local address, through the same seam that sets the API's base.
+
 ## 9. What is enforced, and by which instrument
 
 | claim | instrument |
@@ -8944,6 +9108,15 @@ two connectors report.
 | admin-con's one box fact, `admin_socket`, chooses the invoker, a retired member is refused naming it, and the door with no agent laid is closed for that reason (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, `one_box_fact_chooses_the_invoker_and_retired_members_are_refused`: drop the empty path's branch in `dial_relay`, and the door answers the relay's dial error (measured 2026-11-25); drop the refusal of a retired member, `weaver_admin`, `trace_socket` or `admin_log`, and the old config loads with the member ignored (measured 2026-11-27) |
 | an admission on a plane a pairing set to not enrolled is refused `not_live`, never as a store failure (section 8) | perturbation in `src/link/tests.rs`, `an_admission_on_a_plane_set_to_none_is_refused_not_live`: read the fingerprint as a string, and the admission fails decoding (measured 2026-11-25) |
 | a mistyped `local_address` is refused naming the member and never its value (section 8) | perturbation in `src/link/admin_con_tests.rs`, `a_mistyped_local_address_is_refused_naming_the_member`: drop the member from admin-con's list, and the refusal names none; drop the check by name in `client::parse_config`, and the refusal names the file's first member, since serde's flatten drops the member's place (each measured 2026-11-25) |
+| the credential's value is in no answer or log line of `weaver-claude`, and in no file but its credential file | owed to child 1 of `act/claude-code-on-the-console`, which names its tests here |
+| `weaver-claude` admits a connection only from the uid its config names | owed to child 1 |
+| Claude Code's environment holds exactly one credential variable and nothing inherited | owed to child 1 |
+| a draft's path that leaves the drafts folder, passes a link or names a file that is not regular is refused | owed to child 1 |
+| a wire's test reaches no network and runs under the appliance profile's Python | owed to child 2 |
+| the board fixture is WeaverAgent's byte for byte | owed to child 2 |
+| with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | owed to child 3 |
+| every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | owed to child 3 |
+| each unit template carries every directive section 8.4 requires | owed to child 5 |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

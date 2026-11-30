@@ -26,8 +26,6 @@ pub const VALUE_BOUND: usize = 8 << 10;
 const FILE_BOUND: u64 = 16 << 10;
 /// The key's check: the whole request, connect included.
 pub const CHECK_BOUND: Duration = Duration::from_secs(30);
-/// The model the key's token count names; counting is not billed.
-pub const CHECK_MODEL: &str = "claude-opus-5-5";
 /// The API version the check sends.
 pub const API_VERSION: &str = "2023-06-01";
 /// A token lasts a year, so its status warns from eleven months after it was
@@ -145,17 +143,51 @@ pub fn past_warning(set_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
         .is_some_and(|warn_from| now >= warn_from)
 }
 
-/// **The state folder's credential file.**
+/// **The state folder's credential file**, and the uid that must own it.
 #[derive(Debug, Clone)]
 pub struct Store {
     state: PathBuf,
+    own: u32,
 }
 
 impl Store {
     pub fn new(state: &Path) -> Store {
         Store {
             state: state.to_path_buf(),
+            // SAFETY: `geteuid` reads this process's effective uid and
+            // cannot fail.
+            own: unsafe { libc::geteuid() },
         }
+    }
+
+    /// The store whose file must be `own`'s: the seam a test drives, since
+    /// no test can make a file another uid owns.
+    #[cfg(test)]
+    pub(crate) fn owned_by(state: &Path, own: u32) -> Store {
+        Store {
+            state: state.to_path_buf(),
+            own,
+        }
+    }
+
+    /// **Every temporary copy a write left** (a write cut between its
+    /// create and its rename) removed, at the service's start and at a
+    /// clear, so no copy of the value outlives its file. The count removed.
+    pub fn sweep(&self) -> std::io::Result<usize> {
+        let prefix = format!(".{FILE}.");
+        let mut removed = 0;
+        for entry in std::fs::read_dir(&self.state)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if name.starts_with(&prefix) && name.ends_with(".tmp") {
+                std::fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     fn path(&self) -> PathBuf {
@@ -181,8 +213,7 @@ impl Store {
         if !meta.is_file() {
             return Err("the credential's file is not a regular file".to_owned());
         }
-        // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
-        if meta.uid() != unsafe { libc::geteuid() } {
+        if meta.uid() != self.own {
             return Err("the credential's file is not this service's own".to_owned());
         }
         if meta.mode() & 0o077 != 0 {
@@ -234,12 +265,14 @@ impl Store {
         std::fs::File::open(&self.state)?.sync_all()
     }
 
-    /// The file removed; none standing is no error.
+    /// The file removed, and every temporary copy; none standing is no
+    /// error.
     pub fn clear(&self) -> std::io::Result<()> {
         match std::fs::remove_file(self.path()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
         }
+        self.sweep().map(|_| ())
     }
 
     /// **The status at `now`.**
@@ -262,7 +295,7 @@ impl Store {
 /// `refused`, and anything else, or no answer within the bound, is
 /// `unreachable`. No proxy is read from the environment, and no redirect is
 /// followed, so the key reaches only the base named.
-pub async fn check_key(base: &Url, key: &Secret, bound: Duration) -> Outcome {
+pub async fn check_key(base: &Url, key: &Secret, model: &str, bound: Duration) -> Outcome {
     let Ok(url) = base.join("v1/messages/count_tokens") else {
         return Outcome::Unreachable;
     };
@@ -280,7 +313,7 @@ pub async fn check_key(base: &Url, key: &Secret, bound: Duration) -> Outcome {
         .header("content-type", "application/json")
         .body(
             serde_json::json!({
-                "model": CHECK_MODEL,
+                "model": model,
                 "messages": [{"role": "user", "content": "Hello"}],
             })
             .to_string(),

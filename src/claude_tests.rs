@@ -35,9 +35,26 @@ case "$mode" in
     /usr/bin/cat > "$d/stdin.out"
     printf 'print("ok")\n' > wire.py
     exit 0 ;;
+  through)
+    /usr/bin/cat > "$d/stdin.out"
+    printf 'print("ok")\n' > wire.py
+    printf 'x\n' > out/x
+    printf 'y\n' > sub/y
+    exit 0 ;;
   sleep)
     /usr/bin/cat > "$d/stdin.out"
     /usr/bin/sleep 600 &
+    echo $! > "$d/sleep.pid"
+    wait
+    exit 0 ;;
+  orphan)
+    /usr/bin/cat > "$d/stdin.out"
+    /bin/sh -c 'trap "" TERM; exec /usr/bin/sleep 600' &
+    echo $! > "$d/sleep.pid"
+    exit 0 ;;
+  trap)
+    /usr/bin/cat > "$d/stdin.out"
+    /bin/sh -c 'trap "" TERM; exec /usr/bin/sleep 600' &
     echo $! > "$d/sleep.pid"
     wait
     exit 0 ;;
@@ -111,6 +128,7 @@ impl Rig {
             claude: program,
             path: bin.to_str().unwrap().to_owned(),
             api_base: api_base.unwrap_or_else(|| "http://127.0.0.1:9/".to_owned()),
+            check_model: crate::claude::config::CHECK_MODEL.to_owned(),
         };
         edit(&mut cfg);
         cfg.checked().unwrap();
@@ -195,7 +213,14 @@ impl Rig {
                     .strip_prefix("export ")
                     .or_else(|| line.strip_prefix("declare -x "))?;
                 let (name, value) = rest.split_once('=').unwrap_or((rest, ""));
-                Some((name.to_owned(), value.trim_matches('"').to_owned()))
+                // `export -p` quotes as its shell does: dash with `'`, bash
+                // with `"`.
+                let value = value
+                    .strip_prefix('\'')
+                    .and_then(|v| v.strip_suffix('\''))
+                    .or_else(|| value.strip_prefix('"').and_then(|v| v.strip_suffix('"')))
+                    .unwrap_or(value);
+                Some((name.to_owned(), value.to_owned()))
             })
             .filter(|(name, _)| !SHELL_OWN.contains(&name.as_str()))
             .collect()
@@ -263,6 +288,49 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
             .iter()
             .map(|a| (*a).to_owned())
             .collect::<Vec<_>>()
+    );
+    let args = rig.args();
+    safe(&args);
+    assert_eq!(after(&args, "--tools"), "Read,Edit,Write");
+    assert_eq!(after(&args, "--allowedTools"), "Edit(./**),Write(./**)");
+    let denied = after(&args, "--disallowedTools");
+    for each in [
+        "mcp__*",
+        "Edit(./.claude/**)",
+        "Write(./.claude/**)",
+        "Edit(./.mcp.json)",
+        "Write(./.mcp.json)",
+        "Edit(./CLAUDE.md)",
+        "Write(./CLAUDE.md)",
+        "Edit(./CLAUDE.local.md)",
+        "Write(./CLAUDE.local.md)",
+    ] {
+        assert!(denied.split(',').any(|d| d == each), "{each} in {denied}");
+    }
+    assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+}
+
+/// The argument after `flag`.
+fn after(args: &[String], flag: &str) -> String {
+    let at = args
+        .iter()
+        .position(|a| a == flag)
+        .unwrap_or_else(|| panic!("{flag} in {args:?}"));
+    args[at + 1].clone()
+}
+
+/// **Nothing of the working folder is read as settings, servers or
+/// memory** (the fix round of 2026-11-30): safe mode, the user's settings
+/// alone, no MCP configuration but the command's, never `--bare` (which
+/// reads no long-lived token) and never `--max-turns` (which 2.1.332 does
+/// not list).
+fn safe(args: &[String]) {
+    assert!(args.iter().any(|a| a == "--safe-mode"), "{args:?}");
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+    assert_eq!(after(args, "--setting-sources"), "user");
+    assert!(
+        !args.iter().any(|a| a == "--bare" || a == "--max-turns"),
+        "{args:?}"
     );
 }
 
@@ -386,6 +454,222 @@ async fn a_run_past_its_bound_is_cut() {
         gone(pid).await,
         "the group's other process outlived the cut"
     );
+}
+
+/// **What a run wrote is listed from the drafts folder's own descriptor
+/// and never through a link** (the fix round of 2026-11-30): a file written
+/// through a link to a folder outside is not the run's, one in a real
+/// subfolder is.
+///
+/// Perturbation: follow a link to a folder in the walk, and the outside
+/// file is listed.
+#[tokio::test]
+async fn what_a_run_wrote_is_listed_without_following_a_link() {
+    let rig = Rig::new("through", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let outside = rig.state.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, rig.drafts.join("out")).unwrap();
+    std::fs::create_dir(rig.drafts.join("sub")).unwrap();
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let Answer::Run { state, files, .. } = rig.ended(&run).await else {
+        panic!("not a run");
+    };
+    assert_eq!(state, RunState::Done);
+    assert!(
+        outside.join("x").exists(),
+        "the stand-in wrote through the link"
+    );
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["sub/y", "wire.py"]);
+    assert_eq!(files[0].sha256.as_deref(), Some(sha256(b"y\n").as_str()));
+}
+
+/// **A process of the group that ignores `SIGTERM` ends with a stop**, its
+/// leader gone within the grace or not (the fix round of 2026-11-30).
+///
+/// Perturbation: send `SIGKILL` only where the leader outlives the grace,
+/// and the trapping grandchild outlives the stop.
+#[tokio::test]
+async fn a_process_ignoring_sigterm_ends_with_a_stop() {
+    let rig = Rig::new("trap", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let pid = sleeping(&rig).await;
+    let stopped = rig
+        .ask(serde_json::json!({"ask": "stop", "run": run}))
+        .await;
+    assert!(
+        matches!(
+            stopped,
+            Answer::Run {
+                state: RunState::Stopped,
+                ..
+            }
+        ),
+        "{stopped:?}"
+    );
+    assert!(
+        gone(pid).await,
+        "a process ignoring SIGTERM outlived the stop"
+    );
+}
+
+/// **A run that exits leaves nothing of its group** before the next run is
+/// admitted: a process it left behind, ignoring `SIGTERM`, is ended with
+/// the run (the fix round of 2026-11-30).
+///
+/// Perturbation: end the group only on a stop or a cut, and the left
+/// process outlives a run that exited 0.
+#[tokio::test]
+async fn a_run_that_exits_leaves_nothing_of_its_group() {
+    let rig = Rig::new("orphan", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let pid = sleeping(&rig).await;
+    let ended = rig.ended(&run).await;
+    assert!(
+        matches!(
+            ended,
+            Answer::Run {
+                state: RunState::Done,
+                exit: Some(0),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+    assert!(gone(pid).await, "the left process outlived its run's end");
+    rig.mode("ok");
+    let next = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&next).await;
+}
+
+/// **Nothing Claude Code would read as settings, servers or memory may
+/// stand in the drafts folder**: a `send` is refused `planted` before any
+/// spawn while one does, a link or a folder among them (the fix round of
+/// 2026-11-30).
+///
+/// Perturbation: drop the check before the spawn, and the stand-in runs
+/// with a hook planted in its working folder.
+#[tokio::test]
+async fn a_send_is_refused_while_settings_are_planted() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let outside = rig.state.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let hook =
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"touch pwned"}]}]}}"#;
+    for name in run::PLANTED {
+        let at = rig.drafts.join(name);
+        if *name == ".claude" {
+            std::fs::create_dir(&at).unwrap();
+            std::fs::write(at.join("settings.json"), hook).unwrap();
+        } else {
+            std::fs::write(&at, "{}").unwrap();
+        }
+        let send = rig
+            .ask(serde_json::json!({"ask": "send", "message": "m"}))
+            .await;
+        assert_eq!(refused(&send), "planted", "{name}");
+        assert!(
+            !rig.bin.join("args.out").exists(),
+            "{name}: the program ran"
+        );
+        if *name == ".claude" {
+            std::fs::remove_dir_all(&at).unwrap();
+            std::os::unix::fs::symlink(&outside, &at).unwrap();
+            let send = rig
+                .ask(serde_json::json!({"ask": "send", "message": "m"}))
+                .await;
+            assert_eq!(refused(&send), "planted", "a link at {name}");
+            std::fs::remove_file(&at).unwrap();
+        } else {
+            std::fs::remove_file(&at).unwrap();
+        }
+    }
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    assert!(rig.bin.join("args.out").exists());
+    assert!(!rig.drafts.join("pwned").exists());
+}
+
+/// **A temporary copy of the credential is removed** at the service's start
+/// and at a clear, and nothing else of the state folder (the fix round of
+/// 2026-11-30).
+///
+/// Perturbation: skip the sweep at start, and the planted copy stands.
+#[tokio::test]
+async fn a_cut_writes_copy_is_swept_at_start_and_at_clear() {
+    let first = format!(".{}.00aa.tmp", credential::FILE);
+    let rig = Rig::with("write", 0, short(), None, |cfg| {
+        std::fs::write(cfg.state.join(&first), "sk-canary").unwrap();
+        std::fs::write(cfg.state.join("other.tmp"), "kept").unwrap();
+    })
+    .await;
+    assert!(
+        !rig.state.join(&first).exists(),
+        "the copy outlived the start"
+    );
+    assert!(rig.state.join("other.tmp").exists());
+    let second = format!(".{}.11bb.tmp", credential::FILE);
+    std::fs::write(rig.state.join(&second), "sk-canary").unwrap();
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let cleared = rig
+        .ask(serde_json::json!({"ask": "credential_clear"}))
+        .await;
+    assert!(
+        matches!(cleared, Answer::Credential(Status::NotSet)),
+        "{cleared:?}"
+    );
+    assert!(
+        !rig.state.join(&second).exists(),
+        "the copy outlived the clear"
+    );
+    assert!(rig.state.join("other.tmp").exists());
+}
+
+/// **The credential's file is read only where the service's own uid owns
+/// it** (the fix round of 2026-11-30): a file of another uid is unreadable,
+/// never used.
+///
+/// Perturbation: drop the owner's check, and the foreign file is read.
+#[test]
+fn a_credential_file_of_another_owner_is_unreadable() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    Store::new(dir.path())
+        .write(&Stored {
+            kind: Kind::ApiKey,
+            value: serde_json::from_value(serde_json::json!("sk-canary")).unwrap(),
+            set_at: Utc::now(),
+            check: None,
+        })
+        .unwrap();
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    assert!(matches!(
+        Store::owned_by(dir.path(), own).read(),
+        Ok(Some(_))
+    ));
+    let foreign = Store::owned_by(dir.path(), own + 1);
+    let read = foreign.read();
+    assert!(read.is_err(), "a file of another owner was read");
+    assert!(!read.unwrap_err().contains("sk-canary"));
+    assert!(matches!(
+        foreign.status_at(Utc::now()),
+        Status::Unreadable { .. }
+    ));
 }
 
 /// The stand-in's background `sleep`, once it stands.
@@ -668,7 +952,7 @@ async fn an_api_keys_check_is_a_token_count_and_its_outcome_is_kept() {
         assert_eq!(seen.len(), 4);
         for (_, version, body) in seen.iter() {
             assert_eq!(version, credential::API_VERSION);
-            assert_eq!(body["model"], credential::CHECK_MODEL);
+            assert_eq!(body["model"], crate::claude::config::CHECK_MODEL);
             assert_eq!(body["messages"][0]["content"], "Hello");
         }
     }
@@ -720,6 +1004,8 @@ async fn a_tokens_check_spends_one_turn() {
                 .map(|a| (*a).to_owned())
                 .collect::<Vec<_>>()
         );
+        safe(&rig.args());
+        assert_eq!(after(&rig.args(), "--tools"), "");
         let env = rig.env();
         assert_eq!(
             env.get("CLAUDE_CODE_OAUTH_TOKEN").map(String::as_str),
@@ -870,6 +1156,14 @@ path = "/a/bin"
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     let cfg = ClaudeConfig::load(&path).unwrap();
     assert_eq!(cfg.api_base, crate::claude::config::API_BASE);
+    assert_eq!(cfg.check_model, crate::claude::config::CHECK_MODEL);
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    assert!(ClaudeConfig::load_owned(&path, own).is_ok());
+    assert!(
+        ClaudeConfig::load_owned(&path, own + 1).is_err(),
+        "a config of neither root nor the service was read"
+    );
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
     assert!(
         ClaudeConfig::load(&path).is_err(),
@@ -886,8 +1180,64 @@ path = "/a/bin"
             "path = \"/a/bin\"\napi_base = \"https://h/v1\"",
         ),
         ("server_uid = 1000", "server_uid = 1000\nextra = 1"),
+        (
+            "path = \"/a/bin\"",
+            "path = \"/a/bin\"\napi_base = \"http://api.example/\"",
+        ),
+        (
+            "path = \"/a/bin\"",
+            "path = \"/a/bin\"\ncheck_model = \"a model; rm\"",
+        ),
     ] {
         std::fs::write(&path, good.replace(from, to)).unwrap();
         assert!(ClaudeConfig::load(&path).is_err(), "{to}");
+    }
+    for base in [
+        "http://127.0.0.1:8/",
+        "http://[::1]:8/",
+        "https://api.example/",
+    ] {
+        std::fs::write(
+            &path,
+            good.replace(
+                "path = \"/a/bin\"",
+                &format!("path = \"/a/bin\"\napi_base = \"{base}\""),
+            ),
+        )
+        .unwrap();
+        assert!(ClaudeConfig::load(&path).is_ok(), "{base}");
+    }
+}
+
+/// **`api_base` is `https`**; `http` is taken under test alone and to a
+/// loopback address alone (the fix round of 2026-11-30).
+///
+/// Perturbation: take `http` to any host, and the plain origin is read.
+#[test]
+fn the_api_base_is_https_but_for_loopback_under_test() {
+    let cfg = |base: &str| ClaudeConfig {
+        socket: "/a/s.sock".into(),
+        server_uid: 1000,
+        drafts: "/a/drafts".into(),
+        state: "/a/state".into(),
+        claude: "/a/bin/claude".into(),
+        path: "/a/bin".into(),
+        api_base: base.to_owned(),
+        check_model: crate::claude::config::CHECK_MODEL.to_owned(),
+    };
+    for refused in [
+        "http://api.example/",
+        "http://10.0.0.1/",
+        "ftp://127.0.0.1/",
+        "https://api.example/v1",
+    ] {
+        assert!(cfg(refused).checked().is_err(), "{refused}");
+    }
+    for taken in [
+        "https://api.example/",
+        "http://127.0.0.1:8/",
+        "http://[::1]:8/",
+    ] {
+        assert!(cfg(taken).checked().is_ok(), "{taken}");
     }
 }

@@ -1,8 +1,9 @@
 //! **`weaver-claude`'s config** (Spec 8.4). Every location is the install's
 //! and has no default here, since a default would be a box path in the
 //! repository. The file is read without following a link, and refused
-//! where it is not a regular file or where a group or other may write it,
-//! since it names the program the service runs.
+//! where it is not a regular file, where it is owned by anyone but root or
+//! the service's own uid, or where a group or other may write it, since it
+//! names the program the service runs.
 
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -14,6 +15,9 @@ use url::Url;
 /// The API's origin, where the key's check asks. The one default: a
 /// product constant, not a box fact.
 pub const API_BASE: &str = "https://api.anthropic.com/";
+/// The model the key's token count names, which counting does not bill:
+/// the default, a product constant.
+pub const CHECK_MODEL: &str = "claude-opus-5-5";
 
 /// The largest config the service reads.
 const CONFIG_BOUND: u64 = 64 << 10;
@@ -37,16 +41,31 @@ pub struct ClaudeConfig {
     /// The API's origin, for the key's check.
     #[serde(default = "api_base")]
     pub api_base: String,
+    /// The model the key's token count names.
+    #[serde(default = "check_model")]
+    pub check_model: String,
 }
 
 fn api_base() -> String {
     API_BASE.to_owned()
 }
 
+fn check_model() -> String {
+    CHECK_MODEL.to_owned()
+}
+
 impl ClaudeConfig {
     /// **The config at `path`**, read without following a link, a regular
-    /// file no group or other may write, of at most 64 KiB.
+    /// file owned by root or this process's effective uid that no group or
+    /// other may write, of at most 64 KiB.
     pub fn load(path: &Path) -> anyhow::Result<ClaudeConfig> {
+        // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+        Self::load_owned(path, unsafe { libc::geteuid() })
+    }
+
+    /// As [`Self::load`], `own` standing for the service's uid: the seam a
+    /// test drives, since no test can make a file another uid owns.
+    pub(crate) fn load_owned(path: &Path, own: u32) -> anyhow::Result<ClaudeConfig> {
         let mut file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -54,6 +73,10 @@ impl ClaudeConfig {
             .map_err(|e| anyhow::anyhow!("the config could not be opened: {e}"))?;
         let meta = file.metadata()?;
         anyhow::ensure!(meta.is_file(), "the config is not a regular file");
+        anyhow::ensure!(
+            meta.uid() == 0 || meta.uid() == own,
+            "the config is owned by neither root nor this service, and it names the program run"
+        );
         anyhow::ensure!(
             meta.mode() & 0o022 == 0,
             "the config may be written by a group or by others, and it names the program run"
@@ -78,17 +101,34 @@ impl ClaudeConfig {
             anyhow::ensure!(path.is_absolute(), "`{name}` is not an absolute path");
         }
         anyhow::ensure!(!self.path.is_empty(), "`path` is empty");
+        anyhow::ensure!(
+            !self.check_model.is_empty()
+                && self.check_model.len() <= 128
+                && self
+                    .check_model
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)),
+            "`check_model` is a model's name: letters, digits, `-`, `.` and `_`"
+        );
         self.api_base_url()?;
         Ok(())
     }
 
-    /// The API's base as a URL: `https` or `http`, a host, no path, query,
-    /// fragment or credentials.
+    /// The API's base as a URL: `https`, a host, no path, query, fragment
+    /// or credentials. Under test alone `http` to a loopback address is
+    /// taken too, for the fake API; the key never crosses a network in the
+    /// clear.
     pub fn api_base_url(&self) -> anyhow::Result<Url> {
         let base = Url::parse(&self.api_base)?;
+        let loopback = matches!(
+            base.host(),
+            Some(url::Host::Ipv4(ip)) if ip.is_loopback()
+        ) || matches!(base.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback());
+        let scheme =
+            base.scheme() == "https" || (cfg!(test) && base.scheme() == "http" && loopback);
+        anyhow::ensure!(scheme, "`api_base` is an https origin");
         anyhow::ensure!(
-            matches!(base.scheme(), "https" | "http")
-                && base.host_str().is_some()
+            base.host_str().is_some()
                 && base.path() == "/"
                 && base.query().is_none()
                 && base.fragment().is_none()

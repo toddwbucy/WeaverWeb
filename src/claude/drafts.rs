@@ -6,8 +6,10 @@
 //! path is resolved again after its check.
 
 use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path};
 
 use sha2::{Digest, Sha256};
@@ -164,89 +166,202 @@ pub struct Print {
 /// Every regular file of the folder by its relative path.
 pub type Listing = BTreeMap<String, Print>;
 
-/// **The folder's regular files and their fingerprints**, walked without
-/// following a link, at most [`LISTING_ENTRIES`] entries and
-/// [`LISTING_DEPTH`] folders deep. What cannot be read is left out: a
-/// listing reports what a run wrote and decides nothing.
-pub fn listing(root: &Path) -> Listing {
-    let mut out = Listing::new();
-    let mut seen = 0usize;
-    let mut stack = vec![(root.to_path_buf(), String::new(), 0usize)];
-    while let Some((dir, prefix, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            seen += 1;
-            if seen > LISTING_ENTRIES {
-                return out;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let rel = if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}/{name}")
-            };
-            // `symlink_metadata` reads the entry itself, never a link's
-            // target.
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
-                continue;
-            };
-            if meta.file_type().is_dir() {
-                if depth + 1 < LISTING_DEPTH {
-                    stack.push((entry.path(), rel, depth + 1));
-                }
-            } else if meta.file_type().is_file() {
-                out.insert(
-                    rel,
-                    Print {
-                        size: meta.size(),
-                        inode: meta.ino(),
-                        mtime: meta.mtime(),
-                        mtime_nsec: meta.mtime_nsec(),
-                        ctime: meta.ctime(),
-                        ctime_nsec: meta.ctime_nsec(),
-                    },
-                );
+/// **Whether any of `names` stands at the drafts folder's root**, a link or
+/// a folder among them: the first that does.
+pub fn planted(root: &Path, names: &[&str]) -> Result<Option<String>, Refusal> {
+    let at = root_dir(root)?;
+    for name in names {
+        match at.standing(name) {
+            Ok(None) => {}
+            Ok(Some(_)) => return Ok(Some((*name).to_owned())),
+            Err(e) => {
+                return Err(Refusal::new(
+                    "unreadable",
+                    format!("the drafts folder could not be read: {e}"),
+                ));
             }
         }
     }
+    Ok(None)
+}
+
+/// A folder held by its own descriptor, opened from its parent's with
+/// `O_NOFOLLOW`, so the walk never resolves a path again or follows a link.
+struct Held(OwnedFd);
+
+impl Held {
+    /// The drafts folder itself, which may not be a link.
+    fn root(root: &Path) -> Option<Held> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(root)
+            .ok()?;
+        Some(Held(OwnedFd::from(file)))
+    }
+
+    /// `name` opened from this folder: `flags` with `O_NOFOLLOW` and
+    /// `O_CLOEXEC`.
+    fn open(&self, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
+        // SAFETY: `openat` reads the NUL-terminated name and returns a new
+        // descriptor or -1; a non-negative one is owned here alone.
+        let fd = unsafe {
+            libc::openat(
+                self.0.as_raw_fd(),
+                name.as_ptr(),
+                flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        // SAFETY: `fd` was just returned by `openat` and is owned by nothing
+        // else.
+        (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// `name`'s own status, never a link's target.
+    fn stat(&self, name: &CStr) -> Option<libc::stat> {
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `fstatat` writes one `stat` into the buffer it is given
+        // and reads the NUL-terminated name.
+        let done = unsafe {
+            libc::fstatat(
+                self.0.as_raw_fd(),
+                name.as_ptr(),
+                stat.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        // SAFETY: `fstatat` returned 0, so it filled the buffer.
+        (done == 0).then(|| unsafe { stat.assume_init() })
+    }
+
+    /// The folder's names, `.` and `..` left out, read from a duplicate of
+    /// its descriptor.
+    fn names(&self) -> Vec<CString> {
+        // SAFETY: `fcntl` duplicates the descriptor or returns -1.
+        let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        if dup < 0 {
+            return Vec::new();
+        }
+        // SAFETY: `fdopendir` takes ownership of `dup` on success.
+        let stream = unsafe { libc::fdopendir(dup) };
+        if stream.is_null() {
+            // SAFETY: `fdopendir` failed, so `dup` is still ours to close.
+            unsafe { libc::close(dup) };
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        loop {
+            // SAFETY: `readdir` on a stream `fdopendir` opened; the entry
+            // it returns is valid until the next call, and is copied out
+            // before it.
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                break;
+            }
+            // SAFETY: `d_name` is NUL-terminated within its entry.
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+            if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                names.push(name.to_owned());
+            }
+        }
+        // SAFETY: the stream is open and closed once, closing `dup`.
+        unsafe { libc::closedir(stream) };
+        names
+    }
+}
+
+/// **The folder's regular files**, walked from the folder's own descriptor
+/// with `openat` and `O_NOFOLLOW` (Spec 2.16), each by its folder's
+/// descriptor, its name and its status, at most [`LISTING_ENTRIES`] entries
+/// and [`LISTING_DEPTH`] folders deep. A link is never followed and no path
+/// is resolved again.
+fn walk(root: &Path, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
+    let Some(top) = Held::root(root) else {
+        return;
+    };
+    let mut seen = 0usize;
+    let mut stack = vec![(top, String::new(), 0usize)];
+    while let Some((dir, prefix, depth)) = stack.pop() {
+        for name in dir.names() {
+            seen += 1;
+            if seen > LISTING_ENTRIES {
+                return;
+            }
+            let Ok(text) = name.to_str() else {
+                continue;
+            };
+            let rel = if prefix.is_empty() {
+                text.to_owned()
+            } else {
+                format!("{prefix}/{text}")
+            };
+            let Some(stat) = dir.stat(&name) else {
+                continue;
+            };
+            match stat.st_mode & libc::S_IFMT {
+                libc::S_IFDIR if depth + 1 < LISTING_DEPTH => {
+                    if let Some(sub) = dir.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
+                        stack.push((Held(sub), rel, depth + 1));
+                    }
+                }
+                libc::S_IFREG => each(&dir, &name, &rel, &stat),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn print_of(stat: &libc::stat) -> Print {
+    Print {
+        size: u64::try_from(stat.st_size).unwrap_or(0),
+        inode: stat.st_ino,
+        mtime: stat.st_mtime,
+        mtime_nsec: stat.st_mtime_nsec,
+        ctime: stat.st_ctime,
+        ctime_nsec: stat.st_ctime_nsec,
+    }
+}
+
+/// **The folder's regular files and their fingerprints** ([`walk`]). What
+/// cannot be read is left out: a listing reports what a run wrote and
+/// decides nothing.
+pub fn listing(root: &Path) -> Listing {
+    let mut out = Listing::new();
+    walk(root, |_, _, rel, stat| {
+        out.insert(rel.to_owned(), print_of(stat));
+    });
     out
 }
 
 /// **What a run wrote**: each regular file whose fingerprint is new or
-/// changed since `before`, with its size and its SHA-256, read without
-/// following a link; a file past [`HASH_BOUND`] carries no digest.
+/// changed since `before`, with its size and its SHA-256, each opened from
+/// its folder's descriptor without following a link; a file past
+/// [`HASH_BOUND`] carries no digest.
 pub fn written(root: &Path, before: &Listing) -> Vec<Written> {
-    let after = listing(root);
     let mut out = Vec::new();
-    for (rel, print) in &after {
-        if before.get(rel) == Some(print) {
-            continue;
+    walk(root, |dir, name, rel, stat| {
+        let print = print_of(stat);
+        if before.get(rel) == Some(&print) {
+            return;
         }
         let sha256 = if print.size <= HASH_BOUND {
-            hashed(&root.join(rel))
+            dir.open(name, libc::O_RDONLY | libc::O_NONBLOCK)
+                .and_then(|fd| hashed(std::fs::File::from(fd)))
         } else {
             None
         };
         out.push(Written {
-            path: rel.clone(),
+            path: rel.to_owned(),
             size: print.size,
             sha256,
         });
-    }
+    });
+    out.sort_by(|a, b| a.path.cmp(&b.path));
     out
 }
 
-/// A regular file's SHA-256, opened without following a link.
-fn hashed(path: &Path) -> Option<String> {
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+/// An opened file's SHA-256, where it is a regular file within the bound.
+fn hashed(mut file: std::fs::File) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }

@@ -3,10 +3,12 @@
 //! config's `PATH`, `HOME` and `CLAUDE_CONFIG_DIR` in the state folder, the
 //! traffic switch, and exactly the one credential's variable. The message
 //! and its context go in on standard input, closed after them. The child
-//! leads a process group of its own, so the bound and a `stop` end all of
-//! it: `SIGTERM` to the group, and `SIGKILL` to it after the grace, both
-//! sent before the leader is reaped, so the group's number is never
-//! another's.
+//! leads a process group of its own, and **every end ends the whole group**
+//! before the next run is admitted: an exit, the bound and a `stop` alike.
+//! The group is sent `SIGTERM`, and `SIGKILL` once the grace passes with any
+//! member left, the leader exited or not, so a process that ignores
+//! `SIGTERM` or that the leader left behind goes with it. The group's
+//! number is held while any member stands, so it names no other group.
 
 use std::collections::VecDeque;
 use std::process::Stdio;
@@ -50,34 +52,54 @@ pub const CONFIG_DIR: &str = "claude-config";
 pub const RUN_PROMPT: &str =
     "The task and its context are on standard input. Work only in the current folder.";
 
-/// **A run's command after the program, a constant**: print mode, the
-/// built-in tools restricted to reading and writing files, the two writes
-/// pre-approved and every other call denied, every MCP tool removed, JSON
-/// out. Nothing of an ask enters it.
+/// **What Claude Code would read as instructions or code from its working
+/// folder**: project settings (whose hooks run commands), MCP servers and
+/// memory files. The run's working folder is the drafts folder, where it
+/// writes, so it may write none of these, and a send is refused while one
+/// stands ([`drafts::planted`]).
+pub const PLANTED: &[&str] = &[".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
+
+/// **A run's command after the program, a constant**: print mode; safe
+/// mode, which loads no hook, MCP server, memory file, skill or plugin and
+/// leaves the credential and the built-in tools as they are; the user's
+/// settings alone, never the working folder's; no MCP configuration but
+/// one named here, and none is; the built-in tools restricted to reading
+/// and writing files; writes pre-approved under the working folder alone,
+/// and denied to its settings, MCP and memory files; every MCP tool and
+/// every other call denied; JSON out. Nothing of an ask enters it. Not
+/// `--bare`, which reads no long-lived token.
 pub const RUN_ARGS: &[&str] = &[
     "-p",
     RUN_PROMPT,
+    "--safe-mode",
+    "--setting-sources",
+    "user",
+    "--strict-mcp-config",
     "--tools",
     "Read,Edit,Write",
     "--allowedTools",
-    "Edit,Write",
+    "Edit(./**),Write(./**)",
     "--disallowedTools",
-    "mcp__*",
+    "mcp__*,Edit(./.claude/**),Write(./.claude/**),Edit(./.mcp.json),Write(./.mcp.json),\
+     Edit(./CLAUDE.md),Write(./CLAUDE.md),Edit(./CLAUDE.local.md),Write(./CLAUDE.local.md)",
     "--permission-mode",
     "dontAsk",
     "--output-format",
     "json",
 ];
 
-/// The token's check: one turn with no tool, which spends one turn of the
-/// subscription.
+/// The token's check: one turn with no tool, under the run's safe mode and
+/// settings, which spends one turn of the subscription. With no tool to
+/// call, one turn is all it can spend.
 pub const CHECK_ARGS: &[&str] = &[
     "-p",
     "Reply with the single word ok.",
+    "--safe-mode",
+    "--setting-sources",
+    "user",
+    "--strict-mcp-config",
     "--tools",
     "",
-    "--max-turns",
-    "1",
     "--output-format",
     "json",
 ];
@@ -156,6 +178,16 @@ enum End {
 impl Runner {
     pub fn new(cfg: Arc<ClaudeConfig>, bounds: Bounds) -> Runner {
         let store = Store::new(&cfg.state);
+        match store.sweep() {
+            Ok(0) => {}
+            Ok(n) => tracing::warn!(
+                n,
+                "temporary copies of the credential a cut write left were removed"
+            ),
+            Err(e) => {
+                tracing::error!("the state folder could not be swept of temporary copies: {e}")
+            }
+        }
         Runner {
             cfg,
             bounds,
@@ -225,6 +257,14 @@ impl Runner {
     /// past a bound.
     pub fn send(self: &Arc<Self>, message: &str, context: &[Context]) -> Result<String, Refusal> {
         let body = self.body(message, context)?;
+        if let Some(name) = drafts::planted(&self.cfg.drafts, PLANTED)? {
+            return Err(Refusal::new(
+                "planted",
+                format!(
+                    "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
+                ),
+            ));
+        }
         let stored = self.stored()?;
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).map_err(|e| Refusal::new("failed", e.to_string()))?;
@@ -321,14 +361,15 @@ impl Runner {
         (state, exit, files)
     }
 
-    /// **The child's end**: its exit, or the bound or a stop, after which
-    /// its group is sent `SIGTERM` and, past the grace, `SIGKILL`.
+    /// **The child's end**: its exit, or the bound or a stop; then, on every
+    /// end, its whole group ended ([`Runner::end_group`]).
     async fn ended(
         &self,
         child: &mut Child,
         stop: Option<oneshot::Receiver<()>>,
         bound: Duration,
     ) -> End {
+        let group = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok());
         let stop = async move {
             match stop {
                 Some(stop) => {
@@ -340,22 +381,39 @@ impl Runner {
             }
         };
         let end = tokio::select! {
-            status = child.wait() => return match status {
+            status = child.wait() => match status {
                 Ok(status) => End::Exited(status.code()),
                 Err(_) => End::Lost,
             },
             () = tokio::time::sleep(bound) => End::Cut,
             () = stop => End::Stopped,
         };
-        signal_group(child, libc::SIGTERM);
-        tokio::select! {
-            _ = child.wait() => {}
-            () = tokio::time::sleep(self.bounds.stop_grace) => {
-                signal_group(child, libc::SIGKILL);
-                let _ = child.wait().await;
-            }
-        }
+        self.end_group(child, group).await;
         end
+    }
+
+    /// **The group ended, whatever its leader did**: `SIGTERM` to it, then,
+    /// once the leader is reaped and no member stands, done; otherwise
+    /// `SIGKILL` to the group when the grace passes, the leader exited or
+    /// not, and the leader reaped.
+    async fn end_group(&self, child: &mut Child, group: Option<libc::pid_t>) {
+        let Some(group) = group else {
+            return;
+        };
+        signal_group(group, libc::SIGTERM);
+        let until = tokio::time::Instant::now() + self.bounds.stop_grace;
+        loop {
+            let reaped = matches!(child.try_wait(), Ok(Some(_)));
+            if reaped && !group_stands(group) {
+                return;
+            }
+            if tokio::time::Instant::now() >= until {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        signal_group(group, libc::SIGKILL);
+        let _ = child.wait().await;
     }
 
     /// **`run`**: a kept run's state and what it wrote.
@@ -512,7 +570,13 @@ impl Runner {
                     .cfg
                     .api_base_url()
                     .map_err(|e| Refusal::new("failed", e.to_string()))?;
-                credential::check_key(&base, &stored.value, self.bounds.check).await
+                credential::check_key(
+                    &base,
+                    &stored.value,
+                    &self.cfg.check_model,
+                    self.bounds.check,
+                )
+                .await
             }
             Kind::OauthToken => self.one_turn(&stored).await,
         };
@@ -606,18 +670,23 @@ async fn keep(mut stream: impl tokio::io::AsyncRead + Unpin, kept: Arc<Mutex<Vec
     }
 }
 
-/// `signal` sent to the child's process group, which it leads; nothing
-/// where it was reaped already.
-fn signal_group(child: &Child, signal: libc::c_int) {
-    if let Some(pid) = child.id()
-        && let Ok(pid) = libc::pid_t::try_from(pid)
-    {
-        // SAFETY: `kill` with a negative pid signals that process group; the
-        // leader is not reaped yet, so the group's number is the child's.
-        unsafe {
-            libc::kill(-pid, signal);
-        }
+/// `signal` sent to the process group `group`, the child's, which it
+/// leads. The number stays the group's while any member stands, a zombie
+/// leader not yet reaped among them, so it names no other group.
+fn signal_group(group: libc::pid_t, signal: libc::c_int) {
+    // SAFETY: `kill` with a negative pid signals that process group and
+    // touches no memory.
+    unsafe {
+        libc::kill(-group, signal);
     }
+}
+
+/// Whether any member of `group` stands: a signal of 0 reaches one (or
+/// reaches one this process may not signal).
+fn group_stands(group: libc::pid_t) -> bool {
+    // SAFETY: `kill` with signal 0 sends nothing and touches no memory.
+    let sent = unsafe { libc::kill(-group, 0) };
+    sent == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// **Claude Code spawned**: `args` after the program, in the drafts folder,

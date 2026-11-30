@@ -830,8 +830,10 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         location.as_deref(),
-        Some(format!("/setup/{setup}/build").as_str())
+        Some(format!("/setup/{setup}/confirm").as_str()),
+        "Confirm answers at once and its pane follows the transfer"
     );
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     assert_eq!(audited(s, "setup confirm").await, (1, 1, 0, 0));
     assert_eq!(count(s, "deployment_tuple").await, 1);
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "confirmed");
@@ -1090,6 +1092,30 @@ async fn confirmed_on(
     adapter: bool,
     laid: bool,
 ) -> String {
+    let (setup, version) = to_confirm(rig, reported, ada, name, adapter, laid).await;
+    let (status, body, _) = post(
+        rig,
+        ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(rig.store(), &setup).await;
+    setup
+}
+
+/// **A setup brought to Confirm** as `confirmed_on` brings it, Confirm not
+/// posted: the setup and the version Confirm names.
+pub(crate) async fn to_confirm(
+    rig: &Rig,
+    reported: &Reported,
+    ada: &str,
+    name: &str,
+    adapter: bool,
+    laid: bool,
+) -> (String, i64) {
     let s = rig.store();
     let (status, body, setup) = begin(rig.store(), ada, name).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
@@ -1134,16 +1160,7 @@ async fn confirmed_on(
     if laid {
         *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     }
-    let (status, body, _) = post(
-        rig,
-        &ada,
-        &setup,
-        "confirm",
-        &[("version", &(version + 1).to_string())],
-    )
-    .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    setup
+    (setup, version + 1)
 }
 
 /// **Confirm's post writes the tuple from the report alone**: the disks
@@ -1341,6 +1358,7 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
     assert!(!ready.contains("no adapter is picked"), "{ready}");
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "3")]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
 
     let confirmed = s.deployment_tuple(&setup).await.unwrap().unwrap();
     assert_eq!(confirmed.tuple.adapter, None);
@@ -1550,6 +1568,7 @@ async fn setup_describe_answers_the_picks_their_need_and_the_laying_once_confirm
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "4")]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     let confirmed = s.deployment_tuple(&setup).await.unwrap().unwrap();
     let laying = s.laying(&setup).await.unwrap().unwrap();
     let described = s
@@ -1702,6 +1721,7 @@ async fn setup_describe_reads_every_member_in_one_snapshot() {
         let version = s.setup(&setup).await.unwrap().unwrap().version.to_string();
         let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     };
     tokio::time::timeout(Duration::from_secs(30), changed_and_confirmed)
         .await

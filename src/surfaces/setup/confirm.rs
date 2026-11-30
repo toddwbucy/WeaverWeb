@@ -19,11 +19,24 @@
 //! 2. The tuple's identity is minted.
 //! 3. The admin gate writes its one refusal record.
 //! 4. The setup must stand, open, and every member must be read. A member
-//!    unread is refused, naming it and recording nothing.
-//! 5. The audited write reads every member again inside its transaction and
-//!    writes the tuple from what it read.
+//!    unread is refused, naming it and recording nothing. **The agent's
+//!    admin connection must take the transfer** (Spec 6.2, step 2): not
+//!    live, or taking none, is refused saying so, recording nothing, as is
+//!    a post while the setup's transfer runs.
+//! 5. In a task the request cannot cut: the first record, the transfer's
+//!    row begun `running` (one per setup, step 5), the plan described for
+//!    the agent's admin credential, and the transfer asked. The page answers
+//!    at once and lands on Confirm, whose pane re-fetches the transfer's
+//!    progress.
+//! 6. **The tuple is written only once the transfer's end is landed `done`**
+//!    (step 4), every file on the models disk and matching: the audited
+//!    write reads every member again inside its transaction, under the
+//!    version the post named, re-checking the poster's live admin grant and
+//!    that they are enabled but not their session (the election of
+//!    2026-11-29), and writes the tuple from what it read. Any other end writes the first record's
+//!    `failed` outcome, and the setup stays open.
 //!
-//! It lands on the build page.
+//! Once confirmed, the pane's fragment leads to the build page.
 
 use askama::Template;
 use axum::Router;
@@ -37,13 +50,18 @@ use super::refusal::{Here, on_the_page};
 use super::{
     Frame, MALFORMED_SETUP, Page, Seams, declaration_read, declaration_state, frame, landed, when,
 };
-use crate::box_report::{BoxMembers, gib};
+use crate::box_report::{BoxMembers, BoxReports, gib};
+use crate::link::listener::{TransferAskError, TransferOffer};
+use crate::link::transfers::{TransferAsk, TransferEnd};
 use crate::store::Store;
 use crate::store::admin::Refusal;
+use crate::store::admin::no_transfer_words;
 use crate::store::audit::Target;
 use crate::store::identity::is_setup_id;
+use crate::store::key::AgentId;
 use crate::store::tuple::{Members, Model};
-use crate::surfaces::admin::{fault, first_of, refused, settled, step_four, writer};
+use crate::surfaces::admin::{NOT_AN_ADMIN, fault, first_of, refused, settled, step_four, writer};
+use crate::surfaces::gate::Session;
 
 /// Confirm's action, as its audit records name it.
 const ACTION: &str = "setup confirm";
@@ -51,33 +69,45 @@ const ACTION: &str = "setup confirm";
 pub(super) fn routes(seams: &Seams) -> Router<Store> {
     let page_seams = seams.clone();
     let confirm_seams = seams.clone();
-    Router::new().route(
-        "/setup/{setup}/confirm",
-        get(
-            move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
-                let seams = page_seams.clone();
-                async move { page(store, &seams, headers, &setup).await }
-            },
+    let transfer_seams = seams.clone();
+    Router::new()
+        .route(
+            "/setup/{setup}/confirm/transfer",
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
+                    let seams = transfer_seams.clone();
+                    async move { transfer_fragment(store, &seams, headers, &setup).await }
+                },
+            ),
         )
-        .post(
-            move |State(store): State<Store>,
-                  headers: HeaderMap,
-                  Path(setup): Path<String>,
-                  fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
-                let seams = confirm_seams.clone();
-                async move {
-                    let answer = match fields {
-                        Ok(Form(fields)) => {
-                            confirm(store.clone(), &seams, headers.clone(), &setup, fields).await
-                        }
-                        Err(rejected) => rejected.into_response(),
-                    };
-                    let here = Here::Setup(Page::Confirm);
-                    on_the_page(store, &seams, headers, &setup, here, answer).await
-                }
-            },
-        ),
-    )
+        .route(
+            "/setup/{setup}/confirm",
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
+                    let seams = page_seams.clone();
+                    async move { page(store, &seams, headers, &setup).await }
+                },
+            )
+            .post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(setup): Path<String>,
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
+                    let seams = confirm_seams.clone();
+                    async move {
+                        let answer = match fields {
+                            Ok(Form(fields)) => {
+                                confirm(store.clone(), &seams, headers.clone(), &setup, fields)
+                                    .await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        let here = Here::Setup(Page::Confirm);
+                        on_the_page(store, &seams, headers, &setup, here, answer).await
+                    }
+                },
+            ),
+        )
 }
 
 // ---- the page ----
@@ -393,6 +423,169 @@ struct ConfirmPage {
     confirmed: Option<ConfirmedView>,
     /// Why Confirm holds, each member unread, where it does.
     unread: Vec<String>,
+    /// The setup's latest transfer, where one was asked.
+    transfer: Option<TransferView>,
+    /// Whether it runs, which holds Confirm's form back.
+    transfer_running: bool,
+    /// Whether the agent's admin-con takes the transfer, in words, where
+    /// it does not.
+    offer: Option<String>,
+}
+
+/// **The setup's latest transfer as the pane draws it** (Spec 6.2, step
+/// 3): one row per file, a bar while it runs and its result once it ended.
+struct TransferView {
+    setup_id: String,
+    /// Whether the pane re-fetches it.
+    polls: bool,
+    running: bool,
+    state: &'static str,
+    hue: &'static str,
+    reason: Option<String>,
+    rows: Vec<TransferRow>,
+}
+
+/// One file of a transfer.
+struct TransferRow {
+    name: String,
+    size: String,
+    /// Its bar, while the transfer runs.
+    progress: Option<super::models::Progress>,
+    /// `found`, `pulled` or `failed`, once it ended.
+    result: Option<String>,
+    hue: &'static str,
+    reason: Option<String>,
+}
+
+/// **How long a `done` transfer of an open setup is re-fetched**, for the
+/// tuple's write that follows it: past this, the pane stops and says to
+/// Confirm again.
+const TUPLE_WAIT_SECS: i64 = 30;
+
+/// **The setup's latest transfer, drawn** (Spec 6.2, step 3): running, each
+/// file's progress as admin-con last sent it; ended, each file's row as the
+/// store holds it.
+async fn transfer_view(
+    store: &Store,
+    transfers: &dyn TransferAsk,
+    setup: &crate::store::setup::Setup,
+) -> anyhow::Result<Option<TransferView>> {
+    use crate::link::frames::transfer_result;
+    let Some(t) = store.transfer_of(&setup.setup_id).await? else {
+        return Ok(None);
+    };
+    let running = t.state == "running";
+    let rows = if running {
+        let agent = setup
+            .paired
+            .as_ref()
+            .and_then(|(agent, _)| agent.parse::<AgentId>().ok());
+        agent
+            .and_then(|agent| transfers.progress(&agent))
+            .filter(|(transfer, _)| *transfer == t.transfer_id)
+            .map(|(_, files)| files)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| TransferRow {
+                name: format!("blob {}", &f.blob[..f.blob.len().min(16)]),
+                size: crate::surfaces::hugging_face::bytes(f.bytes),
+                progress: Some(super::models::Progress::of(f.done, f.bytes)),
+                result: None,
+                hue: "hold",
+                reason: None,
+            })
+            .collect()
+    } else {
+        t.files
+            .iter()
+            .map(|f| TransferRow {
+                name: f.path.clone(),
+                size: crate::surfaces::hugging_face::bytes(f.bytes),
+                progress: None,
+                result: Some(f.result.clone()),
+                hue: if f.result == transfer_result::FAILED {
+                    "fail"
+                } else {
+                    "ok"
+                },
+                reason: f.reason.clone(),
+            })
+            .collect()
+    };
+    let (state, hue) = match t.state.as_str() {
+        "running" => ("running", "hold"),
+        "done" => ("done", "ok"),
+        "failed" => ("failed", "fail"),
+        _ => ("ended", "fail"),
+    };
+    let waits_for_tuple = t.state == "done"
+        && setup.state == "open"
+        && t.finished_at
+            .is_some_and(|at| chrono::Utc::now() - at < chrono::Duration::seconds(TUPLE_WAIT_SECS));
+    Ok(Some(TransferView {
+        setup_id: setup.setup_id.clone(),
+        polls: running || waits_for_tuple,
+        running,
+        state,
+        hue,
+        reason: t.reason,
+        rows,
+    }))
+}
+
+#[derive(Template)]
+#[template(path = "setup_confirm_transfer.html")]
+struct TransferFragment {
+    transfer: Option<TransferView>,
+}
+
+/// **The transfer's fragment**, re-fetched every 3 seconds while it runs
+/// (Spec 6.2, step 3), read without refreshing the session's last use, as
+/// the downloads' fragment is. A confirmed setup leads to the build page;
+/// an ended transfer answers 286, which stops the re-fetch.
+async fn transfer_fragment(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+) -> Response {
+    if !is_setup_id(setup_id) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    let session =
+        match crate::surfaces::gate::session_in_background(&store, &seams.policy, &headers).await {
+            Ok(Some(session)) => session,
+            Ok(None) => return crate::surfaces::record::NoSession.into_response(),
+            Err(e) => return fault(e),
+        };
+    match store.is_admin(&session.person_id).await {
+        Ok(true) => {}
+        Ok(false) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
+        Err(e) => return fault(e),
+    }
+    let setup = match store.setup(setup_id).await {
+        Ok(Some(setup)) if setup.paired.is_none() => return refused(&Refusal::SetupUnpaired),
+        Ok(Some(setup)) => setup,
+        Ok(None) => return refused(&Refusal::NoSuchSetup),
+        Err(e) => return fault(e),
+    };
+    if setup.state == "confirmed" {
+        let build = format!("/setup/{setup_id}/build");
+        return (StatusCode::OK, [("HX-Redirect", build)]).into_response();
+    }
+    let transfer = match transfer_view(&store, seams.transfers.as_ref(), &setup).await {
+        Ok(transfer) => transfer,
+        Err(e) => return fault(e),
+    };
+    let status = if transfer.as_ref().is_some_and(|t| t.polls) {
+        StatusCode::OK
+    } else {
+        StatusCode::from_u16(super::models::POLL_STOPS).expect("286 is a status")
+    };
+    match (TransferFragment { transfer }).render() {
+        Ok(html) => (status, Html(html)).into_response(),
+        Err(e) => fault(e),
+    }
 }
 
 pub(super) async fn page(
@@ -460,6 +653,30 @@ pub(super) async fn page(
             m.change = Some(format!("/pair/{}", setup.setup_id));
         }
     }
+    let (transfer, offer) = if setup.state == "open" {
+        let transfer = match transfer_view(&store, seams.transfers.as_ref(), &setup).await {
+            Ok(transfer) => transfer,
+            Err(e) => return fault(e),
+        };
+        let agent = setup
+            .paired
+            .as_ref()
+            .and_then(|(agent, _)| agent.parse::<AgentId>().ok());
+        let offer = agent.and_then(|agent| match seams.transfers.offer(&agent) {
+            TransferOffer::Offered => None,
+            TransferOffer::NotConnected => Some(
+                "The agent's admin link is down: Confirm copies nothing until admin-con is connected."
+                    .to_owned(),
+            ),
+            TransferOffer::NotOffered(word) => Some(format!(
+                "The agent's admin-con takes no transfer: {}. Set its models directory and restart it, or copy the model by hand with admin-con setup pull at the appliance's console.",
+                no_transfer_words(word.as_deref())
+            )),
+        });
+        (transfer, offer)
+    } else {
+        (None, None)
+    };
     let rendered = ConfirmPage {
         here: "declarations",
         who: session.name.clone(),
@@ -470,6 +687,9 @@ pub(super) async fn page(
         members: members_shown,
         confirmed,
         unread,
+        transfer_running: transfer.as_ref().is_some_and(|t| t.running),
+        transfer,
+        offer,
     }
     .render();
     match rendered {
@@ -535,27 +755,196 @@ async fn confirm(
         }
         Err(e) => return fault(e),
     }
-    let (setup_id, boxes) = (setup_id.to_owned(), seams.boxes.clone());
+    // **The transfer must be takeable** (Spec 6.2, step 2), refused with no
+    // record before the first, as a member unread is.
+    let Some(agent) = setup
+        .paired
+        .as_ref()
+        .and_then(|(agent, _)| agent.parse::<AgentId>().ok())
+    else {
+        return refused(&Refusal::SetupUnpaired);
+    };
+    match seams.transfers.offer(&agent) {
+        TransferOffer::Offered => {}
+        TransferOffer::NotConnected => return refused(&Refusal::AdminLinkDown),
+        TransferOffer::NotOffered(word) => return refused(&Refusal::TransferNotOffered(word)),
+    }
+    // **One transfer per setup** (step 5): a post while one runs is refused
+    // here with no record; the row's index refuses a post that races it.
+    match store.transfer_of(setup_id).await {
+        Ok(Some(t)) if t.state == "running" => return refused(&Refusal::TransferRunning),
+        Ok(_) => {}
+        Err(e) => return fault(e),
+    }
+    let transfer_id = match store.mint_key("tr").await {
+        Ok(transfer_id) => transfer_id,
+        Err(e) => return fault(e),
+    };
+    let (setup_id, boxes, transfers) = (
+        setup_id.to_owned(),
+        seams.boxes.clone(),
+        seams.transfers.clone(),
+    );
     step_four(&seams.policy, async move {
         let first = match first_of(&store, &session, Target::Setup(&setup_id), ACTION).await {
             Ok(first) => first,
             Err(answer) => return answer,
         };
-        let written = store
-            .confirm(
-                &session.person_id,
-                session.session_id,
-                &first,
-                &setup_id,
-                version,
-                &tuple_id,
-                boxes.as_ref(),
-            )
-            .await;
-        settled(&store, &first, &written).await;
-        landed(written, &setup_id, Page::Build)
+        let asked = ask(
+            &store,
+            transfers.as_ref(),
+            &session,
+            &agent,
+            &setup_id,
+            &transfer_id,
+        )
+        .await;
+        let end = match asked {
+            Ok(Ok(end)) => end,
+            Ok(Err(refusal)) => {
+                let written: anyhow::Result<Result<(), Refusal>> = Ok(Err(refusal));
+                settled(&store, &first, &written).await;
+                return landed(written, &setup_id, Page::Confirm);
+            }
+            Err(e) => {
+                let written: anyhow::Result<Result<(), Refusal>> = Err(e);
+                settled(&store, &first, &written).await;
+                return landed(written, &setup_id, Page::Confirm);
+            }
+        };
+        // **The page answers at once** (step 3); the tuple waits for the
+        // transfer's end in a task of its own, which nothing cuts.
+        let finishing = Finishing {
+            store: store.clone(),
+            session,
+            first,
+            setup_id: setup_id.clone(),
+            version,
+            tuple_id,
+            transfer_id,
+            boxes,
+        };
+        tokio::spawn(finishing.after(end));
+        landed(Ok(Ok(())), &setup_id, Page::Confirm)
     })
     .await
+}
+
+/// **The transfer begun and asked** (Spec 6.2, step 2), the first record
+/// already written: the row begun `running`, refused where one runs; the
+/// plan described for the agent's admin credential; the ask. A transfer
+/// begun and not asked is ended at once, saying why.
+async fn ask(
+    store: &Store,
+    transfers: &dyn TransferAsk,
+    session: &Session,
+    agent: &AgentId,
+    setup_id: &str,
+    transfer_id: &str,
+) -> anyhow::Result<Result<tokio::sync::oneshot::Receiver<TransferEnd>, Refusal>> {
+    if store
+        .begin_transfer(transfer_id, setup_id, &session.person_id)
+        .await?
+        .is_err()
+    {
+        return Ok(Err(Refusal::TransferRunning));
+    }
+    let not_asked = |why: String| async move {
+        store.end_transfer(transfer_id, &why).await?;
+        anyhow::Ok(Err(Refusal::TransferNotAsked(why)))
+    };
+    let Some(fingerprint) = store.admin_fingerprint(agent).await? else {
+        return not_asked("the agent is not in the register".to_owned()).await;
+    };
+    let described = match store.described(agent, &fingerprint).await? {
+        Ok(described) => described,
+        Err(refusal) => {
+            return not_asked(format!(
+                "the setup could not be described: {}",
+                refusal.as_str()
+            ))
+            .await;
+        }
+    };
+    match transfers.ask(agent, setup_id, transfer_id, described) {
+        Ok(end) => Ok(Ok(end)),
+        Err(e) => {
+            let refusal = match e {
+                TransferAskError::NotConnected => Refusal::AdminLinkDown,
+                TransferAskError::NotOffered(word) => Refusal::TransferNotOffered(word),
+                TransferAskError::Running => Refusal::TransferRunning,
+            };
+            store
+                .end_transfer(transfer_id, &refusal.to_string())
+                .await?;
+            Ok(Err(refusal))
+        }
+    }
+}
+
+/// **What the tuple's write waits on the transfer's end with.**
+struct Finishing {
+    store: Store,
+    session: Session,
+    first: String,
+    setup_id: String,
+    version: i64,
+    tuple_id: String,
+    transfer_id: String,
+    boxes: std::sync::Arc<dyn BoxReports>,
+}
+
+impl Finishing {
+    /// **The transfer's end, then the tuple or the refusal** (Spec 6.2,
+    /// step 4): the tuple is written only where the transfer's row, as the
+    /// end landed it, is `done`; otherwise the first record's outcome is
+    /// `failed` and the setup stays open.
+    async fn after(self, end: tokio::sync::oneshot::Receiver<TransferEnd>) {
+        let store = &self.store;
+        let heard = end.await;
+        let landed = match heard {
+            Ok(_) => match store.transfer_state(&self.transfer_id).await {
+                Ok(landed) => landed,
+                Err(e) => {
+                    tracing::error!("transfer {}: its end was not read: {e:#}", self.transfer_id);
+                    None
+                }
+            },
+            Err(_) => {
+                let why = "the transfer's waiter was dropped before its end";
+                if let Err(e) = store.end_transfer(&self.transfer_id, why).await {
+                    tracing::error!("transfer {}: not ended: {e:#}", self.transfer_id);
+                }
+                None
+            }
+        };
+        let written = match landed {
+            Some(landed) if landed.state == "done" => {
+                store
+                    .confirm(
+                        &self.session.person_id,
+                        &self.first,
+                        &self.setup_id,
+                        self.version,
+                        &self.tuple_id,
+                        self.boxes.as_ref(),
+                    )
+                    .await
+            }
+            Some(landed) => {
+                Ok(Err(Refusal::TransferFailed(landed.reason.unwrap_or_else(
+                    || format!("the transfer ended {}", landed.state),
+                ))))
+            }
+            None => Ok(Err(Refusal::TransferFailed(
+                "its end could not be read".to_owned(),
+            ))),
+        };
+        if let Ok(Err(refusal)) = &written {
+            tracing::info!("setup {}: Confirm wrote no tuple: {refusal}", self.setup_id);
+        }
+        settled(store, &self.first, &written).await;
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,27 @@
+{#- Confirm's transfer (Spec 6.2, step 3), the pane's own and the fragment
+    it re-fetches every 3 s while the transfer runs: one row per file, its
+    bar while admin-con writes it, a <progress> element, so no script; its
+    result once the transfer ended, found (already on the disk), pulled, or
+    failed with its reason. -#}
+{%- if let Some(t) = transfer %}
+<p>Copy onto the agent's models disk: <span class="status {{ t.hue }}">{{ t.state }}</span>{% if let Some(reason) = t.reason %} <span class="note read">{{ reason }}</span>{% endif %}</p>
+{%- if t.rows.is_empty() %}
+{%- if t.running %}
+<p>Asked of admin-con; its first progress has not arrived.</p>
+{%- endif %}
+{%- else %}
+<table>
+  <thead><tr><th>File</th><th>Size</th><th>{% if t.running %}Progress{% else %}Result{% endif %}</th></tr></thead>
+  <tbody>
+  {%- for r in t.rows %}
+  <tr><td class="mono">{{ r.name }}</td><td>{{ r.size }}</td><td>{% if let Some(p) = r.progress %}{{ p.done }} of {{ p.size }}, {{ p.percent }}% <progress value="{{ p.value }}" max="{{ p.max }}">{{ p.percent }}%</progress>{% else if let Some(result) = r.result %}<span class="status {{ r.hue }}">{{ result }}</span>{% if let Some(reason) = r.reason %} <span class="note read">{{ reason }}</span>{% endif %}{% endif %}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if t.state == "done" %}
+<p>Every file stands on the models disk and matches its SHA-256. The deployment tuple is written next; if this page has not gone to the build page, Confirm again: it finds every file and writes the tuple.</p>
+{%- else if !t.running %}
+<p>Confirm again resumes the copy from what the appliance kept, and skips every file already right.</p>
+{%- endif %}
+{%- endif %}

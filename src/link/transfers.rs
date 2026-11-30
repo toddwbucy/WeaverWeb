@@ -19,6 +19,49 @@ use tokio::sync::oneshot;
 
 use crate::link::frames::{TransferFile, TransferProgress};
 
+/// **What Confirm asks of the transfer** (Spec 6.2, 8.3): whether the
+/// agent's admin connection takes one, the ask itself, and each file's
+/// progress for the page. The server's is its listener; the setup pages'
+/// tests stand a fake in for it, as they stand one in for the box's
+/// reports, so a Confirm a test posts reaches no connection it did not ask
+/// for.
+pub trait TransferAsk: Send + Sync {
+    /// Whether the agent's admin connection takes a transfer.
+    fn offer(&self, agent: &crate::store::AgentId) -> crate::link::listener::TransferOffer;
+    /// Ask the transfer of `described`'s files, the caller's first record
+    /// and the transfer's row committed before. The receiver hears its
+    /// end once the end is landed.
+    fn ask(
+        &self,
+        agent: &crate::store::AgentId,
+        setup: &str,
+        transfer: &str,
+        described: crate::link::frames::Described,
+    ) -> Result<oneshot::Receiver<TransferEnd>, crate::link::listener::TransferAskError>;
+    /// The agent's running transfer and each file's progress.
+    fn progress(&self, agent: &crate::store::AgentId) -> Option<(String, Vec<TransferProgress>)>;
+}
+
+impl TransferAsk for crate::link::listener::Listener {
+    fn offer(&self, agent: &crate::store::AgentId) -> crate::link::listener::TransferOffer {
+        self.transfer_offer(agent)
+    }
+
+    fn ask(
+        &self,
+        agent: &crate::store::AgentId,
+        setup: &str,
+        transfer: &str,
+        described: crate::link::frames::Described,
+    ) -> Result<oneshot::Receiver<TransferEnd>, crate::link::listener::TransferAskError> {
+        self.ask_transfer(agent, setup, transfer, described)
+    }
+
+    fn progress(&self, agent: &crate::store::AgentId) -> Option<(String, Vec<TransferProgress>)> {
+        self.transfer_progress(agent)
+    }
+}
+
 /// **How a transfer ended**, as the waiting Confirm hears it.
 #[derive(Debug)]
 pub enum TransferEnd {

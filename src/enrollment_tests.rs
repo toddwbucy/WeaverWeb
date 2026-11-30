@@ -106,6 +106,7 @@ async fn rig() -> Option<Rig> {
                 listener: listener.clone(),
                 authority: authority.clone(),
             }),
+            transfers: crate::confirm_transfer_tests::Stand::new(&fresh.store, None),
         }))
         // The register page, for its label.
         .merge(crate::surfaces::script_policy(
@@ -2570,6 +2571,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     let built = read(build).await;
     assert!(
         built.contains("from the deployment tuple once Confirm stands, and Confirm stands.</p>")
@@ -2760,6 +2762,7 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_with_none() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     let confirmed = s.deployment_tuple(&setup).await.unwrap().unwrap();
     assert_eq!(confirmed.tuple.adapter, None);
     assert_eq!(confirmed.tuple.base_blake3, blake3);

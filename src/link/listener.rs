@@ -7168,11 +7168,15 @@ mod transfer_tests {
     /// the bound and the two together pass it. The holds' lengths are
     /// floors: the fixed code ends at its deadline whatever they run to, and
     /// the perturbed code is caught unless a floor overruns by 800 ms. The
-    /// order the holds see makes the ending certain: a read seen means the
+    /// read hold's counted arrival makes the ending certain, never which
+    /// `select!` branch won (#268's review): a read reached means the
     /// permit came within the deadline, so the kept read ends it
-    /// `ReadStalled`; a transfer ended before its read was seen waited past
-    /// the deadline for the permit (the permit's floor overran) and ends
+    /// `ReadStalled`; no read reached means the transfer waited past the
+    /// deadline for the permit (the permit's floor overran) and ends
     /// `ReadsHeld`. Neither streams whole.
+    ///
+    /// Perturbation: end a read past the deadline `ReadsHeld`, and the
+    /// transfer whose read was reached ends with the wrong word.
     ///
     /// Perturbation: give the wait and the read a bound each, and the
     /// transfer streams whole.
@@ -7193,18 +7197,25 @@ mod transfer_tests {
         wait.arrival(1).await;
         tokio::time::sleep(Duration::from_millis(1200)).await;
         drop(held);
-        let read_seen = tokio::select! {
+        // The branch taken says nothing of the order: the read may be
+        // reached and its deadline pass before this task runs again, both
+        // branches then ready. A join result taken here is kept, never
+        // awaited again.
+        let joined = tokio::select! {
             () = read.arrival(1) => {
                 tokio::time::sleep(Duration::from_millis(1200)).await;
-                read.open();
-                true
+                None
             }
-            _ = &mut writing => false,
+            joined = &mut writing => Some(joined),
         };
         read.open();
-        let _ = writing.await;
+        match joined {
+            Some(joined) => joined.unwrap(),
+            None => writing.await.unwrap(),
+        }
         let ended = ended.await.unwrap().ended;
-        if read_seen {
+        // Counted once the writer has ended, so no arrival comes after.
+        if read.arrived() > 0 {
             assert!(matches!(ended, Ended::ReadStalled), "{ended:?}");
         } else {
             assert!(matches!(ended, Ended::ReadsHeld), "{ended:?}");

@@ -310,9 +310,12 @@ impl Puller {
     /// out of its shape or no file is asked, and by `write` where the queue
     /// is full. Every answer of `write` wakes the puller. **A pull the
     /// write replaced** is told of its cancel before the wake, so its task
-    /// stops before the new pull is dispatched: where the write landed, or
-    /// its answer was lost and it may have, and the row reads `cancelled`,
-    /// or the row could not be read back (#263's review). A cancel of a
+    /// stops before the new pull is dispatched: where the write landed and
+    /// the row reads `cancelled`, or the row could not be read back (#263's
+    /// review); and **where the write's outcome is unknown, without a
+    /// read-back** (#282's review), since its COMMIT may still be in
+    /// flight, a read-back could read the row as it stood, and the commit
+    /// would land after it with no cancel sent. A cancel of a
     /// pull that still runs stops its task once, and the pull is taken
     /// again from its partial, so a read that fails costs a resume where a
     /// skipped cancel would leave a replaced download running to its end.
@@ -348,13 +351,17 @@ impl Puller {
         if let Some(replaced) = replaced
             && !matches!(written, Ok(Err(_)))
         {
-            let cancelled = match read_back(&self.inner.store, replaced).await {
-                Ok(pull) => pull.is_some_and(|p| p.state == "cancelled"),
-                Err(e) => {
-                    tracing::warn!(
-                        "the pull {replaced} a pick replaced could not be read back, so its task is told of a cancel: {e:#}"
-                    );
-                    true
+            let cancelled = if crate::store::commit::outcome_unknown(&written) {
+                true
+            } else {
+                match read_back(&self.inner.store, replaced).await {
+                    Ok(pull) => pull.is_some_and(|p| p.state == "cancelled"),
+                    Err(e) => {
+                        tracing::warn!(
+                            "the pull {replaced} a pick replaced could not be read back, so its task is told of a cancel: {e:#}"
+                        );
+                        true
+                    }
                 }
             };
             if cancelled {

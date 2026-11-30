@@ -1009,7 +1009,8 @@ async fn a_replaced_pull_is_told_of_its_cancel_where_its_row_may_read_cancelled(
         pulls.push(pull_id);
     }
     // A pick's write: the replaced pull's row written `cancelled` as a
-    // re-pick writes it (or left live), then answered or its answer lost.
+    // re-pick writes it (or left live), then answered, or its outcome left
+    // unknown as `store::commit` leaves it.
     let replace = |write: Option<String>, answer_lost: bool| {
         let rig = &rig;
         move || async move {
@@ -1017,7 +1018,8 @@ async fn a_replaced_pull_is_told_of_its_cancel_where_its_row_may_read_cancelled(
                 cancelled_unsignalled(rig, &pull_id).await;
             }
             if answer_lost {
-                anyhow::bail!("the commit's answer was lost");
+                return Err(anyhow::Error::new(crate::store::commit::OutcomeUnknown)
+                    .context("the commit's answer was lost"));
             }
             Ok(Ok(()))
         }
@@ -1066,6 +1068,25 @@ async fn a_replaced_pull_is_told_of_its_cancel_where_its_row_may_read_cancelled(
     assert!(matches!(live, Ok(Ok(()))));
     assert_eq!(puller.cancels_signalled(), 2);
     assert_eq!(state_of(&rig, &pulls[2]).await, "queued");
+
+    // The outcome unknown and the row still live, as a COMMIT still in
+    // flight leaves it to a read-back: signalled without reading (#282's
+    // review), since the commit may land after.
+    let in_flight = puller
+        .ask_with(
+            COMMIT,
+            &[model_file()],
+            Some(&pulls[2]),
+            replace(None, true),
+        )
+        .await;
+    assert!(crate::store::commit::outcome_unknown(&in_flight));
+    assert_eq!(
+        state_of(&rig, &pulls[2]).await,
+        "queued",
+        "nothing was written"
+    );
+    assert_eq!(puller.cancels_signalled(), 3);
 }
 
 /// **A queued pull is cancelled as a running one is, and never runs**: the

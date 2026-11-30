@@ -291,7 +291,8 @@ impl DrivesBody {
                                     format!(
                                         "Its free space is under the picks' need of {}: a \
                                          warning and not a hold, since admin-con setup pull \
-                                         refuses before any byte where the room is short.",
+                                         refuses before any byte where the free space is \
+                                         short of what it has left to write.",
                                         need.shown
                                     ),
                                 ),

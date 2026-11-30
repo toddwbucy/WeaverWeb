@@ -39,6 +39,7 @@ use crate::hugging_face::cache::{Cache, Hasher, hash_from_start};
 use crate::hugging_face::{RepoId, is_commit, is_repo_path};
 use crate::link::box_line::{Printer, Status};
 use crate::link::client::{ASK_SECS, Asked, Pulled};
+use crate::link::dir_at::{Dir, Standing};
 use crate::link::frames::{Described, FromClient, Plane, Refusal, SetupAsk, ToClient};
 
 /// **The pull's pace** (Spec 8.3): the bound on each ask's answer, the
@@ -209,12 +210,60 @@ fn is_hex(text: &str, lengths: &[usize]) -> bool {
 
 /// Where a blob stands on the box before any byte.
 enum Found {
-    /// The blob stands and hashes to its SHA-256.
-    Present,
+    /// The blob stands and hashes to its SHA-256, seen as this inode at this
+    /// size and these times before it was hashed.
+    Present(Seen),
     /// A partial of this many bytes, hashed again, to resume.
     Partial(u64, Box<Hasher>),
     /// Nothing yet.
     Missing,
+}
+
+/// **What a blob was seen as** when it was hashed: its inode, size and
+/// times, so a later look finds whether it is still that file unchanged
+/// without hashing it again. A write or a mode change moves its change time,
+/// which no unprivileged writer can set back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl Seen {
+    fn of(meta: &std::fs::Metadata) -> Seen {
+        use std::os::unix::fs::MetadataExt;
+        Seen {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+/// **A `present` blob looked at again before its paths are linked** (Spec
+/// 8.3; #258's third review): step 2 hashed it, and earlier blobs may have
+/// taken hours to transfer since. Where it stands as the file step 2 saw,
+/// unchanged, it is still present and is not read again; otherwise it is
+/// found again, hashed or resumed or missing, and fetched as any other blob
+/// (a folder gone with it is missing, made again by the caller once the
+/// room is checked; the Planner's point 8 of 2026-11-30). What is left is
+/// the moment between this look and the link.
+fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::Result<Found> {
+    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
+        return Ok(Found::Missing);
+    };
+    match dir.open(&blob.name, libc::O_PATH, 0) {
+        Ok(file) if Seen::of(&file.metadata()?) == seen => return Ok(Found::Present(seen)),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    found(cache, Some(&dir), blob)
 }
 
 /// **Step 2**: the blob, where it stands, hashed; else the partial, hashed
@@ -222,37 +271,175 @@ enum Found {
 /// other bytes, is a fault, since the box never removes a file it did not
 /// write. A partial longer than its blob is this command's own and is
 /// removed.
-fn found(cache: &Cache, blob: &Blob) -> anyhow::Result<Found> {
+///
+/// **Every name is read in the blobs folder's own descriptor** (#258's
+/// second review), walked from the locked place without following a link,
+/// so a folder swapped between the walk and a read is never followed.
+/// `None` is a folder that does not stand, where nothing does.
+fn found(cache: &Cache, dir: Option<&Dir>, blob: &Blob) -> anyhow::Result<Found> {
+    let Some(dir) = dir else {
+        return Ok(Found::Missing);
+    };
     let at = cache.blob(&blob.repository, &blob.name)?;
-    match std::fs::symlink_metadata(&at) {
-        Ok(meta) if meta.is_file() => {
-            let mut file = open_nofollow(&at)?;
+    match dir.standing(&blob.name)? {
+        Some(Standing::File(_)) => {
+            let mut file = dir.open(&blob.name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            let meta = file.metadata()?;
+            anyhow::ensure!(
+                meta.is_file(),
+                "{} stands and is not a regular file",
+                at.display()
+            );
             let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
             anyhow::ensure!(
                 read == blob.bytes && hasher.finish().0 == blob.sha256,
                 "{} stands and is not the blob's bytes; it is left as it is",
                 at.display()
             );
-            return Ok(Found::Present);
+            return Ok(Found::Present(Seen::of(&meta)));
         }
-        Ok(_) => anyhow::bail!("{} stands and is not a regular file", at.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        Some(Standing::Link | Standing::Other) => {
+            anyhow::bail!("{} stands and is not a regular file", at.display())
+        }
+        None => {}
     }
     let partial = cache.incomplete(&blob.repository, &blob.name)?;
-    match std::fs::symlink_metadata(&partial) {
-        Ok(meta) if meta.is_file() => {
-            if meta.len() > blob.bytes {
-                std::fs::remove_file(&partial)?;
+    let name = partial_name(blob);
+    match dir.standing(&name)? {
+        Some(Standing::File(len)) => {
+            if len > blob.bytes {
+                remove_partial(dir, &name, &partial)?;
                 return Ok(Found::Missing);
             }
-            let mut file = open_nofollow(&partial)?;
+            let mut file = dir.open(&name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+            anyhow::ensure!(
+                file.metadata()?.is_file(),
+                "{} stands and is not a regular file",
+                partial.display()
+            );
             let (hasher, read) = hash_from_start(&mut file, blob.bytes, false)?;
             resumed(&partial, read, hasher, blob.bytes)
         }
-        Ok(_) => anyhow::bail!("{} stands and is not a regular file", partial.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Found::Missing),
-        Err(e) => Err(e.into()),
+        Some(Standing::Link | Standing::Other) => {
+            anyhow::bail!("{} stands and is not a regular file", partial.display())
+        }
+        None => Ok(Found::Missing),
+    }
+}
+
+/// A blob's partial's name in its blobs folder, the cache's own.
+fn partial_name(blob: &Blob) -> String {
+    format!("{}{}", blob.name, crate::hugging_face::cache::INCOMPLETE)
+}
+
+/// A blob's repository's blobs folder, relative to the place.
+fn blobs_rel(cache: &Cache, blob: &Blob) -> anyhow::Result<std::path::PathBuf> {
+    let rel = cache
+        .blobs(&blob.repository)
+        .strip_prefix(cache.root())
+        .map(Path::to_path_buf)
+        .map_err(|_| anyhow::anyhow!("a blobs folder outside the place"))?;
+    anyhow::ensure!(
+        rel.components().next().is_some(),
+        "a blobs folder that is the place itself"
+    );
+    Ok(rel)
+}
+
+/// **A partial of this command's removed**, the one unlink of its own
+/// partials. A test makes it fail under a folder it names, whatever the
+/// test process's privileges (#258's review: a mode does not stop a
+/// process holding `CAP_DAC_OVERRIDE`).
+fn remove_partial(dir: &Dir, name: &str, shown: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if UNLINKS_FAIL
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|under| shown.starts_with(under))
+    {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    }
+    #[cfg(not(test))]
+    let _ = shown;
+    dir.unlink(name)
+}
+
+/// The acts a test runs once between step 2's walk and its read, by the
+/// place they are for.
+#[cfg(test)]
+type AfterWalk = Vec<(std::path::PathBuf, Box<dyn FnOnce() + Send>)>;
+#[cfg(test)]
+static AFTER_WALK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: `act` runs once, the first time a pull into `into`
+/// has walked to a blobs folder and before it reads in it.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn after_walk_into(into: &Path, act: impl FnOnce() + Send + 'static) {
+    AFTER_WALK
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(test)]
+fn after_walk(into: &Path) {
+    let act = {
+        let mut acts = AFTER_WALK.lock().unwrap();
+        acts.iter()
+            .position(|(at, _)| at == into)
+            .map(|i| acts.remove(i).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
+#[cfg(test)]
+static BEFORE_RECHECK: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: `act` runs once, the first time a pull into `into`
+/// looks again at a blob step 2 found present, before it looks.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn before_recheck_into(into: &Path, act: impl FnOnce() + Send + 'static) {
+    BEFORE_RECHECK
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(test)]
+fn before_recheck(into: &Path) {
+    let act = {
+        let mut acts = BEFORE_RECHECK.lock().unwrap();
+        acts.iter()
+            .position(|(at, _)| at == into)
+            .map(|i| acts.remove(i).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
+/// The folders under which a test makes `remove_partial` fail.
+#[cfg(test)]
+static UNLINKS_FAIL: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: every partial's unlink under `under` fails until the
+/// answer is dropped.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn fail_unlinks_under(under: &Path) -> UnlinksFail {
+    UNLINKS_FAIL.lock().unwrap().push(under.to_path_buf());
+    UnlinksFail(under.to_path_buf())
+}
+
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) struct UnlinksFail(std::path::PathBuf);
+
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+impl Drop for UnlinksFail {
+    fn drop(&mut self) {
+        UNLINKS_FAIL.lock().unwrap().retain(|p| p != &self.0);
     }
 }
 
@@ -273,24 +460,66 @@ fn resumed(partial: &Path, read: u64, hasher: Hasher, bytes: u64) -> anyhow::Res
 /// stands there, or a link does, which the box replaces. Anything else, a
 /// file copied there by hand or a folder, the box did not write and never
 /// removes: a fault naming the place, which is left as it is.
-fn place_free(cache: &Cache, repository: &RepoId, wanted: &Wanted) -> anyhow::Result<()> {
+///
+/// Read in the snapshot folder's own descriptor, walked from the locked
+/// place without following a link (#258's second review); a folder that
+/// does not stand holds nothing.
+fn place_free(
+    cache: &Cache,
+    root: &Dir,
+    repository: &RepoId,
+    wanted: &Wanted,
+) -> anyhow::Result<()> {
     let place = cache.snapshot(repository, &wanted.commit, &wanted.in_snapshot)?;
-    match std::fs::symlink_metadata(&place) {
-        Ok(meta) if meta.file_type().is_symlink() => Ok(()),
-        Ok(_) => anyhow::bail!(
+    let (folder, name) = snapshot_rel(cache, &place)?;
+    let Some(dir) = root.walk(&folder, false)? else {
+        return Ok(());
+    };
+    match dir.standing(&name)? {
+        Some(Standing::Link) | None => Ok(()),
+        Some(_) => anyhow::bail!(
             "{} stands and is not a link; the box never removes a file it did not write, so it is left as it is",
             place.display()
         ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
     }
 }
 
-fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
+/// A snapshot's file's folder, relative to the place, and its name.
+fn snapshot_rel(cache: &Cache, place: &Path) -> anyhow::Result<(std::path::PathBuf, String)> {
+    let rel = place
+        .strip_prefix(cache.root())
+        .map_err(|_| anyhow::anyhow!("a snapshot's place outside the place"))?;
+    let name = rel
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| anyhow::anyhow!("a snapshot's file has no name"))?
+        .to_owned();
+    Ok((
+        rel.parent().map(Path::to_path_buf).unwrap_or_default(),
+        name,
+    ))
+}
+
+/// **A snapshot's link written** in the snapshot folder's own descriptor,
+/// walked from the locked place and made where it is missing: written
+/// under a random name and renamed over its place, as the cache's own
+/// `link` does by path.
+fn link_at(cache: &Cache, root: &Dir, blob: &Blob, wanted: &Wanted) -> anyhow::Result<()> {
+    let place = cache.snapshot(&blob.repository, &wanted.commit, &wanted.in_snapshot)?;
+    let (folder, name) = snapshot_rel(cache, &place)?;
+    let dir = root
+        .walk(&folder, true)?
+        .ok_or_else(|| anyhow::anyhow!("the snapshot's folder could not be made"))?;
+    let target = crate::hugging_face::cache::relative_target(&wanted.in_snapshot, &blob.name);
+    let mut tag = [0u8; 8];
+    getrandom::fill(&mut tag).expect("the operating system's random source answers");
+    let staged = format!(".weaver-web-link-{}", crate::store::identity::hex(&tag));
+    dir.symlink(&target, &staged)?;
+    if let Err(e) = dir.rename(&staged, &name) {
+        let _ = dir.unlink(&staged);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 /// One file's line.
@@ -328,8 +557,9 @@ struct AddressLine<'a> {
 enum Fetched {
     /// Renamed into place, with the bytes this run took.
     Placed(u64),
-    /// The digest differed: the partial is removed.
-    Mismatch(u64),
+    /// The digest differed: the partial is removed, or the removal's error
+    /// where it remains.
+    Mismatch(u64, Option<String>),
     Refused(Refusal, u64),
     Unreachable(String, u64),
     Fault(String, u64),
@@ -363,6 +593,19 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                 &format!("--into {}: {e:#}", into.display()).replace("model_cache", "--into"),
             );
         }
+    };
+    // **One writer in the place at a time** (#258's review): two runs that
+    // both plan a missing blob would append to one partial, or one would
+    // truncate what the other wrote. The lock is on the directory's own
+    // descriptor, held to the run's end and never waited for, so it leaves
+    // no file behind; a second run is refused before it reads anything.
+    let place = match lock_place(into) {
+        Ok(place) => place,
+        Err(why) => return p.ended(Status::Fault, &why),
+    };
+    let root = match Dir::of(&place) {
+        Ok(root) => root,
+        Err(e) => return p.ended(Status::Fault, &format!("--into {}: {e}", into.display())),
     };
     let address = link.config().server.clone();
     let agent = link.config().agent.clone();
@@ -432,11 +675,22 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     let mut states = Vec::with_capacity(blobs.len());
     for blob in &blobs {
         for wanted in &blob.paths {
-            if let Err(e) = place_free(&cache, &blob.repository, wanted) {
+            if let Err(e) = place_free(&cache, &root, &blob.repository, wanted) {
                 return p.ended(Status::Fault, &format!("{e:#}"));
             }
         }
-        match found(&cache, blob) {
+        // **No link on the way to the blob** (#258's reviews): `found`
+        // reads and may remove a partial, so a linked `models--*` or
+        // `blobs` directory would take it outside the place. The folder is
+        // walked from the locked place's descriptor, never made, so a pull
+        // short of room still writes nothing, and `found` reads in it.
+        let dir = match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
+            Ok(dir) => dir,
+            Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
+        };
+        #[cfg(test)]
+        after_walk(into);
+        match found(&cache, dir.as_ref(), blob) {
             Ok(state) => states.push(state),
             Err(e) => return p.ended(Status::Fault, &format!("{e:#}")),
         }
@@ -447,18 +701,24 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         .iter()
         .zip(&states)
         .map(|(blob, state)| match state {
-            Found::Present => 0,
+            Found::Present(_) => 0,
             Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
             Found::Missing => blob.bytes,
         })
         .sum();
-    if left > 0 {
-        for blob in &blobs {
-            if let Err(e) = cache.ensure_dir(&cache.blobs(&blob.repository)) {
-                return p.ended(Status::Fault, &format!("{e:#}"));
-            }
+    // Every blob not standing whole has its folder made, an empty one's
+    // too, though it adds nothing to the room (#258's second review's own
+    // check): its partial is made in that folder at step 4.
+    for (blob, state) in blobs.iter().zip(&states) {
+        if matches!(state, Found::Present(_)) {
+            continue;
         }
-        match Cache::free_space(into) {
+        if let Err(e) = blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, true)) {
+            return p.ended(Status::Fault, &format!("{e:#}"));
+        }
+    }
+    if left > 0 {
+        match root.free_space() {
             Ok(free) if free >= left => {}
             Ok(free) => {
                 return p.ended(
@@ -478,32 +738,89 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         }
     }
 
-    // 4 to 6. Each blob, then its paths.
+    // 4 to 6. Each blob, then its paths. What each blob still needed at
+    // step 3, so a blob fetched again after it was found present is checked
+    // against the room with every later blob's need (the code review of
+    // #258's third round).
+    let needs: Vec<u64> = blobs
+        .iter()
+        .zip(&states)
+        .map(|(blob, state)| match state {
+            Found::Present(_) => 0,
+            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+            Found::Missing => blob.bytes,
+        })
+        .collect();
     let (mut present, mut pulled, mut sent_all) = (0usize, 0usize, 0u64);
     let mut failed: Option<String> = None;
-    for (blob, state) in blobs.iter().zip(states) {
-        let fetched = match state {
-            Found::Present => None,
-            Found::Partial(held, hasher) => {
-                Some(fetch(&link, &agent, &cache, blob, held, *hasher, pace).await)
+    for (i, (blob, state)) in blobs.iter().zip(states).enumerate() {
+        let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
+            Ok(Some(dir)) => Ok(dir),
+            Ok(None) => Err(Fetched::Fault(
+                format!("{}: the blobs folder no longer stands", blob.paths[0].path),
+                0,
+            )),
+            Err(e) => Err(Fetched::Fault(format!("{e:#}"), 0)),
+        };
+        let state = match state {
+            Found::Present(seen) => {
+                #[cfg(test)]
+                before_recheck(into);
+                present_again(&cache, &root, blob, seen).and_then(|state| {
+                    let need = match &state {
+                        Found::Present(_) => return Ok(state),
+                        Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+                        Found::Missing => blob.bytes,
+                    };
+                    // The room first, then the folder, as at step 3.
+                    let left = needs[i + 1..]
+                        .iter()
+                        .try_fold(need, |sum, later| sum.checked_add(*later))
+                        .ok_or_else(|| anyhow::anyhow!("the bytes left pass a u64"))?;
+                    let free = root.free_space()?;
+                    anyhow::ensure!(
+                        free >= left,
+                        "it is gone or changed since step 2, and {} has {free} bytes free with {left} left to write; it was not fetched again",
+                        into.display()
+                    );
+                    root.walk(&blobs_rel(&cache, blob)?, true)?
+                        .ok_or_else(|| anyhow::anyhow!("the blobs folder could not be made"))?;
+                    Ok(state)
+                })
             }
-            Found::Missing => Some(
-                fetch(
-                    &link,
-                    &agent,
-                    &cache,
-                    blob,
-                    0,
-                    Hasher::new(blob.bytes, false),
-                    pace,
-                )
-                .await,
-            ),
+            other => Ok(other),
+        };
+        let fetched = match state {
+            Err(e) => Some(Fetched::Fault(
+                format!("{}: looked at again: {e:#}", blob.paths[0].path),
+                0,
+            )),
+            Ok(Found::Present(_)) => None,
+            Ok(Found::Partial(held, hasher)) => Some(match dir() {
+                Ok(dir) => fetch(&link, &agent, &cache, &dir, blob, held, *hasher, pace).await,
+                Err(fault) => fault,
+            }),
+            Ok(Found::Missing) => Some(match dir() {
+                Ok(dir) => {
+                    fetch(
+                        &link,
+                        &agent,
+                        &cache,
+                        &dir,
+                        blob,
+                        0,
+                        Hasher::new(blob.bytes, false),
+                        pace,
+                    )
+                    .await
+                }
+                Err(fault) => fault,
+            }),
         };
         let (result, sent) = match &fetched {
             None => ("present", 0),
             Some(Fetched::Placed(sent)) => ("pulled", *sent),
-            Some(Fetched::Mismatch(sent)) => ("mismatch", *sent),
+            Some(Fetched::Mismatch(sent, _)) => ("mismatch", *sent),
             Some(Fetched::Refused(_, sent)) => ("refused", *sent),
             Some(Fetched::Unreachable(_, sent)) => ("unreachable", *sent),
             Some(Fetched::Fault(_, sent)) => ("failed", *sent),
@@ -513,14 +830,9 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         for (i, wanted) in blob.paths.iter().enumerate() {
             let mut result = result;
             if placed {
-                if let Err(e) = place_free(&cache, &blob.repository, wanted).and_then(|()| {
-                    cache.link(
-                        &blob.repository,
-                        &wanted.commit,
-                        &wanted.in_snapshot,
-                        &blob.name,
-                    )
-                }) {
+                if let Err(e) = place_free(&cache, &root, &blob.repository, wanted)
+                    .and_then(|()| link_at(&cache, &root, blob, wanted))
+                {
                     p.reason(&format!("linking {}: {e:#}", wanted.path));
                     result = "failed";
                     failed.get_or_insert_with(|| format!("{} could not be linked", wanted.path));
@@ -543,13 +855,34 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
             }
         }
         match fetched {
-            Some(Fetched::Mismatch(_)) => {
-                let why = format!(
-                    "{}: its bytes do not hash to describe's SHA-256; the partial is removed",
-                    blob.paths[0].path
-                );
+            Some(Fetched::Mismatch(_, ref unremoved)) => {
+                let why = match unremoved {
+                    None => format!(
+                        "{}: its bytes do not hash to describe's SHA-256; the partial is removed",
+                        blob.paths[0].path
+                    ),
+                    Some(e) => format!(
+                        "{}: its bytes do not hash to describe's SHA-256; the partial {} remains: {e}",
+                        blob.paths[0].path,
+                        cache
+                            .incomplete(&blob.repository, &blob.name)
+                            .map(|at| at.display().to_string())
+                            .unwrap_or_default()
+                    ),
+                };
                 p.reason(&why);
                 failed.get_or_insert(why);
+            }
+            // **A fault already met keeps its precedence** (#258's review): a
+            // later refusal or an unreachable console ends the run, and the
+            // run ends `fault` naming the first.
+            Some(Fetched::Refused(reason, _)) if failed.is_some() => {
+                p.reason(&format!("then refused {}", reason.as_str()));
+                return p.ended(Status::Fault, failed.as_deref().unwrap_or_default());
+            }
+            Some(Fetched::Unreachable(why, _)) if failed.is_some() => {
+                p.reason(&why);
+                return p.ended(Status::Fault, failed.as_deref().unwrap_or_default());
             }
             Some(Fetched::Refused(reason, _)) => {
                 return p.outcome(
@@ -595,6 +928,7 @@ async fn fetch(
     link: &crate::link::client::Link,
     agent: &str,
     cache: &Cache,
+    dir: &Dir,
     blob: &Blob,
     mut held: u64,
     mut hasher: Hasher,
@@ -628,8 +962,17 @@ async fn fetch(
         };
         let mut serving = match link.pull_within(ask, pace.ask).await {
             Pulled::Serving(serving) => serving,
+            // **`already_connected` is a setback too** (#258's review): the
+            // console holds a setup claim until its connection's writer ends,
+            // after the last byte, so this run's own describe or last file
+            // can still hold it when the next ask arrives. A run beside
+            // admin-con's own connection is refused at its describe, before
+            // any pull, so the guard against two admin sessions stands.
             Pulled::Asked(Asked::Answer(ToClient::Refusal { reason }))
-                if matches!(reason, Refusal::Busy | Refusal::StoreUnavailable) =>
+                if matches!(
+                    reason,
+                    Refusal::Busy | Refusal::StoreUnavailable | Refusal::AlreadyConnected
+                ) =>
             {
                 if let Some(why) = setback(format!("refused {reason}"), &mut setbacks) {
                     return Fetched::Fault(why, sent);
@@ -674,7 +1017,7 @@ async fn fetch(
                 sent,
             );
         }
-        let mut file = match open_partial(&partial, held) {
+        let mut file = match open_partial(dir, &partial_name(blob), held) {
             Ok(file) => tokio::fs::File::from_std(file),
             Err(e) => return Fetched::Fault(format!("{}: {e}", partial.display()), sent),
         };
@@ -719,15 +1062,21 @@ async fn fetch(
             return Fetched::Fault(format!("syncing {}: {e}", partial.display()), sent);
         }
     }
-    if hasher.finish().0 != blob.sha256 {
-        let _ = std::fs::remove_file(&partial);
-        return Fetched::Mismatch(sent);
+    // **An empty blob has a partial too** (#258's review): no byte
+    // crossed, so the loop made none, and the rename needs one.
+    if blob.bytes == 0
+        && let Err(e) = open_partial(dir, &partial_name(blob), 0)
+    {
+        return Fetched::Fault(format!("{}: {e}", partial.display()), sent);
     }
-    let place = match cache.blob(&blob.repository, &blob.name) {
-        Ok(place) => place,
-        Err(e) => return Fetched::Fault(format!("{e:#}"), sent),
-    };
-    if let Err(e) = std::fs::rename(&partial, &place) {
+    if hasher.finish().0 != blob.sha256 {
+        let unremoved = remove_partial(dir, &partial_name(blob), &partial)
+            .err()
+            .filter(|e| e.kind() != std::io::ErrorKind::NotFound)
+            .map(|e| e.to_string());
+        return Fetched::Mismatch(sent, unremoved);
+    }
+    if let Err(e) = dir.rename(&partial_name(blob), &blob.name) {
         return Fetched::Fault(
             format!("renaming {} into place: {e}", partial.display()),
             sent,
@@ -738,13 +1087,17 @@ async fn fetch(
 
 /// **The partial, opened to append at `held`**, without following a link:
 /// created where `held` is 0, and checked to hold exactly `held` bytes, so
-/// no byte lands at another offset than the console served.
-fn open_partial(partial: &Path, held: u64) -> std::io::Result<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .append(true)
-        .create(held == 0)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(partial)?;
+/// no byte lands at another offset than the console served. **Opened
+/// without waiting** (`O_NONBLOCK`), so a FIFO raced in at its name fails
+/// the open, or is refused as not a regular file, and never blocks the
+/// runtime.
+pub(crate) fn open_partial(dir: &Dir, name: &str, held: u64) -> std::io::Result<std::fs::File> {
+    let create = if held == 0 { libc::O_CREAT } else { 0 };
+    let file = dir.open(
+        name,
+        libc::O_WRONLY | libc::O_APPEND | libc::O_NONBLOCK | create,
+        0o666,
+    )?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(std::io::Error::other("the partial is not a regular file"));
@@ -760,6 +1113,32 @@ fn open_partial(partial: &Path, held: u64) -> std::io::Result<std::fs::File> {
         }
     }
     Ok(file)
+}
+
+/// **The place locked for one run**: an exclusive `flock` on the
+/// directory's own descriptor, opened without following a link, taken
+/// without waiting. Dropped, the descriptor closes and the lock goes.
+fn lock_place(into: &Path) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    let place = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(into)
+        .map_err(|e| format!("--into {}: {e}", into.display()))?;
+    // SAFETY: `flock` on a descriptor this function owns, open for the
+    // call's length.
+    if unsafe { libc::flock(place.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(if e.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            format!(
+                "another pull runs into {}; nothing was read or written",
+                into.display()
+            )
+        } else {
+            format!("locking --into {}: {e}", into.display())
+        });
+    }
+    Ok(place)
 }
 
 fn ordinal(n: u32) -> String {

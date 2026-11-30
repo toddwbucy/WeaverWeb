@@ -281,21 +281,40 @@ mod tests {
     ///
     /// Perturbations (measured 2026-11-29): name the socket directories as
     /// [`tempdir`]'s, and the bind fails, the path past its bound; join
-    /// `trace.sock` again in the fake relay, and the guard names it.
+    /// `trace.sock` again in the fake relay, and the guard names it. Run
+    /// with a temporary root of 84 bytes, or one ending in `/`, the older
+    /// padding panicked (measured 2026-11-29); this one binds at 86 and 85.
     #[test]
     fn a_tests_socket_binds_under_a_temporary_root_of_85_bytes() {
-        // A root padded to 85 bytes in a directory of the run's, or the
-        // run's own temporary root where it is already that long.
-        let base = tempdir().unwrap();
-        let length = base.path().as_os_str().len();
-        let root = if length + 2 <= 85 {
-            let root = base.path().join("r".repeat(85 - length - 1));
-            std::fs::create_dir(&root).unwrap();
-            root
+        // **A root padded to 85 bytes directly under the run's temporary
+        // root** wherever that root is shorter (#258's review: padding
+        // under a `tempdir` of its own fell back to the bare root when
+        // that root was 53 to 84 bytes), owned so it goes with the test;
+        // the run's own temporary root where it is already that long.
+        // **A trailing `/` is dropped** (the Planner's note of 2026-11-29),
+        // so the length counted is the path's, and the padding's name is
+        // one character at least: a root of exactly 84 bytes would ask for
+        // an empty name, so it pads to 86, within the socket directory's
+        // bound of 87.
+        let temporary: std::path::PathBuf = std::env::temp_dir().components().collect();
+        let length = temporary.as_os_str().len();
+        let name = 85usize.saturating_sub(length + 1).max(1);
+        let padded = (length < 85).then(|| {
+            tempfile::Builder::new()
+                .prefix("")
+                .rand_bytes(name)
+                .tempdir_in(&temporary)
+                .unwrap()
+        });
+        let root = padded
+            .as_ref()
+            .map_or(temporary.clone(), |padded| padded.path().to_owned());
+        let expected = if length < 85 {
+            length + 1 + name
         } else {
-            std::env::temp_dir()
+            length
         };
-        assert!(root.as_os_str().len() >= 85, "{}", root.display());
+        assert_eq!(root.as_os_str().len(), expected, "{}", root.display());
         let dir = socket_dir_in(&root).unwrap();
         let socket = dir.path().join(SOCKET);
         let bound = std::os::unix::net::UnixListener::bind(&socket);

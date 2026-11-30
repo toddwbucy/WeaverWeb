@@ -1788,8 +1788,13 @@ async fn a_revoke_notified_during_a_reconnect_sweep_closes_at_once() {
 /// fetches it, and links a path that reads the part's bytes, `pulled`, the
 /// other blob `present` and not sent.
 ///
-/// Perturbation: link a present blob without looking again, and the path
-/// is linked to nothing and counted `present`.
+/// Then the whole blobs folder is removed before step 4: the folder is made
+/// again and both blobs are fetched, `done` (the code review of #258's third
+/// round).
+///
+/// Perturbations: link a present blob without looking again, and the path
+/// is linked to nothing and counted `present`; look again without making
+/// the folder, and the second pull ends `fault`.
 #[tokio::test]
 async fn a_present_blob_gone_before_its_link_is_pulled_again() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
@@ -1821,4 +1826,104 @@ async fn a_present_blob_gone_before_its_link_is_pulled_again() {
         through_snapshot(cache.path(), &commit, &path),
         "the path reads the part's bytes"
     );
+    let folder = blob_at(into.path(), &blob).parent().unwrap().to_path_buf();
+    crate::link::setup_pull::before_recheck_into(into.path(), move || {
+        std::fs::remove_dir_all(&folder).unwrap();
+    });
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    assert!(
+        files(&lines).iter().all(|l| l["result"] == "pulled"),
+        "{lines:?}"
+    );
+    assert_eq!(rig.listener().transfers_served(), 5, "both blobs again");
+    for (path, _, _, _) in &want {
+        assert_eq!(
+            through_snapshot(into.path(), &commit, path),
+            through_snapshot(cache.path(), &commit, path),
+        );
+    }
+}
+
+/// **The listener's stop takes a running sweep with it** (the code review of
+/// #258's third round): with the reconnect sweep holding its read three
+/// seconds, the stop returns within two seconds and the sweep's task has
+/// ended by then, so no teardown of it is written after the lock goes.
+///
+/// Perturbation: leave the sweep's task out of the stop, and it runs on
+/// after the stop returns.
+#[tokio::test]
+async fn the_listeners_stop_takes_a_running_sweep_with_it() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let entered = rig.listener().sweep_read_entered();
+    rig.listener().delay_sweep_reads(3000);
+    rig.listener().lose_revocation_channel();
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("the reconnect sweep began its read");
+    assert!(rig.listener().sweeping());
+    let started = std::time::Instant::now();
+    rig.listener().stop().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        !rig.listener().sweeping(),
+        "the sweep runs on past the stop"
+    );
+    drop(serving);
+}
+
+/// **A row a sweep fails again while the worker reads it is kept** (the
+/// code review of #258's third round): with a box holding a transfer open,
+/// the sweep's read failing once so its retry worker reads the row, and that
+/// worker's read answering `live` but held a second before it is acted on,
+/// the credential is revoked behind the listener's back and a second sweep
+/// fails the row again during the hold; the worker settles its own read and
+/// still keeps the row the second sweep failed, reads it again and frees the
+/// permit within two seconds of the hold's start (the rig's silence bound,
+/// which would free it too, comes later).
+///
+/// Perturbation: let a sweep that finds the row waiting leave it as it is,
+/// as before, and the worker removes it as settled while the permit is held.
+#[tokio::test]
+async fn a_row_failed_again_while_the_worker_reads_it_is_kept() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, dirs, serving)) = transfer_in_flight(&base).await else {
+        return;
+    };
+    let config = std::fs::read_to_string(dirs[0].path().join("admin-con.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let agent = config["agent_id"].as_str().unwrap().to_owned();
+    let entered = rig.listener().sweep_read_entered();
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    rig.listener().delay_sweep_reads(1000);
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("the worker's read began its hold");
+    let held = std::time::Instant::now();
+    rig.listener().delay_sweep_reads(0);
+    sqlx::query(
+        "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
+    )
+    .bind(&agent)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+    rig.listener().fail_sweep_reads(1);
+    rig.listener().sweep_revoked().await;
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT {
+        assert!(
+            held.elapsed() < Duration::from_secs(2),
+            "the permit is still held two seconds after the worker's read"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(serving);
 }

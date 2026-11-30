@@ -249,12 +249,14 @@ impl Seen {
 /// 8.3; #258's third review): step 2 hashed it, and earlier blobs may have
 /// taken hours to transfer since. Where it stands as the file step 2 saw,
 /// unchanged, it is still present and is not read again; otherwise it is
-/// found again, hashed or resumed or missing, and fetched as any other blob.
-/// What is left is the moment between this look and the link.
+/// found again, hashed or resumed or missing, and fetched as any other blob,
+/// its folder made again where it went with it (the code review of #258's
+/// third round). What is left is the moment between this look and the
+/// link.
 fn present_again(cache: &Cache, root: &Dir, blob: &Blob, seen: Seen) -> anyhow::Result<Found> {
-    let Some(dir) = root.walk(&blobs_rel(cache, blob)?, false)? else {
-        return Ok(Found::Missing);
-    };
+    let dir = root
+        .walk(&blobs_rel(cache, blob)?, true)?
+        .ok_or_else(|| anyhow::anyhow!("the blobs folder could not be made"))?;
     match dir.open(&blob.name, libc::O_PATH, 0) {
         Ok(file) if Seen::of(&file.metadata()?) == seen => return Ok(Found::Present(seen)),
         Ok(_) => {}
@@ -736,10 +738,22 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
         }
     }
 
-    // 4 to 6. Each blob, then its paths.
+    // 4 to 6. Each blob, then its paths. What each blob still needed at
+    // step 3, so a blob fetched again after it was found present is checked
+    // against the room with every later blob's need (the code review of
+    // #258's third round).
+    let needs: Vec<u64> = blobs
+        .iter()
+        .zip(&states)
+        .map(|(blob, state)| match state {
+            Found::Present(_) => 0,
+            Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+            Found::Missing => blob.bytes,
+        })
+        .collect();
     let (mut present, mut pulled, mut sent_all) = (0usize, 0usize, 0u64);
     let mut failed: Option<String> = None;
-    for (blob, state) in blobs.iter().zip(states) {
+    for (i, (blob, state)) in blobs.iter().zip(states).enumerate() {
         let dir = || match blobs_rel(&cache, blob).and_then(|rel| root.walk(&rel, false)) {
             Ok(Some(dir)) => Ok(dir),
             Ok(None) => Err(Fetched::Fault(
@@ -752,7 +766,21 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
             Found::Present(seen) => {
                 #[cfg(test)]
                 before_recheck(into);
-                present_again(&cache, &root, blob, seen)
+                present_again(&cache, &root, blob, seen).and_then(|state| {
+                    let need = match &state {
+                        Found::Present(_) => return Ok(state),
+                        Found::Partial(held, _) => blob.bytes.saturating_sub(*held),
+                        Found::Missing => blob.bytes,
+                    };
+                    let left = need + needs[i + 1..].iter().sum::<u64>();
+                    let free = root.free_space()?;
+                    anyhow::ensure!(
+                        free >= left,
+                        "it is gone or changed since step 2, and {} has {free} bytes free with {left} left to write; it was not fetched again",
+                        into.display()
+                    );
+                    Ok(state)
+                })
             }
             other => Ok(other),
         };

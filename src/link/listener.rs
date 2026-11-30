@@ -112,6 +112,10 @@ const SWEEP_RETRY_CAP: Duration = Duration::from_secs(30);
 /// a read past it counts as one that failed, and is read again.
 const SWEEP_READ_BOUND: Duration = Duration::from_secs(10);
 
+/// A row the sweep could not read: the agent, the plane and the
+/// credential's fingerprint.
+type SweepRow = (AgentId, Plane, String);
+
 /// **The sweep's retry worker's flag, lowered when the worker ends** by a
 /// panic or an early return; disarmed where the worker lowers the flag
 /// itself under the rows' lock. **Rows still waiting start a new worker**
@@ -145,7 +149,8 @@ impl Drop for SweepWorker {
 }
 
 /// **The coalesced sweep's flag, lowered when its task ends**, a panic
-/// included; disarmed where the task lowers it itself.
+/// included; disarmed where the task lowers it itself. A sweep asked for
+/// meanwhile starts another, as the retry worker's guard does.
 struct SweepRunning {
     inner: std::sync::Weak<Inner>,
     armed: bool,
@@ -153,10 +158,16 @@ struct SweepRunning {
 
 impl Drop for SweepRunning {
     fn drop(&mut self) {
-        if self.armed
-            && let Some(inner) = self.inner.upgrade()
+        if !self.armed {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        inner.sweep_running.store(false, Ordering::SeqCst);
+        if inner.sweep_again.load(Ordering::SeqCst) && tokio::runtime::Handle::try_current().is_ok()
         {
-            inner.sweep_running.store(false, Ordering::SeqCst);
+            inner.request_sweep();
         }
     }
 }
@@ -216,9 +227,11 @@ enum Ended {
     Unread(String),
     /// The `serving` line was not written by the setup's deadline.
     Late,
-    /// A read of the cache file did not return within the bound, or no
-    /// read permit was free since stalled reads hold them all.
+    /// A read of the cache file did not return within the bound.
     ReadStalled,
+    /// No read permit came free within the bound: earlier reads, stalled,
+    /// hold them all.
+    ReadsHeld,
 }
 
 impl std::fmt::Display for Ended {
@@ -231,6 +244,9 @@ impl std::fmt::Display for Ended {
             Ended::Late => f.write_str("the serving line was not written by the setup's deadline"),
             Ended::ReadStalled => f.write_str(
                 "a read of the cache file did not return within the silence bound, dropped",
+            ),
+            Ended::ReadsHeld => f.write_str(
+                "no read permit came free within the silence bound, every one held by a stalled read; dropped",
             ),
         }
     }
@@ -307,9 +323,15 @@ async fn write_transfer<W: tokio::io::AsyncWrite + Unpin>(
         if let Some(cut) = transfer.cut_at {
             want = want.min(usize::try_from(cut - sent).unwrap_or(usize::MAX));
         }
-        let Ok(read_permit) = transfer.reads.clone().try_acquire_owned() else {
-            break Ended::ReadStalled;
-        };
+        // **A read permit is waited for within the bound** (the code review
+        // of #258's third round): a permit an ended transfer's read still
+        // holds comes back when that read returns, and a healthy transfer
+        // waits for it; only reads held past the bound end this one.
+        let read_permit =
+            match tokio::time::timeout(bound, transfer.reads.clone().acquire_owned()).await {
+                Ok(Ok(permit)) => permit,
+                Ok(Err(_)) | Err(_) => break Ended::ReadsHeld,
+            };
         let file = transfer.file.clone();
         let at = transfer.offset + sent;
         #[cfg(test)]
@@ -1056,7 +1078,12 @@ struct Inner {
     reconciling: std::sync::atomic::AtomicBool,
     /// The rows a sweep could not read, waiting to be read again, and
     /// whether the one worker that reads them runs (#258's second review).
-    sweep_unread: Mutex<Vec<(AgentId, Plane, String)>>,
+    /// Each row carries the epoch of the sweep's last failed read of it, so
+    /// a worker removes a row it settled only where no sweep failed it
+    /// again since the worker took its copy (the code review of #258's
+    /// third round).
+    sweep_unread: Mutex<Vec<(SweepRow, u64)>>,
+    sweep_epoch: AtomicU64,
     sweep_retrying: std::sync::atomic::AtomicBool,
     /// Told when a sweep adds a row the worker did not hold, so the worker
     /// reads again from the backoff's first step.
@@ -1065,6 +1092,11 @@ struct Inner {
     /// asked since its pass began (#258's third review).
     sweep_running: std::sync::atomic::AtomicBool,
     sweep_again: std::sync::atomic::AtomicBool,
+    /// The coalesced sweep's task, aborted and joined at the listener's
+    /// stop, and set once the stop begins so no sweep starts after it (the
+    /// code review of #258's third round).
+    sweep_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    sweeps_stopped: std::sync::atomic::AtomicBool,
     /// **The cache reads in flight**, `TRANSFERS_IN_FLIGHT` permits, each
     /// held by its blocking read until that read returns, so reads a
     /// stalled disk holds past their bound cannot pile up (#258's third
@@ -1086,8 +1118,8 @@ struct Inner {
     /// milliseconds in its thread.
     #[cfg(test)]
     stall_next_read_ms: AtomicU64,
-    /// A test's levers: each sweep read waits this long first, and says it
-    /// began.
+    /// A test's levers: each sweep read, its answer in, waits this long
+    /// before it is acted on, and says it began waiting.
     #[cfg(test)]
     delay_sweep_reads_ms: AtomicU64,
     #[cfg(test)]
@@ -1356,10 +1388,13 @@ impl Listener {
                 failed_teardowns: Mutex::new(Vec::new()),
                 reconciling: std::sync::atomic::AtomicBool::new(false),
                 sweep_unread: Mutex::new(Vec::new()),
+                sweep_epoch: AtomicU64::new(0),
                 sweep_retrying: std::sync::atomic::AtomicBool::new(false),
                 sweep_arrived: Arc::new(tokio::sync::Notify::new()),
                 sweep_running: std::sync::atomic::AtomicBool::new(false),
                 sweep_again: std::sync::atomic::AtomicBool::new(false),
+                sweep_task: Mutex::new(None),
+                sweeps_stopped: std::sync::atomic::AtomicBool::new(false),
                 reads: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 #[cfg(test)]
                 lose_channel: Arc::new(tokio::sync::Notify::new()),
@@ -1609,8 +1644,12 @@ impl Listener {
         if let Some(alert_tasks) = self.inner.alert_tasks.lock().unwrap().take() {
             alert_tasks.abort();
         }
+        self.inner.sweeps_stopped.store(true, Ordering::SeqCst);
         for task in self.inner.tasks.lock().unwrap().drain(..) {
             task.abort();
+        }
+        if let Some(sweep) = self.inner.sweep_task.lock().unwrap().take() {
+            sweep.abort();
         }
         self.inner.connections.lock().unwrap().abort_all();
         if let Some(monitor) = self.inner.monitor.lock().unwrap().take() {
@@ -3010,17 +3049,22 @@ impl Inner {
     /// more after, so asks coalesce. The teardowns' reconciliation follows
     /// each sweep, as it followed the inline one.
     fn request_sweep(self: &Arc<Self>) {
+        if self.sweeps_stopped.load(Ordering::SeqCst) {
+            return;
+        }
         self.sweep_again.store(true, Ordering::SeqCst);
         if self.sweep_running.swap(true, Ordering::SeqCst) {
             return;
         }
-        let inner = self.clone();
-        tokio::spawn(async move {
+        let weak = Arc::downgrade(self);
+        let mut slot = self.sweep_task.lock().unwrap();
+        *slot = Some(tokio::spawn(async move {
             let mut guard = SweepRunning {
-                inner: Arc::downgrade(&inner),
+                inner: weak.clone(),
                 armed: true,
             };
             loop {
+                let Some(inner) = weak.upgrade() else { return };
                 inner.sweep_again.store(false, Ordering::SeqCst);
                 #[cfg(test)]
                 {
@@ -3046,7 +3090,7 @@ impl Inner {
                 guard.armed = false;
                 return;
             }
-        });
+        }));
     }
 
     /// Close every live connection, and end every setup connection's pull,
@@ -3079,9 +3123,15 @@ impl Inner {
             let mut waiting = self.sweep_unread.lock().unwrap();
             let mut arrived = false;
             for row in unread {
-                if !waiting.contains(&row) {
-                    waiting.push(row);
-                    arrived = true;
+                let epoch = self.sweep_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+                match waiting.iter_mut().find(|(held, _)| *held == row) {
+                    // Failed again: a worker's copy taken before now no
+                    // longer settles it.
+                    Some((_, held)) => *held = epoch,
+                    None => {
+                        waiting.push((row, epoch));
+                        arrived = true;
+                    }
                 }
             }
             arrived
@@ -3126,7 +3176,7 @@ impl Inner {
                 }
                 let rows = inner.sweep_unread.lock().unwrap().clone();
                 let mut settled = Vec::new();
-                for (agent, plane, fp) in rows {
+                for ((agent, plane, fp), epoch) in rows {
                     if inner.holds_credential(&agent, plane, &fp) {
                         match inner.credential_stands(&agent, plane, &fp).await {
                             Ok(true) => {}
@@ -3137,7 +3187,7 @@ impl Inner {
                             }
                         }
                     }
-                    settled.push((agent, plane, fp));
+                    settled.push(((agent, plane, fp), epoch));
                 }
                 {
                     let mut waiting = inner.sweep_unread.lock().unwrap();
@@ -3172,6 +3222,13 @@ impl Inner {
         {
             anyhow::bail!("the test's lever failed the sweep's read");
         }
+        let row = tokio::time::timeout(SWEEP_READ_BOUND, self.store.agent(agent))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!("the register did not answer within {SWEEP_READ_BOUND:?}")
+            })??;
+        // A test's hold of a read that has its answer, so the register can
+        // move before the answer is acted on.
         #[cfg(test)]
         {
             self.sweep_read_entered.notify_one();
@@ -3180,11 +3237,6 @@ impl Inner {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
         }
-        let row = tokio::time::timeout(SWEEP_READ_BOUND, self.store.agent(agent))
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!("the register did not answer within {SWEEP_READ_BOUND:?}")
-            })??;
         Ok(match row {
             Some(row) => {
                 let credential = row.credential(plane);
@@ -3273,10 +3325,20 @@ impl Inner {
         // before the set is taken: an accept that had just completed
         // could otherwise spawn into the replacement set after this one
         // was drained, and the lock would be released with it untracked.
+        self.sweeps_stopped.store(true, Ordering::SeqCst);
         let tasks: Vec<_> = self.tasks.lock().unwrap().drain(..).collect();
         for task in tasks {
             task.abort();
             let _ = task.await;
+        }
+        // **The coalesced sweep is aborted and joined too** (the code review
+        // of #258's third round): it runs on a task of its own since the
+        // channel's loop stopped awaiting it, and its teardowns' writes must
+        // end before the lock goes. No sweep starts after the flag above.
+        let sweep = self.sweep_task.lock().unwrap().take();
+        if let Some(sweep) = sweep {
+            sweep.abort();
+            let _ = sweep.await;
         }
         let _ = self.halting.send(true);
         let closes: Vec<watch::Sender<bool>> = self
@@ -6926,8 +6988,9 @@ mod transfer_tests {
     /// #258's third review): with the first read held two seconds in its
     /// thread and the bound at 200 ms, the transfer ends `ReadStalled`
     /// within a second, its transfer permit free, while the read's permit
-    /// stays with the thread, so a second transfer finds none and ends at
-    /// once; when the thread returns its permit comes back. A healthy file
+    /// stays with the thread, so a second transfer finds none within its
+    /// bound and ends `ReadsHeld`, while a third, whose bound outlasts the
+    /// stalled read, waits for the permit and streams whole. A healthy file
     /// of three chunks streams whole under the same bound, which covers
     /// each read and never the file.
     ///
@@ -6964,17 +7027,20 @@ mod transfer_tests {
         write_transfer(&mut Vec::new(), next, bound).await;
         assert_eq!(
             ended.await.unwrap().ended,
-            Ended::ReadStalled,
+            Ended::ReadsHeld,
             "no read piles up"
         );
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while reads.available_permits() == 0 {
-            assert!(
-                std::time::Instant::now() < until,
-                "the stalled read returned"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        // A transfer whose bound outlasts the stalled read waits for its
+        // permit and streams whole (the code review of #258's third round).
+        let (waits, ended, _dir) = transfer(64, ahead, &transfers, &reads, Duration::ZERO);
+        let mut sink = Vec::new();
+        write_transfer(&mut sink, waits, Duration::from_secs(5)).await;
+        assert_eq!(
+            ended.await.unwrap().ended,
+            Ended::Complete,
+            "it waited for the permit"
+        );
+        assert_eq!(reads.available_permits(), 1);
         let bytes = 2 * TRANSFER_CHUNK + 1000;
         let (healthy, ended, _dir) = transfer(bytes, ahead, &transfers, &reads, Duration::ZERO);
         let mut sink = Vec::new();

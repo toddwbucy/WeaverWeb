@@ -1523,7 +1523,10 @@ never a bare socket's. Each row carries:
   authority, it is neither live nor revoked, and no verb revokes or rotates
   it, each refused `not_enrolled`; retiring the row leaves it `none`.
   Migration `0033` carries the state, since a migration that has run is
-  never edited. The posture is section 2.8's
+  never edited. **The one write that moves it to `live`** is the console's
+  signing of gate-con's request after the agent's first loop install
+  (section 8.2), which writes the gate's fingerprint and authority with it;
+  who runs gate-con's own steps on the box is open on the operator's ruling. The posture is section 2.8's
   digest rule applied to a certificate: a read of this table is not a set of
   credentials anyone can present
 - **each connector's link state**, connected or not, with the date it last
@@ -2186,7 +2189,10 @@ it decides are stated here and in section 2.8, and the reasons are there.
   `validate`, `load`, `unload`, `stop`, `save-point`, `restore`,
   `force-unload` and `turn`, the last three added by migration `0016` on the
   operator's ruling of 2026-10-08 to mirror the box's operator rule (where
-  an admin had already written `operator`, it is left as written), each an authored row whose
+  an admin had already written `operator`, it is left as written); at the
+  operator contract's version 2 (section 7.4) a migration of the loop's carry
+  adds `read-loop` to `observer` and `install-loop` to `operator` on the
+  same rule, mirroring the box's role split, each an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
   how (persons, enrollment, passkeys, disabling, grants) and the what (the
@@ -5662,7 +5668,10 @@ service stands on the agent's box, admits admin-con's service user on its
 local socket, reads the grant itself at every verb, and runs the fixed
 lines; admin-con builds no command and runs no program. An observer's grant
 names `show`, and an operator's adds `validate`, `load`, `unload`, `stop`,
-`save-point`, `restore` and `force-unload`. **The agent's page offers each
+`save-point`, `restore` and `force-unload`. At the contract's version 2
+(section 7.4) an observer's also names `read-loop` and an operator's
+`install-loop`, the role split of `weaver-admin-Spec` section 2 at
+WeaverAgent #680's head `68746e82`. **The agent's page offers each
 lifecycle verb that both the person's grants on the agent and the
 connection's ceiling carry**, `save-point`, `restore` and `force-unload`
 among them; the prompt of section 2.14 asks `save-point` then `unload`, or
@@ -5670,8 +5679,8 @@ among them; the prompt of section 2.14 asks `save-point` then `unload`, or
 section 2.13 before it is sent. **The operator's reason holds**, that a root
 process parsing arguments which arrived over a network is where a CVE comes
 from: the server sends admin-con an abstract verb and a principal, and
-admin-con sends the service the verb among the eight and the principal for
-its record, which the service runs as fixed lines alone. The invoker is one
+admin-con sends the service the verb among the eight, or the ten at version 2
+(section 7.4), and the principal for its record, which the service runs as fixed lines alone. The invoker is one
 module, `src/link/service_invoker.rs`, over the socket's client of the
 paragraph below, and `tests/no_privilege.rs` pins that nothing in the
 repository invokes privilege, per section 9.
@@ -5757,7 +5766,8 @@ and the verbs moved onto it in the stack's third child, the trace in its
 fourth and the log in its fifth, as the paragraphs above and below and
 section 2.14 state.
 The client is `src/link/admin_service.rs`. Each connection opens with one
-line naming the contract's version 1, its purpose and the configured agent,
+line naming the contract's version, 2 where the service speaks it and 1
+otherwise (section 7.4), its purpose and the configured agent,
 and the service answers `open` with its `instance`, or one `refused` line
 naming one of the contract's eighteen words. **Every line is read within its
 bound and never past it**: the opening's answer at 4096 bytes with its
@@ -5802,7 +5812,7 @@ to: web-the-admin-log-comes-through-the-service
 **The ceiling is what the service's grants answer names, and a verb is
 asked whenever the ceiling grants it.** admin-con asks the service
 `grants` at each hello and declares exactly the verbs it names, among the
-eight, per section 8; a verb the answer names outside the eight is logged
+eight, or the ten at version 2 (section 7.4), per section 8; a verb the answer names outside the eight is logged
 and left out. The service reads the grant again at every verb, so a rule
 changed since the hello answers `not_granted`. **The trace door's state never gates a verb.** The relay
 of the paragraphs below runs only while the agent runs, so a closed door
@@ -6442,6 +6452,111 @@ figure that did not answer.
 the refusal naming the outcome. A serving record has no gate and none is
 owed.
 
+### 7.4 The agent's loop, in and out
+
+**An agent's loop goes in from the console and is read back from it**, on the operator's
+words of 2026-11-29, "On the loop one, it needs to be in and out", through version 2 of
+`weaver-admin-operator-contract`, section 8.9. **This section is drafted against
+WeaverAgent #680's head `68746e82`** and is checked again against its merge commit before
+any code child of the loop's carry builds on it. No code builds against the unmerged
+contract (`process/WeaverTools-Suite-Workflow.md` section 7).
+
+**The contract's two asks.** Version 2 adds two control asks, run through two fixed
+root lines beside the eight, `install-loop` and `read-loop`:
+
+- **`install_loop`** puts the agent's wire file in. It is one line naming `length`, from
+  1 to 262144, and `sha256`, the digest of the bytes, with the principal. Then exactly
+  `length` raw bytes follow, within 10 seconds of the line.
+- **`loop`** reads the wire file back. It is answered by a line naming `length`, `sha256`
+  and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
+  is answered `{"loop":{"none":{}}}`, where no loop is laid.
+
+**admin-con opens at version 2, and falls back to version 1.** Each connection opens
+naming version 2. A service that speaks version 1 alone refuses `version_unknown`, naming
+the versions it speaks. admin-con then opens at 1 for the life of that service's start,
+asks the eight verbs alone, and leaves the `loop` capability out of its hello (section
+8), so the console reads the loop as "not here yet" on that agent, never as a failure.
+At version 2 the grants answer names ten lines, the eight and then `install-loop` and
+`read-loop`, and the hello's ceiling carries every one the answer names.
+
+**The bytes are carried, and checked at each end.**
+- **On the link, the bytes are base64 in a frame.** The server sends admin-con an
+  `install_loop` frame naming the ask's id, the principal, the digest and the bytes. The
+  answer frame carries the root program's object, or admin-con's fault. A `read_loop`
+  frame names the id and the principal, and its answer carries `none`, or the digest,
+  `laid` and the bytes, or the refusal. Either way the bytes are at most 349,528 in
+  base64, well within the link's 4 MiB line.
+- **admin-con checks the digest before it writes a byte to the service.** It sends
+  section 8.9's frame and then the bytes, each step bounded.
+- **On a `loop` answer, admin-con reads exactly the bytes its header names, and no more.**
+  It checks them against the header's digest before anything goes to the server. A short
+  count, bytes past it, or a digest that differs is admin-con's `fault`.
+- **The server checks the digest again** against the version it sent, or on a read
+  against what admin-con carried.
+
+**What each ask answers, and how it is shown.** `install_loop` is a verb ask by the
+verb `install-loop` in everything (section 7.2). Its grant is read at the request, it is
+`busy` beside any run but a `show` or a `read-loop`, it answers `started` and then `ran`
+or `fault`, and a drop is followed by the `run` poll. The cases:
+
+| Ask | Answer | Shown as |
+|---|---|---|
+| `install_loop` | `ran`, exit 0: `LoopInstalled`, naming `sha256` and `bytes` | installed; the digest equal to the saved version's |
+| `install_loop` | `ran`, exit 1: `LoopRefused`, naming `frame`, `digest` or `encoding` | the root program's refusal, in its words |
+| `install_loop` | `ran`, exit 1: `BoundaryUnverified`, naming the piece | the root program's refusal, in its words |
+| `install_loop` | `ran`, exit 1: `InvocationInFlight` | the root program's refusal, in its words |
+| `loop` | answered at once, never listed as standing | read back, with `laid` |
+| `loop` | the root program's refusal | the root program's refusal: why a load would refuse |
+| either | the service's `not_granted`, `grant_unread`, `busy`, `ask_malformed`, `not_started` | section 7.2's words for them |
+
+**An install changes no running agent.** A load reads the wire file once, and the next
+load composes with what the install laid. **A changed loop takes effect by `unload` and
+then `load`**, on the operator's ruling of 2026-11-30, and two reloads are WeaverAgent
+#685. The page offers the two verbs it already has (section 7.2). **What runs is
+compared, never assumed**:
+- the read names what is laid;
+- the trace's `load` event names what the running load composed with, its composer's
+  `file` and `sha256`;
+- the console's version names what was saved.
+
+The page shows the three digests side by side. **A serving load with no loop laid is
+refused `ConfigInvalid` naming `loop`** by the root program, which the page shows as the
+root program's refusal. Every agent laid since #680 carries the product's default loop,
+laid at its creation, so a fresh agent reads back the default loop.
+
+**The wire file runs under the agent's one Python**, 3.15 from Fedora, on the operator's
+ruling of 2026-11-30.
+
+**The console installs a saved version, never free text.** The Loop page (section 6.3,
+which the loop's carry brings from #227 as its child 4) saves an agent's wire file in
+versions. Its Install takes one saved version, so every install names a stored `sha256`,
+its author and its time. Read back shows what is laid, when it was laid, and how it
+stands against the saved and the ran digests. **Each ask is audited as a verb is**
+(section 2.13): a first record before the frame and an outcome after. The record carries
+the version's identity, the digest and the size, and **never the wire file's text**, which
+the console's saved version already holds. A read is audited as `show` is.
+
+**A draft of Claude Code's becomes a loop only as a saved version** (section 2.16, where
+that act lands). The server reads the draft's wire file through `weaver-claude`'s `read`
+ask and judges it as the Loop page judges a save: at most 262144 bytes, UTF-8 and no
+NUL. It saves the draft as a new version whose record names the draft and the ask that
+read it, its digest computed by the console. **Open: whether a draft needs a passed
+test before it is saved as a loop.** The Planner's reading of 2026-11-30, not a ruling,
+is that the last test's result is shown beside the button and gates nothing.
+
+**Not carried, as version 2 opens none:** a reload verb, a removal of a loop, a list of the
+loop folder, and any history of loops beyond the console's saved versions.
+
+```graph
+node: web-the-loop-goes-in-and-out-at-version-2
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-goes-in-and-out-at-version-2
+```
+
 ## 8. Placement and the link
 
 **Three processes: the server, and two connectors beside each agent.** The
@@ -6710,7 +6825,8 @@ connection is, and each connector knows it is talking to its own server.
 
 **The ceiling is declared in admin-con's hello.** admin-con's hello names
 exactly the verbs the weaver-admin service's `grants` answer names for it,
-among the eight verbs it knows, per section 7.2. admin-con keeps no list
+among the verbs it knows, the eight, or the ten where its service opened at
+version 2, per sections 7.2 and 7.4. admin-con keeps no list
 beyond the verbs it knows, so the service's grant is the single source, and
 **the server has no `grants` ask of admin-con and none will be added**, per
 `toddwbucy/WeaverWeb#14`. **An agent whose grant names nothing declares an
@@ -6745,10 +6861,13 @@ built before the name existed cannot, and the server offers that thing only
 to a connector that states the name.** An absent list is read as none, and
 a name the server does not know is ignored, as is a member of the hello it
 does not know, so a console and a connector of different builds each meet
-the other where both stand. The one name is `close_show`: the connector's
+the other where both stand. The first name is `close_show`: the connector's
 opening hold ends at the landing of any `show` it served under it, so the
 server may ask `show` at a close of the trace door and again while it
-answers `in_transition` (section 7.2). The server holds the answer with the
+answers `in_transition` (section 7.2). The second is `loop`: the connector
+takes the `install_loop` and `read_loop` frames of section 7.4, and states
+it only where its service opened at version 2, so a connector whose service
+speaks version 1 is never sent either. The server holds the answer with the
 live connection, fixed for its life, as it holds the ceiling.
 
 **The server reports a `show` it asked landed, in a `landed` frame naming
@@ -7801,6 +7920,21 @@ moment later; with no row of the name the page says the register held none when 
 drawn, that the write may still land, and to load New agent again before dialing anew,
 never that nothing was written (the Planner's second round of 2026-11-26).
 
+**Gate-con at the loop's install** (the loop's carry, child 5). What stands: the console
+enrolls gate-con once, after the first `install_loop` an agent answers `LoopInstalled`
+(section 7.4), and only where the row's gate reads `none`. It asks admin-con, on the admin
+connection, for the gate's certificate request, a public half made inside the appliance.
+It signs that under the authority lock, as step 3 of the pairing signs admin-con's, in
+one audited write that moves the gate from `none` to `live` with its fingerprint and
+authority (section 2.12). The certificate and the authority go back over admin to the
+box, where gate-con's `adopt` writes its config. A later install enrolls nothing, and a
+gate already `live` is rotated or revoked by the register verbs alone. **Open: the
+operator's ruling on who runs gate-con's root step**, the `request` that makes its key,
+and its `adopt`, which runs as gate-con's own account. admin-con holds no privilege, and
+`weaver-admin-operator-contract` section 8.10 carries no gate on the service's socket.
+The Planner put three ways to the operator on 2026-11-30. This paragraph is completed
+by his answer, and child 5 waits on it.
+
 **Each connector's key is made inside the appliance and never leaves it**: admin-con's
 at the pairing, gate-con's at the loop's install. The console
 receives the public half alone, **as a certificate request**, PKCS #10 in PEM, whose own
@@ -8798,6 +8932,13 @@ two connectors report.
 | an admission on a plane a pairing set to not enrolled is refused `not_live`, never as a store failure (section 8) | perturbation in `src/link/tests.rs`, `an_admission_on_a_plane_set_to_none_is_refused_not_live`: read the fingerprint as a string, and the admission fails decoding (measured 2026-11-25) |
 | a mistyped `local_address` is refused naming the member and never its value (section 8) | perturbation in `src/link/admin_con_tests.rs`, `a_mistyped_local_address_is_refused_naming_the_member`: drop the member from admin-con's list, and the refusal names none; drop the check by name in `client::parse_config`, and the refusal names the file's first member, since serde's flatten drops the member's place (each measured 2026-11-25) |
 
+| admin-con opens the service at version 2 and falls back to version 1, declaring the ten lines' ceiling at version 2 and the eight at version 1 (section 7.4) | owed to the loop's carry, child 2 |
+| a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | owed to the loop's carry, children 2 and 3 |
+| `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, and only of a connector stating `loop` (sections 7.4 and 8) | owed to the loop's carry, child 3 |
+| the console installs a saved version alone, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (section 7.4) | owed to the loop's carry, child 4 |
+| gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (section 8.2) | owed to the loop's carry, child 5 |
+| a draft saved as a loop is judged as a save, its digest the console's own (section 7.4) | owed to the loop's carry, child 6 |
+
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.
 
@@ -9068,7 +9209,9 @@ a `web-` assertion beside `weaver-admin`'s.
 - **The role vocabulary, closed 2026-10-07** by the operator: per agent,
   `observer` (seeded with `show`) and `operator` (seeded with `show`,
   `validate`, `load`, `unload`, `stop` and `turn`, and with `save-point`,
-  `restore` and `force-unload` since 2026-10-08, section 2.13), authored rows whose verbs
+  `restore` and `force-unload` since 2026-10-08, section 2.13, and at the operator
+  contract's version 2 `read-loop` for `observer` and `install-loop` for `operator`,
+  section 7.4), authored rows whose verbs
   the server-wide admin writes; server-wide, `admin`, which governs the
   connections, the persons and the grants, and the per-agent roles' verbs,
   and grants no action on any agent by itself. The converser this document

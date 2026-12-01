@@ -5,12 +5,14 @@
 //!
 //! **An admin's ask is an admin write** (Spec 2.13): the identity exclusion,
 //! the session and the admin grant re-checked inside its transaction, and
-//! its `ok` outcome committed with it. **A pull is asked `queued`, and one
-//! runs at a time** (migration `0035`; the operator's words of 2026-11-29:
-//! a pick made while work runs is acknowledged and queued): the puller takes
-//! the oldest queued pull to `running` where none runs, and a partial unique
-//! index holds the one at the store. An ask is refused only where the queue
-//! holds [`QUEUE_BOUND`] pulls. The puller's own writes (taking a pull,
+//! its `ok` outcome committed with it. **A pull is asked `queued`** (migration
+//! `0035`; the operator's words of 2026-11-29: a pick made while work runs
+//! is acknowledged and queued), **and up to `at_once` run at once**
+//! (migration `0037`; the operator's ruling of 2026-11-29): the puller takes
+//! a checked queued pull to `running` ([`Store::start_pull`]) only while
+//! fewer than `at_once` rows run, counted under [`PULL_SLOTS_LOCK_KEY`], and
+//! no index holds the count at the store. An ask is refused only where the
+//! queue holds [`QUEUE_BOUND`] pulls. The puller's own writes (taking a pull,
 //! progress, a file done, the pull's end) are the server's, about a pull an
 //! audited ask began, and carry no audit record of their own.
 

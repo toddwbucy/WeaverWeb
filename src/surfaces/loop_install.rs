@@ -194,18 +194,23 @@ pub fn in_its_words(outcome: &VerbOutcome) -> String {
 }
 
 /// **An install sent and not answered**: admin may have laid the file.
-pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the file before its answer was lost, so Read back shows what is laid";
+pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the file with no answer of it read here, so Read back shows what is laid";
 /// gate-con, where the install was not confirmed.
 pub const GATE_NOT_ASKED_UNCONFIRMED: &str =
     "gate-con: nothing asked, since the install was not confirmed.";
 
 /// **Whether an ask's error leaves its outcome unknown**: sent and not
-/// answered, or answered `unknown` by admin-con at its bound. Every other
-/// error is a refusal before the ask ran.
+/// answered; answered `unknown` by admin-con at its bound; `fault`, the
+/// verb having ended with no answer to read, so the next `show` holds what
+/// it did; or `not_landed`, admin having answered and the store not
+/// landing it. Every other error, `not_started` among them, is a refusal
+/// before the ask ran.
 pub fn unconfirmed(refused: &VerbError) -> bool {
+    use crate::link::frames::VerbFault;
     match refused {
         VerbError::Unanswered => true,
-        VerbError::Fault(fault) => fault.kind == crate::link::frames::VerbFault::UNKNOWN,
+        VerbError::Fault(fault) => [VerbFault::UNKNOWN, VerbFault::FAULT, VerbFault::NOT_LANDED]
+            .contains(&fault.kind.as_str()),
         _ => false,
     }
 }

@@ -306,6 +306,36 @@ async fn an_install_lays_the_saved_version_named_and_draws_admins_answer() {
     assert!(page.contains(NOT_CONFIRMED), "{page}");
     assert!(page.contains(GATE_NOT_ASKED_UNCONFIRMED), "{page}");
     assert!(!page.contains("not installed"), "{page}");
+
+    // **A verb that ran and ended with no answer to read** (`fault`) is
+    // not confirmed either; one refused before its start is not installed.
+    for (kind, confirmed_not) in [
+        (crate::link::frames::VerbFault::FAULT, false),
+        (crate::link::frames::VerbFault::NOT_STARTED, true),
+    ] {
+        let asked = posted(&o, "install", Some(format!("loop={first_id}")));
+        let id = match next_loop_frame(&mut o.admin_con).await {
+            ToClient::InstallLoop { id, .. } => id,
+            other => panic!("expected the install, got {other:?}"),
+        };
+        o.admin_con
+            .send(FromClient::Verb {
+                id,
+                outcome: None,
+                error: Some(crate::link::frames::VerbFault {
+                    kind: kind.into(),
+                    message: "by this test".into(),
+                }),
+            })
+            .await;
+        let (_, _, page) = asked.await.unwrap();
+        let page = decoded(&page);
+        assert_eq!(
+            page.contains(NOT_CONFIRMED),
+            !confirmed_not,
+            "{kind}: {page}"
+        );
+    }
 }
 
 /// **An install names a saved version of the agent's alone** (Spec 7.4): a

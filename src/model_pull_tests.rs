@@ -912,8 +912,11 @@ async fn taken(rig: &Rig, pull_id: &str) {
 async fn a_pull_asked_while_one_runs_is_queued_and_runs_next() {
     let Some(rig) = rig().await else { return };
     rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    // The stall past any wait the test takes, so the held fetch is held
+    // until `release` and never retried while the assertions run.
     let puller = rig.puller(Settings {
         at_once: 1,
+        stall: Duration::from_secs(60),
         ..quick()
     });
     let (running, asked) = rig.ask(&puller, &[model_file()]).await;
@@ -930,6 +933,162 @@ async fn a_pull_asked_while_one_runs_is_queued_and_runs_next() {
     puller.stop();
 }
 
+/// **Pulls left running at a stop resume no more than `at_once` at once**
+/// (#263's review): two pulls the store holds `running` and a start with one
+/// download slot take up the older alone, its fetch held, and the younger
+/// is not fetched until the older ends; then it runs and is verified.
+///
+/// Perturbation: drop the slot's check from the resume, and the younger's
+/// file is fetched while the older is held.
+#[tokio::test]
+async fn pulls_left_running_resume_no_more_than_at_once() {
+    let Some(rig) = rig().await else { return };
+    // A puller stopped before it takes anything, so the two rows are the
+    // test's to set as a stop leaves them.
+    let stopped = rig.puller(quick());
+    stopped.stop();
+    let (older, asked) = rig.ask(&stopped, &[model_file()]).await;
+    asked.unwrap();
+    let (younger, asked) = rig.ask(&stopped, &[config_file()]).await;
+    asked.unwrap();
+    let set = sqlx::query(
+        "UPDATE model_pull SET state = 'running', checked = true WHERE pull_id IN ($1, $2)",
+    )
+    .bind(&older)
+    .bind(&younger)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(set.rows_affected(), 2);
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(Settings {
+        at_once: 1,
+        stall: Duration::from_secs(60),
+        ..quick()
+    });
+    for _ in 0..200 {
+        if rig.fakes.fetched.load(Ordering::SeqCst) >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        rig.fakes.fetched.load(Ordering::SeqCst),
+        1,
+        "the older is held"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let config = |seen: &[Seen]| seen.iter().any(|s| s.path.ends_with("config.json"));
+    assert!(!config(&rig.hub()), "the younger waits: {:?}", rig.hub());
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&older).await, ("verified".into(), None));
+    assert_eq!(rig.ended(&younger).await, ("verified".into(), None));
+    assert!(config(&rig.hub()));
+    puller.stop();
+}
+
+/// **A pick's replaced pull is told of its cancel wherever its row may read
+/// `cancelled`** (#263's review): where the write's answer was lost but it
+/// landed, the row read back `cancelled` signals the cancel; where the
+/// read-back fails, the cancel is signalled all the same; and where the
+/// write landed but left the pull live, as when another role still names
+/// it, no cancel is signalled.
+///
+/// Perturbations: signal only after a write answered `ok`, as before, and
+/// the lost answer's cancel is never signalled; skip the cancel where the
+/// read-back fails, as before, and that one is never signalled.
+#[tokio::test]
+async fn a_replaced_pull_is_told_of_its_cancel_where_its_row_may_read_cancelled() {
+    let Some(rig) = rig().await else { return };
+    let puller = rig.puller(quick());
+    puller.stop();
+    let mut pulls = Vec::new();
+    for _ in 0..3 {
+        let (pull_id, asked) = rig.ask(&puller, &[model_file()]).await;
+        asked.unwrap();
+        pulls.push(pull_id);
+    }
+    // A pick's write: the replaced pull's row written `cancelled` as a
+    // re-pick writes it (or left live), then answered, or its outcome left
+    // unknown as `store::commit` leaves it.
+    let replace = |write: Option<String>, answer_lost: bool| {
+        let rig = &rig;
+        move || async move {
+            if let Some(pull_id) = write {
+                cancelled_unsignalled(rig, &pull_id).await;
+            }
+            if answer_lost {
+                return Err(anyhow::Error::new(crate::store::commit::OutcomeUnknown)
+                    .context("the commit's answer was lost"));
+            }
+            Ok(Ok(()))
+        }
+    };
+
+    // The write landed, its answer lost: read back `cancelled`, signalled.
+    let lost = puller
+        .ask_with(
+            COMMIT,
+            &[model_file()],
+            Some(&pulls[0]),
+            replace(Some(pulls[0].clone()), true),
+        )
+        .await;
+    assert!(lost.is_err());
+    assert_eq!(
+        state_of(&rig, &pulls[0]).await,
+        "cancelled",
+        "the write landed"
+    );
+    assert_eq!(puller.cancels_signalled(), 1);
+
+    // The write landed and the read-back failed: signalled.
+    crate::hugging_face::pull::READ_BACK_FAILS.with(|f| f.set(true));
+    let failed_read = puller
+        .ask_with(
+            COMMIT,
+            &[model_file()],
+            Some(&pulls[1]),
+            replace(Some(pulls[1].clone()), false),
+        )
+        .await;
+    crate::hugging_face::pull::READ_BACK_FAILS.with(|f| f.set(false));
+    assert!(matches!(failed_read, Ok(Ok(()))));
+    assert_eq!(puller.cancels_signalled(), 2);
+
+    // The write landed and left the pull live: nothing signalled.
+    let live = puller
+        .ask_with(
+            COMMIT,
+            &[model_file()],
+            Some(&pulls[2]),
+            replace(None, false),
+        )
+        .await;
+    assert!(matches!(live, Ok(Ok(()))));
+    assert_eq!(puller.cancels_signalled(), 2);
+    assert_eq!(state_of(&rig, &pulls[2]).await, "queued");
+
+    // The outcome unknown and the row still live, as a COMMIT still in
+    // flight leaves it to a read-back: signalled without reading (#282's
+    // review), since the commit may land after.
+    let in_flight = puller
+        .ask_with(
+            COMMIT,
+            &[model_file()],
+            Some(&pulls[2]),
+            replace(None, true),
+        )
+        .await;
+    assert!(crate::store::commit::outcome_unknown(&in_flight));
+    assert_eq!(
+        state_of(&rig, &pulls[2]).await,
+        "queued",
+        "nothing was written"
+    );
+    assert_eq!(puller.cancels_signalled(), 3);
+}
+
 /// **A queued pull is cancelled as a running one is, and never runs**: the
 /// admin's cancel through the page ends it `cancelled`, naming the admin,
 /// and once the one before it ends nothing of it is fetched.
@@ -940,8 +1099,11 @@ async fn a_pull_asked_while_one_runs_is_queued_and_runs_next() {
 async fn a_queued_pull_is_cancelled_and_never_runs() {
     let Some(rig) = rig().await else { return };
     rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    // The stall past any wait the test takes, so the held fetch is held
+    // until `release` and never retried while the assertions run.
     let puller = rig.puller(Settings {
         at_once: 1,
+        stall: Duration::from_secs(60),
         ..quick()
     });
     let (running, asked) = rig.ask(&puller, &[model_file()]).await;
@@ -2136,8 +2298,11 @@ async fn a_found_parts_check_runs_while_a_download_runs() {
     std::fs::create_dir_all(rig.blobs()).unwrap();
     std::fs::write(rig.blobs().join(config_file().blob_id), CONFIG).unwrap();
     rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    // The stall past any wait the test takes, so the held fetch is held
+    // until `release` and never retried while the assertions run.
     let puller = rig.puller(Settings {
         at_once: 1,
+        stall: Duration::from_secs(60),
         ..quick()
     });
     let (model, asked) = rig.ask(&puller, &[model_file()]).await;

@@ -133,6 +133,9 @@ pub enum Target<'a> {
     /// An operator's SSH public key, by its own identity (`sk-`), for its
     /// add and its removal (Spec 6.2).
     SshKey(&'a str),
+    /// An ask to Claude Code's services, by its own identity (`ca-`), its
+    /// details in its `claude_ask` row (Spec 2.16, migration `0040`).
+    Ask(&'a str),
 }
 
 impl Target<'_> {
@@ -150,6 +153,7 @@ impl Target<'_> {
             Target::ModelPull(_) => "model_pull",
             Target::Setup(_) => "setup",
             Target::SshKey(_) => "ssh_key",
+            Target::Ask(_) => "ask",
         }
     }
 
@@ -165,7 +169,8 @@ impl Target<'_> {
             | Target::Declaration(id)
             | Target::ModelPull(id)
             | Target::Setup(id)
-            | Target::SshKey(id) => Some(id),
+            | Target::SshKey(id)
+            | Target::Ask(id) => Some(id),
         }
     }
 }

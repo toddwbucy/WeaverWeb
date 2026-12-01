@@ -1,0 +1,44 @@
+{% extends "instrument.html" %}
+{% block title %}a read back - weaver-web{% endblock %}
+{% block body %}
+{#- A read back of the loop laid on the appliance (Spec 7.4), set beside
+    the saved head and what ran at the last load by their digests. The
+    textarea's text starts on the line after its tag, since a browser drops
+    one newline right after it. No inline script. -#}
+<h1>Read back</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  <header><span class="stage"><b>3</b> Run</span><h2>What is laid</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  {%- if pending %}
+  <div class="body">
+  <p>The read runs on past the page's wait; read back again.</p>
+  </div>
+  {%- else %}
+  <div class="body">
+  <p class="found">{{ found }}</p>
+  </div>
+  {%- if !digests.is_empty() %}
+  <div class="body flush">
+  <table>
+    <thead><tr><th>The loop</th><th>sha256</th><th></th><th>Against what is laid</th></tr></thead>
+    <tbody>
+    {%- for d in digests %}
+    <tr><td>{{ d.what }}</td><td class="mono">{{ d.sha256 }}</td><td>{{ d.note }}</td><td>{{ d.mark() }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+  {%- if let Some(text) = text %}
+  <div class="body">
+  <textarea id="laid-text" aria-label="the wire file laid" rows="30" cols="100" spellcheck="false" autocomplete="off" readonly>
+{{ text }}</textarea>
+  </div>
+  {%- endif %}
+  {%- endif %}
+  <footer>What is laid is what the next load composes with; what ran is what the last load composed with.</footer>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}/loop">Back to the loop page</a></p>
+</div>
+{% endblock %}

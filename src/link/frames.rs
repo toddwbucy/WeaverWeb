@@ -31,10 +31,67 @@ pub mod capability {
     /// opening hold ends at the landing of any `show` it served under the
     /// hold, so a close's `show` met during an opening never holds it.
     pub const CLOSE_SHOW: &str = "close_show";
+    /// **The connector takes the `install_loop` and `read_loop` frames**
+    /// (Spec 7.4, 8), stated only where its service opened at the operator
+    /// contract's version 2, so a connector whose service speaks version 1
+    /// is never sent either.
+    pub const LOOP: &str = "loop";
+    /// **The connector takes the `gate_request` and `gate_adopt` frames**
+    /// (Spec 7.4, 8), stated only where its service opened at the operator
+    /// contract's version 3 (its section 8.11), so a connector whose service
+    /// speaks an earlier one is never sent either.
+    pub const GATE: &str = "gate";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
     pub const TRANSFER: &str = "transfer";
+}
+
+/// **A wire file's bytes on the link, in standard base64** (Spec 7.4): at
+/// most 349,528 characters for the 262,144 bytes the contract admits, well
+/// within the link's line. **Its `Debug` names its length alone**, so no
+/// frame logged by `Debug` carries the wire file's text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WireBytes(pub String);
+
+impl WireBytes {
+    /// The bytes, encoded.
+    pub fn of(bytes: &[u8]) -> Self {
+        use base64::Engine as _;
+        WireBytes(base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    /// The bytes, decoded, or why not: past the base64 of 262,144 bytes, or
+    /// not standard base64.
+    pub fn decode(&self) -> Result<Vec<u8>, &'static str> {
+        use base64::Engine as _;
+        if self.0.len() > WIRE_BYTES_BOUND {
+            return Err("its bytes pass the base64 of 262144");
+        }
+        base64::engine::general_purpose::STANDARD
+            .decode(&self.0)
+            .map_err(|_| "its bytes are not standard base64")
+    }
+}
+
+impl std::fmt::Debug for WireBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WireBytes({} base64 characters)", self.0.len())
+    }
+}
+
+/// The base64 of the contract's 262,144 bytes.
+pub const WIRE_BYTES_BOUND: usize = 349_528;
+
+/// **The loop a `read_loop` found laid** (Spec 7.4): its digest, the
+/// file's modification time in UTC as the service named it, and its bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaidLoop {
+    pub sha256: String,
+    pub laid: String,
+    pub bytes: WireBytes,
 }
 
 /// **Why an admin hello offers no transfer** (Spec 8.3), one word each:
@@ -374,6 +431,21 @@ pub enum FromClient {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<VerbFault>,
     },
+    /// **A `read_loop`'s answer** (Spec 7.4): exactly one of the loop laid,
+    /// `none` where no loop is laid, admin's refusal as an outcome, or the
+    /// typed reason it was not read. An `install_loop` is answered by a
+    /// `verb` frame, being a verb ask by `install-loop` in everything.
+    Loop {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        laid: Option<LaidLoop>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        none: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<VerbOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<VerbFault>,
+    },
     /// **The trace door's state changed on the live connection** (Spec
     /// 7.2, 2.12), dated by admin-con. **An opening is an admission of the
     /// trace**: it carries the boundary admin-con took, events until the
@@ -590,6 +662,40 @@ pub enum ToClient {
         verb: String,
         /// The principal, as a claim the box records (Spec 8).
         principal: Principal,
+    },
+    /// **The agent's wire file, to install** (Spec 7.4): sent only to an
+    /// admin-con that stated `loop` and whose ceiling carries
+    /// `install-loop`. admin-con checks the bytes against `sha256` before
+    /// it writes one to the service, and answers with a `verb` frame.
+    InstallLoop {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
+    },
+    /// **The agent's wire file, read back** (Spec 7.4), under the same
+    /// conditions with `read-loop`; answered by a `loop` frame.
+    ReadLoop {
+        id: u64,
+        principal: Principal,
+    },
+    /// **Gate-con's key and request, made on the box** (Spec 7.4): sent only
+    /// to an admin-con that stated `gate` and whose ceiling carries
+    /// `gate-request`; answered by a `verb` frame.
+    GateRequest {
+        id: u64,
+        principal: Principal,
+    },
+    /// **The console's answer, adopted into gate-con's config** (Spec 7.4),
+    /// under the same conditions with `gate-adopt`: the answer's bytes in
+    /// base64, at most 65,536 decoded, which admin-con checks against
+    /// `sha256` before it writes one to the service; answered by a `verb`
+    /// frame.
+    GateAdopt {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
     },
     /// The position the server has landed through.
     Ack {

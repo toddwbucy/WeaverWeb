@@ -341,18 +341,29 @@ pub struct AnswerFile {
     #[serde(rename = "box")]
     pub r#box: String,
     pub authority: String,
-    /// The gate's certificate, absent where the pairing enrolled admin-con
-    /// alone, as every pairing does (Spec 8.2); `gate-con adopt` given such
-    /// an answer refuses it as `usage`.
+    /// **Each plane's answer names its own certificate alone** (Spec 8.2):
+    /// the pairing's carries `admin` and no `gate`, the loop install's
+    /// carries `gate` and no `admin`, and `adopt` refuses as `usage` an
+    /// answer lacking its plane's certificate or naming the other's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<String>,
-    pub admin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<String>,
 }
 
 /// The longest answer file `adopt` reads.
 const ANSWER_BOUND: u64 = 64 * 1024;
 
 impl AnswerFile {
+    /// **The answer's text**, as `write_new` writes it and as the console
+    /// hands the loop's install its gate answer (Spec 7.4): pretty JSON and
+    /// a newline.
+    pub fn text(&self) -> anyhow::Result<String> {
+        let mut text = serde_json::to_string_pretty(self)?;
+        text.push('\n');
+        Ok(text)
+    }
+
     /// **Written new at `path`**, never through a link, mode 0644 whatever
     /// the umask, synced with its directory.
     pub fn write_new(&self, path: &Path) -> anyhow::Result<()> {
@@ -365,9 +376,7 @@ impl AnswerFile {
             .open(path)
             .map_err(|e| anyhow::anyhow!("creating {}: {e}", path.display()))?;
         file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
-        let mut text = serde_json::to_string_pretty(self)?;
-        text.push('\n');
-        file.write_all(text.as_bytes())?;
+        file.write_all(self.text()?.as_bytes())?;
         file.sync_all()?;
         sync_parent(path)?;
         Ok(())
@@ -406,7 +415,7 @@ impl AnswerFile {
     fn certificate(&self, plane: Plane) -> Option<&str> {
         match plane {
             Plane::Gate => self.gate.as_deref(),
-            Plane::Admin => Some(&self.admin),
+            Plane::Admin => self.admin.as_deref(),
         }
     }
 }
@@ -478,9 +487,20 @@ pub fn adopt_at(a: &Adopting<'_>, now: UnixTime) -> Result<AnswerFile, AdoptRefu
     let answered = AnswerFile::read(a.answer).map_err(usage)?;
     if answered.certificate(plane).is_none() {
         return Err(AdoptRefused::Usage(format!(
-            "{}: the answer carries no certificate for the {} plane, which the pairing does not enroll",
+            "{}: the answer carries no certificate for the {} plane",
             a.answer.display(),
             plane.as_str()
+        )));
+    }
+    let other = match plane {
+        Plane::Gate => Plane::Admin,
+        Plane::Admin => Plane::Gate,
+    };
+    if answered.certificate(other).is_some() {
+        return Err(AdoptRefused::Usage(format!(
+            "{}: the answer names the {} plane's certificate, and each plane's answer names its own alone",
+            a.answer.display(),
+            other.as_str()
         )));
     }
     let (Some(authority), Some(certificate)) = (

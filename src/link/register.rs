@@ -279,6 +279,42 @@ impl AdminWrite<'_> {
     }
 }
 
+/// **Why the loop's install enrolled no gate in its write** (Spec 2.12,
+/// 7.4), read under the row's lock. Nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateNotEnrolled {
+    /// The gate reads `live` or `revoked`: enrolled once already, and a
+    /// gate is enrolled once (a later one is the register verbs' alone).
+    NotNone,
+    /// The admin plane is not live: the row was revoked or retired since
+    /// the asks went over it.
+    AdminNotLive,
+    /// The session, its person or their `install-loop` grant on the agent
+    /// went since the install was asked.
+    AuthorityGone,
+}
+
+impl GateNotEnrolled {
+    /// The refusal's word, as the record names it.
+    pub fn reason(self) -> &'static str {
+        match self {
+            GateNotEnrolled::NotNone => "gate_not_none",
+            GateNotEnrolled::AdminNotLive => "admin_not_live",
+            GateNotEnrolled::AuthorityGone => "authority_gone",
+        }
+    }
+}
+
+/// **The person whose install enrolls the gate** (Spec 2.13): the session,
+/// its person, and the first record of the enrollment's write.
+#[derive(Clone, Copy)]
+pub struct Enrolling<'a> {
+    pub session_id: i64,
+    pub person: &'a str,
+    pub first: &'a str,
+    pub store: &'a Store,
+}
+
 pub struct AuthorityLock {
     connection: sqlx::PgConnection,
 }
@@ -1396,6 +1432,23 @@ impl Store {
         epoch: i64,
         arrival: i64,
     ) -> anyhow::Result<bool> {
+        // **Which loop ran is written wherever the tuple is** (Spec 2.12,
+        // the Planner's ruling of 2026-11-26): a tuple written with a load,
+        // the live load event's payload or a `show` answer's `load`, carries
+        // a `composer`, read by one allow-list; a tuple cleared (an unload,
+        // a `show` at rest) or kept leaves the member, which names the loop
+        // of the last load. In this one statement, under its arrival
+        // sequence, so a replayed or older observation never moves it.
+        // **The date is a live load event's always, and a `show`'s only
+        // where it changes the member** (the Planner's decision of
+        // 2026-11-26): a `show`'s date is its arrival, and a connection
+        // opening a day after the load names no load of that day.
+        let loop_ran = match &observation.tuple {
+            TupleWrite::Write(Some(tuple)) => {
+                Some(crate::store::loop_text::loop_ran_of(tuple.get("composer")))
+            }
+            TupleWrite::Write(None) | TupleWrite::Keep => None,
+        };
         let affected = sqlx::query(
             "UPDATE agent SET \
                load_state = CASE WHEN $11 = 'record' THEN load_state ELSE $2 END, \
@@ -1410,7 +1463,10 @@ impl Store {
                tuple_source = CASE WHEN $8 THEN tuple_source ELSE $7 END, \
                constituents = CASE WHEN $9 THEN constituents ELSE $10 END, \
                constituents_at = CASE WHEN $9 THEN constituents_at ELSE $3 END, \
-               state_source = CASE WHEN $11 = 'record' THEN state_source ELSE $7 END \
+               state_source = CASE WHEN $11 = 'record' THEN state_source ELSE $7 END, \
+               loop_ran = CASE WHEN $12 THEN $13 ELSE loop_ran END, \
+               loop_ran_at = CASE WHEN $12 AND ($7 = 'event' OR loop_ran_at IS NULL \
+                 OR loop_ran IS DISTINCT FROM $13) THEN $3 ELSE loop_ran_at END \
              WHERE agent_id = $1 \
                AND (load_epoch IS NULL OR (load_epoch, load_arrival) < ($4, $5)) \
                AND (tuple_epoch IS NULL OR (tuple_epoch, tuple_arrival) < ($4, $5))",
@@ -1432,10 +1488,74 @@ impl Store {
             ConstituentsWrite::Keep => None,
         })
         .bind(observation.transition.as_str())
+        .bind(loop_ran.is_some())
+        .bind(loop_ran.flatten())
         .execute(&self.pool)
         .await?
         .rows_affected();
         Ok(affected == 1)
+    }
+}
+
+impl Store {
+    /// **The gate enrolled at the loop's install** (Spec 2.12, 7.4): in one
+    /// transaction on the authority lock's connection, the identity
+    /// exclusion held shared, the person's session and their `install-loop`
+    /// grant on the agent checked again, the row locked and read again, and
+    /// the gate moved from `none` to `live` with the fingerprint of the
+    /// certificate signed and the authority's, the row's author the person
+    /// and its version moved; the act's `ok` outcome commits with it. A gate
+    /// read as anything but `none`, an admin plane no longer live, or an
+    /// authority gone writes nothing and answers why.
+    pub async fn enroll_gate_on(
+        conn: &mut sqlx::PgConnection,
+        by: Enrolling<'_>,
+        agent: &AgentId,
+        fingerprint: &str,
+        authority: &str,
+    ) -> anyhow::Result<Result<(), GateNotEnrolled>> {
+        let mut tx = conn.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+            .bind(crate::store::identity::IDENTITY_LOCK_KEY)
+            .execute(&mut *tx)
+            .await?;
+        let stands = crate::store::identity::session_stands(&mut tx, by.session_id, by.person)
+            .await?
+            && crate::store::access::verbs_granted_in(&mut tx, by.person, agent)
+                .await?
+                .is_some_and(|verbs| verbs.contains("install-loop"));
+        if !stands {
+            return Ok(Err(GateNotEnrolled::AuthorityGone));
+        }
+        lock_row(&mut tx, agent).await?;
+        let row = sqlx::query("SELECT gate_state, admin_state FROM agent WHERE agent_id = $1")
+            .bind(agent.as_str())
+            .fetch_one(&mut *tx)
+            .await?;
+        if row.try_get::<String, _>("gate_state")? != "none" {
+            return Ok(Err(GateNotEnrolled::NotNone));
+        }
+        if row.try_get::<String, _>("admin_state")? != "live" {
+            return Ok(Err(GateNotEnrolled::AdminNotLive));
+        }
+        let affected = sqlx::query(
+            "UPDATE agent SET \
+               gate_fingerprint = $2, gate_state = 'live', gate_state_at = now(), \
+               gate_authority = $3, author = $4, version = version + 1 \
+             WHERE agent_id = $1 AND gate_state = 'none'",
+        )
+        .bind(agent.as_str())
+        .bind(fingerprint)
+        .bind(authority)
+        .bind(by.person)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if affected != 1 {
+            anyhow::bail!("the row's gate moved under its lock");
+        }
+        crate::store::commit::commit_with_outcome(tx, "enroll_gate", by.store, by.first).await?;
+        Ok(Ok(()))
     }
 }
 

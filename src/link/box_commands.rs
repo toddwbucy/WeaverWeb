@@ -480,7 +480,7 @@ pub async fn pair<O: Write, E: Write>(p: &mut Printer<O, E>, args: &PairArgs) ->
         r#box: answer.r#box.clone(),
         authority: answer.authority.clone(),
         gate: None,
-        admin: answer.admin.clone(),
+        admin: Some(answer.admin.clone()),
     };
     // **No word before the answer is written**: a box that cannot write it
     // sends none, and the console writes nothing.

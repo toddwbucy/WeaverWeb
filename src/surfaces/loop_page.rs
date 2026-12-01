@@ -87,9 +87,13 @@ const VERSION_MOST: i64 = i32::MAX as i64;
 /// The loop page's routes, merged into the reading surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
-    let (install_seams, read_seams) = (seams.clone(), seams.clone());
-    Router::new()
-        .route(
+    let read_seams = seams.clone();
+    // **Install signs gate-con's request** (Spec 8.2): its route stands
+    // where the `enrollment` feature does, the server's build.
+    #[cfg(feature = "enrollment")]
+    let router = {
+        let install_seams = seams.clone();
+        Router::new().route(
             "/agents/{agent}/loop/install",
             axum::routing::post(
                 move |State(store): State<Store>,
@@ -103,6 +107,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 },
             ),
         )
+    };
+    #[cfg(not(feature = "enrollment"))]
+    let router = Router::new();
+    router
         .route(
             "/agents/{agent}/loop/read",
             axum::routing::post(

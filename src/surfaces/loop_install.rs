@@ -15,8 +15,8 @@
 //! install landed and the gate reads `none`. The held ask checks the
 //! person's `install-loop` grant, the connection's ceiling and its `loop`
 //! capability, each refusal one record, and writes the install's first
-//! record with its `loop_install` row, which migration `0045` keys to the
-//! saved version itself.
+//! record with its `loop_install` row, which migration `0045`'s trigger
+//! checks at insert against the saved version itself.
 //!
 //! **Read back** (`POST /agents/{agent}/loop/read`) takes the same steps
 //! up to the grant and asks `read-loop`. The page sets what is laid beside
@@ -28,21 +28,29 @@
 //! (202). The wire file's text enters no record, log line or error.
 
 use askama::Template;
-use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::link::frames::VerbOutcome;
-use crate::link::gate_enrollment::{Console, Gate, Installed, Step};
-use crate::link::listener::{Act, Asker, LoopBack, LoopInstall, VerbError};
-use crate::link::register::CredentialState;
+use crate::link::listener::{Act, Asker, LoopBack, VerbError};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
-use crate::store::loop_text::LoopVersion;
 use crate::store::{AgentId, Store};
+// **Install signs gate-con's request** (Spec 8.2), so it stands where the
+// `enrollment` feature does: the server's build, never a connector's.
+#[cfg(feature = "enrollment")]
+use crate::link::gate_enrollment::{Console, Gate, Installed, Step};
+#[cfg(feature = "enrollment")]
+use crate::link::listener::LoopInstall;
+#[cfg(feature = "enrollment")]
+use crate::link::register::CredentialState;
+#[cfg(feature = "enrollment")]
+use crate::store::loop_text::LoopVersion;
 use crate::surfaces::reading::{
     NO_SUCH_AGENT, Seams, fault, not_found, refusal_status, session_of,
 };
+#[cfg(feature = "enrollment")]
+use axum::body::Bytes;
 
 /// An install's refusals' action, its own records.
 pub const INSTALL_ACTION: &str = "loop install";
@@ -186,6 +194,7 @@ pub fn in_its_words(outcome: &VerbOutcome) -> String {
 }
 
 /// **What came of gate-con, said** (Spec 7.4, 8.2).
+#[cfg(feature = "enrollment")]
 pub fn gate_said(gate: &Gate) -> String {
     match gate {
         Gate::NotAsked => "gate-con: nothing asked, since the install did not land.".to_owned(),
@@ -292,6 +301,7 @@ fn refused_answer(refused: &VerbError) -> Option<Response> {
     }
 }
 
+#[cfg(feature = "enrollment")]
 #[derive(Template)]
 #[template(path = "loop_install.html")]
 struct InstallPage {
@@ -313,6 +323,7 @@ struct InstallPage {
 }
 
 /// **An install** (Spec 7.4).
+#[cfg(feature = "enrollment")]
 pub async fn install(
     store: Store,
     seams: &Seams,

@@ -288,7 +288,7 @@ async fn an_install_lays_the_saved_version_named_and_draws_admins_answer() {
 /// saved version (migration `0045`).
 ///
 /// Perturbations: resolve the version without its agent, and another
-/// agent's version is framed; drop `0045`'s key, and the store's row lands.
+/// agent's version is framed; drop `0045`'s trigger, and the store's row lands.
 #[tokio::test]
 async fn an_install_names_a_saved_version_of_the_agents_alone() {
     let Some(mut o) = operated_saying(&LOOP_CEILING, &["loop"]).await else {

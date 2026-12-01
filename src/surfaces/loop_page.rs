@@ -165,7 +165,7 @@ fn grouped(n: usize) -> String {
 
 /// One form value percent-decoded to its bytes, `+` a space; `None` where
 /// a `%` is not followed by two hex digits.
-fn percent_decoded(raw: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn percent_decoded(raw: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(raw.len());
     let mut i = 0;
     while i < raw.len() {
@@ -223,13 +223,29 @@ pub fn parse_save(body: &[u8]) -> Result<(String, i32), String> {
     let (Some(text), Some(version)) = (text, version) else {
         return Err(NOT_THE_FORM.to_owned());
     };
-    let version = std::str::from_utf8(&version)
+    let version = version_of(&version)?;
+    Ok((judged(text)?, version))
+}
+
+/// **A version read**, as a form carries it: a whole number of at most
+/// 2^31 - 1, or the version's refusal.
+pub(crate) fn version_of(raw: &[u8]) -> Result<i32, String> {
+    std::str::from_utf8(raw)
         .ok()
         .filter(|v| !v.is_empty() && v.len() <= 10 && v.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|v| *v <= VERSION_MOST)
-        .ok_or_else(|| NOT_A_VERSION.to_owned())?;
-    let text = String::from_utf8(text).map_err(|_| "The file is not UTF-8.".to_owned())?;
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(|| NOT_A_VERSION.to_owned())
+}
+
+/// **A wire file judged as a save judges it** (Spec 6.3, 7.4): read as
+/// UTF-8 strictly, never lossily; each CRLF stored as LF; refused empty,
+/// past 262,144 bytes, holding a NUL, or holding a carriage return left
+/// after the fold. A save's text and a draft of Claude Code's are judged
+/// here alike. Each refusal is one sentence.
+pub fn judged(raw: Vec<u8>) -> Result<String, String> {
+    let text = String::from_utf8(raw).map_err(|_| "The file is not UTF-8.".to_owned())?;
     let text = text.replace("\r\n", "\n");
     if text.is_empty() {
         return Err("The file is empty.".to_owned());
@@ -251,10 +267,7 @@ pub fn parse_save(body: &[u8]) -> Result<(String, i32), String> {
     if text.contains('\r') {
         return Err(CARRIAGE_RETURN.to_owned());
     }
-    Ok((
-        text,
-        i32::try_from(version).map_err(|_| NOT_A_VERSION.to_owned())?,
-    ))
+    Ok(text)
 }
 
 /// **A save**, in the admin writes' one order (Spec 2.13, 6.3).
@@ -343,7 +356,19 @@ async fn save(
             &first,
         )
         .await;
-    // **A commit whose fate is unknown writes no outcome** (Spec 2.13).
+    landed_answer(&store, &agent, &first, landed).await
+}
+
+/// **A save's answer from how it landed**, for a save of the form and a
+/// draft's alike: the page again where it landed; a `failed` outcome and
+/// the refusal where the authority went or the head moved; and **no
+/// outcome where the commit's fate is unknown** (Spec 2.13).
+pub(crate) async fn landed_answer(
+    store: &Store,
+    agent: &str,
+    first: &str,
+    landed: anyhow::Result<Saved>,
+) -> Response {
     let unknown = crate::store::commit::outcome_unknown(&landed);
     match landed {
         Ok(Saved::Done { .. }) => (
@@ -352,7 +377,7 @@ async fn save(
         )
             .into_response(),
         Ok(Saved::AuthorityGone) => {
-            let _ = store.audit_outcome(&first, false).await;
+            let _ = store.audit_outcome(first, false).await;
             (
                 StatusCode::FORBIDDEN,
                 "your session or your operator grant ended before the save",
@@ -360,7 +385,7 @@ async fn save(
                 .into_response()
         }
         Ok(Saved::Stale) => {
-            let _ = store.audit_outcome(&first, false).await;
+            let _ = store.audit_outcome(first, false).await;
             (
                 StatusCode::CONFLICT,
                 "A newer version was saved since you read the loop; read it again. Nothing was saved.",
@@ -369,7 +394,7 @@ async fn save(
         }
         Err(e) => {
             if !unknown {
-                let _ = store.audit_outcome(&first, false).await;
+                let _ = store.audit_outcome(first, false).await;
             }
             fault(e)
         }
@@ -399,6 +424,10 @@ struct LoopPage {
     install_loop: String,
     /// The Read back pane.
     read_back: super::loop_install::AskView,
+    /// The From a draft pane, drawn where Claude Code's switch is on:
+    /// offered, or its reason.
+    drafts: bool,
+    draft: super::loop_install::AskView,
     no_loop_saved: &'static str,
     not_on_the_appliance: &'static str,
     ran: String,
@@ -449,6 +478,30 @@ pub fn ran_said(member: Option<&str>, landed: bool, version: Option<i32>) -> Str
                 "The wires ran at the last load, sha256 {sha256}, a digest no saved version here has."
             ),
         },
+    }
+}
+
+/// A draft's save without `operator` on the agent.
+pub const DRAFT_NOT_OPERATOR: &str =
+    "Saving a draft as the loop is for a person holding operator on the agent.";
+/// A draft's save without the admin grant Claude Code's asks take.
+pub const DRAFT_NOT_ADMIN: &str =
+    "Reading a draft of Claude Code's is for a person holding the admin grant.";
+
+/// **The From a draft pane** (Spec 7.4): offered to a person holding
+/// `operator` on the agent, which a save takes, and the admin grant, which
+/// Claude Code's `read` takes; else the first of the two it lacks.
+pub fn draft_view(operator: bool, admin: bool) -> super::loop_install::AskView {
+    let reason = if !operator {
+        DRAFT_NOT_OPERATOR
+    } else if !admin {
+        DRAFT_NOT_ADMIN
+    } else {
+        ""
+    };
+    super::loop_install::AskView {
+        offered: reason.is_empty(),
+        reason,
     }
 }
 
@@ -505,6 +558,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         &ceiling,
     );
     let install_loop = head.as_ref().map(|h| h.loop_id.clone()).unwrap_or_default();
+    let draft = draft_view(operator, admin);
     let page = LoopPage {
         here: "agents",
         who: session.name,
@@ -520,6 +574,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         install,
         install_loop,
         read_back,
+        drafts: seams.cfg.claude_code,
+        draft,
         version,
         roles: roles.join(", "),
         head: head.map(|h| HeadView {

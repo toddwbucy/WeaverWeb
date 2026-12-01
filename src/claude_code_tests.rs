@@ -39,14 +39,14 @@ const VALUE: &str = "sk-ant-api03-NOT-A-REAL-KEY-claude-code-tests-7f3a9c1e5b";
 
 /// **A fake service at a socket**: each connection's one line kept, and
 /// answered with what `answer` makes of it.
-struct Fake {
+pub(crate) struct Fake {
     _dir: tempfile::TempDir,
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     seen: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fake {
-    async fn start(answer: impl Fn(&str) -> String + Send + Sync + 'static) -> Fake {
+    pub(crate) async fn start(answer: impl Fn(&str) -> String + Send + Sync + 'static) -> Fake {
         let dir = crate::test_dir::socket_dir().unwrap();
         let socket = dir.path().join(crate::test_dir::SOCKET);
         let listener = UnixListener::bind(&socket).unwrap();
@@ -79,7 +79,7 @@ impl Fake {
         }
     }
 
-    fn seen(&self) -> Vec<String> {
+    pub(crate) fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }
 }

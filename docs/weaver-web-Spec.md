@@ -1526,9 +1526,11 @@ never a bare socket's. Each row carries:
   never edited. **The one write that moves it to `live`** is the console's
   signing of gate-con's request after the agent's first loop install
   (section 8.2), which writes the gate's fingerprint and authority with it.
-  Gate-con's own steps on the box are a root step of weaver-admin's, among
-  the last acts of the loop's install, on the operator's ruling of
-  2026-11-30. The posture is section 2.8's
+  Gate-con's own steps on the box are weaver-admin's two root lines, which
+  admin-con asks as `gate_request` and `gate_adopt` among the last acts of
+  the loop's install, on the operator's ruling of 2026-11-30
+  (`weaver-admin-operator-contract` section 8.11, at WeaverAgent
+  `d18e1ec2`, the merge of #699). The posture is section 2.8's
   digest rule applied to a certificate: a read of this table is not a set of
   credentials anyone can present
 - **each connector's link state**, connected or not, with the date it last
@@ -7266,11 +7268,12 @@ whether a script the operator runs as root to apply the staged files stands
 outside the one-privileged-invocation rule, are the operator's, named in
 section 10.
 
-**Three units, two of them templates.** `weaver-web.service` runs the
+**Four units, three of them templates.** `weaver-web.service` runs the
 server. `weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
 run the connectors, the instance being the agent's name, so one file per
 plane serves every agent on a box and each agent's connectors start, stop
-and fail apart. A template is one text to review and to verify, where
+and fail apart. `weaver-web-gate-con@.path` starts gate-con's service when
+its config appears, which the loop's install lays (section 8.2). A template is one text to review and to verify, where
 units generated per agent would need a generator and its tests for no gain
 while the connectors' accounts are the box's and not the agent's (this
 document's election of 2026-11-11, recorded as such and not as the
@@ -7466,7 +7469,7 @@ only what that run made, so a second run on the same `<out>`, whose check
 passed before the first wrote, is refused at the tree's make and removes
 nothing of the first's. It writes, under `<out>`:
 
-- **`files/`**, a tree mirroring each destination: the three units, each
+- **`files/`**, a tree mirroring each destination: the four units, each
   admin-con instance's stop-timeout drop-in, and each agent's two
   connector configs, each beside its key file in its plane's folder. **A
   connector config is its handover file, unchanged, then the box facts from
@@ -7520,8 +7523,8 @@ as it stands where it is present, since a location may be a directory the
 box already keeps; each file placed with its
 owner, group and mode, a program only where the binary still has the
 manifest's sum; then the service manager reloaded and each unit enabled and
-started, the connectors as `weaver-web-gate-con@<agent>` and
-`weaver-web-admin-con@<agent>`. Placing a file where one stands is a
+started, the connectors as `weaver-web-gate-con@<agent>`, with its `.path`
+unit, and `weaver-web-admin-con@<agent>`. Placing a file where one stands is a
 replacement, so a running connector is stopped before its program or config
 is replaced. This repository carries no script that does it.
 
@@ -7939,28 +7942,52 @@ request under the authority lock, as step 3 of the pairing signs admin-con's, in
 audited write that moves the gate from `none` to `live` with its fingerprint and
 authority (section 2.12), and the certificate and the authority go back over admin to the
 root step that adopts them. A later install enrolls nothing, and a gate already `live` is
-rotated or revoked by the register verbs alone. **WeaverAgent's plan, accepted on
-2026-11-30:**
+rotated or revoked by the register verbs alone. **Admin's half is the operator
+contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverAgent
+`d18e1ec2`, the merge of #699:
 - **Two fixed root lines of weaver-admin**, `gate-request <agent>` and `gate-adopt
-  <agent>`, at the operator contract's version 3 (a new section 8.11). Versions 1 and 2
-  stand unchanged.
-- `gate-request` runs this repository's `gate-con request` as root and answers the PKCS #10
-  request, one line.
-- `gate-adopt` takes the console's answer as section 8.2's frame, runs `gate-con adopt` as
-  gate-con's account, installs gate-con's config, and answers the certificate's
-  fingerprint, which the console checks against the one it signed.
+  <agent>`, which admin-con asks as `gate_request` and `gate_adopt`. Versions 1 and 2
+  stand unchanged, and on an older connection both asks are `ask_unknown`.
+- **`gate_request`** is a verb ask of the contract's section 8.4 by the verb
+  `gate-request`, in everything: its grant, `busy` beside any run but a `show` or a
+  `read-loop`, `started`, then `ran` or `fault`. The root program runs this repository's
+  `gate-con request` as root. `ran` at exit 0 is `GateRequest`, naming `request`, the
+  PKCS #10 request in PEM within that command's bound of 16 KiB; at exit 1 it is a
+  refusal: `GateEnrolled`, `GateRefused`, `BoundaryUnverified`, `InvocationInFlight`, or
+  one a root line answers before it reaches gate-con. A request asked again replaces the
+  key, so the console signs the latest request it was answered.
+- **`gate_adopt`** is the contract's section 8.9 frame at its own bound: `length` from 1
+  to 65536 and the `sha256` of the bytes, which arrive within 10 seconds of the ask line
+  or the connection is refused `ask_malformed`. The bytes are the console's answer
+  exactly as sent, judged only as one UTF-8 JSON object holding no NUL, and handed to
+  `gate-con adopt` untouched. `ran` at exit 0 is `GateAdopted`, naming `agent`,
+  `agent_id` and the `sha256` of the config laid; at exit 1 it is `GateRefused`, naming
+  what failed (gate-con's own refusal and reason among them), `GateEnrolled`,
+  `GateNotRequested`, `BoundaryUnverified` or `InvocationInFlight`. **The adopt is
+  committed once the config's rename lands**: from then on it answers `GateAdopted`,
+  whatever fails after.
+- **What the adopt lays** is `gate-con adopt`'s config with the agent's gate socket
+  appended as `gate_socket`, root's, of gate-con's group, at 0640. `local_address` is not
+  appended: gate-con dials by the machine's routes until a later ruling places it.
 - **The console's install is three asks on one connection:** `install_loop`, then, while
   the row's gate reads `none`, `gate_request` and `gate_adopt`. A later install skips the
-  two gate asks.
-- **admin never starts a connector.** gate-con's unit starts by a path condition on its
-  config file, in this repository's install templates, so the config's arrival starts it.
-- **The console's answer in the `gate_adopt` frame** is the agent's name and identity,
-  the box's and the server's names, and two certificates in PEM, the authority's and
-  gate-con's, each over a P-256 key (the only kind `request::verify` takes). It is a
-  few kilobytes, well within the 64 KiB bound WeaverAgent proposes.
+  two gate asks. **When the console asks is the console's**: the Planner's reading of
+  2026-11-30 is open in both documents, and the contract binds the asks alone.
+- **admin never starts a connector.** This repository's install lays a `.path` unit
+  beside `weaver-web-gate-con@.service` whose `PathExists=` on gate-con's config starts
+  the service when the adopt lays it, and the service keeps `ConditionPathExists=` on
+  the same file, so a start with no config is skipped and not failed (the Planner's
+  decision of 2026-12-01: a condition alone is read only when a start job runs, so a
+  service started at the install, before the adopt, is skipped and nothing starts it
+  after). A test reads both units for these directives.
+- **The console's answer in the `gate_adopt` frame** is the gate plane's answer in the
+  grammar above: the console's link address and server name, the agent's name and
+  identity, the box's name, and two certificates in PEM, the authority's and gate-con's,
+  each over a P-256 key (the only kind `request::verify` takes), and no admin-con
+  certificate. It is a few kilobytes, within the 64 KiB `adopt` reads and the frame
+  carries, and admin carries it unread.
 
-**Waiting on WeaverAgent's contract text** for the asks' exact shape and their refusals.
-Child 5 builds against that text once it is merged.
+Child 5 builds against this text.
 
 **Each connector's key is made inside the appliance and never leaves it**: admin-con's
 at the pairing, gate-con's at the loop's install. The console
@@ -8044,8 +8071,13 @@ loop's install, which enrolls gate-con, and the pairing runs neither:
    reads it unchanged once installed (section 8.1). Out: `adopted` (0), or `refused` (4)
    with its reason, `key_mismatch` or `not_signed`, and nothing written; a relative
    `--key-file`, a request line that is not one, an `--out` that stands, and an answer
-   carrying no certificate for the plane are `usage`, and nothing is written. An answer
-   carries no `gate` member, so `gate-con adopt` given one refuses it as `usage`.
+   carrying no certificate for the plane are `usage`, and nothing is written. **Each
+   plane's answer names its own certificate alone** (the Planner's decision of
+   2026-12-01 for the operator contract): a pairing's answer carries `admin` and no
+   `gate`, and the loop install's carries `gate` and no `admin`, so `adopt` refuses as
+   `usage` an answer that lacks its plane's certificate or names the other's. `adopt`
+   reads the answer within 64 KiB, the bound of the frame that carries the gate plane's
+   (below). The loop's carry, child 5, builds the gate plane's half.
 
 **A fixed root program of the appliance installs `adopt`'s output as the connector's
 config**, root's, of the connector's group, at 0640, in the connector's part of the

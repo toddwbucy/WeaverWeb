@@ -45,7 +45,7 @@ pub const MAX_TOKENS_PER_TURN: i64 = 4096;
 /// admincon or gatecon"), and the appliance's agent-creation script refuses
 /// every name beginning so, since the appliance keeps its administrative
 /// configuration in folders so named beside each agent's own (WeaverAgent's
-/// `deploy/create-agent.sh` at `623fef40`). Migration `0037` holds the same
+/// `deploy/create-agent.sh` at `623fef40`). Migration `0044` holds the same
 /// in the store's CHECK.
 const RESERVED: [(&str, &str); 3] = [
     ("gatecon", ACCOUNT),

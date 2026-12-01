@@ -1,4 +1,4 @@
-//! An agent's loop, versioned (Spec 6.3, migration `0035`,
+//! An agent's loop, versioned (Spec 6.3, migration `0042`,
 //! `src/store/loop_text.rs`): a save at the head, a save against a stale
 //! or an unknown head, the audit holding the digest and the byte count and
 //! never the text, the version never changed or removed, and the authority
@@ -192,7 +192,7 @@ async fn a_loops_text_enters_no_audit_record() {
     assert_eq!(holding, 0, "no record holds the text");
 }
 
-/// **A version is never changed or removed** (migration `0035`): an
+/// **A version is never changed or removed** (migration `0042`): an
 /// update, a delete and a truncate are refused, each in a transaction
 /// rolled back whatever happens; and **the schema holds the digest to the
 /// text** and the bound to 256 KiB.
@@ -226,7 +226,7 @@ async fn a_loop_version_is_never_changed_or_removed() {
     // **Each refusal by the constraint it names, and one insert through the
     // same statement that lands**, so a fault of the statement itself, not
     // the schema's check, cannot pass for a refusal. The names are the ones
-    // Postgres gives migration `0035`'s unnamed CHECKs: the text's bound,
+    // Postgres gives migration `0042`'s unnamed CHECKs: the text's bound,
     // on its own column, `agent_loop_text_check`; the digest's, which
     // reads the text too and so is a table constraint, `agent_loop_check1`
     // (`agent_loop_check` being the byte count's).

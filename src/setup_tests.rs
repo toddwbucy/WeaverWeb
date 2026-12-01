@@ -562,13 +562,13 @@ async fn a_name_outside_the_rule_is_refused_opening_no_setup() {
 }
 
 /// **The store refuses every reserved name by its own CHECK** (Spec 6.2,
-/// migrations `0034` and `0037`): a setup's insert past the start page's
+/// migrations `0034` and `0044`): a setup's insert past the start page's
 /// rule, of each of admin's two reserved names, a name beginning `admin`
 /// and `stack`, is a fault and writes no row, and a name beside them is
 /// taken.
 ///
 /// Perturbations: drop `admin` from `0034`'s CHECK, and its insert writes a
-/// row (measured 2026-11-25); drop `admin%` from `0037`'s, and `adminx`'s
+/// row (measured 2026-11-25); drop `admin%` from `0044`'s, and `adminx`'s
 /// insert writes a row (measured 2026-11-26).
 #[tokio::test]
 async fn the_store_refuses_every_reserved_name_by_its_check() {

@@ -3,7 +3,7 @@
 //! conforms: web-a-loop-version-is-never-changed-or-removed
 //! conforms: web-the-loop-that-ran-is-the-composer-where-the-tuple-is-written
 //!
-//! **An agent's loop, versioned** (Spec 6.3, migration `0035`): the wire
+//! **An agent's loop, versioned** (Spec 6.3, migration `0042`): the wire
 //! file a person holding `operator` on the agent saves through the loop
 //! page, one row per version, never changed or removed. A save re-checks the
 //! person's session and their `operator` grant inside its transaction,
@@ -155,7 +155,7 @@ impl Store {
     }
 
     /// **Which loop ran at the agent's last load** (Spec 2.12, migration
-    /// `0036`): `compiled` or the wire file's digest, with the load event's
+    /// `0043`): `compiled` or the wire file's digest, with the load event's
     /// date; the member none and its date set where the last load event
     /// named no loop the page reads; both none where no load event landed.
     pub async fn loop_ran(

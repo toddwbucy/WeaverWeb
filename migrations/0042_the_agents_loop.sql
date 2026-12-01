@@ -49,14 +49,15 @@ CREATE TRIGGER agent_loop_refuses_truncate
   FOR EACH STATEMENT EXECUTE FUNCTION agent_loop_is_append_only();
 
 -- **The audit's targets gain the loop**, by its version's `lp-` identity,
--- for its save (Spec 2.13, 6.3).
+-- for its save (Spec 2.13, 6.3). The list keeps every kind it held, `0040`'s
+-- `ask` among them.
 ALTER TABLE audit DROP CONSTRAINT audit_a_target_is_a_known_kind;
 ALTER TABLE audit
   ADD CONSTRAINT audit_a_target_is_a_known_kind CHECK (
     target_kind IS NOT NULL
     AND target_kind IN (
       'authority', 'agent', 'person', 'grant', 'role', 'passkey', 'alert', 'declaration',
-      'hugging_face', 'model_pull', 'setup', 'ssh_key', 'loop'
+      'hugging_face', 'model_pull', 'setup', 'ssh_key', 'ask', 'loop'
     )
   ),
   ADD CONSTRAINT audit_a_loop_target_names_its_row CHECK (

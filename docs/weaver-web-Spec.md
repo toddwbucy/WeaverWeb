@@ -3652,7 +3652,8 @@ start; while it is off they are not read, the surface is not mounted, and no cli
 made. The surface is one path, `POST /admin/claude-code/ask`, whose body is one ask of
 the table above as JSON, at most 2 MiB; its answer is the service's answer line, as JSON,
 under `no-store`. The two pages of the paragraph below ask the same asks through forms,
-over the one core. An ask takes the admin
+over the one core, and the Loop page's draft route (section 7.4), mounted with them,
+asks `read` through it too. An ask takes the admin
 writes' order (section 2.13): **the body is parsed and measured first**, a body not of the
 vocabulary answered 400 and a message past 64 KiB, a context past 1 MiB, a value past
 8 KiB or a line past 2 MiB answered 413, each before any record, so the record holds
@@ -5843,7 +5844,8 @@ whether the loop is functional, and **evaluate**, the agent's behaviour in conte
 his two later words: create and test are on the January path, and evaluate follows.
 This act builds create and reload. Laying a saved version on the appliance and reading
 it back are section 7.4's, on the page as Install and Read back (the loop's carry, child
-4); test waits on the agent's side (section 10).
+4), and so is saving a draft of Claude Code's as a version, the page's From a draft pane
+where Claude Code's switch is on (child 6); test waits on the agent's side (section 10).
 
 **Where it sits.** `GET /agents/{agent}/loop`, one page per agent, in stage 1 Declare,
 in the Build page's place once Confirm stands: Build's pane links to it where the setup
@@ -7131,13 +7133,34 @@ install's `loop_installed` must name the digest and size sent, and a read's laid
 bytes that are their digest, or the frame is refused as malformed, the ask's first left
 with no outcome.
 
-**A draft of Claude Code's becomes a loop only as a saved version** (section 2.16, where
-that act lands). The server reads the draft's wire file through `weaver-claude`'s `read`
-ask and judges it as the Loop page judges a save: at most 262144 bytes, UTF-8 and no
-NUL. It saves the draft as a new version whose record names the draft and the ask that
-read it, its digest computed by the console. **Open: whether a draft needs a passed
-test before it is saved as a loop.** The Planner's reading of 2026-11-30, not a ruling,
-is that the last test's result is shown beside the button and gates nothing.
+**A draft of Claude Code's becomes a loop only as a saved version** (section 2.16). The
+server reads the draft's wire file through `weaver-claude`'s `read` ask and judges it as
+the Loop page judges a save (section 6.3): at most 262,144 bytes after each CRLF is
+stored as LF, not empty, UTF-8, no NUL and no carriage return left after the fold, each
+refusal the save's own sentence and nothing saved. It saves the draft as the agent's
+next version, its digest computed by the console from the bytes read. **On the page**
+(`src/surfaces/loop_draft.rs`; the loop's carry, child 6): the From a draft pane is drawn
+only where the `claude_code` switch is on, and its route, `POST
+/agents/{agent}/loop/draft`, is mounted with Claude Code's asks and nowhere else, so off
+it answers 404 and dials nothing. Its form names one path of the drafts folder and the
+version the person read. It takes the save's order, then the ask's, then the save's
+again: the form parsed with no record (400); the session; the grant as a save reads it,
+none answering as an unknown agent (404) and one without `operator` 403, each one
+refusal record with the action `loop save from a draft`, before the agent is resolved
+and before any read; the `read` ask through section 2.16's core, its admin gate, first
+record, row (naming the path) and outcome; the bytes judged; then the save, landing
+only where the version read is still the head (stale 409), its first record's action
+the save's, `loop save sha256 <digest> bytes <n>`, followed by `from the draft read by
+<ca- identity>`, so the record names the ask whose row names the draft, and never the
+text. The pane is offered to a person holding `operator` on the agent and the admin
+grant, the two the save and the `read` take, and otherwise says which is missing. The
+read and the save are two acts and two records: the read is `ok` where the service
+answered with the file, whatever the save then makes of it, and a service's refusal of
+the read is drawn in its words. **Open: whether a draft needs a passed test before it
+is saved as a loop.** The Planner's reading of 2026-11-30, not a ruling, is that the
+last test's result is shown beside the button and gates nothing. The pane shows none:
+a page's load makes no ask (section 2.16), and the result of a test is read only by
+asking one.
 
 **Not carried, as version 2 opens none:** a reload verb, a removal of a loop, a list of the
 loop folder, and any history of loops beyond the console's saved versions.
@@ -7160,6 +7183,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-console-installs-a-saved-version-and-reads-it-back
+```
+
+```graph
+node: web-a-draft-is-saved-as-a-loop-only-as-a-saved-version
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-draft-is-saved-as-a-loop-only-as-a-saved-version
 ```
 
 ## 8. Placement and the link
@@ -9999,7 +10032,7 @@ a local address, through the same seam that sets the API's base.
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
 | gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it, and its two units read the config at one path, the agent's own gate part (sections 7.4 and 8.1) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: point the path unit's `PathExists=`, the service's `ConditionPathExists=` or its `--config` at another file, and the three differ; drop `ConditionPathExists=`, and it is not found; `the_manifest_names_every_directory_and_file_parents_first`: stage gate-con's files beneath the config root again, and the agent's gate part holds none; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |
-| a draft saved as a loop is judged as a save, its digest the console's own (section 7.4) | owed to the loop's carry, child 6 |
+| a draft saved as a loop is judged as a save, its digest the console's own, its record naming the ask that read it, and no draft read for a person without `operator` on the agent and the admin grant (section 7.4) | perturbations in `src/loop_draft_tests.rs`, each measured 2026-12-01: `a_draft_is_judged_as_a_save`, the bytes read saved lossily and unjudged, and the refusals save; `a_draft_is_saved_as_the_next_version_its_record_naming_the_read`, the save's record written with a form save's action, and it names no ask; `a_draft_is_read_for_an_operator_holding_admin_alone`, the `operator` check dropped, and the admin holding `observer` has the draft read; `the_draft_pane_is_drawn_where_the_switch_is_on`, the button drawn offered whatever its reason, or the admin reason dropped, and the operator without admin is offered it. In `src/surfaces/loop_draft.rs`: a form's name taken twice, and `the_draft_form_names_one_draft_and_the_version_read` fails |
 | a loop's text enters no audit record: the save's records hold its digest and byte count (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: write the text into the action, and the audit read finds it |
 | a wire file is refused one byte past 262,144 counted after CRLF is stored as LF, empty, holding a NUL or a carriage return left after the fold, or not UTF-8, a `%` not followed by two hex digits is not the form, the fixture saved through the form keeps its digest, and the route's bound admits the largest file in its longest form (section 6.3) | perturbation in `src/loop_tests.rs`, `a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8`: move the parse's bound one byte, and 262,145 bytes pass the parse and meet migration `0042`'s check, a 500 in place of the sentence; decode the form lossily, and a byte sequence that is not UTF-8 saves with U+FFFD; drop the hex check, and `%+5` decodes; drop the carriage return's refusal, and a lone one saves; set the route's bound under 1,572,879 bytes, and `the_largest_file_crosses_the_requests_bound` is refused 413 |
 | a loop's save against a stale version refuses, the version 2,147,483,647 among them (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: drop the head check, and a save naming a version past the head lands, leaving a gap; a save naming the version the next save replaced meets the unique version and is stale either way; `a_save_at_the_top_version_is_stale` in `src/loop_tests.rs`: compute the next version in the statement, and the save answers 500 |

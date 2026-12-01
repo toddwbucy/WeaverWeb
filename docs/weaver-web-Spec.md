@@ -6477,11 +6477,16 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 2, and falls back to version 1.** Each connection opens
-naming version 2. A service that speaks version 1 alone refuses `version_unknown`, naming
-the versions it speaks. admin-con then opens at 1 for the life of that service's start,
-asks the eight verbs alone, and leaves the `loop` capability out of its hello (section
-8), so the console reads the loop as "not here yet" on that agent, never as a failure.
+**admin-con opens at version 2, and falls back to version 1.** Each control connection
+opens naming version 2. A service that speaks version 1 alone refuses `version_unknown`,
+naming the versions it speaks. admin-con then opens at 1 for the life of that service's
+start, which is the `instance` that connection opened under: a later connection at 1 that
+meets another `instance` asks 2 again, since the restarted service may speak it. At 1
+admin-con asks the eight verbs alone, and leaves the `loop` capability out of its hello
+(section 8), so the console reads the loop as "not here yet" on that agent, never as a
+failure. **A trace or log connection opens at 1**, which every service speaks and which
+version 2 leaves unchanged, so neither waits on a refusal at a service of version 1 (the
+loop's carry, child 2).
 At version 2 the grants answer names ten lines, the eight and then `install-loop` and
 `read-loop`, and the hello's ceiling carries every one the answer names.
 
@@ -8991,8 +8996,8 @@ two connectors report.
 | an admission on a plane a pairing set to not enrolled is refused `not_live`, never as a store failure (section 8) | perturbation in `src/link/tests.rs`, `an_admission_on_a_plane_set_to_none_is_refused_not_live`: read the fingerprint as a string, and the admission fails decoding (measured 2026-11-25) |
 | a mistyped `local_address` is refused naming the member and never its value (section 8) | perturbation in `src/link/admin_con_tests.rs`, `a_mistyped_local_address_is_refused_naming_the_member`: drop the member from admin-con's list, and the refusal names none; drop the check by name in `client::parse_config`, and the refusal names the file's first member, since serde's flatten drops the member's place (each measured 2026-11-25) |
 
-| admin-con opens the service at version 2 and falls back to version 1, declaring the ten lines' ceiling at version 2 and the eight at version 1 (section 7.4) | owed to the loop's carry, child 2 |
-| a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | owed to the loop's carry, children 2 and 3 |
+| admin-con opens the service at version 2 and falls back to version 1, declaring the ten lines' ceiling at version 2 and the eight at version 1 (section 7.4) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening at 1 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
+| a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half owed to the loop's carry, child 3 |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, and only of a connector stating `loop` (sections 7.4 and 8) | owed to the loop's carry, child 3 |
 | the console installs a saved version alone, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (section 7.4) | owed to the loop's carry, child 4 |
 | gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (section 8.2) | owed to the loop's carry, child 5 |

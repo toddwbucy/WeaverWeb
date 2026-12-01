@@ -1,10 +1,22 @@
 //! conforms: web-the-service-socket-bounds-every-line
+//! conforms: web-the-loop-goes-in-and-out-at-version-2
 //!
-//! **admin-con's client of the weaver-admin service's socket** (Spec 7.2), per
-//! `weaver-admin-operator-contract` section 8 at WeaverAgent `265a332d`: the
-//! connector asks the service which verbs are granted, to run a verb, for the
-//! trace from a position, and for the admin log's lines, and invokes nothing
+//! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
+//! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent
+//! `d18e1ec2`: the connector asks the service which lines are granted, to
+//! run a verb, to install the agent's loop or read it back, for the trace
+//! from a position, and for the admin log's lines, and invokes nothing
 //! itself.
+//!
+//! **Each connection opens at a version the caller names**: version 2, which
+//! adds `install_loop` and `loop` (the contract's section 8.9), or version 1,
+//! the eight verbs alone, for a service that speaks no other (Spec 7.4). The
+//! connection keeps the version it opened at.
+//!
+//! **A loop's bytes travel raw beside their line** (section 8.9): an
+//! `install_loop` line naming `length` and `sha256`, then exactly `length`
+//! bytes, written within `BYTES_WAIT`; a `loop` answer's header, then
+//! exactly the bytes it names, read within `BYTES_WAIT` and no more.
 //!
 //! **The framing is the contract's** (its section 8.2): every message is one
 //! JSON object on one line ending in a newline, externally tagged, its one
@@ -34,8 +46,27 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// The contract version this connector speaks (section 8.2).
-pub const VERSION: u64 = 1;
+/// **The contract version this connector opens at** (section 8.2): 2, the
+/// loop in and out (section 8.9).
+pub const VERSION: u64 = 2;
+
+/// **The version a service that speaks no later one is opened at**: the
+/// eight verbs alone (Spec 7.4).
+pub const FIRST_VERSION: u64 = 1;
+
+/// **The longest wire file a loop's frame carries**, 256 KiB, the root
+/// program's bound (section 8.9).
+pub const LOOP_BOUND: usize = 262_144;
+
+/// **How long a loop's bytes take on the socket**: the service refuses an
+/// install whose bytes have not all arrived within 10 seconds of its line
+/// (section 8.9), and admin-con reads a `loop` answer's bytes within the
+/// same.
+pub const BYTES_WAIT: Duration = Duration::from_secs(10);
+
+/// **A `loop` answer's header, with its newline**: the service faults a
+/// header past 4096 bytes (section 8.9), so admin-con reads none past it.
+pub const LOOP_HEADER_BOUND: usize = 4096;
 
 /// The opening line and the service's answer to it, each with its newline
 /// (section 8.7).
@@ -115,6 +146,20 @@ pub mod word {
     ];
 }
 
+/// **The two lines version 2 adds** (section 8.9), in the order a grants
+/// answer lists them after the eight.
+pub const LOOP_LINES: [&str; 2] = ["install-loop", "read-loop"];
+
+/// **The lines a grants answer may name at `version`**: the eight, and at 2
+/// the two of the loop after them (section 8.3).
+pub fn lines(version: u64) -> Vec<&'static str> {
+    let mut lines = VERBS.to_vec();
+    if version >= VERSION {
+        lines.extend(LOOP_LINES);
+    }
+    lines
+}
+
 /// The eight verbs, in the order a grants answer lists them (section 8.3).
 pub const VERBS: [&str; 8] = [
     "show",
@@ -181,8 +226,91 @@ pub enum OpeningAnswer {
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     Grants {},
-    Verb { verb: String, principal: Principal },
+    Verb {
+        verb: String,
+        principal: Principal,
+    },
     Run {},
+    /// **The loop in** (section 8.9), at version 2: the line, then exactly
+    /// `length` raw bytes whose digest is `sha256`.
+    InstallLoop {
+        length: u64,
+        sha256: String,
+        principal: Principal,
+    },
+    /// **The loop read back** (section 8.9), at version 2.
+    Loop {
+        principal: Principal,
+    },
+}
+
+/// The empty object a `loop` answer names where none is laid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Empty {}
+
+/// `{"none":{}}`: no loop is laid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoopNone {
+    pub none: Empty,
+}
+
+/// **A `loop` answer's header** (section 8.9): the bytes that follow, their
+/// digest, and when the wire file was laid, in UTC to the second.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoopHeader {
+    pub length: u64,
+    pub sha256: String,
+    pub laid: String,
+}
+
+/// **The final line of a `loop` read that the root program answered with a
+/// loop or with none** (section 8.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LoopAnswer {
+    None(LoopNone),
+    Laid(LoopHeader),
+}
+
+/// **A digest of the contract's shape**: 64 lowercase hex characters.
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// **The digest of `bytes`**, as the contract writes one.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl LoopHeader {
+    /// **A header that frames bytes** (section 8.9): a `length` from 1 to
+    /// `LOOP_BOUND`, a `sha256` of the contract's shape, and `laid` a UTC
+    /// time to the second, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub fn judge(&self) -> Result<usize, String> {
+        let length = usize::try_from(self.length).unwrap_or(usize::MAX);
+        if !(1..=LOOP_BOUND).contains(&length) {
+            return Err(format!(
+                "the header's length {} is outside 1 to {LOOP_BOUND}",
+                self.length
+            ));
+        }
+        if !is_sha256(&self.sha256) {
+            return Err("the header's sha256 is not 64 lowercase hex characters".to_owned());
+        }
+        let laid_shape = self.laid.len() == 20
+            && chrono::NaiveDateTime::parse_from_str(&self.laid, "%Y-%m-%dT%H:%M:%SZ").is_ok();
+        if !laid_shape {
+            return Err("the header's laid is not a UTC time to the second".to_owned());
+        }
+        Ok(length)
+    }
 }
 
 /// **A run that ended with exit 0 or 1 and one object** (section 8.4): the
@@ -261,6 +389,7 @@ pub enum ControlLine {
     Ran(Ran),
     Fault(Fault),
     Run(RunAnswer),
+    Loop(LoopAnswer),
     Refused(Refused),
 }
 
@@ -543,20 +672,25 @@ pub struct Connection {
     /// The service's start, as its `open` named it (section 8.4).
     pub instance: String,
     pub purpose: Purpose,
+    /// The version the connection opened at, which its `open` named.
+    pub version: u64,
 }
 
-/// **Open a connection for `purpose` on `agent`**: one opening line, then one
-/// answer within `wait`, read at `OPENING_BOUND`. The connect itself counts
-/// against the same wait.
+/// **Open a connection for `purpose` on `agent` at `version`**: one opening
+/// line, then one answer within `wait`, read at `OPENING_BOUND`. The connect
+/// itself counts against the same wait. An `open` naming another version
+/// than the one asked is malformed.
 pub async fn open(
     socket: &Path,
     purpose: Purpose,
     agent: &str,
+    version: u64,
     wait: Duration,
 ) -> Result<Opened, OpenError> {
+    let asked = version;
     let opening = to_line(&OpeningLine {
         weaver_admin: OpeningBody {
-            version: VERSION,
+            version: asked,
             purpose,
             agent: agent.to_owned(),
         },
@@ -592,9 +726,9 @@ pub async fn open(
     };
     match serde_json::from_slice::<OpeningAnswer>(&line) {
         Ok(OpeningAnswer::Open { version, instance }) => {
-            if version != VERSION {
+            if version != asked {
                 return Err(OpenError::Malformed(format!(
-                    "the service opened version {version}, not the {VERSION} asked"
+                    "the service opened version {version}, not the {asked} asked"
                 )));
             }
             if !is_id(&instance) {
@@ -607,6 +741,7 @@ pub async fn open(
                 reader,
                 instance,
                 purpose,
+                version,
             }))
         }
         Ok(OpeningAnswer::Refused(refused)) => Ok(Opened::Refused(refused)),
@@ -629,6 +764,65 @@ impl Connection {
         let stream = self.reader.get_mut();
         stream.write_all(&line).await?;
         stream.flush().await
+    }
+
+    /// **Send an ask and then its raw bytes** (section 8.9), the line checked
+    /// against `ASK_BOUND` before a byte is sent, and the whole write within
+    /// `BYTES_WAIT`, since the service refuses an install whose bytes come
+    /// later. A write that does not finish is an error: whether the service
+    /// took the ask is read after, as a drop's is.
+    pub async fn ask_with_bytes(&mut self, ask: &Ask, bytes: &[u8]) -> std::io::Result<()> {
+        let line = to_line(ask);
+        if line.len() > ASK_BOUND {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("an ask passed its {ASK_BOUND} byte bound and was not sent"),
+            ));
+        }
+        let stream = self.reader.get_mut();
+        let write = async {
+            stream.write_all(&line).await?;
+            stream.write_all(bytes).await?;
+            stream.flush().await
+        };
+        match tokio::time::timeout(BYTES_WAIT, write).await {
+            Ok(written) => written,
+            Err(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("the ask's bytes were not written within {BYTES_WAIT:?}"),
+            )),
+        }
+    }
+
+    /// **Exactly `length` raw bytes after a `loop` header, and no more**
+    /// (section 8.9), within `BYTES_WAIT`. A connection that ends short of
+    /// the count is `Truncated`; one that has sent a byte past it by the time
+    /// the count is complete, or whose bytes are late, is `Malformed`. The
+    /// service sends the header and its bytes together, so a byte past the
+    /// count is one it sent with them.
+    pub async fn read_bytes(&mut self, length: usize) -> Result<Vec<u8>, LineError> {
+        use tokio::io::AsyncReadExt;
+        let mut bytes = vec![0u8; length];
+        match tokio::time::timeout(BYTES_WAIT, self.reader.read_exact(&mut bytes)).await {
+            Err(_) => {
+                return Err(LineError::Malformed(format!(
+                    "the {length} bytes the header names did not arrive within {BYTES_WAIT:?}"
+                )));
+            }
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Err(LineError::Truncated);
+            }
+            Ok(Err(e)) => return Err(LineError::Io(e.to_string())),
+            Ok(Ok(_)) => {}
+        }
+        let past = !self.reader.buffer().is_empty()
+            || matches!(self.reader.get_ref().try_read(&mut [0u8; 1]), Ok(n) if n > 0);
+        if past {
+            return Err(LineError::Malformed(format!(
+                "bytes came past the {length} the header names"
+            )));
+        }
+        Ok(bytes)
     }
 
     /// **The next line of a control connection**, read at

@@ -951,6 +951,7 @@ async fn a_server_line_past_the_bound_ends_the_connection() {
                 tail: None,
                 ceiling: None,
                 door: None,
+                no_transfer: None,
                 capabilities: None,
             })
             .await
@@ -1481,6 +1482,7 @@ async fn a_hello_answer_naming_an_absurd_cadence_is_a_protocol_fault() {
             tail: None,
             ceiling: None,
             door: None,
+            no_transfer: None,
             capabilities: None,
         })
     );
@@ -1607,6 +1609,7 @@ async fn a_connector_dials_from_its_local_address() {
                 tail: None,
                 ceiling: None,
                 door: None,
+                no_transfer: None,
                 capabilities: None,
             })
             .await

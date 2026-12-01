@@ -41,11 +41,19 @@
     </tbody>
   </table>
   {%- else if unread.is_empty() %}
+  {%- if let Some(t) = transfer %}
+  <div id="transfer"{% if t.polls %} hx-get="/setup/{{ t.setup_id }}/confirm/transfer" hx-trigger="every 3s" hx-swap="innerHTML"{% endif %}>{% include "setup_confirm_transfer.html" %}</div>
+  {%- endif %}
+  {%- if !transfer_running %}
   <form method="post" action="/setup/{{ frame.setup_id }}/confirm" hx-post="/setup/{{ frame.setup_id }}/confirm" hx-target="#refusal" hx-swap="innerHTML">
     <input type="hidden" name="version" value="{{ version }}">
-    <p>Confirm writes the deployment tuple from the members above, once, and the setup never changes after.</p>
-    <button type="submit">Confirm</button>
+    <p>Confirm copies every file of the picks onto the agent's models disk, through its admin-con, and writes the deployment tuple from the members above only once every file stands there and matches its SHA-256. The setup never changes after.</p>
+    {%- if let Some(note) = offer %}
+    <p class="note read">{{ note }}</p>
+    {%- endif %}
+    <button type="submit">{% if transfer.is_some() %}Confirm again{% else %}Confirm{% endif %}</button>
   </form>
+  {%- endif %}
   {%- else %}
   <p>Confirm stands only once every member is read.</p>
   <ul>
@@ -58,7 +66,7 @@
   {%- if confirmed.is_some() %}
   <footer>The box is laid from this tuple.</footer>
   {%- else if unread.is_empty() %}
-  <footer>Confirm then goes to the build page.</footer>
+  <footer>Confirm goes to the build page once the tuple is written.</footer>
   {%- else %}
   <footer>Waits on every member read.</footer>
   {%- endif %}

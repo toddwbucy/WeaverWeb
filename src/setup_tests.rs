@@ -41,6 +41,9 @@ pub(crate) struct Rig {
         crate::link::listener::Listener,
         Arc<crate::link::authority::Authority>,
     )>,
+    /// **Confirm's transfer**, a stand-in answering at once unless a test
+    /// sets it otherwise, over the rig's listener where it has one.
+    pub(crate) transfers: Arc<crate::confirm_transfer_tests::Stand>,
 }
 
 impl Drop for Rig {
@@ -168,6 +171,10 @@ pub(crate) async fn rig_tuned(
         write_bound: Duration::from_secs(60),
         standing: None,
     };
+    let transfers = crate::confirm_transfer_tests::Stand::new(
+        &fresh.store,
+        enrollment.as_ref().map(|(listener, _)| listener.clone()),
+    );
     let surface = gate::guard(
         crate::surfaces::script_policy(routes(Seams {
             policy: policy.clone(),
@@ -183,6 +190,7 @@ pub(crate) async fn rig_tuned(
                     authority: authority.clone(),
                 }
             }),
+            transfers: transfers.clone(),
         }))
         .with_state(fresh.store.clone()),
         policy,
@@ -194,6 +202,7 @@ pub(crate) async fn rig_tuned(
         app,
         puller,
         enrollment,
+        transfers,
     })
 }
 

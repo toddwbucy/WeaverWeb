@@ -5091,7 +5091,7 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 | Models | the repository and its branch, where a tag or a 40-hex commit is taken too, resolved to a commit; each choice by name, a `<details>` opening on a click to its parts, each by name and size, and its header's facts, read when it first opens; a gated repository with its accept link and a check again; the decoder's pick, which asks a pull (section 2.15) and lands on Adapter; the decoder's pane; the downloads' progress and record; the base's identity, computed from the cache; the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it; the roster beyond one decoder and its one adapter drawn and marked unbuilt | nothing on the console's side; the picks' files moved to the appliance by `admin-con setup pull` (section 8.3), what runs it on an appliance being an ask upstream (`toddwbucy/WeaverTools#39`) |
 | Adapter | the step right after Models, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to Placement; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
 | Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
-| Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted |
+| Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row; once asked, the transfer's file rows with each file's bar and result | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted, and writes the tuple only once the transfer puts every file on the models disk (section 8.3) |
 | Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5) | the board and the prompt tuple panel, held by the rulings |
 
 **In the Pair page's visible text the server is "Weaver Web", and "console" is the
@@ -5477,6 +5477,58 @@ mounted and the state drive's filesystem at 9 GiB or more. Until then Confirm ho
 says which members it waits on, naming the report, the drive or the ordinal. A post to
 Confirm with a member unread is refused, writing nothing. Confirm then goes to the build
 page.
+
+**Confirm runs the transfer as its last check** (the operator's ruling of 2026-11-29,
+"on the ticketed side connection, yes confirmed"; the transfer itself is section 8.3's).
+Once every member is read, Confirm's post asks admin-con, over the admin connection it
+holds, to copy every file of the picks onto the models disk, and **writes the tuple only
+once every file stands there and matches its SHA-256**. The operator initiates nothing at
+the appliance. In order:
+
+1. Every member is read as above, every queued and running pull and check on the server
+   among them. Otherwise Confirm holds, and its post is refused naming what it waits on.
+2. The post's first record is written, then the `transfer` frame is sent. Where the
+   agent's admin connection is not live, the post is refused saying the admin link is
+   down, and writes nothing. Where the connection offers no transfer, the post is refused
+   naming the reason admin-con gave and the way on: its models directory set and
+   admin-con restarted, then Confirm again. Confirm writes the tuple only through the
+   transfer, which finds a file already copied into that directory by hand with
+   `admin-con setup pull` at the appliance's console and moves no byte of it.
+3. The transfer runs in a task the request cannot cut, and the page answers at once.
+   Confirm's pane re-fetches a fragment every 3 seconds that draws one row per file:
+   its path, its bytes, a bar while it is written, and its result (`found`, already on
+   the disk; `pulled`; or `failed`, with its reason).
+4. A transfer that ends with every file `found` or `pulled` writes the tuple as above,
+   under the version the post named, and the outcome record names the first. A failed
+   file is named, the setup stays open and the outcome is a refusal. Confirm again
+   resumes from the partials the box kept and skips every file already right. A setup
+   whose version moved during the transfer is refused as stale, writing no tuple. A
+   post naming a version the setup no longer holds is refused as stale before step 2,
+   with no record and no transfer asked, so a stale page runs no copy to a refusal at
+   its end. **A tuple refused after a `done` transfer reaches the page**: the refusal
+   is recorded on the transfer's row (`tuple_refused`), and the pane draws it, stops
+   re-fetching, and links back to the Confirm page read again, whose Confirm finds
+   every file already right.
+5. One transfer runs per setup at a time. A post while one runs is refused saying so,
+   with no record, before step 2; the transfer row's index refuses a post that races
+   it. A server restart ends a running transfer `ended`, and Confirm again resumes it.
+
+**The tuple's write after the transfer re-checks the person's live admin grant and that
+they are enabled, and not their session** (this document's election of 2026-11-29,
+which the Planner accepted): the post that asked the transfer checked the session, and
+a copy of 58.6 GB can outlast an idle hour, while the transfer's fragment is read
+without refreshing the session's last use, as the downloads' fragment is. A grant
+withdrawn or a person disabled while the transfer runs writes no tuple, and the
+outcome is `failed`. While the transfer runs, the pane holds Confirm's
+button back; once it ended, the button reads "Confirm again". Once the setup is
+confirmed the fragment leads to the build page. A `done` transfer of a setup still
+open is re-fetched 30 seconds more for the tuple's write, and the pane then says to
+Confirm again. Where the agent's admin link is down or its admin-con takes no
+transfer, the pane says so beside the button before any post.
+
+The transfer row and its file rows are the record of what the box reported (migration
+`0039`). The tuple's members stay the pull's record: the box's report proves the copy,
+it does not replace the console's SHA-256.
 
 **Confirm reads the box's reports inside its transaction**, this document's election of
 2026-11-17, once its update holds the setup's row. A report's write holds that row
@@ -8238,7 +8290,9 @@ listener admits it under every rule of a plane connection whose credential is li
 (section 8), with one difference: it serves the setup asks alone, opens no trace door,
 asks no `show` and counts for nothing in presence. **One live connection per credential
 holds**, so while admin-con's service holds its connection a setup ask is refused
-`already_connected` (4). The appliance's setup script enables the connectors' services at
+`already_connected` (4), **with one exception, the ticketed pull** (below; the operator's
+ruling of 2026-11-29): a connection presenting a live ticket of a transfer is admitted
+beside the live admin connection, serves one file and counts for nothing in presence. The appliance's setup script enables the connectors' services at
 the setup's end, and stops admin-con's service before a rerun and starts it after. A
 loaded agent keeps running while admin-con is stopped, since admin-con is a conduit
 (section 2.14). The setup an ask serves is the one the row's pairing linked (section
@@ -8305,6 +8359,9 @@ makes three asks:
   account and config as `describe` and `report`, over the setup connection as built,
   with no ALPN of its own. In: its config and `--into`, an absolute directory that
   stands and is not a link, into which the setup script passes its own models mount.
+  `--into` names a place with no `..` component: one named through `..` is refused as
+  usage, with that reason, before the config is read, since the place is reached by a
+  walk that never follows a link and never climbs (#276's review).
   Out, through section 8.2's printer, one `file` line per path of the picks, with its
   `path`, its `size`, the bytes `sent` this run for its blob (0 for a second path of a
   blob already counted), its `sha256` and its `result`: `present`, `pulled`,
@@ -8435,7 +8492,9 @@ reconciliation each start under one lock and none once the stop has marked it, s
 runs or starts after the stop. A revoke that lands between the hello's lookup and the claim finds no
 claim to close, and needs none: every setup ask re-reads its credential, live on its row,
 in its own transaction after the claim is held (the pull's lookup, the describe and the
-report alike), and is refused `not_live`. Past it,
+report alike), and is refused `not_live`. **A ticketed pull ends the same way**: it claims nothing, so the listener holds its
+fingerprint and close signal apart from the setup claims, and the revoke's close and the
+sweep signal it too. Past it,
 each chunk of at most 256 KiB is read and written within its one deadline or the
 transfer is dropped, and the file passes through that one buffer, so the console never holds a file
 and reads each byte once. At most four transfers run at once across every box
@@ -8502,13 +8561,100 @@ command and is left as it is. A partial longer than its blob is the command's ow
 removed. It never follows a link at a blob's or a partial's name, never writes outside
 `--into` and never runs anything privileged.
 
+**The transfer at Confirm** (the operator's ruling of 2026-11-29: "on the ticketed side
+connection, yes confirmed"; Confirm's order is section 6.2's). admin-con's service
+copies the picks' files onto the models disk when Confirm asks, over the admin link it
+already holds, so Weaver Web still calls no appliance, and the operator runs nothing at
+the appliance's console.
+
+- **`models_dir`**, an absolute path in admin-con's config, names the models place the
+  operator chose at the appliance. The appliance's kit writes it. admin-con's config
+  ignores a key it does not know, so a config naming it may meet an older admin-con. At
+  each hello admin-con checks the place, so a place the kit hands over later is offered
+  at the next: it stands, it is a directory, it is reached without following a link at
+  any component of its path, the last one classified from that walk with or without a
+  trailing slash, and admin-con's own user owns it. The transfer's lock and
+  every name it writes are reached from the descriptor that walk opened. Where all hold, its hello's capabilities carry
+  `transfer`. Otherwise they do not, and the hello's `no_transfer` member says why in one
+  word: `not_configured` (none named, a path that is not absolute, or one with a `..`
+  component, which names no place a walk that never climbs reaches), `missing`,
+  `not_a_directory`, `a_link` or `not_own`. admin-con never refuses to start over the
+  place, and checks it again when a transfer is asked.
+- **The `transfer` frame**, the server's ask on the admin connection: the transfer's
+  identity in its member `transfer`, a `ticket` and the plan, the same `described` that
+  `setup describe` answers. The server sends it only where the connection's hello
+  carried `transfer`, and only one per agent at a time. Its first record, the person's
+  Confirm, is committed before the frame (section 2.13).
+- **The ticket** is 32 random bytes, sent as 64 lower-case hexadecimal digits in the
+  frame alone. The server keeps only its SHA-256, in memory, and compares a presented
+  ticket by that digest; the ticket is never in the store, a log line or the audit. It is
+  bound to the agent's row, the setup and that transfer, and names exactly the plan's
+  blobs. It ends when the transfer ends, when the admin connection that carried it ends
+  (a revocation, rotation or retirement closes that connection), or after
+  `TRANSFER_BOUND` (24 hours), when a task of the listener's ends the row `ended` and
+  tells the waiting Confirm. No transfer is asked of a connection whose teardown has
+  begun: the teardown marks its live entry under the live map's lock before it takes
+  the transfer's loss, and an ask refuses a marked entry as not connected, so no
+  transfer is bound to a connection whose loss was already taken. A ticketed pull still meets the credential's check, so a
+  revoked row's ticket admits nothing even before its connection's end is read.
+- **The ticketed pull**: admin-con dials one connection per file with the admin plane's
+  credential. Its `setup` frame's ask is `ticketed_pull`, with the `ticket`, the `blob`
+  and the `offset`. The listener admits it beside the live admin connection only where
+  the credential is live and the ticket is live, of that row, and names that blob.
+  Otherwise it is refused: `no_ticket` for a ticket unknown, ended or another row's, and
+  `not_picked` for a blob outside the ticket's plan. Admitted, it is answered exactly as
+  `pull` is, a `serving` line and the raw bytes, under the same bounds and
+  `TRANSFERS_IN_FLIGHT`. It never displaces the live connection, opens no door, asks no
+  `show`, and counts for nothing in presence. Large files never cross as frames, so the
+  trace relay and the verbs on the admin connection are never held behind them.
+- **Progress**: admin-con sends `transfer_progress` at most once a second, naming each
+  file's blob, its bytes and the bytes written. The listener keeps the latest in memory
+  for the page, and never in the store. admin-con's ticker ends with its transfer,
+  whether the transfer ends or is stopped with its connection, so no sender of the
+  connection's write path outlives it and the connection's close waits on nothing.
+- **The end**: admin-con sends `transfer_done` once, with the outcome, `done` or
+  `failed`, a reason where it failed, and one entry per path of the plan: its path, blob,
+  bytes, SHA-256 and result (`found`, `pulled` or `failed`, with its reason). The
+  listener lands the transfer's row and its file rows in the store (migration `0039`),
+  ends the ticket and answers the waiting Confirm. **The server never takes the box's
+  word for `done`**: the listener keeps the plan it sent with the running transfer, and
+  `done` lands only where every entry is `found` or `pulled` and the entries cover the
+  plan exactly, each path of the plan named once with the plan's blob, size and SHA-256.
+  A short list, a path outside the plan, a path named twice or a file not the plan's
+  lands `failed`, naming the path.
+- **The box's steps** are the six of `setup pull` below, as a library both share, into
+  `models_dir`: a blob that stands and matches is `found` and moves no byte, a partial is
+  resumed from its length, the free space is checked first, the bytes are hashed while
+  written, and the partial is renamed only on a match. Each file is asked on a ticketed
+  pull of its own. A path whose blob fails is reported `failed` with its reason and the
+  rest go on, except that a ticket refused `no_ticket` or a credential `not_live`, or a
+  console unreachable, ends the asking, each path left reported `failed` "not attempted".
+  One transfer runs at a time: a second `transfer` frame while one runs is answered at
+  once with `transfer_done` `failed`. A transfer ends with the admin connection that
+  carried it, its task stopped where it stands, and an orderly stop of admin-con ends it
+  the same way; either keeps its partials for the next.
+- **Modes**: the transfer makes each partial 0600 while it is written and sets it 0644
+  before its rename, and makes each folder 0700 and sets it 0755 once it stands, whatever
+  admin-con's umask, so the agent's account reads them and reads no file half written. A file that stands and matches with another mode is set 0644 and reported
+  `found`, never sent again.
+- **The verified blobs are remembered** by path, size, inode, modification time and
+  SHA-256, in a hidden file in the models place itself (`.weaver-verified`), so it
+  travels with the disk and a later Confirm reads nothing of a blob that has not changed.
+  A blob whose size, inode or modification time differs is hashed again.
+- **Names outside the plan are left alone**, `lost+found` at a disk's root among them.
+  The box never removes a file it did not write.
+
+`admin-con setup pull` stays as the manual way to place the model, for a box whose
+admin-con service is down or predates the transfer. Confirm writes the tuple only through
+a transfer, which finds a file so placed in the models directory and moves no byte of it.
+
 **What the appliance's side waits on.** None of it gates this repository's code. The
 first appliance's pull and its load wait on three asks upstream:
 
-- what runs `setup pull` on an appliance, and when, which is the operator's to rule: the
-  ask is the appliance's setup script, once the models directory is mounted, stopping
-  admin-con's service before it and starting it after, and waiting while the answer is
-  `not_verified` (`toddwbucy/WeaverTools#39`)
+- what runs the copy on an appliance, and when: ruled on 2026-11-29, Confirm runs the
+  transfer above, and the setup script's pull and its pause of admin-con's link go once
+  the transfer is installed on both sides, the kit writing `models_dir` and handing the
+  place to admin-con's user (`toddwbucy/WeaverTools#39`)
 - which account owns the models mount's tree, so that admin-con's account writes it
   during the pull and the agent's account reads it after (`toddwbucy/WeaverAgent#615`)
 - whether admin's `load` and the harness's admit read an artifact named through a
@@ -8907,6 +9053,8 @@ two connectors report.
 | an integer is judged by its written form | perturbation in `src/survey_tests.rs`, `refusal_6_an_integer_negative_fractional_with_an_exponent_or_past_2_53_less_1`: read a whole number the parser gives as a float as an integer, and `1.0` and `1e3` read; drop the 2^53 - 1 bound, and 2^53 is refused as past the family's bound, not as an integer (each measured) |
 | the cards the placement page offers and Confirm checks are the report's, as the box's members are, and none is offered where it does not read; a row kept under version 1's stage `drives` feeds no card, no member and no directory | perturbation in `src/box_report_tests.rs`, `the_cards_are_the_reports_and_a_drives_row_feeds_none` and `a_drives_row_is_named_by_its_arrival_and_read_by_nothing`, in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, a second run's report with one card naming the kept card it lacks beside a `drives` row of two, and in `src/setup_place_tests.rs`, `confirm_writes_its_tuple_from_the_report_and_never_a_drives_row`: read a `drives` row as the report, and each fails (measured 2026-11-25); in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, a save while the report does not read keeping the devices stored before it, the pane saying they stand and Confirm's devices line naming the report's state: bind the posted devices, none, or drop the pane's note, or give the old reason, and it fails (each measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the first report's one card offered, then a second run's two |
 | Confirm's box members are the report's, typed as section 6.2 lists them, the survey's `image` members named the appliance's version, and Confirm holds naming why while none has arrived or it is refused | perturbation in `src/box_report_tests.rs`, `the_box_members_are_the_reports_typed_as_ruled` and `confirm_reads_the_report_and_holds_naming_why`, and in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, the report of disks laid before pairing standing, a `drives` row read by nothing, the member "virtual machine or host" linking to the Pair page while the setup is open and not once it is confirmed: drop the link, and the confirm page fails; once confirmed, the Pair page shows the machine's kind as text and its post is refused with no record: draw the form, or take the post to the store, and it fails (each measured 2026-11-24); name the row Image version again, and the confirm page fails (measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the tuple written with the members |
+| Confirm writes the tuple only once its transfer's end is landed `done`, answers at once, refuses a link down, a transfer not offered and a post while one runs with no record, and leaves a failed or stale transfer's setup open (section 6.2, steps 1 to 5) | perturbation in `src/confirm_transfer_tests.rs`, over a stand-in for the listener's transfer: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, the transfer held, the post answers 303 to Confirm with the setup open, no tuple and no outcome, the pane drawing each file's bar and re-fetching it with no form, a second post refused with no ask and no record; released `done`, the tuple and an `ok` outcome, and the fragment's `HX-Redirect` to the build page: write the tuple without waiting for the end, check no running transfer before the post's record, or send no redirect, and it fails; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`: a failed file writes no tuple, a `failed` outcome, the page naming the reason with "Confirm again" and no re-fetch, and Confirm again writes the tuple; write the tuple on any landed state, and it fails; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`: refused 503 and 409 naming `admin-con setup pull`, no record, no ask, no row; drop the offer's check, and a record is written; `a_version_moved_during_the_transfer_writes_no_tuple` (each measured 2026-11-29); `a_version_moved_during_the_transfer_writes_no_tuple` and `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not` also read the fragment, which names the refusal, answers 286 and links to the Confirm page, whose form stands; record no refusal on the row, and both fail; `a_stale_page_asks_no_transfer`: a post naming a version the setup no longer holds is refused 409 with no record, no ask and no row; check the version only at the tuple's write, and the transfer is asked (each measured 2026-11-30) |
+| Confirm's tuple write after the transfer re-checks the poster's live admin grant and that they are enabled, not their session (section 6.2, the election of 2026-11-29) | perturbation in `src/confirm_transfer_tests.rs`, `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not`: the poster's session closed while the transfer runs, its end writes the tuple; a second admin's grant withdrawn while theirs runs, its end writes none and its outcome is `failed`; check the session as before, and the first tuple is not written (measured 2026-11-29) |
 | a kept device that a later report lacks is named on the placement page, status fail, and refused at Confirm, naming the ordinal | perturbation end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the check, and Confirm stands after a report carrying one card with card 1 kept (measured); on the placement page, perturbation in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the note, and card 1 kept and lacking goes unnamed (each measured) |
 | a store that fails to answer the box's reports is a fault, never an absent report | perturbation in `src/setup_place_tests.rs`, `a_store_that_fails_to_answer_is_a_fault_never_an_absent_report`: read a store's error as no report, and the placement page draws its devices held (measured); end to end, the kept source made to read nothing, and the end-to-end test fails (measured) |
 | a drive not mounted and a state drive whose filesystem is under 9 GiB hold Confirm | perturbation in `src/box_report_tests.rs`, `confirm_holds_for_a_drive_not_mounted_naming_it` and `the_state_drive_holds_confirm_under_9_gib_of_filesystem_and_not_at_it`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the unmounted drive's hold, and Confirm stands with the models drive not mounted; hold at the figure, and a filesystem of exactly 9 GiB holds; move the figure a byte lower, and one a byte under it stands; judge at 10 GiB, and a 10 GiB disk's ext4 size of 10464022528 bytes holds (each measured) |
@@ -8969,6 +9117,8 @@ two connectors report.
 | a blob found present is looked at again before its links are written, and fetched where it is gone (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_present_blob_gone_before_its_link_is_pulled_again`: the first blob removed after step 2 found it, the pull fetches it, its path reads the part's bytes, `pulled`, and with the whole blobs folder removed both are fetched, `done`; link without looking again, and the path dangles, counted `present`; look again without making the folder, and the pull ends `fault` (measured 2026-11-30) |
 | the listener's stop aborts its workers before the lock goes, and none starts after it; a retry worker that ends at every pass still backs off; an ask finding every read permit held is refused `busy` before its `serving` line (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `the_listeners_stop_takes_a_running_sweep_with_it`, a sweep seen reading and kept there, and a second loss counted once the channel's loop has asked it again, the stop returns within the ceiling, the sweep has ended and no pass follows; leave the sweep out of the stop, and it runs on; let a sweep start whatever the stop, and the aborted sweep's guard starts one. `a_worker_that_panics_on_every_pass_backs_off`, the worker panicking at every pass, its passes come at least 100, 200, 400 and 800 ms apart, each gap a sleep's floor; restart each worker at the first step, and they come 50 ms apart. `an_ask_is_refused_busy_while_stalled_reads_hold_every_permit`, the four read permits held, an ask is refused `busy`, and served once they go; take no permit before the line, and it is served (each measured 2026-11-30) |
 | a row a sweep fails again while the retry worker reads it stays waiting, so the worker's own settled read does not remove it (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_row_failed_again_while_the_worker_reads_it_is_kept`: the worker's read answering `live` and kept (a hold no sweep read takes, so its arrival is the worker's), the credential revoked and a second sweep failing the row, and only then the read let go, the permit is freed, under a transfer bound past the test's ceiling; let the sweep leave a waiting row as it is, and the worker removes it while the permit is held past the ceiling (measured 2026-11-30) |
+| a revoke of a ticketed pull's credential ends the pull in flight and frees its permit (section 8.3) | perturbation in `src/transfer_link_tests.rs`, `a_revoke_ends_a_ticketed_pull_in_flight`: a 32 MiB part's ticketed pull served to a box that reads nothing holds its permit while the credential is live, and the admin credential's revoke frees it within a second; register no ticketed pull for the close, and the permit is held past that second (measured 2026-11-29) |
+| a revoke whose notification was lost ends a ticketed pull in flight at the listener's sweep (section 8.3) | perturbation in `src/transfer_link_tests.rs`, `a_lost_revoke_ends_a_ticketed_pull_at_the_sweep`: the admin credential revoked at the store with no notification, the ticketed pull streams on until the sweep, which frees its permit within a second; sweep no ticketed pull, and the permit is held (measured 2026-11-29) |
 | a write stalled past the silence bound drops the transfer and lets its slot go (section 8.3) | **owed**: a reader that stops reading sees the connection dropped within the silence bound, and its slot is let go; write with no bound, and the stalled transfer holds its slot |
 | at most four transfers run at once (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `at_most_four_transfers_run_at_once`: with three of the transfers' permits held, as three transfers in flight hold them, a pull is served, with four held it is refused `busy`, and once they are let go it is served; allow eight, and the pull beside four held is served (measured 2026-11-29). One box holds one setup connection at a time, so the bound binds across boxes |
 | a transfer ends with its connection: at the listener's halt it ends at once, and a connection task aborted takes its writer with it, so no transfer streams on with its permit past the credential's claim (section 8.3) | perturbations in `src/setup_pull_tests.rs`, with a box holding a 32 MiB transfer open and reading nothing: `a_halt_ends_a_transfer_in_flight_and_lets_its_permit_go`, under a transfer bound past the test's ten-second ceiling, the orderly stop returns within the ceiling with the permit free; wait for the writer whatever the halt, and the stop waits past the ceiling; `an_aborted_connection_takes_its_transfer_with_it`, every connection task aborted with no halt frees the permit; let the writer's handle go without aborting it, and the permit is held past the ceiling (each measured 2026-11-29; the bound since 2026-11-30) |
@@ -8982,9 +9132,24 @@ two connectors report.
 | the box never replaces what stands at a snapshot's place unless it is a link: a file there is a fault naming it, before any byte and again at the link, and is left (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_file_at_a_snapshots_place_is_left_and_refused`: a regular file at the decoder's first part's place exits `fault` naming it, with no `file` line and no file asked, and stands with its bytes; a link leading nowhere at the same place is replaced and the part reads through it; take any place as free, and the link is renamed over the file and the command exits 0 (measured 2026-11-29) |
 | a partial that grew past its blob between its length's check and its hash is never resumed (section 8.3) | perturbation in `src/link/setup_pull.rs`, `a_partial_that_grew_past_its_blob_is_refused`: hashed bytes past the blob's are a fault naming the partial, and the blob's bytes or fewer are resumed from; take the bytes read whatever they are, and the grown partial is resumed (measured 2026-11-29); the room's sum never subtracts past zero. The growth itself is not raced |
 | a pick not verified ends `setup pull` `refused` `not_verified` before any byte (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_of_a_pick_not_verified_is_refused_before_any_byte`: the command writes no `file` line and nothing under `--into`, and asks for no file; pass over the pick's state in the plan, and the command asks the console for the first file and writes its `file` line (measured 2026-11-29) |
+| `setup pull --into` names a place with no `..` component, refused as usage with its own reason before the config is read (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `an_into_through_a_parent_is_usage`: a place through `..` that resolves to a directory that stands exits `usage` naming the reason, no `file` line, nothing written under it; drop the refusal before the run, and the place is refused later as a `fault` (measured 2026-12-01) |
 | `setup pull` writes one `file` line per path and one line for the whole, and exits 0 only where every file stands and matches (section 8.3) | tests in `src/setup_pull_tests.rs`, `a_pull_fills_the_directory_with_no_adapter_and_with_one` and `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: each run's lines name every path with its size, bytes sent, SHA-256 and result, then the whole's with its counts, exit 0 where every file stands and `fault` on a mismatch |
 | the appliance dials no host but the console its config names, for every byte of a model (section 8.3) | review, over `src/link/setup_pull.rs`: every dial is the setup link's, `box_commands::setup_link` over admin-con's config, to its `server`, and the command reads no token and names no other host |
 | a part of any size streams whole through the console and the box, with no adapter and with one, and neither holds a file in memory (section 8.3) | test in `src/setup_pull_tests.rs`, `a_large_part_streams_whole_with_no_adapter_and_with_one`: a 64 MiB part, written and hashed a MiB at a time, is laid whole under its SHA-256 with the other part, and once an adapter is picked the next run pulls its file alone; review, over `write_transfer` in `src/link/listener.rs` and `fetch` in `src/link/setup_pull.rs`: each passes the file through one buffer of 256 KiB, written out before the next read; measured 2026-11-29, a 4 GiB part laid at a peak resident set of 56.5 and 56.6 MiB in two runs, the console, the box and the test in one process. The built binary is not run against the in-process listener, since a connector's config and key must be root's and a test makes none; the usage test in `tests/box_commands_usage.rs` runs it on the command's form |
+| a part of any size crosses in Confirm's transfer through the real listener and the real admin-con, laid whole under its SHA-256 and read through its snapshot link, and neither side holds it in memory (section 8.3) | test in `src/transfer_box_tests.rs`, `a_large_part_transfers_whole_and_its_throughput_and_peak_are_measured`: the decoder's first part replaced by 64 MiB of pseudo-random bytes (`WWT_TRANSFER_MIB` MiB in a measurement run, run alone), asked as Confirm asks it at the default pace, ends `done` with every path `pulled`, the placed blob hashing to its name in every run; in a measurement run the process's peak resident set, reset before the transfer, grows under 256 MiB; perturbation: one read buffer the size of the part, and a 1024 MiB part grows the peak 1024.5 MiB and fails; measured 2026-11-30, 1024 MiB in 4.152 s (246.6 MiB/s, the peak grown 1.1 MiB) and 4096 MiB in 13.562 s (302.0 MiB/s, the peak grown 0.9 MiB), over loopback TLS with the console and the box in one process, not an appliance's |
+| a ticketed pull is admitted beside the live admin connection only with a live ticket of that row naming a blob of its transfer's plan, and answered as `pull` is; a plain pull beside the live connection is still refused (section 8.3) | perturbations through the real listener with a fake admin-con in `src/transfer_link_tests.rs`: `a_ticket_admits_a_pull_beside_the_live_link_and_nothing_else_does`, a transfer's frame carries a ticket of 64 hexadecimal digits, the ticket admits a pick's blob served whole while the admin connection stays live, heard and offered, a plain pull is refused `already_connected`, a stranger's ticket `no_ticket`, a blob outside the plan and a pick the ticket's plan leaves out `not_picked`, and the ticket admits nothing once the transfer's end lands; compare no ticket's digest, and the stranger's ticket is served; skip the plan's check, and the pick left out is served. `another_rows_ticket_is_refused`: a second agent's ticket on the first's credential is refused `no_ticket`; look the ticket up in every agent's transfer, and it is served (each measured 2026-11-29) |
+| a transfer is asked only of a live admin connection whose hello offered it, one per agent, and ends with that connection or its bound, the row ended and the waiter told (section 8.3) | perturbations in `src/transfer_link_tests.rs`, `a_transfer_is_asked_only_where_offered_and_ends_with_its_link`: no connection is refused not connected, a hello without `transfer` refused with its `no_transfer` word and a word of no kind kept as none, a second ask while one runs refused running, progress naming another transfer dropped and its own held, and the connection's drop ends the row `ended` with the waiter hearing the link ended and the ticket admitting nothing; past a shortened bound the same; take every admin hello as offering, and the hello without it is asked; end the transfer on the gate plane's teardown alone, and the waiter hears nothing; wait a thousand bounds, and the bound's end never comes (each measured 2026-11-29); `no_transfer_is_asked_of_a_connection_whose_teardown_began`: the teardown held past its transfer's loss with the live entry still offering, an ask is refused not connected; mark no entry torn, and the ask is taken and its waiter hears nothing; `a_transfers_ticker_ends_with_it`: admin-con's slot mid-transfer, its read held at the listener, ended as a lost link ends it, and no sender of the write path is left within five seconds; spawn the ticker unguarded, and its sender outlives the transfer (each measured 2026-11-30) |
+| admin-con's end is landed before Confirm hears it, `done` only where every path is `found` or `pulled`, a report the store refuses lands `failed` with no file rows, and the listener's start ends every running transfer (sections 8.3, 6.2) | perturbations in `src/transfer_link_tests.rs`, `a_transfers_end_is_landed_first_and_done_only_where_every_path_is_right`, and `store::transfer::tests::done_lands_only_where_every_path_is_on_the_disk`: an end saying done over a failed path lands `failed` with every file row and the waiter hears `failed`, a path of no shape lands `failed` saying the report could not be recorded, one transfer runs per setup at the store, and the start's end leaves none running; tell the waiter before landing, and the row still runs when it hears; land the box's word as given, and done over a failed path lands done; end nothing at the start, and the transfer runs on (each measured 2026-11-29); `done` covers the plan the listener kept exactly: in the same test a `done` leaving the plan's first path out lands `failed` naming it, and in `store::transfer::tests::done_covers_the_plan_exactly` a short list, a path outside the plan, a path named twice and a changed blob, size or SHA-256 each land `failed` naming the path; take the box's word for `done` over the plan, and both fail (measured 2026-11-30) |
+| the transfer lays the plan's files into `models_dir` on `setup pull`'s steps over ticketed pulls: folders 0755 and blobs 0644 whatever the umask, names outside the plan left alone, a found blob moving no byte, a cut resumed, and a wrong byte never placed (section 8.3) | perturbations in `src/transfer_box_tests.rs`, admin-con run in-process on an enrolled box's config against the real listener, `models_dir` a temporary directory: `the_transfer_fills_the_models_place_with_no_adapter_and_with_one`, the decoder's two parts pulled and read through their snapshot paths, the folders 0755 and the blobs 0644, `lost+found` and a stray file left, then with an adapter picked its file alone pulled and the decoder found, then nothing moved; set no mode on the partial, and the blobs stand 0600; set none on a folder made, and it stands 0700; skip the found blob's check, and the second transfer pulls the decoder again; ask each file as a plain pull, and the console refuses it beside the live link. `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a cut file is asked again and the transfer is `done`; a byte flipped at the console fails the path saying its bytes do not hash, with no blob and no partial left; rename on the length alone, and the flipped blob stands. `a_transfer_beside_a_pull_into_its_place_is_refused`: with `models_dir` locked as a running `setup pull` holds it, the transfer ends `failed` saying another pull runs, nothing asked, and once the lock goes it is `done`; take no lock, and it runs. `a_linked_folder_in_the_place_fails_its_paths_before_any_partial_is_touched`: the repository's folder a link outside `models_dir` holding an oversized partial, each decoder path fails naming the folder and the partial stands whole; drop the folder check, and it is removed (each measured 2026-11-29) |
+| a verified blob is remembered in `.weaver-verified` and found again without reading it, a blob whose modification time moved is hashed again, and a found blob of another mode is set 0644 (section 8.3) | perturbations in `src/transfer_box_tests.rs`, `a_remembered_blob_is_found_unread_and_a_wrong_mode_is_set`: after a transfer the first part is set 0000 and the second's modification time moved, and the next transfer finds both, sets the first 0644 and moves no byte; read the memory as empty, and the unreadable part fails; set no mode on a found blob, and it stays 0000. `link::verified::tests::a_blob_is_known_only_as_it_stood`: the memory is written 0644 and read back, another SHA-256 or a moved modification time is not known, and a memory of no shape reads as empty (each measured 2026-11-29) |
+| admin-con offers the transfer only where `models_dir` stands as its own directory, and names why where it does not (section 8.3) | perturbation in `src/transfer_box_tests.rs`, `admin_con_offers_the_transfer_only_where_its_place_stands`: none named and a path not absolute read `not_configured`, a missing place `missing`, a file `not_a_directory`, a link `a_link` with or without a trailing slash, a missing place with one `missing`, a path through `..` `not_configured`, and admin-con run with no `models_dir` has the listener hold `not_configured`; offer the missing place, and it is offered; read the last component's status by its whole path, which follows a link that a slash ends, and the slashed link is offered (measured 2026-12-01). `not_own` needs a second user, which a test running as one cannot make: review, over `offer` in `src/link/transfer_box.rs` (measured 2026-11-29) |
+| `models_dir` is reached without following a link at any component of its path, and the transfer's lock and every name it writes are reached from that walk's descriptor (section 8.3) | perturbations in `src/transfer_box_tests.rs`, `admin_con_offers_the_transfer_only_where_its_place_stands`: a place reached through a linked parent reads `a_link` and is not locked, the same place named directly offered and locked; check the last component alone, and the place through the link is offered; open the lock's place by its path, and it is locked through the link (each measured 2026-11-30) |
+| a folder the transfer makes stands 0755 and a partial it resumes 0600, whatever the umask (section 8.3) | perturbations in `src/link/dir_at_tests.rs`: `a_shared_folder_stands_0755_under_a_umask_taking_the_owners_read`, the walk run in a child of the test binary under umask 0477; reopen the made folder `O_RDONLY` to set its mode, and the child's walk is refused; `a_private_partial_resumed_is_made_0600_before_a_byte_is_appended`: set no mode on a resumed private partial, and it stays 0644 (each measured 2026-11-30) |
+| no write of an aborted transfer lands after the place is free, and what stands is hashed off the runtime (section 8.3) | perturbations in `src/transfer_box_tests.rs`: `an_aborted_transfers_write_holds_the_place_until_it_lands`, each partial write slowed to 6 s and admin-con stopped with the first in flight, the place locked until it lands; write with no clone of the place's lock, and the place is free while the write is in flight; `what_stands_is_looked_at_off_the_runtime`, step 2 and step 4 each slowed 1.5 s on their thread, the test's one-thread runtime never stalled 0.75 s; run either on the runtime, and it stalls 1.5 s (each measured 2026-11-30) |
+| admin-con's progress reaches the server after a full write path, holds only the plan's blobs, and never another transfer's (section 8.3) | perturbations: in `src/link/transfer_box.rs`, `a_snapshot_the_full_path_refused_is_sent_at_a_later_tick`: mark nothing changed again on a full path, and the later tick sends nothing; in `src/transfer_link_tests.rs`, `a_transfer_is_asked_only_where_offered_and_ends_with_its_link`: keep progress whatever transfer it names, and the listener writes no line dropping it; keep every blob a frame names, and a stranger's name is held (each measured 2026-11-30) |
+| a transfer's end the store refuses is written again until it lands, and every read Confirm makes comes before the row is begun (sections 6.2, 8.3) | perturbations: in `src/transfer_link_tests.rs`, `a_transfer_is_asked_only_where_offered_and_ends_with_its_link`, the link's end refused twice, the row still ends `ended`; in `src/confirm_transfer_tests.rs`, `a_transfer_begun_and_not_asked_is_ended_though_the_store_refuses_its_end`, the link gone at the ask and the end refused twice, the row ends and Confirm again writes the tuple; write a refused end once, and both rows stay `running` (each measured 2026-11-30) |
+| the verified-blob memory's staging write fails at a FIFO without waiting (section 8.3) | perturbation in `src/link/verified.rs`, `a_fifo_at_the_staged_name_fails_the_write_without_waiting`: open the staged memory without `O_NONBLOCK`, and the write waits past two seconds (measured 2026-11-30) |
+| Confirm's pane names each bar by its file, an ended transfer's fragment links to the Confirm form, and a transfer not offered names the way on, never a copy by hand as an alternative (section 6.2) | perturbations in `src/confirm_transfer_tests.rs`: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, draw a bar with no name, and its name is not its row's; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`, draw no link in the ended fragment, and it leaves no way to the form; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`, offer the copy by hand as an alternative, and it fails (each measured 2026-11-30) |
 | each door refuses the other plane's credential `wrong_door` before the first frame, and admits its own (section 8) | perturbation in `src/link/tests.rs`, `each_door_refuses_the_other_planes_certificate`: drop the door check, and a gate credential at the management door is not refused (measured 2026-11-25) |
 | one door for both planes admits both and says so on the register page and the agent page (section 8) | perturbation in `src/link/tests.rs`, `a_shared_door_admits_both_planes_and_says_so`: let the shared door admit the admin plane alone, and the gate's admission fails; in `src/agents_tests.rs`, `the_register_page_and_the_agent_page_say_how_many_doors`: drop the line from the register page, and it fails (each measured 2026-11-25) |
 | the data door never serves the pairing protocol (section 8) | perturbation in `src/link/pairing_tests.rs`, `the_data_door_never_serves_the_pairing_protocol`: serve the pairing at every door, and a box dialing the data door waits there (measured 2026-11-25) |
@@ -9475,8 +9640,11 @@ a `web-` assertion beside `weaver-admin`'s.
   cache, over which connection and frame, and how an interrupted transfer continues. On
   the operator's rulings of 2026-11-18 (the model to the appliance) admin-con takes it,
   as `admin-con setup pull`, over the setup connection as built, one file per
-  connection, resumed by offset. The charter's sentence giving the network outside the
-  agent's edge to the two connectors stands.
+  connection, resumed by offset. On the operator's ruling of 2026-11-29 Confirm runs it
+  as the transfer, admin-con's service writing the files over ticketed side
+  connections, and `setup pull` stays as the manual way to place the model ahead of a
+  transfer, which finds what it placed. The charter's
+  sentence giving the network outside the agent's edge to the two connectors stands.
 - **A confirmed setup's cache repair, opened 2026-11-18** (section 8.3). A pull of a
   blob whose cache file fails the console's checks is refused `cache_fault`. A confirmed
   setup takes no pick, so its own pages offer no repair, and only a pick of the same

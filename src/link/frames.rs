@@ -31,6 +31,62 @@ pub mod capability {
     /// opening hold ends at the landing of any `show` it served under the
     /// hold, so a close's `show` met during an opening never holds it.
     pub const CLOSE_SHOW: &str = "close_show";
+    /// **admin-con copies a transfer's files into the models place its
+    /// config names** (Spec 8.3): stated only where `models_dir` stands as a
+    /// directory admin-con's own user owns, reached without a link.
+    pub const TRANSFER: &str = "transfer";
+}
+
+/// **Why an admin hello offers no transfer** (Spec 8.3), one word each:
+/// the config names no `models_dir`, the place is missing, it is not a
+/// directory, it is reached through a link, or admin-con's user does not
+/// own it.
+pub mod no_transfer {
+    pub const NOT_CONFIGURED: &str = "not_configured";
+    pub const MISSING: &str = "missing";
+    pub const NOT_A_DIRECTORY: &str = "not_a_directory";
+    pub const A_LINK: &str = "a_link";
+    pub const NOT_OWN: &str = "not_own";
+    /// Every word, for the server's check of a hello's.
+    pub const ALL: [&str; 5] = [NOT_CONFIGURED, MISSING, NOT_A_DIRECTORY, A_LINK, NOT_OWN];
+}
+
+/// **A transfer's bound** (Spec 8.3): its ticket ends this long after the
+/// ask, whatever else has happened.
+pub const TRANSFER_BOUND_SECS: u64 = 24 * 60 * 60;
+
+/// **The fewest seconds between two `transfer_progress` frames** (Spec
+/// 8.3).
+pub const TRANSFER_PROGRESS_SECS: u64 = 1;
+
+/// **One file's progress in a transfer** (Spec 8.3): its blob, its bytes
+/// and the bytes written so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferProgress {
+    pub blob: String,
+    pub bytes: u64,
+    pub done: u64,
+}
+
+/// **One path's result in a transfer** (Spec 8.3): `found` (it stood and
+/// matched, no byte moved), `pulled`, or `failed` with its reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferFile {
+    pub path: String,
+    pub blob: String,
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    pub result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A transfer file's results.
+pub mod transfer_result {
+    pub const FOUND: &str = "found";
+    pub const PULLED: &str = "pulled";
+    pub const FAILED: &str = "failed";
 }
 
 /// One read of a frame line.
@@ -286,6 +342,11 @@ pub enum FromClient {
         /// the first, and read as none. Absent on the gate plane.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capabilities: Option<Vec<String>>,
+        /// **On the admin plane, why no transfer is offered** ([`no_transfer`],
+        /// Spec 8.3): present only where the capabilities lack
+        /// [`capability::TRANSFER`] and the connector reads `models_dir`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_transfer: Option<String>,
     },
     /// At the cadence the hello's answer named.
     Heartbeat,
@@ -358,6 +419,23 @@ pub enum FromClient {
         plane: Plane,
         ask: SetupAsk,
     },
+    /// **A transfer's progress** (Spec 8.3), at most one each
+    /// [`TRANSFER_PROGRESS_SECS`]: each file of the plan with the bytes
+    /// written so far. Held in the server's memory alone.
+    TransferProgress {
+        transfer: String,
+        files: Vec<TransferProgress>,
+    },
+    /// **A transfer's end** (Spec 8.3), sent once: `done` where every path
+    /// stands and matches, else `failed` with its reason, and one entry per
+    /// path of the plan.
+    TransferDone {
+        transfer: String,
+        outcome: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        files: Vec<TransferFile>,
+    },
 }
 
 /// **What a setup connection asks** (Spec 8.3).
@@ -375,6 +453,14 @@ pub enum SetupAsk {
     /// offset to its end, then the close. The blob is compared with the
     /// linked setup's verified picks and joined to no path.
     Pull { blob: String, offset: u64 },
+    /// **One file of a transfer, by its ticket** (Spec 8.3): admitted beside
+    /// the live admin connection only where the ticket is live, of the
+    /// asking row, and names the blob; answered as `pull` is.
+    TicketedPull {
+        ticket: String,
+        blob: String,
+        offset: u64,
+    },
 }
 
 /// **A setup report's stage** (Spec 8.3), the command's argument, so the
@@ -536,6 +622,14 @@ pub enum ToClient {
     },
     /// **A setup report kept** (Spec 8.3), before the close.
     Accepted,
+    /// **A transfer asked** (Spec 8.3), on the admin connection: its
+    /// identity (`tr-`), the one-time ticket each file's connection presents,
+    /// and the plan, the answer `setup describe` gives.
+    Transfer {
+        transfer: String,
+        ticket: String,
+        described: Box<Described>,
+    },
     /// **A pull served** (Spec 8.3): the blob, its whole bytes and the
     /// offset asked, after which the connection carries the file's raw
     /// bytes from the offset to its end, `bytes - offset` of them, and then
@@ -591,6 +685,9 @@ pub enum Refusal {
     /// A credential at the other plane's door (Spec 8): the config names the
     /// wrong address.
     WrongDoor,
+    /// **A ticketed pull whose ticket is unknown, ended or another row's**
+    /// (Spec 8.3).
+    NoTicket,
 }
 
 impl Refusal {
@@ -612,6 +709,7 @@ impl Refusal {
             Refusal::Busy => "busy",
             Refusal::CacheFault => "cache_fault",
             Refusal::WrongDoor => "wrong_door",
+            Refusal::NoTicket => "no_ticket",
         }
     }
 }
@@ -779,6 +877,7 @@ mod shape {
             }),
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
+            no_transfer: None,
             capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
         };
         let line = serde_json::to_string(&hello).unwrap();

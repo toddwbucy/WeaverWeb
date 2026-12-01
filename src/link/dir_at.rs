@@ -29,21 +29,38 @@ pub(crate) fn set_mode(handle: &std::fs::File, mode: u32) -> io::Result<()> {
 /// A directory, open.
 pub(crate) struct Dir(OwnedFd);
 
-/// **The directory at `path`, no component of it followed through a link**
-/// (#276's review): walked from `/` where the path is absolute, else from
-/// the working directory, each parent opened by `O_PATH` without following
-/// a link, and the directory itself opened `O_RDONLY` the same way, so a
-/// lock can be taken on the descriptor and [`Dir::of`] walks on from it. A
-/// parent that is a link, or not a directory, is a [`NotADirectory`]
-/// naming the path walked to it; a path through `..` is refused.
-pub(crate) fn open_place(path: &Path) -> anyhow::Result<std::fs::File> {
+/// **A place named through `..`** (#276's review), refused before any
+/// walk: a place is reached by a walk that never follows a link and never
+/// climbs (Spec 8.3).
+#[derive(Debug)]
+pub(crate) struct ThroughParent(pub String);
+
+impl std::fmt::Display for ThroughParent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: a place named through `..` is not taken", self.0)
+    }
+}
+
+impl std::error::Error for ThroughParent {}
+
+/// Whether `path` has a `..` component.
+pub(crate) fn through_parent(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+/// **The directory that holds `path`'s last component, walked as
+/// [`open_place`] walks, and that component's name**: from `/` where the
+/// path is absolute, else from the working directory, each parent opened by
+/// `O_PATH` without following a link. A trailing slash names the same last
+/// component, since a path's components drop it.
+fn walk_to_last(path: &Path) -> anyhow::Result<(Dir, &OsStr)> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut names: Vec<&OsStr> = Vec::new();
     for component in path.components() {
         match component {
             Component::RootDir | Component::CurDir => {}
             Component::Normal(name) => names.push(name),
-            _ => anyhow::bail!("{}: a path through `..` is not taken", path.display()),
+            _ => return Err(ThroughParent(path.display().to_string()).into()),
         }
     }
     let base = std::fs::OpenOptions::new()
@@ -57,6 +74,48 @@ pub(crate) fn open_place(path: &Path) -> anyhow::Result<std::fs::File> {
     let parent = Dir::of(&base)?
         .walk(&parents, Make::No)?
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    Ok((parent, last))
+}
+
+/// **What stands at `path`, its last component not followed** (#276's
+/// review): the parents walked as [`open_place`] walks them, then the last
+/// component's own status from that walk's descriptor, so a link reads as
+/// a link with or without a trailing slash. `None` where nothing stands
+/// there.
+pub(crate) fn stat_place(path: &Path) -> anyhow::Result<Option<libc::stat>> {
+    let (parent, last) = walk_to_last(path)?;
+    let c = c_name(last)?;
+    // SAFETY: an all-zero `stat` is a valid value of the plain C struct,
+    // which `fstatat` overwrites.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fstatat` on a descriptor `parent` owns, a NUL-terminated
+    // name and a `stat` this function owns; the result is checked.
+    let r = unsafe {
+        libc::fstatat(
+            parent.0.as_raw_fd(),
+            c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if r != 0 {
+        let e = io::Error::last_os_error();
+        if e.kind() == io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(e.into());
+    }
+    Ok(Some(st))
+}
+
+/// **The directory at `path`, no component of it followed through a link**
+/// (#276's review): its parents walked by [`walk_to_last`], and the
+/// directory itself opened `O_RDONLY` the same way, so a lock can be taken
+/// on the descriptor and [`Dir::of`] walks on from it. A parent that is a
+/// link, or not a directory, is a [`NotADirectory`] naming the path walked
+/// to it; a path through `..` is a [`ThroughParent`].
+pub(crate) fn open_place(path: &Path) -> anyhow::Result<std::fs::File> {
+    let (parent, last) = walk_to_last(path)?;
     let c = c_name(last)?;
     // SAFETY: `openat` on a descriptor `parent` owns and a NUL-terminated
     // name; the result is checked before use.

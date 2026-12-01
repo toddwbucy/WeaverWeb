@@ -785,6 +785,15 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     into: &Path,
     pace: Pace,
 ) -> Status {
+    // **A place with no `..` component** (#276's review; Spec 8.3), refused
+    // before anything is read: the place is reached by a walk that never
+    // follows a link and never climbs.
+    if crate::link::dir_at::through_parent(into) {
+        return p.ended(
+            Status::Usage,
+            &crate::link::dir_at::ThroughParent(format!("--into {}", into.display())).to_string(),
+        );
+    }
     let link = match crate::link::box_commands::setup_link(config) {
         Ok(link) => link,
         Err(why) => return p.ended(Status::Usage, &why),

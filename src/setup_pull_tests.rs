@@ -2030,3 +2030,37 @@ async fn a_partial_gone_with_its_folder_starts_again_from_zero() {
         );
     }
 }
+
+/// **`--into` names a place with no `..` component** (#276's review; Spec
+/// 8.3): a place named through `..` is usage, refused with its own reason
+/// before the config is read or anything under it touched, even where it
+/// resolves to a directory that stands.
+///
+/// Perturbation (measured 2026-12-01): drop the refusal before the run,
+/// and the place is refused later as a `fault`.
+#[tokio::test]
+async fn an_into_through_a_parent_is_usage() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("work")).unwrap();
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    let config = dir.path().join("admin-con.toml");
+    std::fs::write(&config, b"").unwrap();
+    let into = dir.path().join("work").join("..").join("models");
+    let (status, lines, err) = pull_into(&config, &into).await;
+    assert_eq!(status, Status::Usage, "{lines:?} {err}");
+    assert!(
+        err.contains(&format!(
+            "--into {}: a place named through `..` is not taken",
+            into.display()
+        )),
+        "{err}"
+    );
+    assert!(files(&lines).is_empty(), "{lines:?}");
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("models"))
+            .unwrap()
+            .count(),
+        0,
+        "nothing written under the place"
+    );
+}

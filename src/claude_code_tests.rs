@@ -435,6 +435,65 @@ async fn each_ask_is_one_first_record_and_its_outcome() {
     }
 }
 
+/// **A run the service acknowledged is never `failed`** where its record
+/// cannot be written: the service acted, so the outcome is left unwritten
+/// and the answer says the service acknowledged the ask and the server
+/// could not record it. The fake answers every `send` with one run, so the
+/// second's run is already kept and its write is refused.
+///
+/// Perturbation: write `failed` for a run whose record failed, as for an
+/// ask not sent, and the second send's outcome is `failed`.
+#[tokio::test]
+async fn a_run_acknowledged_and_unrecorded_is_never_failed() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let app = rig.surface();
+    let (status, _, answer) = ask(&app, &send("draft the board"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
+
+    let (status, _, answer) = ask(&app, &send("draft it again"), &session).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+    assert!(
+        answer.contains("acknowledged") && answer.contains(RUN),
+        "the answer says the service acted: {answer}"
+    );
+    assert_eq!(
+        rig.audited(&ada).await,
+        (2, 1, 0, 0),
+        "the second's first record stands with no outcome"
+    );
+    assert_eq!(rig.claude.seen().len(), 2);
+}
+
+/// **A `send` answered with a run not of its shape has an unknown
+/// outcome**, as an ask given no readable answer has: the service may have
+/// started a run, so no outcome is written and the 502 says it is unknown.
+///
+/// Perturbation: write `failed` for it, and its outcome is `failed`.
+#[tokio::test]
+async fn a_run_not_of_its_shape_is_an_unknown_outcome() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let bogus = Fake::start(|_| r#"{"sent":{"run":"bogus"}}"#.to_owned()).await;
+    let app = rig.mounted(Some(routes(Seams {
+        policy: policy(),
+        client: Client::new(bogus.socket.clone(), bogus.socket.clone()),
+    })));
+    let (status, _, answer) = ask(&app, &send("draft the board"), &session).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
+    assert!(answer.contains("unknown"), "{answer}");
+    assert_eq!(
+        rig.audited(&ada).await,
+        (1, 0, 0, 0),
+        "the first record stands with no outcome"
+    );
+}
+
 impl Rig {
     /// The surface over two sockets nothing listens at.
     fn unreachable(&self) -> axum::Router {

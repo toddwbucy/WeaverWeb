@@ -37,7 +37,7 @@ fn values_of(template: &str, key: &str) -> Vec<String> {
 /// The directives both units set, each with the one value Spec 8.4 names.
 const BOTH: &[(&str, &str)] = &[
     ("DynamicUser", "no"),
-    ("UMask", "0077"),
+    ("SupplementaryGroups", "@DRAFTS_GROUP@"),
     ("ProtectSystem", "strict"),
     ("ProtectHome", "yes"),
     ("PrivateTmp", "yes"),
@@ -109,10 +109,15 @@ fn sets_none(name: &str, template: &str, keys: &[&str]) {
     }
 }
 
-/// **`weaver-claude`'s unit**: every directive of both, its egress by
-/// address alone, its address families, its system call filter, and the
-/// drafts folder and its state folder writable; no network taken, no
-/// namespace allowed, nothing read-only beside the strict system.
+/// **`weaver-claude`'s unit**: every directive of both, the drafts group
+/// among them, its egress by address alone, its address families, its
+/// system call filter, `UMask=0027` so the drafts group reads what Claude
+/// Code writes, and the drafts folder and its state folder writable; no
+/// network taken, no namespace allowed, nothing read-only beside the
+/// strict system.
+///
+/// Perturbations: put `UMask=0077` back, or drop `SupplementaryGroups=`,
+/// and it fails.
 #[test]
 fn weaver_claudes_unit_carries_every_directive_spec_8_4_names() {
     let t = CLAUDE_TEMPLATE;
@@ -127,6 +132,9 @@ fn weaver_claudes_unit_carries_every_directive_spec_8_4_names() {
             ("RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6"),
             ("SystemCallFilter", "@system-service"),
             ("User", "@CLAUDE_ACCOUNT@"),
+            // What Claude Code writes in the setgid drafts folder is read by
+            // the drafts group, and by no one else.
+            ("UMask", "0027"),
         ],
     );
     let writable = values_of(t, "ReadWritePaths").join(" ");
@@ -143,7 +151,8 @@ fn weaver_claudes_unit_carries_every_directive_spec_8_4_names() {
     );
 }
 
-/// **`weaver-wire-test`'s unit**: every directive of both, no network,
+/// **`weaver-wire-test`'s unit**: every directive of both, the drafts
+/// group it reads the drafts through among them, `UMask=0077`, no network,
 /// `/run` hidden, the four namespaces and `@mount` allowed, `AF_UNIX`
 /// alone, and the drafts folder read-only and never writable.
 #[test]
@@ -162,6 +171,7 @@ fn weaver_wire_tests_unit_carries_every_directive_spec_8_4_names() {
             ("SystemCallFilter", "@system-service @mount"),
             ("ReadOnlyPaths", "@DRAFTS@"),
             ("User", "@TEST_ACCOUNT@"),
+            ("UMask", "0077"),
         ],
     );
     let writable = values_of(t, "ReadWritePaths").join(" ");

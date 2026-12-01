@@ -308,11 +308,17 @@ pub(crate) async fn asked(
             }
         };
         let run = match &answer {
+            // **A run not of its shape is no readable answer**: the service
+            // may have started a run, so, as for an ask sent and given no
+            // readable answer, no outcome is written.
             Answer::Sent { run } if !is_run_id(run) => {
-                failed(&store, &first).await;
+                tracing::error!(
+                    %action,
+                    "Claude Code's service answered a send with a run not of its shape, its outcome unknown and {first} left with none"
+                );
                 return (
                     StatusCode::BAD_GATEWAY,
-                    "the service answered a run not of its shape",
+                    "the service answered a run not of its shape; whether it acted on the ask is unknown",
                 )
                     .into_response();
             }
@@ -325,12 +331,28 @@ pub(crate) async fn asked(
             .claude_ask_answered(&first, &ask_id, &session.person_id, run)
             .await
         {
-            // An unknown outcome is left unwritten, so a later read of the
-            // audit can settle it (`store::commit`).
-            if !e.is::<crate::store::commit::OutcomeUnknown>() {
-                failed(&store, &first).await;
-            }
-            return fault(e);
+            // **An ask the service answered is never `failed`**: it acted,
+            // a run started or a credential set among its acts, so where
+            // its record cannot be written the outcome is left unwritten,
+            // the first record standing alone as an unknown one does, and
+            // the answer says the service acted. A commit whose answer was
+            // lost is said to be unknown, since it may have landed
+            // (`store::commit`).
+            let acted = match run {
+                Some(run) => format!("the service acknowledged the ask as the run {run}"),
+                None => "the service answered the ask".to_owned(),
+            };
+            let recorded = if e.is::<crate::store::commit::OutcomeUnknown>() {
+                "whether the server recorded it is unknown"
+            } else {
+                "the server could not record it"
+            };
+            tracing::error!(%action, "{acted} ({first}), and {recorded}: {e:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("{acted}, and {recorded}"),
+            )
+                .into_response();
         }
         draw(answer)
     })

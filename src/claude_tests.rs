@@ -776,6 +776,38 @@ async fn a_drafts_path_outside_through_a_link_or_not_regular_is_refused() {
     }
 }
 
+/// **An ask cut before its newline is refused `malformed` and never
+/// done**, as the client records an ask whose line was not written whole
+/// as not sent: a whole `send` whose writer shuts its half before the
+/// newline is answered `malformed`, and the program never runs.
+///
+/// Perturbation: drop the newline's check in `service::read_ask`, and the
+/// send is answered with a run.
+#[tokio::test]
+async fn an_ask_cut_before_its_newline_is_malformed_and_never_done() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-k", Utc::now());
+    let mut stream = UnixStream::connect(&rig.socket).await.unwrap();
+    stream
+        .write_all(
+            serde_json::json!({"ask": "send", "message": "m"})
+                .to_string()
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).await.unwrap();
+    let answer: Answer = serde_json::from_str(&answer).unwrap();
+    assert_eq!(refused(&answer), "malformed", "{answer:?}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !rig.bin.join("args.out").exists(),
+        "an ask cut before its newline ran the program"
+    );
+}
+
 /// **A peer of another uid is refused**, and nothing it asked is done.
 ///
 /// Perturbation: drop the uid check, and the send is answered.

@@ -52,14 +52,16 @@ pub(crate) const WIRE_TEST_TEMPLATE: &str =
     include_str!("../install/units/weaver-wire-test.service.in");
 
 /// **The parameters `weaver-claude`'s unit names**, each with no default:
-/// its account and group, the programs' folder, its config, the drafts
-/// folder, its state folder and its socket's folder, the state hidden
+/// its account and group, the drafts group it shares with the runner's
+/// account, the programs' folder, its config, the drafts folder, its state
+/// folder and its socket's folder, the state hidden
 /// under an empty tmpfs, the server's paths made inaccessible (its config,
 /// authority, model cache and operations log), the API's published
 /// addresses and the resolver, and its three bounds.
 pub const CLAUDE_PARAMETERS: &[&str] = &[
     "CLAUDE_ACCOUNT",
     "CLAUDE_GROUP",
+    "DRAFTS_GROUP",
     "BINARIES",
     "CLAUDE_CONFIG",
     "DRAFTS",
@@ -74,13 +76,15 @@ pub const CLAUDE_PARAMETERS: &[&str] = &[
 ];
 
 /// **The parameters `weaver-wire-test`'s unit names**, each with no
-/// default: its account and group, the programs' folder, its config, its
+/// default: its account and group, the drafts group it reads the drafts
+/// through, the programs' folder, its config, its
 /// scratch folder and its socket's folder, the drafts folder it reads, the
 /// state hidden, the server's paths made inaccessible, and its three
 /// bounds, set tighter than `weaver-claude`'s.
 pub const WIRE_TEST_PARAMETERS: &[&str] = &[
     "TEST_ACCOUNT",
     "TEST_GROUP",
+    "DRAFTS_GROUP",
     "BINARIES",
     "TEST_CONFIG",
     "SCRATCH",

@@ -81,9 +81,10 @@ fn config(root: &Path, socket: &Path, offset: u32) -> TesterConfig {
     }
 }
 
-/// A rig's folders made under `root`.
+/// A rig's folders made under `root`, `sockets` the folder of a runner's
+/// socket where no service binds one, which each test sees empty.
 fn folders(root: &Path) {
-    for d in ["drafts", "scratch", "outside"] {
+    for d in ["drafts", "scratch", "outside", "sockets"] {
         std::fs::create_dir(root.join(d)).unwrap();
     }
 }
@@ -463,6 +464,86 @@ print("DIALED")
     );
 }
 
+/// **A test cannot remove the service's socket** (Spec 8.4): the socket's
+/// folder, which the service writes, is an empty folder to each test, so a
+/// draft that unlinks the socket finds nothing there, the socket stands,
+/// and the next test is asked over it and completes.
+///
+/// Perturbation: leave the socket's folder off the hidden list, and the
+/// draft removes the socket and the next ask finds none.
+#[tokio::test]
+async fn a_test_cannot_remove_the_services_socket() {
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "cut",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import os, sys
+print("FOLDER", sorted(os.listdir({folder:?})))
+try:
+    os.unlink({socket:?})
+except OSError as e:
+    print("NOT_REMOVED", e.errno)
+    sys.exit(3)
+print("REMOVED")
+"#,
+            folder = rig.socket.parent().unwrap().to_str().unwrap(),
+            socket = rig.socket.to_str().unwrap(),
+        ),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("cut").await);
+    assert!(!output.contains("\nREMOVED"), "{output}");
+    assert_eq!((state, exit), (TestState::Failed, Some(3)), "{output}");
+    assert!(output.contains("FOLDER []"), "{output}");
+    assert!(
+        std::fs::symlink_metadata(&rig.socket)
+            .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type())),
+        "the socket stands"
+    );
+    rig.plant("wire", WIRE, "import wire\n");
+    let (state, exit, _, output, _) = tested(rig.test("wire").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+}
+
+/// **A test reads no draft but its own copy** (Spec 8.4): the drafts
+/// folder, which the service reads through the drafts group, is an empty
+/// folder to each test, so another draft standing there is not read, and
+/// the test's own two files are its folder's.
+///
+/// Perturbation: leave the drafts folder off the hidden list, and the test
+/// reads the other draft.
+#[tokio::test]
+async fn a_test_reads_no_draft_but_its_own_copy() {
+    let rig = Rig::new(limits()).await;
+    std::fs::write(rig.drafts.join("other.py"), "SECRET = 1\n").unwrap();
+    rig.plant(
+        "peek",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import os, sys
+print("DRAFTS", sorted(os.listdir({drafts:?})))
+print("OWN", sorted(f for f in os.listdir(".") if f.endswith("peek.py")))
+try:
+    open({other:?}).read()
+except OSError as e:
+    print("NOT_READ", e.errno)
+    sys.exit(3)
+print("READ")
+"#,
+            drafts = rig.drafts.to_str().unwrap(),
+            other = rig.drafts.join("other.py").to_str().unwrap(),
+        ),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("peek").await);
+    assert!(!output.contains("\nREAD"), "{output}");
+    assert_eq!((state, exit), (TestState::Failed, Some(3)), "{output}");
+    assert!(output.contains("DRAFTS []"), "{output}");
+    assert!(
+        output.contains("OWN ['peek.py', 'test_peek.py']"),
+        "{output}"
+    );
+}
+
 /// **A test that cannot be held apart is not run**: a folder to hide that
 /// cannot be mounted on fails the isolation, refused `no_isolation`.
 ///
@@ -538,7 +619,7 @@ async fn a_test_dropped_mid_run_leaves_no_folder_and_nothing_running() {
         ),
     )
     .unwrap();
-    let tester = Tester::new(config(root, &root.join("unused"), 0), limits())
+    let tester = Tester::new(config(root, &root.join("sockets/unused"), 0), limits())
         .await
         .unwrap();
     tokio::select! {
@@ -644,7 +725,7 @@ async fn a_wrong_python_is_refused() {
     let dir = crate::test_dir::tempdir().unwrap();
     let root = dir.path();
     folders(root);
-    let mut cfg = config(root, &root.join("unused"), 0);
+    let mut cfg = config(root, &root.join("sockets/unused"), 0);
     cfg.python_version = "2.7".to_owned();
     let refused_at_start = Tester::new(cfg, limits()).await.err().expect("a start");
     assert!(
@@ -773,12 +854,19 @@ async fn a_tests_folder_a_stop_left_is_swept_at_start() {
     assert_eq!(std::fs::read(rig.outside.join("f")).unwrap(), b"x");
 }
 
-/// **The config's locations are absolute, and it names the Python's
-/// version, a major and a minor.**
+/// **The config's locations are absolute, it names the Python's version,
+/// a major and a minor, and neither the socket's folder nor the drafts
+/// folder holds the scratch folder or the Python, and no folder each test
+/// sees empty is within another, `/run` among them**, since each is mounted
+/// on in turn.
+///
+/// Perturbations: drop the hidden folders' check, and a socket beside the
+/// scratch folder is taken; drop the check of one within another, and a
+/// drafts folder within the socket's is taken.
 #[test]
 fn the_runners_config_is_absolute() {
     let dir = crate::test_dir::tempdir().unwrap();
-    let good = "socket = \"/a/s.sock\"\nserver_uid = 1000\ndrafts = \"/a/drafts\"\nscratch = \"/a/scratch\"\npython = \"/a/python3\"\npython_version = \"3.15\"\n";
+    let good = "socket = \"/s/s.sock\"\nserver_uid = 1000\ndrafts = \"/a/drafts\"\nscratch = \"/a/scratch\"\npython = \"/a/python3\"\npython_version = \"3.15\"\n";
     let path = dir.path().join("c.toml");
     std::fs::write(&path, good).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -789,6 +877,13 @@ fn the_runners_config_is_absolute() {
         ("\"3.15\"", "\"3\""),
         ("\"3.15\"", "\"3.15.2\""),
         ("python_version = \"3.15\"\n", ""),
+        ("\"/s/s.sock\"", "\"/a/s.sock\""),
+        ("\"/s/s.sock\"", "\"/a/scratch/s.sock\""),
+        ("\"/s/s.sock\"", "\"/s.sock\""),
+        ("\"/a/drafts\"", "\"/a\""),
+        ("\"/a/drafts\"", "\"/s/drafts\""),
+        ("\"/s/s.sock\"", "\"/run/w/s.sock\""),
+        ("\"/s/s.sock\"", "\"/a/drafts/s.sock\""),
     ] {
         std::fs::write(&path, good.replace(from, to)).unwrap();
         assert!(TesterConfig::load(&path).is_err(), "{to}");

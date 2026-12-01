@@ -11,6 +11,12 @@
 # added @mount allow and no more. MemoryDenyWriteExecute stays off: Python's
 # ctypes needs writable executable memory. A test reads this file for every
 # directive Spec 8.4 names (src/claude_units_tests.rs).
+#
+# The account reads the drafts through the drafts group, @DRAFTS_GROUP@,
+# which the install lays with weaver-claude's account in it too and the
+# server's never (weaver-claude's unit says how the drafts folder is laid).
+# The runner hides the drafts folder and its socket's folder from each
+# test, as it hides /run.
 [Unit]
 Description=WeaverWeb weaver-wire-test, a draft's test with no network
 
@@ -20,6 +26,7 @@ User=@TEST_ACCOUNT@
 Group=@TEST_GROUP@
 DynamicUser=no
 UMask=0077
+SupplementaryGroups=@DRAFTS_GROUP@
 ExecStart=@BINARIES@/weaver-wire-test --config @TEST_CONFIG@
 Restart=on-failure
 RestartSec=5

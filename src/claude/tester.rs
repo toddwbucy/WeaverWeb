@@ -124,7 +124,11 @@ impl TesterConfig {
         Ok(config)
     }
 
-    /// Every location absolute, and the version a major and a minor.
+    /// Every location absolute, the version a major and a minor, neither
+    /// folder hidden from each test holding the scratch folder each test
+    /// runs in or the Python, and no folder hidden within another, `/run`
+    /// among them, since each is mounted on in turn and one an earlier
+    /// mount hid cannot be, which would refuse every test `no_isolation`.
     pub fn checked(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             version_shaped(&self.python_version),
@@ -138,7 +142,42 @@ impl TesterConfig {
         ] {
             anyhow::ensure!(path.is_absolute(), "`{name}` is not an absolute path");
         }
+        for folder in self.hidden_from_tests() {
+            for (name, path) in [("scratch", &self.scratch), ("python", &self.python)] {
+                anyhow::ensure!(
+                    !path.starts_with(&folder),
+                    "`{name}` is within {}, which each test sees empty",
+                    folder.display()
+                );
+            }
+        }
+        let [socket_folder, drafts] = self.hidden_from_tests();
+        let hidden = [PathBuf::from(HIDDEN), socket_folder, drafts];
+        for (i, folder) in hidden.iter().enumerate() {
+            for (j, other) in hidden.iter().enumerate() {
+                anyhow::ensure!(
+                    i == j || !folder.starts_with(other),
+                    "{} is within {}, and each test sees both empty",
+                    folder.display(),
+                    other.display()
+                );
+            }
+        }
         Ok(())
+    }
+
+    /// **The two folders of the config each test sees empty** (Spec 8.4):
+    /// the socket's, which the service writes, so a test running under the
+    /// service's account cannot unlink the socket and leave the server
+    /// nothing to dial until the service restarts; and the drafts folder,
+    /// which the service reads through the drafts group, so a test reads no
+    /// draft but the copy laid in its own folder.
+    pub fn hidden_from_tests(&self) -> [PathBuf; 2] {
+        let socket_folder = self
+            .socket
+            .parent()
+            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+        [socket_folder, self.drafts.clone()]
     }
 }
 
@@ -147,7 +186,8 @@ impl TesterConfig {
 pub struct Limits {
     pub test: Duration,
     pub grace: Duration,
-    /// Each folder an empty tmpfs in the test's mount namespace: [`HIDDEN`].
+    /// Each folder an empty tmpfs in the test's mount namespace: [`HIDDEN`],
+    /// and always the config's two beside these ([`TesterConfig::hidden_from_tests`]).
     pub hidden: Vec<PathBuf>,
 }
 
@@ -182,6 +222,8 @@ impl Tester {
             cfg.python_version
         );
         sweep(&cfg.scratch);
+        let mut limits = limits;
+        limits.hidden.extend(cfg.hidden_from_tests());
         Ok(Tester {
             cfg,
             limits,

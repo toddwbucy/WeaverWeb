@@ -10,6 +10,17 @@
 # resolver, and nothing else. MemoryDenyWriteExecute stays off: Node's JIT
 # needs writable executable memory. A test reads this file for every
 # directive Spec 8.4 names (src/claude_units_tests.rs).
+#
+# The drafts folder is shared by a group the install lays, @DRAFTS_GROUP@,
+# with weaver-claude's account and weaver-wire-test's in it and the
+# server's account never: the install lays the drafts folder owned by root
+# and that group at mode 2770, setgid, so every file and folder made in it
+# takes the group. weaver-claude runs at UMask=0027, so what Claude Code
+# writes there is 0640 and its folders 0750, read by the test's account
+# through the group and by no one else; the server reads a draft through
+# weaver-claude's read alone. Where the drafts folder already holds drafts,
+# the install gives each file and folder the group and the group's read, and
+# each folder the setgid bit.
 [Unit]
 Description=WeaverWeb weaver-claude, Claude Code beside the console
 Wants=network-online.target
@@ -20,7 +31,8 @@ Type=simple
 User=@CLAUDE_ACCOUNT@
 Group=@CLAUDE_GROUP@
 DynamicUser=no
-UMask=0077
+UMask=0027
+SupplementaryGroups=@DRAFTS_GROUP@
 ExecStart=@BINARIES@/weaver-claude --config @CLAUDE_CONFIG@
 Restart=on-failure
 RestartSec=5

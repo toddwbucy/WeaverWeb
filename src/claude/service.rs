@@ -175,6 +175,16 @@ pub(crate) async fn read_ask<T: serde::de::DeserializeOwned>(
             format!("an ask's line is at most {limit} bytes"),
         ));
     }
+    // **A line is whole only at its newline**, as the client reads an
+    // answer: an ask cut before it, its writer gone at end of stream, was
+    // never sent whole, and its client records it as not sent, so it is
+    // refused here and never done.
+    if line.last() != Some(&b'\n') {
+        return Err(Refusal::new(
+            "malformed",
+            "the ask's line ended before its newline",
+        ));
+    }
     serde_json::from_slice::<T>(&line).map_err(|e| {
         Refusal::new(
             "malformed",

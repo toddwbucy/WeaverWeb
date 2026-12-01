@@ -43,11 +43,11 @@ fn the_runner_is_not_dumpable() {
         .tempdir()
         .unwrap();
     let root = dir.path();
-    for d in ["drafts", "scratch"] {
+    for d in ["drafts", "scratch", "sockets"] {
         std::fs::create_dir(root.join(d)).unwrap();
     }
     let python = which("python3");
-    let socket = root.join("s.sock");
+    let socket = root.join("sockets/s.sock");
     let config = root.join("weaver-wire-test.toml");
     std::fs::write(
         &config,

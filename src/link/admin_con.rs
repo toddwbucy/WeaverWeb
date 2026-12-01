@@ -163,6 +163,12 @@ pub struct AdminConConfig {
     /// read.
     #[serde(default)]
     pub admin_socket: Option<PathBuf>,
+    /// **The models place, absolute** (Spec 8.3), a box fact the kit
+    /// writes: where the transfer lays the picks' files. Absent, or not a
+    /// directory admin-con's own user owns, reached without a link, and no
+    /// transfer is offered; admin-con never refuses to start over it.
+    #[serde(default)]
+    pub models_dir: Option<PathBuf>,
     /// How much of the file's tail is relayed after a server restart, and
     /// how much of what an opening read it holds to replay without reading
     /// again.
@@ -200,6 +206,10 @@ pub struct AdminConConfig {
     /// reach it.
     #[serde(skip, default = "default_drain_bound")]
     pub drain_bound: Duration,
+    /// The transfer's pace (`setup_pull::Pace`'s bounds). Not a config
+    /// member: settable in code so a test can reach it.
+    #[serde(skip)]
+    pub transfer_pace: crate::link::setup_pull::Pace,
 }
 
 fn default_backfill() -> u64 {
@@ -266,6 +276,7 @@ const MEMBERS: &[&str] = &[
     "key_file",
     "local_address",
     "admin_socket",
+    "models_dir",
     "backfill_bytes",
     "verb_bound_secs",
     "stop_grace_secs",
@@ -1518,6 +1529,11 @@ pub async fn run<I: Invoker>(
         Some(entries.clone()),
     );
     let hello_entries = entries.clone();
+    let transfers = Arc::new(crate::link::transfer_box::TransferSlot::paced(
+        cfg.models_dir.clone(),
+        cfg.transfer_pace,
+    ));
+    let hello_transfers = transfers.clone();
     let opts = ServeOptions {
         entries: entries.clone(),
         agent: cfg.link.agent.clone(),
@@ -1529,6 +1545,7 @@ pub async fn run<I: Invoker>(
         verb_bound: cfg.verb_bound,
         stop_grace: cfg.stop_grace,
         slot: slot.clone(),
+        transfers: transfers.clone(),
     };
     let grants_bound = cfg.grants_bound;
     let socket = reach;
@@ -1551,6 +1568,10 @@ pub async fn run<I: Invoker>(
             let invoker = hello_invoker.clone();
             let socket = socket.clone();
             let entries = hello_entries.clone();
+            // **The transfer is offered where the models place stands as
+            // admin-con's own** (Spec 8.3), read at each hello, so a place
+            // the kit hands over later is offered at the next.
+            let offered = hello_transfers.at_hello(link);
             async move {
                 // **The ceiling is exactly what `grants` answers** (Spec 8);
                 // an ask that fails declares nothing rather than guessing.
@@ -1612,7 +1633,14 @@ pub async fn run<I: Invoker>(
                     // **Its hold ends at the landing of any `show` it
                     // served under it** (Spec 7.2), so a close's `show`
                     // can be asked of it (Spec 8).
-                    capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
+                    capabilities: Some(match offered {
+                        Ok(()) => vec![
+                            capability::CLOSE_SHOW.to_owned(),
+                            capability::TRANSFER.to_owned(),
+                        ],
+                        Err(_) => vec![capability::CLOSE_SHOW.to_owned()],
+                    }),
+                    no_transfer: offered.err().map(str::to_owned),
                 })
             }
         },
@@ -1679,6 +1707,8 @@ struct ServeOptions {
     verb_bound: Duration,
     stop_grace: Duration,
     slot: Arc<Slot>,
+    /// **The one transfer** (Spec 8.3).
+    transfers: Arc<crate::link::transfer_box::TransferSlot>,
 }
 
 /// **admin-con's invocation slot, one per process** (Spec 7.2): held from
@@ -1801,6 +1831,9 @@ async fn serve<I: Invoker>(
         }
     };
     drop(shared);
+    // **A transfer ends with the connection that carried it** (Spec 8.3),
+    // its partials kept for the next.
+    opts.transfers.end();
     match grace_ends {
         Some(ends) => {
             conn.close_within(ends.saturating_duration_since(tokio::time::Instant::now()))
@@ -1875,7 +1908,7 @@ async fn take_opening(
         tokio::select! {
             measured = &mut read => break measured,
             incoming = conn.recv() => {
-                if let Some(end) = handle(incoming, conn, queue, ceiling, &opts.agent).await {
+                if let Some(end) = handle(incoming, conn, queue, ceiling, &opts.agent, &opts.transfers).await {
                     return Err(end);
                 }
             }
@@ -1910,7 +1943,7 @@ async fn take_opening(
             tokio::select! {
                 verified = &mut check => break verified,
                 incoming = conn.recv() => {
-                    if let Some(end) = handle(incoming, conn, queue, ceiling, &opts.agent).await {
+                    if let Some(end) = handle(incoming, conn, queue, ceiling, &opts.agent, &opts.transfers).await {
                         return Err(end);
                     }
                 }
@@ -2167,7 +2200,7 @@ async fn relay<I: Invoker>(
                     }
                 }
                 incoming = conn.recv() => {
-                    if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent).await {
+                    if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent, &opts.transfers).await {
                         return end;
                     }
                 }
@@ -2200,7 +2233,9 @@ async fn relay<I: Invoker>(
             // included**, so a `show` the server asked is served before the
             // next frame and waits behind at most the one being sent, and
             // the server's acknowledgements never back up behind the replay.
-            if let Some(end) = take_incoming(conn, &mut queue, &ceiling, &opts.agent).await {
+            if let Some(end) =
+                take_incoming(conn, &mut queue, &ceiling, &opts.agent, &opts.transfers).await
+            {
                 return end;
             }
             if queue.servable(replaying) && opts.slot.free() {
@@ -2244,7 +2279,7 @@ async fn relay<I: Invoker>(
                         }
                     }
                     incoming = conn.recv() => {
-                        if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent).await {
+                        if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent, &opts.transfers).await {
                             return end;
                         }
                     }
@@ -2278,7 +2313,7 @@ async fn relay<I: Invoker>(
             tokio::select! {
                 step = door.read() => outbox.extend(step_outs(step)),
                 incoming = conn.recv() => {
-                    if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent).await {
+                    if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent, &opts.transfers).await {
                         return end;
                     }
                 }
@@ -2332,7 +2367,7 @@ async fn relay<I: Invoker>(
                 }
             }
             incoming = conn.recv() => {
-                if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent).await {
+                if let Some(end) = handle(incoming, conn, &mut queue, &ceiling, &opts.agent, &opts.transfers).await {
                     return end;
                 }
             }
@@ -2477,6 +2512,7 @@ async fn take_incoming(
     queue: &mut Asks,
     ceiling: &BTreeSet<String>,
     agent: &str,
+    transfers: &crate::link::transfer_box::TransferSlot,
 ) -> Option<Ended> {
     loop {
         let incoming = tokio::select! {
@@ -2484,7 +2520,7 @@ async fn take_incoming(
             incoming = conn.recv() => incoming,
             _ = std::future::ready(()) => return None,
         };
-        if let Some(end) = handle(incoming, conn, queue, ceiling, agent).await {
+        if let Some(end) = handle(incoming, conn, queue, ceiling, agent, transfers).await {
             return Some(end);
         }
     }
@@ -2497,8 +2533,23 @@ async fn handle(
     queue: &mut Asks,
     ceiling: &BTreeSet<String>,
     agent: &str,
+    transfers: &crate::link::transfer_box::TransferSlot,
 ) -> Option<Ended> {
     match incoming {
+        // **A transfer asked** (Spec 8.3): run beside the relay, in a task
+        // of its own, its frames on this connection's write path.
+        Incoming::Frame(ToClient::Transfer {
+            transfer,
+            ticket,
+            described,
+        }) => {
+            let Some(tx) = conn.sender() else {
+                return Some(Ended::Lost("the connection is closing".to_owned()));
+            };
+            tracing::info!("{agent}: transfer {transfer} asked");
+            transfers.start(tx, transfer, ticket, *described).await;
+            None
+        }
         Incoming::Frame(ToClient::Ack { .. }) => None,
         Incoming::Frame(ToClient::Landed { id }) => {
             queue.landed.push(id);

@@ -127,6 +127,34 @@ pub enum Refusal {
     /// The setup's box is not paired, and a declaration opens once its box
     /// is (the Planner's ruling of 2026-11-24 on the review).
     SetupUnpaired,
+    /// **Confirm's transfer** (Spec 6.2, step 2): the agent's admin
+    /// connection is not live, so no file can be copied.
+    AdminLinkDown,
+    /// The agent's admin-con takes no transfer, with the word its hello
+    /// gave where it gave one.
+    TransferNotOffered(Option<String>),
+    /// A transfer already runs for the setup (step 5).
+    TransferRunning,
+    /// The transfer could not be asked, for the reason given.
+    TransferNotAsked(String),
+    /// The transfer ended without every file on the disk and matching, for
+    /// the reason given (step 4).
+    TransferFailed(String),
+}
+
+/// **admin-con's word for taking no transfer, as a person reads it** (Spec
+/// 8.3): the words `frames::no_transfer` names, and none for a word of no
+/// kind.
+pub fn no_transfer_words(word: Option<&str>) -> &'static str {
+    use crate::link::frames::no_transfer;
+    match word {
+        Some(no_transfer::NOT_CONFIGURED) => "its config names no models directory",
+        Some(no_transfer::MISSING) => "its models directory does not exist",
+        Some(no_transfer::NOT_A_DIRECTORY) => "its models directory is not a directory",
+        Some(no_transfer::A_LINK) => "its models directory is a link",
+        Some(no_transfer::NOT_OWN) => "its models directory is not its own user's",
+        _ => "it gave no reason the console knows",
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -268,6 +296,27 @@ impl std::fmt::Display for Refusal {
                 f,
                 "no adapter is picked, so there is none to drop: the agent loads its base alone"
             ),
+            Refusal::AdminLinkDown => write!(
+                f,
+                "the agent's admin link is down, so the model cannot be copied onto its models disk: Confirm again once admin-con is connected. Nothing was written"
+            ),
+            Refusal::TransferNotOffered(word) => write!(
+                f,
+                "the agent's admin-con takes no transfer: {}. Set its models directory and restart it, then Confirm again: Confirm writes the tuple only through the transfer, which finds a file already copied there by hand with `admin-con setup pull` at the appliance's console and moves no byte of it. Nothing was written",
+                no_transfer_words(word.as_deref())
+            ),
+            Refusal::TransferRunning => write!(
+                f,
+                "the model is already being copied onto the agent's models disk: its progress shows on this page"
+            ),
+            Refusal::TransferNotAsked(why) => write!(
+                f,
+                "the model's copy onto the agent's models disk could not be asked: {why}. Nothing was written"
+            ),
+            Refusal::TransferFailed(why) => write!(
+                f,
+                "the model's copy onto the agent's models disk did not finish: {why}. The setup stays open; Confirm again resumes the copy and skips every file already right"
+            ),
         }
     }
 }
@@ -309,6 +358,29 @@ async fn holds_live_admin(
     .bind(person)
     .fetch_one(&mut **tx)
     .await?)
+}
+
+/// **The person's admin grant standing, their session not read**: a live
+/// admin grant held by an enabled person. Confirm's tuple write after its
+/// transfer checks this alone (Spec 6.2, this document's election of
+/// 2026-11-29), since the post that asked the transfer checked the session
+/// and a copy of 58.6 GB can outlast an idle hour.
+pub(crate) async fn grant_authorized(
+    tx: &mut Transaction<'_, Postgres>,
+    person: &str,
+) -> anyhow::Result<Result<(), Refusal>> {
+    let stands: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM role_grant g JOIN person p ON p.person_id = g.person_id \
+         WHERE g.person_id = $1 AND g.role = 'admin' AND g.revoked_at IS NULL AND p.enabled)",
+    )
+    .bind(person)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(if stands {
+        Ok(())
+    } else {
+        Err(Refusal::AuthorityGone)
+    })
 }
 
 /// The authority checked, or the write refused as its authority gone.

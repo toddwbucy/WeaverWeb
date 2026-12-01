@@ -141,7 +141,12 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::Unplaceable(_)
         | Refusal::Unconfirmable(_)
         | Refusal::NoAdapterPicked
-        | Refusal::SetupUnpaired => StatusCode::CONFLICT,
+        | Refusal::SetupUnpaired
+        | Refusal::TransferNotOffered(_)
+        | Refusal::TransferRunning
+        | Refusal::TransferNotAsked(_)
+        | Refusal::TransferFailed(_) => StatusCode::CONFLICT,
+        Refusal::AdminLinkDown => StatusCode::SERVICE_UNAVAILABLE,
         Refusal::TokenRefused => StatusCode::UNPROCESSABLE_ENTITY,
         Refusal::HandoverFull | Refusal::NoSealKey | Refusal::NoModelCache => {
             StatusCode::SERVICE_UNAVAILABLE

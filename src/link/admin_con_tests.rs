@@ -621,6 +621,8 @@ async fn admin_con_answers_an_ask_outside_its_ceiling_and_keeps_the_connection()
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -1523,6 +1525,8 @@ async fn an_ask_during_the_replay_waits_behind_one_frame_not_a_step() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: 16 * 1024 * 1024,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -1618,6 +1622,8 @@ async fn an_ordinary_verb_asked_during_the_replay_waits_for_caught_up_and_the_dr
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: 4 * 1024 * 1024,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -1718,6 +1724,8 @@ async fn a_stop_against_a_server_that_stopped_reading_returns_within_the_grace()
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: 32 * 1024 * 1024,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -1762,6 +1770,8 @@ async fn a_stop_during_an_opening_that_waits_on_its_read_returns_within_the_grac
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3164,6 +3174,8 @@ async fn no_opening_is_taken_while_an_openings_hold_stands() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3363,6 +3375,8 @@ async fn an_openings_show_asked_late_is_still_served_first() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3493,6 +3507,8 @@ async fn the_openings_hold_covers_the_servers_deadline() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3600,6 +3616,8 @@ async fn a_hello_answered_late_still_leaves_the_verification_its_reserve() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3736,6 +3754,8 @@ async fn a_faulting_openings_show_keeps_the_hold() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3810,6 +3830,8 @@ async fn a_late_openings_show_still_runs_before_a_queued_verb() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3890,6 +3912,8 @@ async fn a_closed_door_hello_holds_ordinary_asks_until_its_show() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -3953,6 +3977,8 @@ async fn a_show_answered_but_not_landed_keeps_the_hold() {
     let cfg = AdminConConfig {
         link: server.link(Plane::Admin),
         admin_socket: Some(trace.socket.clone()),
+        models_dir: None,
+        transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
         stop_grace: GRACE,
@@ -5224,6 +5250,8 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
         drain_bound: admin_con::DRAIN_BOUND,
+        models_dir: None,
+        transfer_pace: Default::default(),
     };
     let con = Running::start(cfg, invoker.clone());
     let (mut reader, mut write) = server.admit(15).await;

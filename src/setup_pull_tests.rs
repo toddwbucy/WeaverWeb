@@ -27,7 +27,7 @@ use crate::test_hold::{CEILING, eventually};
 
 /// The test's pace: the real bounds on an answer and a stall, and a short
 /// backoff, so a retried cut costs milliseconds.
-const PACE: Pace = Pace {
+pub(crate) const PACE: Pace = Pace {
     ask: Duration::from_secs(10),
     stall: Duration::from_secs(10),
     backoff: Duration::from_millis(10),
@@ -38,7 +38,7 @@ const PACE: Pace = Pace {
 /// whose decoder (`org/split`, two parts) is picked and verified, and a box
 /// enrolled for it. Answers the rig, the session, the setup, the box's
 /// folder (whose `admin-con.toml` is the config) and the cache's folder.
-async fn ready(
+pub(crate) async fn ready(
     fake_base: &str,
 ) -> Option<(
     crate::setup_tests::Rig,
@@ -103,7 +103,7 @@ fn files(lines: &[serde_json::Value]) -> Vec<&serde_json::Value> {
 
 /// The decoder's files as the store holds them: each path in its snapshot,
 /// its blob, its SHA-256 and its bytes.
-async fn decoder_files(s: &Store, setup: &str) -> Vec<(String, String, String, u64)> {
+pub(crate) async fn decoder_files(s: &Store, setup: &str) -> Vec<(String, String, String, u64)> {
     let pull = pull_of(s, setup, "decoder").await;
     let rows: Vec<(String, String, Option<String>, bool, i64)> = sqlx::query_as(
         "SELECT path, blob_id, sha256, lfs, size FROM model_pull_file WHERE pull_id = $1 \
@@ -122,7 +122,7 @@ async fn decoder_files(s: &Store, setup: &str) -> Vec<(String, String, String, u
         .collect()
 }
 
-fn split() -> RepoId {
+pub(crate) fn split() -> RepoId {
     RepoId::parse("org/split").unwrap()
 }
 
@@ -130,7 +130,7 @@ fn split() -> RepoId {
 /// in the store's row, by the `size` bytes `write` writes, hashed as they
 /// are written, so no file is held in memory. Answers the part's path in
 /// its snapshot and its new SHA-256, the blob's name.
-async fn replace_part(
+pub(crate) async fn replace_part(
     rig: &crate::setup_tests::Rig,
     setup: &str,
     index: usize,
@@ -166,7 +166,7 @@ async fn replace_part(
 }
 
 /// The commit `org/split` resolves to in the fake.
-async fn decoder_commit(s: &Store, setup: &str) -> String {
+pub(crate) async fn decoder_commit(s: &Store, setup: &str) -> String {
     sqlx::query_scalar(
         "SELECT commit_id FROM agent_setup_model WHERE setup_id = $1 AND role = 'decoder'",
     )
@@ -178,11 +178,11 @@ async fn decoder_commit(s: &Store, setup: &str) -> String {
 
 /// A file's bytes read through its snapshot path under `root`, the link
 /// followed.
-fn through_snapshot(root: &Path, commit: &str, path: &str) -> Vec<u8> {
+pub(crate) fn through_snapshot(root: &Path, commit: &str, path: &str) -> Vec<u8> {
     std::fs::read(root.join(format!("models--org--split/snapshots/{commit}/{path}"))).unwrap()
 }
 
-fn blob_at(root: &Path, blob: &str) -> PathBuf {
+pub(crate) fn blob_at(root: &Path, blob: &str) -> PathBuf {
     root.join(format!("models--org--split/blobs/{blob}"))
 }
 
@@ -200,7 +200,7 @@ async fn ask_pull(config: &Path, blob: &str, offset: u64) -> Pulled {
     link.pull_within(ask, Duration::from_secs(10)).await
 }
 
-fn refusal(pulled: Pulled) -> Refusal {
+pub(crate) fn refusal(pulled: Pulled) -> Refusal {
     match pulled {
         Pulled::Asked(Asked::Answer(ToClient::Refusal { reason })) => reason,
         Pulled::Serving(s) => panic!("served {} from {}", s.blob, s.offset),
@@ -264,7 +264,7 @@ async fn the_console_serves_a_verified_picks_blob_from_the_offset_asked() {
 
 /// The stream of a pull served, checked against what was asked, read to
 /// its end.
-async fn served(pulled: Pulled, blob: &str, bytes: u64, offset: u64) -> Vec<u8> {
+pub(crate) async fn served(pulled: Pulled, blob: &str, bytes: u64, offset: u64) -> Vec<u8> {
     read_served(pulled, blob, bytes, offset, false).await
 }
 
@@ -330,7 +330,7 @@ async fn at_most_four_transfers_run_at_once() {
 }
 
 /// `size` zero bytes, a MiB at a time.
-fn zeros(size: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
+pub(crate) fn zeros(size: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
     move |file, hasher| {
         use std::io::Write;
         let chunk = vec![0u8; 1 << 20];
@@ -1133,7 +1133,7 @@ async fn a_large_part_streams_whole_with_no_adapter_and_with_one() {
 }
 
 /// `mib` MiB of pseudo-random bytes, a MiB at a time.
-fn pseudo_random(mib: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
+pub(crate) fn pseudo_random(mib: u64) -> impl FnOnce(&mut std::fs::File, &mut Hasher) {
     move |file, hasher| {
         use std::io::Write;
         let mut state = 0x2545_f491_4f6c_dd1du64;
@@ -2029,4 +2029,38 @@ async fn a_partial_gone_with_its_folder_starts_again_from_zero() {
             through_snapshot(cache.path(), &commit, path),
         );
     }
+}
+
+/// **`--into` names a place with no `..` component** (#276's review; Spec
+/// 8.3): a place named through `..` is usage, refused with its own reason
+/// before the config is read or anything under it touched, even where it
+/// resolves to a directory that stands.
+///
+/// Perturbation (measured 2026-12-01): drop the refusal before the run,
+/// and the place is refused later as a `fault`.
+#[tokio::test]
+async fn an_into_through_a_parent_is_usage() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("work")).unwrap();
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    let config = dir.path().join("admin-con.toml");
+    std::fs::write(&config, b"").unwrap();
+    let into = dir.path().join("work").join("..").join("models");
+    let (status, lines, err) = pull_into(&config, &into).await;
+    assert_eq!(status, Status::Usage, "{lines:?} {err}");
+    assert!(
+        err.contains(&format!(
+            "--into {}: a place named through `..` is not taken",
+            into.display()
+        )),
+        "{err}"
+    );
+    assert!(files(&lines).is_empty(), "{lines:?}");
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("models"))
+            .unwrap()
+            .count(),
+        0,
+        "nothing written under the place"
+    );
 }

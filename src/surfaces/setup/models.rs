@@ -965,19 +965,19 @@ struct RolePullView {
 
 /// **Bytes done of a size**, with the percentage and the bar's two values
 /// (Spec 6.2): a `<progress>` element, so the bar needs no script.
-struct Progress {
-    done: String,
-    size: String,
+pub(super) struct Progress {
+    pub(super) done: String,
+    pub(super) size: String,
     /// Whole percent, rounded down, so 100 means every byte.
-    percent: u64,
+    pub(super) percent: u64,
     /// The bar's value and maximum: the bytes, or 1 of 1 or 0 of 1 for a
     /// size of nothing, since a bar's maximum is above zero.
-    value: u64,
-    max: u64,
+    pub(super) value: u64,
+    pub(super) max: u64,
 }
 
 impl Progress {
-    fn of(done: u64, size: u64) -> Progress {
+    pub(super) fn of(done: u64, size: u64) -> Progress {
         let (value, max, percent) = if size == 0 {
             (1, 1, 100)
         } else {
@@ -1054,7 +1054,7 @@ const HASH_WAIT_MINUTES: i64 = 30;
 
 /// **The status that stops an htmx poll**, answered with the fragment once
 /// it is settled; htmx swaps it as any success and polls no more.
-const POLL_STOPS: u16 = 286;
+pub(super) const POLL_STOPS: u16 = 286;
 
 /// **A sum of byte counts that saturates**, so no size a listing or a row
 /// carries panics a debug build or wraps a release one.

@@ -32,6 +32,9 @@ fn cfg() -> ServerConfig {
         operations_log: None,
         model_cache: None,
         no_sign_in_as: None,
+        claude_code: false,
+        claude_socket: None,
+        wire_test_socket: None,
         sign_in: vec![crate::config::SignInMethod::Passkey],
     }
 }

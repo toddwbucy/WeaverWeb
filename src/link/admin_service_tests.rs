@@ -28,14 +28,14 @@ fn person() -> Principal {
 }
 
 async fn open(fake: &FakeService, purpose: Purpose) -> admin_service::Connection {
-    match admin_service::open(&fake.socket, purpose, AGENT, SHORT).await {
+    match admin_service::open(&fake.socket, purpose, AGENT, admin_service::VERSION, SHORT).await {
         Ok(Opened::Open(connection)) => connection,
         other => panic!("the opening was not answered open: {other:?}"),
     }
 }
 
 async fn refused(fake: &FakeService, purpose: Purpose) -> admin_service::Refused {
-    match admin_service::open(&fake.socket, purpose, AGENT, SHORT).await {
+    match admin_service::open(&fake.socket, purpose, AGENT, admin_service::VERSION, SHORT).await {
         Ok(Opened::Refused(refusal)) => refusal,
         other => panic!("the opening was not refused: {other:?}"),
     }
@@ -161,7 +161,15 @@ async fn a_read_dropped_mid_line_is_taken_up_where_it_stood() {
         stream.write_all(b"rbs\":[\"show\"]}}\n").await.unwrap();
         stream
     });
-    let mut c = match admin_service::open(&socket, Purpose::Control, AGENT, SHORT).await {
+    let mut c = match admin_service::open(
+        &socket,
+        Purpose::Control,
+        AGENT,
+        admin_service::FIRST_VERSION,
+        SHORT,
+    )
+    .await
+    {
         Ok(Opened::Open(c)) => c,
         other => panic!("{other:?}"),
     };
@@ -196,12 +204,12 @@ async fn the_fake_judges_an_opening_by_the_table() {
     let answer = read(
         raw_opening(
             &fake.socket,
-            b"{\"weaver_admin\":{\"version\":2,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
+            b"{\"weaver_admin\":{\"version\":4,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
         )
         .await,
     );
     assert_eq!(answer["refused"]["word"], word::VERSION_UNKNOWN);
-    assert_eq!(answer["refused"]["versions"], serde_json::json!([1]));
+    assert_eq!(answer["refused"]["versions"], serde_json::json!([1, 2, 3]));
     let answer = read(
         raw_opening(
             &fake.socket,
@@ -242,7 +250,15 @@ async fn an_answer_past_its_bound_is_malformed() {
     .unwrap();
     raw.push(b'\n');
     fake.with(|s| s.raw_answer = Some(raw));
-    match admin_service::open(&fake.socket, Purpose::Control, AGENT, SHORT).await {
+    match admin_service::open(
+        &fake.socket,
+        Purpose::Control,
+        AGENT,
+        admin_service::VERSION,
+        SHORT,
+    )
+    .await
+    {
         Err(OpenError::Malformed(why)) => assert!(why.contains("4096"), "{why}"),
         other => panic!("an answer past its bound was taken: {other:?}"),
     }
@@ -256,7 +272,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     let fake = FakeService::start(&["show"], "idle");
     for (raw, says) in [
         (
-            &b"{\"open\":{\"version\":1,\"instance\":\"0123456789abcdef\"}}"[..],
+            &b"{\"open\":{\"version\":3,\"instance\":\"0123456789abcdef\"}}"[..],
             "newline",
         ),
         (
@@ -264,22 +280,36 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             "version",
         ),
         (
-            b"{\"open\":{\"version\":1,\"instance\":\"0123\"}}\n",
+            b"{\"open\":{\"version\":3,\"instance\":\"0123\"}}\n",
             "instance",
         ),
         (b"{\"opened\":{}}\n", "parse"),
     ] {
         fake.with(|s| s.raw_answer = Some(raw.to_vec()));
-        match admin_service::open(&fake.socket, Purpose::Control, AGENT, SHORT).await {
+        match admin_service::open(
+            &fake.socket,
+            Purpose::Control,
+            AGENT,
+            admin_service::VERSION,
+            SHORT,
+        )
+        .await
+        {
             Err(OpenError::Malformed(why)) => assert!(why.contains(says), "{why}"),
             other => panic!("{says}: {other:?}"),
         }
     }
     fake.with(|s| s.raw_answer = Some(Vec::new()));
     assert_eq!(
-        admin_service::open(&fake.socket, Purpose::Control, AGENT, SHORT)
-            .await
-            .unwrap_err(),
+        admin_service::open(
+            &fake.socket,
+            Purpose::Control,
+            AGENT,
+            admin_service::VERSION,
+            SHORT
+        )
+        .await
+        .unwrap_err(),
         OpenError::Closed
     );
     fake.with(|s| {
@@ -291,6 +321,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             &fake.socket,
             Purpose::Control,
             AGENT,
+            admin_service::VERSION,
             Duration::from_millis(100)
         )
         .await
@@ -299,14 +330,27 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     );
     let gone = fake.socket.with_file_name("n");
     assert!(matches!(
-        admin_service::open(&gone, Purpose::Control, AGENT, SHORT).await,
+        admin_service::open(
+            &gone,
+            Purpose::Control,
+            AGENT,
+            admin_service::VERSION,
+            SHORT
+        )
+        .await,
         Err(OpenError::Unreachable(_))
     ));
     let long = "a".repeat(OPENING_BOUND);
     assert_eq!(
-        admin_service::open(&fake.socket, Purpose::Control, &long, SHORT)
-            .await
-            .unwrap_err(),
+        admin_service::open(
+            &fake.socket,
+            Purpose::Control,
+            &long,
+            admin_service::VERSION,
+            SHORT
+        )
+        .await
+        .unwrap_err(),
         OpenError::TooLong
     );
     assert_eq!(ANSWER_WAIT, Duration::from_secs(11));
@@ -810,7 +854,15 @@ async fn the_fake_judges_the_principal_the_grant_and_the_agent_as_a_service() {
     .await
     .unwrap();
     assert!(matches!(next(&mut c).await, ControlLine::Refused(r) if r.word == word::NOT_GRANTED));
-    match admin_service::open(&fake.socket, Purpose::Control, "a2", SHORT).await {
+    match admin_service::open(
+        &fake.socket,
+        Purpose::Control,
+        "a2",
+        admin_service::VERSION,
+        SHORT,
+    )
+    .await
+    {
         Ok(Opened::Refused(r)) => assert_eq!(r.word, word::NAME_REFUSED),
         other => panic!("another agent was admitted: {other:?}"),
     }

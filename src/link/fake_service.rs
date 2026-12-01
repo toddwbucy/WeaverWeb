@@ -26,7 +26,21 @@
 //!   close before the header as a relay that died (refusing the next opening
 //!   `relay_unreachable`) or as one whose window passed (admitting the next);
 //! - on a log connection, send scripted messages, `log_behind`, or close, the
-//!   newest log connection replacing the older.
+//!   newest log connection replacing the older;
+//! - speak version 3 (gate-con's enrollment, section 8.11), version 2 (the
+//!   loop in and out, section 8.9) or version 1 alone, refusing a later
+//!   opening `version_unknown` with the versions it speaks;
+//! - at version 2, take an `install_loop` and its bytes within its wait,
+//!   judge the digest as the root program does, and lay the loop; answer a
+//!   `loop` with the laid loop and its header, with none, or with raw bytes
+//!   a test scripts, a header that disagrees with what follows it included;
+//! - at version 3, answer a `gate_request` by making a key and its request
+//!   with this repository's own `request` in a temporary folder, and a
+//!   `gate_adopt` and its bytes by this repository's own `adopt` against
+//!   the request it kept, laying the config with a `gate_socket` line, so a
+//!   test drives the console's answer through the command that reads it on
+//!   the box. It answers `gate_enrolled` once a config stands and
+//!   `gate_not_requested` with no request, as the root lines do.
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -72,6 +86,23 @@ pub(crate) enum Act {
     },
     /// Ended any other way: `fault`, with its detail.
     Fault(String),
+    /// The loop's install, the bytes and the digest its ask named: exit 0
+    /// `loop_installed` where they agree, the loop laid, and exit 1
+    /// `loop_refused` naming `digest` where not. What an unscripted
+    /// `install-loop` answers.
+    Install { bytes: Vec<u8>, sha256: String },
+    /// The loop read back: the laid loop's header and bytes, or none. What
+    /// an unscripted `read-loop` answers.
+    ReadLoop,
+    /// A `read-loop` whose final is these bytes, as they stand, and then the
+    /// close: a header and bytes that disagree with it.
+    LoopRaw(Vec<u8>),
+    /// Gate-con's key and request made, as `gate-request` makes them: what
+    /// an unscripted `gate-request` answers.
+    GateRequest,
+    /// The console's answer adopted, as `gate-adopt` adopts it: what an
+    /// unscripted `gate-adopt` answers.
+    GateAdopt { bytes: Vec<u8>, sha256: String },
     /// Refused before machine A, with a word of section 8.4 such as
     /// `grant_unread`: nothing ran.
     Refuse(Refused),
@@ -206,8 +237,25 @@ pub(crate) struct State {
     pub(crate) log_closes_at_once: bool,
     log: Option<(u64, mpsc::UnboundedSender<LogOut>)>,
     log_seq: u64,
+    /// **Gate-con's folder on the fake's box**: its key, its kept request
+    /// and its config, as `gate_request` and `gate_adopt` lay them.
+    pub(crate) gate_dir: Option<tempfile::TempDir>,
+    /// The bytes of every `gate_adopt` whose bytes all arrived, in order.
+    pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
+    /// The highest version the fake speaks: 3, 2 for a service of the loop
+    /// and no enrollment, or 1 for one of the eight verbs alone.
+    pub(crate) speaks: u64,
+    /// Every version an opening asked, in order, refused or not.
+    pub(crate) asked: Vec<u64>,
+    /// How long an install's bytes may take after its line: the service's
+    /// 10 seconds.
+    pub(crate) bytes_wait: Duration,
+    /// The loop laid: its bytes, its digest and when it was laid.
+    pub(crate) laid: Option<(Vec<u8>, String, String)>,
+    /// The bytes of every install whose bytes all arrived, in order.
+    pub(crate) installs: Vec<Vec<u8>>,
 }
 
 /// A fresh `instance`: 16 lowercase hex digits from the OS's random source.
@@ -268,6 +316,13 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
+            speaks: 3,
+            gate_dir: Some(crate::test_dir::tempdir().unwrap()),
+            adopts: Vec::new(),
+            asked: Vec::new(),
+            bytes_wait: Duration::from_secs(10),
+            laid: None,
+            installs: Vec::new(),
         }));
         let listener = UnixListener::bind(&socket).unwrap();
         let shared = state.clone();
@@ -445,22 +500,28 @@ async fn serve(mut stream: UnixStream, state: Arc<Mutex<State>>, mut epoch: watc
             return;
         }
     };
-    let judged = judge(&line).and_then(|(purpose, agent)| {
+    let judged = judge(&line).and_then(|(version, purpose, agent)| {
         let mut s = state.lock().unwrap();
+        s.asked.push(version);
+        if version > s.speaks {
+            let mut refusal = Refused::new(word::VERSION_UNKNOWN, "a version above the service's");
+            refusal.versions = Some((1..=s.speaks).collect());
+            return Err(refusal);
+        }
         match &s.agent {
             Some(served) if *served != agent => Err(Refused::new(
                 word::NAME_REFUSED,
                 "the fake serves one agent, and this is another",
             )),
-            Some(_) => Ok(purpose),
+            Some(_) => Ok((version, purpose)),
             None => {
                 s.agent = Some(agent);
-                Ok(purpose)
+                Ok((version, purpose))
             }
         }
     });
-    let purpose = match judged {
-        Ok(purpose) => purpose,
+    let (version, purpose) = match judged {
+        Ok(judged) => judged,
         Err(refusal) => {
             write(reader.get_mut(), &refused(refusal)).await;
             return;
@@ -481,24 +542,26 @@ async fn serve(mut stream: UnixStream, state: Arc<Mutex<State>>, mut epoch: watc
     // and log futures are dropped with their streams; a control connection
     // closes its shared writer itself, since a verb's task holds it.
     match purpose {
-        Purpose::Control => control(reader, state, epoch).await,
+        Purpose::Control => control(reader, state, epoch, version).await,
         Purpose::Trace => {
             tokio::select! {
-                () = trace(reader, state) => {}
+                () = trace(reader, state, version) => {}
                 _ = epoch.changed() => {}
             }
         }
         Purpose::Log => {
             tokio::select! {
-                () = log(reader, state) => {}
+                () = log(reader, state, version) => {}
                 _ = epoch.changed() => {}
             }
         }
     }
 }
 
-/// **Judge an opening line** as the contract's table does.
-fn judge(line: &[u8]) -> Result<(Purpose, String), Refused> {
+/// **Judge an opening line** as the contract's table does: its version,
+/// judged against what the fake speaks by the caller, its purpose and its
+/// agent.
+fn judge(line: &[u8]) -> Result<(u64, Purpose, String), Refused> {
     let malformed = |why: &str| Refused::new(word::OPENING_MALFORMED, why);
     let value: serde_json::Value =
         serde_json::from_slice(line).map_err(|_| malformed("does not parse"))?;
@@ -519,11 +582,6 @@ fn judge(line: &[u8]) -> Result<(Purpose, String), Refused> {
     ) else {
         return Err(malformed("lacks a member"));
     };
-    if version > admin_service::VERSION {
-        let mut refusal = Refused::new(word::VERSION_UNKNOWN, "a version above the service's");
-        refusal.versions = Some(vec![admin_service::VERSION]);
-        return Err(refusal);
-    }
     let purpose = match purpose {
         "control" => Purpose::Control,
         "trace" => Purpose::Trace,
@@ -537,7 +595,7 @@ fn judge(line: &[u8]) -> Result<(Purpose, String), Refused> {
     if !name_judges(agent) {
         return Err(Refused::new(word::NAME_REFUSED, "the name fails the rule"));
     }
-    Ok((purpose, agent.to_owned()))
+    Ok((version, purpose, agent.to_owned()))
 }
 
 /// **A principal of exactly its shape** (section 8.4): `{"kind":"server"}`,
@@ -577,10 +635,10 @@ async fn close(writer: &Writer) {
     }
 }
 
-fn open_line(state: &Arc<Mutex<State>>, purpose: Purpose) -> Vec<u8> {
+fn open_line(state: &Arc<Mutex<State>>, purpose: Purpose, version: u64) -> Vec<u8> {
     let mut s = state.lock().unwrap();
     s.opened.push(purpose);
-    to_line(&serde_json::json!({"open": {"version": 1, "instance": s.instance}}))
+    to_line(&serde_json::json!({"open": {"version": version, "instance": s.instance}}))
 }
 
 /// **A control connection**: one ask at a time, each answered by a task of
@@ -589,22 +647,23 @@ async fn control(
     reader: BufReader<UnixStream>,
     state: Arc<Mutex<State>>,
     mut epoch: watch::Receiver<u64>,
+    version: u64,
 ) {
-    let open = open_line(&state, Purpose::Control);
+    let open = open_line(&state, Purpose::Control, version);
     let (read, mut write_half) = reader.into_inner().into_split();
     let _ = write_half.write_all(&open).await;
     let writer: Writer = Arc::new(tokio::sync::Mutex::new(Some(write_half)));
     let outstanding = Arc::new(AtomicBool::new(false));
     let mut read = BufReader::new(read);
     loop {
-        let read = tokio::select! {
-            read = read_line(&mut read, 4096) => read,
+        let next = tokio::select! {
+            next = read_line(&mut read, 4096) => next,
             _ = epoch.changed() => {
                 close(&writer).await;
                 return;
             }
         };
-        let line = match read {
+        let line = match next {
             Ok(Some(line)) => line,
             Ok(None) => return,
             Err(_) => {
@@ -637,7 +696,13 @@ async fn control(
             close(&writer).await;
             return;
         };
-        if body.get("length").is_some() {
+        // **An ask naming `length` frames bytes**: at version 2 an
+        // `install_loop` alone, at 3 a `gate_adopt` too; anywhere else it is
+        // malformed, since what follows can no longer be told from a line
+        // (section 8.2).
+        let framed =
+            (version >= 2 && name == "install_loop") || (version >= 3 && name == "gate_adopt");
+        if body.get("length").is_some() && !framed {
             say(&writer, &malformed()).await;
             close(&writer).await;
             return;
@@ -693,13 +758,160 @@ async fn control(
                 let (state, writer, outstanding) =
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
-                    run_verb(&state, &writer, &outstanding, verb, principal).await;
+                    run(&state, &writer, &outstanding, verb, principal, Act::State).await;
+                });
+            }
+            "install_loop" if framed => {
+                // **The frame, then the bytes within the wait** (section
+                // 8.9): a frame of another shape, or bytes late, is refused
+                // `ask_malformed` and closes the connection.
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=admin_service::LOOP_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(length), Some(sha256), Some(principal)) = (length, sha256, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().installs.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::Install { bytes, sha256 };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "install-loop".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "gate_request" if version >= 3 => {
+                let Some(principal) = body.get("principal").and_then(principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "gate-request".into(),
+                        principal,
+                        Act::GateRequest,
+                    )
+                    .await;
+                });
+            }
+            "gate_adopt" if framed => {
+                // **Section 8.9's frame at its own bound** (section 8.11).
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=admin_service::GATE_ANSWER_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(length), Some(sha256), Some(principal)) = (length, sha256, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().adopts.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::GateAdopt { bytes, sha256 };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "gate-adopt".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "loop" if version >= 2 => {
+                let Some(principal) = body.get("principal").and_then(principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "read-loop".into(),
+                        principal,
+                        Act::ReadLoop,
+                    )
+                    .await;
                 });
             }
             _ => {
                 say(
                     &writer,
-                    &refused(Refused::new(word::ASK_UNKNOWN, "not an ask of version 1")),
+                    &refused(Refused::new(
+                        word::ASK_UNKNOWN,
+                        format!("not an ask of version {version}"),
+                    )),
                 )
                 .await;
             }
@@ -723,23 +935,28 @@ fn state_answer(s: &mut State, show: bool) -> serde_json::Value {
 }
 
 /// **One verb ask, to its final line**: the grant read in the request, then
-/// machine A, then the run.
+/// machine A, then the run. `unscripted` is what it comes to where no
+/// script takes it: the state the fake holds for a verb, and the loop's own
+/// for `install-loop` and `read-loop`.
 ///
 /// **The ask's flag is cleared before its last line goes out**, so the
 /// connector's next ask, sent as soon as that line arrives, never meets
 /// `ask_outstanding`.
-async fn run_verb(
+async fn run(
     state: &Arc<Mutex<State>>,
     writer: &Writer,
     outstanding: &AtomicBool,
     verb: String,
     principal: Principal,
+    unscripted: Act,
 ) {
     let last_line = async |bytes: Vec<u8>| {
         outstanding.store(false, Ordering::SeqCst);
         say(writer, &bytes).await;
     };
-    let show = verb == "show";
+    // **Never held nor kept as ended**: a `show`, and a `read-loop`, which
+    // starts beside any run (section 8.9).
+    let show = verb == "show" || verb == "read-loop";
     // The script it takes, the grant's read and machine A, under one lock.
     let admitted = {
         let mut s = state.lock().unwrap();
@@ -751,7 +968,7 @@ async fn run_verb(
                 None => true,
             });
             at.and_then(|at| s.scripts.remove(at))
-                .unwrap_or_else(|| Script::of(None, Act::State))
+                .unwrap_or_else(|| Script::of(None, unscripted))
         };
         // **The grant is read first** (section 8.4): a scripted
         // `grant_unread` is that read failing; `not_granted` whatever
@@ -861,7 +1078,7 @@ async fn run_verb(
     if let Some(hook) = before {
         hook();
     }
-    let snapshot = state_answer(&mut state.lock().unwrap(), show);
+    let snapshot = state_answer(&mut state.lock().unwrap(), verb == "show");
     if let Some(hook) = after {
         hook();
     }
@@ -890,6 +1107,33 @@ async fn run_verb(
     tokio::time::sleep(delay + slow).await;
     if let Some(gate) = release {
         gate.notified().await;
+    }
+    // **A read's final is its header and bytes, or none**, never a run's
+    // line, and it is kept nowhere.
+    if matches!(act, Act::ReadLoop | Act::LoopRaw(_)) {
+        let raw = matches!(act, Act::LoopRaw(_));
+        let out = {
+            let mut s = state.lock().unwrap();
+            s.runs.push(format!("end {verb}"));
+            match act {
+                Act::LoopRaw(raw) => raw,
+                _ => match &s.laid {
+                    Some((bytes, sha256, laid)) => {
+                        let mut out = to_line(&serde_json::json!({"loop": {
+                            "length": bytes.len(), "sha256": sha256, "laid": laid,
+                        }}));
+                        out.extend_from_slice(bytes);
+                        out
+                    }
+                    None => to_line(&serde_json::json!({"loop": {"none": {}}})),
+                },
+            }
+        };
+        last_line(out).await;
+        if raw {
+            close(writer).await;
+        }
+        return;
     }
     let final_line = {
         let mut s = state.lock().unwrap();
@@ -920,6 +1164,54 @@ async fn run_verb(
                 verb: verb.clone(),
                 detail,
             }),
+            Act::Install { bytes, sha256 } => {
+                let digest = admin_service::sha256_hex(&bytes);
+                let (exit_code, answer) = if digest == sha256 {
+                    let laid = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+                    let length = bytes.len();
+                    s.laid = Some((bytes, digest.clone(), laid));
+                    (
+                        0,
+                        serde_json::json!({"kind": "loop_installed", "sha256": digest, "bytes": length}),
+                    )
+                } else {
+                    (
+                        1,
+                        serde_json::json!({"kind": "loop_refused", "cause": "digest"}),
+                    )
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::GateRequest => {
+                let (exit_code, answer) = gate_request(&s);
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::GateAdopt { bytes, sha256 } => {
+                let (exit_code, answer) = gate_adopt(&s, &bytes, &sha256);
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::ReadLoop | Act::LoopRaw(_) => unreachable!("answered above"),
             Act::Refuse(_)
             | Act::StartFails
             | Act::Vanish
@@ -941,8 +1233,109 @@ async fn run_verb(
     last_line(to_line(&final_line)).await;
 }
 
+/// **Gate-con's paths in the fake's folder**: its key, its kept request
+/// beside it, and its config.
+pub(crate) fn gate_paths(s: &State) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = s.gate_dir.as_ref().expect("the fake's gate folder").path();
+    let key = dir.join("gate-con.key");
+    let request = dir.join("gate-con.key.request");
+    (key, request, dir.join("gate-con.toml"))
+}
+
+/// The gate socket the fake's adopt appends, as the root line appends the
+/// agent's.
+pub(crate) const FAKE_GATE_SOCKET: &str = "/fake/gate.sock";
+
+/// **`gate-request` as the root line runs it** (`weaver-admin-Spec` section
+/// 4): an enrolled agent refused `gate_enrolled`; a key or request no adopt
+/// took removed; this repository's `request` making the key, its line kept
+/// beside it; the answer naming the request's PEM.
+fn gate_request(s: &State) -> (i32, serde_json::Value) {
+    let (key, request, config) = gate_paths(s);
+    if config.exists() {
+        return (1, serde_json::json!({"kind": "gate_enrolled"}));
+    }
+    let _ = std::fs::remove_file(&key);
+    let _ = std::fs::remove_file(&request);
+    // SAFETY: getegid takes nothing and cannot fail.
+    let group = unsafe { libc::getegid() };
+    match crate::link::key_config::request(&key, group) {
+        Ok(pem) => {
+            let line = serde_json::json!({"event": "request", "request": pem});
+            std::fs::write(&request, format!("{line}\n")).unwrap();
+            (
+                0,
+                serde_json::json!({"kind": "gate_request", "request": pem}),
+            )
+        }
+        Err(e) => (
+            1,
+            serde_json::json!({"kind": "gate_refused", "cause": "request", "reason": format!("{e:?}")}),
+        ),
+    }
+}
+
+/// **`gate-adopt` as the root line runs it** (`weaver-admin-Spec` section
+/// 4): the digest judged; `gate_enrolled` where a config stands,
+/// `gate_not_requested` where no request does; this repository's `adopt`
+/// against the kept request, its refusal `gate_refused` naming `answer` and
+/// its reason; the config laid with its `gate_socket` line, the request
+/// removed, and the answer naming the agent, its identity and the config's
+/// digest.
+fn gate_adopt(s: &State, bytes: &[u8], sha256: &str) -> (i32, serde_json::Value) {
+    let refused = |cause: &str, reason: &str| {
+        (
+            1,
+            serde_json::json!({"kind": "gate_refused", "cause": cause, "reason": reason}),
+        )
+    };
+    if admin_service::sha256_hex(bytes) != sha256 {
+        return refused("digest", "");
+    }
+    let (key, request, config) = gate_paths(s);
+    if config.exists() {
+        return (1, serde_json::json!({"kind": "gate_enrolled"}));
+    }
+    if !key.exists() || !request.exists() {
+        return (1, serde_json::json!({"kind": "gate_not_requested"}));
+    }
+    let dir = key.parent().unwrap().to_path_buf();
+    let answer = dir.join(format!("answer-{}.json", draw()));
+    let out = dir.join(format!("out-{}.toml", draw()));
+    std::fs::write(&answer, bytes).unwrap();
+    let adopted = crate::link::key_config::adopt(&crate::link::key_config::Adopting {
+        plane: crate::link::frames::Plane::Gate,
+        request: &request,
+        answer: &answer,
+        key_file: &key,
+        out: &out,
+    });
+    let _ = std::fs::remove_file(&answer);
+    let answered = match adopted {
+        Ok(answered) => answered,
+        Err(crate::link::key_config::AdoptRefused::Refused(reason)) => {
+            return refused("answer", reason);
+        }
+        Err(other) => return refused("adopt", &format!("{other:?}")),
+    };
+    let mut text = std::fs::read_to_string(&out).unwrap();
+    let _ = std::fs::remove_file(&out);
+    text.push_str(&format!("gate_socket = \"{FAKE_GATE_SOCKET}\"\n"));
+    std::fs::write(&config, &text).unwrap();
+    let _ = std::fs::remove_file(&request);
+    (
+        0,
+        serde_json::json!({
+            "kind": "gate_adopted",
+            "agent": answered.agent,
+            "agent_id": answered.agent_id,
+            "sha256": admin_service::sha256_hex(text.as_bytes()),
+        }),
+    )
+}
+
 /// **A trace connection**: the relay's dial before `open`, then the splice.
-async fn trace(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
+async fn trace(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>, version: u64) {
     let mut reader = reader;
     let (relay, die, window, stall) = {
         let mut s = state.lock().unwrap();
@@ -963,7 +1356,7 @@ async fn trace(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
     };
     if stall {
         // `open`, then nothing until the connector closes.
-        let open = open_line(&state, Purpose::Trace);
+        let open = open_line(&state, Purpose::Trace, version);
         write(reader.get_mut(), &open).await;
         let _ = tokio::time::timeout(
             Duration::from_secs(60),
@@ -974,7 +1367,7 @@ async fn trace(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
     }
     if die || window {
         // `open`, then a close before any header byte.
-        let open = open_line(&state, Purpose::Trace);
+        let open = open_line(&state, Purpose::Trace, version);
         write(reader.get_mut(), &open).await;
         let mut request = Vec::new();
         let _ = tokio::time::timeout(
@@ -988,7 +1381,7 @@ async fn trace(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
         write(reader.get_mut(), &unreachable()).await;
         return;
     };
-    let open = open_line(&state, Purpose::Trace);
+    let open = open_line(&state, Purpose::Trace, version);
     write(reader.get_mut(), &open).await;
     let early = reader.buffer().to_vec();
     if !early.is_empty() {
@@ -999,7 +1392,7 @@ async fn trace(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
 }
 
 /// **A log connection**: the newest replaces the older when it opens.
-async fn log(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
+async fn log(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>, version: u64) {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let open = {
         let mut s = state.lock().unwrap();
@@ -1008,7 +1401,7 @@ async fn log(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>) {
         // The older connection's channel closes as its sender is dropped.
         s.log = Some((seq, tx));
         s.opened.push(Purpose::Log);
-        to_line(&serde_json::json!({"open": {"version": 1, "instance": s.instance}}))
+        to_line(&serde_json::json!({"open": {"version": version, "instance": s.instance}}))
     };
     let mut stream = reader.into_inner();
     write(&mut stream, &open).await;

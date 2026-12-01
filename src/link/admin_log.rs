@@ -128,7 +128,9 @@ pub fn follow(
                 return;
             }
             let opened = tokio::select! {
-                opened = admin_service::open(&socket, Purpose::Log, &agent, ANSWER_WAIT) => opened,
+                // **At version 1**, which every service speaks: version 2
+                // leaves the log's purpose as it was (Spec 7.4).
+                opened = admin_service::open(&socket, Purpose::Log, &agent, admin_service::FIRST_VERSION, ANSWER_WAIT) => opened,
                 _ = shutdown.changed() => return,
             };
             let mut at_once = false;

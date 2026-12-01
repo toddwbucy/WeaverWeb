@@ -16,8 +16,9 @@ started, enrolled or tested at pairing. It is created at loop install, with its 
 **The contract.** WeaverAgent #680 holds version 2 of `weaver-admin-operator-contract`,
 section 8.9: `install-loop` and `read-loop` on the weaver-admin service's socket, the root
 program behind them, the default loop laid at an agent's creation, and a serving load
-with no loop refused. The Spec child is drafted against #680's head `68746e82` and says
-so. Every citation is checked again against #680's merge commit once it merges. **No code
+with no loop refused. The Spec child was drafted against #680's head `68746e82`. #680
+merged on 2026-11-30 as `c247b5bc`, and every citation was checked against that merge,
+which moved none of the documents cited. **No code
 child builds against an unmerged contract** (`process/WeaverTools-Suite-Workflow.md`
 section 7), so the code children wait on that merge.
 

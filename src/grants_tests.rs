@@ -497,7 +497,7 @@ async fn the_self_change_rules_are_refused_before_any_record() {
     );
     assert_eq!(
         s.role("observer").await.unwrap().unwrap().verbs,
-        vec!["show".to_owned()]
+        vec!["show".to_owned(), "read-loop".to_owned()]
     );
 }
 

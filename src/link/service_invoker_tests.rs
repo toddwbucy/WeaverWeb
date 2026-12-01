@@ -1,4 +1,5 @@
 //! conforms: web-a-verb-asks-the-service-and-reads-its-run-after-a-drop
+//! conforms: web-the-loop-goes-in-and-out-at-version-2
 //!
 //! admin-con's invoker against the fake weaver-admin service
 //! (`fake_service`, written from `weaver-admin-operator-contract` section
@@ -800,4 +801,450 @@ async fn not_granted_is_audited_as_never_run() {
     };
     assert_eq!(kind, "failed");
     running.stop().await;
+}
+
+// **Version 2: the loop in and out** (Spec 7.4; the loop's carry, child 2).
+
+/// The ten lines a version 2 service may grant, in the grants' order.
+const TEN: [&str; 10] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+];
+
+/// A wire file, and its digest.
+fn wire(text: &str) -> (Vec<u8>, String) {
+    let bytes = text.as_bytes().to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    (bytes, sha)
+}
+
+async fn install(
+    invoker: &ServiceInvoker,
+    sha: &str,
+    bytes: &[u8],
+) -> Result<VerbOutcome, VerbFault> {
+    tokio::time::timeout(SOON, invoker.install_loop(AGENT, sha, bytes, &person()))
+        .await
+        .expect("the install was answered in time")
+}
+
+async fn read_back(
+    invoker: &ServiceInvoker,
+) -> Result<super::service_invoker::LoopRead, VerbFault> {
+    tokio::time::timeout(SOON, invoker.read_loop(AGENT, &person()))
+        .await
+        .expect("the read was answered in time")
+}
+
+/// **A version 2 service is opened at 2 and grants the ten lines**, the
+/// eight and then `install-loop` and `read-loop`, though its grants name
+/// the two of the enrollment too: it refuses 3 naming 1 and 2, and is
+/// opened at 2, the highest it names; `loop` is spoken and the enrollment
+/// is not, a `gate_request` answered `not_started` with nothing sent.
+///
+/// Perturbations (measured 2026-12-01): let `admin_service::lines` name the
+/// eight at every version, and the two lines of the loop are left out; fall
+/// back to version 1 whatever the refusal names, and the service is opened
+/// at 1.
+#[tokio::test]
+async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
+    let fake = FakeService::start(&TWELVE, "idle");
+    fake.with(|s| s.speaks = 2);
+    let (invoker, entries) = invoker(&fake, SOON);
+    assert_eq!(invoker.version(), None, "no connection yet");
+    assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
+    assert_eq!(invoker.version(), Some(2));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![3, 2]);
+    assert!(invoker.speaks_loop() && !invoker.speaks_gate());
+    let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert!(
+        fault.message.contains("carries no gate-con enrollment"),
+        "{fault:?}"
+    );
+    assert!(
+        !fake.with(|s| s.ran.iter().any(|(v, _)| v.starts_with("gate-"))),
+        "nothing of the enrollment reached the service"
+    );
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+}
+
+/// The twelve lines a version 3 service may grant, in the grants' order.
+const TWELVE: [&str; 12] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+    "gate-request",
+    "gate-adopt",
+];
+
+/// **A version 3 service is opened at 3 and grants the twelve lines**, the
+/// ten and then `gate-request` and `gate-adopt`; one connection, asked at 3
+/// alone; it speaks the loop and the enrollment.
+///
+/// Perturbation: let `admin_service::lines` stop at the ten, and the two
+/// lines of the enrollment are left out.
+#[tokio::test]
+async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
+    let fake = FakeService::start(&TWELVE, "idle");
+    let (invoker, entries) = invoker(&fake, SOON);
+    assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
+    assert_eq!(invoker.version(), Some(3));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![3]);
+    assert!(invoker.speaks_loop() && invoker.speaks_gate());
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+}
+
+/// **An adopt's bytes are checked before a byte is sent** (Spec 7.4): an
+/// answer past 65,536 bytes, and one whose digest is not the one named, are
+/// `not_started` and reach no service.
+///
+/// Perturbation: drop the digest's check, and the second reaches the
+/// service.
+#[tokio::test]
+async fn an_adopts_bytes_are_checked_before_a_byte_is_sent() {
+    let fake = FakeService::start(&TWELVE, "idle");
+    let (invoker, _) = invoker(&fake, SOON);
+    let long = vec![b'a'; super::admin_service::GATE_ANSWER_BOUND + 1];
+    let sha = super::admin_service::sha256_hex(&long);
+    let fault = invoker
+        .gate_adopt(AGENT, &sha, &long, &person())
+        .await
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    let (bytes, _) = wire("{}\n");
+    let (_, other) = wire("{\"a\":1}\n");
+    let fault = invoker
+        .gate_adopt(AGENT, &other, &bytes, &person())
+        .await
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert!(fake.with(|s| s.adopts.is_empty()), "nothing was sent");
+}
+
+/// **A version 1 service is served at version 1** (Spec 7.4): it refuses
+/// the opening at 3 `version_unknown` naming the versions it speaks;
+/// admin-con opens at 1, grants the eight though the answer names more,
+/// runs a verb, and asks no loop, which it refuses with nothing sent. While
+/// the service holds that `instance` every opening is at 1 alone; once it
+/// restarts speaking 2, the next opening meets the new `instance` at 1,
+/// asks 3 again, and is opened at 2.
+///
+/// Perturbations (each measured 2026-12-01): take the `version_unknown`
+/// refusal as it stands, with no fall back, and the grants fail; keep
+/// opening at 1 past a restart, and the restarted service stays at 1.
+#[tokio::test]
+async fn a_version_1_service_is_served_at_version_1() {
+    let fake = FakeService::start(&TEN, "idle");
+    fake.with(|s| s.speaks = 1);
+    let (invoker, entries) = invoker(&fake, SOON);
+    assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
+    assert_eq!(invoker.version(), Some(1));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![3, 1]);
+    assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![3, 1, 1],
+        "the service's start is known to speak 1 alone"
+    );
+    let (bytes, sha) = wire("loop = 1\n");
+    let fault = install(&invoker, &sha, &bytes).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert!(fault.message.contains("carries no loop"), "{fault:?}");
+    let fault = read_back(&invoker).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert!(
+        fake.with(|s| s.installs.is_empty()),
+        "nothing reached the service"
+    );
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+
+    fake.with(|s| s.speaks = 2);
+    fake.restart();
+    fake.with(|s| s.asked.clear());
+    assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
+    assert_eq!(invoker.version(), Some(2));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 3, 2]);
+}
+
+/// **A loop goes in as sent and reads back as laid** (Spec 7.4): before
+/// any install the read answers none; the install answers the root
+/// program's `loop_installed` with the bytes the service received; the read
+/// answers those bytes, their digest and when they were laid; the principal
+/// reaches the service with each. No log line carries the wire file's text,
+/// and the install's line names its digest.
+///
+/// Perturbation (measured 2026-12-01): write the install's line without its
+/// bytes, and the service refuses it `ask_malformed`.
+#[tokio::test]
+async fn a_loop_goes_in_as_sent_and_reads_back_as_laid() {
+    let fake = FakeService::start(&TEN, "idle");
+    fake.with(|s| s.bytes_wait = Duration::from_millis(500));
+    let (invoker, entries) = invoker(&fake, SOON);
+    assert!(matches!(
+        read_back(&invoker).await.unwrap(),
+        super::service_invoker::LoopRead::None
+    ));
+    #[cfg(feature = "passkeys")]
+    let mark = crate::test_log::global_capture().mark();
+    let (bytes, sha) = wire("# MARKER-of-the-wire-text\nloop = compose()\n");
+    let done = install(&invoker, &sha, &bytes).await.unwrap();
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    let answer = done.answer.unwrap();
+    assert_eq!(answer["kind"], "loop_installed");
+    assert_eq!(answer["sha256"], sha);
+    assert_eq!(answer["bytes"], bytes.len());
+    assert_eq!(fake.with(|s| s.installs.clone()), vec![bytes.clone()]);
+    match read_back(&invoker).await.unwrap() {
+        super::service_invoker::LoopRead::Laid {
+            sha256,
+            laid,
+            bytes: read,
+        } => {
+            assert_eq!(sha256, sha);
+            assert_eq!(read, bytes);
+            assert_eq!(laid.len(), 20, "{laid}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let ran: Vec<String> = fake.with(|s| s.ran.iter().map(|(v, _)| v.clone()).collect());
+    assert_eq!(ran, vec!["read-loop", "install-loop", "read-loop"]);
+    assert!(fake.with(|s| s.ran.iter().all(|(_, p)| *p == person())));
+    #[cfg(feature = "passkeys")]
+    {
+        let capture = crate::test_log::global_capture();
+        assert!(
+            capture
+                .logged(mark, &["install-loop", &sha], Duration::from_secs(5))
+                .await,
+            "the install's line names its digest"
+        );
+        assert!(
+            !capture
+                .logged(
+                    mark,
+                    &["MARKER-of-the-wire-text"],
+                    Duration::from_millis(300)
+                )
+                .await,
+            "no log line carries the wire file's text"
+        );
+    }
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+}
+
+/// **The digest is checked before a byte is written** (Spec 7.4): bytes
+/// whose digest is not the one the server named, an empty wire file, and
+/// one past 256 KiB are each `not_started`, and no connection is opened.
+///
+/// Perturbation (measured 2026-12-01): drop the digest's check, and the
+/// service receives the bytes.
+#[tokio::test]
+async fn the_digest_is_checked_before_a_byte_is_written() {
+    let fake = FakeService::start(&TEN, "idle");
+    let (invoker, _) = invoker(&fake, SOON);
+    let (bytes, _) = wire("loop = 1\n");
+    let (_, other) = wire("loop = 2\n");
+    let past = vec![b'#'; super::admin_service::LOOP_BOUND + 1];
+    let past_sha = super::admin_service::sha256_hex(&past);
+    for (sha, bytes, says) in [
+        (other.as_str(), bytes.as_slice(), "not the"),
+        (other.as_str(), &[][..], "outside 1 to"),
+        (past_sha.as_str(), past.as_slice(), "outside 1 to"),
+    ] {
+        let fault = install(&invoker, sha, bytes).await.unwrap_err();
+        assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+        assert!(fault.message.contains(says), "{says}: {fault:?}");
+    }
+    assert!(fake.with(|s| s.installs.is_empty()));
+    assert!(fake.with(|s| s.asked.is_empty()), "no connection opened");
+}
+
+/// **Bytes late are refused `ask_malformed`** (the contract's section 8.9):
+/// an `install_loop` line whose bytes never follow is refused within the
+/// service's wait and the connection closed, and admin-con carries the
+/// refusal before a start as `not_started`, raising its entry.
+#[tokio::test]
+async fn bytes_late_are_refused_ask_malformed() {
+    use super::admin_service::{self, Ask, ControlLine, Opened};
+    let fake = FakeService::start(&TEN, "idle");
+    fake.with(|s| s.bytes_wait = Duration::from_millis(200));
+    let Opened::Open(mut conn) = admin_service::open(
+        &fake.socket,
+        Purpose::Control,
+        AGENT,
+        admin_service::VERSION,
+        SOON,
+    )
+    .await
+    .unwrap() else {
+        panic!("not opened");
+    };
+    let (_, sha) = wire("loop = 1\n");
+    conn.ask(&Ask::InstallLoop {
+        length: 9,
+        sha256: sha.clone(),
+        principal: person(),
+    })
+    .await
+    .unwrap();
+    match tokio::time::timeout(SOON, conn.next_control())
+        .await
+        .unwrap()
+    {
+        Ok(Some(ControlLine::Refused(refused))) => assert_eq!(refused.word, word::ASK_MALFORMED),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(conn.next_control().await, Ok(None)), "and closed");
+
+    fake.script(Script::of(
+        Some("install-loop"),
+        Act::Refuse(Refused::new(word::ASK_MALFORMED, "late")),
+    ));
+    let (invoker, entries) = invoker(&fake, SOON);
+    let (bytes, sha) = wire("loop = 1\n");
+    let fault = install(&invoker, &sha, &bytes).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert_eq!(kinds(&entries), vec!["service_ask_malformed"]);
+}
+
+/// **A `loop` answer whose header disagrees with what follows it is
+/// admin-con's fault** (Spec 7.4), and none of its bytes go on: a short
+/// count, a byte past the count, a digest that differs, and a header that
+/// frames nothing, each with its entry.
+///
+/// Perturbations (each measured 2026-12-01): drop the digest's check on a
+/// read, and the differing digest's bytes go on; drop the check for bytes
+/// past the count, and that row's bytes go on; drop the header's judge, and
+/// the empty header reads zero bytes as a loop.
+#[tokio::test]
+async fn a_header_that_disagrees_with_its_bytes_is_a_fault() {
+    let (bytes, sha) = wire("loop = 1\n");
+    let (_, other) = wire("loop = 2\n");
+    let frame = |length: usize, sha: &str, laid: &str, body: &[u8]| {
+        let mut raw = format!(
+            "{{\"loop\":{{\"length\":{length},\"sha256\":\"{sha}\",\"laid\":\"{laid}\"}}}}\n"
+        )
+        .into_bytes();
+        raw.extend_from_slice(body);
+        raw
+    };
+    const LAID: &str = "2026-12-01T03:00:00Z";
+    let mut past = bytes.clone();
+    past.extend_from_slice(b"extra");
+    for (raw, says) in [
+        (frame(bytes.len() + 4, &sha, LAID, &bytes), "short of"),
+        (frame(bytes.len(), &sha, LAID, &past), "past the"),
+        (frame(bytes.len(), &other, LAID, &bytes), "not the"),
+        (frame(0, &sha, LAID, b""), "frames nothing"),
+        (
+            frame(bytes.len(), &sha, "yesterday", &bytes),
+            "frames nothing",
+        ),
+    ] {
+        let fake = FakeService::start(&TEN, "idle");
+        fake.script(Script::of(Some("read-loop"), Act::LoopRaw(raw)));
+        let (invoker, entries) = invoker(&fake, SOON);
+        let fault = read_back(&invoker).await.unwrap_err();
+        assert_eq!(fault.kind, VerbFault::FAULT, "{says}: {fault:?}");
+        assert!(fault.message.contains(says), "{says}: {fault:?}");
+        assert_eq!(kinds(&entries), vec!["service_malformed"], "{says}");
+    }
+}
+
+/// **`busy` and `not_granted` are carried** (Spec 7.4): an install whose
+/// line the service does not grant is `not_granted`, and one beside a load
+/// that stands is `busy`; a read starts beside that load, as a read does,
+/// and one not granted is `not_granted`.
+///
+/// Perturbation (measured 2026-12-01): read the read's refusals before its
+/// start as `unknown`, and its `not_granted` row is red.
+#[tokio::test]
+async fn busy_and_not_granted_are_carried() {
+    let (bytes, sha) = wire("loop = 1\n");
+    let ungranted = FakeService::start(&TEN[..8], "idle");
+    let (eight, _) = invoker(&ungranted, SOON);
+    let fault = install(&eight, &sha, &bytes).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_GRANTED, "{fault:?}");
+    let fault = read_back(&eight).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_GRANTED, "{fault:?}");
+
+    let fake = FakeService::start(&TEN, "idle");
+    let release = Arc::new(Notify::new());
+    let mut held = Script::answer(Some("load"), json!({"kind": "loaded"}));
+    held.release = Some(release.clone());
+    fake.script(held);
+    let (invoker, _) = invoker(&fake, SOON);
+    let load = {
+        let invoker = invoker.clone();
+        tokio::spawn(async move { invoker.run(AGENT, "load", &person()).await })
+    };
+    let until = tokio::time::Instant::now() + SOON;
+    while !fake.with(|s| s.runs.contains(&"start load".to_owned())) {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the load never started"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let fault = install(&invoker, &sha, &bytes).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::BUSY, "{fault:?}");
+    assert!(matches!(
+        read_back(&invoker).await.unwrap(),
+        super::service_invoker::LoopRead::None
+    ));
+    release.notify_one();
+    assert_eq!(load.await.unwrap().unwrap().exit_code, Some(0));
+}
+
+/// **A dropped install reads its run; a dropped read is unknown** (Spec
+/// 7.4): an install whose connection drops once it has started is answered
+/// its final line by the `run` polls, the loop laid; a read whose
+/// connection drops before its answer is `unknown`, since a read is never
+/// standing.
+///
+/// Perturbation (measured 2026-12-01): answer a dropped install as a read
+/// is answered, and it is `unknown`.
+#[tokio::test]
+async fn a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown() {
+    let (bytes, sha) = wire("loop = 1\n");
+    let fake = FakeService::start(&TEN, "idle");
+    let mut script = Script::of(
+        Some("install-loop"),
+        Act::Install {
+            bytes: bytes.clone(),
+            sha256: sha.clone(),
+        },
+    );
+    script.cut = Cut::WhileRunning;
+    script.delay = Duration::from_millis(200);
+    fake.script(script);
+    let (invoker, _) = invoker(&fake, SOON);
+    let done = install(&invoker, &sha, &bytes).await.unwrap();
+    assert_eq!(done.answer.unwrap()["kind"], "loop_installed");
+    assert!(fake.with(|s| s.laid.is_some()));
+
+    let mut script = Script::of(Some("read-loop"), Act::ReadLoop);
+    script.cut = Cut::WhileRunning;
+    fake.script(script);
+    let fault = read_back(&invoker).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::UNKNOWN, "{fault:?}");
 }

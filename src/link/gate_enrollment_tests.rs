@@ -70,6 +70,7 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], capabilities:
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
         door: Some(true),
         capabilities: Some(stated),
+        no_transfer: None,
     })
     .await;
     match fake.recv().await {

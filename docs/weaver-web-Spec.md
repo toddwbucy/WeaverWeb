@@ -6949,8 +6949,11 @@ it only where its service opened at version 2 or later, so a connector whose
 service speaks version 1 is never sent either. The third is `gate`: the
 connector takes the `gate_request` and `gate_adopt` frames of section 7.4's
 gate-con enrollment, and states it only where its service opened at version
-3. The server holds the answers with the live connection, fixed for its
-life, as it holds the ceiling.
+3. The fourth is `transfer`: the connector copies a transfer's files into its
+models place, and states it only where that place stands, the hello's
+`no_transfer` saying why where it does not (section 8.3). The server holds
+the answers with the live connection, fixed for its life, as it holds the
+ceiling.
 
 **The server reports a `show` it asked landed, in a `landed` frame naming
 the ask's id**, at an admission and at every opening, sent only once the

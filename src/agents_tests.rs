@@ -232,6 +232,40 @@ impl Rig {
         &self.fresh.store
     }
 
+    /// **The reading surface and Claude Code's asks with the switch on**,
+    /// on this rig's store and listener, Claude Code's client dialing the
+    /// sockets given: the loop page's From a draft pane and its route
+    /// (Spec 7.4). Sessions opened through [`Rig::app`] serve here too.
+    pub(crate) fn with_claude_code(&self, client: crate::claude::client::Client) -> axum::Router {
+        let mut cfg = server_config(self.dir.path(), self.listener.address());
+        cfg.claude_code = true;
+        let policy = gate::Policy {
+            origin: Some(ORIGIN.to_owned()),
+            idle: Duration::from_secs(3600),
+            absolute: Duration::from_secs(12 * 3600),
+            write_bound: Duration::from_secs(60),
+            standing: None,
+        };
+        let reading = crate::surfaces::reading::routes(crate::surfaces::reading::Seams {
+            policy: policy.clone(),
+            windows: self.listener.windows().clone(),
+            recheck: TEST_RECHECK,
+            asker: self.listener.clone(),
+            authority: self.authority.clone(),
+            cfg: Arc::new(cfg),
+        });
+        let claude_code =
+            crate::surfaces::claude_code::routes(crate::surfaces::claude_code::Seams {
+                policy: policy.clone(),
+                client,
+            });
+        gate::guard(
+            crate::surfaces::script_policy(reading.merge(claude_code))
+                .with_state(self.fresh.store.clone()),
+            policy,
+        )
+    }
+
     /// The operations log's lines, as the listener wrote them.
     pub(crate) fn operations_log_path(&self) -> std::path::PathBuf {
         self.dir.path().join("operations.log")

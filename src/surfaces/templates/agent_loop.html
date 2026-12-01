@@ -33,6 +33,23 @@
   </div>
   <footer>The grammar is the agent's side's: one UTF-8 Python file of at most 262,144 bytes defining on_turn(board, text). Weaver Web keeps the text and judges its bytes alone.</footer>
 </section>
+{%- if drafts %}
+<section class="pane" id="from-a-draft">
+  <header><span class="stage"><b>1</b> Declare</span><h2>From a draft</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
+  <div class="body">
+  <p>Saves a file of Claude Code's drafts folder as the next version of the loop, judged as a save is: UTF-8, no NUL, at most 262,144 bytes. A draft becomes a loop only as a saved version.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/draft">
+  <input type="hidden" name="version" value="{{ version }}">
+  <label>The draft, a path of the drafts folder <input type="text" name="draft" required maxlength="4096" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <div class="row"><button type="submit"{% if !draft.offered %} disabled{% endif %}>Save the draft</button></div>
+  </form>
+  {%- if !draft.offered %}
+  <p class="note read">{{ draft.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Two acts, each your own and recorded: Claude Code's read of the draft, and the save, whose record names the read and the digest Weaver Web computed, never the text.</footer>
+</section>
+{%- endif %}
 <section class="pane" id="install">
   <header><span class="stage"><b>3</b> Run</span><h2>Install</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
   <div class="body">

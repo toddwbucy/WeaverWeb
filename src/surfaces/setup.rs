@@ -83,7 +83,7 @@ pub use pair::Enrollment;
 /// for the models page, the Hugging Face client (whose base is the test
 /// seam), the puller a pick asks, the directory the seal key stands in, and
 /// the headers kept in memory. For the placement and confirm pages, it
-/// takes what the box reports.
+/// takes what the box reports, and for Confirm the transfer.
 #[derive(Clone)]
 pub struct Seams {
     pub policy: Policy,
@@ -97,6 +97,9 @@ pub struct Seams {
     /// wait, and the authority the server loaded. None draws the waiting
     /// box held.
     pub enrollment: Option<Enrollment>,
+    /// **Confirm's transfer** (Spec 6.2, 8.3): the listener, whose agent
+    /// admin connections take it. The tests stand a fake in.
+    pub transfers: Arc<dyn crate::link::transfers::TransferAsk>,
 }
 
 /// The answer to a setup's identity of the wrong shape.

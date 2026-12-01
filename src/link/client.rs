@@ -864,6 +864,7 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::Described { .. } => "described",
         ToClient::Accepted => "accepted",
         ToClient::Serving { .. } => "serving",
+        ToClient::Transfer { .. } => "transfer",
     }
 }
 
@@ -1133,6 +1134,12 @@ impl Connection {
     }
 
     /// Queue a frame for the server, bounded by the cadence.
+    /// **The write path, for a task beside the connection's own** (Spec
+    /// 8.3, the transfer's frames): `None` once the connection is closing.
+    pub fn sender(&self) -> Option<mpsc::Sender<FromClient>> {
+        self.tx.clone()
+    }
+
     pub async fn send(&self, frame: FromClient) -> Result<(), String> {
         let Some(tx) = &self.tx else {
             return Err("the connection is closing".to_owned());

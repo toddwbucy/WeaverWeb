@@ -22,6 +22,8 @@ pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
 pub mod config;
+#[cfg(all(test, feature = "passkeys"))]
+mod confirm_transfer_tests;
 pub(crate) mod deadline;
 pub mod declaration;
 #[cfg(all(test, feature = "passkeys"))]
@@ -105,6 +107,10 @@ mod test_log;
 #[cfg(test)]
 mod timeouts_tests;
 pub mod traceview;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod transfer_box_tests;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod transfer_link_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod transition_tests;
 #[cfg(all(test, feature = "passkeys"))]

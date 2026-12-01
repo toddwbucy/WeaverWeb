@@ -15,8 +15,121 @@ use std::path::{Component, Path};
 /// it refuses: a folder gone again each time is not the walk's to chase.
 const WALK_TRIES: u32 = 3;
 
+/// **The mode of the inode `handle` holds, set**, whatever the handle's
+/// kind, an `O_PATH` one included (which `fchmod` refuses): through its
+/// `/proc/self/fd` entry, which names that inode and no path's.
+pub(crate) fn set_mode(handle: &std::fs::File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        format!("/proc/self/fd/{}", handle.as_raw_fd()),
+        std::fs::Permissions::from_mode(mode),
+    )
+}
+
 /// A directory, open.
 pub(crate) struct Dir(OwnedFd);
+
+/// **A place named through `..`** (#276's review), refused before any
+/// walk: a place is reached by a walk that never follows a link and never
+/// climbs (Spec 8.3).
+#[derive(Debug)]
+pub(crate) struct ThroughParent(pub String);
+
+impl std::fmt::Display for ThroughParent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: a place named through `..` is not taken", self.0)
+    }
+}
+
+impl std::error::Error for ThroughParent {}
+
+/// Whether `path` has a `..` component.
+pub(crate) fn through_parent(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+/// **The directory that holds `path`'s last component, walked as
+/// [`open_place`] walks, and that component's name**: from `/` where the
+/// path is absolute, else from the working directory, each parent opened by
+/// `O_PATH` without following a link. A trailing slash names the same last
+/// component, since a path's components drop it.
+fn walk_to_last(path: &Path) -> anyhow::Result<(Dir, &OsStr)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut names: Vec<&OsStr> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir | Component::CurDir => {}
+            Component::Normal(name) => names.push(name),
+            _ => return Err(ThroughParent(path.display().to_string()).into()),
+        }
+    }
+    let base = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(if path.is_absolute() { "/" } else { "." })?;
+    let Some((last, parents)) = names.split_last() else {
+        anyhow::bail!("{}: names no directory below its start", path.display());
+    };
+    let parents: std::path::PathBuf = parents.iter().collect();
+    let parent = Dir::of(&base)?
+        .walk(&parents, Make::No)?
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    Ok((parent, last))
+}
+
+/// **What stands at `path`, its last component not followed** (#276's
+/// review): the parents walked as [`open_place`] walks them, then the last
+/// component's own status from that walk's descriptor, so a link reads as
+/// a link with or without a trailing slash. `None` where nothing stands
+/// there.
+pub(crate) fn stat_place(path: &Path) -> anyhow::Result<Option<libc::stat>> {
+    let (parent, last) = walk_to_last(path)?;
+    let c = c_name(last)?;
+    // SAFETY: an all-zero `stat` is a valid value of the plain C struct,
+    // which `fstatat` overwrites.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fstatat` on a descriptor `parent` owns, a NUL-terminated
+    // name and a `stat` this function owns; the result is checked.
+    let r = unsafe {
+        libc::fstatat(
+            parent.0.as_raw_fd(),
+            c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if r != 0 {
+        let e = io::Error::last_os_error();
+        if e.kind() == io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(e.into());
+    }
+    Ok(Some(st))
+}
+
+/// **The directory at `path`, no component of it followed through a link**
+/// (#276's review): its parents walked by [`walk_to_last`], and the
+/// directory itself opened `O_RDONLY` the same way, so a lock can be taken
+/// on the descriptor and [`Dir::of`] walks on from it. A parent that is a
+/// link, or not a directory, is a [`NotADirectory`] naming the path walked
+/// to it; a path through `..` is a [`ThroughParent`].
+pub(crate) fn open_place(path: &Path) -> anyhow::Result<std::fs::File> {
+    let (parent, last) = walk_to_last(path)?;
+    let c = c_name(last)?;
+    // SAFETY: `openat` on a descriptor `parent` owns and a NUL-terminated
+    // name; the result is checked before use.
+    let fd = checked(unsafe {
+        libc::openat(
+            parent.0.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    })?;
+    // SAFETY: `fd` was just returned by `openat` and is owned by nothing
+    // else.
+    Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
 
 #[cfg(test)]
 thread_local! {
@@ -56,6 +169,18 @@ pub(crate) enum Standing {
     Other,
 }
 
+/// **What a walk does with a missing folder.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Make {
+    /// Nothing: the walk ends there, so a check makes nothing.
+    No,
+    /// Made as the umask makes it.
+    Yes,
+    /// Made 0700 and set 0755 once it stands, through its own descriptor,
+    /// whatever the umask: the transfer's folders (Spec 8.3).
+    Shared,
+}
+
 /// A walk that met something other than a directory on the way: the
 /// components walked to it, for its message.
 #[derive(Debug)]
@@ -87,14 +212,20 @@ impl Dir {
         Ok(Dir(file.try_clone()?.into()))
     }
 
+    /// This directory again, on a descriptor of its own, for a step that
+    /// runs apart.
+    pub(crate) fn try_clone(&self) -> io::Result<Dir> {
+        Ok(Dir(self.0.try_clone()?))
+    }
+
     /// **The directory at `rel` below this one**, each component a
     /// directory opened without following a link, by `O_PATH`, so a folder
-    /// the box may search and not list is walked as by its path. `None` where a component
-    /// is missing and `create` is false, so a check makes nothing; where
-    /// `create` is true a missing component is made. A component that
+    /// the box may search and not list is walked as by its path. `None`
+    /// where a component is missing and `make` is `No`, so a check makes
+    /// nothing; else a missing component is made as `make` says. A component that
     /// stands and is not a directory, a link among them, is a
     /// `NotADirectory` naming the path walked to it.
-    pub(crate) fn walk(&self, rel: &Path, create: bool) -> anyhow::Result<Option<Dir>> {
+    pub(crate) fn walk(&self, rel: &Path, make: Make) -> anyhow::Result<Option<Dir>> {
         let mut at = Dir(self.0.try_clone()?);
         let mut walked = std::path::PathBuf::new();
         for component in rel.components() {
@@ -132,14 +263,36 @@ impl Dir {
                 }
                 let e = io::Error::last_os_error();
                 match e.raw_os_error() {
-                    Some(libc::ENOENT) if create => {
+                    Some(libc::ENOENT) if make != Make::No => {
+                        let mode = if make == Make::Shared { 0o700 } else { 0o777 };
                         // SAFETY: as the open above.
-                        let made = unsafe { libc::mkdirat(at.0.as_raw_fd(), c.as_ptr(), 0o777) };
+                        let made = unsafe { libc::mkdirat(at.0.as_raw_fd(), c.as_ptr(), mode) };
                         if made != 0 {
                             let e = io::Error::last_os_error();
                             if e.raw_os_error() != Some(libc::EEXIST) {
                                 return Err(e.into());
                             }
+                        } else if make == Make::Shared {
+                            // Set through a descriptor of its own, opened
+                            // without following a link, never by name.
+                            // **By `O_PATH`** (#276's review), which needs
+                            // no permission on the folder: a umask that
+                            // takes the owner's read leaves it 0300, which
+                            // an `O_RDONLY` open would be refused.
+                            // SAFETY: as the open above.
+                            let fd = checked(unsafe {
+                                libc::openat(
+                                    at.0.as_raw_fd(),
+                                    c.as_ptr(),
+                                    libc::O_PATH
+                                        | libc::O_DIRECTORY
+                                        | libc::O_NOFOLLOW
+                                        | libc::O_CLOEXEC,
+                                )
+                            })?;
+                            // SAFETY: `fd` was just returned by `openat`.
+                            let folder = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+                            set_mode(&folder, 0o755)?;
                         }
                         #[cfg(test)]
                         vanish(&at, &c);

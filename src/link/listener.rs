@@ -948,6 +948,16 @@ impl LoopInstall {
             bytes,
         })
     }
+
+    /// The saved version's identity.
+    pub fn loop_id(&self) -> &str {
+        &self.loop_id
+    }
+
+    /// The saved version's digest.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
 }
 
 impl std::fmt::Debug for LoopInstall {

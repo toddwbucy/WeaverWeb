@@ -120,6 +120,19 @@ impl Console<'_> {
             .listener
             .admit_ask(&asker.person_id)
             .ok_or(VerbError::Shed)?;
+        self.install_loop_admitted(admission, asker, agent, install)
+            .await
+    }
+
+    /// [`Console::install_loop`] under an admission the caller took, so a
+    /// page sheds before it reads or records anything (Spec 2.13).
+    pub async fn install_loop_admitted(
+        &self,
+        admission: Admission,
+        asker: &Asker,
+        agent: &AgentId,
+        install: LoopInstall,
+    ) -> Result<Installed, VerbError> {
         let (admission, enqueued) = self
             .listener
             .ask_under(admission, asker, agent, Act::InstallLoop(install))

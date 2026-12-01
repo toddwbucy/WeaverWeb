@@ -149,6 +149,8 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
                 windows: listener.windows().clone(),
                 recheck: TEST_RECHECK,
                 asker: listener.clone(),
+                authority: authority.clone(),
+                cfg: cfg.clone(),
             },
         ))
         .with_state(fresh.store.clone()),

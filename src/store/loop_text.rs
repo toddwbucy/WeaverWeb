@@ -138,6 +138,34 @@ impl Store {
         }))
     }
 
+    /// **One saved version of the agent's**, by its `lp-` identity, or none
+    /// where the agent saved no version of that identity: what an install
+    /// takes (Spec 7.4).
+    pub async fn loop_version(
+        &self,
+        agent: &AgentId,
+        loop_id: &str,
+    ) -> anyhow::Result<Option<LoopVersion>> {
+        let row = sqlx::query(
+            "SELECT l.loop_id, l.version, l.text, l.bytes, l.sha256, p.name AS saved_by, \
+             l.saved_at FROM agent_loop l JOIN person p ON p.person_id = l.saved_by \
+             WHERE l.agent_id = $1 AND l.loop_id = $2",
+        )
+        .bind(agent.as_str())
+        .bind(loop_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| LoopVersion {
+            loop_id: r.get("loop_id"),
+            version: r.get("version"),
+            text: r.get("text"),
+            bytes: r.get("bytes"),
+            sha256: r.get("sha256"),
+            saved_by: r.get("saved_by"),
+            saved_at: r.get("saved_at"),
+        }))
+    }
+
     /// **The latest version of the agent's that has the digest**, or none:
     /// which saved version a load's digest names.
     pub async fn loop_version_of(

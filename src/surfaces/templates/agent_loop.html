@@ -33,6 +33,28 @@
   </div>
   <footer>The grammar is the agent's side's: one UTF-8 Python file of at most 262,144 bytes defining on_turn(board, text). Weaver Web keeps the text and judges its bytes alone.</footer>
 </section>
+<section class="pane" id="install">
+  <header><span class="stage"><b>3</b> Run</span><h2>Install</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  <p>Install lays {% if let Some(head) = head %}the saved version {{ head.version }}, sha256 <span class="mono">{{ head.sha256 }}</span>,{% else %}a saved version{% endif %} on the appliance. An install changes no running agent: the next load composes with what it laid, so a changed loop takes effect at a reload.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/install"><input type="hidden" name="loop" value="{{ install_loop }}"><button type="submit" class="verb"{% if !install.offered %} disabled{% endif %}>Install</button></form>
+  {%- if !install.offered %}
+  <p class="note read">{{ install.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Your own ask, recorded and audited as a verb is; the record names the version, its digest and its size, never its text. Where the install lands and gate-con is not yet enrolled, gate-con is enrolled after it.</footer>
+</section>
+<section class="pane" id="read-back">
+  <header><span class="stage"><b>3</b> Run</span><h2>Read back</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  <p>Read back asks admin what is laid on the appliance, and sets its digest beside the saved head's and the one that ran at the last load.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/read"><button type="submit" class="verb"{% if !read_back.offered %} disabled{% endif %}>Read back</button></form>
+  {%- if !read_back.offered %}
+  <p class="note read">{{ read_back.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Your own ask, audited as show is.</footer>
+</section>
 <section class="pane" id="loop-ran">
   <header><span class="stage"><b>3</b> Run</span><h2>Which loop ran</h2><span class="backing built">built</span><span class="source">the agent's last load{% if !ran_at.is_empty() %}, named at {{ ran_at }}{% endif %}</span></header>
   <div class="body">

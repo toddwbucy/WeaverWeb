@@ -15,8 +15,9 @@
 //! not saved: the file the agent's side compares with its compiled loop,
 //! carried byte for byte in `tests/fixtures/loop-wires-today.py` and
 //! pinned by its sha256. **One sentence says what a save does not do**:
-//! a saved loop is kept here and is not on the appliance, until loop
-//! install lays it there. **Which loop ran** is the register row's member,
+//! a saved loop is kept here and is not on the appliance until it is
+//! installed. **Install and Read back** are `surfaces::loop_install`'s
+//! (Spec 7.4), offered here or disabled with the reason. **Which loop ran** is the register row's member,
 //! written wherever the tuple is written with a load, from a live load
 //! event's `composer` or a `show` answer's (Spec 2.12), never a guess at
 //! what the appliance holds now.
@@ -66,9 +67,9 @@ pub const FIRST_DRAFT_SHA256: &str =
     "03fd4478335695a071881c1e1f2ece183de79bd92b13a083c0a2156d6b8c384c";
 
 /// **What a save does not do**, beside the stored digest (the Planner's
-/// read of 2026-11-26): until the laying lines exist a reload runs the loop
-/// the appliance holds.
-pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance. Until loop install lays it there, a reload runs the loop the appliance holds, the compiled loop where it holds none.";
+/// read of 2026-11-26): a save lays nothing, and an install changes no
+/// running agent (Spec 7.4), so a reload runs what the appliance holds.
+pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance until it is installed. An install changes no running agent: a reload runs the loop the appliance holds, the one the last install laid.";
 
 /// What the pane says where no version is saved.
 pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. The text below is today's compiled loop written as wires, offered as a first draft; it is not saved until you save it.";
@@ -86,7 +87,31 @@ const VERSION_MOST: i64 = i32::MAX as i64;
 /// The loop page's routes, merged into the reading surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
+    let (install_seams, read_seams) = (seams.clone(), seams.clone());
     Router::new()
+        .route(
+            "/agents/{agent}/loop/install",
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = install_seams.clone();
+                    async move {
+                        super::loop_install::install(store, &seams, headers, agent, body).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/loop/read",
+            axum::routing::post(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = read_seams.clone();
+                    async move { super::loop_install::read(store, &seams, headers, agent).await }
+                },
+            ),
+        )
         .route(
             "/agents/{agent}/loop/reload",
             axum::routing::post(
@@ -361,6 +386,11 @@ struct LoopPage {
     text: String,
     /// The reload pane: offered, or disabled with its reason.
     reload: ReloadView,
+    /// The Install pane, and the saved version it lays.
+    install: super::loop_install::AskView,
+    install_loop: String,
+    /// The Read back pane.
+    read_back: super::loop_install::AskView,
     no_loop_saved: &'static str,
     not_on_the_appliance: &'static str,
     ran: String,
@@ -460,6 +490,13 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         .map(|h| h.text.clone())
         .unwrap_or_else(|| FIRST_DRAFT.to_owned());
     let version = head.as_ref().map(|h| h.version).unwrap_or(0);
+    let (install, read_back) = super::loop_install::views(
+        &granted,
+        head.is_some(),
+        seams.asker.takes_loops(&id),
+        &ceiling,
+    );
+    let install_loop = head.as_ref().map(|h| h.loop_id.clone()).unwrap_or_default();
     let page = LoopPage {
         here: "agents",
         who: session.name,
@@ -472,6 +509,9 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             offered: reason.is_empty(),
             reason,
         },
+        install,
+        install_loop,
+        read_back,
         version,
         roles: roles.join(", "),
         head: head.map(|h| HeadView {

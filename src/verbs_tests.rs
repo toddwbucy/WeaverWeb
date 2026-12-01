@@ -52,13 +52,35 @@ pub(crate) async fn operated(ceiling: &[&str]) -> Option<Operated> {
 }
 
 pub(crate) async fn operated_with(ceiling: &[&str], silence: Duration) -> Option<Operated> {
+    operated_on(ceiling, silence, None).await
+}
+
+/// As [`operated`], admin-con's hello stating `capabilities` beside
+/// `close_show`: `loop`, where its service speaks the operator contract's
+/// version 2 (Spec 7.4, 8).
+pub(crate) async fn operated_saying(ceiling: &[&str], capabilities: &[&str]) -> Option<Operated> {
+    let mut stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
+    stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
+    operated_on(ceiling, Duration::from_secs(60), Some(stated)).await
+}
+
+async fn operated_on(
+    ceiling: &[&str],
+    silence: Duration,
+    capabilities: Option<Vec<String>>,
+) -> Option<Operated> {
     let rig = rig_silenced(silence).await?;
     let s = rig.store().clone();
     let (ada, ada_session) = admin(&rig.app, &s, &mut authenticator(), "ada").await;
     let (karl, handles) = rig.register(&ada_session, "box-a", "karl").await;
     let config = rig.take_config(&handles, 1, &ada_session).await;
     let gate_config = rig.take_config(&handles, 0, &ada_session).await;
-    let admin_con = admitted_admin(&config, ceiling).await;
+    let admin_con = match capabilities {
+        Some(stated) => {
+            admitted(Connector::dial_saying(&config, ceiling, Some(stated), None).await).await
+        }
+        None => admitted_admin(&config, ceiling).await,
+    };
     let (bea, bea_session) = signed_in(&rig.app, &s, &mut authenticator(), "bea").await;
     let granted = host::grant_add(&s, &bea, "operator", Some(&karl), None).await;
     assert!(granted.ok, "{}", granted.value);

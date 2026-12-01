@@ -37,6 +37,38 @@ pub(super) fn serial() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+/// **A saved version of the agent's loop holding `bytes`, as an install of
+/// it** (Spec 6.3, 7.4): an install names a saved version of the agent's
+/// by migration `0045`'s key, and the link's tests share one store, so
+/// each version is minted its own `lp-` identity, saved by `person` at the
+/// head's number plus one. The bytes must be a text the Loop page saves:
+/// UTF-8, no NUL, 1 to 262,144 bytes.
+pub(super) async fn saved_install(
+    store: &Store,
+    agent: &AgentId,
+    person: &str,
+    bytes: &[u8],
+) -> super::listener::LoopInstall {
+    let text = std::str::from_utf8(bytes).expect("a saved loop is UTF-8");
+    let loop_id = store.mint_key("lp").await.unwrap();
+    let sha256 = crate::store::loop_text::digest(text);
+    sqlx::query(
+        "INSERT INTO agent_loop (loop_id, agent_id, version, text, bytes, sha256, saved_by) \
+         SELECT $1, $2, coalesce((SELECT max(version) FROM agent_loop WHERE agent_id = $2), 0) + 1, \
+         $3, $4, $5, $6",
+    )
+    .bind(&loop_id)
+    .bind(agent.as_str())
+    .bind(text)
+    .bind(i32::try_from(bytes.len()).unwrap())
+    .bind(&sha256)
+    .bind(person)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    super::listener::LoopInstall::new(&loop_id, &sha256, bytes.to_vec()).unwrap()
+}
+
 pub(super) async fn store() -> Option<Store> {
     let Ok(url) = std::env::var("DATABASE_URL") else {
         eprintln!("skipped: DATABASE_URL is not set, and the register is tested against a schema");

@@ -823,3 +823,65 @@ async fn the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line() {
     assert_eq!(lab.agent(&ada.id).await.gate.state, CredentialState::None);
     assert!(gate_records(&lab, &ada.id).await.is_empty());
 }
+
+/// **A pairing that replaced the box before the row's read**, while the
+/// replaced box's admin connection still stands, writes nothing: the
+/// request is answered over the old credential, and the write compares
+/// that connection's fingerprint, not the row's, with the row.
+#[tokio::test]
+async fn a_request_answered_over_a_replaced_admin_credential_writes_nothing() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let console = Console {
+        listener: &lab.listener,
+        store: &lab.store,
+        authority: &lab.authority,
+        cfg: &cfg,
+    };
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    // The replacement's commit, as the row holds it before the listener
+    // has closed the old connection.
+    sqlx::query("UPDATE agent SET admin_fingerprint = $2 WHERE agent_id = $1")
+        .bind(ada.id.as_str())
+        .bind("0".repeat(64))
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    let dir = crate::test_dir::tempdir().unwrap();
+    let (_key, _line, pem) = box_request(dir.path());
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+        let id = next_request(&mut fake, &person.person_id).await;
+        let request = json!({"kind": "gate_request", "request": pem});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-request", &ada.name, 0, request)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(&installed.gate, Gate::Stopped { step: Step::Sign, why } if why.contains("admin_replaced")),
+        "{installed:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let row = lab.agent(&ada.id).await;
+    assert_eq!(row.gate.state, CredentialState::None);
+    assert_eq!(row.gate.fingerprint, None);
+}

@@ -181,14 +181,6 @@ impl Console<'_> {
                     .into(),
             );
         }
-        // **The admin credential the request is asked over**, compared with
-        // the row under its lock at the write.
-        let Some(asked_over) = row.admin.fingerprint.clone() else {
-            return stop(
-                Step::Row,
-                "the agent's admin plane holds no credential".into(),
-            );
-        };
         let Some(admission) = admission.or_else(|| self.listener.admit_ask(&asker.person_id))
         else {
             return stop(Step::Request, VerbError::Shed.to_string());
@@ -199,8 +191,16 @@ impl Console<'_> {
             .listener
             .ask_under(admission, asker, agent, Act::GateRequest)
             .await;
+        // **The admin credential the request is asked over**: the
+        // connection's that answers it, compared with the row under its
+        // lock at the write, so a pairing that replaced the box before or
+        // after the row's read writes nothing.
+        let mut asked_over = String::new();
         let outcome = match enqueued {
-            Ok(enqueued) => enqueued.answer().await,
+            Ok(enqueued) => {
+                asked_over = enqueued.over.clone();
+                enqueued.answer().await
+            }
             Err(e) => Err(e),
         };
         let pem = match outcome {

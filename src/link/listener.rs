@@ -1136,6 +1136,12 @@ pub struct Enqueued {
     pub first: String,
     /// When the server took the ask, which the page names past its wait.
     pub at: DateTime<Utc>,
+    /// **The fingerprint of the connection the ask was enqueued on**, read
+    /// under the live map's lock where its reply was placed: the answer
+    /// comes from that credential's connection alone, so a write that
+    /// rests on the answer compares this, and not a row read before it,
+    /// with the row under its lock (Spec 8.2).
+    pub over: String,
     verb: String,
     reply: oneshot::Receiver<FromClient>,
     _unask: Unask,
@@ -3453,10 +3459,14 @@ impl Inner {
                             expects: expects.clone(),
                         },
                     );
-                    (conn.pending.clone(), conn.asks.clone())
+                    (
+                        conn.pending.clone(),
+                        conn.asks.clone(),
+                        conn.fingerprint.clone(),
+                    )
                 })
         };
-        let Some((pending, asks)) = found else {
+        let Some((pending, asks, over)) = found else {
             return Err(VerbError::Lost);
         };
         unsent.pending = Some(pending.clone());
@@ -3479,6 +3489,7 @@ impl Inner {
         Ok(Enqueued {
             first,
             at,
+            over,
             verb: verb.to_owned(),
             reply: reply_rx,
             _unask: Unask(pending, id),

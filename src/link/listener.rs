@@ -2227,6 +2227,20 @@ impl Listener {
             .map(|c| c.gates)
     }
 
+    /// **Whether the agent's admin connection's ceiling carries every line
+    /// named** (Spec 8): `None` where no admitted admin connection stands.
+    pub fn ceiling_carries(&self, agent: &AgentId, lines: &[&str]) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| {
+                let ceiling = c.ceiling.as_deref();
+                lines
+                    .iter()
+                    .all(|line| ceiling.is_some_and(|set| set.contains(*line)))
+            })
+    }
+
     /// **Whether the agent's admin connection takes a transfer** (Spec
     /// 8.3): not connected, or connected and taking one, or connected with
     /// the reason its hello gave for taking none.

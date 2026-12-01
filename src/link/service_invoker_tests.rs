@@ -1248,3 +1248,27 @@ async fn a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown() {
     let fault = read_back(&invoker).await.unwrap_err();
     assert_eq!(fault.kind, VerbFault::UNKNOWN, "{fault:?}");
 }
+
+/// **A read the service stops answering is left at its line's bound**
+/// (Spec 7.4): a service that sends `started` and then nothing, its
+/// connection held open, has the read answered `unknown` within the line's
+/// wait, so the invocation ends and admin-con's slot is freed; a read
+/// changes nothing and has no run to poll.
+///
+/// Perturbation: read the line unbounded, and the read is not answered in
+/// time.
+#[tokio::test]
+async fn a_read_the_service_stops_answering_is_unknown_at_its_bound() {
+    let fake = FakeService::start(&TEN, "idle");
+    let mut script = Script::of(Some("read-loop"), Act::ReadLoop);
+    script.release = Some(std::sync::Arc::new(tokio::sync::Notify::new()));
+    fake.script(script);
+    let (mut invoker, _) = invoker(&fake, SOON);
+    invoker.line_wait = Duration::from_millis(300);
+    let fault = read_back(&invoker).await.unwrap_err();
+    assert_eq!(fault.kind, VerbFault::UNKNOWN, "{fault:?}");
+    assert!(
+        fault.message.contains("sent no line of read-loop"),
+        "{fault:?}"
+    );
+}

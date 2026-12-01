@@ -166,6 +166,21 @@ impl Console<'_> {
         if self.listener.takes_gates(agent) != Some(true) {
             return Gate::NotCarried;
         }
+        // **Both lines, before anything is asked**: a ceiling carrying the
+        // request and not the adoption would see the gate written `live`
+        // and no config laid, and a later install would ask nothing. Each
+        // ask is checked against the live ceiling again as it is asked.
+        if self
+            .listener
+            .ceiling_carries(agent, &["gate-request", "gate-adopt"])
+            != Some(true)
+        {
+            return stop(
+                Step::Request,
+                "admin-con's ceiling does not carry both gate-request and gate-adopt, so nothing was asked"
+                    .into(),
+            );
+        }
         let Some(admission) = admission.or_else(|| self.listener.admit_ask(&asker.person_id))
         else {
             return stop(Step::Request, VerbError::Shed.to_string());

@@ -338,25 +338,33 @@ async fn save(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     }
-    let first = match store
-        .loop_save_first(&session.person_id, &loop_id, &text)
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e.context("the first record could not be written")),
-    };
-    let landed = store
-        .save_loop(
-            session.session_id,
-            &session.person_id,
-            &id,
-            read,
-            &loop_id,
-            &text,
-            &first,
-        )
-        .await;
-    landed_answer(&store, &agent, &first, landed).await
+    // **From its first record to its outcome in a task the request cannot
+    // cut, bounded until its COMMIT is sent** (Spec 2.13), as an admin's
+    // write and a draft's save run: a closed tab leaves no first record
+    // without its outcome, and a save still short of its COMMIT at the
+    // silence bound is never made, the request answered so.
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .loop_save_first(&session.person_id, &loop_id, &text)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let landed = store
+            .save_loop(
+                session.session_id,
+                &session.person_id,
+                &id,
+                read,
+                &loop_id,
+                &text,
+                &first,
+            )
+            .await;
+        landed_answer(&store, &agent, &first, landed).await
+    })
+    .await
 }
 
 /// **A save's answer from how it landed**, for a save of the form and a
@@ -626,20 +634,17 @@ struct ReloadPage {
     pending: bool,
 }
 
-/// What admin answered, as a step says it: its answer, or its refusal by
-/// the refusal's kind.
+/// What admin answered, as a step says it: its answer, or its refusal in
+/// its words, its kind and each member as it came
+/// ([`super::loop_install::in_its_words`]), so a `load` refused
+/// `ConfigInvalid` names what to fix.
 fn answer_said(outcome: &crate::link::frames::VerbOutcome) -> String {
     if outcome.exit_code == Some(0) {
         return "admin's answer".to_owned();
     }
     format!(
-        "admin's refusal: {}",
-        outcome
-            .answer
-            .as_ref()
-            .and_then(|a| a.get("kind"))
-            .and_then(|k| k.as_str())
-            .unwrap_or("unnamed")
+        "admin's refusal, in its words: {}",
+        super::loop_install::in_its_words(outcome)
     )
 }
 

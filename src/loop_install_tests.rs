@@ -19,8 +19,9 @@ use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::surfaces::loop_install::{
-    INSTALL_NOT_CEILING, INSTALL_NOT_GRANTED, NO_SUCH_VERSION, NONE_LAID, NOT_CONNECTED,
-    NOT_HERE_YET, NOT_THE_INSTALL_FORM, NOTHING_SAVED, READ_NOT_CEILING, READ_NOT_GRANTED, views,
+    GATE_NOT_ASKED_UNCONFIRMED, INSTALL_NOT_CEILING, INSTALL_NOT_GRANTED, NO_SUCH_VERSION,
+    NONE_LAID, NOT_CONFIRMED, NOT_CONNECTED, NOT_HERE_YET, NOT_THE_INSTALL_FORM, NOTHING_SAVED,
+    READ_NOT_CEILING, READ_NOT_GRANTED, views,
 };
 use crate::verbs_tests::{Operated, operated, operated_saying};
 
@@ -192,10 +193,13 @@ async fn the_loop_page_offers_install_and_read_back_or_says_why_not() {
 /// **An install lays the saved version named, and says so** (Spec 7.4): the
 /// frame carries the person, that version's digest and its bytes; the
 /// install's record names the version; the page names the digest laid and
-/// what came of gate-con; admin's refusal is drawn in its own words.
+/// what came of gate-con; admin's refusal is drawn in its own words; an
+/// install admin-con answered `unknown` is said not confirmed, never not
+/// installed.
 ///
-/// Perturbation: install the head whatever version the form names, and the
-/// frame carries the second version's digest.
+/// Perturbations: install the head whatever version the form names, and the
+/// frame carries the second version's digest; map an unconfirmed install
+/// as a refusal, and the page answers 500 that it was not asked.
 #[tokio::test]
 async fn an_install_lays_the_saved_version_named_and_draws_admins_answer() {
     let Some(mut o) = operated_saying(&LOOP_CEILING, &["loop"]).await else {
@@ -278,6 +282,30 @@ async fn an_install_lays_the_saved_version_named_and_draws_admins_answer() {
         "{page}"
     );
     assert!(page.contains("gate-con: nothing asked"), "{page}");
+
+    // **An install admin-con could not confirm** may have laid the file: it
+    // is said not confirmed, never "not installed" or "not asked".
+    let asked = posted(&o, "install", Some(format!("loop={first_id}")));
+    let id = match next_loop_frame(&mut o.admin_con).await {
+        ToClient::InstallLoop { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: None,
+            error: Some(crate::link::frames::VerbFault {
+                kind: crate::link::frames::VerbFault::UNKNOWN.into(),
+                message: "the install's answer was lost".into(),
+            }),
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    let page = decoded(&page);
+    assert!(page.contains(NOT_CONFIRMED), "{page}");
+    assert!(page.contains(GATE_NOT_ASKED_UNCONFIRMED), "{page}");
+    assert!(!page.contains("not installed"), "{page}");
 }
 
 /// **An install names a saved version of the agent's alone** (Spec 7.4): a
@@ -382,10 +410,12 @@ async fn an_install_names_a_saved_version_of_the_agents_alone() {
 /// (Spec 7.4): the laid file's digest names the saved version it is, the
 /// head and the ran digests are marked against it, the laid text is drawn
 /// read only; a read finding none says a serving load is refused; admin's
-/// refusal is drawn in its words.
+/// refusal is drawn in its words, and what is laid is then said unknown,
+/// never none.
 ///
-/// Perturbation: mark the head against itself, and a head that differs
-/// from what is laid reads "the same as laid".
+/// Perturbations: mark the head against itself, and a head that differs
+/// from what is laid reads "the same as laid"; draw a refused read's laid
+/// state as none, and the page says no loop is laid.
 #[tokio::test]
 async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
     let Some(mut o) = operated_saying(&LOOP_CEILING, &["loop"]).await else {
@@ -503,10 +533,14 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
         .await;
     let (status, _, page) = asked.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{page}");
+    let page = decoded(&page);
     assert!(
-        decoded(&page).contains(
+        page.contains(
             "admin's refusal, in its words: boundary_unverified (piece loop). A load would refuse on the same ground."
         ),
         "{page}"
     );
+    // **A refused read establishes nothing of what is laid.**
+    assert!(page.contains("not read: admin refused the read"), "{page}");
+    assert!(!page.contains("no loop is laid"), "{page}");
 }

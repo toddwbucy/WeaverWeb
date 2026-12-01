@@ -193,6 +193,23 @@ pub fn in_its_words(outcome: &VerbOutcome) -> String {
     }
 }
 
+/// **An install sent and not answered**: admin may have laid the file.
+pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the file before its answer was lost, so Read back shows what is laid";
+/// gate-con, where the install was not confirmed.
+pub const GATE_NOT_ASKED_UNCONFIRMED: &str =
+    "gate-con: nothing asked, since the install was not confirmed.";
+
+/// **Whether an ask's error leaves its outcome unknown**: sent and not
+/// answered, or answered `unknown` by admin-con at its bound. Every other
+/// error is a refusal before the ask ran.
+pub fn unconfirmed(refused: &VerbError) -> bool {
+    match refused {
+        VerbError::Unanswered => true,
+        VerbError::Fault(fault) => fault.kind == crate::link::frames::VerbFault::UNKNOWN,
+        _ => false,
+    }
+}
+
 /// **What came of gate-con, said** (Spec 7.4, 8.2).
 #[cfg(feature = "enrollment")]
 pub fn gate_said(gate: &Gate) -> String {
@@ -217,14 +234,24 @@ pub fn gate_said(gate: &Gate) -> String {
             Step::Adopt => format!(
                 "gate-con: its credential is live and the box did not lay its config ({why}); from now on the register's verbs alone move it."
             ),
-            _ => format!(
-                "gate-con: not enrolled, stopped at {} ({why}); its credential reads none, and a later install enrolls it.",
-                match step {
-                    Step::Row => "the agent's row",
-                    Step::Request => "its request",
-                    Step::Verify => "the request's signature",
-                    Step::Sign => "the signature and the register's write",
-                    Step::Adopt => "its adopt",
+            // **Nothing was written**: the row read `none` and the
+            // enrollment stopped before its write.
+            Step::Request | Step::Verify => format!(
+                "gate-con: not enrolled, stopped at {} ({why}); nothing was written, so its credential still reads none, and a later install that lands where admin-con states gate enrolls it.",
+                if matches!(step, Step::Request) {
+                    "its request"
+                } else {
+                    "the request's signature"
+                }
+            ),
+            // **Not confirmed**: the row was not read, or the write's
+            // outcome may be unknown, so the page promises nothing.
+            Step::Row | Step::Sign => format!(
+                "gate-con: not confirmed enrolled, stopped at {} ({why}); whether its credential moved is not confirmed here, so read it on the Register page: where it reads none, a later install that lands where admin-con states gate enrolls it.",
+                if matches!(step, Step::Row) {
+                    "the agent's row"
+                } else {
+                    "the signature and the register's write"
                 }
             ),
         },
@@ -318,6 +345,8 @@ struct InstallPage {
     answer: String,
     /// Whether it landed.
     landed: bool,
+    /// Sent and not confirmed: neither installed nor not.
+    unconfirmed: bool,
     /// What came of gate-con.
     gate: String,
 }
@@ -399,16 +428,29 @@ pub async fn install(
             (StatusCode::OK, false, answer, landed, gate_said(&gate))
         }
         Ok(Ok(Err(refused))) => {
-            if let Some(answer) = refused_answer(&refused) {
-                return answer;
+            // **Sent and not confirmed is no refusal**: admin may have
+            // laid the file, so the page says so before any refusal's
+            // mapping, which would say it was not asked.
+            if unconfirmed(&refused) {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    false,
+                    format!("{NOT_CONFIRMED} ({refused})"),
+                    false,
+                    GATE_NOT_ASKED_UNCONFIRMED.to_owned(),
+                )
+            } else {
+                if let Some(answer) = refused_answer(&refused) {
+                    return answer;
+                }
+                (
+                    refusal_status(&refused),
+                    false,
+                    format!("not installed: {refused}"),
+                    false,
+                    gate_said(&Gate::NotAsked),
+                )
             }
-            (
-                refusal_status(&refused),
-                false,
-                format!("not installed: {refused}"),
-                false,
-                gate_said(&Gate::NotAsked),
-            )
         }
         Ok(Err(e)) => return fault(anyhow::anyhow!("the install's task ended: {e}")),
         Err(_) => (
@@ -426,6 +468,7 @@ pub async fn install(
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),
     };
+    let unconfirmed = answer.starts_with(NOT_CONFIRMED);
     match (InstallPage {
         here: "agents",
         who: name,
@@ -438,6 +481,7 @@ pub async fn install(
         pending,
         answer,
         landed,
+        unconfirmed,
         gate,
     })
     .render()
@@ -500,27 +544,32 @@ pub async fn read(store: Store, seams: &Seams, headers: HeaderMap, agent: String
         asked?.loop_read().await
     });
     let mut text = None;
-    let (status, pending, found, laid_sha) =
-        match tokio::time::timeout(seams.asker.silence(), task).await {
-            Ok(Ok(Ok(LoopBack::Laid {
-                sha256,
-                laid,
-                bytes,
-            }))) => {
-                let size = bytes.len();
-                text = String::from_utf8(bytes).ok();
-                (
-                    StatusCode::OK,
-                    false,
-                    format!(
-                        "Laid {laid}: sha256 {sha256}, {size} bytes{}.",
-                        if text.is_some() { "" } else { ", not UTF-8" }
-                    ),
-                    Some(sha256),
-                )
-            }
-            Ok(Ok(Ok(LoopBack::None))) => (StatusCode::OK, false, NONE_LAID.to_owned(), None),
-            Ok(Ok(Ok(LoopBack::Refused(outcome)))) => (
+    let mut known = true;
+    let (status, pending, found, laid_sha) = match tokio::time::timeout(seams.asker.silence(), task)
+        .await
+    {
+        Ok(Ok(Ok(LoopBack::Laid {
+            sha256,
+            laid,
+            bytes,
+        }))) => {
+            let size = bytes.len();
+            text = String::from_utf8(bytes).ok();
+            (
+                StatusCode::OK,
+                false,
+                format!(
+                    "Laid {laid}: sha256 {sha256}, {size} bytes{}.",
+                    if text.is_some() { "" } else { ", not UTF-8" }
+                ),
+                Some(sha256),
+            )
+        }
+        Ok(Ok(Ok(LoopBack::None))) => (StatusCode::OK, false, NONE_LAID.to_owned(), None),
+        Ok(Ok(Ok(LoopBack::Refused(outcome)))) => {
+            // **A refusal establishes nothing of what is laid**.
+            known = false;
+            (
                 StatusCode::OK,
                 false,
                 format!(
@@ -528,25 +577,39 @@ pub async fn read(store: Store, seams: &Seams, headers: HeaderMap, agent: String
                     in_its_words(&outcome)
                 ),
                 None,
-            ),
-            Ok(Ok(Err(refused))) => {
-                if let Some(answer) = refused_answer(&refused) {
-                    return answer;
-                }
-                (
-                    refusal_status(&refused),
-                    false,
-                    format!("not read: {refused}"),
-                    None,
-                )
+            )
+        }
+        // **A read sent and not answered** changed nothing and read
+        // nothing: said so, never as an ask not made.
+        Ok(Ok(Err(refused))) if unconfirmed(&refused) => (
+            StatusCode::BAD_GATEWAY,
+            false,
+            format!("not read: {refused}"),
+            None,
+        ),
+        Ok(Ok(Err(refused))) => {
+            if let Some(answer) = refused_answer(&refused) {
+                return answer;
             }
-            Ok(Err(e)) => return fault(anyhow::anyhow!("the read's task ended: {e}")),
-            Err(_) => (StatusCode::ACCEPTED, true, String::new(), None),
-        };
+            (
+                refusal_status(&refused),
+                false,
+                format!("not read: {refused}"),
+                None,
+            )
+        }
+        Ok(Err(e)) => return fault(anyhow::anyhow!("the read's task ended: {e}")),
+        Err(_) => (StatusCode::ACCEPTED, true, String::new(), None),
+    };
     let digests = if pending || status != StatusCode::OK {
         Vec::new()
     } else {
-        match three_digests(&store, &id, laid_sha.as_deref()).await {
+        let laid = match (&laid_sha, known) {
+            (Some(sha256), _) => Laid::Known(sha256),
+            (None, true) => Laid::None,
+            (None, false) => Laid::Unknown,
+        };
+        match three_digests(&store, &id, laid).await {
             Ok(digests) => digests,
             Err(e) => return fault(e),
         }
@@ -576,16 +639,30 @@ pub async fn read(store: Store, seams: &Seams, headers: HeaderMap, agent: String
     }
 }
 
+/// **What admin's read established of the appliance's loop**: a digest,
+/// none laid, or nothing, where admin refused the read.
+#[derive(Debug, Clone, Copy)]
+enum Laid<'a> {
+    Known(&'a str),
+    None,
+    Unknown,
+}
+
 /// **The three digests side by side** (Spec 7.4): what is laid, the
 /// console's saved head, and what ran at the last load, each of the last
-/// two marked against the first.
+/// two marked against the first. Where the read was refused, what is laid
+/// is said unknown and nothing is marked against it.
 async fn three_digests(
     store: &Store,
     id: &AgentId,
-    laid: Option<&str>,
+    laid_read: Laid<'_>,
 ) -> anyhow::Result<Vec<Digest>> {
     let head = store.loop_head(id).await?;
     let (ran, _) = store.loop_ran(id).await?;
+    let laid = match laid_read {
+        Laid::Known(sha256) => Some(sha256),
+        Laid::None | Laid::Unknown => None,
+    };
     let laid_version = match laid {
         Some(sha256) => store.loop_version_of(id, sha256).await?,
         None => None,
@@ -594,11 +671,16 @@ async fn three_digests(
     Ok(vec![
         Digest {
             what: "laid on the appliance",
-            sha256: laid.unwrap_or("none").to_owned(),
-            note: match (laid, laid_version) {
-                (None, _) => "no loop is laid".to_owned(),
-                (Some(_), Some(n)) => format!("the saved version {n}"),
-                (Some(_), None) => "a digest no saved version here has".to_owned(),
+            sha256: match laid_read {
+                Laid::Known(sha256) => sha256.to_owned(),
+                Laid::None => "none".to_owned(),
+                Laid::Unknown => "unknown".to_owned(),
+            },
+            note: match (laid_read, laid_version) {
+                (Laid::None, _) => "no loop is laid".to_owned(),
+                (Laid::Unknown, _) => "not read: admin refused the read".to_owned(),
+                (Laid::Known(_), Some(n)) => format!("the saved version {n}"),
+                (Laid::Known(_), None) => "a digest no saved version here has".to_owned(),
             },
             agrees: None,
         },
@@ -653,6 +735,32 @@ impl Digest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **gate-con's words promise only what is known** (Spec 7.4): a stop
+    /// before the write says the credential still reads none; a stop at the
+    /// row or the write says nothing of the credential is confirmed.
+    ///
+    /// Perturbation: say a stop at the write as a stop before it, and its
+    /// words claim the credential still reads none.
+    #[cfg(feature = "enrollment")]
+    #[test]
+    fn gate_cons_words_promise_only_what_is_known() {
+        let said = |step| {
+            gate_said(&Gate::Stopped {
+                step,
+                why: "why".into(),
+            })
+        };
+        for step in [Step::Request, Step::Verify] {
+            let words = said(step);
+            assert!(words.contains("still reads none"), "{words}");
+        }
+        for step in [Step::Row, Step::Sign] {
+            let words = said(step);
+            assert!(!words.contains("still reads none"), "{words}");
+            assert!(words.contains("not confirmed"), "{words}");
+        }
+    }
 
     #[test]
     fn the_install_form_names_one_saved_version_once() {

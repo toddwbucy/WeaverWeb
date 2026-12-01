@@ -571,11 +571,14 @@ fn reloaded(
 /// **A reload asks `load` only after `unload` exits 0** (Spec 6.3): an
 /// `unload` answered leads to the `load`, both drawn as admin answered; an
 /// `unload` refused ends the reload with no `load` sent, its refusal drawn;
-/// a person holding no grant is answered as for an unknown agent and no
+/// a `load` refused is drawn in its words, its members with its kind; a
+/// person holding no grant is answered as for an unknown agent and no
 /// frame leaves the server.
 ///
-/// Perturbation: ask `load` after any `unload` answer, and the refused
-/// `unload` is followed by a `load` frame (measured 2026-11-26).
+/// Perturbations: ask `load` after any `unload` answer, and the refused
+/// `unload` is followed by a `load` frame (measured 2026-11-26); say a
+/// step's refusal by its kind alone, and the refused `load` names no
+/// member.
 #[tokio::test]
 async fn a_reload_asks_load_only_after_unload_exits_0() {
     use crate::link::frames::FromClient;
@@ -642,10 +645,40 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     assert_eq!(status, StatusCode::OK, "{page}");
     let read = decoded(&page);
     assert!(
-        read.contains("admin's refusal: not_loaded; no load sent"),
+        read.contains("admin's refusal, in its words: not_loaded; no load sent"),
         "{read}"
     );
     assert!(!read.contains("<td>load</td>"), "{read}");
+
+    // **A refused `load` is said in its words**, so the person reads what
+    // to fix after the unload ran.
+    let asked = reloaded(&o);
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "unload");
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(outcome("unload", 0, "state")),
+            error: None,
+        })
+        .await;
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "load");
+    let mut refused = outcome("load", 1, "config_invalid");
+    refused.answer = Some(serde_json::json!({"kind": "config_invalid", "member": "loop"}));
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(refused),
+            error: None,
+        })
+        .await;
+    let (_, _, page) = asked.await.unwrap();
+    let read = decoded(&page);
+    assert!(
+        read.contains("admin's refusal, in its words: config_invalid (member loop)"),
+        "{read}"
+    );
 
     let s = o.rig.store().clone();
     let (_, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
@@ -912,4 +945,54 @@ async fn a_save_at_the_top_version_is_stale() {
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     let last = loop_records(&s).await.pop().unwrap();
     assert_eq!(last.3.as_deref(), Some("failed"));
+}
+
+/// **A save stalled past its bound is never made** (Spec 2.13): bea's save
+/// is held just before its commit until the deadline its step was placed
+/// under; the request is answered 503 at the bound, the commit was never
+/// sent, no version stands and the save's first record reads with no
+/// outcome. The save runs in a task the request cannot cut, as an admin's
+/// write does.
+///
+/// Perturbation: run the save in the request's own future, and the held
+/// commit is not bounded, the version landing.
+#[tokio::test]
+async fn a_save_stalled_past_its_bound_is_never_made() {
+    use crate::deadline::hold::{self, Point};
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(1500);
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+    let held = hold::arm(Point::AdminWrite);
+    let asked = tokio::time::timeout(
+        BOUND * 4,
+        send_as(
+            &o.rig.app,
+            "POST",
+            &format!("/agents/{}/loop", o.karl),
+            Some(save_form(b"loop = 1\n", "0")),
+            &o.bea_session,
+        ),
+    )
+    .await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+    let (status, _, page) = asked.expect("the save was answered at its bound");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+    assert!(page.contains("the write was not made"), "{page}");
+    assert!(!held.let_go(), "the commit was never sent");
+    drop(held);
+    assert!(
+        s.loop_head(&karl).await.unwrap().is_none(),
+        "no version stands"
+    );
+    let records = loop_records(&s).await;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        records[0].3, None,
+        "its first record stands with no outcome"
+    );
 }

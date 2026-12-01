@@ -201,6 +201,9 @@ pub struct ServiceInvoker {
     versions: Arc<Mutex<Versions>>,
     /// The poll's cadence: `POLL`, settable in code so a test can reach it.
     pub poll: Duration,
+    /// **How long a read waits for each line of the service's answer**:
+    /// `ANSWER_WAIT`, which a test shortens.
+    pub line_wait: Duration,
 }
 
 /// The ways a verb's ask goes out: a verb's line, the loop's line with its
@@ -292,6 +295,7 @@ impl ServiceInvoker {
             entries: Arc::new(OnceLock::new()),
             versions: Arc::new(Mutex::new(Versions::default())),
             poll: POLL,
+            line_wait: ANSWER_WAIT,
         }
     }
 
@@ -898,7 +902,20 @@ impl ServiceInvoker {
         }
         let mut started = false;
         loop {
-            match conn.next_control().await {
+            // **Each line of a read within `line_wait`**: a read changes
+            // nothing and has no run to poll, so a service that stops
+            // answering one is left, its connection closed as this returns,
+            // and admin-con's invocation slot is freed for the next ask.
+            let line = match tokio::time::timeout(self.line_wait, conn.next_control()).await {
+                Ok(line) => line,
+                Err(_) => {
+                    return unknown(format!(
+                        "the service sent no line of {VERB} within {:?}, and its connection was closed",
+                        self.line_wait
+                    ));
+                }
+            };
+            match line {
                 Ok(Some(ControlLine::Started { .. })) if !started => started = true,
                 Ok(Some(ControlLine::Loop(LoopAnswer::None(_)))) => return Ok(LoopRead::None),
                 Ok(Some(ControlLine::Loop(LoopAnswer::Laid(header)))) => {

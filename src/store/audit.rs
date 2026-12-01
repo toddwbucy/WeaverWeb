@@ -136,6 +136,9 @@ pub enum Target<'a> {
     /// An ask to Claude Code's services, by its own identity (`ca-`), its
     /// details in its `claude_ask` row (Spec 2.16, migration `0040`).
     Ask(&'a str),
+    /// A version of an agent's loop, by its own identity (`lp-`), for its
+    /// save (Spec 6.3).
+    Loop(&'a str),
 }
 
 impl Target<'_> {
@@ -154,6 +157,7 @@ impl Target<'_> {
             Target::Setup(_) => "setup",
             Target::SshKey(_) => "ssh_key",
             Target::Ask(_) => "ask",
+            Target::Loop(_) => "loop",
         }
     }
 
@@ -170,7 +174,8 @@ impl Target<'_> {
             | Target::ModelPull(id)
             | Target::Setup(id)
             | Target::SshKey(id)
-            | Target::Ask(id) => Some(id),
+            | Target::Ask(id)
+            | Target::Loop(id) => Some(id),
         }
     }
 }

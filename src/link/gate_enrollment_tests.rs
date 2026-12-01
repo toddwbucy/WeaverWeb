@@ -18,14 +18,13 @@ use super::gate_enrollment::{Console, Gate, Step};
 use super::key_config::{Adopting, AnswerFile};
 use super::listener::{Act, LoopInstall, VerbError};
 use super::register::{CredentialState, Enrolling, GateNotEnrolled};
-use super::tests::{Fake, Lab, Registered, SOON, lab_config, person_as, position, show_answer};
+use super::tests::{
+    Fake, Lab, Registered, SOON, lab_config, person_as, position, saved_install, show_answer,
+};
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal as AuditPrincipal, Target};
 use serde_json::json;
 use std::time::Duration;
-
-/// A saved version's identity, of the Loop page's shape.
-const LOOP_ID: &str = "lp-0123456789abcdef";
 
 /// The twelve lines of the operator contract's version 3.
 const TWELVE: [&str; 12] = [
@@ -122,11 +121,11 @@ fn answered(verb: &str, agent: &str, exit_code: i32, answer: serde_json::Value) 
 }
 
 /// A wire file's install, and its digest and size.
-fn install() -> (LoopInstall, String, usize) {
-    let bytes = b"loop = compose()\n".to_vec();
-    let sha = super::admin_service::sha256_hex(&bytes);
-    let size = bytes.len();
-    (LoopInstall::new(LOOP_ID, &sha, bytes).unwrap(), sha, size)
+async fn install(lab: &Lab, agent: &AgentId, person: &str) -> (LoopInstall, String, usize) {
+    let bytes = b"loop = compose()\n";
+    let install = saved_install(&lab.store, agent, person, bytes).await;
+    let sha = install.sha256().to_owned();
+    (install, sha, bytes.len())
 }
 
 /// **A box's gate-con key and request**, made by this repository's own
@@ -313,7 +312,7 @@ async fn an_enrollment_answer_not_of_its_shape_is_refused_at_the_door() {
     gate_none(&lab, &ada.id).await;
     let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
-    let (loop_install, sha, size) = install();
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
     let drive = async {
         let id = next_install(&mut fake).await;
         let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
@@ -356,7 +355,7 @@ async fn an_enrollment_answer_not_of_its_shape_is_refused_at_the_door() {
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
     let dir = crate::test_dir::tempdir().unwrap();
     let (_, _, pem) = box_request(dir.path());
-    let (loop_install, sha, size) = install();
+    let (loop_install, sha, size) = install(&lab, &karl.id, &person.person_id).await;
     let drive = async {
         let id = next_install(&mut fake).await;
         let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
@@ -435,7 +434,7 @@ async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
 
     // An install admin refused: nothing more is asked.
-    let (loop_install, _, _) = install();
+    let (loop_install, _, _) = install(&lab, &ada.id, &person.person_id).await;
     let drive = async {
         let id = next_install(&mut fake).await;
         let refused = json!({"kind": "loop_refused", "cause": "digest"});
@@ -456,7 +455,7 @@ async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_
     nothing_sent(&mut fake).await;
 
     // A request admin refused: the gate stays `none`.
-    let (loop_install, sha, size) = install();
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
     let drive = async {
         let id = next_install(&mut fake).await;
         let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
@@ -498,7 +497,7 @@ async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_
     // A request answered: signed and written before the adopt's frame.
     let dir = crate::test_dir::tempdir().unwrap();
     let (key, line, pem) = box_request(dir.path());
-    let (loop_install, sha, size) = install();
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
     let version_before = lab.agent(&ada.id).await.version;
     let drive = async {
         let id = next_install(&mut fake).await;
@@ -613,7 +612,7 @@ async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_
     assert_eq!(enroll[1].3.as_deref(), Some("ok"));
 
     // Enrolled once: a later install asks nothing of gate-con.
-    let (loop_install, sha, size) = install();
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
     let drive = async {
         let id = next_install(&mut fake).await;
         let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});

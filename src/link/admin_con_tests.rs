@@ -16,7 +16,7 @@ use super::frames::{FromClient, Line, Plane, Principal, ToClient, VerbFault, Ver
 use super::listener::{Listener, VerbError};
 use super::relay::Dial;
 use super::service_invoker::ServiceInvoker;
-use super::tests::{Lab, SILENCE, SOON, lab_config, operator};
+use super::tests::{Lab, SILENCE, SOON, lab_config, operator, saved_install};
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
 use serde_json::json;
@@ -4897,7 +4897,7 @@ fn sorted(mut verbs: Vec<String>) -> Vec<String> {
 /// hello, and the install is refused outside the ceiling.
 #[tokio::test]
 async fn a_loop_goes_in_and_reads_back_through_admin_con() {
-    use super::listener::{LoopBack, LoopInstall};
+    use super::listener::LoopBack;
     let Some(lab) = Lab::open().await else { return };
     let trace = Trace::new();
     let out = crate::test_dir::tempdir().unwrap();
@@ -4922,7 +4922,7 @@ async fn a_loop_goes_in_and_reads_back_through_admin_con() {
     assert!(matches!(read, Ok(LoopBack::None)), "{read:?}");
     let bytes = b"loop = compose()\n".to_vec();
     let sha = super::admin_service::sha256_hex(&bytes);
-    let install = LoopInstall::new("lp-0123456789abcdef", &sha, bytes.clone()).unwrap();
+    let install = saved_install(&lab.store, &id, &person.person_id, &bytes).await;
     let done = tokio::time::timeout(
         SOON,
         lab.listener.install_loop_for_person(&person, &id, install),
@@ -4973,7 +4973,6 @@ async fn a_loop_goes_in_and_reads_back_through_admin_con() {
 /// as taking loops.
 #[tokio::test]
 async fn a_version_1_service_states_no_loop_and_is_asked_none() {
-    use super::listener::LoopInstall;
     let Some(lab) = Lab::open().await else { return };
     let trace = Trace::new();
     let out = crate::test_dir::tempdir().unwrap();
@@ -4993,9 +4992,7 @@ async fn a_version_1_service_states_no_loop_and_is_asked_none() {
     );
     assert_eq!(lab.listener.takes_loops(&id), Some(false));
     let person = operator(&lab.store, &id).await;
-    let bytes = b"loop = compose()\n".to_vec();
-    let sha = super::admin_service::sha256_hex(&bytes);
-    let install = LoopInstall::new("lp-0123456789abcdef", &sha, bytes).unwrap();
+    let install = saved_install(&lab.store, &id, &person.person_id, b"loop = compose()\n").await;
     let refused = tokio::time::timeout(
         SOON,
         lab.listener.install_loop_for_person(&person, &id, install),
@@ -5062,7 +5059,6 @@ async fn gate_none(lab: &Lab, id: &AgentId) {
 #[tokio::test]
 async fn gate_con_is_enrolled_at_the_loops_install_through_admin_con() {
     use super::gate_enrollment::{Console, Gate};
-    use super::listener::LoopInstall;
     use super::register::CredentialState;
     let Some(lab) = Lab::open().await else { return };
     let trace = Trace::new();
@@ -5090,15 +5086,17 @@ async fn gate_con_is_enrolled_at_the_loops_install_through_admin_con() {
         authority: &lab.authority,
         cfg: &cfg,
     };
-    let install = || {
-        let bytes = b"loop = compose()\n".to_vec();
-        let sha = super::admin_service::sha256_hex(&bytes);
-        LoopInstall::new("lp-0123456789abcdef", &sha, bytes).unwrap()
-    };
-    let done = tokio::time::timeout(SOON, console.install_loop(&person, &id, install()))
-        .await
-        .expect("the install was answered in time")
-        .unwrap();
+    let done = tokio::time::timeout(
+        SOON,
+        console.install_loop(
+            &person,
+            &id,
+            saved_install(&lab.store, &id, &person.person_id, b"loop = compose()\n").await,
+        ),
+    )
+    .await
+    .expect("the install was answered in time")
+    .unwrap();
     assert_eq!(done.outcome.exit_code, Some(0), "{done:?}");
     let Gate::Enrolled {
         fingerprint,
@@ -5141,10 +5139,17 @@ async fn gate_con_is_enrolled_at_the_loops_install_through_admin_con() {
     );
 
     // Enrolled once: a later install asks nothing of gate-con.
-    let again = tokio::time::timeout(SOON, console.install_loop(&person, &id, install()))
-        .await
-        .expect("the install was answered in time")
-        .unwrap();
+    let again = tokio::time::timeout(
+        SOON,
+        console.install_loop(
+            &person,
+            &id,
+            saved_install(&lab.store, &id, &person.person_id, b"loop = compose()\n").await,
+        ),
+    )
+    .await
+    .expect("the install was answered in time")
+    .unwrap();
     assert!(
         matches!(again.gate, Gate::AlreadyEnrolled(CredentialState::Live)),
         "{again:?}"
@@ -5177,7 +5182,6 @@ async fn gate_con_is_enrolled_at_the_loops_install_through_admin_con() {
 #[tokio::test]
 async fn a_version_2_service_states_no_gate_and_an_install_enrolls_nothing() {
     use super::gate_enrollment::{Console, Gate};
-    use super::listener::LoopInstall;
     use super::register::CredentialState;
     let Some(lab) = Lab::open().await else { return };
     let trace = Trace::new();
@@ -5207,9 +5211,7 @@ async fn a_version_2_service_states_no_gate_and_an_install_enrolls_nothing() {
         authority: &lab.authority,
         cfg: &cfg,
     };
-    let bytes = b"loop = compose()\n".to_vec();
-    let sha = super::admin_service::sha256_hex(&bytes);
-    let install = LoopInstall::new("lp-0123456789abcdef", &sha, bytes).unwrap();
+    let install = saved_install(&lab.store, &id, &person.person_id, b"loop = compose()\n").await;
     let done = tokio::time::timeout(SOON, console.install_loop(&person, &id, install))
         .await
         .expect("the install was answered in time")

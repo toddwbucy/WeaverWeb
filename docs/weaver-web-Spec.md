@@ -1724,6 +1724,38 @@ is the listener's own act on its own state and lands unconditionally. They are o
 authorship, which is why each carries its date in the row rather than riding
 the row's version.
 
+**The row keeps which loop ran at its last load** (migration `0036`, the
+loop page's act of 2026-11-26): **written wherever the tuple is written with
+a load** (the Planner's ruling of 2026-11-26), from a live load event's
+`composer` or from a `show` answer's `load.composer`, read by one allow-list
+(`store::loop_text::loop_ran_of`) into one member, `loop_ran`, with its
+date. `show`'s `composer` carries the same three members as the event's,
+`binary`, `file` and `sha256`, filled from the run's own loop identity, the
+one its load event names, `file` a path there and a string in the event and
+both JSON strings (the dated copy, `src/declaration/reported-5ec7ecf8.md`). A `composer` holding
+`file` holds the wire file's digest in `sha256`, 64 lowercase hex, the one
+the runner sent and the relay accepted, and the member keeps that digest; a
+`composer` holding no `file` is the compiled loop, `{binary: "worker"}`,
+and the member reads `compiled`. The form is the Planner's ruling of
+2026-11-26 to the agent's side, and both members are in the trace's
+vocabulary as built (`weaver-harness-loop-contract` section 6). **A load
+whose `composer` is absent, or holds `file` with no digest of that shape,
+clears the member and writes the date**, so the row says the last load named
+no loop it reads; nothing guesses the compiled loop from a silence, and no
+older load's loop stands for a newer load. **A tuple cleared or kept leaves
+the member**: an unload, or a `show` answering with no `load` (the agent at
+rest), says nothing of the last load's loop. It is written in the tuple's own
+write, under the same arrival sequence, so a replayed or older observation
+never moves it. Without `show`, a reload whose connection dropped while the
+model loaded would land its load event replayed, which writes nothing, and
+`show` would move the tuple to the new load with the member left on the
+older one. **The date is a live load event's always, and a `show`'s only where
+it changes the member** (the Planner's decision of 2026-11-26), an empty
+member included, or where the row holds no date yet: a `show`'s date is its
+arrival, so a connection opening a day after the load would otherwise date a
+load that did not run that day. A load the server never saw as an event, of
+the same loop as before, leaves the date.
+
 **The row holds no key material and no path of the agent's own.** The server
 holds fingerprints and the agent's box holds keys, per section 8, and the box
 is named by the name the operator registered rather than by a host or a path
@@ -2368,6 +2400,22 @@ it decides are stated here and in section 2.8, and the reasons are there.
      beside the head, reading "equal", "differs (declared X, reported Y)"
      or "not in this report", with the sentence that a difference may only
      mean an older version was the source.
+
+  **The page links to the agent's loop page** (section 6.3) under its
+  Declare pane, for every grant holder. **A loop's save is a person's
+  write on one agent, taken by a person holding `operator` on it** (the
+  Planner's decision of 2026-11-26), in the admin writes' one order above, with
+  the target kind `loop` naming the version the save makes (`lp-`, minted
+  before the first record). **The audit holds the version's digest and its
+  byte count, never its text**: the action reads `loop save sha256 <64 hex>
+  bytes <n>`, the refusal and the outcome copying it, as a turn's text and an
+  SSH key's line enter no record. **A reload is taken by a person holding
+  `operator` on the agent** (decision 6 of the loop page's brief), its two
+  refusals recorded before any frame leaves, each with the target kind
+  `agent` naming it and the action `loop reload`, as a verb's refusal names
+  its agent with the verb (no grant answered as an unknown agent, no
+  `operator` refused); then it is two of the person's own asks, `unload` then
+  `load`, each passing every gate a verb passes.
 
   A row that holds a tuple and names no source (one written before
   migration `0012`) is set beside nothing, and the pane says it holds a
@@ -5195,10 +5243,14 @@ too every name WeaverAgent's `create-agent.sh` refuses** at the same commit: a l
 letter, then lowercase letters and digits, 2 to 16 characters in all. That rule is the
 stricter, and the only one of the two that bounds the length, since the name becomes an
 account, a group and a directory. A name either rule refuses could not stand on a box,
-so New agent takes neither. **It refuses too `admin` and `stack`**, the two folders the
-appliance keeps beside the folder it makes for each agent, named after the agent, so an
-agent of either name would collide with one (the Planner's lean of 2026-11-25, which
-the operator may strike; migration `0034` holds them in the store's CHECK). The rule keeps its name, the start page's rule
+so New agent takes neither. **It refuses too every name beginning `admin`, and
+`stack`**, as WeaverAgent's `create-agent.sh` refuses them at `623fef40`: the appliance
+keeps its administrative configuration in folders whose names begin `admin`, and a
+folder named `stack`, beside the folder it makes for each agent, named after the agent,
+so an agent of such a name would collide with one. The operator ruled `admin` refused
+and `stack` refused on 2026-11-26 ("75 (e). Yes, refuse stack."); migration `0037`
+holds both in the store's CHECK, beside admin's two names, `admin%` holding `admin` and
+`admincon`. The rule keeps its name, the start page's rule
 (`store::setup::agent_name`), unchanged, since the start page held it until the
 operator's rulings of 2026-11-23 moved the naming to the pairing. The register's own
 grammar (section 2.12) is wider and does not change here. **The agent's own account
@@ -5207,15 +5259,17 @@ takes the name** (the operator's word of 2026-11-16), named from `weaver-<name>`
 agent's own account is laid right after the pairing, over admincon, once the name
 returns from Weaver Web." `admin-con pair` answers `paired` with the name (section 8.2),
 and the appliance's setup script then lays the account at the appliance's screen, as
-it lays the disks; Weaver Web asks nothing for it (the Planner's reading of
-2026-11-26, put to the operator). The connectors' two accounts are not the agent's:
+it lays the disks; Weaver Web asks nothing for it, on the operator's ruling of
+2026-11-26: "Yes. The script creates the agent's account and folders at the screen,
+and the trace directory with them." The connectors' two accounts are not the agent's:
 "The admincon and gatecon accounts are in the template, made on the development side.
 Their names never change. The script does not make them." **With the account the
 script lays the agent's folder of per-agent files**, laid once the name is known, on
-the operator's words of the same day. It holds the loop's directory and gate-con's list
-of allowed destinations; root owns both, and the agent's group reads them. That list is
-the Planner's reading of the operator's words "gatecon's config" (2026-11-26), put to
-the operator and his to change. gate-con's config and its key file are not in that
+the operator's words of the same day. It holds the loop's directory and gatecon's
+destinations file; root owns both, and the agent's group reads them. The file is the
+operator's, by his words of 2026-11-26: "Each install puts the digest of gatecon's
+destinations file in the trace." That it sits in this folder is the Planner's reading of
+his words of 2026-11-25, and his to change. gate-con's config and its key file are not in that
 folder's sentence: they are laid by section 8's trust rule, root's and gate-con's group's. The
 folder's location is the appliance's, and no document here names it. What the box lays from the tuple once
 Confirm stands is the rest of the agent (below). On the state drive each agent has a directory of its own under the state mount,
@@ -5285,7 +5339,7 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 | Adapter | the step right after Models, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to Placement; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
 | Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
 | Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row; once asked, the transfer's file rows with each file's bar and result | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted, and writes the tuple only once the transfer puts every file on the models disk (section 8.3) |
-| Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5) | the board and the prompt tuple panel, held by the rulings |
+| Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5), and, where Confirm stands and the setup is paired, linking the agent's loop page (section 6.3) | the board and the prompt tuple panel, held by the rulings |
 
 **In the Pair page's visible text the server is "Weaver Web", and "console" is the
 appliance's alone** (the Planner's ruling of 2026-11-24 on the review): the appliance's
@@ -5775,6 +5829,244 @@ sends its `ssh_keys` member always empty (section 8.3).
 the puller's queue: no frame leaves on the link, no verb is asked, and nothing is
 installed. The box's side of each held part is stated in sections 8.2 and 8.3, and what
 they leave open is section 10's.
+
+### 6.3 The loop page
+
+**The loop the agent runs is one the operator creates in Weaver Web**, on the operator's
+words of 2026-11-25: "January runs a loop the operator created in Weaver Web. Any
+loop." "The loop page for January is a text editor on the wire file, plus reload." "The
+first created loop is today's compiled loop written as wires, with the trace shown
+identical." A loop is one wire file, the grammar of `weaver-harness-loop-contract`
+section 7: one UTF-8 Python file of at most 256 KiB defining `on_turn(board, text)`.
+Weaver Web keeps its text, versioned per agent; the agent's side runs it. **Test**,
+whether the loop is functional, and **evaluate**, the agent's behaviour in context, are
+his two later words: create and test are on the January path, and evaluate follows.
+This act builds create and reload; test and laying the loop on the appliance wait on
+the agent's side (section 10).
+
+**Where it sits.** `GET /agents/{agent}/loop`, one page per agent, in stage 1 Declare,
+in the Build page's place once Confirm stands: Build's pane links to it where the setup
+is confirmed and paired, and the agent page links to it under its Declare pane (section
+2.13). Its text panes carry `1 Declare`; its reload pane carries `3 Run`, since reload
+is Run's verbs. The eight stages stay. **Every grant holder reads it**, and an agent
+the person holds no grant on answers exactly as an unknown one (404), the identity
+parsed first (400), as every reading page does (section 2.13). Reads are not audited.
+
+**Its panes, in order:**
+
+1. **The wire file** (`1 Declare`). The stored head's text, in a `<textarea>`, with the
+   head's version number, its sha256, its byte count, its author and its time. **With
+   no version stored**, the text is today's compiled loop written as wires, offered as
+   the first draft and not saved, and the pane says so: "No loop is saved for this
+   agent. The text below is today's compiled loop written as wires, offered as a first
+   draft; it is not saved until you save it." It is the file
+   `tests/fixtures/loop-wires-today.py`, carried byte for byte from the agent's side and
+   pinned by its sha256, and the binary serves it from that file. **Beside the stored
+   digest, one sentence says what a save does not do**: "A saved loop is kept in
+   Weaver Web and is not on the appliance. Until loop install lays it there, a reload
+   runs the loop the appliance holds, the compiled loop where it holds none." For a
+   person holding `operator` on the agent the textarea is a form with Save, carrying
+   the version read (0 where none is stored); for every other holder it is drawn read
+   only, with no form. The surfaces answer `script-src 'self'`, so the editor is the
+   browser's own textarea and nothing more.
+2. **Which loop ran** (`3 Run`): the register row's `loop_ran` (section 2.12), read at
+   the page's read. "The compiled loop ran at the last load."; "The wires ran at the
+   last load, sha256 `<hex>`," followed by "the saved version `<n>`." where a stored
+   version of this agent has that digest, else "a digest no saved version here has.";
+   "The last load named no loop this page reads." where the last load named
+   none; "No load event is recorded for this agent." where none has landed. The
+   header names the date the member carries, a live load event's or the `show`
+   that changed it (section 2.12), and the footer says so. It says nothing
+   of what the appliance holds now, which only test (section 10) will read.
+3. **Reload** (`3 Run`): one button, offered where the person holds `operator` on the
+   agent, their grants carry `unload` and `load`, and the connection's ceiling grants
+   both; otherwise drawn disabled with the reason, since the agent page offers or
+   disables a verb and never hides one (section 2.13).
+
+**A save** (`POST /agents/{agent}/loop`, the form's `text` and `version`) takes the
+admin writes' one order of section 2.13:
+
+1. **Parse**, with no record: the identity to its shape (400); the form read from its
+   raw bytes, each value percent-decoded and then read as UTF-8, so a byte sequence
+   that is not UTF-8 is refused and never replaced; **each CRLF stored as LF**, since a
+   browser sends a textarea's line breaks as CRLF (HTML's form submission), so the
+   fixture saved through the page keeps its digest; then the text refused, each with
+   one sentence (400), where it is empty ("The file is empty."), longer than 262,144
+   bytes ("The file is 262,145 bytes; a wire file is at most 262,144."), holds a NUL
+   ("The file holds a NUL byte."), holds a carriage return left after the line breaks
+   are stored, a lone one or the first of `\r\r\n` ("The file holds a carriage return
+   that is not part of a line break."; refused and never folded, since a browser's
+   parser draws each as a line feed and a save with no edit would change the digest,
+   the Planner's decision of 2026-11-26), or is not UTF-8 ("The file is not UTF-8."); the
+   version a whole number of at most 2^31 - 1 ("The version is not a whole number of
+   at most 2,147,483,647."); a form that does not carry the text and the version once
+   each, or carries another field, or a `%` not followed by two hex digits (`%+5`),
+   refused too ("The form is not the loop page's: it carries the text and the version
+   once each."). The bound is the contract's, counted
+   after the line breaks are stored. **The route reads its form under a bound of
+   2 MiB** (2,097,152 bytes; a body past it is refused 413 before any parse): the
+   largest file the contract admits, in its longest form, is 262,144 line breaks, each
+   sent as `%0D%0A`, 1,572,864 bytes of value, so the bound admits it with the field
+   names and the largest version beside it. The grammar is not judged: it is the runner's and
+   the laying line's, and Weaver Web runs no Python.
+2. **The session**, then the version's identity (`lp-`) minted, then **the grant**: no
+   grant answered as an unknown agent (404), a grant without `operator` refused (403),
+   each with one refusal record.
+3. **Resolve** the agent on the register (unknown: 404, no record). **No request
+   reaches this answer today**: a live grant names an agent row (migration `0015`'s
+   reference), no code path deletes a row of the register, and the reference
+   refuses deleting one a grant names, so an unknown agent holds no grant and step 2
+   answers first, with its record. The check stands as the order's step, not as a
+   case.
+4. **The first record**, target kind `loop` naming the minted version, the action
+   naming the digest and the byte count (section 2.13), then one transaction under the
+   identity exclusion held shared that re-checks the session and the `operator` grant
+   (gone: 403, outcome `failed`), checks the version read is the head's (otherwise
+   stale, 409, outcome `failed`, so nothing is saved unseen; a version read of
+   2,147,483,647, which no version follows, is stale the same way), and inserts the
+   version at the head's number plus one, its outcome committed with it. It answers
+   303 to the page.
+
+**A version is never changed or removed** (migration `0035`, by trigger), and its text
+enters no audit record, log line or error.
+
+**Reload** (`POST /agents/{agent}/loop/reload`) is today's `unload` then `load`, as two
+of the person's own asks under one admission, as section 2.14's "save point, then
+unload" runs: the identity parsed, the session, the admission (shed: 503, no record),
+**then the role** (decision 6 of the loop page's brief): no grant answered as an unknown
+agent (404), a grant without `operator` refused (403), each with one refusal record
+naming the agent with the action `loop reload` (section 2.13), before any frame leaves,
+whatever verbs another role carries; then a task the request cannot cut asks
+`unload` through `Listener::ask_under` and, **only where it exits 0**, `load`; any other
+answer ends the reload with no `load`. Each ask passes every gate a verb passes and is
+recorded and audited as one (section 2.13), and each answer is drawn as it came (section
+7.2), the page showing each step, or that the reload runs on past the silence bound
+(202). **A refusal is answered at its own status, and a step asked before it is
+drawn**, 500 included, so the page never hides an unload that ran; no grant answers as
+an unknown agent with no page. **A reload left half done raises an alert** (section
+2.14): where the `unload` exited 0 and no `load` was sent, and the door raised no alert
+for the refusal (`Listener::ask_under_raising` says whether it did), the reload raises
+one, kind `failed`, subject `reload`, naming the unload's first record, its summary
+saying the reload unloaded the agent and the load was not sent, with the reason; none
+where the refusal is that a `load` of the person's is already asked, since one is then
+under way. It runs in the reload's task, so a refusal after the page answered 202 is
+alerted too. An agent at rest is loaded from the agent page; an `unload` refused because the
+agent is not loaded ends the reload, its refusal drawn. **Once the load event lands**,
+the Which loop ran pane names the loop by its digest.
+
+**A loop that breaks ends the agent's service**, as a refusal from today's loop does
+(the agent's side's plan for its third act), and its reason is not yet a feed Weaver
+Web reads (section 10). The page draws no break's reason.
+
+```graph
+node: web-a-loops-text-enters-no-audit-record
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-loops-text-enters-no-audit-record
+```
+
+```graph
+node: web-a-wire-file-is-refused-past-its-bound-empty-with-a-nul-or-not-utf8
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-wire-file-is-refused-past-its-bound-empty-with-a-nul-or-not-utf8
+```
+
+```graph
+node: web-a-loop-save-against-a-stale-version-refuses
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-loop-save-against-a-stale-version-refuses
+```
+
+```graph
+node: web-only-an-operator-holder-saves-a-loop
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-only-an-operator-holder-saves-a-loop
+```
+
+```graph
+node: web-a-loop-version-is-never-changed-or-removed
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-loop-version-is-never-changed-or-removed
+```
+
+```graph
+node: web-the-first-draft-is-todays-loop-as-wires
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-first-draft-is-todays-loop-as-wires
+```
+
+```graph
+node: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
+```
+
+```graph
+node: web-the-loop-that-ran-is-the-composer-where-the-tuple-is-written
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-that-ran-is-the-composer-where-the-tuple-is-written
+```
+
+```graph
+node: web-a-reload-asks-load-only-after-unload-exits-0
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-reload-asks-load-only-after-unload-exits-0
+```
+
+```graph
+node: web-only-an-operator-holder-reloads
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-only-an-operator-holder-reloads
+```
+
+```graph
+node: web-a-reload-left-half-done-is-drawn-and-alerted
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-reload-left-half-done-is-drawn-and-alerted
+```
 
 ## 7. The seams
 
@@ -9030,8 +9322,8 @@ disk. On the addendum to the operator's rulings of 2026-11-16 (setup pages) the 
 a real account on the box, its home on the state drive. **The agent's own account takes
 its name**, on the operator's word of 2026-11-16, named from `weaver-<name>`, and the
 appliance's setup script lays it right after the pairing, once the name returns, with
-the agent's folder of per-agent files, on the operator's words of 2026-11-25; the
-connectors' two accounts are the image's (section 6.2). On the state drive each agent has a directory of its own under the state
+the agent's folder of per-agent files, on the operator's words of 2026-11-25 and his
+ruling of 2026-11-26; the connectors' two accounts are the image's (section 6.2). On the state drive each agent has a directory of its own under the state
 mount, named for it, which holds the agent's folder and its home side by side, and a
 host lays the same under its state directory. **The trace is never written to the
 agent's state or anywhere the agent can reach**, on the operator's word of 2026-11-17:
@@ -9510,7 +9802,7 @@ a local address, through the same seam that sets the API's base.
 | a part whose check failed is drawn as its download, never as found; a re-pick cancels the pull it replaces, queued or running, and a pull another setup names stands | perturbation in `src/setup_slots_tests.rs`, `a_part_whose_check_failed_is_drawn_as_its_download` and `a_re_pick_cancels_the_pull_it_replaces`: mark a part found wherever its blob stands at its size, or cancel nothing at a re-pick, and each fails (measured 2026-11-29) |
 | a part found on this server is marked at once, provisionally, while its check runs, and never drawn as a download; a pick made while that check runs is taken and queued; Confirm says it waits while a pull is queued or runs, and names a failed check with its reason | perturbation in `src/setup_queue_tests.rs`, `a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_check_runs` and `a_failed_check_is_named_at_confirm`, a found blob's check held as a long one would be: refuse an ask while a pull runs, and the adapter's pick is refused; read no blob's metadata for the mark, and the found parts show a download's bar; let a running pull's model be read, and Confirm no longer names the check it waits on; read the pull's state alone, and the failed part goes unnamed |
 | a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused past a full queue, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, New agent's Finalize): answer the write's own answer as it stands, and each refusal is the bare text again |
-| New agent, by the start page's rule, refuses every name admin's name rule or the box's agent-creation rule refuses | perturbation in `src/setup_tests.rs`, one case per clause, each refused and opening no setup: an uppercase letter, a `-`, a `_`, a leading digit, one character, seventeen characters, each of the two names `weaver-admin-Spec` section 4 reserves whole, which the character rule admits, and `admin` and `stack`, the appliance's two folders, each refused with its own sentence; a name of sixteen characters opens one. `the_store_refuses_every_reserved_name_by_its_check` inserts each of the four past the page's rule: drop `admin` from `0034`'s CHECK, and its insert writes a row; drop it from the page's rule, and New agent's post takes it past the rule (both measured 2026-11-25). Drop a clause from the page's rule and its case meets the store's CHECK, which holds the same rule, and answers as a fault rather than a refusal; drop it from the CHECK too and its case opens a setup (each clause measured from the page, the reserved names from both). A name ending in one of section 4's reserved suffixes carries a `-`, so the character rule refuses it. Skip the rule at New agent, and an uppercase name meets only the store's CHECK, answered as a fault (measured 2026-11-24) |
+| New agent, by the start page's rule, refuses every name admin's name rule or the box's agent-creation rule refuses | perturbation in `src/setup_tests.rs`, one case per clause, each refused and opening no setup: an uppercase letter, a `-`, a `_`, a leading digit, one character, seventeen characters, each of the two names `weaver-admin-Spec` section 4 reserves whole, which the character rule admits, and `admin` and `adminx`, refused as beginning `admin`, and `stack`, the appliance's two folders, each refused with its own sentence; a name of sixteen characters opens one. `the_store_refuses_every_reserved_name_by_its_check` inserts each of the four past the page's rule: drop `admin` from `0034`'s CHECK, and its insert writes a row; drop it from the page's rule, and New agent's post takes it past the rule (both measured 2026-11-25); drop `admin%` from `0037`'s CHECK, and `adminx`'s insert writes a row; drop the beginning from the page's rule, and `admin` passes it to the next refusal, never the rule's 400 (both measured 2026-11-26). Drop a clause from the page's rule and its case meets the store's CHECK, which holds the same rule, and answers as a fault rather than a refusal; drop it from the CHECK too and its case opens a setup (each clause measured from the page, the reserved names from both). A name ending in one of section 4's reserved suffixes carries a `-`, so the character rule refuses it. Skip the rule at New agent, and an uppercase name meets only the store's CHECK, answered as a fault (measured 2026-11-24) |
 | the Pair page says what to do at the appliance, lists the waiting box as it claims, shows Weaver Web's fingerprint in four rows of four groups, and warns where the console's link address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, for a host and a virtual machine alike | perturbation in `src/setup_tests.rs`, `the_loopback_warning_shows_for_a_virtual_machine_alone` and `the_unspecified_warning_shows_for_a_host_and_a_virtual_machine`, and in `src/surfaces/setup.rs`'s tests, `the_link_address_is_read_for_its_port_its_loopback_and_unspecified`: draw the loopback warning for a host too, and the host's page warns; drop the unspecified check, or drop its paragraph from the template, and `link_listen` at `0.0.0.0` with no `link_address` draws no warning; draw it for a virtual machine alone, and the host's page draws none; read `link_listen` over `link_address`, and a `link_address` the box reaches beside it warns; take IPv4's unspecified address alone, and `::` draws none (each measured); in `src/setup_tests.rs`, `the_pair_page_says_what_to_do_at_the_appliance`: drop the step giving the script Weaver Web's address and port, and it fails; in `src/enrollment_tests.rs`, `the_pair_page_shows_the_fingerprint_in_four_rows_of_four_groups`: draw the sixteen groups in one row, or name the row the console's fingerprint, and it fails; in `src/enrollment_tests.rs`, `the_pair_page_lists_the_waiting_box_as_it_claims`, no box waiting said so and a dialed box's row by its claim, peer address and wait: drop the row, and it fails; in `src/setup_tests.rs`, `a_console_serving_no_pairing_says_so_past_the_admin_gate`, the 503 naming Weaver Web: call the server the console, and it fails (each measured 2026-11-24) |
 | a crafted post naming a second model, a second adapter role or the CPU is refused, saving nothing | perturbation in `src/setup_models_tests.rs`, `a_crafted_pick_is_refused_saving_nothing`, against a fake Hugging Face that counts every request, and in `src/surfaces/setup/models.rs`'s tests: take a field the pick does not take, or a field given twice, and a crafted pick is no longer refused by its shape (each measured). The same test holds a role beyond the roster and a field the pick does not take to their refusals' words, which name the roster as one decoder and at most one adapter on it and no one agent's |
 | a pick asks Hugging Face only after the admin gate | perturbation in `src/setup_models_tests.rs`, `a_pick_asks_hugging_face_only_after_the_admin_gate`, against the fake: read the listing before the gate, and the fake counts a request from a person holding no admin grant (measured) |
@@ -9665,6 +9957,17 @@ a local address, through the same seam that sets the API's base.
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
 | gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it, and its two units read the config at one path, the agent's own gate part (sections 7.4 and 8.1) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: point the path unit's `PathExists=`, the service's `ConditionPathExists=` or its `--config` at another file, and the three differ; drop `ConditionPathExists=`, and it is not found; `the_manifest_names_every_directory_and_file_parents_first`: stage gate-con's files beneath the config root again, and the agent's gate part holds none; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |
 | a draft saved as a loop is judged as a save, its digest the console's own (section 7.4) | owed to the loop's carry, child 6 |
+| a loop's text enters no audit record: the save's records hold its digest and byte count (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: write the text into the action, and the audit read finds it |
+| a wire file is refused one byte past 262,144 counted after CRLF is stored as LF, empty, holding a NUL or a carriage return left after the fold, or not UTF-8, a `%` not followed by two hex digits is not the form, the fixture saved through the form keeps its digest, and the route's bound admits the largest file in its longest form (section 6.3) | perturbation in `src/loop_tests.rs`, `a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8`: move the parse's bound one byte, and 262,145 bytes pass the parse and meet migration `0035`'s check, a 500 in place of the sentence; decode the form lossily, and a byte sequence that is not UTF-8 saves with U+FFFD; drop the hex check, and `%+5` decodes; drop the carriage return's refusal, and a lone one saves; set the route's bound under 1,572,879 bytes, and `the_largest_file_crosses_the_requests_bound` is refused 413 |
+| a loop's save against a stale version refuses, the version 2,147,483,647 among them (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: drop the head check, and a save naming a version past the head lands, leaving a gap; a save naming the version the next save replaced meets the unique version and is stale either way; `a_save_at_the_top_version_is_stale` in `src/loop_tests.rs`: compute the next version in the statement, and the save answers 500 |
+| only a person holding `operator` on the agent saves its loop, and no grant answers as an unknown agent (section 6.3) | perturbation in `src/loop_tests.rs`, `only_an_operator_holder_saves_a_loop`: drop the page's `operator` check, and the observer's save reaches the store, whose re-check refuses it with a first record and a failed outcome in place of the one refusal record; the store's re-check is `a_save_after_the_grant_ends_lands_nothing` in `src/store/loop_text_tests.rs` |
+| a loop's version is never changed or removed (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: drop migration `0035`'s trigger, and an update of a version's text lands |
+| the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
+| the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
+| which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |
+| a reload asks `load` only after `unload` exits 0 (section 6.3) | perturbation in `src/loop_tests.rs`, `a_reload_asks_load_only_after_unload_exits_0`, against the real listener and a fake admin-con at the frame level: ask `load` after any answer, and an `unload` refused is followed by a `load` frame |
+| only a person holding `operator` on the agent reloads, whatever verbs another role carries, each refusal one record before any frame (section 6.3) | perturbation in `src/loop_tests.rs`, `only_an_operator_holder_reloads`: drop the handler's `operator` check, and the observer's reload sends an `unload` frame |
+| a reload left half done draws the unload that ran at the refusal's status and raises one alert, the door's or its own (sections 2.14, 6.3) | perturbations in `src/loop_tests.rs`: `a_refused_load_draws_the_unload_that_ran`, answer a 500 with nothing drawn, and the page is the plain fault; raise the reload's alert whether or not the door raised one, and a second alert stands; `a_reload_left_half_done_raises_an_alert`, raise nothing from the reload, and no alert stands |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.
@@ -10312,3 +10615,32 @@ a `web-` assertion beside `weaver-admin`'s.
   section 2, which is WeaverAgent's and may change with the service in the invoker's
   place, so this waits on that section first. Hardening the unit is security posture,
   which the hard boundaries keep out of this repository either way.
+- **Laying, testing and removing a loop on the appliance, opened 2026-11-26** (section
+  6.3). The agent's side plans three fixed lines for one agent, which it names: one
+  lays a loop from the wire file's bytes on its standard input and answers the digest
+  it laid, the standing loop as it was on a refusal; one checks the standing loop is
+  functional, the operator's test; one removes it, the compiled loop then running.
+  This repository asks that each answer one JSON object, in `weaver-admin`'s shape, and
+  that a refusal name a word from a closed list with the line the grammar names. **The
+  file reaching a line with root's authority on its standard input**, from this
+  server's page with nobody at the appliance's screen, is ruled, the one exception to
+  his rulings of 2026-10-03 and 2026-11-16, on the operator's ruling of 2026-11-26:
+  "Yes. Ruled again when sign-in returns. Each install puts the digest of gatecon's
+  destinations file in the trace." Two riders stay open: it is ruled again when sign-in
+  returns; and each install writes the digest of gatecon's destinations file to the
+  trace, which is the agent's side's line's work, this server showing the digest once
+  the trace carries it. gate-con's enrollment at the loop's install (section 8.2) stands
+  with them. Open: the lines and the two riders. Settled by WeaverAgent's act on its
+  contract, then this repository's act on loop install.
+- **A trace's copy for Weaver Analysis, opened 2026-11-26.** On the operator's words of
+  2026-11-26: "Weaver Analysis never opens that file. It works on its own copy, received
+  through Weaver Web. What it produces is a new trace that carries the original's
+  provenance ID." This server is the one that hands the copy. Open: all of it. Settled
+  by an act of its own, not yet planned.
+- **A break's reason, opened 2026-11-26** (section 6.3). A loop that breaks ends the
+  agent's service. The agent's side plans the runner's last line as one JSON object,
+  kept in the worker's log, which is not `admin.log` and no feed of this repository
+  reads. Open: where a feed of Weaver Web's reads it. Settled by WeaverAgent's act.
+- **Evaluate, opened 2026-11-26** (section 6.3): the evaluation of the agent's
+  behaviour in context, on the operator's words of 2026-11-25, following January by
+  one to two weeks. Settled by the operator.

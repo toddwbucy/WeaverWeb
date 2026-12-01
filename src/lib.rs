@@ -57,6 +57,8 @@ pub mod link;
 pub mod listen;
 #[cfg(test)]
 mod listen_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod loop_tests;
 #[cfg(test)]
 mod migration_0038_tests;
 #[cfg(all(test, feature = "passkeys"))]

@@ -292,6 +292,10 @@ pub enum GateNotEnrolled {
     /// The session, its person or their `install-loop` grant on the agent
     /// went since the install was asked.
     AuthorityGone,
+    /// The admin plane's credential is not the one live when gate-con's
+    /// request was asked: the box was paired again since, and the request
+    /// came from the box replaced.
+    AdminReplaced,
 }
 
 impl GateNotEnrolled {
@@ -301,6 +305,7 @@ impl GateNotEnrolled {
             GateNotEnrolled::NotNone => "gate_not_none",
             GateNotEnrolled::AdminNotLive => "admin_not_live",
             GateNotEnrolled::AuthorityGone => "authority_gone",
+            GateNotEnrolled::AdminReplaced => "admin_replaced",
         }
     }
 }
@@ -1505,14 +1510,17 @@ impl Store {
     /// the gate moved from `none` to `live` with the fingerprint of the
     /// certificate signed and the authority's, the row's author the person
     /// and its version moved; the act's `ok` outcome commits with it. A gate
-    /// read as anything but `none`, an admin plane no longer live, or an
-    /// authority gone writes nothing and answers why.
+    /// read as anything but `none`, an admin plane no longer live, an
+    /// admin credential not the one live when gate-con's request was asked
+    /// (`asked_over`, its fingerprint: a pairing since replaced the box), or
+    /// an authority gone writes nothing and answers why.
     pub async fn enroll_gate_on(
         conn: &mut sqlx::PgConnection,
         by: Enrolling<'_>,
         agent: &AgentId,
         fingerprint: &str,
         authority: &str,
+        asked_over: &str,
     ) -> anyhow::Result<Result<(), GateNotEnrolled>> {
         let mut tx = conn.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
@@ -1528,15 +1536,28 @@ impl Store {
             return Ok(Err(GateNotEnrolled::AuthorityGone));
         }
         lock_row(&mut tx, agent).await?;
-        let row = sqlx::query("SELECT gate_state, admin_state FROM agent WHERE agent_id = $1")
-            .bind(agent.as_str())
-            .fetch_one(&mut *tx)
-            .await?;
+        let row = sqlx::query(
+            "SELECT gate_state, admin_state, admin_fingerprint FROM agent WHERE agent_id = $1",
+        )
+        .bind(agent.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
         if row.try_get::<String, _>("gate_state")? != "none" {
             return Ok(Err(GateNotEnrolled::NotNone));
         }
         if row.try_get::<String, _>("admin_state")? != "live" {
             return Ok(Err(GateNotEnrolled::AdminNotLive));
+        }
+        // **The box the request came from is still the one paired**: a
+        // replacement pairing between the request and this lock moves the
+        // admin credential and sets the gate to `none`, and the request's
+        // key is the replaced box's.
+        if row
+            .try_get::<Option<String>, _>("admin_fingerprint")?
+            .as_deref()
+            != Some(asked_over)
+        {
+            return Ok(Err(GateNotEnrolled::AdminReplaced));
         }
         let affected = sqlx::query(
             "UPDATE agent SET \

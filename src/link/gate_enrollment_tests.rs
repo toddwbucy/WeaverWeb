@@ -657,7 +657,17 @@ async fn the_gate_moves_from_none_to_live_once_by_a_person_who_may_install() {
     let write = |person: super::listener::Asker, agent: AgentId| {
         let (store, fingerprint, authority) =
             (lab.store.clone(), fingerprint.clone(), authority.clone());
-        async move { write_over(&store, person, agent, &fingerprint, &authority).await }
+        async move {
+            let asked_over = store
+                .agent(&agent)
+                .await
+                .unwrap()
+                .unwrap()
+                .admin
+                .fingerprint
+                .unwrap();
+            write_over(&store, person, agent, &fingerprint, &authority, &asked_over).await
+        }
     };
 
     let observer = person_as(&lab.store, &ada.id, Some("observer")).await;
@@ -706,15 +716,37 @@ async fn the_gate_moves_from_none_to_live_once_by_a_person_who_may_install() {
         Err(GateNotEnrolled::AdminNotLive)
     );
     assert_eq!(lab.agent(&karl.id).await.gate.state, CredentialState::None);
+
+    // **A box paired again since the request** holds another admin
+    // credential: the write names the one the request was asked over.
+    let lea = lab.register("lea").await;
+    gate_none(&lab, &lea.id).await;
+    let operator = person_as(&lab.store, &lea.id, Some("operator")).await;
+    let replaced = "0".repeat(64);
+    assert_eq!(
+        write_over(
+            &lab.store,
+            operator,
+            lea.id.clone(),
+            &super::admin_service::sha256_hex(lea.id.as_str().as_bytes()),
+            &authority,
+            &replaced,
+        )
+        .await,
+        Err(GateNotEnrolled::AdminReplaced)
+    );
+    assert_eq!(lab.agent(&lea.id).await.gate.state, CredentialState::None);
 }
 
-/// **The enrollment's write, as `sign` makes it.**
+/// **The enrollment's write, as `sign` makes it**, over the admin
+/// credential `asked_over`.
 async fn write_over(
     store: &crate::store::Store,
     person: super::listener::Asker,
     agent: AgentId,
     fingerprint: &str,
     authority: &str,
+    asked_over: &str,
 ) -> Result<(), GateNotEnrolled> {
     let first = store
         .audit_first(
@@ -739,6 +771,7 @@ async fn write_over(
         &agent,
         fingerprint,
         authority,
+        asked_over,
     )
     .await
     .unwrap()

@@ -181,6 +181,14 @@ impl Console<'_> {
                     .into(),
             );
         }
+        // **The admin credential the request is asked over**, compared with
+        // the row under its lock at the write.
+        let Some(asked_over) = row.admin.fingerprint.clone() else {
+            return stop(
+                Step::Row,
+                "the agent's admin plane holds no credential".into(),
+            );
+        };
         let Some(admission) = admission.or_else(|| self.listener.admit_ask(&asker.person_id))
         else {
             return stop(Step::Request, VerbError::Shed.to_string());
@@ -224,11 +232,13 @@ impl Console<'_> {
 
         // 3. Signed under the authority lock, and the row's gate moved from
         // `none` to `live` in one audited write.
-        let (fingerprint, certificate) =
-            match self.sign(asker, &row.agent_id, &row.name, &key).await {
-                Ok(signed) => signed,
-                Err(why) => return stop(Step::Sign, why),
-            };
+        let (fingerprint, certificate) = match self
+            .sign(asker, &row.agent_id, &row.name, &key, &asked_over)
+            .await
+        {
+            Ok(signed) => signed,
+            Err(why) => return stop(Step::Sign, why),
+        };
 
         // 4. The gate plane's answer, adopted on the box.
         let answer = AnswerFile {
@@ -293,6 +303,7 @@ impl Console<'_> {
         agent: &AgentId,
         name: &str,
         key: &crate::link::request::Verified,
+        asked_over: &str,
     ) -> Result<(String, String), String> {
         let end = tokio::time::Instant::now() + LOCK_WAIT;
         let mut lock = match self.store.authority_lock_by(end).await {
@@ -337,6 +348,7 @@ impl Console<'_> {
             agent,
             &signed.fingerprint,
             &self.authority.fingerprint(),
+            asked_over,
         )
         .await;
         drop(lock);

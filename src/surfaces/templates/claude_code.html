@@ -1,0 +1,78 @@
+{% extends "instrument.html" %}
+{% block title %}Claude Code - weaver-web{% endblock %}
+{% block body %}
+{#- Claude Code's panel, for an admin, where the switch is on (Spec 2.16).
+    The page's load asks nothing: each pane's form posts one ask, recorded
+    as an admin's write, and its answer is drawn in the pane that asked.
+    No inline script. -#}
+<h1>Claude Code</h1>
+<p class="lede">Claude Code drafts a wire and its test in the drafts folder; weaver-wire-test runs a draft's test with no network. Every ask is recorded, a message whole.</p>
+<div class="stack">
+<section class="pane">
+  <header><h2>Send</h2><span class="backing built">built</span><span class="source">weaver-claude, <code>send</code></span></header>
+  <div class="body">
+  <form method="post" action="/admin/claude-code/send" class="field" hx-post="/admin/claude-code/send" hx-target="#send-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="send-message">Message</label>
+    <textarea id="send-message" name="message" rows="8" maxlength="{{ message_bound }}" required></textarea>
+    <label for="send-context">Files of the drafts folder to read with it, one path a line</label>
+    <textarea id="send-context" name="context" rows="3" spellcheck="false"></textarea>
+    <div class="row"><button type="submit" class="verb primary">Send</button></div>
+  </form>
+  <div id="send-answer"></div>
+  </div>
+  <footer>One run at a time, at most 15 minutes. The message is kept in the record whole, since what is sent to Claude Code spends the console's credential. Claude Code writes code and tests and runs neither.</footer>
+</section>
+<section class="pane">
+  <header><h2>A run</h2><span class="backing built">built</span><span class="source">weaver-claude, <code>run</code></span></header>
+  <div class="body">
+  <form method="post" action="/admin/claude-code/run" class="field" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="run-id">Run</label>
+    <input id="run-id" type="text" name="run" class="mono" spellcheck="false" autocomplete="off" maxlength="64" placeholder="cr-" required>
+    <div class="row"><button type="submit" class="verb">Read the run</button></div>
+  </form>
+  <div id="run-answer"></div>
+  </div>
+  <footer>Its state and the files it wrote, each with its size and SHA-256. A run is read when asked, never polled, so each reading is one record.</footer>
+</section>
+<section class="pane">
+  <header><h2>Read a file</h2><span class="backing built">built</span><span class="source">weaver-claude, <code>read</code></span></header>
+  <div class="body">
+  <form method="post" action="/admin/claude-code/read" class="field" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="read-path">Path in the drafts folder</label>
+    <input id="read-path" type="text" name="path" class="mono" spellcheck="false" autocomplete="off" maxlength="4096" required>
+    <div class="row"><button type="submit" class="verb">Read</button></div>
+  </form>
+  <div id="read-answer"></div>
+  </div>
+  <footer>At most 1 MiB, a regular file inside the folder, reached through no link.</footer>
+</section>
+<section class="pane">
+  <header><h2>A draft's test</h2><span class="backing built">built</span><span class="source">weaver-wire-test, <code>test</code></span></header>
+  <div class="body">
+  <form method="post" action="/admin/claude-code/test" class="field" hx-post="/admin/claude-code/test" hx-target="#test-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="test-draft">Draft</label>
+    <input id="test-draft" type="text" name="draft" class="mono" spellcheck="false" autocomplete="off" maxlength="64" required>
+    <div class="row"><button type="submit" class="verb">Run its test</button></div>
+  </form>
+  <div id="test-answer"></div>
+  </div>
+  <footer>A draft <code>name.py</code> and its <code>test_name.py</code>, run with no network, at most 120 seconds, under the Python the appliance runs.</footer>
+</section>
+<section class="pane">
+  <header><h2>Missing primitives</h2><span class="backing built">built</span><span class="source">weaver-claude, <code>missing</code></span></header>
+  <div class="body">
+  <form method="post" action="/admin/claude-code/missing" hx-post="/admin/claude-code/missing" hx-target="#missing-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <div class="row"><button type="submit" class="verb">Read the report</button></div>
+  </form>
+  <div id="missing-answer"></div>
+  </div>
+  <footer>What the last run said the wire needs and the agent does not offer.</footer>
+</section>
+<section class="pane">
+  <header><h2>The credential</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>
+  <div class="body">
+  <p><a href="/admin/claude-code/credential">The credential Claude Code runs with</a>: its kind, when it was set, its last check.</p>
+  </div>
+</section>
+</div>
+{% endblock %}

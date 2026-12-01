@@ -196,6 +196,28 @@ impl Invoker for Service {
         self.invoker.attach(entries);
     }
 
+    fn speaks_loop(&self) -> bool {
+        self.invoker.speaks_loop()
+    }
+
+    async fn install_loop(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::install_loop(&self.invoker, agent, sha256, bytes, principal).await
+    }
+
+    async fn read_loop(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<super::service_invoker::LoopRead, VerbFault> {
+        Invoker::read_loop(&self.invoker, agent, principal).await
+    }
+
     async fn grants(&self) -> anyhow::Result<Vec<String>> {
         self.invoker.grants().await
     }
@@ -4792,4 +4814,265 @@ async fn log_open(trace: &Trace) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+// **The loop through admin-con** (Spec 7.4; the loop's carry, child 3).
+
+/// The ten lines of the operator contract's version 2.
+const LOOP_TEN: [&str; 10] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+];
+
+/// The ceiling on the row, sorted.
+fn sorted(mut verbs: Vec<String>) -> Vec<String> {
+    verbs.sort();
+    verbs
+}
+
+/// **A loop goes in from a person's ask and reads back, through the real
+/// listener, admin-con and its service** (Spec 7.4): the service speaks
+/// version 2, so admin-con's hello declares the ten lines and states
+/// `loop`; before any install the read answers none; the install lays the
+/// bytes as saved, the service answering `loop_installed`; the read answers
+/// those bytes and their digest; each reached the service for the person.
+///
+/// Perturbation (measured 2026-12-01): state no `loop` in admin-con's
+/// hello, and the install is refused outside the ceiling.
+#[tokio::test]
+async fn a_loop_goes_in_and_reads_back_through_admin_con() {
+    use super::listener::{LoopBack, LoopInstall};
+    let Some(lab) = Lab::open().await else { return };
+    let trace = Trace::new();
+    let out = crate::test_dir::tempdir().unwrap();
+    let (id, path) = installed(&lab, &trace.socket, out.path(), None).await;
+    let invoker = Service::new(&LOOP_TEN, "idle");
+    let mut con = Running::start(config(&path), invoker.clone());
+    con.wait("admitted", |s| s.admitted).await;
+    let row = lab
+        .wait_for(&id, "the admission's show", |a| {
+            a.state_source.as_deref() == Some("show")
+        })
+        .await;
+    assert_eq!(
+        sorted(row.ceiling.expect("the ceiling is on the row")),
+        sorted(LOOP_TEN.map(String::from).to_vec())
+    );
+    assert_eq!(lab.listener.takes_loops(&id), Some(true));
+    let person = operator(&lab.store, &id).await;
+    let read = tokio::time::timeout(SOON, lab.listener.read_loop_for_person(&person, &id))
+        .await
+        .expect("the read was answered in time");
+    assert!(matches!(read, Ok(LoopBack::None)), "{read:?}");
+    let bytes = b"loop = compose()\n".to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    let install = LoopInstall::new("lp-0123456789abcdef", &sha, bytes.clone()).unwrap();
+    let done = tokio::time::timeout(
+        SOON,
+        lab.listener.install_loop_for_person(&person, &id, install),
+    )
+    .await
+    .expect("the install was answered in time")
+    .unwrap();
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    assert_eq!(done.answer.as_ref().unwrap()["sha256"], sha);
+    assert_eq!(
+        invoker.fake.with(|s| s.installs.clone()),
+        vec![bytes.clone()]
+    );
+    match tokio::time::timeout(SOON, lab.listener.read_loop_for_person(&person, &id))
+        .await
+        .expect("the read was answered in time")
+    {
+        Ok(LoopBack::Laid {
+            sha256,
+            bytes: back,
+            ..
+        }) => {
+            assert_eq!(sha256, sha);
+            assert_eq!(back, bytes);
+        }
+        other => panic!("{other:?}"),
+    }
+    let mine = Principal::Person {
+        person_id: person.person_id.clone(),
+    };
+    let ran: Vec<(String, Principal)> = invoker.fake.with(|s| s.ran.clone());
+    let loops: Vec<&str> = ran
+        .iter()
+        .filter(|(_, p)| *p == mine)
+        .map(|(v, _)| v.as_str())
+        .collect();
+    assert_eq!(loops, ["read-loop", "install-loop", "read-loop"]);
+    con.stop().await;
+}
+
+/// **A version 1 service: admin-con states no `loop`, declares the eight,
+/// and a person's loop ask is refused at the server** (Spec 7.4): the
+/// service grants all ten, admin-con opens it at 1, and the hello carries
+/// neither line nor the capability, so the install never leaves the server.
+///
+/// Perturbation (measured 2026-12-01): let the service invoker say it
+/// speaks the loop at every version, and the listener reads the connection
+/// as taking loops.
+#[tokio::test]
+async fn a_version_1_service_states_no_loop_and_is_asked_none() {
+    use super::listener::LoopInstall;
+    let Some(lab) = Lab::open().await else { return };
+    let trace = Trace::new();
+    let out = crate::test_dir::tempdir().unwrap();
+    let (id, path) = installed(&lab, &trace.socket, out.path(), None).await;
+    let invoker = Service::new(&LOOP_TEN, "idle");
+    invoker.fake.with(|s| s.speaks = 1);
+    let mut con = Running::start(config(&path), invoker.clone());
+    con.wait("admitted", |s| s.admitted).await;
+    let row = lab
+        .wait_for(&id, "the admission's show", |a| {
+            a.state_source.as_deref() == Some("show")
+        })
+        .await;
+    assert_eq!(
+        sorted(row.ceiling.expect("the ceiling is on the row")),
+        sorted(LOOP_TEN[..8].iter().map(|v| (*v).to_owned()).collect())
+    );
+    assert_eq!(lab.listener.takes_loops(&id), Some(false));
+    let person = operator(&lab.store, &id).await;
+    let bytes = b"loop = compose()\n".to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    let install = LoopInstall::new("lp-0123456789abcdef", &sha, bytes).unwrap();
+    let refused = tokio::time::timeout(
+        SOON,
+        lab.listener.install_loop_for_person(&person, &id, install),
+    )
+    .await
+    .expect("the install was answered in time");
+    assert!(
+        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-loop"),
+        "{refused:?}"
+    );
+    assert!(invoker.fake.with(|s| s.installs.is_empty()));
+    con.stop().await;
+}
+
+/// **admin-con answers a loop frame it may not run without running it**
+/// (Spec 7.4, 8): an install whose bytes are not the digest it names is
+/// answered `not_started` as malformed; an install and a read outside the
+/// ceiling are answered `outside_ceiling`, the read in a `loop` frame; a
+/// `verb` frame naming a loop's line is answered `not_started`. Nothing
+/// reaches the service, and the connection is kept.
+///
+/// Perturbation (measured 2026-12-01): drop the digest check at the frame,
+/// and the first install is answered `outside_ceiling` rather than as
+/// malformed.
+#[tokio::test]
+async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
+    use super::frames::WireBytes;
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let invoker = Service::new(&["show"], "idle");
+    let cfg = AdminConConfig {
+        link: server.link(Plane::Admin),
+        admin_socket: Some(trace.socket.clone()),
+        backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
+        verb_bound: admin_con::VERB_BOUND,
+        stop_grace: GRACE,
+        grants_bound: Duration::from_secs(super::client::HELLO_SECS),
+        boundary_bound: admin_con::BOUNDARY_BOUND,
+        drain_bound: admin_con::DRAIN_BOUND,
+    };
+    let con = Running::start(cfg, invoker.clone());
+    let (mut reader, mut write) = server.admit(15).await;
+    let line = |frame: &ToClient| {
+        let mut line = serde_json::to_vec(frame).unwrap();
+        line.push(b'\n');
+        line
+    };
+    let answer = async |reader: &mut super::frames::LineReader<_>, want: u64| loop {
+        match tokio::time::timeout(SOON, reader.next())
+            .await
+            .expect("an answer")
+        {
+            Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
+                FromClient::Verb { id, error, .. } if id == want => return ("verb", error),
+                FromClient::Loop { id, error, .. } if id == want => return ("loop", error),
+                _ => {}
+            },
+            other => panic!("the connection ended: {other:?}"),
+        }
+    };
+    let bytes = b"loop = 1\n".to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    let other = super::admin_service::sha256_hex(b"loop = 2\n");
+    let asks = [
+        (
+            ToClient::InstallLoop {
+                id: 1,
+                principal: Principal::Server,
+                sha256: other,
+                bytes: WireBytes::of(&bytes),
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "malformed",
+        ),
+        (
+            ToClient::InstallLoop {
+                id: 2,
+                principal: Principal::Server,
+                sha256: sha,
+                bytes: WireBytes::of(&bytes),
+            },
+            "verb",
+            VerbFault::OUTSIDE_CEILING,
+            "install-loop",
+        ),
+        (
+            ToClient::ReadLoop {
+                id: 3,
+                principal: Principal::Server,
+            },
+            "loop",
+            VerbFault::OUTSIDE_CEILING,
+            "read-loop",
+        ),
+        (
+            ToClient::Verb {
+                id: 4,
+                verb: "read-loop".into(),
+                principal: Principal::Server,
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "own frame",
+        ),
+    ];
+    for (n, (ask, frame, kind, says)) in asks.into_iter().enumerate() {
+        write.write_all(&line(&ask)).await.unwrap();
+        let (came, error) = answer(&mut reader, n as u64 + 1).await;
+        let error = error.expect("a typed error");
+        assert_eq!(came, frame, "ask {}", n + 1);
+        assert_eq!(error.kind, kind, "ask {}: {error:?}", n + 1);
+        assert!(error.message.contains(says), "ask {}: {error:?}", n + 1);
+    }
+    write
+        .write_all(&line(&ToClient::Verb {
+            id: 5,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    let (_, error) = answer(&mut reader, 5).await;
+    assert!(error.is_none(), "the connection was kept");
+    assert_eq!(invoker.ran(), ["show"], "nothing of the loop ran");
+    assert!(invoker.fake.with(|s| s.installs.is_empty()));
+    con.stop().await;
 }

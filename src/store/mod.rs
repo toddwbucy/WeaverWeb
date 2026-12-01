@@ -28,6 +28,7 @@ pub mod identity;
 #[cfg(test)]
 mod identity_tests;
 pub mod key;
+pub mod loop_install;
 pub mod model_pull;
 pub mod plan;
 pub mod read;

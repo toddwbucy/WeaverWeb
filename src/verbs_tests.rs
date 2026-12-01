@@ -2342,3 +2342,57 @@ async fn the_polls_draw_their_refusal_in_their_pane() {
         );
     }
 }
+
+/// **The page's plain forms never offer or take the loop's two lines**
+/// (Spec 7.4): they are asked by frames of their own carrying the wire
+/// file or reading it back. An operator whose role and ceiling both carry
+/// `install-loop` and `read-loop` sees neither among the agent page's
+/// verbs, and a post naming either is refused `not a lifecycle verb` with
+/// no record and no frame. Perturbation: let `reading::lifecycle` take the
+/// loop's lines, and the page offers them and the post is taken.
+#[tokio::test]
+async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
+    let Some(mut o) = operated(&["show", "install-loop", "read-loop"]).await else {
+        return;
+    };
+    let karl = o.karl.clone();
+    let (status, _, page) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{karl}"),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(r#"id="verb-show""#),
+        "show is offered: {page}"
+    );
+    for line in crate::store::identity::LOOP_LINES {
+        assert!(
+            !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),
+            "{line} is not among the page's verbs: {page}"
+        );
+        let (status, body) = refused(&o.rig, &o.bea_session, &karl, line).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{line}: {body}");
+        assert!(body.contains("not a lifecycle verb"), "{line}: {body}");
+    }
+    let (written,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM audit WHERE principal = 'person' \
+         AND action IN ('install-loop', 'read-loop')",
+    )
+    .fetch_one(&o.rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(written, 0, "a refused post writes no record");
+    while let Some(frame) = o.admin_con.recv().await {
+        assert!(
+            !matches!(
+                frame,
+                ToClient::Verb { .. } | ToClient::InstallLoop { .. } | ToClient::ReadLoop { .. }
+            ),
+            "a frame left the server: {frame:?}"
+        );
+    }
+}

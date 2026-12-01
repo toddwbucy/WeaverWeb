@@ -857,6 +857,8 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::HelloAnswer { .. } => "hello_answer",
         ToClient::Turn { .. } => "turn",
         ToClient::Verb { .. } => "verb",
+        ToClient::InstallLoop { .. } => "install_loop",
+        ToClient::ReadLoop { .. } => "read_loop",
         ToClient::Ack { .. } => "ack",
         ToClient::Landed { .. } => "landed",
         ToClient::EntryAck { .. } => "entry_ack",

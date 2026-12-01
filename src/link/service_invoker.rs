@@ -853,6 +853,27 @@ impl Invoker for ServiceInvoker {
         let _ = self.entries.set(entries.clone());
     }
 
+    /// **`loop` is stated where the grants' connection opened at version
+    /// 2** (Spec 7.4): the hello reads this just after the grants, on the
+    /// version that connection opened at.
+    fn speaks_loop(&self) -> bool {
+        self.version().is_some_and(|v| v >= admin_service::VERSION)
+    }
+
+    async fn install_loop(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::install_loop(self, agent, sha256, bytes, principal).await
+    }
+
+    async fn read_loop(&self, agent: &str, principal: &Principal) -> Result<LoopRead, VerbFault> {
+        ServiceInvoker::read_loop(self, agent, principal).await
+    }
+
     /// **The ceiling is exactly what the service's grants answer names**,
     /// among the eight verbs (Spec 7.2, 8): a refusal or a line of another
     /// shape is an error naming why, so the hello declares the empty

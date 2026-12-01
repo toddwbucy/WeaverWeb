@@ -65,6 +65,8 @@ pub(crate) mod fake_service;
 #[cfg(test)]
 mod key_config_tests;
 #[cfg(test)]
+mod loop_asks_tests;
+#[cfg(test)]
 mod pairing_tests;
 #[cfg(test)]
 mod run_end_tests;

@@ -1203,9 +1203,13 @@ enum Asking {
 }
 
 /// **A lifecycle verb**: the roles' vocabulary without `turn`, which is a
-/// turn's and not a verb's.
+/// turn's and not a verb's, and without the loop's two lines, which are
+/// asked by frames of their own carrying the wire file or reading it back
+/// (Spec 7.4), never by the page's plain forms.
 fn lifecycle(verb: &str) -> bool {
-    verb != "turn" && VOCABULARY.contains(&verb)
+    verb != "turn"
+        && !crate::store::identity::LOOP_LINES.contains(&verb)
+        && VOCABULARY.contains(&verb)
 }
 
 #[derive(Template)]

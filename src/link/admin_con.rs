@@ -32,8 +32,8 @@ use crate::link::client::{
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{
-    FromClient, LINE_BOUND, Plane, Position, Principal, ToClient, VerbFault, VerbOutcome,
-    capability,
+    FromClient, LINE_BOUND, LaidLoop, Plane, Position, Principal, ToClient, VerbFault, VerbOutcome,
+    WireBytes, capability,
 };
 use crate::link::relay::{self, Dial, Read};
 use crate::link::service_invoker;
@@ -117,6 +117,41 @@ pub trait Invoker: Send + Sync + 'static {
         verb: &str,
         principal: &Principal,
     ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send;
+    /// **Whether the hello states `loop`** (Spec 7.4, 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 2. An invoker that
+    /// carries no loop says no, and is never sent either loop frame.
+    fn speaks_loop(&self) -> bool {
+        false
+    }
+    /// **Install the agent's wire file** (Spec 7.4), a verb ask by
+    /// `install-loop` in everything, its bytes already checked against
+    /// `sha256` by admin-con. An invoker that carries no loop answers
+    /// `not_started`.
+    fn install_loop(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no loop; install-loop did not run".into(),
+        }))
+    }
+    /// **Read the agent's wire file back** (Spec 7.4), a read as `show`
+    /// is. An invoker that carries no loop answers `not_started`.
+    fn read_loop(
+        &self,
+        _agent: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<service_invoker::LoopRead, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no loop; read-loop did not run".into(),
+        }))
+    }
 }
 
 /// **An invoker that grants nothing**: an empty `grants`, so the ceiling is
@@ -1558,9 +1593,13 @@ pub async fn run<I: Invoker>(
                 // invoker that never answers declares the empty ceiling and
                 // the hello goes on, so a hung `grants` cannot hold the
                 // link down.
+                let mut loops = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
-                        Ok(Ok(verbs)) => verbs.into_iter().collect(),
+                        Ok(Ok(verbs)) => {
+                            loops = invoker.speaks_loop();
+                            verbs.into_iter().collect()
+                        }
                         Ok(Err(e)) => {
                             tracing::warn!(
                                 "the grants ask failed ({e:#}); declaring an empty ceiling"
@@ -1611,8 +1650,10 @@ pub async fn run<I: Invoker>(
                     ceiling: Some(ceiling.into_iter().collect()),
                     // **Its hold ends at the landing of any `show` it
                     // served under it** (Spec 7.2), so a close's `show`
-                    // can be asked of it (Spec 8).
-                    capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
+                    // can be asked of it (Spec 8). **`loop` only where the
+                    // service the grants came from speaks version 2**
+                    // (Spec 7.4), read just after the grants.
+                    capabilities: Some(capabilities(loops)),
                 })
             }
         },
@@ -1719,7 +1760,22 @@ struct Ask {
     id: u64,
     verb: String,
     principal: Principal,
+    kind: AskKind,
 }
+
+/// **What an ask carries beyond its verb** (Spec 7.4): a verb's ask
+/// nothing, an install its wire file's digest and bytes, decoded and
+/// checked against each other when the frame came, a read nothing.
+enum AskKind {
+    Verb,
+    InstallLoop { sha256: String, bytes: Vec<u8> },
+    ReadLoop,
+}
+
+/// The line of a `read_loop`, which answers in a `loop` frame of its own.
+const READ_LOOP: &str = "read-loop";
+/// The line of an `install_loop`, which answers in a `verb` frame.
+const INSTALL_LOOP: &str = "install-loop";
 
 impl Ask {
     /// **A `show` asked by the server principal is served during the
@@ -2112,7 +2168,7 @@ async fn relay<I: Invoker>(
                 // only a verb whose run began is waited for.
                 if *stop.borrow() {
                     drop(permit);
-                    return (ask.id, Invocation::NotStarted(ask.verb));
+                    return (ask.id, ask.verb.clone(), Invocation::NotStarted(ask.verb));
                 }
                 // **The invocation runs to its end in a task of its own,
                 // which holds the slot until then** (Spec 7.2): at the bound
@@ -2120,12 +2176,25 @@ async fn relay<I: Invoker>(
                 // still held, so no verb runs beside it on this connection
                 // or the next.
                 *slot.running.lock().unwrap() = Some(ask.verb.clone());
+                let verb = ask.verb.clone();
                 let task = tokio::spawn({
                     let verb = ask.verb.clone();
                     let principal = ask.principal.clone();
                     let slot = slot.clone();
+                    let kind = ask.kind;
                     async move {
-                        let ran = invoker.run(&agent, &verb, &principal).await;
+                        let ran = match kind {
+                            AskKind::Verb => {
+                                invoker.run(&agent, &verb, &principal).await.map(Done::Verb)
+                            }
+                            AskKind::InstallLoop { sha256, bytes } => invoker
+                                .install_loop(&agent, &sha256, &bytes, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::ReadLoop => {
+                                invoker.read_loop(&agent, &principal).await.map(Done::Loop)
+                            }
+                        };
                         *slot.running.lock().unwrap() = None;
                         drop(permit);
                         ran
@@ -2139,7 +2208,7 @@ async fn relay<I: Invoker>(
                     })),
                     Err(_) => None,
                 };
-                (ask.id, Invocation::Ran(outcome))
+                (ask.id, verb, Invocation::Ran(outcome))
             }));
         }
         // **An ask held behind a process an earlier invocation left running
@@ -2161,8 +2230,8 @@ async fn relay<I: Invoker>(
             // seen; the door is not, so nothing written during the
             // invocation is emitted ahead of its answer.
             tokio::select! {
-                Some((id, outcome)) = in_flight.next() => {
-                    if let Err(why) = conn.send(answer(id, outcome, opts.verb_bound)).await {
+                Some((id, verb, outcome)) = in_flight.next() => {
+                    if let Err(why) = conn.send(answer(id, &verb, outcome, opts.verb_bound)).await {
                         return Ended::Lost(why);
                     }
                 }
@@ -2178,8 +2247,8 @@ async fn relay<I: Invoker>(
                     // the process it started is waited for until reaped by
                     // the orderly stop after the link closes.
                     let finished = tokio::time::timeout(opts.stop_grace, async {
-                        while let Some((id, outcome)) = in_flight.next().await {
-                            if conn.send(answer(id, outcome, opts.verb_bound)).await.is_err() {
+                        while let Some((id, verb, outcome)) = in_flight.next().await {
+                            if conn.send(answer(id, &verb, outcome, opts.verb_bound)).await.is_err() {
                                 return;
                             }
                         }
@@ -2363,37 +2432,87 @@ fn owes_show(ceiling: &BTreeSet<String>) -> bool {
 enum Invocation {
     /// The invocation's answer or fault, or `None` where it passed its
     /// bound and runs on.
-    Ran(Option<Result<VerbOutcome, VerbFault>>),
+    Ran(Option<Result<Done, VerbFault>>),
     NotStarted(String),
+}
+
+/// What an invocation answered: admin's outcome for a verb or an install,
+/// or what a read found.
+enum Done {
+    Verb(VerbOutcome),
+    Loop(service_invoker::LoopRead),
+}
+
+/// **The frame for an ask's fault, by its verb** (Spec 7.4): a read's in a
+/// `loop` frame, every other ask's in a `verb` frame.
+fn fault_frame(id: u64, verb: &str, fault: VerbFault) -> FromClient {
+    if verb == READ_LOOP {
+        FromClient::Loop {
+            id,
+            laid: None,
+            none: false,
+            outcome: None,
+            error: Some(fault),
+        }
+    } else {
+        FromClient::Verb {
+            id,
+            outcome: None,
+            error: Some(fault),
+        }
+    }
 }
 
 /// The answer frame for an invocation, or the typed reason it has none.
 /// **A verb that passed its bound answers `unknown`**: the invocation was
 /// ended, and whether admin acted before it was is not known here. **A verb
 /// declined before its run began answers `not_started`.**
-fn answer(id: u64, invocation: Invocation, bound: Duration) -> FromClient {
+fn answer(id: u64, verb: &str, invocation: Invocation, bound: Duration) -> FromClient {
+    use service_invoker::LoopRead;
     match invocation {
         Invocation::NotStarted(verb) => not_started(id, &verb),
-        Invocation::Ran(Some(Ok(outcome))) => FromClient::Verb {
+        Invocation::Ran(Some(Ok(Done::Verb(outcome)))) => FromClient::Verb {
             id,
             outcome: Some(outcome),
             error: None,
         },
-        Invocation::Ran(Some(Err(fault))) => FromClient::Verb {
+        Invocation::Ran(Some(Ok(Done::Loop(read)))) => {
+            let (laid, none, outcome) = match read {
+                LoopRead::Laid {
+                    sha256,
+                    laid,
+                    bytes,
+                } => (
+                    Some(LaidLoop {
+                        sha256,
+                        laid,
+                        bytes: WireBytes::of(&bytes),
+                    }),
+                    false,
+                    None,
+                ),
+                LoopRead::None => (None, true, None),
+                LoopRead::Refused(outcome) => (None, false, Some(outcome)),
+            };
+            FromClient::Loop {
+                id,
+                laid,
+                none,
+                outcome,
+                error: None,
+            }
+        }
+        Invocation::Ran(Some(Err(fault))) => fault_frame(id, verb, fault),
+        Invocation::Ran(None) => fault_frame(
             id,
-            outcome: None,
-            error: Some(fault),
-        },
-        Invocation::Ran(None) => FromClient::Verb {
-            id,
-            outcome: None,
-            error: Some(VerbFault {
+            verb,
+            VerbFault {
                 kind: VerbFault::UNKNOWN.into(),
                 message: format!(
                     "the invocation passed its {bound:?} bound and runs on; whether the verb took effect is unknown until the next show"
                 ),
-            }),
-        },
+            },
+        ),
     }
 }
 
@@ -2418,14 +2537,14 @@ async fn decline(conn: &Connection, ask: &Ask) {
 
 /// The `not_started` frame for an ask never invoked.
 fn not_started(id: u64, verb: &str) -> FromClient {
-    FromClient::Verb {
+    fault_frame(
         id,
-        outcome: None,
-        error: Some(VerbFault {
+        verb,
+        VerbFault {
             kind: VerbFault::NOT_STARTED.into(),
             message: format!("admin-con stopped before {verb} was invoked; it did not run"),
-        }),
-    }
+        },
+    )
 }
 
 /// **The drain before a verb** (Spec 7.2): every record the file held when
@@ -2490,6 +2609,85 @@ async fn take_incoming(
     }
 }
 
+/// **An ask queued, or answered at once** (Spec 8): outside the ceiling
+/// it is the server's own defect, answered with a typed error naming the
+/// ceiling, logged, nothing run, the connection kept; past the queue's
+/// bound it is `busy`. Every ask on the verb plane passes here, a loop's
+/// included.
+#[allow(clippy::too_many_arguments)]
+async fn admit(
+    conn: &Connection,
+    queue: &mut Asks,
+    ceiling: &BTreeSet<String>,
+    agent: &str,
+    id: u64,
+    verb: String,
+    principal: Principal,
+    kind: AskKind,
+) -> Option<Ended> {
+    let fault = if !ceiling.contains(&verb) {
+        tracing::error!(
+            "{agent}: the server asked {verb}, outside the declared ceiling; answered and not run"
+        );
+        Some(VerbFault {
+            kind: VerbFault::OUTSIDE_CEILING.into(),
+            message: format!(
+                "{verb} is outside the ceiling admin-con declared ({})",
+                if ceiling.is_empty() {
+                    "empty".to_owned()
+                } else {
+                    ceiling.iter().cloned().collect::<Vec<_>>().join(", ")
+                }
+            ),
+        })
+    } else if !(verb == "show" && principal == Principal::Server)
+        && queue
+            .waiting
+            .iter()
+            .filter(|ask| !ask.served_during_the_replay())
+            .count()
+            >= VERB_QUEUE
+    {
+        // **The bound is on ordinary asks**: a `show` the server asked is
+        // never answered `busy`, since it is what completes an admission or
+        // an opening and the server asks at most one for each, so the
+        // reserve is that one observation ask and never a second queue.
+        Some(VerbFault {
+            kind: VerbFault::BUSY.into(),
+            message: format!("admin-con holds {VERB_QUEUE} asks waiting, its bound"),
+        })
+    } else {
+        None
+    };
+    match fault {
+        Some(fault) => conn
+            .send(fault_frame(id, &verb, fault))
+            .await
+            .err()
+            .map(Ended::Lost),
+        None => {
+            queue.waiting.push_back(Ask {
+                id,
+                verb,
+                principal,
+                kind,
+            });
+            None
+        }
+    }
+}
+
+/// **The capabilities admin-con's hello states** (Spec 8): `close_show`
+/// always, and `loop` where its service speaks the operator contract's
+/// version 2 (Spec 7.4).
+fn capabilities(loops: bool) -> Vec<String> {
+    let mut names = vec![capability::CLOSE_SHOW.to_owned()];
+    if loops {
+        names.push(capability::LOOP.to_owned());
+    }
+    names
+}
+
 /// One frame from the server.
 async fn handle(
     incoming: Incoming,
@@ -2509,61 +2707,98 @@ async fn handle(
             verb,
             principal,
         }) => {
-            // **An ask outside the ceiling is the server's own defect**
-            // (Spec 8): answered with a typed error naming the ceiling,
-            // logged, nothing run, the connection kept.
-            let fault = if !ceiling.contains(&verb) {
+            // **A loop's line is asked by its own frame** (Spec 7.4): a
+            // `verb` frame naming one is the server's defect, answered and
+            // not run, since it would reach the service without the bytes
+            // or the answer an install or a read carries.
+            if verb == INSTALL_LOOP || verb == READ_LOOP {
                 tracing::error!(
-                    "{agent}: the server asked {verb}, outside the declared ceiling; answered and not run"
+                    "{agent}: the server asked {verb} in a verb frame; answered and not run"
                 );
-                Some(VerbFault {
-                    kind: VerbFault::OUTSIDE_CEILING.into(),
-                    message: format!(
-                        "{verb} is outside the ceiling admin-con declared ({})",
-                        if ceiling.is_empty() {
-                            "empty".to_owned()
-                        } else {
-                            ceiling.iter().cloned().collect::<Vec<_>>().join(", ")
-                        }
-                    ),
-                })
-            } else if !(verb == "show" && principal == Principal::Server)
-                && queue
-                    .waiting
-                    .iter()
-                    .filter(|ask| !ask.served_during_the_replay())
-                    .count()
-                    >= VERB_QUEUE
-            {
-                // **The bound is on ordinary asks**: a `show` the server
-                // asked is never answered `busy`, since it is what completes
-                // an admission or an opening and the server asks at most one
-                // for each, so the reserve is that one observation ask and
-                // never a second queue.
-                Some(VerbFault {
-                    kind: VerbFault::BUSY.into(),
-                    message: format!("admin-con holds {VERB_QUEUE} asks waiting, its bound"),
-                })
-            } else {
-                queue.waiting.push_back(Ask {
-                    id,
-                    verb,
-                    principal,
-                });
-                None
-            };
-            match fault {
-                Some(fault) => conn
-                    .send(FromClient::Verb {
-                        id,
-                        outcome: None,
-                        error: Some(fault),
-                    })
+                let fault = VerbFault {
+                    kind: VerbFault::NOT_STARTED.into(),
+                    message: format!("{verb} is asked by its own frame, never a verb frame"),
+                };
+                return conn
+                    .send(fault_frame(id, "", fault))
                     .await
                     .err()
-                    .map(Ended::Lost),
-                None => None,
+                    .map(Ended::Lost);
             }
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                verb,
+                principal,
+                AskKind::Verb,
+            )
+            .await
+        }
+        Incoming::Frame(ToClient::InstallLoop {
+            id,
+            principal,
+            sha256,
+            bytes,
+        }) => {
+            // **The bytes are checked against the digest the server named
+            // when the frame comes** (Spec 7.4), before the ask is queued:
+            // bytes that do not decode or do not match are the server's
+            // defect, answered `not_started` and never written to the
+            // service. The service checks them again, and so does the
+            // invoker before its write.
+            let checked = bytes.decode().and_then(|bytes| {
+                if crate::link::admin_service::sha256_hex(&bytes) == sha256 {
+                    Ok(bytes)
+                } else {
+                    Err("its bytes are not the digest it names")
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        INSTALL_LOOP.to_owned(),
+                        principal,
+                        AskKind::InstallLoop { sha256, bytes },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's install_loop was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the install_loop frame was malformed: {why}; install-loop did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, INSTALL_LOOP, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::ReadLoop { id, principal }) => {
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                READ_LOOP.to_owned(),
+                principal,
+                AskKind::ReadLoop,
+            )
+            .await
         }
         Incoming::Frame(other) => {
             let what = client::to_client_name(&other);

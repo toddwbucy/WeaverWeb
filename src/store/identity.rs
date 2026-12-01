@@ -26,8 +26,9 @@ use unicode_normalization::UnicodeNormalization;
 pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 
 /// **A role's verbs are drawn from this vocabulary alone**: the verbs a box
-/// rule may grant (Spec 7.2) and `turn`.
-pub const VOCABULARY: [&str; 9] = [
+/// rule may grant (Spec 7.2), `turn`, and the loop's two lines at the
+/// operator contract's version 2 (Spec 7.4; migration `0041`).
+pub const VOCABULARY: [&str; 11] = [
     "show",
     "validate",
     "load",
@@ -37,7 +38,14 @@ pub const VOCABULARY: [&str; 9] = [
     "restore",
     "force-unload",
     "turn",
+    "install-loop",
+    "read-loop",
 ];
+
+/// **The loop's two lines** (Spec 7.4): in the vocabulary and the roles,
+/// and asked by frames of their own carrying the wire file or reading it
+/// back, never as a plain lifecycle verb.
+pub const LOOP_LINES: [&str; 2] = ["install-loop", "read-loop"];
 
 /// **An enrollment token's lifetime never exceeds seven days** (design
 /// section 7), refused at the config's load and at every issue.

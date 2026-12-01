@@ -45,8 +45,8 @@ use crate::deadline::hold::{self, Point};
 use crate::deadline::{self, Passed};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
-    FromClient, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal, Refusal, SetupAsk,
-    ToClient, TurnFault, VerbFault, VerbOutcome, capability,
+    FromClient, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal, Refusal,
+    SetupAsk, ToClient, TurnFault, VerbFault, VerbOutcome, WireBytes, capability,
 };
 use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
@@ -518,6 +518,11 @@ struct LiveConnection {
     /// [`capability::CLOSE_SHOW`]. Fixed for its life, and read by the
     /// agent page's line on a state under a closed door.
     close_shows: bool,
+    /// **Whether this connection takes the loop's frames** (Spec 7.4, 8):
+    /// its hello stated [`capability::LOOP`]. Fixed for its life; a loop's
+    /// ask of a connection that did not state it is refused as outside the
+    /// ceiling, whatever the ceiling names.
+    loops: bool,
     /// **Each verb ask's record, by its ask** (Spec 2.13, 7.2): the verb
     /// asked and its first record, where the ask is audited. The
     /// connection task's own, filled before the frame enters the channel
@@ -550,6 +555,9 @@ struct Asked {
     principal: String,
     /// When the server took the ask, which a held second ask names.
     at: DateTime<Utc>,
+    /// **What an install sent**, its digest and size, which its
+    /// `loop_installed` must name (Spec 7.4); none for any other ask.
+    sent: Option<(String, usize)>,
 }
 
 /// The connection's map from an ask's id to its record.
@@ -818,6 +826,78 @@ impl std::error::Error for VerbError {}
 pub enum Act {
     Verb(String),
     Turn(TurnText),
+    /// **The agent's wire file, installed from a saved version** (Spec 7.4).
+    InstallLoop(LoopInstall),
+    /// **The agent's wire file, read back** (Spec 7.4).
+    ReadLoop,
+}
+
+/// **A saved version's wire file, to install** (Spec 7.4): the version's
+/// identity, the digest and the bytes, checked against each other when it
+/// is made. The bytes go into the frame alone, never a record, a log line
+/// or an error, and its `Debug` names their size alone.
+pub struct LoopInstall {
+    loop_id: String,
+    sha256: String,
+    bytes: Vec<u8>,
+}
+
+impl LoopInstall {
+    /// The install of the saved version `loop_id`, or why not: an identity
+    /// of another shape, bytes outside 1 to 262,144, or bytes whose digest
+    /// is not `sha256`. Checked before any record, since the console's
+    /// saved version is what names them.
+    pub fn new(loop_id: &str, sha256: &str, bytes: Vec<u8>) -> Result<Self, String> {
+        let shaped = loop_id.len() == 19
+            && loop_id.starts_with("lp-")
+            && loop_id[3..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !shaped {
+            return Err(format!("{loop_id} names no saved version"));
+        }
+        if bytes.is_empty() || bytes.len() > crate::link::admin_service::LOOP_BOUND {
+            return Err(format!(
+                "the wire file is {} bytes, outside 1 to {}",
+                bytes.len(),
+                crate::link::admin_service::LOOP_BOUND
+            ));
+        }
+        if crate::link::admin_service::sha256_hex(&bytes) != sha256 {
+            return Err(format!("the wire file's digest is not {sha256}"));
+        }
+        Ok(Self {
+            loop_id: loop_id.to_owned(),
+            sha256: sha256.to_owned(),
+            bytes,
+        })
+    }
+}
+
+impl std::fmt::Debug for LoopInstall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "LoopInstall({}, {}, {} bytes)",
+            self.loop_id,
+            self.sha256,
+            self.bytes.len()
+        )
+    }
+}
+
+/// **What a read of the loop found** (Spec 7.4), the server's digest check
+/// passed: the loop laid, none laid, or admin's refusal, which says why a
+/// load would refuse.
+#[derive(Debug, Clone)]
+pub enum LoopBack {
+    Laid {
+        sha256: String,
+        laid: String,
+        bytes: Vec<u8>,
+    },
+    None,
+    Refused(VerbOutcome),
 }
 
 /// **A turn's text, which goes into its frame and nowhere else** (Spec
@@ -841,8 +921,30 @@ impl Act {
     /// The plane the act goes on.
     fn plane(&self) -> Plane {
         match self {
-            Act::Verb(_) => Plane::Admin,
+            Act::Verb(_) | Act::InstallLoop(_) | Act::ReadLoop => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
+        }
+    }
+
+    /// **What an install sends**, its digest and size, kept with its ask so
+    /// its answer is checked against it (Spec 7.4).
+    fn sent(&self) -> Option<(String, usize)> {
+        match self {
+            Act::InstallLoop(install) => Some((install.sha256.clone(), install.bytes.len())),
+            _ => None,
+        }
+    }
+
+    /// **An install's record beside its first**: the version, the digest
+    /// and the size (Spec 7.4, 2.13).
+    fn install_record(&self) -> Option<(String, String, usize)> {
+        match self {
+            Act::InstallLoop(install) => Some((
+                install.loop_id.clone(),
+                install.sha256.clone(),
+                install.bytes.len(),
+            )),
+            _ => None,
         }
     }
 
@@ -852,14 +954,17 @@ impl Act {
         match self {
             Act::Verb(verb) => verb,
             Act::Turn(_) => "turn",
+            Act::InstallLoop(_) => "install-loop",
+            Act::ReadLoop => "read-loop",
         }
     }
 
-    /// The verb the connection's ceiling must grant: a verb's alone.
+    /// The verb the connection's ceiling must grant: a verb's, or a loop's
+    /// line; none for a turn.
     fn ceilinged(&self) -> Option<&str> {
         match self {
-            Act::Verb(verb) => Some(verb),
             Act::Turn(_) => None,
+            _ => Some(self.granted()),
         }
     }
 
@@ -875,6 +980,20 @@ impl Act {
                 },
             },
             Act::Turn(TurnText(text)) => ToClient::Turn { id, text },
+            Act::InstallLoop(LoopInstall { sha256, bytes, .. }) => ToClient::InstallLoop {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                bytes: WireBytes::of(&bytes),
+            },
+            Act::ReadLoop => ToClient::ReadLoop {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+            },
         }
     }
 }
@@ -908,6 +1027,31 @@ impl Enqueued {
                 outcome: Some(o), ..
             }) => Ok(o),
             Ok(FromClient::Verb { error: Some(e), .. }) => Err(VerbError::Fault(e)),
+            Ok(_) => Err(VerbError::NotConnected),
+            Err(_) => Err(VerbError::Unanswered),
+        }
+    }
+
+    /// **What a read of the loop found**, or why there is none (Spec 7.4):
+    /// the frame was checked at the door, the digest included, so the bytes
+    /// decode here as they did there.
+    pub async fn loop_read(self) -> Result<LoopBack, VerbError> {
+        match self.reply.await {
+            Ok(FromClient::Loop {
+                laid: Some(laid), ..
+            }) => match laid.bytes.decode() {
+                Ok(bytes) => Ok(LoopBack::Laid {
+                    sha256: laid.sha256,
+                    laid: laid.laid,
+                    bytes,
+                }),
+                Err(why) => Err(VerbError::Server(why.to_owned())),
+            },
+            Ok(FromClient::Loop { none: true, .. }) => Ok(LoopBack::None),
+            Ok(FromClient::Loop {
+                outcome: Some(o), ..
+            }) => Ok(LoopBack::Refused(o)),
+            Ok(FromClient::Loop { error: Some(e), .. }) => Err(VerbError::Fault(e)),
             Ok(_) => Err(VerbError::NotConnected),
             Err(_) => Err(VerbError::Unanswered),
         }
@@ -1840,6 +1984,18 @@ impl Listener {
             .map(|c| c.heard.lock().unwrap().elapsed())
     }
 
+    /// **Whether the agent's admin connection takes the loop's frames**
+    /// (Spec 7.4, 8): its hello stated [`capability::LOOP`], which admin-con
+    /// states only where its service speaks the operator contract's version
+    /// 2. `None` where no admitted admin connection stands; a page reads
+    /// `false` as the loop "not here yet" on that agent.
+    pub fn takes_loops(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.loops)
+    }
+
     /// **Whether a close of the agent's trace door asks `show`** (Spec 7.2,
     /// 8): the live admin connection's ceiling grants it and its hello
     /// stated [`capability::CLOSE_SHOW`]; `None` where no admitted admin
@@ -2384,6 +2540,38 @@ impl Listener {
             .await
     }
 
+    /// **A person's install of a saved loop** (Spec 7.4, 2.13), admitted,
+    /// asked through the same held ask as a verb, and admin's answer awaited
+    /// without a bound: `install-loop` must be in the person's grants on the
+    /// agent and in the connection's ceiling, and the connection must have
+    /// stated `loop`.
+    pub async fn install_loop_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        install: LoopInstall,
+    ) -> Result<VerbOutcome, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::InstallLoop(install))
+            .await?
+            .answer()
+            .await
+    }
+
+    /// **A person's read of the loop** (Spec 7.4, 2.13), on the same terms
+    /// with `read-loop`, its answer awaited without a bound.
+    pub async fn read_loop_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+    ) -> Result<LoopBack, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::ReadLoop)
+            .await?
+            .loop_read()
+            .await
+    }
+
     /// **A person's turn** (Spec 7.1, 2.13), admitted, placed through the
     /// same held ask as a verb, and its close awaited without a bound. **No
     /// deadline on the close**: the gate serializes turns and a queued turn
@@ -2617,6 +2805,7 @@ impl Inner {
                             first: first.clone(),
                             principal: "server".to_owned(),
                             at: Utc::now(),
+                            sent: None,
                         },
                     );
                     (
@@ -2711,6 +2900,8 @@ impl Inner {
         // carries.
         let granted = act.granted().to_owned();
         let verb = granted.as_str();
+        let sent = act.sent();
+        let install = act.install_record();
         let reserved = self.reserve(agent, plane).await;
         // **One deadline from the place to the commit** (6b1's rule: nothing
         // waits unboundedly on the store), an instant read at each await.
@@ -2840,6 +3031,34 @@ impl Inner {
             // which answers the first `failed` where it landed.
             Err(_) => return Err(stalled("the first record")),
         };
+        // **An install's record beside its first, before its frame** (Spec
+        // 7.4, 2.13): the version, the digest and the size, never the text.
+        // One that cannot be written sends nothing, the guard answering the
+        // first `failed`.
+        if let (Some((loop_id, sha256, bytes)), Some(first)) = (&install, &unsent.first) {
+            let recorded = deadline::before(
+                self.store.record_loop_install(
+                    first,
+                    agent,
+                    &asker.person_id,
+                    loop_id,
+                    sha256,
+                    *bytes,
+                ),
+                deadline,
+            )
+            .await;
+            match recorded {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    tracing::error!(
+                        "{agent}: the record of a person's install-loop could not be written, nothing asked: {e:#}"
+                    );
+                    return Err(VerbError::Audit);
+                }
+                Err(Passed) => return Err(stalled("the install's record")),
+            }
+        }
         #[cfg(test)]
         self.pause_at(AskPoint::UnderHold).await;
         let Slot::Reserved(Reserved {
@@ -2871,6 +3090,7 @@ impl Inner {
                             first: Some(first.clone()),
                             principal: asker.person_id.clone(),
                             at,
+                            sent: sent.clone(),
                         },
                     );
                     (conn.pending.clone(), conn.asks.clone())
@@ -3006,6 +3226,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "outside the connection's ceiling".into(),
+            ));
+        }
+        // **A loop's line only of a connection that stated `loop`** (Spec
+        // 7.4, 8): one that did not would take its frame as a protocol
+        // fault, so the ask is refused here as outside what it carries.
+        if crate::store::identity::LOOP_LINES.contains(&verb) && !conn.loops {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the loop capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -3665,6 +3897,7 @@ async fn ask_show(
             first: Some(first),
             principal: "server".to_owned(),
             at: Utc::now(),
+            sent: None,
         },
     );
     unsent.asks = Some(asks.clone());
@@ -3692,6 +3925,98 @@ async fn reask_at(due: Option<tokio::time::Instant>) {
 enum Answer {
     Outcome(VerbOutcome),
     Fault(VerbFault),
+}
+
+/// **A read of the loop's answer, classified once at the door** (Spec
+/// 7.4): the loop laid, its bytes checked against its digest and its header
+/// judged; none laid; or admin's refusal or a fault, classified as a verb's
+/// answer is.
+enum LoopAnswer {
+    Laid(LaidLoop),
+    None,
+    Verb(Answer),
+}
+
+impl LoopAnswer {
+    /// **The door for a `loop` frame**: exactly one of the four members, a
+    /// laid loop whose bytes decode within the contract's bound, whose
+    /// digest is their own and whose `laid` is a UTC time, and an outcome
+    /// that is admin's refusal (exit 1) naming `read-loop` and the
+    /// connection's agent. **The server checks the digest again** against
+    /// what admin-con carried, as admin-con checked it against the service.
+    fn of(
+        laid: Option<LaidLoop>,
+        none: bool,
+        outcome: Option<VerbOutcome>,
+        error: Option<VerbFault>,
+        agent: &str,
+    ) -> Result<Self, &'static str> {
+        match (laid, none, outcome, error) {
+            (Some(laid), false, None, None) => {
+                let bytes = laid.bytes.decode()?;
+                let header = crate::link::admin_service::LoopHeader {
+                    length: bytes.len() as u64,
+                    sha256: laid.sha256.clone(),
+                    laid: laid.laid.clone(),
+                };
+                if header.judge().is_err() {
+                    return Err("its laid loop frames nothing the contract admits");
+                }
+                if crate::link::admin_service::sha256_hex(&bytes) != laid.sha256 {
+                    return Err("its laid loop's bytes are not the digest it names");
+                }
+                Ok(LoopAnswer::Laid(laid))
+            }
+            (None, true, None, None) => Ok(LoopAnswer::None),
+            (None, false, outcome, error) => {
+                let answer = Answer::of(outcome, error, "read-loop", agent)?;
+                if let Answer::Outcome(outcome) = &answer
+                    && outcome.exit_code != Some(1)
+                {
+                    return Err(
+                        "its outcome is not admin's refusal, the one outcome a read carries",
+                    );
+                }
+                Ok(LoopAnswer::Verb(answer))
+            }
+            _ => Err("it carries more than one of a loop, none, an outcome and a fault"),
+        }
+    }
+
+    /// **The read's outcome record, as `show`'s** (Spec 7.4, 2.13): a loop
+    /// or none is `ok`; admin's refusal and a fault as a verb's answer.
+    fn audited(&self) -> Option<bool> {
+        match self {
+            LoopAnswer::Laid(_) | LoopAnswer::None => Some(true),
+            LoopAnswer::Verb(answer) => answer.audited(),
+        }
+    }
+
+    /// What the read raises: nothing for what it found, and for admin's
+    /// refusal or a fault what a verb's would (Spec 2.14).
+    fn raised(&self) -> Option<Raised> {
+        match self {
+            LoopAnswer::Laid(_) | LoopAnswer::None => None,
+            LoopAnswer::Verb(answer) => answer.raised("read-loop"),
+        }
+    }
+
+    /// The asker's answer, the one classification as a frame.
+    fn into_frame(self, id: u64) -> FromClient {
+        let (laid, none, outcome, error) = match self {
+            LoopAnswer::Laid(laid) => (Some(laid), false, None, None),
+            LoopAnswer::None => (None, true, None, None),
+            LoopAnswer::Verb(Answer::Outcome(outcome)) => (None, false, Some(outcome), None),
+            LoopAnswer::Verb(Answer::Fault(fault)) => (None, false, None, Some(fault)),
+        };
+        FromClient::Loop {
+            id,
+            laid,
+            none,
+            outcome,
+            error,
+        }
+    }
 }
 
 impl Answer {
@@ -3728,6 +4053,29 @@ impl Answer {
             }
             (None, Some(fault)) => Ok(Answer::Fault(fault)),
             _ => Err("it carries both an outcome and a fault, or neither"),
+        }
+    }
+
+    /// **An install's answer names what was sent** (Spec 7.4): where the ask
+    /// sent a wire file, admin's `loop_installed` names its digest and its
+    /// size, or the answer is outside the contract's shape for that ask.
+    /// The server's own check, after admin-con's and the service's.
+    fn as_sent(&self, sent: Option<&(String, usize)>) -> Result<(), &'static str> {
+        let (Some((sha256, size)), Answer::Outcome(outcome)) = (sent, self) else {
+            return Ok(());
+        };
+        if outcome.exit_code != Some(0) {
+            return Ok(());
+        }
+        let answer = outcome.answer.as_ref();
+        let named = |key: &str| answer.and_then(|a| a.get(key));
+        let installed = named("kind").and_then(|k| k.as_str()) == Some("loop_installed")
+            && named("sha256").and_then(|s| s.as_str()) == Some(sha256.as_str())
+            && named("bytes").and_then(|b| b.as_u64()) == Some(*size as u64);
+        if installed {
+            Ok(())
+        } else {
+            Err("its loop_installed does not name the digest and size sent")
         }
     }
 
@@ -5488,6 +5836,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
+    // **The loop's frames go only to an admin-con that states `loop`**
+    // (Spec 7.4, 8).
+    let loops = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::LOOP));
 
     let incarnation = (inner.epoch << 32) | inner.next_incarnation.fetch_add(1, Ordering::Relaxed);
     let pending = Arc::new(Mutex::new(HashMap::new()));
@@ -5541,6 +5895,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         ready: false,
                         ceiling: ceiling.clone(),
                         close_shows,
+                        loops,
                         asks: asks.clone(),
                         claims: Arc::new(Mutex::new(HashMap::new())),
                         person_slots: Arc::new(tokio::sync::Semaphore::new(PERSON_SLOTS)),
@@ -5901,6 +6256,75 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     }
                     resolve(&pending, id, answer.into_frame(id));
                 }
+                (
+                    Plane::Admin,
+                    FromClient::Loop {
+                        id,
+                        laid,
+                        none,
+                        outcome,
+                        error,
+                    },
+                ) => {
+                    // **A read's answer is checked once, here at the door**
+                    // (Spec 7.4), against the contract and the ask it
+                    // answers, as a verb's is: an answer to no read, or of
+                    // another shape, or whose bytes are not their digest, is
+                    // the peer's protocol violation, refused as malformed,
+                    // its first left with no outcome and its ask in flight.
+                    let asked = asks.lock().unwrap().remove(&id);
+                    let checked = match asked {
+                        None => Err("it answers no ask"),
+                        Some(asked) if asked.verb != "read-loop" => {
+                            asks.lock().unwrap().insert(id, asked);
+                            Err("it answers an ask that is not a read of the loop")
+                        }
+                        Some(asked) => {
+                            match LoopAnswer::of(laid, none, outcome, error, &agent.name) {
+                                Ok(answer) => Ok((asked, answer)),
+                                Err(why) => {
+                                    asks.lock().unwrap().insert(id, asked);
+                                    Err(why)
+                                }
+                            }
+                        }
+                    };
+                    let (asked, answer) = match checked {
+                        Ok(checked) => checked,
+                        Err(why) => {
+                            tracing::warn!(
+                                "link from {peer}: {} (admin) answered read {id} outside the contract's shape ({why}), refused",
+                                agent.agent_id
+                            );
+                            send(
+                                &tx,
+                                ToClient::Refusal {
+                                    reason: Refusal::Malformed,
+                                },
+                            )
+                            .await;
+                            reason = "refused as malformed";
+                            break;
+                        }
+                    };
+                    // **Audited as `show` is** (Spec 7.4): its outcome when
+                    // the answer lands, written whatever closes the
+                    // connection, as a verb's is. A read lands nothing.
+                    if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
+                        inner.record_outcome(&agent.agent_id, first, ok).await;
+                    }
+                    if let Some(raised) = answer.raised() {
+                        inner.alerts.raise(failure_of(
+                            &agent.agent_id,
+                            plane,
+                            "read-loop",
+                            asked.first,
+                            asked.principal,
+                            raised,
+                        ));
+                    }
+                    resolve(&pending, id, answer.into_frame(id));
+                }
                 (Plane::Admin, FromClient::Verb { id, outcome, error }) => {
                     // **An answer's shape is checked once, here at the door,
                     // against the contract and the ask it answers** (Spec
@@ -5919,7 +6343,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     let asked = asks.lock().unwrap().remove(&id);
                     let checked = match asked {
                         None => Err("it answers no ask"),
-                        Some(asked) => match Answer::of(outcome, error, &asked.verb, &agent.name) {
+                        Some(asked) => match Answer::of(outcome, error, &asked.verb, &agent.name)
+                            .and_then(|answer| answer.as_sent(asked.sent.as_ref()).map(|()| answer))
+                        {
                             Ok(answer) => Ok((asked.first, asked.principal, asked.verb, answer)),
                             Err(why) => {
                                 asks.lock().unwrap().insert(id, asked);
@@ -6664,6 +7090,7 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::CaughtUp => "caught_up",
         FromClient::Turn { .. } => "turn",
         FromClient::Verb { .. } => "verb",
+        FromClient::Loop { .. } => "loop",
         FromClient::Door { .. } => "door",
         FromClient::Event { .. } => "event",
         FromClient::Entry { .. } => "entry",

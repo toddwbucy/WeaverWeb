@@ -49,6 +49,12 @@ pub(super) async fn store() -> Option<Store> {
 /// on it, enabled, with a session opened on a passkey of theirs. The rows
 /// are written directly, a fixture's alone; no name is a real one.
 pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
+    person_as(store, agent, Some("operator")).await
+}
+
+/// **A person holding `role` on the agent, or no grant on it**, enabled,
+/// with a session opened on a passkey of theirs; written as `operator`'s.
+pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>) -> Asker {
     let tag = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("lab-{tag}");
     let person_id: String = sqlx::query_scalar(
@@ -77,12 +83,15 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
     .fetch_one(&store.pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO role_grant (person_id, role, agent_id) VALUES ($1, 'operator', $2)")
-        .bind(&person_id)
-        .bind(agent.as_str())
-        .execute(&store.pool)
-        .await
-        .unwrap();
+    if let Some(role) = role {
+        sqlx::query("INSERT INTO role_grant (person_id, role, agent_id) VALUES ($1, $2, $3)")
+            .bind(&person_id)
+            .bind(role)
+            .bind(agent.as_str())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
     Asker {
         session_id,
         person_id,

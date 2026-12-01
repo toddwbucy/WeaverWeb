@@ -1,5 +1,6 @@
 //! conforms: web-the-service-socket-bounds-every-line
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
+//! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent
@@ -8,10 +9,11 @@
 //! from a position, and for the admin log's lines, and invokes nothing
 //! itself.
 //!
-//! **Each connection opens at a version the caller names**: version 2, which
-//! adds `install_loop` and `loop` (the contract's section 8.9), or version 1,
-//! the eight verbs alone, for a service that speaks no other (Spec 7.4). The
-//! connection keeps the version it opened at.
+//! **Each connection opens at a version the caller names**: version 3, which
+//! adds `gate_request` and `gate_adopt` (the contract's section 8.11);
+//! version 2, which adds `install_loop` and `loop` (section 8.9); or version
+//! 1, the eight verbs alone, for a service that speaks no later one (Spec
+//! 7.4). The connection keeps the version it opened at.
 //!
 //! **A loop's bytes travel raw beside their line** (section 8.9): an
 //! `install_loop` line naming `length` and `sha256`, then exactly `length`
@@ -46,13 +48,20 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 2, the
-/// loop in and out (section 8.9).
-pub const VERSION: u64 = 2;
+/// **The contract version this connector opens at** (section 8.2): 3,
+/// gate-con's enrollment (section 8.11) beside the loop.
+pub const VERSION: u64 = 3;
+
+/// **The version that carries the loop in and out** (section 8.9).
+pub const LOOP_VERSION: u64 = 2;
 
 /// **The version a service that speaks no later one is opened at**: the
 /// eight verbs alone (Spec 7.4).
 pub const FIRST_VERSION: u64 = 1;
+
+/// **The longest answer a `gate_adopt` frame carries**, 64 KiB, the bound
+/// `gate-con adopt` reads its answer within (section 8.11).
+pub const GATE_ANSWER_BOUND: usize = 65_536;
 
 /// **The longest wire file a loop's frame carries**, 256 KiB, the root
 /// program's bound (section 8.9).
@@ -150,12 +159,20 @@ pub mod word {
 /// answer lists them after the eight.
 pub const LOOP_LINES: [&str; 2] = ["install-loop", "read-loop"];
 
-/// **The lines a grants answer may name at `version`**: the eight, and at 2
-/// the two of the loop after them (section 8.3).
+/// **The two lines version 3 adds** (section 8.11), in the order a grants
+/// answer lists them after the ten.
+pub const GATE_LINES: [&str; 2] = ["gate-request", "gate-adopt"];
+
+/// **The lines a grants answer may name at `version`**: the eight, at 2 the
+/// two of the loop after them, and at 3 the two of gate-con's enrollment
+/// after those (section 8.3).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
-    if version >= VERSION {
+    if version >= LOOP_VERSION {
         lines.extend(LOOP_LINES);
+    }
+    if version >= VERSION {
+        lines.extend(GATE_LINES);
     }
     lines
 }
@@ -240,6 +257,19 @@ pub enum Ask {
     },
     /// **The loop read back** (section 8.9), at version 2.
     Loop {
+        principal: Principal,
+    },
+    /// **Gate-con's key and certificate request made** (section 8.11), at
+    /// version 3.
+    GateRequest {
+        principal: Principal,
+    },
+    /// **The console's answer adopted into gate-con's config** (section
+    /// 8.11), at version 3: the line, then exactly `length` raw bytes whose
+    /// digest is `sha256`.
+    GateAdopt {
+        length: u64,
+        sha256: String,
         principal: Principal,
     },
 }

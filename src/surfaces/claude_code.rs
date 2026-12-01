@@ -43,7 +43,7 @@ use crate::store::Store;
 use crate::store::audit::Target;
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
-use crate::surfaces::gate::Policy;
+use crate::surfaces::gate::{Policy, Session};
 
 /// The one path of this surface.
 pub const ASK_PATH: &str = "/admin/claude-code/ask";
@@ -90,6 +90,7 @@ pub fn mark_mounted() {
 
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
+        .merge(super::loop_draft::routes(seams.clone()))
         .route(
             ASK_PATH,
             post(
@@ -228,6 +229,29 @@ pub(crate) async fn asked(
     ask: ConsoleAsk,
     draw: impl FnOnce(Answer) -> Response + Send + 'static,
 ) -> Response {
+    asked_then(store, seams, headers, ask, move |_, _, answer| {
+        Box::pin(async move { draw(answer) })
+    })
+    .await
+}
+
+/// **[`asked`], its answer handed on**: the same order and records, and
+/// then `then` with the session, the ask's identity and the service's
+/// answer, so a write that follows the ask, a draft saved as a loop
+/// (Spec 7.4), runs inside the ask's bounded step and can name it.
+pub(crate) async fn asked_then(
+    store: Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    ask: ConsoleAsk,
+    then: impl FnOnce(
+        Session,
+        String,
+        Answer,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
+    + Send
+    + 'static,
+) -> Response {
     let mut row = match row_of(&ask) {
         Ok(row) => row,
         Err((status, why)) => return bad(status, why),
@@ -354,7 +378,7 @@ pub(crate) async fn asked(
             )
                 .into_response();
         }
-        draw(answer)
+        then(session, ask_id, answer).await
     })
     .await
 }

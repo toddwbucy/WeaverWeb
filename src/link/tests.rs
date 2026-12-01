@@ -37,6 +37,38 @@ pub(super) fn serial() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+/// **A saved version of the agent's loop holding `bytes`, as an install of
+/// it** (Spec 6.3, 7.4): an install names a saved version of the agent's
+/// by migration `0045`'s trigger, and the link's tests share one store, so
+/// each version is minted its own `lp-` identity, saved by `person` at the
+/// head's number plus one. The bytes must be a text the Loop page saves:
+/// UTF-8, no NUL, 1 to 262,144 bytes.
+pub(super) async fn saved_install(
+    store: &Store,
+    agent: &AgentId,
+    person: &str,
+    bytes: &[u8],
+) -> super::listener::LoopInstall {
+    let text = std::str::from_utf8(bytes).expect("a saved loop is UTF-8");
+    let loop_id = store.mint_key("lp").await.unwrap();
+    let sha256 = crate::store::loop_text::digest(text);
+    sqlx::query(
+        "INSERT INTO agent_loop (loop_id, agent_id, version, text, bytes, sha256, saved_by) \
+         SELECT $1, $2, coalesce((SELECT max(version) FROM agent_loop WHERE agent_id = $2), 0) + 1, \
+         $3, $4, $5, $6",
+    )
+    .bind(&loop_id)
+    .bind(agent.as_str())
+    .bind(text)
+    .bind(i32::try_from(bytes.len()).unwrap())
+    .bind(&sha256)
+    .bind(person)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    super::listener::LoopInstall::new(&loop_id, &sha256, bytes.to_vec()).unwrap()
+}
+
 pub(super) async fn store() -> Option<Store> {
     let Ok(url) = std::env::var("DATABASE_URL") else {
         eprintln!("skipped: DATABASE_URL is not set, and the register is tested against a schema");
@@ -49,6 +81,12 @@ pub(super) async fn store() -> Option<Store> {
 /// on it, enabled, with a session opened on a passkey of theirs. The rows
 /// are written directly, a fixture's alone; no name is a real one.
 pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
+    person_as(store, agent, Some("operator")).await
+}
+
+/// **A person holding `role` on the agent, or no grant on it**, enabled,
+/// with a session opened on a passkey of theirs; written as `operator`'s.
+pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>) -> Asker {
     let tag = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("lab-{tag}");
     let person_id: String = sqlx::query_scalar(
@@ -77,12 +115,15 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
     .fetch_one(&store.pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO role_grant (person_id, role, agent_id) VALUES ($1, 'operator', $2)")
-        .bind(&person_id)
-        .bind(agent.as_str())
-        .execute(&store.pool)
-        .await
-        .unwrap();
+    if let Some(role) = role {
+        sqlx::query("INSERT INTO role_grant (person_id, role, agent_id) VALUES ($1, $2, $3)")
+            .bind(&person_id)
+            .bind(role)
+            .bind(agent.as_str())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
     Asker {
         session_id,
         person_id,
@@ -3848,4 +3889,316 @@ async fn a_setup_report_naming_the_stage_drives_is_refused_malformed() {
     let mut fake = lab.connect(&karl.admin).await;
     fake.send_line(&pairing).await;
     fake.expect_refusal(Refusal::NoSetup).await;
+}
+
+/// The row's loop that ran, polled until it reads `want` (the member and
+/// whether its date is set), or fail with what it read.
+async fn loop_ran_reads(lab: &Lab, id: &AgentId, want: (Option<&str>, bool)) {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let (member, at) = lab.store.loop_ran(id).await.unwrap();
+        if (member.as_deref(), at.is_some()) == want {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the loop that ran never read {want:?}: {member:?} {at:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// One `show` asked of the agent and answered with `outcome`: every `show`
+/// the fake receives meanwhile is answered with it, the admission's own
+/// among them, so the ask returns whichever came first.
+async fn shown(lab: &Lab, admin: &mut Fake, agent: &AgentId, outcome: VerbOutcome) {
+    let listener = lab.listener.clone();
+    let asked = agent.clone();
+    let mut ask = tokio::spawn(async move { listener.verb(&asked, "show").await });
+    loop {
+        tokio::select! {
+            done = &mut ask => {
+                done.unwrap().unwrap();
+                return;
+            }
+            frame = admin.recv() => match frame {
+                Some(ToClient::Verb { id, verb, .. }) if verb == "show" => {
+                    admin
+                        .send(FromClient::Verb { id, outcome: Some(outcome.clone()), error: None })
+                        .await;
+                }
+                Some(_) => {}
+                None => panic!("the link closed before the show was answered"),
+            },
+        }
+    }
+}
+
+/// **Which loop ran is the `composer` wherever the tuple is written with a
+/// load** (Spec 2.12, 6.3; the Planner's ruling of 2026-11-26): a replayed
+/// load writes nothing; a live load naming the compiled loop writes
+/// `compiled` with the event's date, one naming the wires writes their
+/// digest, one holding `file` and no digest of the shape clears the member
+/// and keeps a date; a `show` whose `load` holds a wires' `composer` moves
+/// it, a `show` at rest leaves it, a `show` whose `composer` holds `file`
+/// and no digest clears it; an unload leaves it.
+///
+/// Perturbations, each measured 2026-11-26: write from a replayed load
+/// (drop `!behind` from the load arm), and the backfill moves the member;
+/// read a `file` with no digest as compiled, and that load reads
+/// `compiled`; write the member on a cleared tuple, and the `show` at rest
+/// clears it.
+///
+/// conforms: web-the-loop-that-ran-is-the-composer-where-the-tuple-is-written
+#[tokio::test]
+async fn which_loop_ran_is_the_composer_where_the_tuple_is_written() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
+    let wires = "ab".repeat(32);
+    let other = "cd".repeat(32);
+    let load = |seq: u64, composer: serde_json::Value| {
+        trace_event(
+            seq,
+            "load",
+            json!({"declaration": format!("sha-{seq}"), "composer": composer}),
+        )
+    };
+    // Behind the boundary: history, never the row.
+    admin
+        .send(FromClient::Event {
+            position: position(50),
+            replayed: true,
+            event: load(
+                1,
+                json!({"binary": "worker", "file": "loop.py", "sha256": wires}),
+            ),
+        })
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    admin.send(FromClient::CaughtUp).await;
+
+    let live = |offset: u64, event: TraceEvent| FromClient::Event {
+        position: position(offset),
+        replayed: false,
+        event,
+    };
+    // **The replay's check waits on a landing, never a sleep**: a live
+    // event that writes no member lands after the replayed load, and only
+    // then is the member read.
+    admin
+        .send(live(100, trace_event(9, "turn.started", json!({}))))
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    lab.wait_for(&karl.id, "active from the live turn's start", |a| {
+        a.load_state.as_deref() == Some("active")
+    })
+    .await;
+    assert_eq!(
+        lab.store.loop_ran(&karl.id).await.unwrap(),
+        (None, None),
+        "the replayed load wrote no member"
+    );
+    admin
+        .send(live(101, load(2, json!({"binary": "worker"}))))
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    loop_ran_reads(&lab, &karl.id, (Some("compiled"), true)).await;
+    let (_, at) = lab.store.loop_ran(&karl.id).await.unwrap();
+    assert_eq!(
+        at.unwrap().timestamp_millis(),
+        WALL_MS + 2,
+        "the event's date"
+    );
+
+    admin
+        .send(live(
+            102,
+            load(
+                3,
+                json!({"binary": "worker", "file": "loop.py", "sha256": wires}),
+            ),
+        ))
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    loop_ran_reads(&lab, &karl.id, (Some(&wires), true)).await;
+
+    admin
+        .send(live(
+            103,
+            load(4, json!({"binary": "worker", "file": "loop.py"})),
+        ))
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    loop_ran_reads(&lab, &karl.id, (None, true)).await;
+
+    shown(
+        &lab,
+        &mut admin,
+        &karl.id,
+        show_answer(
+            "karl",
+            "idle",
+            Some(json!({"artifact": "a-1", "composer": {"binary": "worker", "file": "/w/loop.py", "sha256": other}})),
+        ),
+    )
+    .await;
+    loop_ran_reads(&lab, &karl.id, (Some(&other), true)).await;
+
+    shown(
+        &lab,
+        &mut admin,
+        &karl.id,
+        show_answer("karl", "unloaded", None),
+    )
+    .await;
+    lab.wait_for(&karl.id, "unloaded from the show", |a| {
+        a.load_state.as_deref() == Some("unloaded")
+    })
+    .await;
+    assert_eq!(
+        lab.store.loop_ran(&karl.id).await.unwrap().0.as_deref(),
+        Some(other.as_str()),
+        "a show at rest leaves the last load's loop"
+    );
+
+    shown(
+        &lab,
+        &mut admin,
+        &karl.id,
+        show_answer(
+            "karl",
+            "idle",
+            Some(
+                json!({"artifact": "a-2", "composer": {"binary": "worker", "file": "/w/loop.py"}}),
+            ),
+        ),
+    )
+    .await;
+    loop_ran_reads(&lab, &karl.id, (None, true)).await;
+
+    admin
+        .send(live(104, load(5, json!({"binary": "worker"}))))
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    loop_ran_reads(&lab, &karl.id, (Some("compiled"), true)).await;
+    admin
+        .send(live(105, trace_event(6, "unload", json!({}))))
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    lab.wait_for(&karl.id, "unloaded from the event", |a| {
+        a.load_state.as_deref() == Some("unloaded")
+    })
+    .await;
+    assert_eq!(
+        lab.store.loop_ran(&karl.id).await.unwrap().0.as_deref(),
+        Some("compiled"),
+        "an unload leaves the last load's loop"
+    );
+}
+
+/// **The loop that ran's date** (Spec 2.12; the Planner's decision of
+/// 2026-11-26): a live load event writes the member and its date always; a
+/// `show` answer holding `load` writes the member and moves the date only
+/// where it changes the member, since a `show`'s date is its arrival and a
+/// connection opening a day after the load names no load of that day.
+///
+/// Perturbation: drop the change condition, and the `show` naming the same
+/// loop moves the date (measured 2026-11-26).
+///
+/// conforms: web-the-loop-that-ran-is-the-composer-where-the-tuple-is-written
+#[tokio::test]
+async fn the_loop_that_rans_date_moves_with_a_load_event_or_a_change() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
+    admin.send(FromClient::CaughtUp).await;
+    let (one, two) = ("ab".repeat(32), "cd".repeat(32));
+    let wires = |sha: &str| json!({"binary": "worker", "file": "loop.py", "sha256": sha});
+    let date = |lab: &Lab, id: &AgentId| {
+        let (store, id) = (lab.store.clone(), id.clone());
+        async move {
+            store
+                .loop_ran(&id)
+                .await
+                .unwrap()
+                .1
+                .unwrap()
+                .timestamp_millis()
+        }
+    };
+    admin
+        .send(FromClient::Event {
+            position: position(101),
+            replayed: false,
+            event: trace_event(
+                1,
+                "load",
+                json!({"declaration": "sha-1", "composer": wires(&one)}),
+            ),
+        })
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    loop_ran_reads(&lab, &karl.id, (Some(&one), true)).await;
+    assert_eq!(date(&lab, &karl.id).await, WALL_MS + 1);
+
+    shown(
+        &lab,
+        &mut admin,
+        &karl.id,
+        show_answer(
+            "karl",
+            "idle",
+            Some(json!({"artifact": "a-1", "composer": wires(&one)})),
+        ),
+    )
+    .await;
+    lab.wait_for(&karl.id, "the show's word", |a| {
+        a.state_source.as_deref() == Some("show")
+    })
+    .await;
+    assert_eq!(
+        date(&lab, &karl.id).await,
+        WALL_MS + 1,
+        "a show naming the same loop leaves the date"
+    );
+
+    shown(
+        &lab,
+        &mut admin,
+        &karl.id,
+        show_answer(
+            "karl",
+            "idle",
+            Some(json!({"artifact": "a-2", "composer": wires(&two)})),
+        ),
+    )
+    .await;
+    loop_ran_reads(&lab, &karl.id, (Some(&two), true)).await;
+    assert!(
+        date(&lab, &karl.id).await > WALL_MS + 1,
+        "a show naming another loop moves the date to its arrival"
+    );
+
+    admin
+        .send(FromClient::Event {
+            position: position(102),
+            replayed: false,
+            event: trace_event(
+                2,
+                "load",
+                json!({"declaration": "sha-2", "composer": wires(&two)}),
+            ),
+        })
+        .await;
+    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    let until = tokio::time::Instant::now() + SOON;
+    while date(&lab, &karl.id).await != WALL_MS + 2 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "a load event of the same loop never moved the date"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    loop_ran_reads(&lab, &karl.id, (Some(&two), true)).await;
 }

@@ -1,0 +1,24 @@
+{% extends "instrument.html" %}
+{% block title %}an install - weaver-web{% endblock %}
+{% block body %}
+{#- An install of a saved loop (Spec 7.4), the person's own ask, and what
+    came of gate-con after it. No inline script. -#}
+<h1>Install</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  <header><span class="stage"><b>3</b> Run</span><h2>The saved version {{ version }}</h2><span class="backing built">built</span>{% if !pending %}{% if landed %}<span class="status ok">installed</span>{% else %}<span class="status hold">not installed</span>{% endif %}{% endif %}<span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  <p>sha256 <span class="mono">{{ sha256 }}</span>, {{ bytes }} bytes.</p>
+  {%- if pending %}
+  <p>The install runs on past the page's wait: its outcome is written when admin answers, and Read back shows what is laid.</p>
+  {%- else %}
+  <p class="answer">{{ answer }}</p>
+  <p class="gate">{{ gate }}</p>
+  {%- endif %}
+  </div>
+  <footer>An install changes no running agent: the next load composes with what it laid.</footer>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}/loop">Back to the loop page</a></p>
+</div>
+{% endblock %}

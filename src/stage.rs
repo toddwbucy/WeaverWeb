@@ -42,6 +42,73 @@ const SERVER_TEMPLATE: &str = include_str!("../install/units/weaver-web.service.
 const GATE_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.service.in");
 const ADMIN_TEMPLATE: &str = include_str!("../install/units/weaver-web-admin-con@.service.in");
 
+/// **Claude Code's two units** (Spec 2.16 and 8.4): `weaver-claude`'s and
+/// `weaver-wire-test`'s, plain units on the console's machine.
+pub const CLAUDE_UNIT: &str = "weaver-claude.service";
+pub const WIRE_TEST_UNIT: &str = "weaver-wire-test.service";
+
+pub(crate) const CLAUDE_TEMPLATE: &str = include_str!("../install/units/weaver-claude.service.in");
+pub(crate) const WIRE_TEST_TEMPLATE: &str =
+    include_str!("../install/units/weaver-wire-test.service.in");
+
+/// **The parameters `weaver-claude`'s unit names**, each with no default:
+/// its account and group, the drafts group it shares with the runner's
+/// account, the programs' folder, its config, the drafts folder, its state
+/// folder and its socket's folder, the state hidden
+/// under an empty tmpfs, the server's paths made inaccessible (its config,
+/// authority, model cache and operations log), the API's published
+/// addresses and the resolver, and its three bounds.
+pub const CLAUDE_PARAMETERS: &[&str] = &[
+    "CLAUDE_ACCOUNT",
+    "CLAUDE_GROUP",
+    "DRAFTS_GROUP",
+    "BINARIES",
+    "CLAUDE_CONFIG",
+    "DRAFTS",
+    "CLAUDE_STATE",
+    "CLAUDE_SOCKET_DIR",
+    "HIDDEN_STATE",
+    "SERVER_PRIVATE",
+    "API_ADDRESSES",
+    "CLAUDE_MEMORY_MAX",
+    "CLAUDE_TASKS_MAX",
+    "CLAUDE_CPU_QUOTA",
+];
+
+/// **The parameters `weaver-wire-test`'s unit names**, each with no
+/// default: its account and group, the drafts group it reads the drafts
+/// through, the programs' folder, its config, its
+/// scratch folder and its socket's folder, the drafts folder it reads, the
+/// state hidden, the server's paths made inaccessible, and its three
+/// bounds, set tighter than `weaver-claude`'s.
+pub const WIRE_TEST_PARAMETERS: &[&str] = &[
+    "TEST_ACCOUNT",
+    "TEST_GROUP",
+    "DRAFTS_GROUP",
+    "BINARIES",
+    "TEST_CONFIG",
+    "SCRATCH",
+    "TEST_SOCKET_DIR",
+    "DRAFTS",
+    "HIDDEN_STATE",
+    "SERVER_PRIVATE",
+    "TEST_MEMORY_MAX",
+    "TEST_TASKS_MAX",
+    "TEST_CPU_QUOTA",
+];
+
+/// The rendered `weaver-claude` unit, `values` naming every one of
+/// [`CLAUDE_PARAMETERS`].
+pub fn claude_unit(values: &[(&str, &str)]) -> anyhow::Result<String> {
+    render(CLAUDE_TEMPLATE, values)
+}
+
+/// The rendered `weaver-wire-test` unit, `values` naming every one of
+/// [`WIRE_TEST_PARAMETERS`].
+pub fn wire_test_unit(values: &[(&str, &str)]) -> anyhow::Result<String> {
+    render(WIRE_TEST_TEMPLATE, values)
+}
+
 /// **The margin admin-con's stop timeout stands above its grace** (Spec
 /// 8.1), so the service manager's timeout never cuts the grace short.
 pub const STOP_MARGIN_SECS: u64 = 60;

@@ -1,0 +1,1045 @@
+//! **Claude Code's asks through the server** (`src/surfaces/claude_code.rs`,
+//! `src/claude/client.rs`, `src/store/claude.rs`; Spec 2.16): the switch
+//! off answering 404 and dialing nothing, an ask without a live admin grant
+//! refused with one record, a grant gone after the gate refused inside the
+//! ask's transaction, each ask one first record and its outcome, the
+//! message recorded whole and bounded, the credential's value in no record,
+//! and the client reading an answer at the tester's bound and refusing one
+//! past its own. The two services are fakes at their sockets that answer
+//! one line for each line asked; no test starts a service or Claude Code.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use tower::ServiceExt;
+
+use crate::admin_tests::{admin, hold, signed_in};
+use crate::claude::asks::{Answer, ConsoleAsk, TestState};
+use crate::claude::client::{ANSWER_LINE_BOUND, Client, Unanswered};
+use crate::claude::tester;
+use crate::config::ServerConfig;
+use crate::host;
+use crate::passkeys_tests::{ORIGIN, app, authenticator, passkeys};
+use crate::store::Store;
+use crate::store::read::tests::{Fresh, fresh_store};
+use crate::surfaces::admin::READ_HOLD;
+use crate::surfaces::claude_code::{ASK_PATH, Seams, routes, routes_for};
+use crate::surfaces::gate;
+
+/// A run's identity as a fake `weaver-claude` answers it.
+const RUN: &str = "cr-0123456789abcdef";
+/// A credential's value no real account holds, long enough to be found
+/// anywhere it lands.
+const VALUE: &str = "sk-ant-api03-NOT-A-REAL-KEY-claude-code-tests-7f3a9c1e5b";
+
+/// **A fake service at a socket**: each connection's one line kept, and
+/// answered with what `answer` makes of it.
+struct Fake {
+    _dir: tempfile::TempDir,
+    socket: PathBuf,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Fake {
+    async fn start(answer: impl Fn(&str) -> String + Send + Sync + 'static) -> Fake {
+        let dir = crate::test_dir::socket_dir().unwrap();
+        let socket = dir.path().join(crate::test_dir::SOCKET);
+        let listener = UnixListener::bind(&socket).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let answer = Arc::new(answer);
+        tokio::spawn({
+            let seen = seen.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (seen, answer) = (seen.clone(), answer.clone());
+                    tokio::spawn(async move {
+                        let (read, mut write) = stream.into_split();
+                        let mut line = String::new();
+                        if BufReader::new(read).read_line(&mut line).await.is_err() {
+                            return;
+                        }
+                        let line = line.trim_end().to_owned();
+                        let mut answered = answer(&line).into_bytes();
+                        answered.push(b'\n');
+                        seen.lock().unwrap().push(line);
+                        let _ = write.write_all(&answered).await;
+                    });
+                }
+            }
+        });
+        Fake {
+            _dir: dir,
+            socket,
+            seen,
+        }
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+/// `weaver-claude` as a fake: a `send` answered with a run, a status with
+/// none set, a `stop` refused, anything else with an empty listing.
+fn claude_answers(line: &str) -> String {
+    let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+    match ask["ask"].as_str().unwrap() {
+        "send" => format!(r#"{{"sent":{{"run":"{RUN}"}}}}"#),
+        "credential_status" | "credential_set" => r#"{"credential":{"state":"not_set"}}"#.into(),
+        "stop" => r#"{"refused":{"word":"not_found","message":"no such run"}}"#.into(),
+        _ => r#"{"missing":{"missing":[]}}"#.into(),
+    }
+}
+
+/// `weaver-wire-test` as a fake: every draft passes.
+fn wire_test_answers(_line: &str) -> String {
+    r#"{"tested":{"draft":"board","state":"passed","exit":0,"millis":5,"output":"","output_bytes":0}}"#
+        .into()
+}
+
+fn policy() -> gate::Policy {
+    gate::Policy {
+        origin: Some(ORIGIN.to_owned()),
+        idle: Duration::from_secs(3600),
+        absolute: Duration::from_secs(12 * 3600),
+        write_bound: Duration::from_secs(60),
+        standing: None,
+    }
+}
+
+struct Rig {
+    fresh: Fresh,
+    web: axum::Router,
+    claude: Fake,
+    wire_test: Fake,
+}
+
+async fn rig() -> Option<Rig> {
+    let fresh = fresh_store().await?;
+    let web = app(&fresh.store, Some(passkeys()));
+    Some(Rig {
+        fresh,
+        web,
+        claude: Fake::start(claude_answers).await,
+        wire_test: Fake::start(wire_test_answers).await,
+    })
+}
+
+impl Rig {
+    fn store(&self) -> &Store {
+        &self.fresh.store
+    }
+
+    /// The app with Claude Code's surface over the two fakes, as the
+    /// server mounts it where the switch is on.
+    fn surface(&self) -> axum::Router {
+        self.mounted(Some(routes(Seams {
+            policy: policy(),
+            client: Client::new(self.claude.socket.clone(), self.wire_test.socket.clone()),
+        })))
+    }
+
+    fn mounted(&self, claude_code: Option<axum::Router<Store>>) -> axum::Router {
+        let instrument = match claude_code {
+            Some(routes) => crate::surfaces::script_policy(routes),
+            None => axum::Router::new(),
+        };
+        self.web.clone().merge(gate::guard(
+            instrument.with_state(self.fresh.store.clone()),
+            policy(),
+        ))
+    }
+
+    async fn admin(&self, name: &str) -> (String, String) {
+        admin(&self.web, self.store(), &mut authenticator(), name).await
+    }
+
+    /// The person's audit records of asks: first records, `ok` outcomes,
+    /// `failed` outcomes and refusals.
+    async fn audited(&self, person: &str) -> (i64, i64, i64, i64) {
+        let count = |clause: &'static str| {
+            let query = format!(
+                "SELECT count(*) FROM audit WHERE principal = 'person' AND person_id = $1 \
+                 AND method = 'session' AND target_kind = 'ask' AND {clause}"
+            );
+            async move {
+                sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(query))
+                    .bind(person)
+                    .fetch_one(&self.store().pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        (
+            count("answers IS NULL AND refusal IS NULL").await,
+            count("outcome = 'ok'").await,
+            count("outcome = 'failed'").await,
+            count("refusal IS NOT NULL").await,
+        )
+    }
+
+    /// The asks' rows, oldest first: word, message, value's size.
+    async fn rows(&self) -> Vec<(String, Option<String>, Option<i32>)> {
+        sqlx::query_as("SELECT ask, message, value_bytes FROM claude_ask ORDER BY asked_at, ask_id")
+            .fetch_all(&self.store().pool)
+            .await
+            .unwrap()
+    }
+}
+
+/// An ask's JSON posted under a session's cookie.
+async fn ask(app: &axum::Router, body: &str, session: &str) -> (StatusCode, HeaderMap, String) {
+    let request = Request::builder()
+        .method("POST")
+        .uri(ASK_PATH)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+fn send(message: &str) -> String {
+    serde_json::json!({"ask": "send", "message": message}).to_string()
+}
+
+/// A server config read from `extra` beneath the three settings every
+/// config names.
+fn config(extra: &str) -> anyhow::Result<ServerConfig> {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let path = dir.path().join("server.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\nauthority_dir = \"/a\"\n{extra}"
+        ),
+    )
+    .unwrap();
+    ServerConfig::load(&path)
+}
+
+/// **The switch is off unless the config turns it on, and on it names
+/// both sockets, each absolute**, or the start is refused.
+#[test]
+fn the_switch_is_off_by_default_and_on_names_both_sockets() {
+    let off = config("claude_socket = \"/c\"\n").unwrap();
+    assert!(!off.claude_code);
+    assert!(off.claude_code_sockets().unwrap().is_none());
+    let on =
+        config("claude_code = true\nclaude_socket = \"/c\"\nwire_test_socket = \"/w\"\n").unwrap();
+    assert_eq!(
+        on.claude_code_sockets().unwrap(),
+        Some((PathBuf::from("/c"), PathBuf::from("/w")))
+    );
+    for (extra, named) in [
+        (
+            "claude_code = true\nwire_test_socket = \"/w\"\n",
+            "claude_socket",
+        ),
+        (
+            "claude_code = true\nclaude_socket = \"/c\"\n",
+            "wire_test_socket",
+        ),
+        (
+            "claude_code = true\nclaude_socket = \"c\"\nwire_test_socket = \"/w\"\n",
+            "claude_socket",
+        ),
+    ] {
+        let why = config(extra).unwrap_err().to_string();
+        assert!(why.contains(named), "{extra}: {why}");
+    }
+}
+
+/// **With `claude_code` off, every path of section 2.16 answers 404 and
+/// no socket is opened**, for an admin as for anyone; the same config with
+/// the switch on mounts the surface over the same sockets, and the ask
+/// reaches the service.
+#[tokio::test]
+async fn with_the_switch_off_every_path_answers_404_and_no_socket_is_opened() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let mut cfg = config("").unwrap();
+    cfg.claude_socket = Some(rig.claude.socket.clone());
+    cfg.wire_test_socket = Some(rig.wire_test.socket.clone());
+    let off = rig.mounted(routes_for(&cfg, policy()).unwrap());
+    for body in [send("hello"), r#"{"ask":"test","draft":"board"}"#.into()] {
+        let (status, _, answer) = ask(&off, &body, &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    }
+    let request = Request::builder()
+        .uri(ASK_PATH)
+        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+        .body(Body::empty())
+        .unwrap();
+    let status = off.clone().oneshot(request).await.unwrap().status();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(rig.claude.seen().is_empty(), "nothing dialed weaver-claude");
+    assert!(rig.wire_test.seen().is_empty(), "nothing dialed the tester");
+    assert_eq!(rig.audited(&ada).await, (0, 0, 0, 0), "nothing recorded");
+
+    cfg.claude_code = true;
+    let on = rig.mounted(routes_for(&cfg, policy()).unwrap());
+    let (status, _, answer) = ask(&on, &send("hello"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(rig.claude.seen().len(), 1);
+}
+
+/// **An ask from a session whose person holds no live admin grant is
+/// refused with one record**, carrying the refusal, and no socket dialed;
+/// a request with no session reaches no service either.
+#[tokio::test]
+async fn an_ask_without_the_admin_grant_is_refused_with_one_record() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (_ada, _) = rig.admin("ada").await;
+    let (bea, session) = signed_in(&rig.web, rig.store(), &mut authenticator(), "bea").await;
+    let app = rig.surface();
+    for body in [
+        send("hello"),
+        r#"{"ask":"credential_set","kind":"api_key","value":"sk-x"}"#.into(),
+        r#"{"ask":"test","draft":"board"}"#.into(),
+    ] {
+        let (status, _, answer) = ask(&app, &body, &session).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    }
+    assert_eq!(rig.audited(&bea).await, (0, 0, 0, 3), "one refusal each");
+    let (status, _, _) = ask(&app, &send("hello"), "no-such-session").await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(rig.claude.seen().is_empty() && rig.wire_test.seen().is_empty());
+    assert!(rig.rows().await.is_empty());
+}
+
+/// **A grant removed after the gate read it is refused in the ask's own
+/// transaction**: the first record stands with its `failed` outcome, no
+/// row is written and no socket is dialed.
+#[tokio::test]
+async fn a_grant_gone_after_the_gate_is_refused_and_dials_nothing() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let (bea, _) = rig.admin("bea").await;
+    let app = rig.surface();
+    let (read, release) = hold(&READ_HOLD, &ada);
+    let asked = tokio::spawn({
+        let (app, session) = (app.clone(), session.clone());
+        async move { ask(&app, &send("hello"), &session).await }
+    });
+    read.notified().await;
+    let removed = host::grant_remove(rig.store(), &ada, "admin", None, None).await;
+    assert!(removed.ok, "{}", removed.value);
+    release.notify_one();
+    let (status, _, answer) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(rig.audited(&ada).await, (1, 0, 1, 0));
+    assert!(rig.claude.seen().is_empty(), "nothing dialed");
+    assert!(rig.rows().await.is_empty(), "no row");
+    assert!(rig.store().is_admin(&bea).await.unwrap());
+}
+
+/// **Each ask is one first record and its outcome**: `ok` where the
+/// service answered, a `send`'s run kept with it; `failed` where the
+/// service refused or could not be reached; each ask to the service that
+/// serves it; a body not of the vocabulary refused before any record.
+#[tokio::test]
+async fn each_ask_is_one_first_record_and_its_outcome() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let app = rig.surface();
+
+    let (status, headers, answer) = ask(&app, &send("draft the board"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(answer.contains(RUN), "{answer}");
+    let (run_ask, run_person): (String, String) =
+        sqlx::query_as("SELECT ask_id, person_id FROM claude_run WHERE run_id = $1")
+            .bind(RUN)
+            .fetch_one(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(run_person, ada);
+    let first: String = sqlx::query_scalar(
+        "SELECT target_id FROM audit WHERE target_kind = 'ask' AND outcome = 'ok'",
+    )
+    .fetch_one(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(first, run_ask, "the outcome names the ask the run answered");
+    assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
+
+    let (status, _, answer) = ask(&app, r#"{"ask":"credential_status"}"#, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = ask(&app, r#"{"ask":"test","draft":"board"}"#, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.contains("passed"), "{answer}");
+    assert_eq!(rig.audited(&ada).await, (3, 3, 0, 0));
+    assert_eq!(rig.claude.seen().len(), 2);
+    assert_eq!(rig.wire_test.seen(), [r#"{"ask":"test","draft":"board"}"#]);
+
+    // Refused by the service: its answer carried back, the outcome failed.
+    let stop = format!(r#"{{"ask":"stop","run":"{RUN}"}}"#);
+    let (status, _, answer) = ask(&app, &stop, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.contains("not_found"), "{answer}");
+    assert_eq!(rig.audited(&ada).await, (4, 3, 1, 0));
+
+    // Not reached: not sent, the outcome failed.
+    let gone = Rig::unreachable(&rig);
+    let (status, _, answer) = ask(&gone, &send("hello"), &session).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
+    assert_eq!(rig.audited(&ada).await, (5, 3, 2, 0));
+
+    // Sent and answered with no readable line: the outcome unknown, so
+    // none is written.
+    let mute = Fake::start(|_| String::new()).await;
+    let unread = rig.mounted(Some(routes(Seams {
+        policy: policy(),
+        client: Client::new(mute.socket.clone(), mute.socket.clone()),
+    })));
+    let (status, _, answer) = ask(&unread, &send("hello"), &session).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
+    assert!(answer.contains("unknown"), "{answer}");
+    assert_eq!(mute.seen().len(), 1);
+    assert_eq!(rig.audited(&ada).await, (6, 3, 2, 0));
+
+    // Not of the vocabulary: refused before any record.
+    for body in [
+        "{",
+        r#"{"ask":"rm"}"#,
+        r#"{"ask":"send","message":"x","extra":1}"#,
+    ] {
+        let (status, _, answer) = ask(&app, body, &session).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    assert_eq!(rig.audited(&ada).await, (6, 3, 2, 0));
+    let words: Vec<String> = rig.rows().await.into_iter().map(|(w, ..)| w).collect();
+    assert_eq!(words.len(), 6);
+    for word in ["send", "credential_status", "test", "stop"] {
+        assert!(words.iter().any(|w| w == word), "{word} in {words:?}");
+    }
+}
+
+/// **A run the service acknowledged is never `failed`** where its record
+/// cannot be written: the service acted, so the outcome is left unwritten
+/// and the answer says the service acknowledged the ask and the server
+/// could not record it. The fake answers every `send` with one run, so the
+/// second's run is already kept and its write is refused.
+///
+/// Perturbation: write `failed` for a run whose record failed, as for an
+/// ask not sent, and the second send's outcome is `failed`.
+#[tokio::test]
+async fn a_run_acknowledged_and_unrecorded_is_never_failed() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let app = rig.surface();
+    let (status, _, answer) = ask(&app, &send("draft the board"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
+
+    let (status, _, answer) = ask(&app, &send("draft it again"), &session).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+    assert!(
+        answer.contains("acknowledged") && answer.contains(RUN),
+        "the answer says the service acted: {answer}"
+    );
+    assert_eq!(
+        rig.audited(&ada).await,
+        (2, 1, 0, 0),
+        "the second's first record stands with no outcome"
+    );
+    assert_eq!(rig.claude.seen().len(), 2);
+}
+
+/// **A `send` answered with a run not of its shape has an unknown
+/// outcome**, as an ask given no readable answer has: the service may have
+/// started a run, so no outcome is written and the 502 says it is unknown.
+///
+/// Perturbation: write `failed` for it, and its outcome is `failed`.
+#[tokio::test]
+async fn a_run_not_of_its_shape_is_an_unknown_outcome() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let bogus = Fake::start(|_| r#"{"sent":{"run":"bogus"}}"#.to_owned()).await;
+    let app = rig.mounted(Some(routes(Seams {
+        policy: policy(),
+        client: Client::new(bogus.socket.clone(), bogus.socket.clone()),
+    })));
+    let (status, _, answer) = ask(&app, &send("draft the board"), &session).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
+    assert!(answer.contains("unknown"), "{answer}");
+    assert_eq!(
+        rig.audited(&ada).await,
+        (1, 0, 0, 0),
+        "the first record stands with no outcome"
+    );
+}
+
+impl Rig {
+    /// The surface over two sockets nothing listens at.
+    fn unreachable(&self) -> axum::Router {
+        let gone = self.claude.socket.with_file_name("gone");
+        self.mounted(Some(routes(Seams {
+            policy: policy(),
+            client: Client::new(gone.clone(), gone),
+        })))
+    }
+}
+
+/// **A `send`'s message is recorded whole, and one past 64 KiB is refused
+/// before any record**, nothing dialed.
+#[tokio::test]
+async fn a_message_is_recorded_whole_and_one_past_its_bound_is_refused() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let app = rig.surface();
+    let whole = "m".repeat(crate::claude::run::MESSAGE_BOUND);
+    let (status, _, answer) = ask(&app, &send(&whole), &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let past = "m".repeat(crate::claude::run::MESSAGE_BOUND + 1);
+    let (status, _, answer) = ask(&app, &send(&past), &session).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].1.as_deref(),
+        Some(whole.as_str()),
+        "the message whole"
+    );
+    assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
+    assert_eq!(rig.claude.seen().len(), 1);
+}
+
+/// **No record carries the credential's value**: the service is given it,
+/// and no audit row, ask row or answer holds it; the row keeps its size.
+#[tokio::test]
+async fn no_record_carries_the_credentials_value() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let app = rig.surface();
+    let set = format!(r#"{{"ask":"credential_set","kind":"api_key","value":"{VALUE}"}}"#);
+    let (status, _, answer) = ask(&app, &set, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!answer.contains(VALUE));
+    assert!(
+        rig.claude.seen()[0].contains(VALUE),
+        "the service was given it"
+    );
+    assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
+    for table in ["audit", "claude_ask", "claude_run"] {
+        let query = format!("SELECT count(*) FROM {table} t WHERE row_to_json(t)::text LIKE $1");
+        let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .bind(format!("%{VALUE}%"))
+            .fetch_one(&rig.store().pool)
+            .await
+            .unwrap();
+        assert_eq!(found, 0, "the value in {table}");
+    }
+    let rows = rig.rows().await;
+    assert_eq!(rows[0].0, "credential_set");
+    assert_eq!(rows[0].2, Some(VALUE.len() as i32));
+}
+
+/// A client whose `weaver-claude` is `claude` and whose tester is
+/// `wire_test`.
+fn client(claude: &Path, wire_test: &Path) -> Client {
+    Client::new(claude.to_owned(), wire_test.to_owned())
+}
+
+fn test_ask() -> ConsoleAsk {
+    serde_json::from_str(r#"{"ask":"test","draft":"board"}"#).unwrap()
+}
+
+/// **The client reads a `tested` answer at the tester's own bound**: its
+/// output's kept tail every byte a control byte, each escaped to six, the
+/// line within `tester::ANSWER_BOUND` and read whole.
+#[tokio::test]
+async fn the_client_reads_an_answer_at_the_testers_bound() {
+    let tested = Answer::Tested {
+        draft: "board".into(),
+        state: TestState::Failed,
+        exit: Some(1),
+        millis: u64::MAX,
+        output: "\u{1}".repeat(tester::OUTPUT_KEPT),
+        output_bytes: u64::MAX,
+    };
+    let line = serde_json::to_string(&tested).unwrap();
+    assert!(line.len() > 6 * tester::OUTPUT_KEPT && line.len() < tester::ANSWER_BOUND);
+    let fake = Fake::start(move |_| line.clone()).await;
+    let answer = client(Path::new("/nowhere"), &fake.socket)
+        .ask(&test_ask())
+        .await
+        .unwrap();
+    match answer {
+        Answer::Tested { output, .. } => assert_eq!(output.len(), tester::OUTPUT_KEPT),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// **An answer past the client's line bound is refused, never cut**, and
+/// a socket nothing listens at is unreachable.
+#[tokio::test]
+async fn an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable() {
+    let fake = Fake::start(|_| {
+        let output = "x".repeat(ANSWER_LINE_BOUND);
+        format!(
+            r#"{{"tested":{{"draft":"board","state":"passed","exit":0,"millis":1,"output":"{output}","output_bytes":0}}}}"#
+        )
+    })
+    .await;
+    let refused = client(Path::new("/nowhere"), &fake.socket)
+        .ask(&test_ask())
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, Unanswered::TooLong), "{refused}");
+    let gone = fake.socket.with_file_name("gone");
+    let refused = client(&gone, &gone).ask(&test_ask()).await.unwrap_err();
+    assert!(matches!(refused, Unanswered::Unreachable(_)), "{refused}");
+}
+
+/// A form posted to one of the pages' paths under a session's cookie,
+/// through the page's htmx or as a bare post.
+async fn post_form(
+    app: &axum::Router,
+    uri: &str,
+    fields: &[(&str, &str)],
+    session: &str,
+    htmx: bool,
+) -> (StatusCode, String) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if htmx {
+        request = request.header("hx-request", "true");
+    }
+    let body = crate::admin_tests::form(fields);
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let cache = response.headers().get(header::CACHE_CONTROL).cloned();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        cache.as_ref().map(|v| v.as_bytes()),
+        Some(&b"no-store"[..]),
+        "{uri}: every answer of the pages is kept by no cache"
+    );
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// A page read under a session's cookie.
+async fn get_page(app: &axum::Router, uri: &str, session: &str) -> (StatusCode, String) {
+    let request = Request::builder()
+        .uri(uri)
+        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
+        .await
+        .unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// `weaver-claude` as the panel's fake: a run that wrote a draft, its
+/// test, and a note; each file's bytes; one missing primitive; and the
+/// credential's status as the test sets it.
+fn panel_answers(status: Arc<Mutex<String>>) -> impl Fn(&str) -> String + Send + Sync + 'static {
+    move |line| {
+        let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+        match ask["ask"].as_str().unwrap() {
+            "send" => format!(r#"{{"sent":{{"run":"{RUN}"}}}}"#),
+            "run" => format!(
+                r#"{{"run":{{"run":"{RUN}","state":"done","exit":0,"files":[{{"path":"board.py","size":12,"sha256":"{d}"}},{{"path":"test_board.py","size":30,"sha256":"{d}"}},{{"path":"notes.md","size":4,"sha256":null}}]}}}}"#,
+                d = "ab".repeat(32)
+            ),
+            "read" => {
+                let text = "print('<hi>')\n";
+                serde_json::json!({"file": {
+                    "path": ask["path"],
+                    "size": text.len(),
+                    "bytes": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, text),
+                }})
+                .to_string()
+            }
+            "missing" => {
+                r#"{"missing":{"missing":[{"primitive":"board_post","why":"the wire posts to the board"}]}}"#
+                    .into()
+            }
+            "stop" => r#"{"refused":{"word":"not_found","message":"no such run"}}"#.into(),
+            _ => status.lock().unwrap().clone(),
+        }
+    }
+}
+
+/// `weaver-wire-test` as the panel's fake: the draft passes, its output's
+/// tail shown of more it wrote.
+fn tested_answers(line: &str) -> String {
+    let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+    serde_json::json!({"tested": {
+        "draft": ask["draft"], "state": "passed", "exit": 0, "millis": 42,
+        "output": "ok <3 tests>", "output_bytes": 4096,
+    }})
+    .to_string()
+}
+
+/// The rig with the panel's fakes.
+async fn panel_rig(status: &Arc<Mutex<String>>) -> Option<Rig> {
+    let fresh = fresh_store().await?;
+    let web = app(&fresh.store, Some(passkeys()));
+    Some(Rig {
+        fresh,
+        web,
+        claude: Fake::start(panel_answers(status.clone())).await,
+        wire_test: Fake::start(tested_answers).await,
+    })
+}
+
+const NOT_SET: &str = r#"{"credential":{"state":"not_set"}}"#;
+
+/// **The pages stand with the switch alone, for an admin alone, and their
+/// load asks nothing**: off, both answer 404; on, a person without an
+/// admin grant is refused 403; an admin reads both, the bar naming Claude
+/// Code under IAM, and neither service is dialed.
+#[tokio::test]
+async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (_, ada) = rig.admin("ada").await;
+    let (_, bea) = signed_in(&rig.web, rig.store(), &mut authenticator(), "bea").await;
+    let (off, on) = (rig.mounted(None), rig.surface());
+    for uri in [
+        crate::surfaces::claude_code_pages::PANEL,
+        crate::surfaces::claude_code_pages::CREDENTIAL,
+    ] {
+        assert_eq!(
+            get_page(&off, uri, &ada).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+        assert_eq!(
+            get_page(&on, uri, &bea).await.0,
+            StatusCode::FORBIDDEN,
+            "{uri}"
+        );
+        let (code, page) = get_page(&on, uri, &ada).await;
+        assert_eq!(code, StatusCode::OK, "{uri}: {page}");
+        assert!(
+            page.contains(r#"<a href="/admin/claude-code" class="here">Claude Code</a>"#),
+            "{uri}: the bar names the page: {page}"
+        );
+    }
+    let (_, panel) = get_page(&on, crate::surfaces::claude_code_pages::PANEL, &ada).await;
+    for action in ["send", "run", "read", "test", "missing"] {
+        assert!(
+            panel.contains(&format!(r#"action="/admin/claude-code/{action}""#)),
+            "the panel posts {action}: {panel}"
+        );
+    }
+    let (_, credential) = get_page(&on, crate::surfaces::claude_code_pages::CREDENTIAL, &ada).await;
+    assert!(
+        credential.contains(
+            r#"hx-post="/admin/claude-code/credential/status" hx-trigger="load, submit""#
+        ),
+        "the status is the page's own post at its load: {credential}"
+    );
+    assert!(rig.claude.seen().is_empty(), "{:?}", rig.claude.seen());
+    assert!(
+        rig.wire_test.seen().is_empty(),
+        "{:?}",
+        rig.wire_test.seen()
+    );
+    assert_eq!(rig.rows().await.len(), 0, "a page's load records no ask");
+}
+
+/// **The panel's flow end to end against the two fakes**: send, the run
+/// and its files with a test offered for the draft alone, a file read as
+/// text and escaped, the draft's test with its output's tail, and the
+/// missing report; each drawn in the pane that asked, each one first
+/// record and its outcome; and a bare post drawn as the answer's page.
+#[tokio::test]
+async fn the_panels_flow_runs_end_to_end_against_the_fake_services() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (ada_id, ada) = rig.admin("ada").await;
+    let web = rig.surface();
+
+    let (code, sent) = post_form(
+        &web,
+        "/admin/claude-code/send",
+        &[
+            ("message", "draft a board wire"),
+            ("context", "board.py\n\n  notes.md \n"),
+        ],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{sent}");
+    assert!(!sent.contains("<html"), "a fragment, not a page: {sent}");
+    assert!(sent.contains(RUN) && sent.contains("sent"), "{sent}");
+    assert!(
+        sent.contains(&format!(r#"name="run" value="{RUN}""#)),
+        "{sent}"
+    );
+    let line: serde_json::Value = serde_json::from_str(&rig.claude.seen()[0]).unwrap();
+    assert_eq!(
+        line["context"],
+        serde_json::json!([{"file": "board.py"}, {"file": "notes.md"}]),
+        "one path a line, trimmed, the empty lines dropped"
+    );
+
+    let (code, run) = post_form(&web, "/admin/claude-code/run", &[("run", RUN)], &ada, true).await;
+    assert_eq!(code, StatusCode::OK, "{run}");
+    assert!(run.contains("done"), "{run}");
+    for path in ["board.py", "test_board.py", "notes.md"] {
+        assert!(
+            run.contains(&format!(r#"name="path" value="{path}""#)),
+            "{path} is offered to read: {run}"
+        );
+    }
+    assert_eq!(
+        run.matches(r#"name="draft""#).count(),
+        1,
+        "a test is offered for the draft alone: {run}"
+    );
+    assert!(run.contains(r#"name="draft" value="board""#), "{run}");
+    assert!(run.contains("past the listing's bound"), "{run}");
+    assert!(
+        !run.contains(r#"action="/admin/claude-code/stop""#),
+        "a run done offers no stop: {run}"
+    );
+
+    let (code, read) = post_form(
+        &web,
+        "/admin/claude-code/read",
+        &[("path", "board.py")],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{read}");
+    assert!(
+        read.contains("print(&#39;&#60;hi&#62;&#39;)"),
+        "the file as text, escaped: {read}"
+    );
+
+    let (code, tested) = post_form(
+        &web,
+        "/admin/claude-code/test",
+        &[("draft", "board")],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{tested}");
+    assert!(
+        tested.contains("passed") && tested.contains("42 ms"),
+        "{tested}"
+    );
+    assert!(tested.contains("ok &#60;3 tests&#62;"), "{tested}");
+    assert!(tested.contains("of the 4.00 KiB it wrote"), "{tested}");
+    assert_eq!(rig.wire_test.seen().len(), 1);
+
+    let (code, missing) = post_form(&web, "/admin/claude-code/missing", &[], &ada, true).await;
+    assert_eq!(code, StatusCode::OK, "{missing}");
+    assert!(
+        missing.contains("board_post") && missing.contains("posts to the board"),
+        "{missing}"
+    );
+
+    let (code, page) =
+        post_form(&web, "/admin/claude-code/run", &[("run", RUN)], &ada, false).await;
+    assert_eq!(code, StatusCode::OK, "{page}");
+    assert!(
+        page.contains("<html") && page.contains(r#"<a href="/admin/claude-code">Back</a>"#),
+        "{page}"
+    );
+
+    assert_eq!(rig.audited(&ada_id).await, (6, 6, 0, 0));
+    let words: Vec<String> = rig.rows().await.into_iter().map(|r| r.0).collect();
+    assert_eq!(words, ["send", "run", "read", "test", "missing", "run"]);
+}
+
+/// **A refusal or a failure is drawn in the pane that asked**, naming its
+/// status, since the page's htmx swaps no 413 or 502; a bare post's is its
+/// words at its status; and the service's own refusal is drawn with its
+/// word.
+#[tokio::test]
+async fn a_refusal_is_drawn_in_the_pane_that_asked() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (ada_id, ada) = rig.admin("ada").await;
+    let web = rig.surface();
+    let long = "x".repeat(crate::claude::run::MESSAGE_BOUND + 1);
+
+    let (code, drawn) = post_form(
+        &web,
+        "/admin/claude-code/send",
+        &[("message", &long)],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{drawn}");
+    assert!(
+        drawn.contains("413") && drawn.contains("at most 64 KiB"),
+        "{drawn}"
+    );
+    let (code, bare) = post_form(
+        &web,
+        "/admin/claude-code/send",
+        &[("message", &long)],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE, "{bare}");
+    assert!(!bare.contains("<html"), "{bare}");
+
+    let (code, stopped) =
+        post_form(&web, "/admin/claude-code/stop", &[("run", RUN)], &ada, true).await;
+    assert_eq!(code, StatusCode::OK, "{stopped}");
+    assert!(
+        stopped.contains("not_found") && stopped.contains("no such run"),
+        "{stopped}"
+    );
+
+    let (code, unread) = post_form(&web, "/admin/claude-code/send", &[], &ada, true).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{unread}");
+    assert!(
+        rig.claude.seen().iter().all(|l| !l.contains("send")),
+        "{:?}",
+        rig.claude.seen()
+    );
+    // The two refused before the ask record nothing; the stop is one first
+    // record and its failed outcome.
+    assert_eq!(rig.audited(&ada_id).await, (1, 0, 1, 0));
+}
+
+/// **The credential's page reads its status, and a token's check says it
+/// spends one turn**: a token eleven months old is warned of and offered
+/// "Check by one turn"; a key is offered "Check" with "accepted", never
+/// "works"; and the value set is in the fake's line alone, never in an
+/// answer, a row or a record.
+#[tokio::test]
+async fn the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value() {
+    let status = Arc::new(Mutex::new(
+        r#"{"credential":{"state":"set","kind":"oauth_token","set_at":"2025-12-01T00:00:00Z","check":{"outcome":"accepted","at":"2026-11-01T00:00:00Z"},"warn":true}}"#
+            .to_owned(),
+    ));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (_, ada) = rig.admin("ada").await;
+    let web = rig.surface();
+
+    let (code, token) = post_form(
+        &web,
+        "/admin/claude-code/credential/status",
+        &[],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{token}");
+    assert!(
+        token.contains("long-lived token") && token.contains("2025-12-01"),
+        "{token}"
+    );
+    assert!(token.contains(">Check by one turn</button>"), "{token}");
+    assert!(
+        token.contains("spends one turn of the subscription"),
+        "{token}"
+    );
+    assert!(token.contains("eleven months"), "{token}");
+
+    *status.lock().unwrap() =
+        r#"{"credential":{"state":"set","kind":"api_key","set_at":"2026-11-30T00:00:00Z","check":null,"warn":false}}"#
+            .to_owned();
+    let (code, key) = post_form(
+        &web,
+        "/admin/claude-code/credential/set",
+        &[("kind", "api_key"), ("value", VALUE)],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{key}");
+    assert!(
+        key.contains("API key") && key.contains(">Check</button>"),
+        "{key}"
+    );
+    assert!(
+        !key.contains("Check by one turn") && !key.contains("eleven months"),
+        "{key}"
+    );
+    assert!(
+        key.contains("Accepted means the API took the key, not that it works"),
+        "{key}"
+    );
+    assert!(!key.contains(VALUE), "{key}");
+    assert!(
+        rig.claude.seen().iter().any(|l| l.contains(VALUE)),
+        "the value reached the service"
+    );
+
+    let (code, bare) = post_form(
+        &web,
+        "/admin/claude-code/credential/set",
+        &[("kind", "a_password"), ("value", VALUE)],
+        &ada,
+        true,
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{bare}");
+    assert!(!bare.contains(VALUE), "{bare}");
+
+    let rows = rig.rows().await;
+    assert!(
+        rows.iter()
+            .all(|r| r.1.as_deref().is_none_or(|m| !m.contains(VALUE)))
+    );
+    let audit: Vec<String> = sqlx::query_scalar("SELECT row_to_json(audit)::text FROM audit")
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+    assert!(audit.iter().all(|r| !r.contains(VALUE)), "{audit:?}");
+}

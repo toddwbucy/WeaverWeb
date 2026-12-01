@@ -134,6 +134,19 @@ pub struct ServerConfig {
     /// operator's ruling of 2026-11-24).
     #[serde(default)]
     pub no_sign_in_as: Option<String>,
+    /// **Claude Code beside the console** (Spec 2.16): off by default.
+    /// While off, every page of section 2.16 answers 404 and the server
+    /// never opens either socket. On, `claude_socket` and
+    /// `wire_test_socket` name the two services' sockets, absolute; the
+    /// install names them, and no path enters the repository.
+    #[serde(default)]
+    pub claude_code: bool,
+    /// `weaver-claude`'s socket, read only where `claude_code` is on.
+    #[serde(default)]
+    pub claude_socket: Option<PathBuf>,
+    /// `weaver-wire-test`'s socket, read only where `claude_code` is on.
+    #[serde(default)]
+    pub wire_test_socket: Option<PathBuf>,
 }
 
 /// **A sign-in method the server's config may admit** (Spec 2.13).
@@ -189,6 +202,29 @@ impl ServerConfig {
     /// Whether the config admits `method` for sign-in.
     pub fn signs_in_by(&self, method: SignInMethod) -> bool {
         self.sign_in.contains(&method)
+    }
+
+    /// **Claude Code's two sockets, where the switch is on** (Spec 2.16):
+    /// `None` while `claude_code` is off, whatever else is named; on, both
+    /// sockets, each named and absolute, or the start is refused.
+    pub fn claude_code_sockets(&self) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+        if !self.claude_code {
+            return Ok(None);
+        }
+        let mut sockets = Vec::with_capacity(2);
+        for (name, socket) in [
+            ("claude_socket", &self.claude_socket),
+            ("wire_test_socket", &self.wire_test_socket),
+        ] {
+            match socket {
+                Some(path) if path.is_absolute() => sockets.push(path.clone()),
+                Some(_) => anyhow::bail!("claude_code is on and {name} is not an absolute path"),
+                None => anyhow::bail!("claude_code is on and names no {name}"),
+            }
+        }
+        let wire_test = sockets.pop().expect("two sockets");
+        let claude = sockets.pop().expect("two sockets");
+        Ok(Some((claude, wire_test)))
     }
 }
 
@@ -316,6 +352,8 @@ impl ServerConfig {
                 cfg.session_absolute_secs
             );
         }
+        // Claude Code's switch on names both sockets, each absolute.
+        cfg.claude_code_sockets()?;
         Ok(cfg)
     }
 }

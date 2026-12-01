@@ -37,10 +37,15 @@ pub const SERVER_UNIT: &str = "weaver-web.service";
 pub const GATE_UNIT: &str = "weaver-web-gate-con@.service";
 /// admin-con's unit, a template instanced by the agent's name.
 pub const ADMIN_UNIT: &str = "weaver-web-admin-con@.service";
+/// **gate-con's path unit** (Spec 8.1 and 8.2), instanced as its service is:
+/// it starts gate-con's service when the loop's install lays its config,
+/// since admin starts no connector.
+pub const GATE_PATH_UNIT: &str = "weaver-web-gate-con@.path";
 
 const SERVER_TEMPLATE: &str = include_str!("../install/units/weaver-web.service.in");
 const GATE_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.service.in");
 const ADMIN_TEMPLATE: &str = include_str!("../install/units/weaver-web-admin-con@.service.in");
+const GATE_PATH_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.path.in");
 
 /// **The margin admin-con's stop timeout stands above its grace** (Spec
 /// 8.1), so the service manager's timeout never cuts the grace short.
@@ -332,6 +337,11 @@ pub fn gate_unit(
             ("CONFIG_ROOT", config_root),
         ],
     )
+}
+
+/// The rendered gate-con path unit, watching the config the service reads.
+pub fn gate_path_unit(config_root: &str) -> anyhow::Result<String> {
+    render(GATE_PATH_TEMPLATE, &[("CONFIG_ROOT", config_root)])
 }
 
 /// The rendered admin-con template.
@@ -746,6 +756,11 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
             units.join(GATE_UNIT),
             "0644",
             Content::Staged(gate.into_bytes()),
+        ));
+        files.push(root_file(
+            units.join(GATE_PATH_UNIT),
+            "0644",
+            Content::Staged(gate_path_unit(&loc.config_root)?.into_bytes()),
         ));
         files.push(root_file(
             units.join(ADMIN_UNIT),

@@ -845,29 +845,108 @@ async fn read_back(
 }
 
 /// **A version 2 service is opened at 2 and grants the ten lines**, the
-/// eight and then `install-loop` and `read-loop`; one connection, asked at
-/// 2 alone.
+/// eight and then `install-loop` and `read-loop`, though its grants name
+/// the two of the enrollment too: it refuses 3 naming 1 and 2, and is
+/// opened at 2, the highest it names; `loop` is spoken and the enrollment
+/// is not, a `gate_request` answered `not_started` with nothing sent.
 ///
-/// Perturbation (measured 2026-12-01): let `admin_service::lines` name the
-/// eight at every version, and the two lines of the loop are left out.
+/// Perturbations (measured 2026-12-01): let `admin_service::lines` name the
+/// eight at every version, and the two lines of the loop are left out; fall
+/// back to version 1 whatever the refusal names, and the service is opened
+/// at 1.
 #[tokio::test]
 async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
-    let fake = FakeService::start(&TEN, "idle");
+    let fake = FakeService::start(&TWELVE, "idle");
+    fake.with(|s| s.speaks = 2);
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![3, 2]);
+    assert!(invoker.speaks_loop() && !invoker.speaks_gate());
+    let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert!(
+        fault.message.contains("carries no gate-con enrollment"),
+        "{fault:?}"
+    );
+    assert!(
+        !fake.with(|s| s.ran.iter().any(|(v, _)| v.starts_with("gate-"))),
+        "nothing of the enrollment reached the service"
+    );
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
 
+/// The twelve lines a version 3 service may grant, in the grants' order.
+const TWELVE: [&str; 12] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+    "gate-request",
+    "gate-adopt",
+];
+
+/// **A version 3 service is opened at 3 and grants the twelve lines**, the
+/// ten and then `gate-request` and `gate-adopt`; one connection, asked at 3
+/// alone; it speaks the loop and the enrollment.
+///
+/// Perturbation: let `admin_service::lines` stop at the ten, and the two
+/// lines of the enrollment are left out.
+#[tokio::test]
+async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
+    let fake = FakeService::start(&TWELVE, "idle");
+    let (invoker, entries) = invoker(&fake, SOON);
+    assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
+    assert_eq!(invoker.version(), Some(3));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![3]);
+    assert!(invoker.speaks_loop() && invoker.speaks_gate());
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+}
+
+/// **An adopt's bytes are checked before a byte is sent** (Spec 7.4): an
+/// answer past 65,536 bytes, and one whose digest is not the one named, are
+/// `not_started` and reach no service.
+///
+/// Perturbation: drop the digest's check, and the second reaches the
+/// service.
+#[tokio::test]
+async fn an_adopts_bytes_are_checked_before_a_byte_is_sent() {
+    let fake = FakeService::start(&TWELVE, "idle");
+    let (invoker, _) = invoker(&fake, SOON);
+    let long = vec![b'a'; super::admin_service::GATE_ANSWER_BOUND + 1];
+    let sha = super::admin_service::sha256_hex(&long);
+    let fault = invoker
+        .gate_adopt(AGENT, &sha, &long, &person())
+        .await
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    let (bytes, _) = wire("{}\n");
+    let (_, other) = wire("{\"a\":1}\n");
+    let fault = invoker
+        .gate_adopt(AGENT, &other, &bytes, &person())
+        .await
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert!(fake.with(|s| s.adopts.is_empty()), "nothing was sent");
+}
+
 /// **A version 1 service is served at version 1** (Spec 7.4): it refuses
-/// the opening at 2 `version_unknown` naming the versions it speaks;
+/// the opening at 3 `version_unknown` naming the versions it speaks;
 /// admin-con opens at 1, grants the eight though the answer names more,
 /// runs a verb, and asks no loop, which it refuses with nothing sent. While
 /// the service holds that `instance` every opening is at 1 alone; once it
-/// restarts speaking 2, the next opening meets the new `instance` at 1 and
-/// asks 2 again.
+/// restarts speaking 2, the next opening meets the new `instance` at 1,
+/// asks 3 again, and is opened at 2.
 ///
 /// Perturbations (each measured 2026-12-01): take the `version_unknown`
 /// refusal as it stands, with no fall back, and the grants fail; keep
@@ -879,11 +958,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![2, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![3, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![2, 1, 1],
+        vec![3, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -903,7 +982,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 3, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before

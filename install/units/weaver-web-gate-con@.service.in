@@ -6,6 +6,9 @@
 Description=WeaverWeb gate-con for agent %i
 Wants=network-online.target
 After=network-online.target
+# The config is laid at the loop's install, and weaver-web-gate-con@.path
+# starts this unit when it appears: a start before it is skipped, not failed.
+ConditionPathExists=@CONFIG_ROOT@/connectors/%i/gate/gate-con.toml
 
 [Service]
 Type=simple

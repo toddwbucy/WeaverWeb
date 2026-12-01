@@ -523,6 +523,9 @@ struct LiveConnection {
     /// ask of a connection that did not state it is refused as outside the
     /// ceiling, whatever the ceiling names.
     loops: bool,
+    /// **Whether this connection takes gate-con's enrollment frames** (Spec
+    /// 7.4, 8): its hello stated [`capability::GATE`], as `loops` is held.
+    gates: bool,
     /// **Each verb ask's record, by its ask** (Spec 2.13, 7.2): the verb
     /// asked and its first record, where the ask is audited. The
     /// connection task's own, filled before the frame enters the channel
@@ -555,9 +558,24 @@ struct Asked {
     principal: String,
     /// When the server took the ask, which a held second ask names.
     at: DateTime<Utc>,
-    /// **What an install sent**, its digest and size, which its
-    /// `loop_installed` must name (Spec 7.4); none for any other ask.
-    sent: Option<(String, usize)>,
+    /// **What the answer must name** (Spec 7.4): an install's digest and
+    /// size, an enrollment's request or its adoption; nothing for any other
+    /// ask.
+    expects: Expect,
+}
+
+/// **What an ask's answer at exit 0 must name beyond the verb's shape**
+/// (Spec 7.4), checked at the door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Expect {
+    Nothing,
+    /// `loop_installed`, naming the digest and the size sent.
+    Installed(String, usize),
+    /// `gate_request`, naming a certificate request in PEM.
+    GateRequest,
+    /// `gate_adopted`, naming the connection's agent and its identity and
+    /// a digest.
+    GateAdopted,
 }
 
 /// The connection's map from an ask's id to its record.
@@ -817,6 +835,11 @@ impl std::fmt::Display for VerbError {
 
 impl std::error::Error for VerbError {}
 
+/// **The longest certificate request a `gate_request` answer names**: the
+/// 16 KiB `gate-con request` prints its line within (the operator
+/// contract's section 8.11).
+const GATE_REQUEST_BOUND: usize = 16 * 1024;
+
 /// **What a person asks of an agent** (Spec 2.13): a lifecycle verb on the
 /// admin plane, or a turn on the gate plane. One mechanism serves both;
 /// what differs is the verb the person's grant must carry (`turn` for a
@@ -830,6 +853,47 @@ pub enum Act {
     InstallLoop(LoopInstall),
     /// **The agent's wire file, read back** (Spec 7.4).
     ReadLoop,
+    /// **Gate-con's key and request made on the box** (Spec 7.4), at the
+    /// loop's install.
+    GateRequest,
+    /// **The console's answer adopted into gate-con's config** (Spec 7.4).
+    GateAdopt(GateAnswer),
+}
+
+/// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
+/// answer file's bytes and their digest, checked against each other when
+/// it is made. It holds certificates alone; its `Debug` names its size.
+pub struct GateAnswer {
+    sha256: String,
+    bytes: Vec<u8>,
+}
+
+impl GateAnswer {
+    /// The answer of `bytes`, or why not: outside 1 to 65,536 bytes.
+    pub fn new(bytes: Vec<u8>) -> Result<Self, String> {
+        let bound = crate::link::admin_service::GATE_ANSWER_BOUND;
+        if bytes.is_empty() || bytes.len() > bound {
+            return Err(format!(
+                "the answer is {} bytes, outside 1 to {bound}",
+                bytes.len()
+            ));
+        }
+        Ok(Self {
+            sha256: crate::link::admin_service::sha256_hex(&bytes),
+            bytes,
+        })
+    }
+}
+
+impl std::fmt::Debug for GateAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "GateAnswer({} bytes, sha256 {})",
+            self.bytes.len(),
+            self.sha256
+        )
+    }
 }
 
 /// **A saved version's wire file, to install** (Spec 7.4): the version's
@@ -921,17 +985,25 @@ impl Act {
     /// The plane the act goes on.
     fn plane(&self) -> Plane {
         match self {
-            Act::Verb(_) | Act::InstallLoop(_) | Act::ReadLoop => Plane::Admin,
+            Act::Verb(_)
+            | Act::InstallLoop(_)
+            | Act::ReadLoop
+            | Act::GateRequest
+            | Act::GateAdopt(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
 
-    /// **What an install sends**, its digest and size, kept with its ask so
-    /// its answer is checked against it (Spec 7.4).
-    fn sent(&self) -> Option<(String, usize)> {
+    /// **What the answer must name**, kept with its ask so its answer is
+    /// checked against it (Spec 7.4).
+    fn expects(&self) -> Expect {
         match self {
-            Act::InstallLoop(install) => Some((install.sha256.clone(), install.bytes.len())),
-            _ => None,
+            Act::InstallLoop(install) => {
+                Expect::Installed(install.sha256.clone(), install.bytes.len())
+            }
+            Act::GateRequest => Expect::GateRequest,
+            Act::GateAdopt(_) => Expect::GateAdopted,
+            _ => Expect::Nothing,
         }
     }
 
@@ -948,23 +1020,37 @@ impl Act {
         }
     }
 
-    /// **The verb the person's grant must carry**, which is also the first
-    /// record's action: the verb asked, or `turn`.
-    fn granted(&self) -> &str {
+    /// **The line asked**, which is the first record's action and what the
+    /// answer must name: the verb, `turn`, or a loop's or an enrollment's
+    /// line.
+    fn line(&self) -> &str {
         match self {
             Act::Verb(verb) => verb,
             Act::Turn(_) => "turn",
             Act::InstallLoop(_) => "install-loop",
             Act::ReadLoop => "read-loop",
+            Act::GateRequest => "gate-request",
+            Act::GateAdopt(_) => "gate-adopt",
         }
     }
 
-    /// The verb the connection's ceiling must grant: a verb's, or a loop's
-    /// line; none for a turn.
+    /// **The verb the person's grant must carry**: the line, except that
+    /// gate-con's enrollment is the loop's install's last act (Spec 7.4,
+    /// 2.13), so its two lines are carried by `install-loop` and no role
+    /// names them.
+    fn granted(&self) -> &str {
+        match self {
+            Act::GateRequest | Act::GateAdopt(_) => "install-loop",
+            _ => self.line(),
+        }
+    }
+
+    /// The verb the connection's ceiling must grant: the line; none for a
+    /// turn.
     fn ceilinged(&self) -> Option<&str> {
         match self {
             Act::Turn(_) => None,
-            _ => Some(self.granted()),
+            _ => Some(self.line()),
         }
     }
 
@@ -993,6 +1079,20 @@ impl Act {
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
                 },
+            },
+            Act::GateRequest => ToClient::GateRequest {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+            },
+            Act::GateAdopt(GateAnswer { sha256, bytes }) => ToClient::GateAdopt {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                bytes: WireBytes::of(&bytes),
             },
         }
     }
@@ -1996,6 +2096,17 @@ impl Listener {
             .map(|c| c.loops)
     }
 
+    /// **Whether the agent's admin connection takes gate-con's enrollment**
+    /// (Spec 7.4, 8): its hello stated [`capability::GATE`], which admin-con
+    /// states only where its service speaks the operator contract's version
+    /// 3. `None` where no admitted admin connection stands.
+    pub fn takes_gates(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.gates)
+    }
+
     /// **Whether a close of the agent's trace door asks `show`** (Spec 7.2,
     /// 8): the live admin connection's ceiling grants it and its hello
     /// stated [`capability::CLOSE_SHOW`]; `None` where no admitted admin
@@ -2468,7 +2579,7 @@ impl Listener {
         act: Act,
     ) -> (Option<Admission>, Result<Enqueued, VerbError>) {
         let (inner, asker_, agent_) = (self.inner.clone(), asker.clone(), agent.clone());
-        let (plane, subject) = (act.plane(), act.granted().to_owned());
+        let (plane, subject) = (act.plane(), act.line().to_owned());
         let task = async move {
             let mut authorized = false;
             let asked = inner.ask_held(&asker_, &agent_, act, &mut authorized).await;
@@ -2805,7 +2916,7 @@ impl Inner {
                             first: first.clone(),
                             principal: "server".to_owned(),
                             at: Utc::now(),
-                            sent: None,
+                            expects: Expect::Nothing,
                         },
                     );
                     (
@@ -2895,12 +3006,14 @@ impl Inner {
         // page past its wait name.
         let at = Utc::now();
         let plane = act.plane();
-        // **The verb the grant must carry and the first record's action**:
-        // the verb, or `turn`; never a turn's text, which only the frame
-        // carries.
+        // **The verb the grant must carry, and the line asked**, which is
+        // the first record's action: the verb, or `turn`; never a turn's
+        // text, which only the frame carries. They differ for gate-con's
+        // enrollment alone, carried by `install-loop`.
         let granted = act.granted().to_owned();
-        let verb = granted.as_str();
-        let sent = act.sent();
+        let line = act.line().to_owned();
+        let verb = line.as_str();
+        let expects = act.expects();
         let install = act.install_record();
         let reserved = self.reserve(agent, plane).await;
         // **One deadline from the place to the commit** (6b1's rule: nothing
@@ -2960,9 +3073,9 @@ impl Inner {
         let mut claim = None;
         let refusal: Option<(VerbError, Cow<'static, str>)> = match &verbs {
             None => Some((VerbError::NoGrant, "no grant on the agent".into())),
-            Some(verbs) if !verbs.contains(verb) => Some((
+            Some(verbs) if !verbs.contains(&granted) => Some((
                 VerbError::NotGranted {
-                    verb: verb.to_owned(),
+                    verb: granted.clone(),
                 },
                 "the roles held on the agent do not carry the verb".into(),
             )),
@@ -3090,7 +3203,7 @@ impl Inner {
                             first: Some(first.clone()),
                             principal: asker.person_id.clone(),
                             at,
-                            sent: sent.clone(),
+                            expects: expects.clone(),
                         },
                     );
                     (conn.pending.clone(), conn.asks.clone())
@@ -3238,6 +3351,17 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the loop capability".into(),
+            ));
+        }
+        // **An enrollment's line only of a connection that stated `gate`**
+        // (Spec 7.4, 8), on the same ground.
+        if crate::link::admin_service::GATE_LINES.contains(&verb) && !conn.gates {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the gate capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -3897,7 +4021,7 @@ async fn ask_show(
             first: Some(first),
             principal: "server".to_owned(),
             at: Utc::now(),
-            sent: None,
+            expects: Expect::Nothing,
         },
     );
     unsent.asks = Some(asks.clone());
@@ -4056,26 +4180,64 @@ impl Answer {
         }
     }
 
-    /// **An install's answer names what was sent** (Spec 7.4): where the ask
-    /// sent a wire file, admin's `loop_installed` names its digest and its
-    /// size, or the answer is outside the contract's shape for that ask.
-    /// The server's own check, after admin-con's and the service's.
-    fn as_sent(&self, sent: Option<&(String, usize)>) -> Result<(), &'static str> {
-        let (Some((sha256, size)), Answer::Outcome(outcome)) = (sent, self) else {
+    /// **An answer at exit 0 names what its ask expects** (Spec 7.4): where
+    /// the ask sent a wire file, admin's `loop_installed` names its digest
+    /// and its size; a `gate-request`'s `gate_request` names one certificate
+    /// request in PEM within 16 KiB; a `gate-adopt`'s `gate_adopted` names
+    /// the connection's agent, its identity and a digest. Otherwise the
+    /// answer is outside the contract's shape for that ask. The server's own
+    /// check, after admin-con's and the service's.
+    fn as_expected(
+        &self,
+        expects: &Expect,
+        agent: &str,
+        agent_id: &str,
+    ) -> Result<(), &'static str> {
+        let Answer::Outcome(outcome) = self else {
             return Ok(());
         };
-        if outcome.exit_code != Some(0) {
+        if outcome.exit_code != Some(0) || *expects == Expect::Nothing {
             return Ok(());
         }
         let answer = outcome.answer.as_ref();
         let named = |key: &str| answer.and_then(|a| a.get(key));
-        let installed = named("kind").and_then(|k| k.as_str()) == Some("loop_installed")
-            && named("sha256").and_then(|s| s.as_str()) == Some(sha256.as_str())
-            && named("bytes").and_then(|b| b.as_u64()) == Some(*size as u64);
-        if installed {
-            Ok(())
-        } else {
-            Err("its loop_installed does not name the digest and size sent")
+        let text = |key: &str| named(key).and_then(|v| v.as_str());
+        match expects {
+            Expect::Nothing => Ok(()),
+            Expect::Installed(sha256, size) => {
+                let installed = text("kind") == Some("loop_installed")
+                    && text("sha256") == Some(sha256.as_str())
+                    && named("bytes").and_then(|b| b.as_u64()) == Some(*size as u64);
+                if installed {
+                    Ok(())
+                } else {
+                    Err("its loop_installed does not name the digest and size sent")
+                }
+            }
+            Expect::GateRequest => {
+                let request = text("request").filter(|r| {
+                    r.len() <= GATE_REQUEST_BOUND
+                        && r.starts_with("-----BEGIN CERTIFICATE REQUEST-----")
+                });
+                if text("kind") == Some("gate_request") && request.is_some() {
+                    Ok(())
+                } else {
+                    Err("its gate_request names no certificate request in PEM within 16 KiB")
+                }
+            }
+            Expect::GateAdopted => {
+                let adopted = text("kind") == Some("gate_adopted")
+                    && text("agent") == Some(agent)
+                    && text("agent_id") == Some(agent_id)
+                    && text("sha256").is_some_and(crate::link::admin_service::is_sha256);
+                if adopted {
+                    Ok(())
+                } else {
+                    Err(
+                        "its gate_adopted does not name the connection's agent, its identity and a digest",
+                    )
+                }
+            }
         }
     }
 
@@ -5842,6 +6004,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::LOOP));
+    // **gate-con's enrollment frames go only to an admin-con that states
+    // `gate`** (Spec 7.4, 8).
+    let gates = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::GATE));
 
     let incarnation = (inner.epoch << 32) | inner.next_incarnation.fetch_add(1, Ordering::Relaxed);
     let pending = Arc::new(Mutex::new(HashMap::new()));
@@ -5896,6 +6064,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         ceiling: ceiling.clone(),
                         close_shows,
                         loops,
+                        gates,
                         asks: asks.clone(),
                         claims: Arc::new(Mutex::new(HashMap::new())),
                         person_slots: Arc::new(tokio::sync::Semaphore::new(PERSON_SLOTS)),
@@ -6344,8 +6513,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     let checked = match asked {
                         None => Err("it answers no ask"),
                         Some(asked) => match Answer::of(outcome, error, &asked.verb, &agent.name)
-                            .and_then(|answer| answer.as_sent(asked.sent.as_ref()).map(|()| answer))
-                        {
+                            .and_then(|answer| {
+                                answer
+                                    .as_expected(
+                                        &asked.expects,
+                                        &agent.name,
+                                        agent.agent_id.as_str(),
+                                    )
+                                    .map(|()| answer)
+                            }) {
                             Ok(answer) => Ok((asked.first, asked.principal, asked.verb, answer)),
                             Err(why) => {
                                 asks.lock().unwrap().insert(id, asked);

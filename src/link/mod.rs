@@ -35,6 +35,8 @@ pub mod entries;
 pub mod exchange;
 pub mod frames;
 pub mod gate_con;
+#[cfg(feature = "enrollment")]
+pub mod gate_enrollment;
 pub mod key_config;
 pub mod listener;
 pub mod pair_client;
@@ -62,6 +64,8 @@ mod deadline_tests;
 pub(crate) mod fake_relay;
 #[cfg(test)]
 pub(crate) mod fake_service;
+#[cfg(all(test, feature = "enrollment"))]
+mod gate_enrollment_tests;
 #[cfg(test)]
 mod key_config_tests;
 #[cfg(test)]

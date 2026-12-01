@@ -27,12 +27,20 @@
 //!   `relay_unreachable`) or as one whose window passed (admitting the next);
 //! - on a log connection, send scripted messages, `log_behind`, or close, the
 //!   newest log connection replacing the older;
-//! - speak version 2 (the loop in and out, section 8.9) or version 1 alone,
-//!   refusing a later opening `version_unknown` with the versions it speaks;
+//! - speak version 3 (gate-con's enrollment, section 8.11), version 2 (the
+//!   loop in and out, section 8.9) or version 1 alone, refusing a later
+//!   opening `version_unknown` with the versions it speaks;
 //! - at version 2, take an `install_loop` and its bytes within its wait,
 //!   judge the digest as the root program does, and lay the loop; answer a
 //!   `loop` with the laid loop and its header, with none, or with raw bytes
-//!   a test scripts, a header that disagrees with what follows it included.
+//!   a test scripts, a header that disagrees with what follows it included;
+//! - at version 3, answer a `gate_request` by making a key and its request
+//!   with this repository's own `request` in a temporary folder, and a
+//!   `gate_adopt` and its bytes by this repository's own `adopt` against
+//!   the request it kept, laying the config with a `gate_socket` line, so a
+//!   test drives the console's answer through the command that reads it on
+//!   the box. It answers `gate_enrolled` once a config stands and
+//!   `gate_not_requested` with no request, as the root lines do.
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -89,6 +97,12 @@ pub(crate) enum Act {
     /// A `read-loop` whose final is these bytes, as they stand, and then the
     /// close: a header and bytes that disagree with it.
     LoopRaw(Vec<u8>),
+    /// Gate-con's key and request made, as `gate-request` makes them: what
+    /// an unscripted `gate-request` answers.
+    GateRequest,
+    /// The console's answer adopted, as `gate-adopt` adopts it: what an
+    /// unscripted `gate-adopt` answers.
+    GateAdopt { bytes: Vec<u8>, sha256: String },
     /// Refused before machine A, with a word of section 8.4 such as
     /// `grant_unread`: nothing ran.
     Refuse(Refused),
@@ -223,10 +237,15 @@ pub(crate) struct State {
     pub(crate) log_closes_at_once: bool,
     log: Option<(u64, mpsc::UnboundedSender<LogOut>)>,
     log_seq: u64,
+    /// **Gate-con's folder on the fake's box**: its key, its kept request
+    /// and its config, as `gate_request` and `gate_adopt` lay them.
+    pub(crate) gate_dir: Option<tempfile::TempDir>,
+    /// The bytes of every `gate_adopt` whose bytes all arrived, in order.
+    pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
-    /// The highest version the fake speaks: 2, or 1 for a service of the
-    /// eight verbs alone.
+    /// The highest version the fake speaks: 3, 2 for a service of the loop
+    /// and no enrollment, or 1 for one of the eight verbs alone.
     pub(crate) speaks: u64,
     /// Every version an opening asked, in order, refused or not.
     pub(crate) asked: Vec<u64>,
@@ -297,7 +316,9 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 2,
+            speaks: 3,
+            gate_dir: Some(crate::test_dir::tempdir().unwrap()),
+            adopts: Vec::new(),
             asked: Vec::new(),
             bytes_wait: Duration::from_secs(10),
             laid: None,
@@ -676,9 +697,11 @@ async fn control(
             return;
         };
         // **An ask naming `length` frames bytes**: at version 2 an
-        // `install_loop` alone; anywhere else it is malformed, since what
-        // follows can no longer be told from a line (section 8.2).
-        let framed = version >= 2 && name == "install_loop";
+        // `install_loop` alone, at 3 a `gate_adopt` too; anywhere else it is
+        // malformed, since what follows can no longer be told from a line
+        // (section 8.2).
+        let framed =
+            (version >= 2 && name == "install_loop") || (version >= 3 && name == "gate_adopt");
         if body.get("length").is_some() && !framed {
             say(&writer, &malformed()).await;
             close(&writer).await;
@@ -784,6 +807,77 @@ async fn control(
                         &writer,
                         &outstanding,
                         "install-loop".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "gate_request" if version >= 3 => {
+                let Some(principal) = body.get("principal").and_then(principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "gate-request".into(),
+                        principal,
+                        Act::GateRequest,
+                    )
+                    .await;
+                });
+            }
+            "gate_adopt" if framed => {
+                // **Section 8.9's frame at its own bound** (section 8.11).
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=admin_service::GATE_ANSWER_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(length), Some(sha256), Some(principal)) = (length, sha256, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().adopts.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::GateAdopt { bytes, sha256 };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "gate-adopt".into(),
                         principal,
                         act,
                     )
@@ -1095,6 +1189,28 @@ async fn run(
                     stderr_cut: false,
                 })
             }
+            Act::GateRequest => {
+                let (exit_code, answer) = gate_request(&s);
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::GateAdopt { bytes, sha256 } => {
+                let (exit_code, answer) = gate_adopt(&s, &bytes, &sha256);
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
             Act::ReadLoop | Act::LoopRaw(_) => unreachable!("answered above"),
             Act::Refuse(_)
             | Act::StartFails
@@ -1115,6 +1231,107 @@ async fn run(
         last
     };
     last_line(to_line(&final_line)).await;
+}
+
+/// **Gate-con's paths in the fake's folder**: its key, its kept request
+/// beside it, and its config.
+pub(crate) fn gate_paths(s: &State) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = s.gate_dir.as_ref().expect("the fake's gate folder").path();
+    let key = dir.join("gate-con.key");
+    let request = dir.join("gate-con.key.request");
+    (key, request, dir.join("gate-con.toml"))
+}
+
+/// The gate socket the fake's adopt appends, as the root line appends the
+/// agent's.
+pub(crate) const FAKE_GATE_SOCKET: &str = "/fake/gate.sock";
+
+/// **`gate-request` as the root line runs it** (`weaver-admin-Spec` section
+/// 4): an enrolled agent refused `gate_enrolled`; a key or request no adopt
+/// took removed; this repository's `request` making the key, its line kept
+/// beside it; the answer naming the request's PEM.
+fn gate_request(s: &State) -> (i32, serde_json::Value) {
+    let (key, request, config) = gate_paths(s);
+    if config.exists() {
+        return (1, serde_json::json!({"kind": "gate_enrolled"}));
+    }
+    let _ = std::fs::remove_file(&key);
+    let _ = std::fs::remove_file(&request);
+    // SAFETY: getegid takes nothing and cannot fail.
+    let group = unsafe { libc::getegid() };
+    match crate::link::key_config::request(&key, group) {
+        Ok(pem) => {
+            let line = serde_json::json!({"event": "request", "request": pem});
+            std::fs::write(&request, format!("{line}\n")).unwrap();
+            (
+                0,
+                serde_json::json!({"kind": "gate_request", "request": pem}),
+            )
+        }
+        Err(e) => (
+            1,
+            serde_json::json!({"kind": "gate_refused", "cause": "request", "reason": format!("{e:?}")}),
+        ),
+    }
+}
+
+/// **`gate-adopt` as the root line runs it** (`weaver-admin-Spec` section
+/// 4): the digest judged; `gate_enrolled` where a config stands,
+/// `gate_not_requested` where no request does; this repository's `adopt`
+/// against the kept request, its refusal `gate_refused` naming `answer` and
+/// its reason; the config laid with its `gate_socket` line, the request
+/// removed, and the answer naming the agent, its identity and the config's
+/// digest.
+fn gate_adopt(s: &State, bytes: &[u8], sha256: &str) -> (i32, serde_json::Value) {
+    let refused = |cause: &str, reason: &str| {
+        (
+            1,
+            serde_json::json!({"kind": "gate_refused", "cause": cause, "reason": reason}),
+        )
+    };
+    if admin_service::sha256_hex(bytes) != sha256 {
+        return refused("digest", "");
+    }
+    let (key, request, config) = gate_paths(s);
+    if config.exists() {
+        return (1, serde_json::json!({"kind": "gate_enrolled"}));
+    }
+    if !key.exists() || !request.exists() {
+        return (1, serde_json::json!({"kind": "gate_not_requested"}));
+    }
+    let dir = key.parent().unwrap().to_path_buf();
+    let answer = dir.join(format!("answer-{}.json", draw()));
+    let out = dir.join(format!("out-{}.toml", draw()));
+    std::fs::write(&answer, bytes).unwrap();
+    let adopted = crate::link::key_config::adopt(&crate::link::key_config::Adopting {
+        plane: crate::link::frames::Plane::Gate,
+        request: &request,
+        answer: &answer,
+        key_file: &key,
+        out: &out,
+    });
+    let _ = std::fs::remove_file(&answer);
+    let answered = match adopted {
+        Ok(answered) => answered,
+        Err(crate::link::key_config::AdoptRefused::Refused(reason)) => {
+            return refused("answer", reason);
+        }
+        Err(other) => return refused("adopt", &format!("{other:?}")),
+    };
+    let mut text = std::fs::read_to_string(&out).unwrap();
+    let _ = std::fs::remove_file(&out);
+    text.push_str(&format!("gate_socket = \"{FAKE_GATE_SOCKET}\"\n"));
+    std::fs::write(&config, &text).unwrap();
+    let _ = std::fs::remove_file(&request);
+    (
+        0,
+        serde_json::json!({
+            "kind": "gate_adopted",
+            "agent": answered.agent,
+            "agent_id": answered.agent_id,
+            "sha256": admin_service::sha256_hex(text.as_bytes()),
+        }),
+    )
 }
 
 /// **A trace connection**: the relay's dial before `open`, then the splice.

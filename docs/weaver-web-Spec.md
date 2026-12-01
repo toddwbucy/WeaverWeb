@@ -6479,18 +6479,21 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 2, and falls back to version 1.** Each control connection
-opens naming version 2. A service that speaks version 1 alone refuses `version_unknown`,
-naming the versions it speaks. admin-con then opens at 1 for the life of that service's
-start, which is the `instance` that connection opened under: a later connection at 1 that
-meets another `instance` asks 2 again, since the restarted service may speak it. At 1
-admin-con asks the eight verbs alone, and leaves the `loop` capability out of its hello
-(section 8), so the console reads the loop as "not here yet" on that agent, never as a
-failure. **A trace or log connection opens at 1**, which every service speaks and which
+**admin-con opens at version 3, and falls back below it.** Each control connection
+opens naming version 3 (the loop's carry, child 5). A service that speaks an earlier
+version alone refuses `version_unknown`, naming the versions it speaks. admin-con then
+opens at the highest of them below 3 for the life of that service's start, which is the
+`instance` that connection opened under: a later connection that meets another `instance`
+asks 3 again, since the restarted service may speak it. A refusal naming no version
+below 3 stands as the refusal. At 2 admin-con asks the ten lines and leaves the `gate`
+capability out of its hello; at 1 it asks the eight verbs alone and leaves `loop` out too
+(section 8), so the console reads the loop, or gate-con's enrollment, as "not here yet"
+on that agent, never as a failure. **A trace or log connection opens at 1**, which every service speaks and which
 version 2 leaves unchanged, so neither waits on a refusal at a service of version 1 (the
 loop's carry, child 2).
 At version 2 the grants answer names ten lines, the eight and then `install-loop` and
-`read-loop`, and the hello's ceiling carries every one the answer names.
+`read-loop`; at version 3 twelve, the ten and then `gate-request` and `gate-adopt`; and the
+hello's ceiling carries every one the answer names.
 
 **The bytes are carried, and checked at each end.**
 - **On the link, the bytes are base64 in a frame.** The server sends admin-con an
@@ -6890,9 +6893,12 @@ opening hold ends at the landing of any `show` it served under it, so the
 server may ask `show` at a close of the trace door and again while it
 answers `in_transition` (section 7.2). The second is `loop`: the connector
 takes the `install_loop` and `read_loop` frames of section 7.4, and states
-it only where its service opened at version 2, so a connector whose service
-speaks version 1 is never sent either. The server holds the answer with the
-live connection, fixed for its life, as it holds the ceiling.
+it only where its service opened at version 2 or later, so a connector whose
+service speaks version 1 is never sent either. The third is `gate`: the
+connector takes the `gate_request` and `gate_adopt` frames of section 7.4's
+gate-con enrollment, and states it only where its service opened at version
+3. The server holds the answers with the live connection, fixed for its
+life, as it holds the ceiling.
 
 **The server reports a `show` it asked landed, in a `landed` frame naming
 the ask's id**, at an admission and at every opening, sent only once the
@@ -8004,7 +8010,55 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   certificate. It is a few kilobytes, within the 64 KiB `adopt` reads and the frame
   carries, and admin carries it unread.
 
-Child 5 builds against this text.
+**As built** (the loop's carry, child 5), on this document's elections of 2026-12-01:
+- **The two enrollment asks are the installing person's.** Each is framed with the
+  person's principal and audited as theirs, a first record before the frame and an
+  outcome at the answer, as every person's ask is (section 2.13), and the server still
+  asks `show` alone as its own. **No role names `gate-request` or `gate-adopt`**: they
+  are the install's last acts, so the person's grant must carry `install-loop`, while
+  admin-con's ceiling must carry each line itself and its hello must have stated `gate`;
+  otherwise the ask is refused as outside the ceiling, with its record, and never framed.
+  The role vocabulary is unchanged.
+- **"Three asks on one connection" is read as one admission**: the install and the two
+  enrollment asks hold one place of the person's (section 2.13) from the first to the
+  last, each asked as the person's on the admin connection that stands when it is asked.
+  The box keeps its request across a reconnection, and an adopt against an earlier
+  request is refused `key_mismatch` by `gate-con adopt` itself.
+- **The order is the brief's**: `install_loop` answered exit 0, which the door has
+  checked names the digest and size sent; the row read, a gate not `none` asking
+  nothing; `gate_request`, whose `gate_request` the door checks names one certificate
+  request in PEM within 16 KiB; `request::verify`; under the authority lock, the
+  authority checked against the config and the disk as every register write is, the
+  request signed as the gate plane's, and `enroll-gate`, a first record and then one
+  identity transaction that re-checks the person's session and their `install-loop`
+  grant, locks the row, reads its gate `none` and its admin plane `live` again, and moves
+  the gate to `live` with the certificate's fingerprint and the authority's, the person
+  the row's author, its `ok` outcome committed with it; only then `gate_adopt`, whose
+  `gate_adopted` the door checks names the connection's agent, its identity and a
+  digest. **The certificate leaves after the row holds its fingerprint**, so a gate-con
+  that dials is known.
+- **The answer's bytes are `AnswerFile`'s text**, pretty JSON and a newline, as
+  `adopt` reads it, its `server` the gate's address (`gate_address`).
+- **What each stop leaves.** Before the write, the gate reads `none` and a later install
+  enrolls it. A write refused or failed writes its `failed` outcome and the gate stays
+  `none`; one whose commit answered unknown says so. **An adopt that does not answer
+  `gate_adopted` leaves the gate `live`** with no config laid as far as the console
+  knows, and the stop says so: from then on the register's verbs alone move the gate.
+  **Open:** the register's `rotate` mints both planes for a host's install, and a
+  revoked gate is never enrolled again by an install, so an appliance whose adopt failed
+  has no console path back to an enrolled gate-con; the operator rules on it.
+- A gate already `live` or `revoked`, an admin-con that stated no `gate`, and an install
+  admin refused each ask nothing of gate-con, and the install's answer says which.
+
+```graph
+node: web-gate-con-is-enrolled-at-the-loops-install
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-gate-con-is-enrolled-at-the-loops-install
+```
 
 **Each connector's key is made inside the appliance and never leaves it**: admin-con's
 at the pairing, gate-con's at the loop's install. The console
@@ -8094,7 +8148,7 @@ loop's install, which enrolls gate-con, and the pairing runs neither:
    `gate`, and the loop install's carries `gate` and no `admin`, so `adopt` refuses as
    `usage` an answer that lacks its plane's certificate or names the other's. `adopt`
    reads the answer within 64 KiB, the bound of the frame that carries the gate plane's
-   (below). The loop's carry, child 5, builds the gate plane's half.
+   (below). The loop's carry, child 5, built the gate plane's half (section 7.4).
 
 **A fixed root program of the appliance installs `adopt`'s output as the connector's
 config**, root's, of the connector's group, at 0640, in the connector's part of the
@@ -9008,12 +9062,15 @@ two connectors report.
 | an admission on a plane a pairing set to not enrolled is refused `not_live`, never as a store failure (section 8) | perturbation in `src/link/tests.rs`, `an_admission_on_a_plane_set_to_none_is_refused_not_live`: read the fingerprint as a string, and the admission fails decoding (measured 2026-11-25) |
 | a mistyped `local_address` is refused naming the member and never its value (section 8) | perturbation in `src/link/admin_con_tests.rs`, `a_mistyped_local_address_is_refused_naming_the_member`: drop the member from admin-con's list, and the refusal names none; drop the check by name in `client::parse_config`, and the refusal names the file's first member, since serde's flatten drops the member's place (each measured 2026-11-25) |
 
-| admin-con opens the service at version 2 and falls back to version 1, declaring the ten lines' ceiling at version 2 and the eight at version 1 (section 7.4) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening at 1 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
+| admin-con opens the service at version 3 and falls back to the highest version below it that the service names, declaring the twelve lines' ceiling at version 3, the ten at version 2 and the eight at version 1 (section 7.4) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 3 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |
 | the console installs a saved version alone, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (section 7.4) | owed to the loop's carry, child 4 |
-| gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (section 8.2) | owed to the loop's carry, child 5 |
+| gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `a_version_2_service_states_no_gate_and_an_install_enrolls_nothing`: let the service invoker speak the enrollment at version 2, and the listener reads the connection as taking it (each measured 2026-12-01) |
+| `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
+| each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
+| gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it (section 7.4) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: drop `ConditionPathExists=` from the service, or point the path unit at another file, and it fails; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |
 | a draft saved as a loop is judged as a save, its digest the console's own (section 7.4) | owed to the loop's carry, child 6 |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

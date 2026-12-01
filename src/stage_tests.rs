@@ -238,7 +238,7 @@ fn has_line(text: &str, line: &str) -> bool {
 fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     let rig = Rig::new();
     let staged = rig.stage(&rig.params()).expect("stages");
-    assert_eq!(staged.lines, 28, "12 directories and 16 files");
+    assert_eq!(staged.lines, 29, "12 directories and 17 files");
     let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
 
     let server = rig.read_staged(&format!("{units}/weaver-web.service"));
@@ -307,6 +307,46 @@ fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     assert!(has_line(&a2, "[Service]") && has_line(&a2, "TimeoutStopSec=1560"));
 }
 
+/// **gate-con starts when the loop's install lays its config, and never
+/// before** (Spec 8.1 and 8.2): the path unit's `PathExists=` watches the
+/// very file the service's `--config` names and starts that service, and
+/// the service keeps `ConditionPathExists=` on the same file, so a start
+/// with no config is skipped and not failed.
+///
+/// Perturbations: drop `ConditionPathExists=` from the service, or point
+/// the path unit at another file, and it fails.
+#[test]
+fn gate_cons_path_unit_starts_its_service_when_its_config_appears() {
+    let rig = Rig::new();
+    rig.stage(&rig.params()).expect("stages");
+    let (cfg, units) = (rig.s("config"), rig.s("units"));
+    let config = format!("{cfg}/connectors/%i/gate/gate-con.toml");
+    let gate = rig.read_staged(&format!("{units}/{}", stage::GATE_UNIT));
+    let path = rig.read_staged(&format!("{units}/{}", stage::GATE_PATH_UNIT));
+    assert!(
+        has_line(&gate, &format!("ConditionPathExists={config}")),
+        "{gate}"
+    );
+    assert!(has_line(
+        &gate,
+        &format!("ExecStart={}/gate-con --config {config}", rig.s("bin"))
+    ));
+    for line in [
+        "[Path]".to_owned(),
+        format!("PathExists={config}"),
+        "Unit=weaver-web-gate-con@%i.service".to_owned(),
+        "WantedBy=multi-user.target".to_owned(),
+    ] {
+        assert!(has_line(&path, &line), "{line} missing from:\n{path}");
+    }
+    assert!(
+        path.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .all(|l| !l.contains('@') || l.starts_with("Unit=weaver-web-gate-con@")),
+        "a placeholder left in:\n{path}"
+    );
+}
+
 #[test]
 fn admin_cons_unit_sets_nothing_the_contract_forbids() {
     let rig = Rig::new();
@@ -371,6 +411,7 @@ fn the_units_pass_the_service_managers_verifier() {
             "weaver-web-admin-con@.service",
             "weaver-web-admin-con@a1.service",
         ),
+        ("weaver-web-gate-con@.path", "weaver-web-gate-con@a1.path"),
     ] {
         let to = check.path().join(as_named);
         std::fs::copy(rig.staged(&format!("{units}/{staged}")), &to).unwrap();
@@ -834,7 +875,7 @@ fn the_manifest_names_every_directory_and_file_parents_first() {
         }
     }
     assert_eq!(dirs.len(), 12);
-    assert_eq!(files, 16);
+    assert_eq!(files, 17);
     for d in [
         format!("{cfg}/connectors"),
         format!("{cfg}/connectors/a1"),
@@ -890,12 +931,13 @@ fn an_image_stages_the_connectors_programs_and_templates_and_nothing_of_an_agent
         program("gate-con"),
         program("admin-con"),
         unit(stage::GATE_UNIT),
+        unit(stage::GATE_PATH_UNIT),
         unit(stage::ADMIN_UNIT),
     ]
     .join("\n")
         + "\n";
     assert_eq!(std::fs::read_to_string(&staged.manifest).unwrap(), expected);
-    assert_eq!(staged.lines, 8);
+    assert_eq!(staged.lines, 9);
 
     let gate = rig.read_staged(&format!("{units}/{}", stage::GATE_UNIT));
     for line in [
@@ -922,6 +964,7 @@ fn an_image_stages_the_connectors_programs_and_templates_and_nothing_of_an_agent
             let mut w = vec![
                 staged.manifest.clone(),
                 rig.staged(&format!("{units}/{}", stage::GATE_UNIT)),
+                rig.staged(&format!("{units}/{}", stage::GATE_PATH_UNIT)),
                 rig.staged(&format!("{units}/{}", stage::ADMIN_UNIT)),
             ];
             w.sort();

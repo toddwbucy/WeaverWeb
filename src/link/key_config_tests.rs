@@ -55,13 +55,12 @@ impl Bench {
         (key_file, key_pem, line)
     }
 
-    /// An answer file whose certificate for each plane is over the key the
-    /// caller names, signed by `by`.
-    fn answer(&self, by: &Authority, gate_key: &str, admin_key: &str) -> PathBuf {
-        let sign = |plane, key_pem: &str| {
-            let key = rcgen::KeyPair::from_pem(key_pem).unwrap();
-            by.sign_client("karl", plane, &key).unwrap().certificate_pem
-        };
+    /// An answer file for `plane`, as the console answers it (Spec 8.2):
+    /// that plane's certificate alone, over the key the caller names, signed
+    /// by `by`.
+    fn answer(&self, by: &Authority, plane: Plane, key_pem: &str) -> PathBuf {
+        let key = rcgen::KeyPair::from_pem(key_pem).unwrap();
+        let certificate = Some(by.sign_client("karl", plane, &key).unwrap().certificate_pem);
         let path = self.path(&format!("answer-{}.json", rand_suffix()));
         AnswerFile {
             server: "console.test:7443".into(),
@@ -70,8 +69,8 @@ impl Bench {
             agent_id: "ag-0123456789abcdef".into(),
             r#box: "box-a".into(),
             authority: by.certificate_pem().to_owned(),
-            gate: Some(sign(Plane::Gate, gate_key)),
-            admin: sign(Plane::Admin, admin_key),
+            gate: certificate.clone().filter(|_| plane == Plane::Gate),
+            admin: certificate.filter(|_| plane == Plane::Admin),
         }
         .write_new(&path)
         .unwrap();
@@ -145,7 +144,8 @@ fn adopt_writes_the_members_register_writes_and_names_the_key_file() {
     let b = bench();
     let (gate_key_file, gate_key, gate_line) = b.requested(Plane::Gate);
     let (admin_key_file, admin_key, admin_line) = b.requested(Plane::Admin);
-    let answer = b.answer(&b.authority, &gate_key, &admin_key);
+    let answer = b.answer(&b.authority, Plane::Gate, &gate_key);
+    let admin_answer = b.answer(&b.authority, Plane::Admin, &admin_key);
     let answered = AnswerFile::read(&answer).unwrap();
 
     // The key file named and never opened: absent, adopt still writes.
@@ -159,15 +159,27 @@ fn adopt_writes_the_members_register_writes_and_names_the_key_file() {
     })
     .unwrap();
 
-    for (plane, key_file, line, socket) in [
-        (Plane::Gate, &gate_key_file, &gate_line, "gate_socket"),
-        (Plane::Admin, &admin_key_file, &admin_line, "admin_socket"),
+    for (plane, key_file, line, plane_answer, socket) in [
+        (
+            Plane::Gate,
+            &gate_key_file,
+            &gate_line,
+            &answer,
+            "gate_socket",
+        ),
+        (
+            Plane::Admin,
+            &admin_key_file,
+            &admin_line,
+            &admin_answer,
+            "admin_socket",
+        ),
     ] {
         let out = b.path(&format!("{}-adopted.toml", plane.as_str()));
         key_config::adopt(&Adopting {
             plane,
             request: line,
-            answer: &answer,
+            answer: plane_answer,
             key_file,
             out: &out,
         })
@@ -227,8 +239,13 @@ fn adopt_writes_the_members_register_writes_and_names_the_key_file() {
 /// **`adopt` checks before it writes a byte**: a certificate over another
 /// key or signed by another authority is refused with its reason; a relative
 /// key file, a request line that is not one, an answer naming no certificate
-/// for the plane, and an `--out` that exists are each refused as usage.
-/// `--out` is absent after each refusal, or unchanged where it stood.
+/// for the plane, an answer naming the other plane's certificate beside its
+/// own (each plane's answer names its own alone, Spec 8.2), and an `--out`
+/// that exists are each refused as usage. `--out` is absent after each
+/// refusal, or unchanged where it stood.
+///
+/// Perturbation: drop `adopt`'s check of the other plane's certificate, and
+/// the answer naming both is adopted.
 #[test]
 fn adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing() {
     let b = bench();
@@ -246,20 +263,20 @@ fn adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing() {
     };
 
     // The answer's gate certificate is over the admin key.
-    let crossed = b.answer(&b.authority, &admin_key, &admin_key);
+    let crossed = b.answer(&b.authority, Plane::Gate, &admin_key);
     assert!(matches!(
         adopt(&gate_line, &crossed, &gate_key_file, &out),
         Err(AdoptRefused::Refused(KEY_MISMATCH))
     ));
     // The request line is the admin key's, and the certificate the gate's.
-    let answer = b.answer(&b.authority, &gate_key, &admin_key);
+    let answer = b.answer(&b.authority, Plane::Gate, &gate_key);
     assert!(matches!(
         adopt(&admin_line, &answer, &gate_key_file, &out),
         Err(AdoptRefused::Refused(KEY_MISMATCH))
     ));
     // The certificate is over the key and signed by another authority.
     let other = Authority::init(&b.path("other"), "weaver-web", &[]).unwrap();
-    let mut forged = AnswerFile::read(&b.answer(&other, &gate_key, &admin_key)).unwrap();
+    let mut forged = AnswerFile::read(&b.answer(&other, Plane::Gate, &gate_key)).unwrap();
     forged.authority = b.authority.certificate_pem().to_owned();
     let forged_path = b.path("forged.json");
     forged.write_new(&forged_path).unwrap();
@@ -279,14 +296,20 @@ fn adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing() {
         adopt(&not_a_line, &answer, &gate_key_file, &out),
         Err(AdoptRefused::Usage(_))
     ));
-    // An answer enrolling admin-con alone.
-    let mut admin_only = AnswerFile::read(&answer).unwrap();
-    admin_only.gate = None;
-    let admin_only_path = b.path("admin-only.json");
-    admin_only.write_new(&admin_only_path).unwrap();
+    // An answer enrolling admin-con alone, as a pairing's is.
+    let admin_only = b.answer(&b.authority, Plane::Admin, &admin_key);
     assert!(matches!(
-        adopt(&gate_line, &admin_only_path, &gate_key_file, &out),
-        Err(AdoptRefused::Usage(_))
+        adopt(&gate_line, &admin_only, &gate_key_file, &out),
+        Err(AdoptRefused::Usage(why)) if why.contains("no certificate for the gate plane")
+    ));
+    // An answer naming the other plane's certificate beside its own.
+    let mut both = AnswerFile::read(&answer).unwrap();
+    both.admin = AnswerFile::read(&admin_only).unwrap().admin;
+    let both_path = b.path("both.json");
+    both.write_new(&both_path).unwrap();
+    assert!(matches!(
+        adopt(&gate_line, &both_path, &gate_key_file, &out),
+        Err(AdoptRefused::Usage(why)) if why.contains("names the admin plane's certificate")
     ));
     assert!(!out.exists(), "no refusal writes --out");
 
@@ -313,9 +336,8 @@ fn adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing() {
 fn adopt_names_the_boxs_clock_for_a_certificate_signed_and_out_of_its_window() {
     let b = bench();
     let (gate_key_file, gate_key, gate_line) = b.requested(Plane::Gate);
-    let (_, admin_key, _) = b.requested(Plane::Admin);
     let out = b.path("out.toml");
-    let answer = b.answer(&b.authority, &gate_key, &admin_key);
+    let answer = b.answer(&b.authority, Plane::Gate, &gate_key);
     let epoch = UnixTime::since_unix_epoch(std::time::Duration::ZERO);
     let far = UnixTime::since_unix_epoch(std::time::Duration::from_secs(70_000_000_000));
     let at = |answer: &Path, now: UnixTime| {
@@ -342,7 +364,7 @@ fn adopt_names_the_boxs_clock_for_a_certificate_signed_and_out_of_its_window() {
     }
 
     let other = Authority::init(&b.path("other"), "weaver-web", &[]).unwrap();
-    let mut forged = AnswerFile::read(&b.answer(&other, &gate_key, &admin_key)).unwrap();
+    let mut forged = AnswerFile::read(&b.answer(&other, Plane::Gate, &gate_key)).unwrap();
     forged.authority = b.authority.certificate_pem().to_owned();
     let forged_path = b.path("forged-clock.json");
     forged.write_new(&forged_path).unwrap();
@@ -366,7 +388,6 @@ fn adopt_names_the_boxs_clock_for_a_certificate_signed_and_out_of_its_window() {
 fn adopt_reads_the_certificates_own_key_and_not_a_copy_in_an_extension() {
     let b = bench();
     let (gate_key_file, gate_key, gate_line) = b.requested(Plane::Gate);
-    let (_, admin_key, _) = b.requested(Plane::Admin);
     let requested = rcgen::KeyPair::from_pem(&gate_key)
         .unwrap()
         .subject_public_key_info();
@@ -385,7 +406,7 @@ fn adopt_reads_the_certificates_own_key_and_not_a_copy_in_an_extension() {
         ));
     let smuggled = params.signed_by(&other_key, &issuer).unwrap().pem();
 
-    let mut answer = AnswerFile::read(&b.answer(&b.authority, &gate_key, &admin_key)).unwrap();
+    let mut answer = AnswerFile::read(&b.answer(&b.authority, Plane::Gate, &gate_key)).unwrap();
     answer.gate = Some(smuggled);
     let path = b.path("smuggled.json");
     answer.write_new(&path).unwrap();

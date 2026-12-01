@@ -5013,6 +5013,8 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
         drain_bound: admin_con::DRAIN_BOUND,
+        models_dir: None,
+        transfer_pace: Default::default(),
     };
     let con = Running::start(cfg, invoker.clone());
     let (mut reader, mut write) = server.admit(15).await;

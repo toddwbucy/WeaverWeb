@@ -17,7 +17,7 @@ use super::frames::{
     capability,
 };
 use super::listener::{LoopBack, LoopInstall, VerbError};
-use super::tests::{Fake, Lab, Registered, SOON, person_as, position, show_answer};
+use super::tests::{Fake, Lab, Registered, SOON, person_as, position, saved_install, show_answer};
 use crate::store::AgentId;
 use serde_json::json;
 use std::time::Duration;
@@ -193,7 +193,8 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_
         );
         async move {
             let person = person_as(&store, &agent, role).await;
-            let install = LoopInstall::new(LOOP_ID, &sha, bytes).unwrap();
+            let install = saved_install(&store, &agent, &person.person_id, &bytes).await;
+            assert_eq!(install.sha256(), sha);
             let installed = tokio::time::timeout(
                 SOON,
                 listener.install_loop_for_person(&person, &agent, install),
@@ -330,9 +331,10 @@ async fn an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_s
     let base64 = WireBytes::of(&bytes).0;
     #[cfg(feature = "passkeys")]
     let mark = crate::test_log::global_capture().mark();
+    let install = saved_install(&lab.store, &ada.id, &person.person_id, &bytes).await;
+    let loop_id = install.loop_id().to_owned();
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
-        let install = LoopInstall::new(LOOP_ID, &sha, bytes.clone()).unwrap();
         tokio::spawn(async move {
             listener
                 .install_loop_for_person(&person, &agent, install)
@@ -387,7 +389,7 @@ async fn an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_s
     let rows = lab.store.loop_installs(&ada.id).await.unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].first_record, first.audit_id);
-    assert_eq!(rows[0].loop_id, LOOP_ID);
+    assert_eq!(rows[0].loop_id, loop_id);
     assert_eq!(rows[0].sha256, sha);
     assert_eq!(rows[0].bytes as usize, bytes.len());
     assert_eq!(rows[0].person_id, person.person_id);
@@ -428,15 +430,15 @@ async fn an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_s
 #[tokio::test]
 async fn an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door() {
     let Some(lab) = Lab::open().await else { return };
-    let (bytes, sha) = wire("loop = 1\n");
+    let (bytes, _) = wire("loop = 1\n");
     let (_, other) = wire("loop = 2\n");
 
     let karl = lab.register("karl").await;
     let mut fake = admitted(&lab, &karl, &TEN, true).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
+    let install = saved_install(&lab.store, &karl.id, &person.person_id, &bytes).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), person.clone());
-        let install = LoopInstall::new(LOOP_ID, &sha, bytes.clone()).unwrap();
         tokio::spawn(async move {
             listener
                 .install_loop_for_person(&person, &agent, install)

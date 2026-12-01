@@ -132,14 +132,18 @@ fn left() -> String {
 const LIVE_WINDOW: &str = "the live window: what this server holds in memory of the agent's trace now, not a record; a restart or a full ring loses it";
 
 /// **What the reading surface holds beside the store**: the session's
-/// policy, the listener's live windows, the re-check's interval, and the
-/// listener a person's verb is asked through.
+/// policy, the listener's live windows, the re-check's interval, the
+/// listener a person's verb is asked through, and the authority and config
+/// a loop's install signs and answers gate-con's enrollment with (Spec
+/// 7.4, 8.2).
 #[derive(Clone)]
 pub struct Seams {
     pub policy: Policy,
     pub windows: TraceViews,
     pub recheck: Duration,
     pub asker: Listener,
+    pub authority: std::sync::Arc<crate::link::authority::Authority>,
+    pub cfg: std::sync::Arc<crate::config::ServerConfig>,
 }
 
 /// The reading surface, taking its seams as its own argument.
@@ -153,8 +157,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
         seams.clone(),
     );
     let choose_seams = seams.clone();
+    let loop_seams = seams.clone();
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
+        .merge(super::loop_page::routes(loop_seams))
         .route(
             "/agents",
             get(move |State(store): State<Store>, headers: HeaderMap| {
@@ -283,7 +289,7 @@ pub(super) async fn session_of(
 /// **An agent the session's person may read**: the identity parsed, the
 /// session standing, and a grant held on it; otherwise the same answer as
 /// for an agent that does not exist.
-async fn readable(
+pub(super) async fn readable(
     store: &Store,
     policy: &Policy,
     headers: &HeaderMap,
@@ -593,7 +599,7 @@ struct RunView {
 /// **The verbs admin-con's live connection declares it may run**: the
 /// ceiling's copy on the row while the admin plane is connected, none
 /// otherwise.
-fn live_ceiling(row: &Agent) -> Vec<String> {
+pub(super) fn live_ceiling(row: &Agent) -> Vec<String> {
     row.ceiling
         .as_ref()
         .filter(|_| row.admin.connected)
@@ -993,7 +999,7 @@ struct PromptView {
     options: Vec<(&'static str, &'static str)>,
 }
 
-fn when(at: chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn when(at: chrono::DateTime<chrono::Utc>) -> String {
     at.format("%Y-%m-%d %H:%M:%S UTC").to_string()
 }
 

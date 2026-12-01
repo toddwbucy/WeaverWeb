@@ -36,6 +36,11 @@ pub mod capability {
     /// contract's version 2, so a connector whose service speaks version 1
     /// is never sent either.
     pub const LOOP: &str = "loop";
+    /// **The connector takes the `gate_request` and `gate_adopt` frames**
+    /// (Spec 7.4, 8), stated only where its service opened at the operator
+    /// contract's version 3 (its section 8.11), so a connector whose service
+    /// speaks an earlier one is never sent either.
+    pub const GATE: &str = "gate";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
@@ -673,6 +678,24 @@ pub enum ToClient {
     ReadLoop {
         id: u64,
         principal: Principal,
+    },
+    /// **Gate-con's key and request, made on the box** (Spec 7.4): sent only
+    /// to an admin-con that stated `gate` and whose ceiling carries
+    /// `gate-request`; answered by a `verb` frame.
+    GateRequest {
+        id: u64,
+        principal: Principal,
+    },
+    /// **The console's answer, adopted into gate-con's config** (Spec 7.4),
+    /// under the same conditions with `gate-adopt`: the answer's bytes in
+    /// base64, at most 65,536 decoded, which admin-con checks against
+    /// `sha256` before it writes one to the service; answered by a `verb`
+    /// frame.
+    GateAdopt {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
     },
     /// The position the server has landed through.
     Ack {

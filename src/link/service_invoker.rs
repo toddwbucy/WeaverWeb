@@ -1,6 +1,7 @@
 //! conforms: web-a-verb-asks-the-service-and-reads-its-run-after-a-drop
 //! conforms: web-ceiling-is-what-the-services-grants-name
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
+//! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -39,14 +40,20 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 2, and the fall back to 1** (Spec 7.4): every control
-//! connection opens at version 2. A service that speaks version 1 alone
-//! refuses `version_unknown` naming the versions it speaks; admin-con then
-//! opens at 1, and keeps opening at 1 for as long as the service holds the
-//! same `instance`, the start it opened under. A connection at 1 whose
-//! `instance` is another is a restarted service, which may speak 2, so the
-//! next opening asks 2 again. At 2 the grants name ten lines, the eight and
-//! `install-loop` and `read-loop`; at 1 the eight.
+//! **Version 3, and the fall back below it** (Spec 7.4, 8.2): every control
+//! connection opens at version 3. A service that speaks an earlier one
+//! alone refuses `version_unknown` naming the versions it speaks; admin-con
+//! then opens at the highest of them below 3, and keeps opening at it for
+//! as long as the service holds the same `instance`, the start it opened
+//! under. A connection whose `instance` is another is a restarted service,
+//! which may speak 3, so the next opening asks 3 again. At 3 the grants name
+//! twelve lines, the ten and `gate-request` and `gate-adopt`; at 2 the ten,
+//! the eight and `install-loop` and `read-loop`; at 1 the eight.
+//!
+//! **Gate-con's enrollment** (`gate_request`, `gate_adopt`; the contract's
+//! section 8.11) is two verb asks in everything, `gate_adopt` carrying the
+//! console's answer as an install carries its wire file, checked against
+//! the digest the server named before a byte is written.
 //!
 //! **The loop in** (`install_loop`) is a verb ask by `install-loop` in
 //! everything, its baseline and its drop table included, its bytes checked
@@ -57,8 +64,8 @@
 
 use crate::link::admin_con::Invoker;
 use crate::link::admin_service::{
-    self, ANSWER_WAIT, Ask, ControlLine, FIRST_VERSION, Final, LOOP_BOUND, LineError, LoopAnswer,
-    Opened, Purpose, Refused, RunAnswer, VERSION, word,
+    self, ANSWER_WAIT, Ask, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND, LOOP_BOUND,
+    LOOP_VERSION, LineError, LoopAnswer, Opened, Purpose, Refused, RunAnswer, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -161,9 +168,9 @@ pub(crate) fn service_failure(word: &str, message: String) -> (String, String) {
 /// **What the invoker knows of the versions the service speaks.**
 #[derive(Debug, Default)]
 struct Versions {
-    /// The `instance` of a service that refused version 2 and opened at 1:
-    /// opened at 1 while it holds it.
-    first_only: Option<String>,
+    /// The `instance` of a service that refused `VERSION`, and the version
+    /// below it that it opened at: opened at that one while it holds it.
+    below: Option<(String, u64)>,
     /// The version the last connection opened at.
     opened: Option<u64>,
 }
@@ -196,8 +203,8 @@ pub struct ServiceInvoker {
     pub poll: Duration,
 }
 
-/// The two ways a verb's ask goes out: a verb's line, or the loop's line
-/// with its bytes.
+/// The ways a verb's ask goes out: a verb's line, the loop's line with its
+/// bytes, gate-con's request's line, or its adopt's line with its bytes.
 enum Sent<'a> {
     Verb(&'a Principal),
     InstallLoop {
@@ -205,6 +212,25 @@ enum Sent<'a> {
         bytes: &'a [u8],
         principal: &'a Principal,
     },
+    GateRequest(&'a Principal),
+    GateAdopt {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
+}
+
+impl Sent<'_> {
+    /// The version the ask needs, and what an older one does not carry.
+    fn needs(&self) -> Option<(u64, &'static str)> {
+        match self {
+            Sent::Verb(_) => None,
+            Sent::InstallLoop { .. } => Some((LOOP_VERSION, "no loop")),
+            Sent::GateRequest(_) | Sent::GateAdopt { .. } => {
+                Some((VERSION, "no gate-con enrollment"))
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for ServiceInvoker {
@@ -306,34 +332,44 @@ impl ServiceInvoker {
         opened
     }
 
-    /// **Open a control connection**, at version 2, or at 1 for a service
-    /// that speaks no later one (the module's note).
+    /// **Open a control connection**, at `VERSION`, or at the highest
+    /// version below it that a service speaking no later one names (the
+    /// module's note).
     async fn control(&self) -> Result<Opened, admin_service::OpenError> {
-        let first_only = self.versions.lock().unwrap().first_only.clone();
-        if let Some(instance) = first_only {
-            match self.open_at(FIRST_VERSION).await? {
+        let below = self.versions.lock().unwrap().below.clone();
+        if let Some((instance, version)) = below {
+            match self.open_at(version).await? {
                 Opened::Open(conn) if conn.instance == instance => return Ok(Opened::Open(conn)),
-                // **Another start**: it may speak version 2.
-                Opened::Open(_) => self.versions.lock().unwrap().first_only = None,
+                // **Another start**: it may speak `VERSION`.
+                Opened::Open(_) => self.versions.lock().unwrap().below = None,
                 refused => return Ok(refused),
             }
         }
         match self.open_at(VERSION).await? {
-            Opened::Refused(refusal)
-                if refusal.word == word::VERSION_UNKNOWN
-                    && refusal
-                        .versions
-                        .as_ref()
-                        .is_some_and(|v| v.contains(&FIRST_VERSION) && !v.contains(&VERSION)) =>
-            {
-                let opened = self.open_at(FIRST_VERSION).await?;
+            Opened::Refused(refusal) if refusal.word == word::VERSION_UNKNOWN => {
+                // **The highest version it names below this connector's**,
+                // where it names none at or past it; a list naming none
+                // this connector speaks is the refusal as it stands.
+                let Some(version) = refusal.versions.as_ref().and_then(|v| {
+                    (!v.contains(&VERSION))
+                        .then(|| {
+                            v.iter()
+                                .copied()
+                                .filter(|v| (FIRST_VERSION..VERSION).contains(v))
+                                .max()
+                        })
+                        .flatten()
+                }) else {
+                    return Ok(Opened::Refused(refusal));
+                };
+                let opened = self.open_at(version).await?;
                 if let Opened::Open(conn) = &opened {
                     tracing::info!(
-                        "{}: the service speaks version {FIRST_VERSION} alone; asking the eight verbs, and no loop, while it holds instance {}",
+                        "{}: the service speaks up to version {version}; asking its lines alone while it holds instance {}",
                         self.agent,
                         conn.instance
                     );
-                    self.versions.lock().unwrap().first_only = Some(conn.instance.clone());
+                    self.versions.lock().unwrap().below = Some((conn.instance.clone(), version));
                 }
                 Ok(opened)
             }
@@ -441,9 +477,11 @@ impl ServiceInvoker {
                 return Ok(Err(not_started(message)));
             }
         };
-        if matches!(sent, Sent::InstallLoop { .. }) && conn.version < VERSION {
+        if let Some((needs, carries)) = sent.needs()
+            && conn.version < needs
+        {
             return Ok(Err(not_started(format!(
-                "the service speaks version {}, which carries no loop; {verb} did not run",
+                "the service speaks version {}, which carries {carries}; {verb} did not run",
                 conn.version
             ))));
         }
@@ -504,6 +542,24 @@ impl ServiceInvoker {
                 principal,
             } => {
                 let ask = Ask::InstallLoop {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::GateRequest(principal) => {
+                conn.ask(&Ask::GateRequest {
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::GateAdopt {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::GateAdopt {
                     length: bytes.len() as u64,
                     sha256: sha256.to_owned(),
                     principal: principal.clone(),
@@ -717,6 +773,73 @@ impl ServiceInvoker {
         }
     }
 
+    /// **Gate-con's request** (Spec 7.4, the contract's section 8.11): the
+    /// service's `gate_request`, a verb ask by `gate-request` in
+    /// everything. Its answer carries the request's PEM, which holds no
+    /// secret.
+    pub async fn gate_request(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "gate-request";
+        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
+        match self
+            .ask_verb(agent, VERB, Sent::GateRequest(principal))
+            .await
+        {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **Gate-con's adopt** (Spec 7.4, the contract's section 8.11): the
+    /// console's answer, whose digest the server named as `sha256`, to the
+    /// service's `gate_adopt`. Checked first, as an install's bytes are: a
+    /// length outside 1 to `GATE_ANSWER_BOUND`, or bytes whose digest is not
+    /// `sha256`, is `not_started` with nothing sent. Then a verb ask by
+    /// `gate-adopt` in everything.
+    pub async fn gate_adopt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "gate-adopt";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        if !(1..=GATE_ANSWER_BOUND).contains(&bytes.len()) {
+            return refuse(format!(
+                "an answer of {} bytes is outside 1 to {GATE_ANSWER_BOUND}; {VERB} was not asked and did not run",
+                bytes.len()
+            ));
+        }
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the answer's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        tracing::info!(
+            "{agent}: asking the service {VERB}, {} bytes of sha256 {sha256}, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::GateAdopt {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
     /// **The loop read back** (Spec 7.4): the service's `loop`, a read as
     /// `show` is. Its bytes are read exactly to the header's count and
     /// checked against the header's digest: a short count, a byte past it,
@@ -758,7 +881,7 @@ impl ServiceInvoker {
                 return Err(fault(VerbFault::NOT_STARTED, message));
             }
         };
-        if conn.version < VERSION {
+        if conn.version < LOOP_VERSION {
             return Err(fault(
                 VerbFault::NOT_STARTED,
                 format!(
@@ -854,10 +977,34 @@ impl Invoker for ServiceInvoker {
     }
 
     /// **`loop` is stated where the grants' connection opened at version
-    /// 2** (Spec 7.4): the hello reads this just after the grants, on the
-    /// version that connection opened at.
+    /// 2 or later** (Spec 7.4): the hello reads this just after the grants,
+    /// on the version that connection opened at.
     fn speaks_loop(&self) -> bool {
-        self.version().is_some_and(|v| v >= admin_service::VERSION)
+        self.version().is_some_and(|v| v >= LOOP_VERSION)
+    }
+
+    /// **`gate` is stated where the grants' connection opened at version 3**
+    /// (Spec 7.4, the contract's section 8.11), read as `loop` is.
+    fn speaks_gate(&self) -> bool {
+        self.version().is_some_and(|v| v >= VERSION)
+    }
+
+    async fn gate_request(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::gate_request(self, agent, principal).await
+    }
+
+    async fn gate_adopt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::gate_adopt(self, agent, sha256, bytes, principal).await
     }
 
     async fn install_loop(

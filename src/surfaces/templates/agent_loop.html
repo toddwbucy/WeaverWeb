@@ -1,0 +1,94 @@
+{% extends "instrument.html" %}
+{% block title %}the loop of {{ label }} - weaver-web{% endblock %}
+{% block body %}
+{#- The loop page (Spec 6.3): the agent's wire file, which loop ran at its
+    last load, for every person holding a grant on the agent. The
+    textarea's text starts on the line after its tag, since a browser drops
+    one newline right after it. No inline script. -#}
+<h1>The loop of {{ label }}</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}; <a href="/agents/{{ agent_id }}">back to the agent</a></p>
+<div class="stack">
+<section class="pane" id="wire-file">
+  <header><span class="stage"><b>1</b> Declare</span><h2>The wire file</h2><span class="backing built">built</span>{% if head.is_some() %}<span class="status ok">saved</span>{% else %}<span class="status hold">first draft</span>{% endif %}<span class="source">{% if head.is_some() %}the version saved here{% else %}today's compiled loop as wires{% endif %}</span></header>
+  <div class="body">
+  {%- if let Some(head) = head %}
+  <p class="saved">Version {{ head.version }}, saved {{ head.saved_at }} by {{ head.saved_by }}: {{ head.bytes }} bytes, sha256 <span class="mono">{{ head.sha256 }}</span>.</p>
+  <p class="note">{{ not_on_the_appliance }}</p>
+  {%- else %}
+  <p class="note">{{ no_loop_saved }}</p>
+  <p class="note">{{ not_on_the_appliance }}</p>
+  {%- endif %}
+  {%- if operator %}
+  <form method="post" action="/agents/{{ agent_id }}/loop">
+  <input type="hidden" name="version" value="{{ version }}">
+  <textarea id="loop-text" name="text" aria-label="the wire file" rows="40" cols="100" spellcheck="false" autocomplete="off">
+{{ text }}</textarea>
+  <div class="row"><button type="submit">Save</button></div>
+  </form>
+  {%- else %}
+  <textarea id="loop-text" aria-label="the wire file" rows="40" cols="100" spellcheck="false" autocomplete="off" readonly>
+{{ text }}</textarea>
+  <p class="note read">Saving the loop is for a person holding operator on the agent.</p>
+  {%- endif %}
+  </div>
+  <footer>The grammar is the agent's side's: one UTF-8 Python file of at most 262,144 bytes defining on_turn(board, text). Weaver Web keeps the text and judges its bytes alone.</footer>
+</section>
+{%- if drafts %}
+<section class="pane" id="from-a-draft">
+  <header><span class="stage"><b>1</b> Declare</span><h2>From a draft</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
+  <div class="body">
+  <p>Saves a file of Claude Code's drafts folder as the next version of the loop, judged as a save is: UTF-8, no NUL, at most 262,144 bytes. A draft becomes a loop only as a saved version.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/draft">
+  <input type="hidden" name="version" value="{{ version }}">
+  <label>The draft, a path of the drafts folder <input type="text" name="draft" required maxlength="4096" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <div class="row"><button type="submit"{% if !draft.offered %} disabled{% endif %}>Save the draft</button></div>
+  </form>
+  {%- if !draft.offered %}
+  <p class="note read">{{ draft.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Two acts, each your own and recorded: Claude Code's read of the draft, and the save, whose record names the read and the digest Weaver Web computed, never the text.</footer>
+</section>
+{%- endif %}
+<section class="pane" id="install">
+  <header><span class="stage"><b>3</b> Run</span><h2>Install</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  <p>Install lays {% if let Some(head) = head %}the saved version {{ head.version }}, sha256 <span class="mono">{{ head.sha256 }}</span>,{% else %}a saved version{% endif %} on the appliance. An install changes no running agent: the next load composes with what it laid, so a changed loop takes effect at a reload.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/install"><input type="hidden" name="loop" value="{{ install_loop }}"><button type="submit" class="verb"{% if !install.offered %} disabled{% endif %}>Install</button></form>
+  {%- if !install.offered %}
+  <p class="note read">{{ install.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Your own ask, recorded and audited as a verb is; the record names the version, its digest and its size, never its text. Where the install lands and gate-con is not yet enrolled, gate-con is enrolled after it.</footer>
+</section>
+<section class="pane" id="read-back">
+  <header><span class="stage"><b>3</b> Run</span><h2>Read back</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  <p>Read back asks admin what is laid on the appliance, and sets its digest beside the saved head's and the one that ran at the last load.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/read"><button type="submit" class="verb"{% if !read_back.offered %} disabled{% endif %}>Read back</button></form>
+  {%- if !read_back.offered %}
+  <p class="note read">{{ read_back.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Your own ask, audited as show is.</footer>
+</section>
+<section class="pane" id="loop-ran">
+  <header><span class="stage"><b>3</b> Run</span><h2>Which loop ran</h2><span class="backing built">built</span><span class="source">the agent's last load{% if !ran_at.is_empty() %}, named at {{ ran_at }}{% endif %}</span></header>
+  <div class="body">
+  <p>{{ ran }}</p>
+  </div>
+  <footer>What ran at the last load, as its load event or admin's show named it, dated at the load event or at the show that changed it; not what the appliance holds now.</footer>
+</section>
+<section class="pane" id="reload">
+  <header><span class="stage"><b>3</b> Run</span><h2>Reload</h2><span class="backing built">built</span><span class="source">admin-con, each step's answer</span></header>
+  <div class="body">
+  <p>A reload is today's unload, then load only where the unload exits 0; it runs the loop the appliance holds.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/reload"><button type="submit" class="verb"{% if !reload.offered %} disabled{% endif %}>Reload</button></form>
+  {%- if !reload.offered %}
+  <p class="note read">{{ reload.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Each step is your own ask, recorded and audited as a verb is.</footer>
+</section>
+</div>
+{% endblock %}

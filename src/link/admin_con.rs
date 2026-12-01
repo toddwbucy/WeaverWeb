@@ -152,6 +152,42 @@ pub trait Invoker: Send + Sync + 'static {
             message: "this invoker carries no loop; read-loop did not run".into(),
         }))
     }
+    /// **Whether the hello states `gate`** (Spec 7.4, 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 3. An invoker that
+    /// carries no enrollment says no, and is never sent either gate frame.
+    fn speaks_gate(&self) -> bool {
+        false
+    }
+    /// **Make gate-con's key and request** (Spec 7.4), a verb ask by
+    /// `gate-request` in everything. An invoker that carries no enrollment
+    /// answers `not_started`.
+    fn gate_request(
+        &self,
+        _agent: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no enrollment; gate-request did not run".into(),
+        }))
+    }
+    /// **Adopt the console's answer into gate-con's config** (Spec 7.4), a
+    /// verb ask by `gate-adopt` in everything, its bytes already checked
+    /// against `sha256` by admin-con. An invoker that carries no enrollment
+    /// answers `not_started`.
+    fn gate_adopt(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no enrollment; gate-adopt did not run".into(),
+        }))
+    }
 }
 
 /// **An invoker that grants nothing**: an empty `grants`, so the ceiling is
@@ -1615,10 +1651,12 @@ pub async fn run<I: Invoker>(
                 // the hello goes on, so a hung `grants` cannot hold the
                 // link down.
                 let mut loops = false;
+                let mut gates = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
                             loops = invoker.speaks_loop();
+                            gates = invoker.speaks_gate();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1673,9 +1711,10 @@ pub async fn run<I: Invoker>(
                     // served under it** (Spec 7.2), so a close's `show`
                     // can be asked of it (Spec 8). **`loop` only where the
                     // service the grants came from speaks version 2**
-                    // (Spec 7.4), read just after the grants; **`transfer`
-                    // only where the models place stands** (Spec 8.3).
-                    capabilities: Some(capabilities(loops, offered.is_ok())),
+                    // (Spec 7.4), read just after the grants, and `gate` where
+                    // it speaks version 3; **`transfer` only where the models
+                    // place stands** (Spec 8.3).
+                    capabilities: Some(capabilities(loops, gates, offered.is_ok())),
                     no_transfer: offered.err().map(str::to_owned),
                 })
             }
@@ -1795,12 +1834,18 @@ enum AskKind {
     Verb,
     InstallLoop { sha256: String, bytes: Vec<u8> },
     ReadLoop,
+    GateRequest,
+    GateAdopt { sha256: String, bytes: Vec<u8> },
 }
 
 /// The line of a `read_loop`, which answers in a `loop` frame of its own.
 const READ_LOOP: &str = "read-loop";
 /// The line of an `install_loop`, which answers in a `verb` frame.
 const INSTALL_LOOP: &str = "install-loop";
+/// The line of a `gate_request`, which answers in a `verb` frame.
+const GATE_REQUEST: &str = "gate-request";
+/// The line of a `gate_adopt`, which answers in a `verb` frame.
+const GATE_ADOPT: &str = "gate-adopt";
 
 impl Ask {
     /// **A `show` asked by the server principal is served during the
@@ -2222,6 +2267,14 @@ async fn relay<I: Invoker>(
                             AskKind::ReadLoop => {
                                 invoker.read_loop(&agent, &principal).await.map(Done::Loop)
                             }
+                            AskKind::GateRequest => invoker
+                                .gate_request(&agent, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::GateAdopt { sha256, bytes } => invoker
+                                .gate_adopt(&agent, &sha256, &bytes, &principal)
+                                .await
+                                .map(Done::Verb),
                         };
                         *slot.running.lock().unwrap() = None;
                         drop(permit);
@@ -2709,15 +2762,19 @@ async fn admit(
 }
 
 /// **The capabilities admin-con's hello states** (Spec 8): `close_show`
-/// always, and `loop` where its service speaks the operator contract's
-/// version 2 (Spec 7.4).
-fn capabilities(loops: bool, transfer: bool) -> Vec<String> {
+/// always, `transfer` where the models place stands (Spec 8.3), `loop`
+/// where its service speaks the operator contract's version 2 or later, and
+/// `gate` where it speaks version 3 (Spec 7.4).
+fn capabilities(loops: bool, gates: bool, transfer: bool) -> Vec<String> {
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
     if transfer {
         names.push(capability::TRANSFER.to_owned());
     }
     if loops {
         names.push(capability::LOOP.to_owned());
+    }
+    if gates {
+        names.push(capability::GATE.to_owned());
     }
     names
 }
@@ -2756,11 +2813,11 @@ async fn handle(
             verb,
             principal,
         }) => {
-            // **A loop's line is asked by its own frame** (Spec 7.4): a
-            // `verb` frame naming one is the server's defect, answered and
-            // not run, since it would reach the service without the bytes
-            // or the answer an install or a read carries.
-            if verb == INSTALL_LOOP || verb == READ_LOOP {
+            // **A loop's or an enrollment's line is asked by its own
+            // frame** (Spec 7.4): a `verb` frame naming one is the server's
+            // defect, answered and not run, since it would reach the service
+            // without the bytes or the answer its frame carries.
+            if [INSTALL_LOOP, READ_LOOP, GATE_REQUEST, GATE_ADOPT].contains(&verb.as_str()) {
                 tracing::error!(
                     "{agent}: the server asked {verb} in a verb frame; answered and not run"
                 );
@@ -2830,6 +2887,69 @@ async fn handle(
                         ),
                     };
                     conn.send(fault_frame(id, INSTALL_LOOP, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::GateRequest { id, principal }) => {
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                GATE_REQUEST.to_owned(),
+                principal,
+                AskKind::GateRequest,
+            )
+            .await
+        }
+        Incoming::Frame(ToClient::GateAdopt {
+            id,
+            principal,
+            sha256,
+            bytes,
+        }) => {
+            // **Checked as an install's bytes are** (Spec 7.4): bytes that
+            // do not decode, pass the 65,536 an answer is bound to, or do
+            // not match the digest are the server's defect, answered
+            // `not_started` and never written to the service.
+            let checked = bytes.decode().and_then(|bytes| {
+                if !(1..=crate::link::admin_service::GATE_ANSWER_BOUND).contains(&bytes.len()) {
+                    Err("its bytes are outside 1 to 65536")
+                } else if crate::link::admin_service::sha256_hex(&bytes) == sha256 {
+                    Ok(bytes)
+                } else {
+                    Err("its bytes are not the digest it names")
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        GATE_ADOPT.to_owned(),
+                        principal,
+                        AskKind::GateAdopt { sha256, bytes },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's gate_adopt was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the gate_adopt frame was malformed: {why}; gate-adopt did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, GATE_ADOPT, fault))
                         .await
                         .err()
                         .map(Ended::Lost)

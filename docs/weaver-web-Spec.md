@@ -10662,8 +10662,8 @@ a `web-` assertion beside `weaver-admin`'s.
   6.3). The agent's side plans three fixed lines for one agent, which it names: one
   lays a loop from the wire file's bytes on its standard input and answers the digest
   it laid, the standing loop as it was on a refusal; one checks the standing loop is
-  functional, the operator's test; one removes it, the compiled loop then running.
-  This repository asks that each answer one JSON object, in `weaver-admin`'s shape, and
+  functional, the operator's test; one removes it, after which, with no loop laid, a
+  serving load is refused `ConfigInvalid` naming `loop` (section 7.4). This repository asks that each answer one JSON object, in `weaver-admin`'s shape, and
   that a refusal name a word from a closed list with the line the grammar names. **The
   file reaching a line with root's authority on its standard input**, from this
   server's page with nobody at the appliance's screen, is ruled, the one exception to

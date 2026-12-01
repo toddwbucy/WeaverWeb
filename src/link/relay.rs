@@ -146,7 +146,16 @@ pub const REQUEST_WITHIN: Duration = Duration::from_secs(1);
 /// `HEADER_BOUND`. The offset is sent with the position's digest, and
 /// offset zero with none, as the relay requires.
 pub async fn dial(socket: &Path, agent: &str, from: &Position) -> Dial {
-    let opened = admin_service::open(socket, Purpose::Trace, agent, ANSWER_WAIT).await;
+    // **At version 1**, which every service speaks: version 2 leaves the
+    // trace's purpose as it was (Spec 7.4).
+    let opened = admin_service::open(
+        socket,
+        Purpose::Trace,
+        agent,
+        admin_service::FIRST_VERSION,
+        ANSWER_WAIT,
+    )
+    .await;
     let mut stream = match opened {
         Ok(Opened::Open(connection)) => connection.into_inner(),
         Ok(Opened::Refused(refusal)) => {

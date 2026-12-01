@@ -52,13 +52,35 @@ pub(crate) async fn operated(ceiling: &[&str]) -> Option<Operated> {
 }
 
 pub(crate) async fn operated_with(ceiling: &[&str], silence: Duration) -> Option<Operated> {
+    operated_on(ceiling, silence, None).await
+}
+
+/// As [`operated`], admin-con's hello stating `capabilities` beside
+/// `close_show`: `loop`, where its service speaks the operator contract's
+/// version 2 (Spec 7.4, 8).
+pub(crate) async fn operated_saying(ceiling: &[&str], capabilities: &[&str]) -> Option<Operated> {
+    let mut stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
+    stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
+    operated_on(ceiling, Duration::from_secs(60), Some(stated)).await
+}
+
+async fn operated_on(
+    ceiling: &[&str],
+    silence: Duration,
+    capabilities: Option<Vec<String>>,
+) -> Option<Operated> {
     let rig = rig_silenced(silence).await?;
     let s = rig.store().clone();
     let (ada, ada_session) = admin(&rig.app, &s, &mut authenticator(), "ada").await;
     let (karl, handles) = rig.register(&ada_session, "box-a", "karl").await;
     let config = rig.take_config(&handles, 1, &ada_session).await;
     let gate_config = rig.take_config(&handles, 0, &ada_session).await;
-    let admin_con = admitted_admin(&config, ceiling).await;
+    let admin_con = match capabilities {
+        Some(stated) => {
+            admitted(Connector::dial_saying(&config, ceiling, Some(stated), None).await).await
+        }
+        None => admitted_admin(&config, ceiling).await,
+    };
     let (bea, bea_session) = signed_in(&rig.app, &s, &mut authenticator(), "bea").await;
     let granted = host::grant_add(&s, &bea, "operator", Some(&karl), None).await;
     assert!(granted.ok, "{}", granted.value);
@@ -2339,6 +2361,60 @@ async fn the_polls_draw_their_refusal_in_their_pane() {
             body.starts_with(r#"<p class="note read" role="status">"#)
                 && body.contains("no such agent"),
             "{poll}: {body}"
+        );
+    }
+}
+
+/// **The page's plain forms never offer or take the loop's two lines**
+/// (Spec 7.4): they are asked by frames of their own carrying the wire
+/// file or reading it back. An operator whose role and ceiling both carry
+/// `install-loop` and `read-loop` sees neither among the agent page's
+/// verbs, and a post naming either is refused `not a lifecycle verb` with
+/// no record and no frame. Perturbation: let `reading::lifecycle` take the
+/// loop's lines, and the page offers them and the post is taken.
+#[tokio::test]
+async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
+    let Some(mut o) = operated(&["show", "install-loop", "read-loop"]).await else {
+        return;
+    };
+    let karl = o.karl.clone();
+    let (status, _, page) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{karl}"),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(r#"id="verb-show""#),
+        "show is offered: {page}"
+    );
+    for line in crate::store::identity::LOOP_LINES {
+        assert!(
+            !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),
+            "{line} is not among the page's verbs: {page}"
+        );
+        let (status, body) = refused(&o.rig, &o.bea_session, &karl, line).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{line}: {body}");
+        assert!(body.contains("not a lifecycle verb"), "{line}: {body}");
+    }
+    let (written,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM audit WHERE principal = 'person' \
+         AND action IN ('install-loop', 'read-loop')",
+    )
+    .fetch_one(&o.rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(written, 0, "a refused post writes no record");
+    while let Some(frame) = o.admin_con.recv().await {
+        assert!(
+            !matches!(
+                frame,
+                ToClient::Verb { .. } | ToClient::InstallLoop { .. } | ToClient::ReadLoop { .. }
+            ),
+            "a frame left the server: {frame:?}"
         );
     }
 }

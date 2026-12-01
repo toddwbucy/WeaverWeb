@@ -1,5 +1,7 @@
 //! conforms: web-a-verb-asks-the-service-and-reads-its-run-after-a-drop
 //! conforms: web-ceiling-is-what-the-services-grants-name
+//! conforms: web-the-loop-goes-in-and-out-at-version-2
+//! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -37,16 +39,38 @@
 //! While the run stands it polls on, so admin-con's bound answers `unknown`
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
+//!
+//! **Version 3, and the fall back below it** (Spec 7.4, 8.2): every control
+//! connection opens at version 3. A service that speaks an earlier one
+//! alone refuses `version_unknown` naming the versions it speaks; admin-con
+//! then opens at the highest of them below 3, and keeps opening at it for
+//! as long as the service holds the same `instance`, the start it opened
+//! under. A connection whose `instance` is another is a restarted service,
+//! which may speak 3, so the next opening asks 3 again. At 3 the grants name
+//! twelve lines, the ten and `gate-request` and `gate-adopt`; at 2 the ten,
+//! the eight and `install-loop` and `read-loop`; at 1 the eight.
+//!
+//! **Gate-con's enrollment** (`gate_request`, `gate_adopt`; the contract's
+//! section 8.11) is two verb asks in everything, `gate_adopt` carrying the
+//! console's answer as an install carries its wire file, checked against
+//! the digest the server named before a byte is written.
+//!
+//! **The loop in** (`install_loop`) is a verb ask by `install-loop` in
+//! everything, its baseline and its drop table included, its bytes checked
+//! against the digest the server named before a byte is written. **The loop
+//! read back** (`loop`) is a read as `show` is: never standing, so a drop is
+//! `unknown`, and its bytes are read exactly to the header's count and
+//! checked against the header's digest before anything goes to the server.
 
 use crate::link::admin_con::Invoker;
 use crate::link::admin_service::{
-    self, ANSWER_WAIT, Ask, ControlLine, Final, LineError, Opened, Purpose, Refused, RunAnswer,
-    VERBS, word,
+    self, ANSWER_WAIT, Ask, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND, LOOP_BOUND,
+    LOOP_VERSION, LineError, LoopAnswer, Opened, Purpose, Refused, RunAnswer, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// **How often a `run` is asked after a drop**, the brief's cadence.
@@ -141,6 +165,30 @@ pub(crate) fn service_failure(word: &str, message: String) -> (String, String) {
     )
 }
 
+/// **What the invoker knows of the versions the service speaks.**
+#[derive(Debug, Default)]
+struct Versions {
+    /// The `instance` of a service that refused `VERSION`, and the version
+    /// below it that it opened at: opened at that one while it holds it.
+    below: Option<(String, u64)>,
+    /// The version the last connection opened at.
+    opened: Option<u64>,
+}
+
+/// **A loop read back** (Spec 7.4): the bytes laid with their digest and
+/// when they were laid, none laid, or the root program's refusal, which
+/// says why a load would refuse.
+#[derive(Debug, Clone)]
+pub enum LoopRead {
+    Laid {
+        sha256: String,
+        laid: String,
+        bytes: Vec<u8>,
+    },
+    None,
+    Refused(VerbOutcome),
+}
+
 /// The service's invoker for one agent.
 #[derive(Clone)]
 pub struct ServiceInvoker {
@@ -150,8 +198,42 @@ pub struct ServiceInvoker {
     /// `unknown`, the slot freed.
     verb_bound: Duration,
     entries: Arc<OnceLock<Entries>>,
+    versions: Arc<Mutex<Versions>>,
     /// The poll's cadence: `POLL`, settable in code so a test can reach it.
     pub poll: Duration,
+    /// **How long a read waits for each line of the service's answer**:
+    /// `ANSWER_WAIT`, which a test shortens.
+    pub line_wait: Duration,
+}
+
+/// The ways a verb's ask goes out: a verb's line, the loop's line with its
+/// bytes, gate-con's request's line, or its adopt's line with its bytes.
+enum Sent<'a> {
+    Verb(&'a Principal),
+    InstallLoop {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
+    GateRequest(&'a Principal),
+    GateAdopt {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
+}
+
+impl Sent<'_> {
+    /// The version the ask needs, and what an older one does not carry.
+    fn needs(&self) -> Option<(u64, &'static str)> {
+        match self {
+            Sent::Verb(_) => None,
+            Sent::InstallLoop { .. } => Some((LOOP_VERSION, "no loop")),
+            Sent::GateRequest(_) | Sent::GateAdopt { .. } => {
+                Some((VERSION, "no gate-con enrollment"))
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for ServiceInvoker {
@@ -211,8 +293,17 @@ impl ServiceInvoker {
             agent: agent.to_owned(),
             verb_bound,
             entries: Arc::new(OnceLock::new()),
+            versions: Arc::new(Mutex::new(Versions::default())),
             poll: POLL,
+            line_wait: ANSWER_WAIT,
         }
+    }
+
+    /// **The version the last control connection opened at**, `None` before
+    /// any: 2 where the service speaks the loop, 1 where it speaks the eight
+    /// verbs alone (Spec 7.4).
+    pub fn version(&self) -> Option<u64> {
+        self.versions.lock().unwrap().opened
     }
 
     /// A connector failure entry, where the entries are attached.
@@ -229,9 +320,65 @@ impl ServiceInvoker {
         self.entry(&kind, message);
     }
 
-    /// Open a control connection.
+    /// Open a control connection at `version`.
+    async fn open_at(&self, version: u64) -> Result<Opened, admin_service::OpenError> {
+        let opened = admin_service::open(
+            &self.socket,
+            Purpose::Control,
+            &self.agent,
+            version,
+            ANSWER_WAIT,
+        )
+        .await;
+        if let Ok(Opened::Open(conn)) = &opened {
+            self.versions.lock().unwrap().opened = Some(conn.version);
+        }
+        opened
+    }
+
+    /// **Open a control connection**, at `VERSION`, or at the highest
+    /// version below it that a service speaking no later one names (the
+    /// module's note).
     async fn control(&self) -> Result<Opened, admin_service::OpenError> {
-        admin_service::open(&self.socket, Purpose::Control, &self.agent, ANSWER_WAIT).await
+        let below = self.versions.lock().unwrap().below.clone();
+        if let Some((instance, version)) = below {
+            match self.open_at(version).await? {
+                Opened::Open(conn) if conn.instance == instance => return Ok(Opened::Open(conn)),
+                // **Another start**: it may speak `VERSION`.
+                Opened::Open(_) => self.versions.lock().unwrap().below = None,
+                refused => return Ok(refused),
+            }
+        }
+        match self.open_at(VERSION).await? {
+            Opened::Refused(refusal) if refusal.word == word::VERSION_UNKNOWN => {
+                // **The highest version it names below this connector's**,
+                // where it names none at or past it; a list naming none
+                // this connector speaks is the refusal as it stands.
+                let Some(version) = refusal.versions.as_ref().and_then(|v| {
+                    (!v.contains(&VERSION))
+                        .then(|| {
+                            v.iter()
+                                .copied()
+                                .filter(|v| (FIRST_VERSION..VERSION).contains(v))
+                                .max()
+                        })
+                        .flatten()
+                }) else {
+                    return Ok(Opened::Refused(refusal));
+                };
+                let opened = self.open_at(version).await?;
+                if let Opened::Open(conn) = &opened {
+                    tracing::info!(
+                        "{}: the service speaks up to version {version}; asking its lines alone while it holds instance {}",
+                        self.agent,
+                        conn.instance
+                    );
+                    self.versions.lock().unwrap().below = Some((conn.instance.clone(), version));
+                }
+                Ok(opened)
+            }
+            opened => Ok(opened),
+        }
     }
 
     /// **A refusal of the verb before its start**: `not_granted` and `busy`
@@ -306,12 +453,12 @@ impl ServiceInvoker {
     }
 
     /// **The verb on its own connection**: its final line, its refusal, or
-    /// how it dropped.
+    /// how it dropped. `install-loop` goes out as its line and its bytes.
     async fn ask_verb(
         &self,
         agent: &str,
         verb: &str,
-        principal: &Principal,
+        sent: Sent<'_>,
     ) -> Result<Result<VerbOutcome, VerbFault>, Dropped> {
         let not_started = |message: String| VerbFault {
             kind: VerbFault::NOT_STARTED.into(),
@@ -334,6 +481,14 @@ impl ServiceInvoker {
                 return Ok(Err(not_started(message)));
             }
         };
+        if let Some((needs, carries)) = sent.needs()
+            && conn.version < needs
+        {
+            return Ok(Err(not_started(format!(
+                "the service speaks version {}, which carries {carries}; {verb} did not run",
+                conn.version
+            ))));
+        }
         // **The baseline**, on the verb's own connection, before its ask:
         // nothing is asked yet, so any failure here is `not_started`.
         let baseline = if verb == "show" {
@@ -377,11 +532,46 @@ impl ServiceInvoker {
             instance: conn.instance.clone(),
             baseline,
         };
-        let ask = Ask::Verb {
-            verb: verb.to_owned(),
-            principal: principal.clone(),
+        let asked = match sent {
+            Sent::Verb(principal) => {
+                conn.ask(&Ask::Verb {
+                    verb: verb.to_owned(),
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::InstallLoop {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::InstallLoop {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::GateRequest(principal) => {
+                conn.ask(&Ask::GateRequest {
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::GateAdopt {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::GateAdopt {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
         };
-        if conn.ask(&ask).await.is_err() {
+        if asked.is_err() {
             // Whether the ask reached the service is not known here; its
             // `run` answer says.
             return Err(dropped);
@@ -538,9 +728,314 @@ impl ServiceInvoker {
     }
 }
 
+impl ServiceInvoker {
+    /// **The loop in** (Spec 7.4): `bytes`, whose digest the server named as
+    /// `sha256`, to the service's `install_loop`. Checked first, before a
+    /// byte is written: a length outside 1 to `LOOP_BOUND`, or bytes whose
+    /// digest is not `sha256`, is `not_started` with nothing sent. Then it is
+    /// a verb ask by `install-loop` in everything, to its final line, its
+    /// refusal before its start, or after a drop what the `run` answer says.
+    /// The wire file's text goes to the service and to no log line.
+    pub async fn install_loop(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "install-loop";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        if !(1..=LOOP_BOUND).contains(&bytes.len()) {
+            return refuse(format!(
+                "a wire file of {} bytes is outside 1 to {LOOP_BOUND}; {VERB} was not asked and did not run",
+                bytes.len()
+            ));
+        }
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the wire file's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        tracing::info!(
+            "{agent}: asking the service {VERB}, {} bytes of sha256 {sha256}, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::InstallLoop {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **Gate-con's request** (Spec 7.4, the contract's section 8.11): the
+    /// service's `gate_request`, a verb ask by `gate-request` in
+    /// everything. Its answer carries the request's PEM, which holds no
+    /// secret.
+    pub async fn gate_request(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "gate-request";
+        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
+        match self
+            .ask_verb(agent, VERB, Sent::GateRequest(principal))
+            .await
+        {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **Gate-con's adopt** (Spec 7.4, the contract's section 8.11): the
+    /// console's answer, whose digest the server named as `sha256`, to the
+    /// service's `gate_adopt`. Checked first, as an install's bytes are: a
+    /// length outside 1 to `GATE_ANSWER_BOUND`, or bytes whose digest is not
+    /// `sha256`, is `not_started` with nothing sent. Then a verb ask by
+    /// `gate-adopt` in everything.
+    pub async fn gate_adopt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "gate-adopt";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        if !(1..=GATE_ANSWER_BOUND).contains(&bytes.len()) {
+            return refuse(format!(
+                "an answer of {} bytes is outside 1 to {GATE_ANSWER_BOUND}; {VERB} was not asked and did not run",
+                bytes.len()
+            ));
+        }
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the answer's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        tracing::info!(
+            "{agent}: asking the service {VERB}, {} bytes of sha256 {sha256}, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::GateAdopt {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **The loop read back** (Spec 7.4): the service's `loop`, a read as
+    /// `show` is. Its bytes are read exactly to the header's count and
+    /// checked against the header's digest: a short count, a byte past it,
+    /// or a digest that differs is admin-con's `fault`, and nothing of them
+    /// goes on. A refusal before its start is as a verb's; a drop is
+    /// `unknown`, since a read is never listed as standing.
+    pub async fn read_loop(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<LoopRead, VerbFault> {
+        const VERB: &str = "read-loop";
+        let fault = |kind: &str, message: String| VerbFault {
+            kind: kind.into(),
+            message,
+        };
+        let unknown = |why: String| {
+            Err(fault(
+                VerbFault::UNKNOWN,
+                format!("{why}; a read is never listed as standing, so what it read is unknown"),
+            ))
+        };
+        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
+        let mut conn = match self.control().await {
+            Ok(Opened::Open(conn)) => conn,
+            Ok(Opened::Refused(refusal)) => return Err(self.refused_before_start(VERB, &refusal)),
+            Err(admin_service::OpenError::Late) => {
+                return Err(fault(
+                    VerbFault::NOT_STARTED,
+                    format!(
+                        "the service's socket answered no opening within {ANSWER_WAIT:?}; {VERB} did not run"
+                    ),
+                ));
+            }
+            Err(e) => {
+                let message =
+                    format!("the service's socket did not open ({e}); {VERB} did not run");
+                self.entry("service_unreachable", message.clone());
+                return Err(fault(VerbFault::NOT_STARTED, message));
+            }
+        };
+        if conn.version < LOOP_VERSION {
+            return Err(fault(
+                VerbFault::NOT_STARTED,
+                format!(
+                    "the service speaks version {}, which carries no loop; {VERB} did not run",
+                    conn.version
+                ),
+            ));
+        }
+        let ask = Ask::Loop {
+            principal: principal.clone(),
+        };
+        if conn.ask(&ask).await.is_err() {
+            return unknown(format!("{VERB}'s ask was not written whole"));
+        }
+        let mut started = false;
+        loop {
+            // **Each line of a read within `line_wait`**: a read changes
+            // nothing and has no run to poll, so a service that stops
+            // answering one is left, its connection closed as this returns,
+            // and admin-con's invocation slot is freed for the next ask.
+            let line = match tokio::time::timeout(self.line_wait, conn.next_control()).await {
+                Ok(line) => line,
+                Err(_) => {
+                    return unknown(format!(
+                        "the service sent no line of {VERB} within {:?}, and its connection was closed",
+                        self.line_wait
+                    ));
+                }
+            };
+            match line {
+                Ok(Some(ControlLine::Started { .. })) if !started => started = true,
+                Ok(Some(ControlLine::Loop(LoopAnswer::None(_)))) => return Ok(LoopRead::None),
+                Ok(Some(ControlLine::Loop(LoopAnswer::Laid(header)))) => {
+                    let mine = |why: String| {
+                        let message = format!(
+                            "the service's loop answer {why}; nothing of it was carried (admin-con's fault)"
+                        );
+                        self.entry("service_malformed", message.clone());
+                        Err(fault(VerbFault::FAULT, message))
+                    };
+                    let length = match header.judge() {
+                        Ok(length) => length,
+                        Err(why) => return mine(format!("frames nothing: {why}")),
+                    };
+                    let bytes = match conn.read_bytes(length).await {
+                        Ok(bytes) => bytes,
+                        Err(LineError::Truncated) => {
+                            return mine(format!(
+                                "ended short of the {length} bytes its header names"
+                            ));
+                        }
+                        Err(e) => return mine(format!("carried {e}")),
+                    };
+                    let digest = admin_service::sha256_hex(&bytes);
+                    if digest != header.sha256 {
+                        return mine(format!(
+                            "carried bytes of sha256 {digest}, not the {} its header names",
+                            header.sha256
+                        ));
+                    }
+                    return Ok(LoopRead::Laid {
+                        sha256: header.sha256,
+                        laid: header.laid,
+                        bytes,
+                    });
+                }
+                Ok(Some(ControlLine::Ran(ran))) => {
+                    return self.ended(agent, Final::Ran(ran)).map(LoopRead::Refused);
+                }
+                Ok(Some(ControlLine::Fault(f))) => {
+                    return Err(fault(
+                        VerbFault::FAULT,
+                        format!("{VERB} ended with no answer to read: {}", f.detail),
+                    ));
+                }
+                Ok(Some(ControlLine::Refused(refusal)))
+                    if !started && VERB_WORDS.contains(&refusal.word.as_str()) =>
+                {
+                    return Err(self.refused_before_start(VERB, &refusal));
+                }
+                Ok(Some(other)) => {
+                    let message = format!(
+                        "the service sent {other:?} on {VERB}'s connection, not a line of a read"
+                    );
+                    self.entry("service_malformed", message.clone());
+                    return unknown(message);
+                }
+                Ok(None) | Err(LineError::Io(_) | LineError::Truncated) => {
+                    return unknown(format!(
+                        "{VERB}'s connection dropped with the read outstanding"
+                    ));
+                }
+                Err(e) => {
+                    let message = format!("{VERB}'s connection carried {e}");
+                    self.entry("service_malformed", message.clone());
+                    return unknown(message);
+                }
+            }
+        }
+    }
+}
+
 impl Invoker for ServiceInvoker {
     fn attach(&self, entries: &Entries) {
         let _ = self.entries.set(entries.clone());
+    }
+
+    /// **`loop` is stated where the grants' connection opened at version
+    /// 2 or later** (Spec 7.4): the hello reads this just after the grants,
+    /// on the version that connection opened at.
+    fn speaks_loop(&self) -> bool {
+        self.version().is_some_and(|v| v >= LOOP_VERSION)
+    }
+
+    /// **`gate` is stated where the grants' connection opened at version 3**
+    /// (Spec 7.4, the contract's section 8.11), read as `loop` is.
+    fn speaks_gate(&self) -> bool {
+        self.version().is_some_and(|v| v >= VERSION)
+    }
+
+    async fn gate_request(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::gate_request(self, agent, principal).await
+    }
+
+    async fn gate_adopt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::gate_adopt(self, agent, sha256, bytes, principal).await
+    }
+
+    async fn install_loop(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::install_loop(self, agent, sha256, bytes, principal).await
+    }
+
+    async fn read_loop(&self, agent: &str, principal: &Principal) -> Result<LoopRead, VerbFault> {
+        ServiceInvoker::read_loop(self, agent, principal).await
     }
 
     /// **The ceiling is exactly what the service's grants answer names**,
@@ -557,10 +1052,11 @@ impl Invoker for ServiceInvoker {
             ),
         };
         conn.ask(&Ask::Grants {}).await?;
+        let lines = admin_service::lines(conn.version);
         match conn.next_control().await? {
             Some(ControlLine::Grants { verbs }) => {
                 let (known, other): (Vec<String>, Vec<String>) =
-                    verbs.into_iter().partition(|v| VERBS.contains(&v.as_str()));
+                    verbs.into_iter().partition(|v| lines.contains(&v.as_str()));
                 if !other.is_empty() {
                     tracing::warn!(
                         "{}: the grants name verbs admin-con does not ask, left out: {}",
@@ -590,7 +1086,7 @@ impl Invoker for ServiceInvoker {
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
         tracing::info!("{agent}: asking the service {verb}, for {principal:?}");
-        match self.ask_verb(agent, verb, principal).await {
+        match self.ask_verb(agent, verb, Sent::Verb(principal)).await {
             Ok(done) => done,
             // **A `show` is never standing nor kept as ended** (section
             // 8.4), so no `run` answer can say what came of one.

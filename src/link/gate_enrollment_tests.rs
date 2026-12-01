@@ -1,0 +1,887 @@
+//! conforms: web-gate-con-is-enrolled-at-the-loops-install
+//!
+//! **Gate-con at the loop's install, at the server** (Spec 7.4, 2.12, 2.13;
+//! the loop's carry, child 5): the two enrollment asks are the installing
+//! person's, carried by `install-loop` and sent only where the connection's
+//! ceiling and its `gate` capability carry them; their answers are checked
+//! at the door; the console asks them only after an install answered
+//! `loop_installed` and only where the row's gate reads `none`; and the
+//! gate moves from `none` to `live` once, before the certificate leaves.
+//! Fake admin-cons drive a real listener, as `link::tests` does; the whole
+//! path through admin-con and its service is `admin_con_tests`'.
+//!
+//! Every perturbation below names its guard, and the child that landed it
+//! showed the test failing with the guard removed, per Spec section 9.
+
+use super::frames::{FromClient, Plane, Principal, Refusal, ToClient, VerbFault, VerbOutcome};
+use super::gate_enrollment::{Console, Gate, Step};
+use super::key_config::{Adopting, AnswerFile};
+use super::listener::{Act, LoopInstall, VerbError};
+use super::register::{CredentialState, Enrolling, GateNotEnrolled};
+use super::tests::{
+    Fake, Lab, Registered, SOON, lab_config, person_as, position, saved_install, show_answer,
+};
+use crate::store::AgentId;
+use crate::store::audit::{PersonMethod, Principal as AuditPrincipal, Target};
+use serde_json::json;
+use std::time::Duration;
+
+/// The twelve lines of the operator contract's version 3.
+const TWELVE: [&str; 12] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+    "gate-request",
+    "gate-adopt",
+];
+
+/// **The row's gate as an appliance's pairing leaves it**: not enrolled,
+/// no fingerprint and no authority (migration `0033`).
+async fn gate_none(lab: &Lab, agent: &AgentId) {
+    sqlx::query(
+        "UPDATE agent SET gate_state = 'none', gate_fingerprint = NULL, gate_authority = NULL \
+         WHERE agent_id = $1",
+    )
+    .bind(agent.as_str())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+}
+
+/// admin-con with `ceiling`, stating `close_show` and `capabilities`,
+/// admitted: its admission's `show` answered and landed, the replay caught
+/// up.
+async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], capabilities: &[&str]) -> Fake {
+    let mut fake = lab.connect(&agent.admin).await;
+    let mut stated = vec!["close_show".to_owned()];
+    stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
+    fake.send(FromClient::Hello {
+        agent: agent.name.clone(),
+        plane: Plane::Admin,
+        tail: Some(position(100)),
+        ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
+        door: Some(true),
+        capabilities: Some(stated),
+        no_transfer: None,
+    })
+    .await;
+    match fake.recv().await {
+        Some(ToClient::HelloAnswer { .. }) => {}
+        other => panic!("expected the hello answer, got {other:?}"),
+    }
+    let id = match fake.recv().await {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the server's show, got {other:?}"),
+    };
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(show_answer(&agent.name, "idle", None)),
+        error: None,
+    })
+    .await;
+    assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
+    fake.send(FromClient::CaughtUp).await;
+    lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
+        .await;
+    fake
+}
+
+/// **An install and the fake's drive, ended within `SOON`**, so an
+/// enrollment that asks what the drive does not answer fails, not hangs.
+async fn in_time<T>(both: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(SOON, both)
+        .await
+        .expect("the install and its enrollment ended in time")
+}
+
+/// Nothing arrives on the fake within a short wait.
+async fn nothing_sent(fake: &mut Fake) {
+    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), fake.recv()).await {
+        panic!("nothing was to reach admin-con, got {frame:?}");
+    }
+}
+
+/// admin's answer to `verb` on `agent`, exiting `exit_code` with `answer`.
+fn answered(verb: &str, agent: &str, exit_code: i32, answer: serde_json::Value) -> VerbOutcome {
+    VerbOutcome {
+        verb: verb.into(),
+        agent: agent.into(),
+        exit_code: Some(exit_code),
+        answer: Some(answer),
+        raw_stdout: None,
+        stderr: None,
+    }
+}
+
+/// A wire file's install, and its digest and size.
+async fn install(lab: &Lab, agent: &AgentId, person: &str) -> (LoopInstall, String, usize) {
+    let bytes = b"loop = compose()\n";
+    let install = saved_install(&lab.store, agent, person, bytes).await;
+    let sha = install.sha256().to_owned();
+    (install, sha, bytes.len())
+}
+
+/// **A box's gate-con key and request**, made by this repository's own
+/// `request` in `dir`: the key file, the file holding the request line as
+/// the box keeps it, and the request's PEM.
+fn box_request(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    let key = dir.join("gate-con.key");
+    // SAFETY: getegid takes nothing and cannot fail.
+    let pem = super::key_config::request(&key, unsafe { libc::getegid() }).unwrap();
+    let line = dir.join("gate-con.key.request");
+    std::fs::write(
+        &line,
+        format!("{}\n", json!({"event": "request", "request": pem})),
+    )
+    .unwrap();
+    (key, line, pem)
+}
+
+/// One audit record of an enrollment's act, as the tests read it:
+/// `(action, person, answers, outcome, refusal)`.
+type Record = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Every audit record of the enrollment's lines and write on the agent,
+/// oldest first.
+async fn gate_records(lab: &Lab, agent: &AgentId) -> Vec<Record> {
+    sqlx::query_as(
+        "SELECT action, person_id, answers, outcome, refusal FROM audit WHERE target_id = $1 \
+         AND action IN ('gate-request', 'gate-adopt', 'enroll-gate') ORDER BY at, audit_id",
+    )
+    .bind(agent.as_str())
+    .fetch_all(&lab.store.pool)
+    .await
+    .unwrap()
+}
+
+/// The next frame, which must be an install, and its ask's id.
+async fn next_install(fake: &mut Fake) -> u64 {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("a frame")
+    {
+        Some(ToClient::InstallLoop { id, .. }) => id,
+        other => panic!("expected the install, got {other:?}"),
+    }
+}
+
+/// The next frame, which must be a `gate_request` for `person`, and its
+/// ask's id.
+async fn next_request(fake: &mut Fake, person: &str) -> u64 {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("a frame")
+    {
+        Some(ToClient::GateRequest { id, principal }) => {
+            assert_eq!(
+                principal,
+                Principal::Person {
+                    person_id: person.to_owned()
+                },
+                "the installing person's ask"
+            );
+            id
+        }
+        other => panic!("expected the gate request, got {other:?}"),
+    }
+}
+
+/// **The two enrollment asks are carried by `install-loop` and sent only
+/// where the gate's capability and the ceiling carry them** (Spec 7.4,
+/// 2.13): an observer's `gate_request` is refused as not granted, naming
+/// `install-loop`; an operator's on a connection that did not state `gate`
+/// is refused outside the ceiling though the ceiling names both lines, and
+/// on one whose ceiling is the ten, outside the ceiling; each is one record
+/// of the line asked, naming its reason. An operator's on a connection
+/// carrying both is sent, framed with the person's principal, though no
+/// role names `gate-request`.
+///
+/// Perturbations: let the grant an enrollment's line needs be the line
+/// itself, and the operator's ask is refused as not granted; drop the `gate`
+/// capability's check in `connection_check`, and the second connection is
+/// sent the ask.
+#[tokio::test]
+async fn the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated() {
+    let Some(lab) = Lab::open().await else { return };
+    let ask = |agent: AgentId, role: &'static str| {
+        let (listener, store) = (lab.listener.clone(), lab.store.clone());
+        async move {
+            let person = person_as(&store, &agent, Some(role)).await;
+            let admission = listener.admit_ask(&person.person_id).unwrap();
+            let asked = listener
+                .ask_as_person(admission, &person, &agent, Act::GateRequest)
+                .await
+                .map(|enqueued| enqueued.first);
+            (person, asked)
+        }
+    };
+
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
+    assert_eq!(lab.listener.takes_gates(&ada.id), Some(true));
+    let (_, refused) = ask(ada.id.clone(), "observer").await;
+    assert!(
+        matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "install-loop"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let (operator, sent) = ask(ada.id.clone(), "operator").await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let id = next_request(&mut fake, &operator.person_id).await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: None,
+        error: Some(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "a test's end".into(),
+        }),
+    })
+    .await;
+    let records = gate_records(&lab, &ada.id).await;
+    assert!(records.iter().all(|r| r.0 == "gate-request"), "{records:?}");
+    assert_eq!(
+        records[0].4.as_deref(),
+        Some("the roles held on the agent do not carry the verb")
+    );
+
+    let karl = lab.register("karl").await;
+    let mut fake = admitted(&lab, &karl, &TWELVE, &["loop"]).await;
+    assert_eq!(lab.listener.takes_gates(&karl.id), Some(false));
+    let (_, refused) = ask(karl.id.clone(), "operator").await;
+    assert!(
+        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "gate-request"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let records = gate_records(&lab, &karl.id).await;
+    assert_eq!(
+        records[0].4.as_deref(),
+        Some("admin-con did not state the gate capability"),
+        "{records:?}"
+    );
+
+    let otto = lab.register("otto").await;
+    let mut fake = admitted(&lab, &otto, &TWELVE[..10], &["loop", "gate"]).await;
+    let (_, refused) = ask(otto.id.clone(), "operator").await;
+    assert!(
+        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "gate-request"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let records = gate_records(&lab, &otto.id).await;
+    assert_eq!(
+        records[0].4.as_deref(),
+        Some("outside the connection's ceiling")
+    );
+}
+
+/// **An enrollment's answer not of its shape is refused at the door**
+/// (Spec 7.4): a `gate_request` at exit 0 naming no certificate request,
+/// and a `gate_adopted` naming another agent than the connection's, are
+/// each the peer's protocol violation, refused as malformed; the console's
+/// enrollment stops at that step.
+///
+/// Perturbations: take a `gate_request` without checking it names a
+/// request, and the first is answered; take a `gate_adopted` without
+/// checking its agent, and the second is.
+#[tokio::test]
+async fn an_enrollment_answer_not_of_its_shape_is_refused_at_the_door() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let console = Console {
+        listener: &lab.listener,
+        store: &lab.store,
+        authority: &lab.authority,
+        cfg: &cfg,
+    };
+
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+        let id = next_request(&mut fake, &person.person_id).await;
+        let bad = json!({"kind": "gate_request", "request": "not a request"});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-request", &ada.name, 0, bad)),
+            error: None,
+        })
+        .await;
+        fake.expect_refusal_frame(Refusal::Malformed).await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(
+            installed.gate,
+            Gate::Stopped {
+                step: Step::Request,
+                ..
+            }
+        ),
+        "{installed:?}"
+    );
+    assert_eq!(lab.agent(&ada.id).await.gate.state, CredentialState::None);
+
+    let karl = lab.register("karl").await;
+    gate_none(&lab, &karl.id).await;
+    let mut fake = admitted(&lab, &karl, &TWELVE, &["loop", "gate"]).await;
+    let person = person_as(&lab.store, &karl.id, Some("operator")).await;
+    let dir = crate::test_dir::tempdir().unwrap();
+    let (_, _, pem) = box_request(dir.path());
+    let (loop_install, sha, size) = install(&lab, &karl.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &karl.name, 0, ok)),
+            error: None,
+        })
+        .await;
+        let id = next_request(&mut fake, &person.person_id).await;
+        let request = json!({"kind": "gate_request", "request": pem});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-request", &karl.name, 0, request)),
+            error: None,
+        })
+        .await;
+        let id = match tokio::time::timeout(SOON, fake.recv()).await.unwrap() {
+            Some(ToClient::GateAdopt { id, .. }) => id,
+            other => panic!("expected the adopt, got {other:?}"),
+        };
+        let other = json!({
+            "kind": "gate_adopted", "agent": "otto", "agent_id": karl.id.as_str(),
+            "sha256": "0".repeat(64),
+        });
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-adopt", &karl.name, 0, other)),
+            error: None,
+        })
+        .await;
+        fake.expect_refusal_frame(Refusal::Malformed).await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &karl.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(&installed.gate, Gate::Stopped { step: Step::Adopt, why } if why.contains("reads live")),
+        "{installed:?}"
+    );
+}
+
+/// **The console asks gate-con's enrollment only after `loop_installed`,
+/// and signs before the certificate leaves** (Spec 7.4, 8.2, 2.12): an
+/// install admin refused asks nothing more and the gate stays `none`; a
+/// request admin refused stops there, the gate `none` and nothing signed
+/// or recorded beyond the ask; a request answered is signed under the
+/// authority, the row's gate `live` with the certificate's fingerprint and
+/// the authority's before the adopt's frame arrives, by one `enroll-gate`
+/// write recorded `ok` as the person's; the frame's bytes are the gate
+/// plane's answer, the gate's address, the agent's name, identity and box,
+/// the authority's certificate and gate-con's, no admin-con certificate,
+/// which this repository's own `adopt` takes against the box's request. An
+/// adopt admin refused leaves the gate `live` and says so; a later install
+/// asks nothing of gate-con.
+///
+/// Perturbations: ask the enrollment after any install, and the refused
+/// install is followed by a request; carry the admin plane's certificate
+/// in the answer, and the answer is found carrying it; enroll a gate reading `revoked`
+/// or `live` as one reading `none`, and the later install asks again.
+#[tokio::test]
+async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let console = Console {
+        listener: &lab.listener,
+        store: &lab.store,
+        authority: &lab.authority,
+        cfg: &cfg,
+    };
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+
+    // An install admin refused: nothing more is asked.
+    let (loop_install, _, _) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let refused = json!({"kind": "loop_refused", "cause": "digest"});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 1, refused)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert_eq!(installed.outcome.exit_code, Some(1));
+    assert!(matches!(installed.gate, Gate::NotAsked), "{installed:?}");
+    nothing_sent(&mut fake).await;
+
+    // A request admin refused: the gate stays `none`.
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+        let id = next_request(&mut fake, &person.person_id).await;
+        let refused = json!({"kind": "boundary_unverified", "member": "gate-con-key"});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-request", &ada.name, 1, refused)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(&installed.gate, Gate::Stopped { step: Step::Request, why } if why.contains("boundary_unverified")),
+        "{installed:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let row = lab.agent(&ada.id).await;
+    assert_eq!(row.gate.state, CredentialState::None);
+    assert!(
+        gate_records(&lab, &ada.id)
+            .await
+            .iter()
+            .all(|r| r.0 == "gate-request"),
+        "no enrollment write was recorded"
+    );
+
+    // A request answered: signed and written before the adopt's frame.
+    let dir = crate::test_dir::tempdir().unwrap();
+    let (key, line, pem) = box_request(dir.path());
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let version_before = lab.agent(&ada.id).await.version;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+        let id = next_request(&mut fake, &person.person_id).await;
+        let request = json!({"kind": "gate_request", "request": pem});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-request", &ada.name, 0, request)),
+            error: None,
+        })
+        .await;
+        let (id, bytes) = match tokio::time::timeout(SOON, fake.recv()).await.unwrap() {
+            Some(ToClient::GateAdopt {
+                id,
+                principal,
+                sha256,
+                bytes,
+            }) => {
+                assert_eq!(
+                    principal,
+                    Principal::Person {
+                        person_id: person.person_id.clone()
+                    }
+                );
+                let bytes = bytes.decode().unwrap();
+                assert_eq!(super::admin_service::sha256_hex(&bytes), sha256);
+                (id, bytes)
+            }
+            other => panic!("expected the adopt, got {other:?}"),
+        };
+        // **Written before the certificate left.**
+        let row = lab.agent(&ada.id).await;
+        assert_eq!(row.gate.state, CredentialState::Live);
+        assert_eq!(row.version, version_before + 1);
+        assert_eq!(row.author.as_deref(), Some(person.person_id.as_str()));
+        // The gate plane's answer, adopted by this repository's `adopt`.
+        let answer: AnswerFile = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(answer.admin, None, "no admin-con certificate");
+        assert_eq!(answer.server, cfg.gate_address());
+        assert_eq!(answer.server_name, lab.authority.server_name());
+        assert_eq!(
+            (
+                answer.agent.as_str(),
+                answer.agent_id.as_str(),
+                answer.r#box.as_str()
+            ),
+            (ada.name.as_str(), ada.id.as_str(), ada.r#box.as_str())
+        );
+        assert_eq!(answer.authority, lab.authority.certificate_pem());
+        let answer_file = dir.path().join("answer.json");
+        std::fs::write(&answer_file, &bytes).unwrap();
+        super::key_config::adopt(&Adopting {
+            plane: Plane::Gate,
+            request: &line,
+            answer: &answer_file,
+            key_file: &key,
+            out: &dir.path().join("gate-con.toml"),
+        })
+        .expect("the box's own adopt takes the console's answer");
+        let certificate = answer.gate.expect("gate-con's certificate");
+        let der = rustls_pemfile::certs(&mut certificate.as_bytes())
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.gate.fingerprint.as_deref(),
+            Some(super::authority::fingerprint(der.as_ref()).as_str()),
+            "the row holds the fingerprint of the certificate sent"
+        );
+        let refused = json!({"kind": "gate_refused", "cause": "laying"});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-adopt", &ada.name, 1, refused)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(&installed.gate, Gate::Stopped { step: Step::Adopt, why } if why.contains("gate_refused") && why.contains("reads live")),
+        "{installed:?}"
+    );
+    let row = lab.agent(&ada.id).await;
+    assert_eq!(
+        row.gate.state,
+        CredentialState::Live,
+        "an adopt refused leaves it live"
+    );
+    assert_eq!(
+        row.gate.authority.as_deref(),
+        Some(lab.authority.fingerprint().as_str())
+    );
+    let records = gate_records(&lab, &ada.id).await;
+    let enroll: Vec<_> = records.iter().filter(|r| r.0 == "enroll-gate").collect();
+    assert_eq!(
+        enroll.len(),
+        2,
+        "a first record and its outcome: {records:?}"
+    );
+    assert_eq!(enroll[0].1.as_deref(), Some(person.person_id.as_str()));
+    assert_eq!(enroll[1].3.as_deref(), Some("ok"));
+
+    // Enrolled once: a later install asks nothing of gate-con.
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(installed.gate, Gate::AlreadyEnrolled(CredentialState::Live)),
+        "{installed:?}"
+    );
+    nothing_sent(&mut fake).await;
+}
+
+/// **The gate moves from `none` to `live` once, by a person who may
+/// install** (Spec 2.12, 2.13): the write refuses a person whose grants
+/// carry no `install-loop` and a row whose admin plane is not live,
+/// writing nothing; a person who may install moves it with the
+/// fingerprint, the authority, the person as author and the version moved,
+/// its outcome `ok`; a second write refuses the gate enrolled.
+///
+/// Perturbations: drop the write's re-read of the gate, and the second
+/// write fails as a moved row rather than refusing; drop the grant's check,
+/// and the observer's write moves the gate.
+#[tokio::test]
+async fn the_gate_moves_from_none_to_live_once_by_a_person_who_may_install() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    // **Of this agent's identity**, since the link's tests share one store
+    // and a fingerprint is unique across the register.
+    let fingerprint = super::admin_service::sha256_hex(ada.id.as_str().as_bytes());
+    let authority = lab.authority.fingerprint();
+    let write = |person: super::listener::Asker, agent: AgentId| {
+        let (store, fingerprint, authority) =
+            (lab.store.clone(), fingerprint.clone(), authority.clone());
+        async move {
+            let asked_over = store
+                .agent(&agent)
+                .await
+                .unwrap()
+                .unwrap()
+                .admin
+                .fingerprint
+                .unwrap();
+            write_over(&store, person, agent, &fingerprint, &authority, &asked_over).await
+        }
+    };
+
+    let observer = person_as(&lab.store, &ada.id, Some("observer")).await;
+    assert_eq!(
+        write(observer, ada.id.clone()).await,
+        Err(GateNotEnrolled::AuthorityGone)
+    );
+    let before = lab.agent(&ada.id).await;
+    assert_eq!(before.gate.state, CredentialState::None);
+
+    let operator = person_as(&lab.store, &ada.id, Some("operator")).await;
+    assert_eq!(write(operator.clone(), ada.id.clone()).await, Ok(()));
+    let row = lab.agent(&ada.id).await;
+    assert_eq!(row.gate.state, CredentialState::Live);
+    assert_eq!(row.gate.fingerprint.as_deref(), Some(fingerprint.as_str()));
+    assert_eq!(row.gate.authority.as_deref(), Some(authority.as_str()));
+    assert_eq!(row.author.as_deref(), Some(operator.person_id.as_str()));
+    assert_eq!(row.version, before.version + 1);
+    let outcomes: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT outcome FROM audit WHERE target_id = $1 AND action = 'enroll-gate' \
+         AND answers IS NOT NULL",
+    )
+    .bind(ada.id.as_str())
+    .fetch_all(&lab.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(outcomes, [Some("ok".to_owned())]);
+
+    assert_eq!(
+        write(operator, ada.id.clone()).await,
+        Err(GateNotEnrolled::NotNone),
+        "a gate is enrolled once"
+    );
+    assert_eq!(lab.agent(&ada.id).await.version, row.version);
+
+    let karl = lab.register("karl").await;
+    gate_none(&lab, &karl.id).await;
+    sqlx::query("UPDATE agent SET admin_state = 'revoked' WHERE agent_id = $1")
+        .bind(karl.id.as_str())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
+    assert_eq!(
+        write(operator, karl.id.clone()).await,
+        Err(GateNotEnrolled::AdminNotLive)
+    );
+    assert_eq!(lab.agent(&karl.id).await.gate.state, CredentialState::None);
+
+    // **A box paired again since the request** holds another admin
+    // credential: the write names the one the request was asked over.
+    let lea = lab.register("lea").await;
+    gate_none(&lab, &lea.id).await;
+    let operator = person_as(&lab.store, &lea.id, Some("operator")).await;
+    let replaced = "0".repeat(64);
+    assert_eq!(
+        write_over(
+            &lab.store,
+            operator,
+            lea.id.clone(),
+            &super::admin_service::sha256_hex(lea.id.as_str().as_bytes()),
+            &authority,
+            &replaced,
+        )
+        .await,
+        Err(GateNotEnrolled::AdminReplaced)
+    );
+    assert_eq!(lab.agent(&lea.id).await.gate.state, CredentialState::None);
+}
+
+/// **The enrollment's write, as `sign` makes it**, over the admin
+/// credential `asked_over`.
+async fn write_over(
+    store: &crate::store::Store,
+    person: super::listener::Asker,
+    agent: AgentId,
+    fingerprint: &str,
+    authority: &str,
+    asked_over: &str,
+) -> Result<(), GateNotEnrolled> {
+    let first = store
+        .audit_first(
+            AuditPrincipal::Person {
+                person_id: &person.person_id,
+                method: PersonMethod::Session,
+            },
+            Target::Agent(agent.as_str()),
+            "enroll-gate",
+        )
+        .await
+        .unwrap();
+    let mut lock = store.authority_lock().await.unwrap();
+    crate::store::Store::enroll_gate_on(
+        lock.connection(),
+        Enrolling {
+            session_id: person.session_id,
+            person: &person.person_id,
+            first: &first,
+            store,
+        },
+        &agent,
+        fingerprint,
+        authority,
+        asked_over,
+    )
+    .await
+    .unwrap()
+}
+
+/// **Nothing is asked where the ceiling lacks either enrollment line**
+/// (Spec 7.4): a ceiling carrying `gate-request` and not `gate-adopt`
+/// would see the gate written `live` and no config laid, so the
+/// enrollment stops before its request, the gate stays `none`, and nothing
+/// of the enrollment is recorded.
+///
+/// Perturbation: drop the check of both lines, and the request is framed.
+#[tokio::test]
+async fn the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let console = Console {
+        listener: &lab.listener,
+        store: &lab.store,
+        authority: &lab.authority,
+        cfg: &cfg,
+    };
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    let eleven: Vec<&str> = TWELVE.into_iter().filter(|v| *v != "gate-adopt").collect();
+    let mut fake = admitted(&lab, &ada, &eleven, &["loop", "gate"]).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(&installed.gate, Gate::Stopped { step: Step::Request, why } if why.contains("gate-adopt")),
+        "{installed:?}"
+    );
+    nothing_sent(&mut fake).await;
+    assert_eq!(lab.agent(&ada.id).await.gate.state, CredentialState::None);
+    assert!(gate_records(&lab, &ada.id).await.is_empty());
+}
+
+/// **A pairing that replaced the box before the row's read**, while the
+/// replaced box's admin connection still stands, writes nothing: the
+/// request is answered over the old credential, and the write compares
+/// that connection's fingerprint, not the row's, with the row.
+#[tokio::test]
+async fn a_request_answered_over_a_replaced_admin_credential_writes_nothing() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let console = Console {
+        listener: &lab.listener,
+        store: &lab.store,
+        authority: &lab.authority,
+        cfg: &cfg,
+    };
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    // The replacement's commit, as the row holds it before the listener
+    // has closed the old connection.
+    sqlx::query("UPDATE agent SET admin_fingerprint = $2 WHERE agent_id = $1")
+        .bind(ada.id.as_str())
+        .bind("0".repeat(64))
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    let dir = crate::test_dir::tempdir().unwrap();
+    let (_key, _line, pem) = box_request(dir.path());
+    let (loop_install, sha, size) = install(&lab, &ada.id, &person.person_id).await;
+    let drive = async {
+        let id = next_install(&mut fake).await;
+        let ok = json!({"kind": "loop_installed", "sha256": sha, "bytes": size});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("install-loop", &ada.name, 0, ok)),
+            error: None,
+        })
+        .await;
+        let id = next_request(&mut fake, &person.person_id).await;
+        let request = json!({"kind": "gate_request", "request": pem});
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(answered("gate-request", &ada.name, 0, request)),
+            error: None,
+        })
+        .await;
+    };
+    let (installed, ()) = in_time(async {
+        tokio::join!(console.install_loop(&person, &ada.id, loop_install), drive)
+    })
+    .await;
+    let installed = installed.unwrap();
+    assert!(
+        matches!(&installed.gate, Gate::Stopped { step: Step::Sign, why } if why.contains("admin_replaced")),
+        "{installed:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let row = lab.agent(&ada.id).await;
+    assert_eq!(row.gate.state, CredentialState::None);
+    assert_eq!(row.gate.fingerprint, None);
+}

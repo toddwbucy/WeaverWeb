@@ -536,6 +536,8 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 windows: link.windows().clone(),
                 recheck: weaver_web::surfaces::reading::RECHECK,
                 asker: link.clone(),
+                authority: authority.clone(),
+                cfg: cfg.clone(),
             }),
         ))
         // **The Hugging Face account and the model cache** (Spec 2.15): a

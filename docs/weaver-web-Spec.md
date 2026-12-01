@@ -5841,8 +5841,9 @@ section 7: one UTF-8 Python file of at most 256 KiB defining `on_turn(board, tex
 Weaver Web keeps its text, versioned per agent; the agent's side runs it. **Test**,
 whether the loop is functional, and **evaluate**, the agent's behaviour in context, are
 his two later words: create and test are on the January path, and evaluate follows.
-This act builds create and reload; test and laying the loop on the appliance wait on
-the agent's side (section 10).
+This act builds create and reload. Laying a saved version on the appliance and reading
+it back are section 7.4's, on the page as Install and Read back (the loop's carry, child
+4); test waits on the agent's side (section 10).
 
 **Where it sits.** `GET /agents/{agent}/loop`, one page per agent, in stage 1 Declare,
 in the Build page's place once Confirm stands: Build's pane links to it where the setup
@@ -5863,8 +5864,9 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    `tests/fixtures/loop-wires-today.py`, carried byte for byte from the agent's side and
    pinned by its sha256, and the binary serves it from that file. **Beside the stored
    digest, one sentence says what a save does not do**: "A saved loop is kept in
-   Weaver Web and is not on the appliance. Until loop install lays it there, a reload
-   runs the loop the appliance holds, the compiled loop where it holds none." For a
+   Weaver Web and is not on the appliance until it is installed. An install changes no
+   running agent: a reload runs the loop the appliance holds, the one the last install
+   laid." For a
    person holding `operator` on the agent the textarea is a form with Save, carrying
    the version read (0 where none is stored); for every other holder it is drawn read
    only, with no form. The surfaces answer `script-src 'self'`, so the editor is the
@@ -5877,8 +5879,16 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    none; "No load event is recorded for this agent." where none has landed. The
    header names the date the member carries, a live load event's or the `show`
    that changed it (section 2.12), and the footer says so. It says nothing
-   of what the appliance holds now, which only test (section 10) will read.
-3. **Reload** (`3 Run`): one button, offered where the person holds `operator` on the
+   of what the appliance holds now, which Read back reads (section 7.4).
+3. **Install** (`3 Run`): one button laying the stored head, the form naming its
+   version by its `lp-` identity, and saying an install changes no running agent;
+   offered where the person's grants carry `install-loop`, a version is saved, admin-con
+   is connected and stated `loop`, and its ceiling grants `install-loop`; otherwise drawn
+   disabled with the reason of the first that fails. A connection that stated no `loop`
+   reads "not here yet", never a failure (section 7.4).
+4. **Read back** (`3 Run`): one button, offered on the same terms with `read-loop` and
+   no saved version needed.
+5. **Reload** (`3 Run`): one button, offered where the person holds `operator` on the
    agent, their grants carry `unload` and `load`, and the connection's ceiling grants
    both; otherwise drawn disabled with the reason, since the agent page offers or
    disables a verb and never hides one (section 2.13).
@@ -7087,9 +7097,29 @@ stands against the saved and the ran digests. **Each ask is audited as a verb is
 (section 2.13): a first record before the frame and an outcome after. The record carries
 the version's identity, the digest and the size, and **never the wire file's text**, which
 the console's saved version already holds: an install's first record is answered beside it
-by a row of `loop_install` (migration `0041`), written before the frame, naming the
-version by its identity's shape until the Loop page's versions land on the carry (its
-child 4). A read is audited as `show` is. **A loop's ask goes only to an admin-con whose
+by a row of `loop_install` (migration `0041`), written before the frame, **keyed to the
+saved version itself** by migration `0045`: the agent's own version, with its digest and
+size, so the store refuses a row naming anything else and the first record with it. A read
+is audited as `show` is.
+
+**On the page** (section 6.3). **Install** (`POST /agents/{agent}/loop/install`, the
+form's `loop`, one `lp-` identity once; anything else 400) takes the identity parsed (400),
+the session, the admission (shed: 503, no record), then the grant: no grant answered as an
+unknown agent (404), one refusal record naming the agent with the action `loop install`.
+Then the version is resolved among the agent's own (none, another agent's among them:
+404, no record), and the install is asked through the console, which enrolls gate-con
+after it (section 8.2). The held ask checks `install-loop` in the person's grants, the
+ceiling and `loop`, each refusal one record. **Read back** (`POST
+/agents/{agent}/loop/read`) takes the same steps to the grant, action `loop read`, and asks
+`read-loop`. Each ask runs in a task the request cannot cut; the page answers at the
+refusal's status, or that the ask runs on past the silence bound (202). An install's page
+names the digest laid, "the saved version `<n>`'s digest", or admin's refusal in its words
+(its `kind`, then each member as it came), and what came of gate-con. A read's page names
+what is laid and when, or that none is laid ("A serving load is refused ConfigInvalid
+naming loop until one is installed."), or admin's refusal in its words; and sets three
+digests side by side: what is laid, naming the saved version it is where one has its
+digest; the saved head; and what ran at the last load (section 2.12), each of the last two
+marked "the same as laid" or "differs from laid". The laid text is drawn read only. **A loop's ask goes only to an admin-con whose
 hello stated `loop`**, whose ceiling carries the line and where the person's grant does;
 otherwise it is refused as outside the ceiling with its record, and never framed. The
 console's plain lifecycle forms never offer either line, and admin-con answers a `verb`
@@ -7117,6 +7147,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-loop-goes-in-and-out-at-version-2
+```
+
+```graph
+node: web-the-console-installs-a-saved-version-and-reads-it-back
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-console-installs-a-saved-version-and-reads-it-back
 ```
 
 ## 8. Placement and the link
@@ -9951,7 +9991,7 @@ a local address, through the same seam that sets the API's base.
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |
-| the console installs a saved version alone, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (section 7.4) | owed to the loop's carry, child 4 |
+| the console installs a saved version alone, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (sections 6.3, 7.4) | perturbations in `src/loop_install_tests.rs`, each measured 2026-12-01: `each_pane_says_the_first_reason_it_is_not_offered`, the ceiling read before the capability, and a connection that stated no `loop` reads the ceiling's reason; `the_loop_page_offers_install_and_read_back_or_says_why_not`, Install drawn offered whatever its reason, and the observer's page carries it enabled; `an_install_lays_the_saved_version_named_and_draws_admins_answer`, the head installed whatever the form names, and the frame carries the second version's digest; `an_install_names_a_saved_version_of_the_agents_alone`, the version resolved without its agent, and another agent's is framed, and migration `0045`'s key dropped, and the store's row naming no saved version lands; `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran`, the head marked against itself, and a head that differs reads "the same as laid". In `src/surfaces/loop_install.rs`: the form's identity unchecked, and `the_install_form_names_one_saved_version_once` fails; a refusal said by its kind alone, and `a_refusal_is_said_in_its_own_words` fails |
 | gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `a_version_2_service_states_no_gate_and_an_install_enrolls_nothing`: let the service invoker speak the enrollment at version 2, and the listener reads the connection as taking it (each measured 2026-12-01) |
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
@@ -10630,8 +10670,10 @@ a `web-` assertion beside `weaver-admin`'s.
   returns; and each install writes the digest of gatecon's destinations file to the
   trace, which is the agent's side's line's work, this server showing the digest once
   the trace carries it. gate-con's enrollment at the loop's install (section 8.2) stands
-  with them. Open: the lines and the two riders. Settled by WeaverAgent's act on its
-  contract, then this repository's act on loop install.
+  with them. **Laying and reading back are settled** by the operator contract's version
+  2, `install-loop` and `read-loop` (WeaverAgent `c247b5bc`), and this repository's loop
+  carry (section 7.4). Open: the test line and the removal line, and the two riders.
+  Settled by WeaverAgent's act on its contract, then an act here.
 - **A trace's copy for Weaver Analysis, opened 2026-11-26.** On the operator's words of
   2026-11-26: "Weaver Analysis never opens that file. It works on its own copy, received
   through Weaver Web. What it produces is a new trace that carries the original's

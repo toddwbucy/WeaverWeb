@@ -586,6 +586,25 @@ async fn admin_con_offers_the_transfer_only_where_its_place_stands() {
     let refused = crate::link::setup_pull::lock_place(&through.join("models"))
         .expect_err("a place through a linked parent is not locked");
     assert!(refused.contains("through"), "{refused}");
+    // **A trailing slash names the same place** (#276's review): a link is
+    // a link with it, a place that does not stand is missing with it, and
+    // the place itself is offered with it. A place named through `..` counts
+    // as none named, even where it resolves to the place itself.
+    //
+    // Perturbation (measured 2026-12-01): read the last component's status
+    // by its whole path, which follows a link that a slash ends, and the
+    // slashed link is offered.
+    let slashed = |p: &Path| std::path::PathBuf::from(format!("{}/", p.display()));
+    assert_eq!(word(Some(&slashed(&link))), Some(no_transfer::A_LINK));
+    assert_eq!(
+        word(Some(&slashed(&dir.path().join("missing")))),
+        Some(no_transfer::MISSING)
+    );
+    assert_eq!(word(Some(&slashed(&real.join("models")))), None);
+    assert_eq!(
+        word(Some(&real.join("models").join("..").join("models"))),
+        Some(no_transfer::NOT_CONFIGURED)
+    );
 
     let (_fake, base) = crate::setup_models_tests::fake().await;
     let Some((rig, _ada, _setup, on_box, _cache)) = ready(&base).await else {

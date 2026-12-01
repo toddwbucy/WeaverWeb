@@ -21,7 +21,6 @@
 //! - Names outside the plan are left alone: the box never removes a file it
 //!   did not write.
 
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -58,38 +57,49 @@ pub fn offer(models_dir: Option<&Path>) -> Result<Cache, &'static str> {
         );
         return Err(no_transfer::NOT_CONFIGURED);
     }
-    let meta = match std::fs::symlink_metadata(dir) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(no_transfer::MISSING),
-        Err(e) => {
-            tracing::warn!("models_dir {}: {e}; no transfer is offered", dir.display());
-            return Err(no_transfer::MISSING);
-        }
-    };
-    if meta.file_type().is_symlink() {
-        return Err(no_transfer::A_LINK);
+    // **A place with no `..` component** (#276's review): one named
+    // through `..` counts as none named, as a relative path does.
+    if crate::link::dir_at::through_parent(dir) {
+        tracing::warn!(
+            "models_dir {} names a place through `..`, which is not taken; no transfer is offered",
+            dir.display()
+        );
+        return Err(no_transfer::NOT_CONFIGURED);
     }
-    if !meta.is_dir() {
-        return Err(no_transfer::NOT_A_DIRECTORY);
-    }
-    // SAFETY: `geteuid` reads the process's effective user and cannot fail.
-    if meta.uid() != unsafe { libc::geteuid() } {
-        return Err(no_transfer::NOT_OWN);
-    }
-    // **No parent is a link either** (#276's review): the place is reached
-    // without following a link at any component, as the transfer's lock
-    // walks to it.
-    if let Err(e) = crate::link::dir_at::open_place(dir) {
-        if e.downcast_ref::<crate::link::dir_at::NotADirectory>()
-            .is_some()
+    // **Each component reached without following a link, the last one
+    // classified from that walk** (#276's review), so a link with a
+    // trailing slash reads as a link, and a parent that is a link as one.
+    let st = match crate::link::dir_at::stat_place(dir) {
+        Ok(Some(st)) => st,
+        Ok(None) => return Err(no_transfer::MISSING),
+        Err(e)
+            if e.downcast_ref::<crate::link::dir_at::NotADirectory>()
+                .is_some() =>
         {
             return Err(no_transfer::A_LINK);
         }
-        tracing::warn!(
-            "models_dir {}: {e:#}; no transfer is offered",
-            dir.display()
-        );
-        return Err(no_transfer::MISSING);
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Err(no_transfer::MISSING);
+        }
+        Err(e) => {
+            tracing::warn!(
+                "models_dir {}: {e:#}; no transfer is offered",
+                dir.display()
+            );
+            return Err(no_transfer::MISSING);
+        }
+    };
+    match st.st_mode & libc::S_IFMT {
+        libc::S_IFDIR => {}
+        libc::S_IFLNK => return Err(no_transfer::A_LINK),
+        _ => return Err(no_transfer::NOT_A_DIRECTORY),
+    }
+    // SAFETY: `geteuid` reads the process's effective user and cannot fail.
+    if st.st_uid != unsafe { libc::geteuid() } {
+        return Err(no_transfer::NOT_OWN);
     }
     Cache::at(dir)
         .map(Cache::with_modes)

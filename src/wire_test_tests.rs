@@ -1,0 +1,891 @@
+//! **`weaver-wire-test`'s tests** (Spec 2.16, 8.4 and section 9's rows owed
+//! to child 2). Each runs the real service on a socket in a temporary
+//! folder, over drafts the test plants, with the Python found first on the
+//! test's own `PATH` and its version named in the config. A draft that
+//! dials out dials a listener the test holds on loopback, and a draft that
+//! connects to a socket connects to one the test holds, so even a runner
+//! that failed to hold the test apart would reach nothing past this
+//! process. A process a draft leaves behind writes beats to a folder
+//! outside the test's, which the test watches, since its pid is the PID
+//! namespace's and names nothing outside it.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::watch;
+
+use crate::claude::asks::{Answer, TestState};
+use crate::claude::fixtures;
+use crate::claude::service;
+use crate::claude::tester::{self, Limits, Tester, TesterConfig};
+
+/// The first `python3` on the test's `PATH`. A test of the runner needs a
+/// Python and fails without one, never passing by skipping.
+fn python3() -> PathBuf {
+    let path = std::env::var_os("PATH").expect("the test's PATH");
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("python3"))
+        .find(|p| p.is_file())
+        .expect("no python3 on the test's PATH: the runner's tests need one")
+}
+
+/// That Python's major and minor version.
+fn version_of(python: &Path) -> String {
+    let out = std::process::Command::new(python)
+        .args([
+            "-I",
+            "-c",
+            "import sys; print('%d.%d' % sys.version_info[:2])",
+        ])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    _sockets: tempfile::TempDir,
+    root: PathBuf,
+    socket: PathBuf,
+    drafts: PathBuf,
+    scratch: PathBuf,
+    /// A folder outside every test's, where a draft leaves its marks.
+    outside: PathBuf,
+    _stop: watch::Sender<bool>,
+}
+
+fn limits() -> Limits {
+    Limits {
+        test: Duration::from_secs(30),
+        grace: Duration::from_secs(2),
+        ..Limits::default()
+    }
+}
+
+/// A config for a rig rooted at `root`, its Python `python3` and its
+/// version that Python's.
+fn config(root: &Path, socket: &Path, offset: u32) -> TesterConfig {
+    let python = python3();
+    TesterConfig {
+        socket: socket.to_path_buf(),
+        // SAFETY: `getuid` reads this process's uid and cannot fail.
+        server_uid: unsafe { libc::getuid() } + offset,
+        drafts: root.join("drafts"),
+        scratch: root.join("scratch"),
+        python_version: version_of(&python),
+        python,
+    }
+}
+
+/// A rig's folders made under `root`, `sockets` the folder of a runner's
+/// socket where no service binds one, which each test sees empty.
+fn folders(root: &Path) {
+    for d in ["drafts", "scratch", "outside", "sockets"] {
+        std::fs::create_dir(root.join(d)).unwrap();
+    }
+}
+
+impl Rig {
+    async fn new(limits: Limits) -> Rig {
+        Rig::with(limits, 0, |_| {}).await
+    }
+
+    /// A rig whose admitted uid is this process's own plus `offset`, its
+    /// config edited before the runner starts.
+    async fn with(limits: Limits, offset: u32, edit: impl FnOnce(&mut TesterConfig)) -> Rig {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        folders(&root);
+        let sockets = crate::test_dir::socket_dir().unwrap();
+        let socket = sockets.path().join(crate::test_dir::SOCKET);
+        let mut cfg = config(&root, &socket, offset);
+        edit(&mut cfg);
+        let tester = Arc::new(Tester::new(cfg, limits).await.unwrap());
+        let listener = service::bind(&socket).unwrap();
+        let (stop, stopped) = watch::channel(false);
+        tokio::spawn(tester::serve(listener, tester, stopped));
+        Rig {
+            _dir: dir,
+            _sockets: sockets,
+            drafts: root.join("drafts"),
+            scratch: root.join("scratch"),
+            outside: root.join("outside"),
+            root,
+            socket,
+            _stop: stop,
+        }
+    }
+
+    /// A draft planted: its wire and its test.
+    fn plant(&self, name: &str, wire: &str, test: &str) {
+        std::fs::write(self.drafts.join(format!("{name}.py")), wire).unwrap();
+        std::fs::write(self.drafts.join(format!("test_{name}.py")), test).unwrap();
+    }
+
+    /// The answer's line as it came.
+    async fn ask_line(&self, line: &str) -> String {
+        let mut stream = UnixStream::connect(&self.socket).await.unwrap();
+        stream.write_all(line.as_bytes()).await.unwrap();
+        stream.write_all(b"\n").await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer).await.unwrap();
+        answer
+    }
+
+    async fn ask(&self, line: &str) -> Answer {
+        let answer = self.ask_line(line).await;
+        serde_json::from_str(&answer)
+            .unwrap_or_else(|e| panic!("an answer not of its shape: {e}: {answer}"))
+    }
+
+    async fn test(&self, draft: &str) -> Answer {
+        self.ask(&serde_json::json!({"ask": "test", "draft": draft}).to_string())
+            .await
+    }
+
+    /// Whether the scratch folder holds nothing.
+    fn scratch_empty(&self) -> bool {
+        std::fs::read_dir(&self.scratch).unwrap().next().is_none()
+    }
+}
+
+/// Whether the file at `beats` still grows: a process a draft left behind
+/// appends to it every 100 ms while it stands.
+async fn beating(beats: &Path) -> bool {
+    let size = || std::fs::metadata(beats).map(|m| m.len()).unwrap_or(0);
+    let before = size();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    size() > before
+}
+
+/// Whether `folder` comes to hold nothing within 5 s.
+async fn emptied(folder: &Path) -> bool {
+    for _ in 0..100 {
+        if std::fs::read_dir(folder).unwrap().next().is_none() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// A Python line that forks a process which leaves its group if `setsid`,
+/// ignores `SIGTERM`, closes its output and appends a beat to `beats` every
+/// 100 ms for ten minutes.
+fn left_behind(beats: &Path, setsid: bool) -> String {
+    format!(
+        r#"import os, signal, time
+pid = os.fork()
+if pid == 0:
+    if {setsid}:
+        os.setsid()
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.close(1)
+    os.close(2)
+    for _ in range(6000):
+        with open({beats:?}, "a") as f:
+            f.write("x")
+        time.sleep(0.1)
+    os._exit(0)
+time.sleep(0.5)
+print("FORKED", flush=True)
+"#,
+        setsid = if setsid { "True" } else { "False" },
+        beats = beats.to_str().unwrap(),
+    )
+}
+
+/// A test's answer, its fields out.
+fn tested(answer: Answer) -> (TestState, Option<i32>, u64, String, u64) {
+    match answer {
+        Answer::Tested {
+            state,
+            exit,
+            millis,
+            output,
+            output_bytes,
+            ..
+        } => (state, exit, millis, output, output_bytes),
+        other => panic!("not tested: {other:?}"),
+    }
+}
+
+fn refused(answer: &Answer) -> &str {
+    match answer {
+        Answer::Refused { word, .. } => word,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+/// A wire that asks three of the closed list and ends its pass with the
+/// turn.
+const WIRE: &str = r#"import weaver_board
+
+def on_turn(board, text):
+    board.seated()
+    board.turn_context()
+    board.flush(0)
+    board.turn([{"role": "user", "content": [{"type": "text", "text": text}]}])
+"#;
+
+/// **A draft that passes runs with the two fixtures beside it**, in
+/// isolated mode, its environment built from nothing, and its folder is
+/// removed after.
+///
+/// Perturbation: start the child without clearing its environment, and the
+/// test's own variables reach it.
+#[tokio::test]
+async fn a_draft_that_passes_runs_with_the_fixtures_beside_it() {
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "wire",
+        WIRE,
+        r#"import hashlib, os, sys
+import fake_harness
+import wire
+
+r = fake_harness.run_pass(wire.on_turn, "hello")
+assert r.ended_by == "turn", r
+assert r.asks == ["seated", "turn_context", "flush", "turn"], r
+assert r.delta[0]["content"][0]["text"] == "hello"
+print("ENV", sorted(os.environ))
+print("ISOLATED", sys.flags.isolated)
+print("PID", os.getpid(), os.getppid())
+for name in ("weaver_board.py", "fake_harness.py"):
+    with open(name, "rb") as f:
+        print("PIN", name, hashlib.sha256(f.read()).hexdigest())
+print("FILES", sorted(os.listdir(".")))
+"#,
+    );
+    let (state, exit, _, output, bytes) = tested(rig.test("wire").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+    assert!(output.contains("ENV ['HOME', 'LC_ALL']"), "{output}");
+    assert!(output.contains("ISOLATED 1"), "{output}");
+    assert!(
+        output.contains("PID 1 0"),
+        "the test is not its namespace's init: {output}"
+    );
+    assert!(
+        output.contains(&format!("PIN weaver_board.py {}", fixtures::BOARD_SHA256)),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!("PIN fake_harness.py {}", fixtures::HARNESS_SHA256)),
+        "{output}"
+    );
+    assert!(
+        output.contains("FILES ['fake_harness.py', 'test_wire.py', 'weaver_board.py', 'wire.py']"),
+        "{output}"
+    );
+    assert_eq!(bytes, output.len() as u64);
+    assert!(rig.scratch_empty(), "the test's folder outlived it");
+}
+
+/// **A draft that fails is answered with its exit and its output.**
+#[tokio::test]
+async fn a_draft_that_fails_answers_its_exit_and_output() {
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "wire",
+        WIRE,
+        r#"import fake_harness
+import wire
+
+r = fake_harness.run_pass(wire.on_turn, "hello")
+assert r.asks == ["turn"], "the wire asked %r" % (r.asks,)
+"#,
+    );
+    let (state, exit, _, output, _) = tested(rig.test("wire").await);
+    assert_eq!((state, exit), (TestState::Failed, Some(1)), "{output}");
+    assert!(
+        output
+            .contains("AssertionError: the wire asked ['seated', 'turn_context', 'flush', 'turn']"),
+        "{output}"
+    );
+    assert!(rig.scratch_empty());
+}
+
+/// **A draft that loops is cut at the bound**, everything of it ended, a
+/// process it forked ignoring `SIGTERM` among them, and a second test
+/// meanwhile is `busy`.
+///
+/// Perturbation: end the leader alone and drop the PID namespace, and the
+/// forked process outlives the cut. (Either alone holds: the group's end
+/// reaches the forked process, and the namespace's end reaches it.)
+#[tokio::test]
+async fn a_draft_that_loops_is_cut_and_its_group_ended() {
+    let rig = Rig::new(Limits {
+        test: Duration::from_secs(2),
+        ..limits()
+    })
+    .await;
+    let beats = rig.outside.join("beats");
+    rig.plant(
+        "spin",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!("{}while True:\n    pass\n", left_behind(&beats, false)),
+    );
+    let ask = tokio::spawn({
+        let socket = rig.socket.clone();
+        async move {
+            let mut stream = UnixStream::connect(&socket).await.unwrap();
+            stream
+                .write_all(b"{\"ask\":\"test\",\"draft\":\"spin\"}\n")
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            BufReader::new(stream).read_line(&mut answer).await.unwrap();
+            serde_json::from_str::<Answer>(&answer).unwrap()
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(refused(&rig.test("spin").await), "busy");
+    let (state, exit, millis, output, _) = tested(ask.await.unwrap());
+    assert_eq!((state, exit), (TestState::Cut, None), "{output}");
+    assert!(millis >= 2000, "{millis}");
+    assert!(output.contains("FORKED"), "{output}");
+    assert!(
+        !beating(&beats).await,
+        "the forked process outlived the cut"
+    );
+    assert!(rig.scratch_empty());
+}
+
+/// **Nothing of a test outlives its end**: a process the draft forked that
+/// left the test's group by `setsid`, ignoring `SIGTERM`, is ended with the
+/// test's PID namespace when the test exits.
+///
+/// Perturbation: drop the PID namespace, and the process outlives the test.
+#[tokio::test]
+async fn nothing_of_a_test_outlives_it() {
+    let rig = Rig::new(limits()).await;
+    let beats = rig.outside.join("beats");
+    rig.plant(
+        "leave",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &left_behind(&beats, true),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("leave").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+    assert!(output.contains("FORKED"), "{output}");
+    assert!(
+        !beating(&beats).await,
+        "the process that left the group outlived the test"
+    );
+    assert!(rig.scratch_empty());
+}
+
+/// **A test cannot signal the runner**: the runner's pid names no process
+/// in the test's PID namespace, and the test's parent is outside it, so a
+/// `SIGSTOP` (sent with a `SIGCONT` behind it, so the runner would wake
+/// again) reaches neither.
+///
+/// Perturbation: drop the PID namespace, and the draft stops the runner and
+/// its parent.
+#[tokio::test]
+async fn a_test_cannot_signal_the_runner() {
+    let rig = Rig::new(limits()).await;
+    let runner = std::process::id();
+    rig.plant(
+        "stop",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import os, signal
+print("PARENT", os.getppid())
+for pid in ({runner}, os.getppid()):
+    if pid == 0:
+        continue
+    try:
+        os.kill(pid, signal.SIGSTOP)
+        os.kill(pid, signal.SIGCONT)
+        print("STOPPED", pid)
+    except OSError as e:
+        print("UNSEEN", pid, e.errno)
+"#
+        ),
+    );
+    let (state, _, _, output, _) = tested(rig.test("stop").await);
+    assert_eq!(state, TestState::Passed, "{output}");
+    assert!(!output.contains("STOPPED"), "{output}");
+    assert!(output.contains("PARENT 0"), "{output}");
+    assert!(
+        output.contains(&format!("UNSEEN {runner} {}", libc::ESRCH)),
+        "{output}"
+    );
+}
+
+/// **A test reaches no socket outside its folder**: `/run`, where the
+/// machine's services keep theirs, is empty to it, and a socket the test
+/// holds in a folder of its own, hidden the same way by the rig's limits,
+/// is not reached.
+///
+/// Perturbation: drop the mounts, and `/run` shows the machine's and the
+/// draft reaches the test's socket.
+#[tokio::test]
+async fn a_socket_outside_the_tests_folder_is_not_reached() {
+    let sockets = crate::test_dir::socket_dir().unwrap();
+    let path = sockets.path().join(crate::test_dir::SOCKET);
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let rig = Rig::new(Limits {
+        hidden: vec![PathBuf::from(tester::HIDDEN), sockets.path().to_path_buf()],
+        ..limits()
+    })
+    .await;
+    rig.plant(
+        "unix",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import os, socket, sys
+print("RUN", sorted(os.listdir("/run")))
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s.connect({path:?})
+except OSError as e:
+    print("NOT_DIALED", e.errno)
+    sys.exit(3)
+print("DIALED")
+"#,
+            path = path.to_str().unwrap(),
+        ),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("unix").await);
+    assert!(!output.contains("\nDIALED"), "{output}");
+    assert_eq!((state, exit), (TestState::Failed, Some(3)), "{output}");
+    assert!(output.contains("RUN []"), "{output}");
+    assert_eq!(
+        listener.accept().map(|_| ()).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "the draft reached the test's socket"
+    );
+}
+
+/// **A test cannot remove the service's socket** (Spec 8.4): the socket's
+/// folder, which the service writes, is an empty folder to each test, so a
+/// draft that unlinks the socket finds nothing there, the socket stands,
+/// and the next test is asked over it and completes.
+///
+/// Perturbation: leave the socket's folder off the hidden list, and the
+/// draft removes the socket and the next ask finds none.
+#[tokio::test]
+async fn a_test_cannot_remove_the_services_socket() {
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "cut",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import os, sys
+print("FOLDER", sorted(os.listdir({folder:?})))
+try:
+    os.unlink({socket:?})
+except OSError as e:
+    print("NOT_REMOVED", e.errno)
+    sys.exit(3)
+print("REMOVED")
+"#,
+            folder = rig.socket.parent().unwrap().to_str().unwrap(),
+            socket = rig.socket.to_str().unwrap(),
+        ),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("cut").await);
+    assert!(!output.contains("\nREMOVED"), "{output}");
+    assert_eq!((state, exit), (TestState::Failed, Some(3)), "{output}");
+    assert!(output.contains("FOLDER []"), "{output}");
+    assert!(
+        std::fs::symlink_metadata(&rig.socket)
+            .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type())),
+        "the socket stands"
+    );
+    rig.plant("wire", WIRE, "import wire\n");
+    let (state, exit, _, output, _) = tested(rig.test("wire").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+}
+
+/// **A test reads no draft but its own copy** (Spec 8.4): the drafts
+/// folder, which the service reads through the drafts group, is an empty
+/// folder to each test, so another draft standing there is not read, and
+/// the test's own two files are its folder's.
+///
+/// Perturbation: leave the drafts folder off the hidden list, and the test
+/// reads the other draft.
+#[tokio::test]
+async fn a_test_reads_no_draft_but_its_own_copy() {
+    let rig = Rig::new(limits()).await;
+    std::fs::write(rig.drafts.join("other.py"), "SECRET = 1\n").unwrap();
+    rig.plant(
+        "peek",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import os, sys
+print("DRAFTS", sorted(os.listdir({drafts:?})))
+print("OWN", sorted(f for f in os.listdir(".") if f.endswith("peek.py")))
+try:
+    open({other:?}).read()
+except OSError as e:
+    print("NOT_READ", e.errno)
+    sys.exit(3)
+print("READ")
+"#,
+            drafts = rig.drafts.to_str().unwrap(),
+            other = rig.drafts.join("other.py").to_str().unwrap(),
+        ),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("peek").await);
+    assert!(!output.contains("\nREAD"), "{output}");
+    assert_eq!((state, exit), (TestState::Failed, Some(3)), "{output}");
+    assert!(output.contains("DRAFTS []"), "{output}");
+    assert!(
+        output.contains("OWN ['peek.py', 'test_peek.py']"),
+        "{output}"
+    );
+}
+
+/// **A test that cannot be held apart is not run**: a folder to hide that
+/// cannot be mounted on fails the isolation, refused `no_isolation`.
+///
+/// Perturbation: answer every spawn error `failed`, and this one is too.
+#[tokio::test]
+async fn a_test_that_cannot_be_held_apart_is_refused_no_isolation() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let rig = Rig::new(Limits {
+        hidden: vec![dir.path().join("absent")],
+        ..limits()
+    })
+    .await;
+    rig.plant("wire", WIRE, "open('ran', 'w').close()\n");
+    let answer = rig.test("wire").await;
+    assert_eq!(refused(&answer), "no_isolation", "{answer:?}");
+    assert!(rig.scratch_empty());
+}
+
+/// **A spawn that fails for another reason is refused `failed`**: a Python
+/// that could not be run once it was checked is no failure of the
+/// isolation. The stand-in answers its version and, at its second call,
+/// takes away its own execute bit, so the test's exec fails.
+///
+/// Perturbation: answer every spawn error `no_isolation`, and this one is
+/// too.
+#[tokio::test]
+async fn a_spawn_error_not_the_isolations_is_refused_failed() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let stand_in = dir.path().join("python");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\nif [ -e \"$0.seen\" ]; then {} a-x \"$0\"; else : > \"$0.seen\"; fi\nexec {} \"$@\"\n",
+            which("chmod").display(),
+            python3().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rig = Rig::with(limits(), 0, |cfg| cfg.python = stand_in.clone()).await;
+    rig.plant("wire", WIRE, "print('ran')\n");
+    let answer = rig.test("wire").await;
+    assert_eq!(refused(&answer), "failed", "{answer:?}");
+    assert!(rig.scratch_empty());
+}
+
+/// The first `program` on the test's `PATH`.
+fn which(program: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").expect("the test's PATH");
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(program))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("no {program} on the test's PATH"))
+}
+
+/// **A test whose future is dropped mid-run leaves nothing**: its folder is
+/// removed by its guard, and its processes end with the leader, killed on
+/// the drop.
+///
+/// Perturbation: make the folder's drop do nothing, and its folder stays.
+#[tokio::test]
+async fn a_test_dropped_mid_run_leaves_no_folder_and_nothing_running() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let root = dir.path();
+    folders(root);
+    let beats = root.join("outside/beats");
+    std::fs::write(root.join("drafts/wire.py"), WIRE).unwrap();
+    std::fs::write(
+        root.join("drafts/test_wire.py"),
+        format!(
+            "import time\nwhile True:\n    with open({:?}, 'a') as f:\n        f.write('x')\n    time.sleep(0.1)\n",
+            beats.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let tester = Tester::new(config(root, &root.join("sockets/unused"), 0), limits())
+        .await
+        .unwrap();
+    tokio::select! {
+        answer = tester.test("wire") => panic!("the test ended: {answer:?}"),
+        () = tokio::time::sleep(Duration::from_millis(1500)) => {}
+    }
+    assert!(beats.exists(), "the test never ran");
+    assert!(
+        emptied(&root.join("scratch")).await,
+        "the test's folder outlived its drop"
+    );
+    assert!(!beating(&beats).await, "the test outlived its drop");
+}
+
+/// **The `tested` answer is within its bound after escaping**: output of
+/// control bytes alone, each escaped to six, answers a line of at most
+/// [`tester::ANSWER_BOUND`].
+#[tokio::test]
+async fn the_answer_after_escaping_is_within_its_bound() {
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "noise",
+        WIRE,
+        "import sys\nsys.stdout.buffer.write(b'\\x01' * (300 * 1024))\n",
+    );
+    let line = rig.ask_line("{\"ask\":\"test\",\"draft\":\"noise\"}").await;
+    assert!(line.len() > 6 * tester::OUTPUT_KEPT, "{}", line.len());
+    assert!(line.len() <= tester::ANSWER_BOUND, "{}", line.len());
+    let (state, _, _, output, bytes) = tested(serde_json::from_str(&line).unwrap());
+    assert_eq!(state, TestState::Passed);
+    assert_eq!(bytes, 300 * 1024);
+    assert_eq!(output.len(), tester::OUTPUT_KEPT);
+}
+
+/// **A draft that dials out reaches nothing**: its dial to a listener the
+/// test holds on loopback fails, since the test runs in a network namespace
+/// of its own, and the listener is never reached.
+///
+/// Perturbation: drop the namespace, and the dial reaches the test's
+/// listener.
+#[tokio::test]
+async fn a_draft_that_dials_out_reaches_nothing() {
+    let rig = Rig::new(limits()).await;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    rig.plant(
+        "dial",
+        "def on_turn(board, text):\n    board.refuse()\n",
+        &format!(
+            r#"import socket, sys
+try:
+    socket.create_connection(("127.0.0.1", {port}), timeout=3)
+except OSError as e:
+    print("REFUSED", e.errno)
+    sys.exit(3)
+print("REACHED")
+"#
+        ),
+    );
+    let (state, exit, _, output, _) = tested(rig.test("dial").await);
+    assert!(!output.contains("REACHED"), "{output}");
+    assert_eq!((state, exit), (TestState::Failed, Some(3)), "{output}");
+    assert!(output.contains("REFUSED"), "{output}");
+    assert_eq!(
+        listener.accept().map(|_| ()).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "the draft reached the test's listener"
+    );
+}
+
+/// **The two fixtures are their pins**: the board WeaverAgent's byte for
+/// byte, by the brief's figure, and the fake harness end by its own; the
+/// bytes the binary carries are the files in `tests/fixtures/`.
+///
+/// Perturbation: change one byte of either file, and its pin fails.
+#[test]
+fn the_fixtures_are_their_pins() {
+    assert_eq!(
+        fixtures::BOARD_SHA256,
+        "9cf95f62b54a3d8ec4028b429653ffb63c750760962b61827874bbd36814b3c7",
+        "the board's pin is the brief's"
+    );
+    for (name, bytes, pin) in fixtures::FIXTURES {
+        let on_disk = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+        .unwrap();
+        assert_eq!(on_disk, bytes, "{name}");
+        assert_eq!(fixtures::sha256(&on_disk), pin, "{name}");
+    }
+    assert_eq!(fixtures::verify(), Ok(()));
+}
+
+/// **A Python not the one expected is refused**, at the start and at a test
+/// where it changed since.
+///
+/// Perturbation: drop the check at a test, and the changed Python runs it.
+#[tokio::test]
+async fn a_wrong_python_is_refused() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let root = dir.path();
+    folders(root);
+    let mut cfg = config(root, &root.join("sockets/unused"), 0);
+    cfg.python_version = "2.7".to_owned();
+    let refused_at_start = Tester::new(cfg, limits()).await.err().expect("a start");
+    assert!(
+        format!("{refused_at_start:#}").contains("not 2.7"),
+        "{refused_at_start:#}"
+    );
+
+    let stand_in = root.join("python");
+    let real = python3();
+    let passes = format!("#!/bin/sh\nexec {} \"$@\"\n", real.display());
+    std::fs::write(&stand_in, &passes).unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rig = Rig::with(limits(), 0, |cfg| cfg.python = stand_in.clone()).await;
+    rig.plant("wire", WIRE, "print('ran')\n");
+    let (state, ..) = tested(rig.test("wire").await);
+    assert_eq!(state, TestState::Passed);
+    std::fs::write(&stand_in, "#!/bin/sh\necho 3.9\n").unwrap();
+    let answer = rig.test("wire").await;
+    assert_eq!(refused(&answer), "wrong_python");
+    assert!(rig.scratch_empty());
+}
+
+/// **A draft's name out of its shape, a missing file or a link is refused**
+/// before anything is laid, and no refusal repeats the name.
+#[tokio::test]
+async fn a_draft_name_out_of_shape_or_a_missing_or_linked_file_is_refused() {
+    let rig = Rig::new(limits()).await;
+    let long = "a".repeat(tester::NAME_BOUND + 1);
+    for name in [
+        "../x",
+        "a/b",
+        "",
+        "Wire",
+        "1wire",
+        "a-b",
+        "test_wire",
+        "weaver_board",
+        "fake_harness",
+        long.as_str(),
+    ] {
+        let answer = rig.test(name).await;
+        assert_eq!(refused(&answer), "bad_name", "{name}");
+        if let Answer::Refused { message, .. } = &answer
+            && !name.is_empty()
+        {
+            assert!(!message.contains(name), "{message}");
+        }
+    }
+    std::fs::write(rig.drafts.join("lone.py"), WIRE).unwrap();
+    assert_eq!(refused(&rig.test("lone").await), "not_found");
+    std::fs::write(rig.root.join("outside.py"), "print('outside')\n").unwrap();
+    std::fs::write(rig.drafts.join("linked.py"), WIRE).unwrap();
+    std::os::unix::fs::symlink(
+        rig.root.join("outside.py"),
+        rig.drafts.join("test_linked.py"),
+    )
+    .unwrap();
+    assert_eq!(refused(&rig.test("linked").await), "a_link");
+    let malformed = rig
+        .ask("{\"ask\":\"test\",\"draft\":\"wire\",\"x\":1}")
+        .await;
+    assert_eq!(refused(&malformed), "malformed");
+    assert!(rig.scratch_empty());
+}
+
+/// **A peer of another uid is refused**, and nothing runs.
+#[tokio::test]
+async fn a_peer_of_another_uid_is_refused_by_the_runner() {
+    let rig = Rig::with(limits(), 1, |_| {}).await;
+    rig.plant("wire", WIRE, "open('ran', 'w').close()\n");
+    assert_eq!(refused(&rig.test("wire").await), "not_admitted");
+    assert!(rig.scratch_empty());
+}
+
+/// **The output answered is its tail**, at most the bound, with the count
+/// of every byte written.
+#[tokio::test]
+async fn the_output_answered_is_its_tail() {
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "loud",
+        WIRE,
+        "import sys\nsys.stdout.write('x' * (600 * 1024))\nsys.stdout.write('THE END\\n')\n",
+    );
+    let (state, _, _, output, bytes) = tested(rig.test("loud").await);
+    assert_eq!(state, TestState::Passed);
+    assert_eq!(bytes, 600 * 1024 + 8);
+    assert_eq!(output.len(), tester::OUTPUT_KEPT);
+    assert!(
+        output.ends_with("THE END\n"),
+        "{}",
+        &output[output.len() - 20..]
+    );
+}
+
+/// **A test's folder a stop left is removed at the start**, a folder in it
+/// its test made unwritable among it, and nothing else of the scratch
+/// folder: a link named as a test's folder is left as it is, and so is
+/// what it points to.
+#[tokio::test]
+async fn a_tests_folder_a_stop_left_is_swept_at_start() {
+    let rig = Rig::with(limits(), 0, |cfg| {
+        let old = cfg.scratch.join("wt-0011223344556677");
+        std::fs::create_dir_all(old.join("locked")).unwrap();
+        std::fs::write(old.join("locked/f"), "x").unwrap();
+        std::fs::set_permissions(old.join("locked"), std::fs::Permissions::from_mode(0o500))
+            .unwrap();
+        std::fs::write(cfg.scratch.join("kept"), "x").unwrap();
+        let elsewhere = cfg.drafts.parent().unwrap().join("outside");
+        std::fs::write(elsewhere.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, cfg.scratch.join("wt-link")).unwrap();
+    })
+    .await;
+    let mut left: Vec<String> = std::fs::read_dir(&rig.scratch)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["kept", "wt-link"]);
+    assert!(
+        std::fs::symlink_metadata(rig.scratch.join("wt-link"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read(rig.outside.join("f")).unwrap(), b"x");
+}
+
+/// **The config's locations are absolute, it names the Python's version,
+/// a major and a minor, and neither the socket's folder nor the drafts
+/// folder holds the scratch folder or the Python, and no folder each test
+/// sees empty is within another, `/run` among them**, since each is mounted
+/// on in turn.
+///
+/// Perturbations: drop the hidden folders' check, and a socket beside the
+/// scratch folder is taken; drop the check of one within another, and a
+/// drafts folder within the socket's is taken.
+#[test]
+fn the_runners_config_is_absolute() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let good = "socket = \"/s/s.sock\"\nserver_uid = 1000\ndrafts = \"/a/drafts\"\nscratch = \"/a/scratch\"\npython = \"/a/python3\"\npython_version = \"3.15\"\n";
+    let path = dir.path().join("c.toml");
+    std::fs::write(&path, good).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(TesterConfig::load(&path).is_ok());
+    for (from, to) in [
+        ("\"/a/python3\"", "\"python3\""),
+        ("server_uid = 1000", "server_uid = 1000\nextra = 1"),
+        ("\"3.15\"", "\"3\""),
+        ("\"3.15\"", "\"3.15.2\""),
+        ("python_version = \"3.15\"\n", ""),
+        ("\"/s/s.sock\"", "\"/a/s.sock\""),
+        ("\"/s/s.sock\"", "\"/a/scratch/s.sock\""),
+        ("\"/s/s.sock\"", "\"/s.sock\""),
+        ("\"/a/drafts\"", "\"/a\""),
+        ("\"/a/drafts\"", "\"/s/drafts\""),
+        ("\"/s/s.sock\"", "\"/run/w/s.sock\""),
+        ("\"/s/s.sock\"", "\"/a/drafts/s.sock\""),
+    ] {
+        std::fs::write(&path, good.replace(from, to)).unwrap();
+        assert!(TesterConfig::load(&path).is_err(), "{to}");
+    }
+}

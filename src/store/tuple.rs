@@ -21,7 +21,7 @@ use crate::gguf::Header;
 use crate::hugging_face::RepoId;
 use crate::hugging_face::cache::snapshot_path;
 use crate::store::Store;
-use crate::store::admin::{Refusal, authorized};
+use crate::store::admin::{Refusal, grant_authorized};
 use crate::store::commit::commit_with_outcome;
 use crate::store::setup::MAX_TOKENS_PER_TURN;
 
@@ -447,12 +447,13 @@ impl Store {
     /// among them, read through `boxes` once the update holds the setup's
     /// row, and the tuple written with the identity `tuple_id`. Stale where
     /// the setup is not what the page read, and refused, writing nothing,
-    /// where a member is not read.
-    #[allow(clippy::too_many_arguments)]
+    /// where a member is not read. **Written once the transfer's end is
+    /// landed**, it re-checks the admin's live grant and that they are
+    /// enabled, and not their session (Spec 6.2, this document's election of
+    /// 2026-11-29): the post that asked the transfer checked the session.
     pub async fn confirm(
         &self,
         admin: &str,
-        session_id: i64,
         first: &str,
         setup_id: &str,
         version: i64,
@@ -460,7 +461,7 @@ impl Store {
         boxes: &dyn BoxReports,
     ) -> anyhow::Result<Result<(), Refusal>> {
         let mut tx = self.identity_transaction().await?;
-        if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
+        if let Err(refusal) = grant_authorized(&mut tx, admin).await? {
             return Ok(Err(refusal));
         }
         let Some(row) = sqlx::query(

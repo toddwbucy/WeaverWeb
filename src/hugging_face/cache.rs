@@ -70,6 +70,11 @@ pub fn snapshot_path(repo: &RepoId, commit: &str, path: &str) -> anyhow::Result<
 #[derive(Clone, Debug)]
 pub struct Cache {
     root: PathBuf,
+    /// **Whether every folder made under the root is set 0755** (Spec 8.3,
+    /// the transfer's modes): made private, then opened to every reader
+    /// once it stands, whatever the umask. The console's own cache leaves
+    /// the umask's.
+    modes: bool,
 }
 
 impl Cache {
@@ -90,7 +95,20 @@ impl Cache {
         );
         Ok(Cache {
             root: root.to_owned(),
+            modes: false,
         })
+    }
+
+    /// **The same cache, its folders made 0755** (Spec 8.3): the transfer's,
+    /// so the agent's account reads what admin-con's account wrote.
+    pub fn with_modes(mut self) -> Cache {
+        self.modes = true;
+        self
+    }
+
+    /// Whether this cache sets the transfer's modes.
+    pub fn modes(&self) -> bool {
+        self.modes
     }
 
     /// **The cache the config names**, the start's refusal (Spec 2.15):
@@ -209,7 +227,7 @@ impl Cache {
                     "{} stands in the cache and is not a directory",
                     at.strip_prefix(&self.root).unwrap_or(&at).display()
                 ),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => match std::fs::create_dir(&at) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => match self.make_dir(&at) {
                     Ok(()) => {}
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                         anyhow::ensure!(
@@ -223,6 +241,18 @@ impl Cache {
             }
         }
         Ok(())
+    }
+
+    /// **One folder made**: where the cache sets modes, made 0700 and set
+    /// 0755 once it stands, so its mode is the transfer's whatever the
+    /// umask; else as the umask makes it.
+    fn make_dir(&self, at: &Path) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if !self.modes {
+            return std::fs::create_dir(at);
+        }
+        std::fs::DirBuilder::new().mode(0o700).create(at)?;
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755))
     }
 
     /// **The snapshot's link to its blob**, relative, as Hugging Face's

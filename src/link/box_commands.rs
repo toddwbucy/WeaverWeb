@@ -3,11 +3,10 @@
 //! and `pair` and `setup describe|report` on admin-con. Each writes its lines
 //! through `box_line::Printer` and exits with the status its outcome names.
 //!
-//! **The pairing takes three steps on the box**, so each connector makes its
-//! own key under its own account and nothing of this repository runs as root
-//! to parse what the network sent: `request` under each connector's account,
-//! `pair` under an unprivileged account the image names, and `adopt` under
-//! each connector's account again.
+//! **The pairing takes three steps on the box**, so nothing of this
+//! repository runs as root on what the network sent: `request` as root,
+//! reading nothing the network sent, `pair` under an unprivileged account the
+//! image names, and `adopt` unprivileged, never opening the key.
 
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;

@@ -674,7 +674,7 @@ pub(super) async fn page(
                     .to_owned(),
             ),
             TransferOffer::NotOffered(word) => Some(format!(
-                "The agent's admin-con takes no transfer: {}. Set its models directory and restart it, or copy the model by hand with admin-con setup pull at the appliance's console.",
+                "The agent's admin-con takes no transfer: {}. Set its models directory and restart it, then Confirm: the transfer finds a file already copied there by hand with admin-con setup pull at the appliance's console and moves no byte of it.",
                 no_transfer_words(word.as_deref())
             )),
         });
@@ -843,9 +843,11 @@ async fn confirm(
 }
 
 /// **The transfer begun and asked** (Spec 6.2, step 2), the first record
-/// already written: the row begun `running`, refused where one runs; the
-/// plan described for the agent's admin credential; the ask. A transfer
-/// begun and not asked is ended at once, saying why.
+/// already written: the plan described for the agent's admin credential;
+/// the row begun `running`, refused where one runs; the ask. **Every read
+/// is made before the row is begun** (#276's review), so a read the store
+/// refuses, or a plan that cannot be described, leaves no running row; a
+/// transfer begun and not asked is ended, written again until it lands.
 async fn ask(
     store: &Store,
     transfers: &dyn TransferAsk,
@@ -854,6 +856,20 @@ async fn ask(
     setup_id: &str,
     transfer_id: &str,
 ) -> anyhow::Result<Result<tokio::sync::oneshot::Receiver<TransferEnd>, Refusal>> {
+    let Some(fingerprint) = store.admin_fingerprint(agent).await? else {
+        return Ok(Err(Refusal::TransferNotAsked(
+            "the agent is not in the register".to_owned(),
+        )));
+    };
+    let described = match store.described(agent, &fingerprint).await? {
+        Ok(described) => described,
+        Err(refusal) => {
+            return Ok(Err(Refusal::TransferNotAsked(format!(
+                "the setup could not be described: {}",
+                refusal.as_str()
+            ))));
+        }
+    };
     if store
         .begin_transfer(transfer_id, setup_id, &session.person_id)
         .await?
@@ -861,23 +877,6 @@ async fn ask(
     {
         return Ok(Err(Refusal::TransferRunning));
     }
-    let not_asked = |why: String| async move {
-        store.end_transfer(transfer_id, &why).await?;
-        anyhow::Ok(Err(Refusal::TransferNotAsked(why)))
-    };
-    let Some(fingerprint) = store.admin_fingerprint(agent).await? else {
-        return not_asked("the agent is not in the register".to_owned()).await;
-    };
-    let described = match store.described(agent, &fingerprint).await? {
-        Ok(described) => described,
-        Err(refusal) => {
-            return not_asked(format!(
-                "the setup could not be described: {}",
-                refusal.as_str()
-            ))
-            .await;
-        }
-    };
     match transfers.ask(agent, setup_id, transfer_id, described) {
         Ok(end) => Ok(Ok(end)),
         Err(e) => {
@@ -887,8 +886,8 @@ async fn ask(
                 TransferAskError::Running => Refusal::TransferRunning,
             };
             store
-                .end_transfer(transfer_id, &refusal.to_string())
-                .await?;
+                .end_transfer_until_landed(transfer_id, &refusal.to_string())
+                .await;
             Ok(Err(refusal))
         }
     }
@@ -924,9 +923,9 @@ impl Finishing {
             },
             Err(_) => {
                 let why = "the transfer's waiter was dropped before its end";
-                if let Err(e) = store.end_transfer(&self.transfer_id, why).await {
-                    tracing::error!("transfer {}: not ended: {e:#}", self.transfer_id);
-                }
+                store
+                    .end_transfer_until_landed(&self.transfer_id, why)
+                    .await;
                 None
             }
         };

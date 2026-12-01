@@ -539,11 +539,15 @@ async fn a_linked_folder_in_the_place_fails_its_paths_before_any_partial_is_touc
 /// own directory, and says why where it does not** (Spec 8.3): none named,
 /// a path not absolute, a place missing, a file, and a link each read their
 /// word; a place admin-con's user does not own reads `not_own`, which a
-/// test running as one user cannot make. Run with no `models_dir`, its
-/// hello offers none and the listener holds `not_configured`.
+/// test running as one user cannot make; a place reached through a linked
+/// parent reads `a_link` and is not locked, though the same place named
+/// directly is offered and locked. Run with no `models_dir`, its hello
+/// offers none and the listener holds `not_configured`.
 ///
-/// Perturbation: offer the transfer whatever the place, and the missing
-/// place is offered.
+/// Perturbations: offer the transfer whatever the place, and the missing
+/// place is offered; check the last component alone, and the place through
+/// the linked parent is offered; open the lock's place by its path, and it
+/// is locked through the link.
 #[tokio::test]
 async fn admin_con_offers_the_transfer_only_where_its_place_stands() {
     use crate::link::transfer_box::offer;
@@ -566,6 +570,22 @@ async fn admin_con_offers_the_transfer_only_where_its_place_stands() {
     assert_eq!(word(Some(&link)), Some(no_transfer::A_LINK));
     assert_eq!(word(Some(dir.path())), None);
     assert!(offer(Some(dir.path())).unwrap().modes());
+    // **A place reached through a linked parent is not offered, nor locked**
+    // (#276's review): the place behind the link is admin-con's own and
+    // offered when it is named directly.
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(real.join("models")).unwrap();
+    let through = dir.path().join("through");
+    std::os::unix::fs::symlink(&real, &through).unwrap();
+    assert_eq!(word(Some(&real.join("models"))), None);
+    assert_eq!(
+        word(Some(&through.join("models"))),
+        Some(no_transfer::A_LINK)
+    );
+    assert!(crate::link::setup_pull::lock_place(&real.join("models")).is_ok());
+    let refused = crate::link::setup_pull::lock_place(&through.join("models"))
+        .expect_err("a place through a linked parent is not locked");
+    assert!(refused.contains("through"), "{refused}");
 
     let (_fake, base) = crate::setup_models_tests::fake().await;
     let Some((rig, _ada, _setup, on_box, _cache)) = ready(&base).await else {
@@ -577,6 +597,128 @@ async fn admin_con_offers_the_transfer_only_where_its_place_stands() {
         TransferOffer::NotOffered(Some(no_transfer::NOT_CONFIGURED.to_owned()))
     );
     admin_con.stop().await;
+}
+
+/// **What stands is looked at off the runtime** (#276's review): after a
+/// transfer, the next one's step 2 and its step 4 each take 1.5 s on the
+/// thread that runs them, as a cold part's hash would; the test's runtime,
+/// which runs the listener and admin-con on one thread, is never stalled
+/// half that long while they run, and the transfer finds every blob.
+///
+/// Perturbations: look at what stands on the runtime, and the runtime
+/// stalls 1.5 s at step 2; look again at a found blob on the runtime, and
+/// it stalls 1.5 s at step 4.
+#[tokio::test]
+async fn what_stands_is_looked_at_off_the_runtime() {
+    const HELD: Duration = Duration::from_millis(1500);
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let models = crate::test_dir::tempdir().unwrap();
+    let (admin_con, agent, fingerprint) =
+        admin_con_on(&rig, on_box.path(), Some(models.path())).await;
+    let (outcome, _, files) = transferred(&rig, &agent, &fingerprint, &setup).await;
+    assert_eq!(outcome, "done", "{files:?}");
+
+    crate::link::setup_pull::before_scan_into(models.path(), || std::thread::sleep(HELD));
+    crate::link::setup_pull::before_recheck_into(models.path(), || std::thread::sleep(HELD));
+    let beats = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ticker = {
+        let (beats, stop) = (beats.clone(), stop.clone());
+        tokio::spawn(async move {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                beats.lock().unwrap().push(std::time::Instant::now());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    };
+    let (outcome, _, files) = transferred(&rig, &agent, &fingerprint, &setup).await;
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    ticker.await.unwrap();
+    assert_eq!(outcome, "done", "{files:?}");
+    assert!(files.iter().all(|f| f.result == "found"), "{files:?}");
+    let stall = {
+        let beats = beats.lock().unwrap();
+        beats
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .max()
+            .expect("the ticker beat")
+    };
+    assert!(
+        stall < HELD / 2,
+        "the runtime stalled {stall:?} while the transfer looked at what stands"
+    );
+    admin_con.stop().await;
+}
+
+/// **An aborted transfer's write holds the place until it lands** (#276's
+/// review): a transfer's partial writes each take 6 s on the thread that
+/// runs them; with the first in flight, admin-con stops, which ends the
+/// transfer with its connection; the place stays locked until that write
+/// has landed, so no later run measures a partial a late write then grows.
+///
+/// Perturbation: write the partial with no clone of the place's lock, and
+/// the place is free as soon as the transfer is aborted, the write still in
+/// flight.
+#[tokio::test]
+async fn an_aborted_transfers_write_holds_the_place_until_it_lands() {
+    const WRITE: Duration = Duration::from_secs(6);
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let models = crate::test_dir::tempdir().unwrap();
+    let entered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    crate::link::setup_pull::slow_writes_into(models.path(), WRITE, entered.clone());
+    let (admin_con, agent, fingerprint) =
+        admin_con_on(&rig, on_box.path(), Some(models.path())).await;
+    let transfer = s.mint_key("tr").await.unwrap();
+    let ada: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    s.begin_transfer(&transfer, &setup, &ada)
+        .await
+        .unwrap()
+        .unwrap();
+    let described = s.described(&agent, &fingerprint).await.unwrap().unwrap();
+    let _end = rig
+        .listener()
+        .ask_transfer(&agent, &setup, &transfer, described)
+        .unwrap();
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while entered.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no partial write began"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let in_flight = std::time::Instant::now();
+    admin_con.stop().await;
+    assert!(
+        in_flight.elapsed() < WRITE / 2,
+        "admin-con took {:?} to stop",
+        in_flight.elapsed()
+    );
+    let freed = loop {
+        match crate::link::setup_pull::lock_place(models.path()) {
+            Ok(_) => break in_flight.elapsed(),
+            Err(why) => {
+                assert!(why.contains("another pull runs"), "{why}");
+                assert!(in_flight.elapsed() < WRITE * 3, "the place never came free");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    };
+    assert!(
+        freed + Duration::from_millis(500) >= WRITE,
+        "the place came free {freed:?} after the write began, before it landed"
+    );
 }
 
 /// The process's peak resident set, in KiB (`VmHWM`).

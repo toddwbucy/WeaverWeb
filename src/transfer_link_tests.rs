@@ -343,14 +343,18 @@ async fn another_rows_ticket_is_refused() {
 /// the ask is refused not connected; an admin-con whose hello offers no
 /// transfer is refused with the word it gave, and a word of no known kind
 /// is kept as none; one offering it takes one transfer and a second ask
-/// while it runs is refused running; its progress is held for the page and
-/// progress naming another transfer is dropped; and when its connection
-/// drops, Confirm hears the link ended, the row is ended, and the ticket
-/// admits nothing more. Past its bound a transfer ends the same way.
+/// while it runs is refused running; its progress is held for the page,
+/// progress naming another transfer is dropped without touching it, and a
+/// blob outside the plan is not kept; and when its connection drops,
+/// Confirm hears the link ended, the row is ended, and the ticket admits
+/// nothing more. Past its bound a transfer ends the same way.
 ///
 /// Perturbations: take a transfer as offered whatever the hello says, and
 /// the hello without it is asked; let the transfer outlive its connection,
-/// and the waiter hears nothing.
+/// and the waiter hears nothing; keep progress whatever transfer it names,
+/// and no line says it was dropped; keep every blob a frame names, and the
+/// stranger is held; write a refused end once, and the row stays
+/// `running`.
 #[tokio::test]
 async fn a_transfer_is_asked_only_where_offered_and_ends_with_its_link() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
@@ -396,31 +400,88 @@ async fn a_transfer_is_asked_only_where_offered_and_ends_with_its_link() {
     assert_eq!(ask("tr-0000000000000002"), Err(TransferAskError::Running));
     let (_, ticket, _) = next_transfer(&mut con).await;
     let (_, blob, _, size) = decoder_files(s, &setup).await[0].clone();
-    let progress = vec![TransferProgress {
-        blob: blob.clone(),
-        bytes: size,
-        done: 3,
-    }];
+    let at = |done| {
+        vec![TransferProgress {
+            blob: blob.clone(),
+            bytes: size,
+            done,
+        }]
+    };
+    let held_as = |want: Vec<TransferProgress>| {
+        let rig = &rig;
+        let agent = &agent;
+        async move {
+            let until = tokio::time::Instant::now() + Duration::from_secs(5);
+            while rig.listener().transfer_progress(agent).map(|p| p.1) != Some(want.clone()) {
+                assert!(
+                    tokio::time::Instant::now() < until,
+                    "the progress is held: {want:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    con.send(FromClient::TransferProgress {
+        transfer: transfer.clone(),
+        files: at(3),
+    });
+    held_as(at(3)).await;
+    // **Another transfer's progress is dropped** (#276's review): a value
+    // of its own, and the listener's line saying it dropped it is the
+    // barrier, the connection's frames read in order, before the progress
+    // is read again.
+    let capture = crate::test_log::global_capture();
+    let mark = capture.mark();
     con.send(FromClient::TransferProgress {
         transfer: "tr-ffffffffffffffff".to_owned(),
-        files: progress.clone(),
+        files: at(7),
+    });
+    assert!(
+        capture
+            .logged(
+                mark,
+                &["sent progress of tr-ffffffffffffffff", "dropped"],
+                Duration::from_secs(5),
+            )
+            .await,
+        "the other transfer's progress was not dropped"
+    );
+    assert_eq!(
+        rig.listener().transfer_progress(&agent).map(|p| p.1),
+        Some(at(3)),
+        "another transfer's progress changed this one's"
+    );
+    // **A blob outside the plan is not kept** (#276's review), one of no
+    // shape among them, whose name the page would cut inside a character.
+    let mut with_stranger = at(5);
+    with_stranger.push(TransferProgress {
+        blob: format!("{}\u{e9}", "0".repeat(15)),
+        bytes: 1,
+        done: 1,
     });
     con.send(FromClient::TransferProgress {
         transfer: transfer.clone(),
-        files: progress.clone(),
+        files: with_stranger,
     });
-    let until = tokio::time::Instant::now() + Duration::from_secs(5);
-    while rig.listener().transfer_progress(&agent).map(|p| p.1) != Some(progress.clone()) {
-        assert!(tokio::time::Instant::now() < until, "the progress is held");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    held_as(at(5)).await;
 
+    // **An end the store refuses is written again** (#276's review): the
+    // link's end is refused twice, the waiter hears it at once, and the row
+    // still ends within five seconds.
+    crate::store::transfer::fail_next_ends(&transfer, 2);
     drop(con);
     match tokio::time::timeout(Duration::from_secs(10), end).await {
         Ok(Ok(TransferEnd::Lost(why))) => assert!(why.contains("admin link ended"), "{why}"),
         other => panic!("expected the link's end, got {other:?}"),
     }
-    let row = s.transfer_of(&setup).await.unwrap().unwrap();
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    let row = loop {
+        let row = s.transfer_of(&setup).await.unwrap().unwrap();
+        if row.state != "running" || tokio::time::Instant::now() >= until {
+            break row;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert_eq!(
         (row.transfer_id.as_str(), row.state.as_str()),
         (transfer.as_str(), "ended")

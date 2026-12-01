@@ -1385,12 +1385,11 @@ async fn land_transfer_end(
     }
 }
 
-/// A running transfer's row ended `ended`, logged where the store refuses;
-/// the next start ends it then.
+/// A running transfer's row ended `ended`, and written again until it
+/// lands where the store refuses it (#276's review): no later end of the
+/// transfer comes once its registration is gone.
 async fn end_transfer_row(store: &Store, transfer: &str, why: &str) {
-    if let Err(e) = store.end_transfer(transfer, why).await {
-        tracing::error!("transfer {transfer}: could not be ended ({why}): {e:#}");
-    }
+    store.end_transfer_until_landed(transfer, why).await;
 }
 
 /// The server's handle on the link: the asks it routes and the window it

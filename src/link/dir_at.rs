@@ -29,6 +29,49 @@ pub(crate) fn set_mode(handle: &std::fs::File, mode: u32) -> io::Result<()> {
 /// A directory, open.
 pub(crate) struct Dir(OwnedFd);
 
+/// **The directory at `path`, no component of it followed through a link**
+/// (#276's review): walked from `/` where the path is absolute, else from
+/// the working directory, each parent opened by `O_PATH` without following
+/// a link, and the directory itself opened `O_RDONLY` the same way, so a
+/// lock can be taken on the descriptor and [`Dir::of`] walks on from it. A
+/// parent that is a link, or not a directory, is a [`NotADirectory`]
+/// naming the path walked to it; a path through `..` is refused.
+pub(crate) fn open_place(path: &Path) -> anyhow::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut names: Vec<&OsStr> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir | Component::CurDir => {}
+            Component::Normal(name) => names.push(name),
+            _ => anyhow::bail!("{}: a path through `..` is not taken", path.display()),
+        }
+    }
+    let base = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(if path.is_absolute() { "/" } else { "." })?;
+    let Some((last, parents)) = names.split_last() else {
+        anyhow::bail!("{}: names no directory below its start", path.display());
+    };
+    let parents: std::path::PathBuf = parents.iter().collect();
+    let parent = Dir::of(&base)?
+        .walk(&parents, Make::No)?
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    let c = c_name(last)?;
+    // SAFETY: `openat` on a descriptor `parent` owns and a NUL-terminated
+    // name; the result is checked before use.
+    let fd = checked(unsafe {
+        libc::openat(
+            parent.0.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    })?;
+    // SAFETY: `fd` was just returned by `openat` and is owned by nothing
+    // else.
+    Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test's lever: on this thread, a folder a walk makes is removed
@@ -110,6 +153,12 @@ impl Dir {
         Ok(Dir(file.try_clone()?.into()))
     }
 
+    /// This directory again, on a descriptor of its own, for a step that
+    /// runs apart.
+    pub(crate) fn try_clone(&self) -> io::Result<Dir> {
+        Ok(Dir(self.0.try_clone()?))
+    }
+
     /// **The directory at `rel` below this one**, each component a
     /// directory opened without following a link, by `O_PATH`, so a folder
     /// the box may search and not list is walked as by its path. `None`
@@ -167,12 +216,16 @@ impl Dir {
                         } else if make == Make::Shared {
                             // Set through a descriptor of its own, opened
                             // without following a link, never by name.
+                            // **By `O_PATH`** (#276's review), which needs
+                            // no permission on the folder: a umask that
+                            // takes the owner's read leaves it 0300, which
+                            // an `O_RDONLY` open would be refused.
                             // SAFETY: as the open above.
                             let fd = checked(unsafe {
                                 libc::openat(
                                     at.0.as_raw_fd(),
                                     c.as_ptr(),
-                                    libc::O_RDONLY
+                                    libc::O_PATH
                                         | libc::O_DIRECTORY
                                         | libc::O_NOFOLLOW
                                         | libc::O_CLOEXEC,
@@ -180,8 +233,7 @@ impl Dir {
                             })?;
                             // SAFETY: `fd` was just returned by `openat`.
                             let folder = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-                            use std::os::unix::fs::PermissionsExt;
-                            folder.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+                            set_mode(&folder, 0o755)?;
                         }
                         #[cfg(test)]
                         vanish(&at, &c);

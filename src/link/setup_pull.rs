@@ -36,12 +36,11 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 
 use crate::hugging_face::cache::{Cache, Hasher, hash_from_start};
 use crate::hugging_face::{RepoId, is_commit, is_repo_path};
@@ -98,6 +97,12 @@ impl Progress {
                 done,
             },
         );
+    }
+
+    /// **Changed again**, for a snapshot taken and not sent: the next take
+    /// sends what the blobs hold then, a newer write's included.
+    pub(crate) fn changed_again(&self) {
+        self.files.lock().unwrap().0 = true;
     }
 
     /// Every blob's progress, where any changed since the last take.
@@ -562,6 +567,32 @@ pub(crate) fn before_recheck_into(into: &Path, act: impl FnOnce() + Send + 'stat
 }
 
 #[cfg(test)]
+static BEFORE_SCAN: std::sync::Mutex<AfterWalk> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: `act` runs once, the first time a transfer into
+/// `into` (its cache's root) looks at what stands, at its step 2.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn before_scan_into(into: &Path, act: impl FnOnce() + Send + 'static) {
+    BEFORE_SCAN
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(test)]
+pub(crate) fn before_scan(into: &Path) {
+    let act = {
+        let mut acts = BEFORE_SCAN.lock().unwrap();
+        acts.iter()
+            .position(|(at, _)| at == into)
+            .map(|i| acts.remove(i).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn before_recheck(into: &Path) {
     let act = {
         let mut acts = BEFORE_RECHECK.lock().unwrap();
@@ -772,8 +803,8 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
     // truncate what the other wrote. The lock is on the directory's own
     // descriptor, held to the run's end and never waited for, so it leaves
     // no file behind; a second run is refused before it reads anything.
-    let place = match lock_place(into) {
-        Ok(place) => place,
+    let place: Place = match lock_place(into) {
+        Ok(place) => std::sync::Arc::new(place),
         Err(why) => return p.ended(Status::Fault, &why),
     };
     let root = match Dir::of(&place) {
@@ -984,6 +1015,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                         &link,
                         &agent,
                         &cache,
+                        &place,
                         &dir,
                         blob,
                         (held, *hasher),
@@ -1001,6 +1033,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                         &link,
                         &agent,
                         &cache,
+                        &place,
                         &dir,
                         blob,
                         (0, Hasher::new(blob.bytes, false)),
@@ -1126,6 +1159,7 @@ pub(crate) async fn fetch(
     link: &crate::link::client::Link,
     agent: &str,
     cache: &Cache,
+    place: &Place,
     dir: &Dir,
     blob: &Blob,
     (mut held, mut hasher): (u64, Hasher),
@@ -1214,7 +1248,7 @@ pub(crate) async fn fetch(
             );
         }
         let mut file = match open_partial(dir, &partial_name(blob), held, cache.modes()) {
-            Ok(file) => tokio::fs::File::from_std(file),
+            Ok(file) => file,
             Err(e) => return Fetched::Fault(format!("{}: {e}", partial.display()), sent),
         };
         let cut = loop {
@@ -1237,7 +1271,28 @@ pub(crate) async fn fetch(
                     ));
                 }
             };
-            if let Err(e) = file.write_all(&buffer[..n]).await {
+            // **Written off the runtime, the place's lock held** (#276's
+            // review): the file and the buffer go to the blocking step and
+            // come back with its answer.
+            let step = {
+                let (mut file, buffer) = (file, std::mem::take(&mut buffer));
+                #[cfg(test)]
+                let into = cache.root().to_path_buf();
+                held_blocking(place, move || {
+                    #[cfg(test)]
+                    slow_write(&into);
+                    let wrote = file.write_all(&buffer[..n]);
+                    (file, buffer, wrote)
+                })
+            };
+            let wrote;
+            (file, buffer, wrote) = match step.await {
+                Ok(back) => back,
+                Err(why) => {
+                    return Fetched::Fault(format!("writing {}: {why}", partial.display()), sent);
+                }
+            };
+            if let Err(e) = wrote {
                 return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
             }
             hasher.update(&buffer[..n]);
@@ -1247,9 +1302,6 @@ pub(crate) async fn fetch(
                 progress.set(&blob.name, blob.bytes, held);
             }
         };
-        if let Err(e) = file.flush().await {
-            return Fetched::Fault(format!("writing {}: {e}", partial.display()), sent);
-        }
         if let Some(why) = cut {
             if let Some(why) = setback(why, &mut setbacks) {
                 return Fetched::Fault(why, sent);
@@ -1257,8 +1309,14 @@ pub(crate) async fn fetch(
             tokio::time::sleep(pace.backoff * setbacks).await;
             continue;
         }
-        if let Err(e) = file.sync_all().await {
-            return Fetched::Fault(format!("syncing {}: {e}", partial.display()), sent);
+        match held_blocking(place, move || file.sync_all()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                return Fetched::Fault(format!("syncing {}: {e}", partial.display()), sent);
+            }
+            Err(why) => {
+                return Fetched::Fault(format!("syncing {}: {why}", partial.display()), sent);
+            }
         }
     }
     // **An empty blob has a partial too** (#258's review): no byte
@@ -1305,7 +1363,10 @@ pub(crate) async fn fetch(
 /// **The partial, opened to append at `held`**, without following a link:
 /// created where `held` is 0, and checked to hold exactly `held` bytes, so
 /// no byte lands at another offset than the console served. `private`, it
-/// is created 0600, the transfer's while it is written. **Opened without
+/// is created 0600, the transfer's while it is written, and **one resumed is
+/// set 0600 on its descriptor before a byte is appended** (#276's review),
+/// since a partial a plain pull left under its umask may stand 0644.
+/// **Opened without
 /// waiting** (`O_NONBLOCK`), so a FIFO raced in at its name fails the open,
 /// or is refused as not a regular file, and never blocks the runtime.
 pub(crate) fn open_partial(
@@ -1335,19 +1396,90 @@ pub(crate) fn open_partial(
             )));
         }
     }
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     Ok(file)
 }
 
+/// **The place's lock, shared** by the run that took it and by every
+/// blocking step of it still running.
+pub(crate) type Place = std::sync::Arc<std::fs::File>;
+
+/// **Blocking work off the runtime, the place's lock held until it ends**
+/// (#276's review). A file's write, a sync or a whole file's hash runs on a
+/// blocking thread, so it never holds an async worker; and it holds a clone
+/// of the place's lock, so a run aborted mid-step (a transfer ended with its
+/// connection) releases the place only once the step has finished. No
+/// write of an aborted run then lands in a partial after the next run has
+/// locked the place and measured it. The work is spawned at the call,
+/// before the future is first polled.
+pub(crate) fn held_blocking<T: Send + 'static>(
+    place: &Place,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> impl std::future::Future<Output = Result<T, String>> {
+    let held = place.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        let out = work();
+        drop(held);
+        out
+    });
+    async move {
+        task.await
+            .map_err(|e| format!("a blocking step did not finish: {e}"))
+    }
+}
+
+#[cfg(test)]
+type SlowWrites = Vec<(
+    std::path::PathBuf,
+    Duration,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+)>;
+
+#[cfg(test)]
+static SLOW_WRITES: std::sync::Mutex<SlowWrites> = std::sync::Mutex::new(Vec::new());
+
+/// **A test's lever**: every write of a partial into `into` (a transfer:
+/// its cache's root) counts itself in `entered` and then sleeps `each` on
+/// its blocking thread, before it writes.
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+pub(crate) fn slow_writes_into(
+    into: &Path,
+    each: Duration,
+    entered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    SLOW_WRITES
+        .lock()
+        .unwrap()
+        .push((into.to_path_buf(), each, entered));
+}
+
+#[cfg(test)]
+fn slow_write(into: &Path) {
+    let slow = SLOW_WRITES
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(at, _, _)| at == into)
+        .map(|(_, each, entered)| (*each, entered.clone()));
+    if let Some((each, entered)) = slow {
+        entered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(each);
+    }
+}
+
 /// **The place locked for one run**: an exclusive `flock` on the
-/// directory's own descriptor, opened without following a link, taken
-/// without waiting. Dropped, the descriptor closes and the lock goes.
+/// directory's own descriptor, taken without waiting. Dropped, the
+/// descriptor closes and the lock goes. **No component of the place's path
+/// is followed through a link** (#276's review): the descriptor is the one
+/// `dir_at::open_place` walked to, and every name in the place is reached
+/// from it.
 pub(crate) fn lock_place(into: &Path) -> Result<std::fs::File, String> {
     use std::os::fd::AsRawFd;
-    let place = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(into)
-        .map_err(|e| format!("--into {}: {e}", into.display()))?;
+    let place = crate::link::dir_at::open_place(into)
+        .map_err(|e| format!("--into {}: {e:#}", into.display()))?;
     // SAFETY: `flock` on a descriptor this function owns, open for the
     // call's length.
     if unsafe { libc::flock(place.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {

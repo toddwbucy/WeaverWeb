@@ -8,7 +8,8 @@
 //! path.
 //!
 //! - **What admin-con offers** ([`offer`]): the place stands, a directory,
-//!   reached without a link, admin-con's own user's; else one word why.
+//!   reached without a link at any component, admin-con's own user's; else
+//!   one word why.
 //! - **One transfer at a time** ([`TransferSlot`]), ended with the
 //!   connection that carried it; an orderly stop keeps its partials, which
 //!   the next transfer resumes.
@@ -35,8 +36,9 @@ use crate::link::frames::{
     transfer_result,
 };
 use crate::link::setup_pull::{
-    Fetched, Found, Pace, Progress, Source, Unplanned, blobs_rel, fetch, found, link_at,
-    lock_place, make_in, need, partial_again, place_free, plan, present_again,
+    Fetched, Found, Pace, Place, Progress, Source, Unplanned, blobs_rel, fetch, found,
+    held_blocking, link_at, lock_place, make_in, need, partial_again, place_free, plan,
+    present_again,
 };
 use crate::link::verified::Verified;
 
@@ -73,6 +75,21 @@ pub fn offer(models_dir: Option<&Path>) -> Result<Cache, &'static str> {
     // SAFETY: `geteuid` reads the process's effective user and cannot fail.
     if meta.uid() != unsafe { libc::geteuid() } {
         return Err(no_transfer::NOT_OWN);
+    }
+    // **No parent is a link either** (#276's review): the place is reached
+    // without following a link at any component, as the transfer's lock
+    // walks to it.
+    if let Err(e) = crate::link::dir_at::open_place(dir) {
+        if e.downcast_ref::<crate::link::dir_at::NotADirectory>()
+            .is_some()
+        {
+            return Err(no_transfer::A_LINK);
+        }
+        tracing::warn!(
+            "models_dir {}: {e:#}; no transfer is offered",
+            dir.display()
+        );
+        return Err(no_transfer::MISSING);
     }
     Cache::at(dir)
         .map(Cache::with_modes)
@@ -179,16 +196,7 @@ impl TransferSlot {
                     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                     loop {
                         every.tick().await;
-                        if tx.is_closed() {
-                            return;
-                        }
-                        if let Some(files) = progress.take_changed()
-                            && let Err(mpsc::error::TrySendError::Closed(_)) =
-                                tx.try_send(FromClient::TransferProgress {
-                                    transfer: transfer.clone(),
-                                    files,
-                                })
-                        {
+                        if tx.is_closed() || !tick(&progress, &tx, &transfer) {
                             return;
                         }
                     }
@@ -223,6 +231,28 @@ impl TransferSlot {
     }
 }
 
+/// **One tick of the transfer's ticker**: the progress, where any changed,
+/// sent without waiting on the connection's write path. **A snapshot the
+/// full path refused is marked changed again** (#276's review), so a later
+/// tick sends the progress though no byte moved since. False where the
+/// path is closed, which ends the ticker.
+pub(crate) fn tick(progress: &Progress, tx: &mpsc::Sender<FromClient>, transfer: &str) -> bool {
+    let Some(files) = progress.take_changed() else {
+        return true;
+    };
+    match tx.try_send(FromClient::TransferProgress {
+        transfer: transfer.to_owned(),
+        files,
+    }) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            progress.changed_again();
+            true
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => false,
+    }
+}
+
 /// **A task aborted when this is dropped**, so a task spawned apart ends
 /// with the future that holds it.
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -232,6 +262,10 @@ impl Drop for AbortOnDrop {
         self.0.abort();
     }
 }
+
+/// A blob looked at again on step 4, apart: its state and whether it
+/// changed since step 2.
+type Look = Box<dyn FnOnce(&Cache, &Dir) -> Result<(Found, bool), String> + Send>;
 
 /// One path's result.
 fn entry(
@@ -291,8 +325,8 @@ pub(crate) async fn lay(
     // **One writer in the place at a time**, as `setup pull` takes it
     // (#258's review), so a pull run by hand and a transfer never write one
     // partial together.
-    let place = match lock_place(cache.root()) {
-        Ok(place) => place,
+    let place: Place = match lock_place(cache.root()) {
+        Ok(place) => Arc::new(place),
         Err(why) => return ended(Some(why), Vec::new()),
     };
     // **Every name is reached from the locked place's descriptor**
@@ -302,25 +336,45 @@ pub(crate) async fn lay(
         Ok(root) => root,
         Err(e) => return ended(Some(format!("the models place: {e}")), Vec::new()),
     };
-    let mut memory = Verified::read(cache.root());
+    let memory = Verified::read(cache.root());
 
-    // 2. What stands.
-    let mut states: Vec<Result<Found, String>> = Vec::with_capacity(blobs.len());
-    for blob in &blobs {
-        let free = blob
-            .paths
-            .iter()
-            .try_for_each(|wanted| place_free(cache, &root, &blob.repository, wanted));
-        states.push(
-            free.and_then(|()| {
-                // No link on the way to the blob before a partial is read
-                // or removed (#258's reviews): walked, never made.
-                let dir = blobs_rel(cache, blob).and_then(|rel| root.walk(&rel, Make::No))?;
-                found(cache, dir.as_ref(), blob, Some(&mut memory))
+    // 2. What stands, **off the runtime, the place's lock held** (#276's
+    // review): a blob the memory does not know, or a partial, is hashed to
+    // its end, which for a cold part of many GiB holds a thread for long.
+    let scan = match root.try_clone() {
+        Ok(at) => {
+            let (cache, blobs) = (cache.clone(), blobs.clone());
+            held_blocking(&place, move || {
+                #[cfg(test)]
+                crate::link::setup_pull::before_scan(cache.root());
+                let mut memory = memory;
+                let states: Vec<Result<Found, String>> = blobs
+                    .iter()
+                    .map(|blob| {
+                        let free = blob.paths.iter().try_for_each(|wanted| {
+                            place_free(&cache, &at, &blob.repository, wanted)
+                        });
+                        free.and_then(|()| {
+                            // No link on the way to the blob before a partial
+                            // is read or removed (#258's reviews): walked,
+                            // never made.
+                            let dir =
+                                blobs_rel(&cache, blob).and_then(|rel| at.walk(&rel, Make::No))?;
+                            found(&cache, dir.as_ref(), blob, Some(&mut memory))
+                        })
+                        .map_err(|e| format!("{e:#}"))
+                    })
+                    .collect();
+                (states, memory)
             })
-            .map_err(|e| format!("{e:#}")),
-        );
-    }
+            .await
+        }
+        Err(e) => Err(format!("the models place: {e}")),
+    };
+    let (states, mut memory) = match scan {
+        Ok(scanned) => scanned,
+        Err(why) => return ended(Some(why), Vec::new()),
+    };
     for (blob, state) in blobs.iter().zip(&states) {
         let done = match state {
             Ok(Found::Present(_)) => blob.bytes,
@@ -377,28 +431,46 @@ pub(crate) async fn lay(
         // pull`'s step 4 looks: earlier blobs may have taken hours since
         // step 2. One changed since is checked against the room with every
         // later blob's need; its folder is made at the fetch below.
+        // Looked at off the runtime, the place's lock held, as step 2.
+        let again = |look: Look| {
+            let (cache, place) = (cache.clone(), place.clone());
+            let at = root.try_clone();
+            async move {
+                let at = at.map_err(|e| format!("the models place: {e}"))?;
+                held_blocking(&place, move || {
+                    #[cfg(test)]
+                    crate::link::setup_pull::before_recheck(cache.root());
+                    look(&cache, &at)
+                })
+                .await?
+            }
+        };
         let looked = match state {
             Err(why) => Err(why),
             Ok(Found::Missing) => Ok((Found::Missing, false)),
             Ok(Found::Present(seen)) => {
-                #[cfg(test)]
-                crate::link::setup_pull::before_recheck(cache.root());
-                present_again(cache, &root, blob, seen)
-                    .map(|state| {
-                        let same = matches!(state, Found::Present(now) if now == seen);
-                        (state, !same)
-                    })
-                    .map_err(|e| format!("{e:#}"))
+                let blob = blob.clone();
+                again(Box::new(move |cache, at| {
+                    present_again(cache, at, &blob, seen)
+                        .map(|state| {
+                            let same = matches!(state, Found::Present(now) if now == seen);
+                            (state, !same)
+                        })
+                        .map_err(|e| format!("{e:#}"))
+                }))
+                .await
             }
             Ok(Found::Partial(held, hasher, seen)) => {
-                #[cfg(test)]
-                crate::link::setup_pull::before_recheck(cache.root());
-                partial_again(cache, &root, blob, held, hasher, seen)
-                    .map(|state| {
-                        let same = matches!(&state, Found::Partial(h, _, now) if *h == held && *now == seen);
-                        (state, !same)
-                    })
-                    .map_err(|e| format!("{e:#}"))
+                let blob = blob.clone();
+                again(Box::new(move |cache, at| {
+                    partial_again(cache, at, &blob, held, hasher, seen)
+                        .map(|state| {
+                            let same = matches!(&state, Found::Partial(h, _, now) if *h == held && *now == seen);
+                            (state, !same)
+                        })
+                        .map_err(|e| format!("{e:#}"))
+                }))
+                .await
             }
         };
         let state = looked.and_then(|(state, changed)| {
@@ -444,6 +516,7 @@ pub(crate) async fn lay(
                             link,
                             agent,
                             cache,
+                            &place,
                             dir,
                             blob,
                             from,
@@ -510,4 +583,59 @@ pub(crate) async fn lay(
         );
     }
     ended(first_failure, files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A snapshot the full write path refused is sent at a later tick**
+    /// (#276's review): with the path full, a tick takes the progress and
+    /// cannot send it; once the path drains, the next tick sends it, though
+    /// no byte moved between; with the path closed a tick ends the ticker.
+    ///
+    /// Perturbation: mark nothing changed again on a full path, and the
+    /// later tick sends nothing.
+    #[test]
+    fn a_snapshot_the_full_path_refused_is_sent_at_a_later_tick() {
+        let progress = Progress::default();
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send(FromClient::TransferProgress {
+            transfer: "filler".to_owned(),
+            files: Vec::new(),
+        })
+        .unwrap();
+        progress.set("b", 10, 3);
+        assert!(tick(&progress, &tx, "tr-1"), "a full path ends nothing");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(FromClient::TransferProgress { transfer, .. }) if transfer == "filler"
+        ));
+        assert!(tick(&progress, &tx, "tr-1"));
+        match rx.try_recv() {
+            Ok(FromClient::TransferProgress { transfer, files }) => {
+                assert_eq!(transfer, "tr-1");
+                assert_eq!(
+                    files,
+                    vec![crate::link::frames::TransferProgress {
+                        blob: "b".to_owned(),
+                        bytes: 10,
+                        done: 3,
+                    }]
+                );
+            }
+            other => panic!("the refused snapshot was not sent again: {other:?}"),
+        }
+        assert!(
+            tick(&progress, &tx, "tr-1"),
+            "nothing changed, nothing sent"
+        );
+        assert!(rx.try_recv().is_err());
+        drop(rx);
+        progress.set("b", 10, 4);
+        assert!(
+            !tick(&progress, &tx, "tr-1"),
+            "a closed path ends the ticker"
+        );
+    }
 }

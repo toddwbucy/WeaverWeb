@@ -39,6 +39,9 @@ pub(crate) enum Mode {
     Down,
     /// Connected and taking no transfer, with the hello's word.
     NotOffered(Option<String>),
+    /// Offered, and the link gone by the ask, the store refusing the next
+    /// `n` ends of the transfer begun (#276's review).
+    GoneAtTheAsk(u32),
 }
 
 /// A transfer held, its plan's files and its waiter.
@@ -159,7 +162,7 @@ impl TransferAsk for Stand {
             Mode::Down => TransferOffer::NotConnected,
             Mode::NotOffered(word) => TransferOffer::NotOffered(word),
             Mode::Listener => self.listener.as_ref().expect("a listener").offer(agent),
-            Mode::Instant | Mode::Held => TransferOffer::Offered,
+            Mode::Instant | Mode::Held | Mode::GoneAtTheAsk(_) => TransferOffer::Offered,
         }
     }
 
@@ -174,6 +177,10 @@ impl TransferAsk for Stand {
         let mode = self.mode.lock().unwrap().clone();
         match mode {
             Mode::Down => Err(TransferAskError::NotConnected),
+            Mode::GoneAtTheAsk(refused) => {
+                crate::store::transfer::fail_next_ends(transfer, refused);
+                Err(TransferAskError::NotConnected)
+            }
             Mode::NotOffered(word) => Err(TransferAskError::NotOffered(word)),
             Mode::Listener => self
                 .listener
@@ -333,7 +340,8 @@ async fn refusal_drawn(rig: &Rig, setup: &str, session: &str, why: &str) {
 /// written, the outcome is `ok`, and the fragment leads to the build page.
 ///
 /// Perturbation: write the tuple at the post, not at the end, and the
-/// setup is confirmed while the transfer runs.
+/// setup is confirmed while the transfer runs; draw a bar with no name, and
+/// the bar's name is not its row's.
 #[tokio::test]
 async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -366,6 +374,18 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
         "{page}"
     );
     assert!(page.contains("<progress value=\"3\""), "{page}");
+    // **Each bar is named by its file** (#276's review): its accessible
+    // name is the name its row draws.
+    let label = page
+        .split("<progress value=\"3\"")
+        .nth(1)
+        .and_then(|bar| bar.split("aria-label=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("the bar carries no name: {page}"));
+    assert!(
+        page.contains(&format!("<td class=\"mono\">{label}</td>")),
+        "the bar's name {label} is not its row's: {page}"
+    );
     assert!(page.contains(">running<"), "{page}");
     assert!(
         !page.contains(r#"name="version""#),
@@ -409,8 +429,12 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
 /// **A failed file is named and the setup stays open; Confirm again
 /// resumes** (Spec 6.2, step 4): the held transfer ended with its first file
 /// failed writes no tuple, its outcome `failed`, and the page names the
-/// file's reason, offers "Confirm again" and stops re-fetching; Confirm
-/// again, answered at once, writes the tuple.
+/// file's reason, offers "Confirm again" and stops re-fetching, its
+/// fragment linking to the Confirm page; Confirm again, answered at once,
+/// writes the tuple.
+///
+/// Perturbation: draw no link in an ended transfer's fragment, and the
+/// fragment leaves no way to the form.
 #[tokio::test]
 async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -439,6 +463,23 @@ async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
         !page.contains("/confirm/transfer\""),
         "no re-fetch once ended: {page}"
     );
+    // **The fragment that ends the re-fetch leads back to the form**
+    // (#276's review), which the running page hid.
+    let (status, _, fragment) = crate::admin_tests::send_as(
+        &rig.app,
+        "GET",
+        &format!("/setup/{setup}/confirm/transfer"),
+        None,
+        &ada,
+    )
+    .await;
+    assert_eq!(status.as_u16(), 286, "the re-fetch ends: {fragment}");
+    assert!(
+        fragment.contains(&format!(
+            r#"<a href="/setup/{setup}/confirm">Confirm again</a>"#
+        )),
+        "{fragment}"
+    );
 
     rig.transfers.set(Mode::Instant);
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
@@ -451,7 +492,10 @@ async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
 /// nothing** (Spec 6.2, step 2): each post is refused before any record,
 /// saying the link is down, or naming admin-con's reason and `admin-con
 /// setup pull`; no transfer row, no tuple and no ask; and the page says so
-/// beside Confirm's button.
+/// beside Confirm's button. Both name the way on, the models directory set
+/// and admin-con restarted, and never a copy by hand as an alternative,
+/// since Confirm refuses at the offer before it looks at any file (#276's
+/// review).
 #[tokio::test]
 async fn confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -476,11 +520,63 @@ async fn confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothin
         "{body}"
     );
     assert!(body.contains("admin-con setup pull"), "{body}");
+    assert!(
+        body.contains("Set its models directory and restart it, then Confirm again"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("or copy the model by hand"),
+        "copying by hand never lets Confirm through: {body}"
+    );
+    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(
+        page.contains("Set its models directory and restart it, then Confirm:"),
+        "{page}"
+    );
+    assert!(!page.contains("or copy the model by hand"), "{page}");
 
     assert_eq!(audited(s, "setup confirm").await, before, "no record");
     assert_eq!(rig.transfers.asked(), 0);
     assert!(s.transfer_of(&setup).await.unwrap().is_none());
     assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+}
+
+/// **A transfer begun and not asked is ended though the store refuses its
+/// end** (#276's review): the link gone between the offer and the ask, the
+/// post is refused saying the admin link is down; the store refuses the
+/// transfer's end twice, and the row still ends `ended` within five seconds,
+/// written again; Confirm again is then taken and writes the tuple.
+///
+/// Perturbation: write the end once, and the row stays `running`, which
+/// refuses every later Confirm of the setup until a restart.
+#[tokio::test]
+async fn a_transfer_begun_and_not_asked_is_ended_though_the_store_refuses_its_end() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    let version = version.to_string();
+    rig.transfers.set(Mode::GoneAtTheAsk(2));
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("admin link is down"), "{body}");
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let row = s.transfer_of(&setup).await.unwrap().expect("the row begun");
+        if row.state == "ended" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the row is {} five seconds after its end was refused",
+            row.state
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    rig.transfers.set(Mode::Instant);
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
 }
 
 /// **A setup whose version moved during the transfer is refused as stale**

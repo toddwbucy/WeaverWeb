@@ -302,7 +302,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::TransferNotOffered(word) => write!(
                 f,
-                "the agent's admin-con takes no transfer: {}. Set its models directory and restart it, or copy the model by hand with `admin-con setup pull` at the appliance's console, then Confirm again. Nothing was written",
+                "the agent's admin-con takes no transfer: {}. Set its models directory and restart it, then Confirm again: Confirm writes the tuple only through the transfer, which finds a file already copied there by hand with `admin-con setup pull` at the appliance's console and moves no byte of it. Nothing was written",
                 no_transfer_words(word.as_deref())
             ),
             Refusal::TransferRunning => write!(

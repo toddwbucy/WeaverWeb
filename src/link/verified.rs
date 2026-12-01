@@ -110,12 +110,15 @@ impl Verified {
             .blobs
             .retain(|key, _| std::fs::symlink_metadata(root.join(key)).is_ok_and(|m| m.is_file()));
         let staged = self.root.join(format!("{NAME}.incomplete"));
+        // **Opened without waiting** (#276's review): a FIFO standing at the
+        // staged name, with no reader, fails the open (`ENXIO`) rather than
+        // blocking it, and anything else not a regular file is refused below.
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&staged)?;
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other(
@@ -191,5 +194,40 @@ mod tests {
         assert!(!v.knows(&blob, &std::fs::metadata(&blob).unwrap(), "s"));
         std::fs::write(root.join(NAME), b"not json").unwrap();
         assert!(!Verified::read(root).knows(&blob, &meta, "s"));
+    }
+
+    /// **A FIFO at the staged name fails the write without waiting**
+    /// (#276's review): with a FIFO standing at `.weaver-verified.incomplete`
+    /// and no reader, a changed memory's write returns within two seconds,
+    /// an error, and blocks no thread.
+    ///
+    /// Perturbation: open the staged memory without `O_NONBLOCK`, and the
+    /// write waits for a reader past the two seconds.
+    #[test]
+    fn a_fifo_at_the_staged_name_fails_the_write_without_waiting() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let fifo = root.join(format!("{NAME}.incomplete"));
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `mkfifo` on a NUL-terminated path in the test's own folder.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let blob = root.join("b");
+        std::fs::write(&blob, b"bytes").unwrap();
+        let meta = std::fs::metadata(&blob).unwrap();
+        let mut v = Verified::read(&root);
+        v.remember(&blob, &meta, "s");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(v.write());
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(2));
+        // A reader lets any open still waiting go, so no thread is left.
+        let _reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        let got = got.expect("the memory's write returned within two seconds");
+        assert!(got.is_err(), "a FIFO was written as the staged memory");
     }
 }

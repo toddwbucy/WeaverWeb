@@ -7387,8 +7387,9 @@ half-rendered.
   the brief measured.
 - **`ExecStart=`** the program under the binaries location with `--config`
   naming its config: the server's at `<config root>/config.toml` with
-  `serve`, a connector's at `<config root>/connectors/<agent>/gate/gate-con.toml`
-  or `<config root>/connectors/<agent>/admin/admin-con.toml`, each plane in a
+  `serve`, gate-con's at `<agents root>/<agent>/gate/gate-con.toml`, the
+  agent's own gate part on its box (below), and admin-con's at
+  `<config root>/connectors/<agent>/admin/admin-con.toml`, each plane in a
   folder of its own, since the trust rule's folder is of the connector's
   group and one folder carries one group.
 
@@ -7474,7 +7475,8 @@ repository, read by the staging tool alone:
 - **`[locations]`, always required**: `binaries`, the directory the
   programs are placed in; `units`, the directory the unit files and their
   drop-ins are placed in; `config_root`, the directory holding the server's
-  `config.toml` and `connectors/<agent>/<plane>/` beneath it.
+  `config.toml` and `connectors/<agent>/admin/` beneath it; `agents_root`, the
+  folder holding each agent's own folder of settings on its box (below).
 - **`[server]`, where the server's unit is staged**: `account`, and
   `binary`, the built `weaver-web` to place.
 - **`[connectors]`, where the connectors are staged**: `gate_account`,
@@ -7495,13 +7497,35 @@ repository, read by the staging tool alone:
   window from, 1 MiB where absent, which one measured 86-turn run of
   1,025,719 bytes barely fits.
 
+**gate-con reads its config in the agent's own gate part**, on the Planner's decision of
+2026-12-01, so the units find what the box lays. WeaverAgent's deploy lays each agent's
+folder of settings beside the admin base, and in it gate-con's part, `<agent>/gate/`,
+holding `gate-con.toml` and `gate-con.key`, of a group gate-con's account holds and with
+its own access list; `gate-adopt` lays the config there at the loop's install
+(WeaverAgent's weaver-admin-Spec section 4, at WeaverAgent #705's head `6568cc7c`, which
+names the folder's parent; this repository names it by the parameter `agents_root`
+alone). **Both gate-con units read `<agents root>/%i/gate/gate-con.toml`**: the path
+unit's `PathExists=`, and the service's `ConditionPathExists=` and its `--config`, one
+rendered path in all three. The template names stay `weaver-web-gate-con@.path` and
+`weaver-web-gate-con@.service`, instanced by the agent's name.
+- **For an agent enrolled through admin** (section 7.4), the stage writes no gate-con
+  config, no key and no per-agent unit. The root step lays the config, and the agent's
+  deploy enables the path unit's instance by the agent's name where the service manager
+  lists the template (WeaverAgent's `create-agent.sh` at the same head).
+- **For a host-staged `[[agent]]`**, whose handover carries gate-con's config and key,
+  the stage lays those two files in the agent's gate part, root's, of `gate_group`, at
+  0640, the composed `key_file` naming the key there, and **names no entry for the
+  folder**, which the agent's deploy lays with its group and access list; it makes no
+  `connectors/<agent>/gate/`. The manifest's rule that a file follows its folder holds for
+  every other file.
+
 **An appliance image stages the connectors' half and nothing of an
 agent**, on the operator's written rulings of 2026-11-14, that the
 appliance is a locked-down image and nothing of an agent rides it, and
 their word of the same day that the image's binaries are compiled inside
 it from a named commit. `[connectors]` with no `handover` and no
 `[[agent]]` stages the two programs, the two templates rendered with the
-image's accounts and groups, `binaries`, `config_root` and `admin_path`, and the
+image's accounts and groups, `binaries`, `config_root`, `agents_root` and `admin_path`, and the
 directories `binaries`, `units`, `config_root` and
 `<config root>/connectors`. It stages no handover, connector config or
 drop-in, and enables no instance, since an instance is an agent's name. A
@@ -7649,6 +7673,12 @@ and this document writes "an appliance's enrollment" wherever the two could be c
 in `link::pairing`, the box's half in `link::pair_client`, the exchange in
 `link::exchange`, the Pair page in `surfaces::setup` and `surfaces::setup::pair`, and
 the commands on the box in `link::key_config` and `link::box_commands`.
+
+**A pairing enrolls admin-con alone; gate-con is enrolled later, through admin** (section
+7.4). The install's stage writes no gate-con config, key or per-agent unit for an
+appliance's agent (section 8.1): the root step that adopts the console's answer at the
+loop's install lays the config in the agent's own gate part, which both gate-con units
+read.
 
 **How it stands against registration as built on 2026-11-15:**
 
@@ -8052,8 +8082,8 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   two gate asks. **When the console asks is the console's**: the Planner's reading of
   2026-11-30 is open in both documents, and the contract binds the asks alone.
 - **admin never starts a connector.** This repository's install lays a `.path` unit
-  beside `weaver-web-gate-con@.service` whose `PathExists=` on gate-con's config starts
-  the service when the adopt lays it, and the service keeps `ConditionPathExists=` on
+  beside `weaver-web-gate-con@.service` whose `PathExists=` on gate-con's config, in the
+  agent's own gate part (section 8.1), starts the service when the adopt lays it, and the service keeps `ConditionPathExists=` on
   the same file, so a start with no config is skipped and not failed (the Planner's
   decision of 2026-12-01: a condition alone is read only when a start job runs, so a
   service started at the install, before the adopt, is skipped and nothing starts it
@@ -9238,7 +9268,7 @@ two connectors report.
 | gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `a_version_2_service_states_no_gate_and_an_install_enrolls_nothing`: let the service invoker speak the enrollment at version 2, and the listener reads the connection as taking it (each measured 2026-12-01) |
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
-| gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it (section 7.4) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: drop `ConditionPathExists=` from the service, or point the path unit at another file, and it fails; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |
+| gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it, and its two units read the config at one path, the agent's own gate part (sections 7.4 and 8.1) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: point the path unit's `PathExists=`, the service's `ConditionPathExists=` or its `--config` at another file, and the three differ; drop `ConditionPathExists=`, and it is not found; `the_manifest_names_every_directory_and_file_parents_first`: stage gate-con's files beneath the config root again, and the agent's gate part holds none; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |
 | a draft saved as a loop is judged as a save, its digest the console's own (section 7.4) | owed to the loop's carry, child 6 |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

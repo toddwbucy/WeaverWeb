@@ -2,16 +2,17 @@
 # 8.1 and 8.2). weaver-web-stage renders this file: each @NAME@ is a
 # parameter with no default, kept outside this repository.
 #
-# Admin starts no connector. gate-con's config is laid at the loop's
-# install, by the root step that adopts the console's answer, and this unit
-# starts gate-con's service when that config appears. The service keeps
+# Admin starts no connector. gate-con's config is laid in the agent's own
+# folder of settings, its gate part, at the loop's install, by the root step
+# that adopts the console's answer (WeaverAgent's weaver-admin-Spec section
+# 4), and this unit starts gate-con's service when that config appears. The service keeps
 # ConditionPathExists= on the same file, so a start with no config is
 # skipped and never failed. A test reads both units for these directives.
 [Unit]
 Description=WeaverWeb gate-con's config for agent %i
 
 [Path]
-PathExists=@CONFIG_ROOT@/connectors/%i/gate/gate-con.toml
+PathExists=@AGENTS_ROOT@/%i/gate/gate-con.toml
 Unit=weaver-web-gate-con@%i.service
 
 [Install]

@@ -159,10 +159,11 @@ impl Rig {
 
     fn locations(&self) -> String {
         format!(
-            "[locations]\nbinaries = \"{}\"\nunits = \"{}\"\nconfig_root = \"{}\"\n",
+            "[locations]\nbinaries = \"{}\"\nunits = \"{}\"\nconfig_root = \"{}\"\nagents_root = \"{}\"\n",
             self.s("bin"),
             self.s("units"),
-            self.s("config")
+            self.s("config"),
+            self.s("agents")
         )
     }
 
@@ -238,8 +239,9 @@ fn has_line(text: &str, line: &str) -> bool {
 fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     let rig = Rig::new();
     let staged = rig.stage(&rig.params()).expect("stages");
-    assert_eq!(staged.lines, 29, "12 directories and 17 files");
+    assert_eq!(staged.lines, 27, "10 directories and 17 files");
     let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
+    let agents = rig.s("agents");
 
     let server = rig.read_staged(&format!("{units}/weaver-web.service"));
     let gate = rig.read_staged(&format!("{units}/weaver-web-gate-con@.service"));
@@ -280,7 +282,7 @@ fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     ));
     assert!(has_line(
         &gate,
-        &format!("ExecStart={bin}/gate-con --config {cfg}/connectors/%i/gate/gate-con.toml")
+        &format!("ExecStart={bin}/gate-con --config {agents}/%i/gate/gate-con.toml")
     ));
     assert!(has_line(
         &admin,
@@ -307,37 +309,69 @@ fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     assert!(has_line(&a2, "[Service]") && has_line(&a2, "TimeoutStopSec=1560"));
 }
 
+/// **The path a gate-con unit reads its config at**: `prefix`'s one line,
+/// `strip` taken off its front, or `None` where no line or more than one
+/// starts with it.
+fn read_at<'a>(unit: &'a str, prefix: &str, strip: &str) -> Option<&'a str> {
+    let mut lines = unit.lines().filter(|l| l.starts_with(prefix));
+    let line = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    line.strip_prefix(strip)
+}
+
 /// **gate-con starts when the loop's install lays its config, and never
-/// before** (Spec 8.1 and 8.2): the path unit's `PathExists=` watches the
-/// very file the service's `--config` names and starts that service, and
-/// the service keeps `ConditionPathExists=` on the same file, so a start
-/// with no config is skipped and not failed.
+/// before, reading it at the box's layout** (Spec 8.1 and 8.2;
+/// WeaverAgent's weaver-admin-Spec section 4): the path unit's
+/// `PathExists=`, the service's `ConditionPathExists=` and its `--config`
+/// each read the one rendered path, the agent's own gate part beneath
+/// `agents_root`, `<agents_root>/%i/gate/gate-con.toml`, so the path unit
+/// starts the service on the file it reads and a start with no config is
+/// skipped and not failed; and the path unit starts that service.
 ///
-/// Perturbations: drop `ConditionPathExists=` from the service, or point
-/// the path unit at another file, and it fails.
+/// Perturbations: point the path unit's `PathExists=`, the service's
+/// `ConditionPathExists=` or its `--config` at another file, and the three
+/// differ; drop `ConditionPathExists=`, and it is not found.
 #[test]
 fn gate_cons_path_unit_starts_its_service_when_its_config_appears() {
     let rig = Rig::new();
     rig.stage(&rig.params()).expect("stages");
-    let (cfg, units) = (rig.s("config"), rig.s("units"));
-    let config = format!("{cfg}/connectors/%i/gate/gate-con.toml");
+    let units = rig.s("units");
+    let config = format!("{}/%i/gate/gate-con.toml", rig.s("agents"));
     let gate = rig.read_staged(&format!("{units}/{}", stage::GATE_UNIT));
     let path = rig.read_staged(&format!("{units}/{}", stage::GATE_PATH_UNIT));
-    assert!(
-        has_line(&gate, &format!("ConditionPathExists={config}")),
-        "{gate}"
-    );
-    assert!(has_line(
-        &gate,
-        &format!("ExecStart={}/gate-con --config {config}", rig.s("bin"))
-    ));
+    let read = [
+        (
+            "the path unit's PathExists=",
+            read_at(&path, "PathExists=", "PathExists="),
+        ),
+        (
+            "the service's ConditionPathExists=",
+            read_at(&gate, "ConditionPathExists=", "ConditionPathExists="),
+        ),
+        (
+            "the service's --config",
+            read_at(
+                &gate,
+                "ExecStart=",
+                &format!("ExecStart={}/gate-con --config ", rig.s("bin")),
+            ),
+        ),
+    ];
+    for (what, at) in read {
+        assert_eq!(
+            at,
+            Some(config.as_str()),
+            "{what} reads gate-con's config elsewhere:\n{gate}\n{path}"
+        );
+    }
     for line in [
-        "[Path]".to_owned(),
-        format!("PathExists={config}"),
-        "Unit=weaver-web-gate-con@%i.service".to_owned(),
-        "WantedBy=multi-user.target".to_owned(),
+        "[Path]",
+        "Unit=weaver-web-gate-con@%i.service",
+        "WantedBy=multi-user.target",
     ] {
-        assert!(has_line(&path, &line), "{line} missing from:\n{path}");
+        assert!(has_line(&path, line), "{line} missing from:\n{path}");
     }
     assert!(
         path.lines()
@@ -437,10 +471,10 @@ fn the_units_pass_the_service_managers_verifier() {
 fn a_staged_config_is_the_handover_and_the_box_facts_and_loads() {
     let rig = Rig::new();
     rig.stage(&rig.params()).expect("stages");
-    let cfg = rig.s("config");
+    let (cfg, agents) = (rig.s("config"), rig.s("agents"));
     let trust = Trust::invoking();
     for agent in ["a1", "a2"] {
-        let gate_path = rig.staged(&format!("{cfg}/connectors/{agent}/gate/gate-con.toml"));
+        let gate_path = rig.staged(&format!("{agents}/{agent}/gate/gate-con.toml"));
         let admin_path = rig.staged(&format!("{cfg}/connectors/{agent}/admin/admin-con.toml"));
         let gate_text = std::fs::read_to_string(&gate_path).unwrap();
         let admin_text = std::fs::read_to_string(&admin_path).unwrap();
@@ -461,8 +495,17 @@ fn a_staged_config_is_the_handover_and_the_box_facts_and_loads() {
             .expect("admin-con loads its staged config");
         // **Each key is staged beside its config, where key_file names it**,
         // the handover's key unchanged, the certificate over it.
-        for (plane, link) in [("gate", &gate.link), ("admin", &admin.link)] {
-            let at = format!("{cfg}/connectors/{agent}/{plane}/{plane}-con.key");
+        // gate-con's in the agent's own gate part, admin-con's beneath the
+        // config root (Spec 8.1).
+        for (plane, link, folder) in [
+            ("gate", &gate.link, format!("{agents}/{agent}/gate")),
+            (
+                "admin",
+                &admin.link,
+                format!("{cfg}/connectors/{agent}/admin"),
+            ),
+        ] {
+            let at = format!("{folder}/{plane}-con.key");
             assert_eq!(link.key_file, PathBuf::from(&at));
             let key = rig.read_staged(&at);
             assert_eq!(key, rig.credential(agent, plane).1);
@@ -488,14 +531,15 @@ fn a_staged_config_is_the_handover_and_the_box_facts_and_loads() {
 /// never carries it.
 #[test]
 fn a_staged_backfill_is_bounded_as_admin_con_bounds_it() {
-    let staged_config = |rig: &Rig, agent: &str, plane: &str| {
+    let admin_of = |rig: &Rig, agent: &str| {
         rig.staged(&format!(
-            "{}/connectors/{agent}/{plane}/{plane}-con.toml",
+            "{}/connectors/{agent}/admin/admin-con.toml",
             rig.s("config")
         ))
     };
-    let admin_of = |rig: &Rig, agent: &str| staged_config(rig, agent, "admin");
-    let gate_of = |rig: &Rig, agent: &str| staged_config(rig, agent, "gate");
+    let gate_of = |rig: &Rig, agent: &str| {
+        rig.staged(&format!("{}/{agent}/gate/gate-con.toml", rig.s("agents")))
+    };
 
     let rig = Rig::new();
     // Absent: no member staged, admin-con's default.
@@ -627,6 +671,19 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
             "a missing group",
             full.replace("gate_group = \"gate-grp\"\n", ""),
             "gate_group",
+        ),
+        (
+            "a missing agents_root",
+            full.replace(&format!("agents_root = \"{}\"\n", rig.s("agents")), ""),
+            "missing field `agents_root`",
+        ),
+        (
+            "a relative agents_root",
+            full.replace(
+                &format!("agents_root = \"{}\"", rig.s("agents")),
+                "agents_root = \"etc/weaver\"",
+            ),
+            "locations.agents_root",
         ),
         (
             "a name out of its grammar",
@@ -795,7 +852,11 @@ fn the_manifest_names_every_directory_and_file_parents_first() {
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some(MANIFEST_HEADER));
     let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
+    let agents = rig.s("agents");
     let locations = [bin.clone(), units.clone(), cfg.clone()];
+    // **The agent's own gate part is the agent deploy's** (Spec 8.1): the
+    // stage lays gate-con's two files into it and names no entry for it.
+    let gate_parts = [format!("{agents}/a1/gate"), format!("{agents}/a2/gate")];
     let mut dirs: Vec<String> = Vec::new();
     let mut files = 0;
     for line in lines {
@@ -835,7 +896,10 @@ fn the_manifest_names_every_directory_and_file_parents_first() {
             }
             "file" => {
                 files += 1;
-                assert!(dirs.contains(&parent), "{dest} before its directory");
+                assert!(
+                    dirs.contains(&parent) || gate_parts.contains(&parent),
+                    "{dest} before its directory"
+                );
                 let bytes = std::fs::read(source).unwrap();
                 let hex: String = Sha256::digest(&bytes)
                     .iter()
@@ -874,16 +938,29 @@ fn the_manifest_names_every_directory_and_file_parents_first() {
             other => panic!("kind {other}"),
         }
     }
-    assert_eq!(dirs.len(), 12);
+    assert_eq!(dirs.len(), 10);
     assert_eq!(files, 17);
     for d in [
         format!("{cfg}/connectors"),
         format!("{cfg}/connectors/a1"),
-        format!("{cfg}/connectors/a1/gate"),
         format!("{cfg}/connectors/a2/admin"),
         format!("{units}/weaver-web-admin-con@a2.service.d"),
     ] {
         assert!(dirs.contains(&d), "{d}");
+    }
+    // Nothing of gate-con beneath the config root, and no folder of the
+    // agent's own made here.
+    assert!(
+        !dirs
+            .iter()
+            .any(|d| d.starts_with(&agents) || d.ends_with("/gate")),
+        "{dirs:?}"
+    );
+    for gate_part in &gate_parts {
+        for file in ["gate-con.toml", "gate-con.key"] {
+            let line = format!("\t{gate_part}/{file}\troot\tgate-grp\t0640\t");
+            assert!(text.contains(&line), "{line} missing:\n{text}");
+        }
     }
 }
 
@@ -943,7 +1020,10 @@ fn an_image_stages_the_connectors_programs_and_templates_and_nothing_of_an_agent
     for line in [
         "User=gate-acct".to_owned(),
         "Group=gate-grp".to_owned(),
-        format!("ExecStart={bin}/gate-con --config {cfg}/connectors/%i/gate/gate-con.toml"),
+        format!(
+            "ExecStart={bin}/gate-con --config {}/%i/gate/gate-con.toml",
+            rig.s("agents")
+        ),
     ] {
         assert!(has_line(&gate, &line), "{line}: {gate}");
     }

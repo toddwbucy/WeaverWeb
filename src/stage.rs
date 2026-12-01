@@ -74,9 +74,16 @@ pub struct Locations {
     pub binaries: String,
     /// Where the unit files and their drop-ins are placed.
     pub units: String,
-    /// The directory holding the server's `config.toml` and
-    /// `connectors/<agent>/` beneath it.
+    /// The directory holding the server's `config.toml` and admin-con's
+    /// `connectors/<agent>/admin/` beneath it; gate-con's config stands in
+    /// the agent's own gate part, beneath `agents_root`.
     pub config_root: String,
+    /// **The folder holding each agent's own folder of settings on the
+    /// agent's box** (Spec 8.1): gate-con's config and key stand in its
+    /// `<agent>/gate/` part, which the agent's deploy lays and the loop's
+    /// install fills (WeaverAgent's weaver-admin-Spec section 4, which
+    /// names it). No default, as every location here.
+    pub agents_root: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -321,12 +328,13 @@ pub fn server_unit(account: &str, binaries: &str, config_root: &str) -> anyhow::
     )
 }
 
-/// The rendered gate-con template.
+/// The rendered gate-con template, reading gate-con's config at the box's
+/// layout: `<agents_root>/<agent>/gate/gate-con.toml` (Spec 8.1).
 pub fn gate_unit(
     account: &str,
     group: &str,
     binaries: &str,
-    config_root: &str,
+    agents_root: &str,
 ) -> anyhow::Result<String> {
     render(
         GATE_TEMPLATE,
@@ -334,14 +342,14 @@ pub fn gate_unit(
             ("ACCOUNT", account),
             ("GROUP", group),
             ("BINARIES", binaries),
-            ("CONFIG_ROOT", config_root),
+            ("AGENTS_ROOT", agents_root),
         ],
     )
 }
 
 /// The rendered gate-con path unit, watching the config the service reads.
-pub fn gate_path_unit(config_root: &str) -> anyhow::Result<String> {
-    render(GATE_PATH_TEMPLATE, &[("CONFIG_ROOT", config_root)])
+pub fn gate_path_unit(agents_root: &str) -> anyhow::Result<String> {
+    render(GATE_PATH_TEMPLATE, &[("AGENTS_ROOT", agents_root)])
 }
 
 /// The rendered admin-con template.
@@ -666,6 +674,7 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
     let binaries = path_ok("locations.binaries", &loc.binaries)?;
     let units = path_ok("locations.units", &loc.units)?;
     let config_root = path_ok("locations.config_root", &loc.config_root)?;
+    let agents_root = path_ok("locations.agents_root", &loc.agents_root)?;
     if params.server.is_none() && params.connectors.is_none() && params.agents.is_empty() {
         bail!("the parameter file stages nothing: give [server], or [connectors]");
     }
@@ -743,7 +752,7 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
             &c.gate_account,
             &c.gate_group,
             &loc.binaries,
-            &loc.config_root,
+            &loc.agents_root,
         )?;
         let admin = admin_unit(
             &c.admin_account,
@@ -760,7 +769,7 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
         files.push(root_file(
             units.join(GATE_PATH_UNIT),
             "0644",
-            Content::Staged(gate_path_unit(&loc.config_root)?.into_bytes()),
+            Content::Staged(gate_path_unit(&loc.agents_root)?.into_bytes()),
         ));
         files.push(root_file(
             units.join(ADMIN_UNIT),
@@ -793,9 +802,13 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
 
             let dir = connectors.join(n);
             dirs.insert(dir.clone());
-            let gate_dir = dir.join("gate");
+            // **gate-con's config and key go into the agent's own gate part**
+            // (Spec 8.1), the folder its units read, which the agent's deploy
+            // lays with its group and access list (WeaverAgent's
+            // weaver-admin-Spec section 4): the stage lays the two files and
+            // no entry for the folder, so nothing here remakes it.
+            let gate_dir = agents_root.join(n).join("gate");
             let admin_dir = dir.join("admin");
-            plane_dirs.insert(gate_dir.clone(), c.gate_group.clone());
             plane_dirs.insert(admin_dir.clone(), c.admin_group.clone());
             let gate_key_at = gate_dir.join("gate-con.key");
             let admin_key_at = admin_dir.join("admin-con.key");

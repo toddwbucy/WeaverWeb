@@ -26,7 +26,7 @@ static FAIL_ENDS: std::sync::Mutex<BTreeMap<String, u32>> = std::sync::Mutex::ne
 /// **A test's lever**: the next `times` ends of `transfer_id` are refused
 /// as the store would refuse them, before any statement. Keyed by the
 /// transfer, so tests running beside each other never take each other's.
-#[cfg(test)]
+#[cfg(all(test, feature = "passkeys"))]
 pub(crate) fn fail_next_ends(transfer_id: &str, times: u32) {
     FAIL_ENDS
         .lock()

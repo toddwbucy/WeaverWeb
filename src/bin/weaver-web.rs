@@ -589,6 +589,17 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 handover: weaver_web::surfaces::agents::Handover::default(),
             }),
         ));
+    // **Claude Code beside the console** (Spec 2.16), mounted only where
+    // the config's `claude_code` is on: off, its every path answers 404 and
+    // the server never dials either service's socket.
+    let instrument = match weaver_web::surfaces::claude_code::routes_for(&cfg, policy.clone())? {
+        Some(claude_code) => {
+            tracing::info!("Claude Code beside the console is on (claude_code)");
+            weaver_web::surfaces::claude_code::mark_mounted();
+            instrument.merge(weaver_web::surfaces::script_policy(claude_code))
+        }
+        None => instrument,
+    };
     // **A person's own passkeys** (design section 7), where passkeys are on.
     let instrument = match passkeys {
         Some(passkeys) => instrument.merge(weaver_web::surfaces::script_policy(

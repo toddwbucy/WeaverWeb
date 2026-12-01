@@ -1,0 +1,388 @@
+//! **The drafts folder** (Spec 2.16): the one place Claude Code writes, and
+//! the one place `read` reads. A path is taken only in its own shape,
+//! relative and of plain components, and walked from the folder's own
+//! descriptor one component at a time without following a link
+//! (`link::dir_at`), so a link on the way or at the end is refused and no
+//! path is resolved again after its check.
+
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
+use std::io::Read;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Component, Path};
+
+use sha2::{Digest, Sha256};
+
+use super::asks::{Refusal, Written};
+use crate::link::dir_at::{Dir, Make, NotADirectory, Standing};
+
+/// The most entries a listing walks, and the deepest it goes.
+pub const LISTING_ENTRIES: usize = 4096;
+pub const LISTING_DEPTH: usize = 16;
+/// The largest file a listing hashes; a larger one is reported with its
+/// size and no digest.
+pub const HASH_BOUND: u64 = 64 << 20;
+
+/// The folder at `root`, opened by its own descriptor without following a
+/// link.
+fn root_dir(root: &Path) -> Result<Dir, Refusal> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)
+        .map_err(|e| {
+            Refusal::new(
+                "unreadable",
+                format!("the drafts folder could not be opened: {e}"),
+            )
+        })?;
+    Dir::of(&file).map_err(|e| {
+        Refusal::new(
+            "unreadable",
+            format!("the drafts folder could not be held: {e}"),
+        )
+    })
+}
+
+/// **A path in its shape**: relative, of plain components, at least one,
+/// no NUL. Its folders and its last name.
+fn shaped(rel: &str) -> Result<(&Path, &str), Refusal> {
+    let outside = || {
+        Refusal::new(
+            "outside",
+            "a draft's path is relative to the drafts folder and stays inside it",
+        )
+    };
+    if rel.is_empty() || rel.contains('\0') || rel.len() > 4096 {
+        return Err(outside());
+    }
+    let path = Path::new(rel);
+    if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(outside());
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(outside)?;
+    let folders = path.parent().unwrap_or(Path::new(""));
+    Ok((folders, name))
+}
+
+/// **One file of the drafts folder**, at most `bound` bytes: refused where
+/// the path leaves the folder (`outside`), a link stands on the way or at
+/// the end (`a_link`), nothing stands (`not_found`), what stands is not a
+/// regular file (`not_regular`), or it is past the bound (`too_large`).
+pub fn read(root: &Path, rel: &str, bound: u64) -> Result<Vec<u8>, Refusal> {
+    let (folders, name) = shaped(rel)?;
+    let root = root_dir(root)?;
+    let at = match root.walk(folders, Make::No) {
+        Ok(Some(at)) => at,
+        Ok(None) => return Err(Refusal::new("not_found", "no file stands at that path")),
+        Err(e) if e.downcast_ref::<NotADirectory>().is_some() => {
+            return Err(Refusal::new(
+                "a_link",
+                "a folder on the way is a link or not a folder, and is not followed",
+            ));
+        }
+        Err(e) => {
+            return Err(Refusal::new(
+                "unreadable",
+                format!("the path could not be walked: {e}"),
+            ));
+        }
+    };
+    let size = match at.standing(name) {
+        Ok(Some(Standing::File(size))) => size,
+        Ok(Some(Standing::Link)) => {
+            return Err(Refusal::new(
+                "a_link",
+                "the path names a link, which is not followed",
+            ));
+        }
+        Ok(Some(Standing::Other)) => {
+            return Err(Refusal::new(
+                "not_regular",
+                "the path names something other than a regular file",
+            ));
+        }
+        Ok(None) => return Err(Refusal::new("not_found", "no file stands at that path")),
+        Err(e) => {
+            return Err(Refusal::new(
+                "unreadable",
+                format!("the file could not be read: {e}"),
+            ));
+        }
+    };
+    if size > bound {
+        return Err(Refusal::new(
+            "too_large",
+            format!("the file is past {bound} bytes"),
+        ));
+    }
+    let file = at
+        .open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0)
+        .map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP) => {
+                Refusal::new("a_link", "the path names a link, which is not followed")
+            }
+            _ => Refusal::new("unreadable", format!("the file could not be opened: {e}")),
+        })?;
+    // **The open's own file is checked again**, since what stood at the
+    // name may have been swapped between the look and the open.
+    let meta = file
+        .metadata()
+        .map_err(|e| Refusal::new("unreadable", format!("the file could not be read: {e}")))?;
+    if !meta.is_file() {
+        return Err(Refusal::new(
+            "not_regular",
+            "the path names something other than a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(bound + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Refusal::new("unreadable", format!("the file could not be read: {e}")))?;
+    if bytes.len() as u64 > bound {
+        return Err(Refusal::new(
+            "too_large",
+            format!("the file is past {bound} bytes"),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// **A file's fingerprint**: what a write changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Print {
+    size: u64,
+    inode: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+/// Every regular file of the folder by its relative path.
+pub type Listing = BTreeMap<String, Print>;
+
+/// **Whether any of `names` stands at the drafts folder's root**, a link or
+/// a folder among them: the first that does.
+pub fn planted(root: &Path, names: &[&str]) -> Result<Option<String>, Refusal> {
+    let at = root_dir(root)?;
+    for name in names {
+        match at.standing(name) {
+            Ok(None) => {}
+            Ok(Some(_)) => return Ok(Some((*name).to_owned())),
+            Err(e) => {
+                return Err(Refusal::new(
+                    "unreadable",
+                    format!("the drafts folder could not be read: {e}"),
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A folder held by its own descriptor, opened from its parent's with
+/// `O_NOFOLLOW`, so the walk never resolves a path again or follows a link.
+struct Held(OwnedFd);
+
+impl Held {
+    /// The drafts folder itself, which may not be a link.
+    fn root(root: &Path) -> Option<Held> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(root)
+            .ok()?;
+        Some(Held(OwnedFd::from(file)))
+    }
+
+    /// `name` opened from this folder: `flags` with `O_NOFOLLOW` and
+    /// `O_CLOEXEC`.
+    fn open(&self, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
+        // SAFETY: `openat` reads the NUL-terminated name and returns a new
+        // descriptor or -1; a non-negative one is owned here alone.
+        let fd = unsafe {
+            libc::openat(
+                self.0.as_raw_fd(),
+                name.as_ptr(),
+                flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        // SAFETY: `fd` was just returned by `openat` and is owned by nothing
+        // else.
+        (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// `name`'s own status, never a link's target.
+    fn stat(&self, name: &CStr) -> Option<libc::stat> {
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `fstatat` writes one `stat` into the buffer it is given
+        // and reads the NUL-terminated name.
+        let done = unsafe {
+            libc::fstatat(
+                self.0.as_raw_fd(),
+                name.as_ptr(),
+                stat.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        // SAFETY: `fstatat` returned 0, so it filled the buffer.
+        (done == 0).then(|| unsafe { stat.assume_init() })
+    }
+
+    /// The folder's names, `.` and `..` left out, read from a duplicate of
+    /// its descriptor.
+    fn names(&self) -> Vec<CString> {
+        // SAFETY: `fcntl` duplicates the descriptor or returns -1.
+        let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        if dup < 0 {
+            return Vec::new();
+        }
+        // SAFETY: `fdopendir` takes ownership of `dup` on success.
+        let stream = unsafe { libc::fdopendir(dup) };
+        if stream.is_null() {
+            // SAFETY: `fdopendir` failed, so `dup` is still ours to close.
+            unsafe { libc::close(dup) };
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        loop {
+            // SAFETY: `readdir` on a stream `fdopendir` opened; the entry
+            // it returns is valid until the next call, and is copied out
+            // before it.
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                break;
+            }
+            // SAFETY: `d_name` is NUL-terminated within its entry.
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+            if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                names.push(name.to_owned());
+            }
+        }
+        // SAFETY: the stream is open and closed once, closing `dup`.
+        unsafe { libc::closedir(stream) };
+        names
+    }
+}
+
+/// **The folder's regular files**, walked from the folder's own descriptor
+/// with `openat` and `O_NOFOLLOW` (Spec 2.16), each by its folder's
+/// descriptor, its name and its status, at most [`LISTING_ENTRIES`] entries
+/// and [`LISTING_DEPTH`] folders deep. A link is never followed and no path
+/// is resolved again.
+fn walk(root: &Path, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
+    let Some(top) = Held::root(root) else {
+        return;
+    };
+    let mut seen = 0usize;
+    let mut stack = vec![(top, String::new(), 0usize)];
+    while let Some((dir, prefix, depth)) = stack.pop() {
+        for name in dir.names() {
+            seen += 1;
+            if seen > LISTING_ENTRIES {
+                return;
+            }
+            let Ok(text) = name.to_str() else {
+                continue;
+            };
+            let rel = if prefix.is_empty() {
+                text.to_owned()
+            } else {
+                format!("{prefix}/{text}")
+            };
+            let Some(stat) = dir.stat(&name) else {
+                continue;
+            };
+            match stat.st_mode & libc::S_IFMT {
+                libc::S_IFDIR if depth + 1 < LISTING_DEPTH => {
+                    if let Some(sub) = dir.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
+                        stack.push((Held(sub), rel, depth + 1));
+                    }
+                }
+                libc::S_IFREG => each(&dir, &name, &rel, &stat),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn print_of(stat: &libc::stat) -> Print {
+    Print {
+        size: u64::try_from(stat.st_size).unwrap_or(0),
+        inode: stat.st_ino,
+        mtime: stat.st_mtime,
+        mtime_nsec: stat.st_mtime_nsec,
+        ctime: stat.st_ctime,
+        ctime_nsec: stat.st_ctime_nsec,
+    }
+}
+
+/// **The folder's regular files and their fingerprints** ([`walk`]). What
+/// cannot be read is left out: a listing reports what a run wrote and
+/// decides nothing.
+pub fn listing(root: &Path) -> Listing {
+    let mut out = Listing::new();
+    walk(root, |_, _, rel, stat| {
+        out.insert(rel.to_owned(), print_of(stat));
+    });
+    out
+}
+
+/// **What a run wrote**: each regular file whose fingerprint is new or
+/// changed since `before`, with its size and its SHA-256, each opened from
+/// its folder's descriptor without following a link; a file past
+/// [`HASH_BOUND`] carries no digest.
+pub fn written(root: &Path, before: &Listing) -> Vec<Written> {
+    let mut out = Vec::new();
+    walk(root, |dir, name, rel, stat| {
+        let print = print_of(stat);
+        if before.get(rel) == Some(&print) {
+            return;
+        }
+        let sha256 = if print.size <= HASH_BOUND {
+            dir.open(name, libc::O_RDONLY | libc::O_NONBLOCK)
+                .and_then(|fd| hashed(std::fs::File::from(fd)))
+        } else {
+            None
+        };
+        out.push(Written {
+            path: rel.to_owned(),
+            size: print.size,
+            sha256,
+        });
+    });
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// An opened file's SHA-256, where it is a regular file within the bound.
+fn hashed(mut file: std::fs::File) -> Option<String> {
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 << 10];
+    let mut read = 0u64;
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        read += n as u64;
+        if read > HASH_BOUND {
+            return None;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(hex(&hasher.finalize()))
+}
+
+/// Lower-case hex.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}

@@ -2151,6 +2151,9 @@ pub(super) fn lab_config(lab: &Lab) -> crate::config::ServerConfig {
         operations_log: None,
         model_cache: None,
         no_sign_in_as: None,
+        claude_code: false,
+        claude_socket: None,
+        wire_test_socket: None,
         sign_in: vec![crate::config::SignInMethod::Passkey],
     }
 }
@@ -3209,6 +3212,9 @@ fn a_staging_entry_swapped_before_the_publish_is_refused() {
         operations_log: None,
         model_cache: None,
         no_sign_in_as: None,
+        claude_code: false,
+        claude_socket: None,
+        wire_test_socket: None,
         sign_in: vec![crate::config::SignInMethod::Passkey],
     };
     let out = tmp.path().join("out");

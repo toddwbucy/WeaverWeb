@@ -1,0 +1,99 @@
+{#- **An ask's answer** (Spec 2.16), drawn in the pane that asked, and on
+    the answer's page for a post made without htmx, so the two cannot
+    drift. The credential's status never carries its value. No inline
+    script. -#}
+{%- match shown %}
+{%- when Shown::Sent with (run) %}
+<p><span class="status ok">sent</span> Run <span class="mono">{{ run }}</span> started.</p>
+<form method="post" action="/admin/claude-code/run" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run }}"><button type="submit" class="verb">Read the run</button></form>
+{%- when Shown::Run with (run) %}
+<p>Run <span class="mono">{{ run.run }}</span> <span class="status {{ run.hue }}">{{ run.state }}</span>{% if let Some(code) = run.exit %} exit {{ code }}{% endif %}</p>
+<div class="row">
+<form method="post" action="/admin/claude-code/run" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run.run }}"><button type="submit" class="verb">Read again</button></form>
+{%- if run.running %}
+<form method="post" action="/admin/claude-code/stop" hx-post="/admin/claude-code/stop" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run.run }}"><button type="submit" class="verb">Stop</button></form>
+{%- endif %}
+</div>
+{%- if run.files.is_empty() %}
+<p>It has written no file.</p>
+{%- else %}
+<table>
+  <thead><tr><th>File</th><th>Size</th><th>SHA-256</th><th></th></tr></thead>
+  <tbody>
+  {%- for file in run.files %}
+  <tr>
+    <td class="mono">{{ file.path }}</td>
+    <td>{{ file.size }}</td>
+    <td class="mono">{% if file.sha256.is_empty() %}past the listing's bound{% else %}{{ file.sha256 }}{% endif %}</td>
+    <td><span class="row"><form method="post" action="/admin/claude-code/read" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="path" value="{{ file.path }}"><button type="submit" class="verb">Read</button></form>
+    {%- if let Some(draft) = file.draft %}<form method="post" action="/admin/claude-code/test" hx-post="/admin/claude-code/test" hx-target="#test-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="draft" value="{{ draft }}"><button type="submit" class="verb">Run its test</button></form>{% endif %}</span></td>
+  </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- when Shown::File with (file) %}
+<p><span class="mono">{{ file.path }}</span>, {{ file.size }}</p>
+{%- match file.text %}
+{%- when Some with (text) %}
+<pre class="raw">{{ text }}</pre>
+{%- when None %}
+<p class="note">Not text: its bytes are not UTF-8, or hold a NUL, so they are not drawn.</p>
+{%- endmatch %}
+{%- when Shown::Missing with (missing) %}
+{%- if missing.is_empty() %}
+<p>The last run named no missing primitive.</p>
+{%- else %}
+<table>
+  <thead><tr><th>Primitive</th><th>Why</th></tr></thead>
+  <tbody>
+  {%- for line in missing %}
+  <tr><td class="mono">{{ line.primitive }}</td><td>{{ line.why }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- when Shown::Credential with (credential) %}
+{%- if credential.state == "set" %}
+<table>
+  <tbody>
+  <tr><th>Kind</th><td>{{ credential.kind }}</td></tr>
+  <tr><th>Set</th><td>{{ credential.set_at }}</td></tr>
+  <tr><th>Last check</th><td>{% match credential.check %}{% when Some with (check) %}<span class="status {{ check.1 }}">{{ check.0 }}</span> {{ check.2 }}{% when None %}never checked{% endmatch %}</td></tr>
+  </tbody>
+</table>
+{%- if credential.warn %}
+<p><span class="status warn">eleven months</span> This token was set eleven months ago or more, and such a token lasts a year. Make a new one with claude setup-token and save it here.</p>
+{%- endif %}
+<div class="row">
+{%- if credential.token %}
+<form method="post" action="/admin/claude-code/credential/check" hx-post="/admin/claude-code/credential/check" hx-target="#credential-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><button type="submit" class="verb">Check by one turn</button></form>
+{%- else %}
+<form method="post" action="/admin/claude-code/credential/check" hx-post="/admin/claude-code/credential/check" hx-target="#credential-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><button type="submit" class="verb">Check</button></form>
+{%- endif %}
+<form method="post" action="/admin/claude-code/credential/clear" hx-post="/admin/claude-code/credential/clear" hx-target="#credential-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><button type="submit" class="verb">Clear</button></form>
+</div>
+{%- if credential.token %}
+<p class="note">A token has no free check: Check by one turn spends one turn of the subscription.</p>
+{%- else %}
+<p class="note">The check counts the tokens of a one-word message, which the API does not bill. Accepted means the API took the key, not that it works: a key whose organization cannot pay is accepted and fails on a real message.</p>
+{%- endif %}
+{%- else if credential.state == "unreadable" %}
+<p><span class="status fail">unreadable</span> weaver-claude will not use the credential's file: {{ credential.reason }}</p>
+<form method="post" action="/admin/claude-code/credential/clear" hx-post="/admin/claude-code/credential/clear" hx-target="#credential-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><button type="submit" class="verb">Clear</button></form>
+{%- else %}
+<p><span class="status warn">not set</span> No credential is set, so Claude Code cannot run.</p>
+{%- endif %}
+{%- when Shown::Tested with (tested) %}
+<p>Draft <span class="mono">{{ tested.draft }}</span> <span class="status {{ tested.hue }}">{{ tested.state }}</span>{% if let Some(code) = tested.exit %} exit {{ code }}{% endif %}, {{ tested.millis }} ms</p>
+{%- if let Some(cut) = tested.cut %}
+<p class="note">Its output, {{ cut }}.</p>
+{%- endif %}
+{%- if !tested.output.is_empty() %}
+<pre class="raw">{{ tested.output }}</pre>
+{%- endif %}
+{%- when Shown::Refused with { word, message } %}
+<p><span class="status fail">refused</span> <code>{{ word }}</code>: {{ message }}</p>
+{%- when Shown::Failed with { status, words } %}
+<p><span class="status hold">{{ status }}</span> {{ words }}</p>
+{%- endmatch %}

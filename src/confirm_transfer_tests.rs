@@ -1,4 +1,5 @@
 //! conforms: web-confirm-writes-the-tuple-only-once-every-file-stands-on-the-models-disk
+//! conforms: web-the-person-who-confirms-an-agent-holds-operator-on-it
 //!
 //! **Confirm's transfer through the page** (Spec 6.2, steps 1 to 5): a
 //! stand-in for the listener's transfer, which answers at once, holds the
@@ -268,9 +269,32 @@ async fn last_outcome(s: &Store) -> Option<bool> {
 /// member read: the rig, its stand-in, the admin's session, the setup and
 /// the version Confirm names.
 async fn at_confirm() -> Option<(Rig, String, String, i64, Box<dyn std::any::Any>)> {
+    at_confirm_on(false).await
+}
+
+/// As [`at_confirm`], over the rig's own real listener where `listened`,
+/// so the reading surface can stand beside the setup pages
+/// ([`with_reading`]).
+async fn at_confirm_on(
+    listened: bool,
+) -> Option<(Rig, String, String, i64, Box<dyn std::any::Any>)> {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(crate::setup_place_tests::laid_pairing_report());
-    let (rig, fake, _, cache) = rig_boxed(true, reported.clone()).await?;
+    let (rig, fake, cache) = if listened {
+        let cache = crate::test_dir::tempdir().unwrap();
+        let (fake, base) = crate::setup_models_tests::fake().await;
+        let rig = crate::setup_tests::rig_full_with(
+            None,
+            Some(cache.path().to_path_buf()),
+            &base,
+            reported.clone(),
+        )
+        .await?;
+        (rig, fake, cache)
+    } else {
+        let (rig, fake, _, cache) = rig_boxed(true, reported.clone()).await?;
+        (rig, fake, cache)
+    };
     let identities = BaseIdentities::start(
         rig.store().clone(),
         rig.puller.cache().cloned(),
@@ -737,4 +761,229 @@ async fn a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does
     )
     .await;
     refusal_drawn(&rig, &second, &cleo, "no longer stands").await;
+}
+
+/// **The rig's app with the reading surface beside the setup pages**, over
+/// the rig's own listener ([`at_confirm_on`]), so a test follows a setup
+/// page's link into an agent's pages as one browser would. The directory
+/// its config names is kept with it.
+fn with_reading(rig: &Rig) -> (axum::Router, tempfile::TempDir) {
+    let (listener, authority) = rig.enrollment.as_ref().expect("the rig's listener");
+    let dir = crate::test_dir::tempdir().unwrap();
+    let policy = crate::surfaces::gate::Policy {
+        origin: Some(crate::passkeys_tests::ORIGIN.to_owned()),
+        idle: Duration::from_secs(3600),
+        absolute: Duration::from_secs(12 * 3600),
+        write_bound: Duration::from_secs(60),
+        standing: None,
+    };
+    let reading = crate::surfaces::gate::guard(
+        crate::surfaces::script_policy(crate::surfaces::reading::routes(
+            crate::surfaces::reading::Seams {
+                policy: policy.clone(),
+                windows: listener.windows().clone(),
+                recheck: crate::agents_tests::TEST_RECHECK,
+                asker: listener.clone(),
+                authority: authority.clone(),
+                cfg: Arc::new(crate::agents_tests::server_config(
+                    dir.path(),
+                    listener.address(),
+                )),
+            },
+        ))
+        .with_state(rig.store().clone()),
+        policy,
+    );
+    (rig.app.clone().merge(reading), dir)
+}
+
+/// A person's identity, by name.
+async fn person_named(s: &Store, name: &str) -> String {
+    sqlx::query_scalar("SELECT person_id FROM person WHERE name = $1")
+        .bind(name)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+}
+
+/// **The live `operator` grants the person holds on the setup's paired
+/// agent**: each grant's identity and author.
+async fn operator_grants(s: &Store, person: &str, setup: &str) -> Vec<(String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT g.grant_id, g.author FROM role_grant g \
+         JOIN agent_setup st ON st.agent_id = g.agent_id \
+         WHERE g.person_id = $1 AND st.setup_id = $2 AND g.role = 'operator' \
+         AND g.revoked_at IS NULL ORDER BY g.granted_at",
+    )
+    .bind(person)
+    .bind(setup)
+    .fetch_all(&s.pool)
+    .await
+    .unwrap()
+}
+
+/// How many `grant add` first records the audit holds.
+async fn grant_adds(s: &Store) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM audit WHERE action = 'grant add' AND answers IS NULL \
+         AND refusal IS NULL",
+    )
+    .fetch_one(&s.pool)
+    .await
+    .unwrap()
+}
+
+/// **The person who confirms an agent opens the loop page the Build page
+/// links** (Spec 6.2): an admin, holding no grant on the agent, confirms
+/// the setup, follows the Build page's link to the agent's loop page, and
+/// the page answers, naming `operator` among their roles; the grant is
+/// theirs, authored by them, and audited as a grant is, a `grant add`
+/// whose target is the grant and whose outcome is `ok`, by the person.
+///
+/// Perturbation: write no grant at Confirm, as main did before this act,
+/// and the loop page answers "no such agent" (404).
+#[tokio::test]
+async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
+        return;
+    };
+    let s = rig.store();
+    let (app, _dir) = with_reading(&rig);
+    let person = person_named(s, "ada").await;
+    assert!(operator_grants(s, &person, &setup).await.is_empty());
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
+
+    let build = read(&app, &format!("/setup/{setup}/build"), &ada).await;
+    let href = build
+        .split("<a href=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .find(|href| href.starts_with("/agents/") && href.ends_with("/loop"))
+        .unwrap_or_else(|| panic!("the Build page links no loop page: {build}"))
+        .to_owned();
+    let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{href}: {page}");
+    assert!(page.contains("your roles: operator"), "{page}");
+
+    let grants = operator_grants(s, &person, &setup).await;
+    assert_eq!(grants.len(), 1, "{grants:?}");
+    let (grant, author) = &grants[0];
+    assert_eq!(author.as_deref(), Some(person.as_str()), "authored by them");
+    let audited: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT f.method, f.person_id, o.outcome FROM audit f \
+         LEFT JOIN audit o ON o.answers = f.audit_id \
+         WHERE f.action = 'grant add' AND f.target_kind = 'grant' AND f.target_id = $1 \
+         AND f.answers IS NULL",
+    )
+    .bind(grant)
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audited,
+        vec![(
+            "session".to_owned(),
+            Some(person.clone()),
+            Some("ok".to_owned())
+        )],
+        "one grant add, by the person, ok"
+    );
+}
+
+/// **A grant held is not granted again** (Spec 6.2): where the confirming
+/// person already holds a live `operator` grant on the agent, Confirm
+/// writes the tuple, its outcome `ok`, and no second grant and no `grant
+/// add` record.
+///
+/// Perturbation: drop the check for a grant held, and the second grant
+/// meets the one-live-grant index, so the tuple is not written.
+#[tokio::test]
+async fn a_grant_held_is_not_granted_again() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    let person = person_named(s, "ada").await;
+    sqlx::query(
+        "INSERT INTO role_grant (person_id, role, agent_id) \
+         SELECT $1, 'operator', agent_id FROM agent_setup WHERE setup_id = $2",
+    )
+    .bind(&person)
+    .bind(&setup)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let held = operator_grants(s, &person, &setup).await;
+    assert_eq!(held.len(), 1);
+    let adds = grant_adds(s).await;
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while last_outcome(s).await != Some(true) {
+        assert!(std::time::Instant::now() < until, "the outcome is ok");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        operator_grants(s, &person, &setup).await,
+        held,
+        "the one held"
+    );
+    assert_eq!(grant_adds(s).await, adds, "no grant add recorded");
+}
+
+/// **A refused tuple grants nothing** (Spec 6.2): a setup whose version
+/// moved while its transfer ran is refused at the tuple's write, and the
+/// confirming person is granted nothing and no `grant add` is recorded.
+///
+/// Perturbation: write the grant in a transaction of its own before the
+/// tuple's, and the refused Confirm leaves a grant.
+#[tokio::test]
+async fn a_refused_tuple_grants_nothing() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
+        return;
+    };
+    let s = rig.store();
+    let person = person_named(s, "ada").await;
+    let adds = grant_adds(s).await;
+    rig.transfers.set(Mode::Held);
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    sqlx::query("UPDATE agent_setup SET version = version + 1 WHERE setup_id = $1")
+        .bind(&setup)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    rig.transfers.release(None).await;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while last_outcome(s).await != Some(false) {
+        assert!(std::time::Instant::now() < until, "the outcome is failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
+    assert!(operator_grants(s, &person, &setup).await.is_empty());
+    assert_eq!(grant_adds(s).await, adds, "no grant add recorded");
 }

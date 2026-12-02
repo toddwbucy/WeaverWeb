@@ -33,7 +33,9 @@
 //!    write reads every member again inside its transaction, under the
 //!    version the post named, re-checking the poster's live admin grant and
 //!    that they are enabled but not their session (the election of
-//!    2026-11-29), and writes the tuple from what it read. Any other end writes the first record's
+//!    2026-11-29), and writes the tuple from what it read, granting the
+//!    poster `operator` on the paired agent in the same transaction where
+//!    they hold none. Any other end writes the first record's
 //!    `failed` outcome, and the setup stays open.
 //!
 //! Once confirmed, the pane's fragment leads to the build page.

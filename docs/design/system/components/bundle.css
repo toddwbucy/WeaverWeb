@@ -278,7 +278,7 @@ svg.flow .arrow.selected { fill: var(--accent); }
 @container loop (max-width: 760px) {
   .loop-grid { height: auto; min-height: 0; grid-template-areas: "head" "left" "board" "strip" "right";
     grid-template-rows: auto auto minmax(360px, 60vh) auto auto; }
-  .loop-grid .loop-left, .loop-grid .loop-right { display: grid; width: auto; overflow-y: visible; border-left: 0; border-right: 0; }
+  .loop-grid .loop-left, .loop-grid .loop-right { display: grid; width: auto; justify-self: stretch; overflow-y: visible; border-left: 0; border-right: 0; }
   .loop-grid .loop-left { grid-area: left; }
   .loop-grid .loop-right { grid-area: right; }
   .drawer-toggle { display: none; }

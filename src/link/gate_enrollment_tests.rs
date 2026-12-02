@@ -843,10 +843,13 @@ async fn a_request_answered_over_a_replaced_admin_credential_writes_nothing() {
     let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     // The replacement's commit, as the row holds it before the listener
-    // has closed the old connection.
+    // has closed the old connection. Its fingerprint is drawn for this run,
+    // as the register's are: the link's tests keep their rows on the shared
+    // database, and `agent_admin_fingerprint` is unique, so a fixed value
+    // collides with the row an earlier run left (#308).
     sqlx::query("UPDATE agent SET admin_fingerprint = $2 WHERE agent_id = $1")
         .bind(ada.id.as_str())
-        .bind("0".repeat(64))
+        .bind(drawn_fingerprint())
         .execute(&lab.store.pool)
         .await
         .unwrap();
@@ -884,4 +887,12 @@ async fn a_request_answered_over_a_replaced_admin_credential_writes_nothing() {
     let row = lab.agent(&ada.id).await;
     assert_eq!(row.gate.state, CredentialState::None);
     assert_eq!(row.gate.fingerprint, None);
+}
+
+/// **A fingerprint drawn for one run**: 64 lower-case hex digits from the
+/// operating system's random source, the shape the register mints.
+fn drawn_fingerprint() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the operating system's random source answers");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

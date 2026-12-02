@@ -5,7 +5,9 @@
 //! **Each write re-checks its authority inside its own transaction**, under
 //! the identity exclusion, before anything else (`admin::authorized`), and
 //! **the self-change rules are checked under the same exclusion**: no person
-//! grants or revokes a grant whose grantee is themselves, and no person sets
+//! grants or revokes a grant whose grantee is themselves (the one grant a
+//! person comes to hold by their own act is Confirm's `operator` on the
+//! agent they confirmed, `store::tuple`, Spec 6.2), and no person sets
 //! the verbs of a role they hold a grant of on any agent, so a grant of the
 //! role landing between the surface's read and the edit is seen. The
 //! surface checks the same rules before any record; these are the store's,

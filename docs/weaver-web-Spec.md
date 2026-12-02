@@ -2209,7 +2209,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   token; the host reset above; the sign-in token below, where the config
   admits it; **any grant, and any per-agent role's verbs**, which is how a server's only admin comes to hold a role on an
   agent and can still change what a role they hold carries, a person never
-  writing a grant on themselves or a role they hold; and the register verbs
+  writing a grant on themselves or a role they hold, save the one grant Confirm
+  writes, `operator` on the agent they confirmed (section 6.2); and the register verbs
   while they stay host commands. **The identity commands are `person
   bootstrap`, `person token`, `person reset`, `person sign-in-token`, `grant
   add`, `grant remove` and `role set`**, each under the exclusion below, and **the last-admin rule
@@ -2276,7 +2277,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   above, by an operator command on the server's host, authorized as the
   host's register verbs are, by access to the store and the authority's
   directory; no surface can create it. **No person writes a grant whose
-  grantee is themselves**, granting or removing, so an
+  grantee is themselves**, granting or removing, save the one grant Confirm
+  writes, `operator` on the agent they confirmed (section 6.2), so an
   admin cannot widen their own grants and the last admin cannot remove their
   own admin grant; a grant a lone admin needs is the host's to write. **Nor does a person
   write a role they hold a grant of on any agent**, because widening a role
@@ -5152,7 +5154,9 @@ makes one now and New agent does not list one, and nothing is deployed, so no da
 moves.
 
 **The pages are an admin's**, the server-wide admin grant: a setup comes before the register row its pairing writes, so no agent row
-exists for a per-agent role. Every route stands under section 2.13's session gate and
+exists for a per-agent role. The agent's own pages answer a grant on the agent alone
+(section 2.13), so **Confirm grants the person who confirmed `operator` on the paired
+agent** (below), and the Build page's link to the loop page opens for them. Every route stands under section 2.13's session gate and
 `Origin` check, a session whose person holds no live admin grant is refused at every
 route, and every write is an admin write in section 2.13's one order, audited with the
 admin as principal by `session`. Reads are not audited.
@@ -5793,7 +5797,12 @@ holds what the sources held at its commit. Each part's path is relative to the m
 mount, in Hugging Face's layout (`models--<owner>--<name>/snapshots/<commit>/<path>`),
 and its blob is the cache's name for it (section 2.15). The tuple references its setup,
 the decoder's pull and the adapter's where it holds one, the person who confirmed and
-the base's identity row it read, by that row's digest too. **A confirmed setup never
+the base's identity row it read, by that row's digest too. **The same transaction grants
+the person who confirmed `operator` on the paired agent** (the operator's ruling of
+2026-12-02), authored by them and audited as every grant is, a `grant add` whose target
+is the grant, its first record and its `ok` outcome committing with the tuple; where
+they hold a live `operator` grant on the agent already, it writes none. A refused tuple
+grants nothing. **A confirmed setup never
 changes**: a trigger refuses any update or delete of the setup, and any write of its
 model rows, once it is confirmed. A truncation fires no row trigger, so a statement
 trigger refuses a truncation of the model rows while any setup is confirmed, and a
@@ -9922,6 +9931,7 @@ a local address, through the same seam that sets the API's base.
 | Confirm's box members are the report's, typed as section 6.2 lists them, the survey's `image` members named the appliance's version, and Confirm holds naming why while none has arrived or it is refused | perturbation in `src/box_report_tests.rs`, `the_box_members_are_the_reports_typed_as_ruled` and `confirm_reads_the_report_and_holds_naming_why`, and in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, the report of disks laid before pairing standing, a `drives` row read by nothing, the member "virtual machine or host" linking to the Pair page while the setup is open and not once it is confirmed: drop the link, and the confirm page fails; once confirmed, the Pair page shows the machine's kind as text and its post is refused with no record: draw the form, or take the post to the store, and it fails (each measured 2026-11-24); name the row Image version again, and the confirm page fails (measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the tuple written with the members |
 | Confirm writes the tuple only once its transfer's end is landed `done`, answers at once, refuses a link down, a transfer not offered and a post while one runs with no record, and leaves a failed or stale transfer's setup open (section 6.2, steps 1 to 5) | perturbation in `src/confirm_transfer_tests.rs`, over a stand-in for the listener's transfer: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, the transfer held, the post answers 303 to Confirm with the setup open, no tuple and no outcome, the pane drawing each file's bar and re-fetching it with no form, a second post refused with no ask and no record; released `done`, the tuple and an `ok` outcome, and the fragment's `HX-Redirect` to the build page: write the tuple without waiting for the end, check no running transfer before the post's record, or send no redirect, and it fails; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`: a failed file writes no tuple, a `failed` outcome, the page naming the reason with "Confirm again" and no re-fetch, and Confirm again writes the tuple; write the tuple on any landed state, and it fails; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`: refused 503 and 409 naming `admin-con setup pull`, no record, no ask, no row; drop the offer's check, and a record is written; `a_version_moved_during_the_transfer_writes_no_tuple` (each measured 2026-11-29); `a_version_moved_during_the_transfer_writes_no_tuple` and `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not` also read the fragment, which names the refusal, answers 286 and links to the Confirm page, whose form stands; record no refusal on the row, and both fail; `a_stale_page_asks_no_transfer`: a post naming a version the setup no longer holds is refused 409 with no record, no ask and no row; check the version only at the tuple's write, and the transfer is asked (each measured 2026-11-30) |
 | Confirm's tuple write after the transfer re-checks the poster's live admin grant and that they are enabled, not their session (section 6.2, the election of 2026-11-29) | perturbation in `src/confirm_transfer_tests.rs`, `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not`: the poster's session closed while the transfer runs, its end writes the tuple; a second admin's grant withdrawn while theirs runs, its end writes none and its outcome is `failed`; check the session as before, and the first tuple is not written (measured 2026-11-29) |
+| the person whose Confirm writes the tuple holds `operator` on the paired agent from that commit, audited as a grant, never twice, and a refused tuple grants nothing (section 6.2, the operator's ruling of 2026-12-02) | perturbation in `src/confirm_transfer_tests.rs`: `the_person_who_confirms_opens_the_loop_page_the_build_page_links`, over the rig's real listener with the reading surface beside the setup pages, an admin holding no grant on the agent confirms, follows the Build page's link and the loop page answers 200 naming `operator`, the grant authored by them and one `grant add` by the person whose outcome is `ok`; write no grant at Confirm, and the loop page answers 404; `a_grant_held_is_not_granted_again`: a live `operator` grant held before Confirm stays the one, with no `grant add`; drop the check for it, and the tuple is not written; `a_refused_tuple_grants_nothing`: a version moved during the transfer leaves no grant and no `grant add`; write the grant in a transaction of its own before the tuple's, and the grant stands (each measured 2026-12-02) |
 | a kept device that a later report lacks is named on the placement page, status fail, and refused at Confirm, naming the ordinal | perturbation end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the check, and Confirm stands after a report carrying one card with card 1 kept (measured); on the placement page, perturbation in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the note, and card 1 kept and lacking goes unnamed (each measured) |
 | a store that fails to answer the box's reports is a fault, never an absent report | perturbation in `src/setup_place_tests.rs`, `a_store_that_fails_to_answer_is_a_fault_never_an_absent_report`: read a store's error as no report, and the placement page draws its devices held (measured); end to end, the kept source made to read nothing, and the end-to-end test fails (measured) |
 | a drive not mounted and a state drive whose filesystem is under 9 GiB hold Confirm | perturbation in `src/box_report_tests.rs`, `confirm_holds_for_a_drive_not_mounted_naming_it` and `the_state_drive_holds_confirm_under_9_gib_of_filesystem_and_not_at_it`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the unmounted drive's hold, and Confirm stands with the models drive not mounted; hold at the figure, and a filesystem of exactly 9 GiB holds; move the figure a byte lower, and one a byte under it stands; judge at 10 GiB, and a 10 GiB disk's ext4 size of 10464022528 bytes holds (each measured) |

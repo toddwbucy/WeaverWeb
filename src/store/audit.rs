@@ -287,6 +287,33 @@ impl Store {
         Ok(id)
     }
 
+    /// **The first record, inside the act's own transaction**: for an act
+    /// that another act's write carries, so the act, its first record and
+    /// the outcome [`Store::audit_outcome_in`] writes after it commit
+    /// together or not at all. A write that rolls back leaves no record of
+    /// an act that never stood.
+    pub async fn audit_first_in(
+        conn: &mut sqlx::PgConnection,
+        principal: Principal<'_>,
+        target: Target<'_>,
+        action: &str,
+    ) -> anyhow::Result<String> {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO audit (principal, person_id, method, claimed_author, target_kind, \
+             target_id, action) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING audit_id",
+        )
+        .bind(principal.kind())
+        .bind(principal.method())
+        .bind(principal.claimed_author())
+        .bind(target.kind())
+        .bind(target.id())
+        .bind(action)
+        .bind(principal.person_id())
+        .fetch_one(&mut *conn)
+        .await?;
+        Ok(id)
+    }
+
     /// **A first record under the identity its writer drew, in a transaction
     /// that first takes the record's outcome lock** (`store::commit`'s
     /// class, the identity's `hashtext`), held until the transaction ends.

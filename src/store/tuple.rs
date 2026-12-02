@@ -2,6 +2,7 @@
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
 //! conforms: web-a-tuples-adapter-members-are-all-present-or-all-absent
+//! conforms: web-the-person-who-confirms-an-agent-holds-operator-on-it
 //!
 //! **The deployment tuple** (Spec 6.2, migration `0029`): every member the
 //! box is laid from, each read from its source, and Confirm, which writes
@@ -14,7 +15,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 
 use crate::box_report::{BoxMembers, BoxReports, Card};
 use crate::gguf::Header;
@@ -22,7 +23,9 @@ use crate::hugging_face::RepoId;
 use crate::hugging_face::cache::snapshot_path;
 use crate::store::Store;
 use crate::store::admin::{Refusal, grant_authorized};
+use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::commit::commit_with_outcome;
+use crate::store::identity;
 use crate::store::setup::MAX_TOKENS_PER_TURN;
 
 /// **A part as the tuple names it**: its path under the models mount, in
@@ -451,6 +454,8 @@ impl Store {
     /// landed**, it re-checks the admin's live grant and that they are
     /// enabled, and not their session (Spec 6.2, this document's election of
     /// 2026-11-29): the post that asked the transfer checked the session.
+    /// **The same transaction grants the confirming person `operator` on
+    /// the paired agent** where they hold no such grant (Spec 6.2).
     pub async fn confirm(
         &self,
         admin: &str,
@@ -467,7 +472,7 @@ impl Store {
         let Some(row) = sqlx::query(
             "UPDATE agent_setup SET state = 'confirmed', version = version + 1 \
              WHERE setup_id = $1 AND version = $2 AND state = 'open' \
-             RETURNING virtual_machine, context_length, turn_context, devices",
+             RETURNING virtual_machine, context_length, turn_context, devices, agent_id",
         )
         .bind(setup_id)
         .bind(version)
@@ -528,6 +533,17 @@ impl Store {
         .bind(serde_json::to_value(&tuple.box_members)?)
         .execute(&mut *tx)
         .await?;
+        // **The confirming person holds `operator` on the paired agent**
+        // (Spec 6.2), from this commit: the setup pages are the server-wide
+        // admin's, and the agent's pages answer a grant on the agent alone,
+        // so without it the person who confirmed the agent could not open
+        // it. Written here, in the tuple's transaction under the identity
+        // exclusion, so a refused tuple grants nothing and a grant held is
+        // read where no other write can land beside it.
+        let agent: Option<String> = row.get("agent_id");
+        if let Some(agent) = agent.as_deref() {
+            operator_on_confirm(&mut tx, admin, agent).await?;
+        }
         commit_with_outcome(tx, "setup confirm", self, first).await?;
         Ok(Ok(()))
     }
@@ -598,6 +614,60 @@ impl Store {
         };
         Laying::of(&confirmed).map(Some)
     }
+}
+
+/// The role Confirm grants the confirming person on the paired agent.
+pub const CONFIRM_GRANTS: &str = "operator";
+
+/// **`operator` on the agent for the person whose Confirm writes the
+/// tuple** (Spec 6.2), inside the tuple's transaction: where they hold a
+/// live grant of it on the agent already, nothing is written; otherwise
+/// the grant, authored by them, between its own first record and its `ok`
+/// outcome, as every grant is audited (`grant add`, the grant its target,
+/// the person by the session that asked the Confirm), all three committing
+/// with the tuple or not at all. The grant's identity, where one was
+/// written.
+async fn operator_on_confirm(
+    tx: &mut Transaction<'_, Postgres>,
+    person: &str,
+    agent: &str,
+) -> anyhow::Result<Option<String>> {
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND role = $2 \
+         AND agent_id = $3 AND revoked_at IS NULL)",
+    )
+    .bind(person)
+    .bind(CONFIRM_GRANTS)
+    .bind(agent)
+    .fetch_one(&mut **tx)
+    .await?;
+    if held {
+        return Ok(None);
+    }
+    let grant: String = sqlx::query_scalar("SELECT weaver_key('gr')")
+        .fetch_one(&mut **tx)
+        .await?;
+    let first = Store::audit_first_in(
+        tx,
+        Principal::Person {
+            person_id: person,
+            method: PersonMethod::Session,
+        },
+        Target::Grant(&grant),
+        "grant add",
+    )
+    .await?;
+    identity::insert_grant(
+        tx,
+        &grant,
+        person,
+        CONFIRM_GRANTS,
+        Some(agent),
+        Some(person),
+    )
+    .await?;
+    Store::audit_outcome_in(tx, &first).await?;
+    Ok(Some(grant))
 }
 
 impl Laying {

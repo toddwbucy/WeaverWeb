@@ -2277,7 +2277,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   above, by an operator command on the server's host, authorized as the
   host's register verbs are, by access to the store and the authority's
   directory; no surface can create it. **No person writes a grant whose
-  grantee is themselves**, granting or removing, so an
+  grantee is themselves**, granting or removing, save the one grant Confirm
+  writes, `operator` on the agent they confirmed (section 6.2), so an
   admin cannot widen their own grants and the last admin cannot remove their
   own admin grant; a grant a lone admin needs is the host's to write. **Nor does a person
   write a role they hold a grant of on any agent**, because widening a role

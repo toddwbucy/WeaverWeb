@@ -1,0 +1,76 @@
+<!-- @dsCard group="Proofs" height=760 width=1000 subtitle="The board: staged parts, state, the three flow symbols on their lines, the selected object, an untested one and the folded library box" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../components/bundle.css"></head><body>
+<div style="display:grid;grid-template-rows:520px auto;width:960px;margin:20px;border:1px solid var(--line)">
+<section class="board" style="grid-area:auto" aria-label="The board">
+  <div class="board-bar">
+    <span>drag to pan, wheel or pinch to zoom</span>
+    <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
+  </div>
+  <div class="board-view" tabindex="0" aria-label="The board's drawing">
+      <svg class="flow" viewBox="0 0 680 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop: the parts gate and decoder, a state store, a folded library box and four objects">
+            <defs>
+              <pattern id="dotsb" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+              <marker id="arrowb" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+              <marker id="arrow-selectedb" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+            </defs>
+            <rect x="-2000" y="-2000" width="4680" height="4400" fill="url(#dotsb)"/>
+            <!-- staged parts: a box with double side bars -->
+            <rect class="part" x="40" y="132" width="128" height="80"/>
+            <line class="part-bar" x1="50" y1="132" x2="50" y2="212"/><line class="part-bar" x1="158" y1="132" x2="158" y2="212"/>
+            <text class="label" x="104" y="166" text-anchor="middle">gate</text>
+            <text class="id dim" x="104" y="184" text-anchor="middle">staged part</text>
+            <rect class="part" x="400" y="132" width="148" height="80"/>
+            <line class="part-bar" x1="410" y1="132" x2="410" y2="212"/><line class="part-bar" x1="538" y1="132" x2="538" y2="212"/>
+            <text class="label" x="474" y="166" text-anchor="middle">decoder</text>
+            <text class="id dim" x="474" y="184" text-anchor="middle">sample-8b-q4</text>
+            <!-- state: a cylinder -->
+            <path class="state" d="M424 300 v56 a50 12 0 0 0 100 0 v-56 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M424 300 a50 12 0 0 0 100 0"/>
+            <text class="label" x="474" y="338" text-anchor="middle">store</text>
+            <text class="id dim" x="474" y="354" text-anchor="middle">state</text>
+            <!-- the folded library box: a double border all round, a static style until library loops come -->
+            <rect class="library" x="40" y="300" width="160" height="64"/>
+            <rect class="library-inner" x="44" y="304" width="152" height="56"/>
+            <text class="label" x="120" y="328" text-anchor="middle">reply rules</text>
+            <text class="id dim" x="120" y="346" text-anchor="middle">library, folded</text>
+            <!-- objects: one line from end to end with its flow symbol on it -->
+            <g class="object" tabindex="0" role="button" aria-label="object in, in or out, from gate to decoder">
+              <path class="hit" d="M168 156 H400"/>
+              <path class="leg" d="M168 156 H252"/><path class="leg" d="M316 156 H400" marker-end="url(#arrowb)"/>
+              <polygon class="symbol" points="260,145 324,145 316,167 252,167"/>
+              <text class="id" x="288" y="160" text-anchor="middle">in</text>
+            </g>
+            <g class="object" tabindex="0" role="button" aria-label="object out, in or out, from decoder to gate">
+              <path class="hit" d="M400 192 H168"/>
+              <path class="leg" d="M400 192 H324"/><path class="leg" d="M260 192 H168" marker-end="url(#arrowb)"/>
+              <polygon class="symbol" points="260,181 324,181 316,203 252,203"/>
+              <text class="id" x="288" y="196" text-anchor="middle">out</text>
+            </g>
+            <g class="object untested" tabindex="0" role="button" aria-label="object fullness, decision, from decoder to store, its test not passed">
+              <path class="hit" d="M450 212 V296"/>
+              <path class="leg" d="M450 212 V236"/><path class="leg" d="M450 272 V292" marker-end="url(#arrowb)"/>
+              <polygon class="symbol" points="450,236 480,254 450,272 420,254"/>
+              <text class="id" x="372" y="250" text-anchor="end">fullness</text>
+              <text class="id hold" x="372" y="266" text-anchor="end">test not passed</text>
+            </g>
+            <g class="object selected" tabindex="0" role="button" aria-label="object recall, process, from store to decoder, selected">
+              <path class="hit" d="M524 328 H604 V176 H548"/>
+              <path class="leg" d="M524 328 H604 V266"/><path class="leg" d="M604 242 V176 H552" marker-end="url(#arrow-selectedb)"/>
+              <rect class="symbol" x="572" y="242" width="64" height="24"/>
+              <text class="id" x="604" y="258" text-anchor="middle">recall</text>
+            </g>
+          </svg>
+  </div>
+</section>
+<div style="padding:12px;background:var(--panel);border-top:1px solid var(--line)"><div class="loop-pieces" style="grid-template-columns:repeat(8,1fr)">
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>staged part<span class="note read">double side bars</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state<span class="note read">a cylinder</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process<span class="note read">on its line</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision<span class="note read">its if in its Python</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out<span class="note read">on its line</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><g class="object selected"><path class="leg" d="M2 20 H12"/><rect class="symbol" x="12" y="10" width="48" height="20"/><path class="leg" d="M60 20 H70"/></g></svg>selected<span class="note read">line and symbol as one</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><g class="object untested"><path class="leg" d="M2 20 H12"/><polygon class="symbol" points="36,6 60,20 36,34 12,20"/><path class="leg" d="M60 20 H70"/></g></svg>untested<span class="note read">dashed, with its word</span></div>
+<div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="library" x="4" y="6" width="64" height="28"/><rect class="library-inner" x="7" y="9" width="58" height="22"/></svg>library, folded<span class="note read">static, not in January</span></div>
+</div></div>
+</div>
+</body></html>

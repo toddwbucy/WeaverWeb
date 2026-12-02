@@ -95,4 +95,9 @@
   --control-h: 32px;
   --control-h-verb: 36px;
   --content-w: 1180px;
+  --loop-left-w: 288px;
+  --loop-right-w: 360px;
+  --loop-left-w-narrow: 232px;
+  --loop-right-w-narrow: 288px;
+  --loop-strip-h: 232px;
 }

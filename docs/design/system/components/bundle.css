@@ -141,6 +141,143 @@ label { font-size: 12.6px; font-weight: 500; color: var(--dim); }
 .diagram .grid-line { stroke: var(--line-soft); }
 .diagram .hatch { fill: url(#hatch); }
 
+/* ---- the Loop page: five regions, the board the only one that pans and zooms ---- */
+/* The page is a container, so its collapse follows its own width and a preview can draw
+   each step side by side. Its grid fills the window under the masthead's two rows and
+   the rail, and the side columns scroll within themselves (LoopPage). */
+.loop-page { container: loop / inline-size; }
+.loop-grid { position: relative; display: grid; height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h)); min-height: 560px;
+  grid-template-columns: var(--loop-left-w) minmax(0, 1fr) var(--loop-right-w);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "head head head" "left board right" "left strip right"; }
+.loop-grid > * { min-width: 0; min-height: 0; }
+.loop-head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); }
+.loop-head h1 { margin: 0; font: var(--type-title); }
+.loop-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.loop-head .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.loop-left, .loop-right { display: grid; align-content: start; overflow-y: auto; background: var(--panel); }
+.loop-left { grid-area: left; border-right: 1px solid var(--line); }
+.loop-right { grid-area: right; border-left: 1px solid var(--line); }
+
+/* A box in a side column: a details element, so it folds to its header with no script.
+   Its header is a pane's header; its fold is a word, since the grammar draws no glyph. */
+.loop-box { border-bottom: 1px solid var(--line); }
+.loop-box > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  background: var(--inset); cursor: pointer; list-style: none; font: var(--type-pane-title); }
+.loop-box > summary::-webkit-details-marker { display: none; }
+.loop-box > summary::after { content: "show"; margin-left: auto; font: var(--type-label); font-weight: 400; color: var(--dim); }
+.loop-box[open] > summary::after { content: "fold"; }
+.loop-box[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.loop-box > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.loop-box > .body { padding: var(--space-3); display: grid; gap: var(--space-2); }
+.loop-box > .body.flush { padding: 0; }
+.loop-box > .body > p { margin: 0; }
+.loop-box table { font-size: 12.6px; }
+.loop-box pre.raw { border-top: 0; overflow-x: auto; white-space: pre; }
+/* The system prompt's box: a field the operator drops the prompt's text on, its border
+   dashed until the text is there and drawn in the accent while a drag is over it. */
+.loop-drop { display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--bg); }
+.loop-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.loop-drop textarea { width: 100%; min-height: 8lh; resize: vertical; }
+/* The pieces box: each staged part and each flow symbol as a swatch. */
+.loop-pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-2); }
+.loop-piece { display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm); background: var(--bg); font: var(--type-pill); color: var(--fg); text-align: center; }
+.loop-piece svg { display: block; width: 72px; height: 40px; }
+
+/* The bottom strip: Claude Code and Talk to the agent, two tabs over one log and one composer. */
+.loop-strip { grid-area: strip; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: var(--loop-strip-h);
+  background: var(--panel); border-top: 1px solid var(--line); }
+.strip-tabs { display: flex; gap: var(--space-5); padding: 0 var(--space-3); border-bottom: 1px solid var(--line-soft); background: var(--inset); font: var(--type-nav); }
+.strip-tabs a { color: var(--dim); text-decoration: none; padding: var(--space-2) 0; border-bottom: 2px solid transparent; }
+.strip-tabs a.here { color: var(--fg); border-bottom-color: var(--accent); }
+.strip-tabs .source { margin-left: auto; align-self: center; color: var(--dim); font-size: 12.6px; }
+.strip-log { margin: 0; padding: var(--space-2) var(--space-3); list-style: none; overflow-y: auto; display: grid; align-content: start; gap: var(--space-2); font: var(--type-cell); }
+.strip-log li { display: grid; grid-template-columns: 9em 1fr; gap: var(--space-3); }
+.strip-log li > b { font: var(--type-label); color: var(--dim); }
+.strip-log pre { margin: 0; font: var(--type-id); white-space: pre-wrap; overflow-wrap: anywhere; }
+.strip-compose { display: flex; gap: var(--space-2); align-items: end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); }
+.strip-compose textarea { flex: 1; min-height: 2lh; resize: vertical; }
+
+/* ---- the board: the region that pans and zooms, and the flow vocabulary drawn in it ---- */
+/* Its bar holds the view's own controls, and nothing floats over the drawing. Pan and zoom
+   are the drawing's viewBox, moved by the board's script. The view keeps touch's drag and
+   pinch from the browser here and the script cancels the wheel's default in it, so nothing
+   outside it scrolls or zooms (Board). */
+.board { grid-area: board; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); }
+.board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line-soft); background: var(--panel); font-size: 12.6px; color: var(--dim); }
+.board-bar button { height: 28px; font-size: 12.6px; }
+.board-bar .zoom { font: var(--type-id); color: var(--fg); min-width: 4.5em; text-align: right; }
+.board-bar .right { margin-left: auto; display: flex; gap: var(--space-2); align-items: center; }
+.board-view { position: relative; overflow: hidden; touch-action: none; overscroll-behavior: contain; cursor: grab; }
+.board-view.panning { cursor: grabbing; }
+.board-view > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.board-view:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* The flow vocabulary, one set of rules for the board and the pieces box's swatches. A
+   staged part is a box with double side bars; state is a cylinder; an object is one line
+   from end to end with its flow symbol on it, process, decision or in or out, selected as
+   one; the folded library box has a double border all round. */
+svg.flow { font-family: var(--font-sans); }
+svg.flow .grid-dot { fill: var(--line); }
+svg.flow .part { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg.flow .part-bar { stroke: var(--fg); stroke-width: 1.5; }
+svg.flow .state { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; }
+svg.flow .state-rim { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+svg.flow .library { fill: var(--panel); stroke: var(--fg); stroke-width: 1; }
+svg.flow .library-inner { fill: none; stroke: var(--fg); stroke-width: 1; }
+svg.flow .label { font: 600 12.6px var(--font-sans); fill: var(--fg); }
+svg.flow .id { font: 400 11.7px var(--font-mono); fill: var(--fg); }
+svg.flow .dim { fill: var(--dim); }
+svg.flow .hold { fill: var(--hold); }
+svg.flow .object { cursor: pointer; }
+svg.flow .leg { fill: none; stroke: var(--dim); stroke-width: 1.5; }
+svg.flow .object .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+svg.flow .symbol { fill: var(--panel); stroke: var(--dim); stroke-width: 1.5; }
+svg.flow .object:hover .leg, svg.flow .object:hover .symbol { stroke: var(--fg); }
+svg.flow .object.selected .leg, svg.flow .object.selected .symbol { stroke: var(--accent); stroke-width: 2; }
+svg.flow .object.selected .symbol { fill: var(--accent-soft); }
+svg.flow .object.untested .leg { stroke-dasharray: 4 3; }
+svg.flow .object:focus { outline: none; }
+svg.flow .object:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+svg.flow .arrow { fill: var(--dim); }
+svg.flow .arrow.selected { fill: var(--accent); }
+
+/* ---- the Loop page's collapse: narrow side columns, then drawers, then one column ---- */
+@container loop (max-width: 1399px) {
+  .loop-grid { grid-template-columns: var(--loop-left-w-narrow) minmax(0, 1fr) var(--loop-right-w-narrow); }
+}
+/* Drawers: the board and the strip take the width; each side column opens over the board's
+   edge from its toggle in the head, a checkbox in a label, so it opens with no script and its
+   toggle stays in reach while it is open. */
+.drawer-toggle { display: none; }
+.drawer-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+@container loop (max-width: 1099px) {
+  .loop-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "board" "strip"; }
+  .drawer-toggle { display: inline-flex; align-items: center; height: 28px; padding: 0 var(--space-3); border: 1px solid var(--line);
+    border-radius: var(--radius-sm); background: var(--inset); color: var(--fg); cursor: pointer; font-size: 12.6px; font-weight: 400; }
+  .drawer-toggle:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .drawer-toggle:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .loop-left, .loop-right { display: none; grid-row: 2 / 4; grid-column: 1; z-index: 1; width: min(var(--loop-right-w-narrow), 85%); }
+  .loop-left { justify-self: start; }
+  .loop-right { justify-self: end; }
+  .loop-grid:has(.drawer-toggle.left input:checked) .loop-left,
+  .loop-grid:has(.drawer-toggle.right input:checked) .loop-right { display: grid; }
+}
+/* One column at 760px, as every served page: the head, the left column's boxes, the board
+   at a fixed height, the strip, the right column; the page scrolls and the drawers are blocks. */
+@container loop (max-width: 760px) {
+  .loop-grid { height: auto; min-height: 0; grid-template-areas: "head" "left" "board" "strip" "right";
+    grid-template-rows: auto auto minmax(360px, 60vh) auto auto; }
+  .loop-grid .loop-left, .loop-grid .loop-right { display: grid; width: auto; overflow-y: visible; border-left: 0; border-right: 0; }
+  .loop-grid .loop-left { grid-area: left; }
+  .loop-grid .loop-right { grid-area: right; }
+  .drawer-toggle { display: none; }
+  .loop-head .actions { margin-left: 0; }
+}
+
 /* ---- served surfaces: rules the served pages need that no preview draws ---- */
 /* The page's title and lede (Workspace): the title in the title type, the lede in dim. */
 .workspace > h1 { margin: 0 0 var(--space-1); font: var(--type-title); }

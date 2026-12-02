@@ -1,0 +1,547 @@
+<!-- @dsCard group="Layout" height=2200 width=1480 subtitle="The Loop page at widescreen, then its collapse: narrow side columns, drawers, one column at 760px" -->
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../components/bundle.css"></head><body>
+<p class="note read" style="margin:16px 20px 8px">Widescreen, 1440px: the five regions, the side columns fixed.</p>
+<div class="loop-page" style="width:1440px;margin:0 20px;border:1px solid var(--line)">
+  <div class="loop-grid" style="height:820px">
+    <header class="loop-head">
+      <h1>hb-01</h1>
+      <span class="status hold">in maintenance</span>
+      <span class="tuple"><span class="pill">sample-8b-q4</span><span class="pill">cuda:0</span><span class="pill">store sqlite</span><span class="pill">adapter none</span></span>
+      <label class="drawer-toggle left"><input type="checkbox">Pieces</label><label class="drawer-toggle right"><input type="checkbox">Objects</label>
+      <span class="actions"><button type="button">Run end to end</button><button type="button" class="verb primary">Apply and reload</button></span>
+    </header>
+    <aside class="loop-left" aria-label="What was declared">
+      <details class="loop-box" open>
+        <summary>Deployment record <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>decoder</th><td class="mono">sample-8b-q4</td></tr>
+          <tr><th>placement</th><td class="mono">cuda:0</td></tr>
+          <tr><th>store</th><td class="mono">sqlite</td></tr>
+          <tr><th>adapter</th><td><span class="absent">none</span></td></tr>
+          <tr><th>confirmed</th><td class="mono">2026-12-01 14:02 UTC</td></tr>
+        </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>System prompt <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <div class="loop-drop"><label for="prompt-w">Drop the system prompt's text here, or paste it</label><textarea id="prompt-w" rows="4">You are hb-01. Answer in plain sentences.</textarea></div>
+          <p class="note read">Loaded with the assembled loop file.</p>
+        </div>
+      </details>
+      <details class="loop-box" open>
+        <summary>Pieces <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <label>staged at Confirm</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>store</div>
+          </div>
+          <label>flow symbols</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+          </div>
+        </div>
+      </details>
+    </aside>
+    <section class="board" aria-label="The board">
+      <div class="board-bar">
+        <span>drag to pan, wheel or pinch to zoom</span>
+        <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
+      </div>
+      <div class="board-view" tabindex="0" aria-label="The board's drawing">
+          <svg class="flow" viewBox="0 0 680 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop: the parts gate and decoder, a state store and four objects">
+            <defs>
+              <pattern id="dotsw" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+              <marker id="arroww" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+              <marker id="arrow-selectedw" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+            </defs>
+            <rect x="-2000" y="-2000" width="4680" height="4400" fill="url(#dotsw)"/>
+            <!-- staged parts: a box with double side bars -->
+            <rect class="part" x="40" y="132" width="128" height="80"/>
+            <line class="part-bar" x1="50" y1="132" x2="50" y2="212"/><line class="part-bar" x1="158" y1="132" x2="158" y2="212"/>
+            <text class="label" x="104" y="166" text-anchor="middle">gate</text>
+            <text class="id dim" x="104" y="184" text-anchor="middle">staged part</text>
+            <rect class="part" x="400" y="132" width="148" height="80"/>
+            <line class="part-bar" x1="410" y1="132" x2="410" y2="212"/><line class="part-bar" x1="538" y1="132" x2="538" y2="212"/>
+            <text class="label" x="474" y="166" text-anchor="middle">decoder</text>
+            <text class="id dim" x="474" y="184" text-anchor="middle">sample-8b-q4</text>
+            <!-- state: a cylinder -->
+            <path class="state" d="M424 300 v56 a50 12 0 0 0 100 0 v-56 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M424 300 a50 12 0 0 0 100 0"/>
+            <text class="label" x="474" y="338" text-anchor="middle">store</text>
+            <text class="id dim" x="474" y="354" text-anchor="middle">state</text>
+            <!-- objects: one line from end to end with its flow symbol on it -->
+            <g class="object" tabindex="0" role="button" aria-label="object in, in or out, from gate to decoder">
+              <path class="hit" d="M168 156 H400"/>
+              <path class="leg" d="M168 156 H252"/><path class="leg" d="M316 156 H400" marker-end="url(#arroww)"/>
+              <polygon class="symbol" points="260,145 324,145 316,167 252,167"/>
+              <text class="id" x="288" y="160" text-anchor="middle">in</text>
+            </g>
+            <g class="object" tabindex="0" role="button" aria-label="object out, in or out, from decoder to gate">
+              <path class="hit" d="M400 192 H168"/>
+              <path class="leg" d="M400 192 H324"/><path class="leg" d="M260 192 H168" marker-end="url(#arroww)"/>
+              <polygon class="symbol" points="260,181 324,181 316,203 252,203"/>
+              <text class="id" x="288" y="196" text-anchor="middle">out</text>
+            </g>
+            <g class="object untested" tabindex="0" role="button" aria-label="object fullness, decision, from decoder to store, its test not passed">
+              <path class="hit" d="M450 212 V296"/>
+              <path class="leg" d="M450 212 V236"/><path class="leg" d="M450 272 V292" marker-end="url(#arroww)"/>
+              <polygon class="symbol" points="450,236 480,254 450,272 420,254"/>
+              <text class="id" x="372" y="250" text-anchor="end">fullness</text>
+              <text class="id hold" x="372" y="266" text-anchor="end">test not passed</text>
+            </g>
+            <g class="object selected" tabindex="0" role="button" aria-label="object recall, process, from store to decoder, selected">
+              <path class="hit" d="M524 328 H604 V176 H548"/>
+              <path class="leg" d="M524 328 H604 V266"/><path class="leg" d="M604 242 V176 H552" marker-end="url(#arrow-selectedw)"/>
+              <rect class="symbol" x="572" y="242" width="64" height="24"/>
+              <text class="id" x="604" y="258" text-anchor="middle">recall</text>
+            </g>
+          </svg>
+      </div>
+    </section>
+    <section class="loop-strip" aria-label="Claude Code and the agent">
+      <nav class="strip-tabs"><a href="#" class="here">Claude Code</a><a href="#">Talk to the agent</a><span class="source">drafts an object and its test</span></nav>
+      <ol class="strip-log">
+        <li><b>you</b><span>Write an object that recalls the last four turns before the decoder answers.</span></li>
+        <li><b>Claude Code</b><pre>wrote recall.py and test_recall.py
+test_recall.py passed</pre></li>
+      </ol>
+      <form class="strip-compose"><textarea rows="2" aria-label="To Claude Code"></textarea><button type="button" class="primary">Send</button></form>
+    </section>
+    <aside class="loop-right" aria-label="The objects">
+      <details class="loop-box" open>
+        <summary>Objects <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table>
+          <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">in</span><span class="note read">in or out</span></td><td class="mono">seated</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">out</span><span class="note read">in or out</span></td><td class="mono">turn</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">recall</span><span class="note read">process</span></td><td class="mono">recall</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">fullness</span><span class="note read">decision</span></td><td class="mono">fullness, flush</td><td><span class="status hold">not passed</span></td></tr>
+          </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>recall <span class="pill">process</span> <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>legs</th><td class="mono">store to decoder</td></tr>
+          <tr><th>hash</th><td class="mono">sha256 4be1c09d...</td></tr>
+          <tr><th>test</th><td><span class="status ok">passed</span> <span class="mono">test_recall.py</span></td></tr>
+        </tbody></table>
+<pre class="raw">def recall(board, text):
+    return board.recall(4)</pre></div>
+      </details>
+    </aside>
+  </div>
+</div>
+<p class="note read" style="margin:24px 20px 8px">1200px: the side columns narrow.</p>
+<div class="loop-page" style="width:1200px;margin:0 20px;border:1px solid var(--line)">
+  <div class="loop-grid" style="height:600px">
+    <header class="loop-head">
+      <h1>hb-01</h1>
+      <span class="status hold">in maintenance</span>
+      <span class="tuple"><span class="pill">sample-8b-q4</span><span class="pill">cuda:0</span><span class="pill">store sqlite</span><span class="pill">adapter none</span></span>
+      <label class="drawer-toggle left"><input type="checkbox">Pieces</label><label class="drawer-toggle right"><input type="checkbox">Objects</label>
+      <span class="actions"><button type="button">Run end to end</button><button type="button" class="verb primary">Apply and reload</button></span>
+    </header>
+    <aside class="loop-left" aria-label="What was declared">
+      <details class="loop-box" open>
+        <summary>Deployment record <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>decoder</th><td class="mono">sample-8b-q4</td></tr>
+          <tr><th>placement</th><td class="mono">cuda:0</td></tr>
+          <tr><th>store</th><td class="mono">sqlite</td></tr>
+          <tr><th>adapter</th><td><span class="absent">none</span></td></tr>
+          <tr><th>confirmed</th><td class="mono">2026-12-01 14:02 UTC</td></tr>
+        </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>System prompt <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <div class="loop-drop"><label for="prompt-n">Drop the system prompt's text here, or paste it</label><textarea id="prompt-n" rows="4">You are hb-01. Answer in plain sentences.</textarea></div>
+          <p class="note read">Loaded with the assembled loop file.</p>
+        </div>
+      </details>
+      <details class="loop-box" open>
+        <summary>Pieces <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <label>staged at Confirm</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>store</div>
+          </div>
+          <label>flow symbols</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+          </div>
+        </div>
+      </details>
+    </aside>
+    <section class="board" aria-label="The board">
+      <div class="board-bar">
+        <span>drag to pan, wheel or pinch to zoom</span>
+        <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
+      </div>
+      <div class="board-view" tabindex="0" aria-label="The board's drawing">
+          <svg class="flow" viewBox="0 0 680 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop: the parts gate and decoder, a state store and four objects">
+            <defs>
+              <pattern id="dotsn" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+              <marker id="arrown" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+              <marker id="arrow-selectedn" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+            </defs>
+            <rect x="-2000" y="-2000" width="4680" height="4400" fill="url(#dotsn)"/>
+            <!-- staged parts: a box with double side bars -->
+            <rect class="part" x="40" y="132" width="128" height="80"/>
+            <line class="part-bar" x1="50" y1="132" x2="50" y2="212"/><line class="part-bar" x1="158" y1="132" x2="158" y2="212"/>
+            <text class="label" x="104" y="166" text-anchor="middle">gate</text>
+            <text class="id dim" x="104" y="184" text-anchor="middle">staged part</text>
+            <rect class="part" x="400" y="132" width="148" height="80"/>
+            <line class="part-bar" x1="410" y1="132" x2="410" y2="212"/><line class="part-bar" x1="538" y1="132" x2="538" y2="212"/>
+            <text class="label" x="474" y="166" text-anchor="middle">decoder</text>
+            <text class="id dim" x="474" y="184" text-anchor="middle">sample-8b-q4</text>
+            <!-- state: a cylinder -->
+            <path class="state" d="M424 300 v56 a50 12 0 0 0 100 0 v-56 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M424 300 a50 12 0 0 0 100 0"/>
+            <text class="label" x="474" y="338" text-anchor="middle">store</text>
+            <text class="id dim" x="474" y="354" text-anchor="middle">state</text>
+            <!-- objects: one line from end to end with its flow symbol on it -->
+            <g class="object" tabindex="0" role="button" aria-label="object in, in or out, from gate to decoder">
+              <path class="hit" d="M168 156 H400"/>
+              <path class="leg" d="M168 156 H252"/><path class="leg" d="M316 156 H400" marker-end="url(#arrown)"/>
+              <polygon class="symbol" points="260,145 324,145 316,167 252,167"/>
+              <text class="id" x="288" y="160" text-anchor="middle">in</text>
+            </g>
+            <g class="object" tabindex="0" role="button" aria-label="object out, in or out, from decoder to gate">
+              <path class="hit" d="M400 192 H168"/>
+              <path class="leg" d="M400 192 H324"/><path class="leg" d="M260 192 H168" marker-end="url(#arrown)"/>
+              <polygon class="symbol" points="260,181 324,181 316,203 252,203"/>
+              <text class="id" x="288" y="196" text-anchor="middle">out</text>
+            </g>
+            <g class="object untested" tabindex="0" role="button" aria-label="object fullness, decision, from decoder to store, its test not passed">
+              <path class="hit" d="M450 212 V296"/>
+              <path class="leg" d="M450 212 V236"/><path class="leg" d="M450 272 V292" marker-end="url(#arrown)"/>
+              <polygon class="symbol" points="450,236 480,254 450,272 420,254"/>
+              <text class="id" x="372" y="250" text-anchor="end">fullness</text>
+              <text class="id hold" x="372" y="266" text-anchor="end">test not passed</text>
+            </g>
+            <g class="object selected" tabindex="0" role="button" aria-label="object recall, process, from store to decoder, selected">
+              <path class="hit" d="M524 328 H604 V176 H548"/>
+              <path class="leg" d="M524 328 H604 V266"/><path class="leg" d="M604 242 V176 H552" marker-end="url(#arrow-selectedn)"/>
+              <rect class="symbol" x="572" y="242" width="64" height="24"/>
+              <text class="id" x="604" y="258" text-anchor="middle">recall</text>
+            </g>
+          </svg>
+      </div>
+    </section>
+    <section class="loop-strip" aria-label="Claude Code and the agent">
+      <nav class="strip-tabs"><a href="#" class="here">Claude Code</a><a href="#">Talk to the agent</a><span class="source">drafts an object and its test</span></nav>
+      <ol class="strip-log">
+        <li><b>you</b><span>Write an object that recalls the last four turns before the decoder answers.</span></li>
+        <li><b>Claude Code</b><pre>wrote recall.py and test_recall.py
+test_recall.py passed</pre></li>
+      </ol>
+      <form class="strip-compose"><textarea rows="2" aria-label="To Claude Code"></textarea><button type="button" class="primary">Send</button></form>
+    </section>
+    <aside class="loop-right" aria-label="The objects">
+      <details class="loop-box" open>
+        <summary>Objects <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table>
+          <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">in</span><span class="note read">in or out</span></td><td class="mono">seated</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">out</span><span class="note read">in or out</span></td><td class="mono">turn</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">recall</span><span class="note read">process</span></td><td class="mono">recall</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">fullness</span><span class="note read">decision</span></td><td class="mono">fullness, flush</td><td><span class="status hold">not passed</span></td></tr>
+          </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>recall <span class="pill">process</span> <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>legs</th><td class="mono">store to decoder</td></tr>
+          <tr><th>hash</th><td class="mono">sha256 4be1c09d...</td></tr>
+          <tr><th>test</th><td><span class="status ok">passed</span> <span class="mono">test_recall.py</span></td></tr>
+        </tbody></table>
+<pre class="raw">def recall(board, text):
+    return board.recall(4)</pre></div>
+      </details>
+    </aside>
+  </div>
+</div>
+<p class="note read" style="margin:24px 20px 8px">960px: the side columns are drawers, opened from the head; here the left one is open.</p>
+<div class="loop-page" style="width:960px;margin:0 20px;border:1px solid var(--line)">
+  <div class="loop-grid" style="height:600px">
+    <header class="loop-head">
+      <h1>hb-01</h1>
+      <span class="status hold">in maintenance</span>
+      <span class="tuple"><span class="pill">sample-8b-q4</span><span class="pill">cuda:0</span><span class="pill">store sqlite</span><span class="pill">adapter none</span></span>
+      <label class="drawer-toggle left"><input type="checkbox" checked>Pieces</label><label class="drawer-toggle right"><input type="checkbox">Objects</label>
+      <span class="actions"><button type="button">Run end to end</button><button type="button" class="verb primary">Apply and reload</button></span>
+    </header>
+    <aside class="loop-left" aria-label="What was declared">
+      <details class="loop-box" open>
+        <summary>Deployment record <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>decoder</th><td class="mono">sample-8b-q4</td></tr>
+          <tr><th>placement</th><td class="mono">cuda:0</td></tr>
+          <tr><th>store</th><td class="mono">sqlite</td></tr>
+          <tr><th>adapter</th><td><span class="absent">none</span></td></tr>
+          <tr><th>confirmed</th><td class="mono">2026-12-01 14:02 UTC</td></tr>
+        </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>System prompt <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <div class="loop-drop"><label for="prompt-d">Drop the system prompt's text here, or paste it</label><textarea id="prompt-d" rows="4">You are hb-01. Answer in plain sentences.</textarea></div>
+          <p class="note read">Loaded with the assembled loop file.</p>
+        </div>
+      </details>
+      <details class="loop-box" open>
+        <summary>Pieces <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <label>staged at Confirm</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>store</div>
+          </div>
+          <label>flow symbols</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+          </div>
+        </div>
+      </details>
+    </aside>
+    <section class="board" aria-label="The board">
+      <div class="board-bar">
+        <span>drag to pan, wheel or pinch to zoom</span>
+        <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
+      </div>
+      <div class="board-view" tabindex="0" aria-label="The board's drawing">
+          <svg class="flow" viewBox="0 0 680 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop: the parts gate and decoder, a state store and four objects">
+            <defs>
+              <pattern id="dotsd" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+              <marker id="arrowd" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+              <marker id="arrow-selectedd" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+            </defs>
+            <rect x="-2000" y="-2000" width="4680" height="4400" fill="url(#dotsd)"/>
+            <!-- staged parts: a box with double side bars -->
+            <rect class="part" x="40" y="132" width="128" height="80"/>
+            <line class="part-bar" x1="50" y1="132" x2="50" y2="212"/><line class="part-bar" x1="158" y1="132" x2="158" y2="212"/>
+            <text class="label" x="104" y="166" text-anchor="middle">gate</text>
+            <text class="id dim" x="104" y="184" text-anchor="middle">staged part</text>
+            <rect class="part" x="400" y="132" width="148" height="80"/>
+            <line class="part-bar" x1="410" y1="132" x2="410" y2="212"/><line class="part-bar" x1="538" y1="132" x2="538" y2="212"/>
+            <text class="label" x="474" y="166" text-anchor="middle">decoder</text>
+            <text class="id dim" x="474" y="184" text-anchor="middle">sample-8b-q4</text>
+            <!-- state: a cylinder -->
+            <path class="state" d="M424 300 v56 a50 12 0 0 0 100 0 v-56 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M424 300 a50 12 0 0 0 100 0"/>
+            <text class="label" x="474" y="338" text-anchor="middle">store</text>
+            <text class="id dim" x="474" y="354" text-anchor="middle">state</text>
+            <!-- objects: one line from end to end with its flow symbol on it -->
+            <g class="object" tabindex="0" role="button" aria-label="object in, in or out, from gate to decoder">
+              <path class="hit" d="M168 156 H400"/>
+              <path class="leg" d="M168 156 H252"/><path class="leg" d="M316 156 H400" marker-end="url(#arrowd)"/>
+              <polygon class="symbol" points="260,145 324,145 316,167 252,167"/>
+              <text class="id" x="288" y="160" text-anchor="middle">in</text>
+            </g>
+            <g class="object" tabindex="0" role="button" aria-label="object out, in or out, from decoder to gate">
+              <path class="hit" d="M400 192 H168"/>
+              <path class="leg" d="M400 192 H324"/><path class="leg" d="M260 192 H168" marker-end="url(#arrowd)"/>
+              <polygon class="symbol" points="260,181 324,181 316,203 252,203"/>
+              <text class="id" x="288" y="196" text-anchor="middle">out</text>
+            </g>
+            <g class="object untested" tabindex="0" role="button" aria-label="object fullness, decision, from decoder to store, its test not passed">
+              <path class="hit" d="M450 212 V296"/>
+              <path class="leg" d="M450 212 V236"/><path class="leg" d="M450 272 V292" marker-end="url(#arrowd)"/>
+              <polygon class="symbol" points="450,236 480,254 450,272 420,254"/>
+              <text class="id" x="372" y="250" text-anchor="end">fullness</text>
+              <text class="id hold" x="372" y="266" text-anchor="end">test not passed</text>
+            </g>
+            <g class="object selected" tabindex="0" role="button" aria-label="object recall, process, from store to decoder, selected">
+              <path class="hit" d="M524 328 H604 V176 H548"/>
+              <path class="leg" d="M524 328 H604 V266"/><path class="leg" d="M604 242 V176 H552" marker-end="url(#arrow-selectedd)"/>
+              <rect class="symbol" x="572" y="242" width="64" height="24"/>
+              <text class="id" x="604" y="258" text-anchor="middle">recall</text>
+            </g>
+          </svg>
+      </div>
+    </section>
+    <section class="loop-strip" aria-label="Claude Code and the agent">
+      <nav class="strip-tabs"><a href="#" class="here">Claude Code</a><a href="#">Talk to the agent</a><span class="source">drafts an object and its test</span></nav>
+      <ol class="strip-log">
+        <li><b>you</b><span>Write an object that recalls the last four turns before the decoder answers.</span></li>
+        <li><b>Claude Code</b><pre>wrote recall.py and test_recall.py
+test_recall.py passed</pre></li>
+      </ol>
+      <form class="strip-compose"><textarea rows="2" aria-label="To Claude Code"></textarea><button type="button" class="primary">Send</button></form>
+    </section>
+    <aside class="loop-right" aria-label="The objects">
+      <details class="loop-box" open>
+        <summary>Objects <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table>
+          <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">in</span><span class="note read">in or out</span></td><td class="mono">seated</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">out</span><span class="note read">in or out</span></td><td class="mono">turn</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">recall</span><span class="note read">process</span></td><td class="mono">recall</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">fullness</span><span class="note read">decision</span></td><td class="mono">fullness, flush</td><td><span class="status hold">not passed</span></td></tr>
+          </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>recall <span class="pill">process</span> <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>legs</th><td class="mono">store to decoder</td></tr>
+          <tr><th>hash</th><td class="mono">sha256 4be1c09d...</td></tr>
+          <tr><th>test</th><td><span class="status ok">passed</span> <span class="mono">test_recall.py</span></td></tr>
+        </tbody></table>
+<pre class="raw">def recall(board, text):
+    return board.recall(4)</pre></div>
+      </details>
+    </aside>
+  </div>
+</div>
+<p class="note read" style="margin:24px 20px 8px">720px: one column, the boxes in order, the board at a fixed height.</p>
+<div class="loop-page" style="width:720px;margin:0 20px 24px;border:1px solid var(--line)">
+  <div class="loop-grid">
+    <header class="loop-head">
+      <h1>hb-01</h1>
+      <span class="status hold">in maintenance</span>
+      <span class="tuple"><span class="pill">sample-8b-q4</span><span class="pill">cuda:0</span><span class="pill">store sqlite</span><span class="pill">adapter none</span></span>
+      <label class="drawer-toggle left"><input type="checkbox">Pieces</label><label class="drawer-toggle right"><input type="checkbox">Objects</label>
+      <span class="actions"><button type="button">Run end to end</button><button type="button" class="verb primary">Apply and reload</button></span>
+    </header>
+    <aside class="loop-left" aria-label="What was declared">
+      <details class="loop-box" open>
+        <summary>Deployment record <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>decoder</th><td class="mono">sample-8b-q4</td></tr>
+          <tr><th>placement</th><td class="mono">cuda:0</td></tr>
+          <tr><th>store</th><td class="mono">sqlite</td></tr>
+          <tr><th>adapter</th><td><span class="absent">none</span></td></tr>
+          <tr><th>confirmed</th><td class="mono">2026-12-01 14:02 UTC</td></tr>
+        </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>System prompt <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <div class="loop-drop"><label for="prompt-o">Drop the system prompt's text here, or paste it</label><textarea id="prompt-o" rows="4">You are hb-01. Answer in plain sentences.</textarea></div>
+          <p class="note read">Loaded with the assembled loop file.</p>
+        </div>
+      </details>
+      <details class="loop-box" open>
+        <summary>Pieces <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body">
+          <label>staged at Confirm</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>store</div>
+          </div>
+          <label>flow symbols</label>
+          <div class="loop-pieces">
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+            <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+          </div>
+        </div>
+      </details>
+    </aside>
+    <section class="board" aria-label="The board">
+      <div class="board-bar">
+        <span>drag to pan, wheel or pinch to zoom</span>
+        <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
+      </div>
+      <div class="board-view" tabindex="0" aria-label="The board's drawing">
+          <svg class="flow" viewBox="0 0 680 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop: the parts gate and decoder, a state store and four objects">
+            <defs>
+              <pattern id="dotso" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+              <marker id="arrowo" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+              <marker id="arrow-selectedo" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+            </defs>
+            <rect x="-2000" y="-2000" width="4680" height="4400" fill="url(#dotso)"/>
+            <!-- staged parts: a box with double side bars -->
+            <rect class="part" x="40" y="132" width="128" height="80"/>
+            <line class="part-bar" x1="50" y1="132" x2="50" y2="212"/><line class="part-bar" x1="158" y1="132" x2="158" y2="212"/>
+            <text class="label" x="104" y="166" text-anchor="middle">gate</text>
+            <text class="id dim" x="104" y="184" text-anchor="middle">staged part</text>
+            <rect class="part" x="400" y="132" width="148" height="80"/>
+            <line class="part-bar" x1="410" y1="132" x2="410" y2="212"/><line class="part-bar" x1="538" y1="132" x2="538" y2="212"/>
+            <text class="label" x="474" y="166" text-anchor="middle">decoder</text>
+            <text class="id dim" x="474" y="184" text-anchor="middle">sample-8b-q4</text>
+            <!-- state: a cylinder -->
+            <path class="state" d="M424 300 v56 a50 12 0 0 0 100 0 v-56 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M424 300 a50 12 0 0 0 100 0"/>
+            <text class="label" x="474" y="338" text-anchor="middle">store</text>
+            <text class="id dim" x="474" y="354" text-anchor="middle">state</text>
+            <!-- objects: one line from end to end with its flow symbol on it -->
+            <g class="object" tabindex="0" role="button" aria-label="object in, in or out, from gate to decoder">
+              <path class="hit" d="M168 156 H400"/>
+              <path class="leg" d="M168 156 H252"/><path class="leg" d="M316 156 H400" marker-end="url(#arrowo)"/>
+              <polygon class="symbol" points="260,145 324,145 316,167 252,167"/>
+              <text class="id" x="288" y="160" text-anchor="middle">in</text>
+            </g>
+            <g class="object" tabindex="0" role="button" aria-label="object out, in or out, from decoder to gate">
+              <path class="hit" d="M400 192 H168"/>
+              <path class="leg" d="M400 192 H324"/><path class="leg" d="M260 192 H168" marker-end="url(#arrowo)"/>
+              <polygon class="symbol" points="260,181 324,181 316,203 252,203"/>
+              <text class="id" x="288" y="196" text-anchor="middle">out</text>
+            </g>
+            <g class="object untested" tabindex="0" role="button" aria-label="object fullness, decision, from decoder to store, its test not passed">
+              <path class="hit" d="M450 212 V296"/>
+              <path class="leg" d="M450 212 V236"/><path class="leg" d="M450 272 V292" marker-end="url(#arrowo)"/>
+              <polygon class="symbol" points="450,236 480,254 450,272 420,254"/>
+              <text class="id" x="372" y="250" text-anchor="end">fullness</text>
+              <text class="id hold" x="372" y="266" text-anchor="end">test not passed</text>
+            </g>
+            <g class="object selected" tabindex="0" role="button" aria-label="object recall, process, from store to decoder, selected">
+              <path class="hit" d="M524 328 H604 V176 H548"/>
+              <path class="leg" d="M524 328 H604 V266"/><path class="leg" d="M604 242 V176 H552" marker-end="url(#arrow-selectedo)"/>
+              <rect class="symbol" x="572" y="242" width="64" height="24"/>
+              <text class="id" x="604" y="258" text-anchor="middle">recall</text>
+            </g>
+          </svg>
+      </div>
+    </section>
+    <section class="loop-strip" aria-label="Claude Code and the agent">
+      <nav class="strip-tabs"><a href="#" class="here">Claude Code</a><a href="#">Talk to the agent</a><span class="source">drafts an object and its test</span></nav>
+      <ol class="strip-log">
+        <li><b>you</b><span>Write an object that recalls the last four turns before the decoder answers.</span></li>
+        <li><b>Claude Code</b><pre>wrote recall.py and test_recall.py
+test_recall.py passed</pre></li>
+      </ol>
+      <form class="strip-compose"><textarea rows="2" aria-label="To Claude Code"></textarea><button type="button" class="primary">Send</button></form>
+    </section>
+    <aside class="loop-right" aria-label="The objects">
+      <details class="loop-box" open>
+        <summary>Objects <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table>
+          <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">in</span><span class="note read">in or out</span></td><td class="mono">seated</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">out</span><span class="note read">in or out</span></td><td class="mono">turn</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">recall</span><span class="note read">process</span></td><td class="mono">recall</td><td><span class="status ok">passed</span></td></tr>
+            <tr><td><span class="mono">fullness</span><span class="note read">decision</span></td><td class="mono">fullness, flush</td><td><span class="status hold">not passed</span></td></tr>
+          </tbody></table></div>
+      </details>
+      <details class="loop-box" open>
+        <summary>recall <span class="pill">process</span> <span class="backing unbuilt">unbuilt</span></summary>
+        <div class="body flush"><table><tbody>
+          <tr><th>legs</th><td class="mono">store to decoder</td></tr>
+          <tr><th>hash</th><td class="mono">sha256 4be1c09d...</td></tr>
+          <tr><th>test</th><td><span class="status ok">passed</span> <span class="mono">test_recall.py</span></td></tr>
+        </tbody></table>
+<pre class="raw">def recall(board, text):
+    return board.recall(4)</pre></div>
+      </details>
+    </aside>
+  </div>
+</div>
+</body></html>

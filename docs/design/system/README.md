@@ -50,6 +50,16 @@ Every surface is composed from panes in a grid, never from detached windows. A p
 
 Compose with `.grid.two` (a main column and a side stack) for a stage's working view, `.grid.three` for a row of equal panes, and `.stack` inside a column. Nothing floats, nothing overlaps, and the pane that owns a fact is the one whose header names its source.
 
+The Loop page is the one surface with a grid of its own (`components/LoopPage`, act J1, 2026-12-02). It has five regions:
+
+- a head;
+- a left column of boxes;
+- the board, the only region that pans and zooms (`components/Board`);
+- a bottom strip;
+- a right column.
+
+A box there is drawn as a pane, its header the pane's header, and it folds to that header. Under 1100px its side columns open as drawers over the board's edge, the one place a region overlaps another. At 760px the page is one column, as every page is.
+
 ## Navigation across the eight stages
 
 The masthead (`.masthead`) is the server's bar, in two rows (the operator's words of 2026-11-13). The top row: brand, the agent switcher (`.agent-switch`, the current agent's name in `id`), then three tabs, Agents, Agent Operations and IAM, each opening the first of its sub-tabs the person may open; at the right, who is signed in, the open-alert count (a status, not a tab) and sign out. The second row (`.masthead.tabs`, named by its tab) holds the sub-tabs of the page's tab: under Agents, the work in the order a person does it, each carrying the stage marks it serves (New agent and Declarations, 1 Declare, New agent first as the first page of stage 1, the operator's ruling of 2026-11-25; Register, 2 Provision; Your agents, 3 Run and 4 Observe); under Agent Operations, The Record, the record of the whole lifecycle and no stage's own; under IAM, Persons, Grants and Hugging Face for an admin, then Passkeys. A person sees what they may open. Under it the stage rail (`.rail`) is the agent's: the eight stages in order, each a stage mark, the current one underlined in `accent`, and at the right what is left ("4 of 8, Preserve next"). The rail is the path: it always shows where you are and what remains, so a person never has to know the stages to find the next one.
@@ -93,7 +103,7 @@ A field on the declaration screen carries, beside its label, when a mistake ther
 
 ## Iconography
 
-None. No icon font, no emoji, no glyphs. The stage numeral, the status dot and the hatch are the whole set of non-text marks.
+None. No icon font, no emoji, no glyphs. The non-text marks are the stage numeral, the status dot, the hatch, and on the board the flow vocabulary, each shape with its word beside it: the staged part, state, the three flow symbols and the folded library box (`components/Board`). That is the whole set.
 
 ## Voice
 

@@ -258,7 +258,9 @@ label { font-size: 12.6px; font-weight: 500; color: var(--dim); }
 .loop-head h1 { margin: 0; font: var(--type-title); }
 .loop-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .loop-head .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.loop-left, .loop-right { display: grid; align-content: start; overflow-y: auto; background: var(--panel); }
+/* A side column's one track is its own width, never its content's, so a wide table cannot
+   widen the column past its frame and clip its boxes' right edges (LoopPage). */
+.loop-left, .loop-right { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; overflow-y: auto; background: var(--panel); }
 .loop-left { grid-area: left; border-right: 1px solid var(--line); }
 .loop-right { grid-area: right; border-left: 1px solid var(--line); }
 
@@ -272,21 +274,25 @@ label { font-size: 12.6px; font-weight: 500; color: var(--dim); }
 .loop-box[open] > summary::after { content: "fold"; }
 .loop-box[open] > summary { border-bottom: 1px solid var(--line-soft); }
 .loop-box > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.loop-box > .body { padding: var(--space-3); display: grid; gap: var(--space-2); }
+.loop-box > .body { padding: var(--space-3); display: grid; gap: var(--space-2); overflow-x: auto; }
 .loop-box > .body.flush { padding: 0; }
 .loop-box > .body > p { margin: 0; }
+/* A box's table is compact and wraps its cells, so it fits a narrow column; what still cannot
+   fit scrolls within its box, never clipped (LoopPage). */
 .loop-box table { font-size: 12.6px; }
+.loop-box th, .loop-box td { padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
+.loop-box td .note { display: block; }
 .loop-box pre.raw { border-top: 0; overflow-x: auto; white-space: pre; }
 /* The system prompt's box: a field the operator drops the prompt's text on, its border
    dashed until the text is there and drawn in the accent while a drag is over it. */
 .loop-drop { display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--bg); }
 .loop-drop.over { border-color: var(--accent); background: var(--accent-soft); }
-.loop-drop textarea { width: 100%; min-height: 8lh; resize: vertical; }
+.loop-drop textarea { width: 100%; min-height: 5lh; resize: vertical; }
 /* The pieces box: each staged part and each flow symbol as a swatch. */
-.loop-pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-2); }
+.loop-pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: var(--space-2); }
 .loop-piece { display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm); background: var(--bg); font: var(--type-pill); color: var(--fg); text-align: center; }
-.loop-piece svg { display: block; width: 72px; height: 40px; }
+.loop-piece svg { display: block; width: 56px; height: 32px; }
 
 /* The bottom strip: Claude Code and Talk to the agent, two tabs over one log and one composer. */
 .loop-strip { grid-area: strip; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: var(--loop-strip-h);
@@ -353,7 +359,8 @@ svg.flow .arrow.selected { fill: var(--accent); }
 }
 /* Drawers: the board and the strip take the width; each side column opens over the board's
    edge from its toggle in the head, a checkbox in a label, so it opens with no script and its
-   toggle stays in reach while it is open. */
+   toggle stays in reach while it is open. A drawer covers the board's row alone, so the strip's
+   tabs and log stay clear of it. */
 .drawer-toggle { display: none; }
 .drawer-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 @container loop (max-width: 1099px) {
@@ -362,7 +369,7 @@ svg.flow .arrow.selected { fill: var(--accent); }
     border-radius: var(--radius-sm); background: var(--inset); color: var(--fg); cursor: pointer; font-size: 12.6px; font-weight: 400; }
   .drawer-toggle:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
   .drawer-toggle:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
-  .loop-left, .loop-right { display: none; grid-row: 2 / 4; grid-column: 1; z-index: 1; width: min(var(--loop-right-w-narrow), 85%); }
+  .loop-left, .loop-right { display: none; grid-row: 2 / 3; grid-column: 1; z-index: 1; width: min(var(--loop-right-w-narrow), 85%); }
   .loop-left { justify-self: start; }
   .loop-right { justify-self: end; }
   .loop-grid:has(.drawer-toggle.left input:checked) .loop-left,

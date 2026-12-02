@@ -648,7 +648,7 @@ async fn operator_on_confirm(
         .fetch_one(&mut **tx)
         .await?;
     let first = Store::audit_first_in(
-        &mut **tx,
+        tx,
         Principal::Person {
             person_id: person,
             method: PersonMethod::Session,
@@ -666,7 +666,7 @@ async fn operator_on_confirm(
         Some(person),
     )
     .await?;
-    Store::audit_outcome_in(&mut **tx, &first).await?;
+    Store::audit_outcome_in(tx, &first).await?;
     Ok(Some(grant))
 }
 

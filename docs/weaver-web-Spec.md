@@ -5996,7 +5996,9 @@ fixed template, **the same objects in the same order giving the same bytes**:
   of object versions therefore never give the same bytes, and the same list always does.
   **A load of an assembled file then resolves, by its load event's digest (section
   2.12), to exactly one list of object versions**: every assembly record bearing that
-  digest names the same list, so the page names the objects that ran. A load whose
+  digest names the same list, so the page says which objects the loaded file was
+  assembled from. That list is not which objects ran on a turn, since a pass that ends
+  at one object calls none after it: which asks ran is the trace's. A load whose
   digest no assembly record bears, a version saved as text or a file laid from
   elsewhere, has no list: the page says which loop ran as for any saved version, or
   that no saved version here has the digest, and names no objects.

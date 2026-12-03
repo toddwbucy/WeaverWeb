@@ -1,4 +1,4 @@
-<!-- @dsCard group="Proofs" height=760 width=1000 subtitle="The board: staged parts, state, the three flow symbols on their lines, the selected object, an untested one and the folded library box" -->
+<!-- @dsCard group="Proofs" height=1260 width=1000 subtitle="The board: staged parts, state, the three flow symbols on their lines, the selected object, an untested one and the folded library box; then the loop's frame as a served board draws it" -->
 <!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../components/bundle.css"></head><body>
 <div style="display:grid;grid-template-rows:520px auto;width:960px;margin:20px;border:1px solid var(--line)">
 <section class="board" style="grid-area:auto" aria-label="The board">
@@ -72,5 +72,56 @@
 <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><g class="object untested"><path class="leg" d="M2 20 H12"/><polygon class="symbol" points="36,6 60,20 36,34 12,20"/><path class="leg" d="M60 20 H70"/></g></svg>untested<span class="note read">dashed, with its word</span></div>
 <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="library" x="4" y="6" width="64" height="28"/><rect class="library-inner" x="7" y="9" width="58" height="22"/></svg>library, folded<span class="note read">static, not in January</span></div>
 </div></div>
+</div>
+<p class="note read" style="margin:24px 20px 8px">The loop's frame (act J2): the gate a staged part across its left edge, the door; the decoder and state inside; the trace along its foot; the harness's own work in thin dotted lines; each object a link.</p>
+<div style="width:960px;height:440px;margin:0 20px;border:1px solid var(--line)">
+<section class="board" style="grid-area:auto;height:100%" aria-label="The board">
+  <div class="board-bar">
+    <span>drag to pan, wheel or pinch to zoom</span>
+    <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
+  </div>
+  <div class="board-view" tabindex="0" aria-label="The board's drawing">
+      <svg class="flow" viewBox="0 0 760 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop in its frame: the gate on its edge, the decoder, state and the trace, and one object">
+            <defs>
+              <pattern id="dotsf" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+              <marker id="arrowf" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+            </defs>
+            <rect x="-2000" y="-2000" width="4760" height="4400" fill="url(#dotsf)"/>
+            <!-- the frame is the loop -->
+            <rect class="loop-frame" x="60" y="24" width="660" height="352"/>
+            <text class="label" x="76" y="46">the loop</text>
+            <!-- the gate: a staged part across the frame's left edge, the door -->
+            <rect class="part" x="0" y="80" width="120" height="72"/>
+            <line class="part-bar" x1="10" y1="80" x2="10" y2="152"/><line class="part-bar" x1="110" y1="80" x2="110" y2="152"/>
+            <text class="label" x="60" y="112" text-anchor="middle">gate</text>
+            <text class="id dim" x="60" y="130" text-anchor="middle">the door</text>
+            <!-- the decoder and state, inside -->
+            <rect class="part" x="520" y="80" width="160" height="72"/>
+            <line class="part-bar" x1="530" y1="80" x2="530" y2="152"/><line class="part-bar" x1="670" y1="80" x2="670" y2="152"/>
+            <text class="label" x="600" y="112" text-anchor="middle">decoder</text>
+            <text class="id dim" x="600" y="130" text-anchor="middle">sample-8b-q4</text>
+            <path class="state" d="M550 212 v44 a50 12 0 0 0 100 0 v-44 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M550 212 a50 12 0 0 0 100 0"/>
+            <text class="label" x="600" y="242" text-anchor="middle">state</text>
+            <!-- the harness's own work: no object -->
+            <path class="harness" d="M600 200 V152"/>
+            <text class="id dim" x="592" y="182" text-anchor="end">at load: the stored prompt to the front</text>
+            <path class="harness" d="M600 340 V268"/>
+            <text class="id dim" x="608" y="310">teed in</text>
+            <!-- the trace along the frame's foot -->
+            <path class="trace" d="M76 340 H704"/>
+            <text class="id dim" x="76" y="332">trace: every event, in order</text>
+            <!-- an object: a link, so it is selected with no script -->
+            <a class="object" href="?object=sample#board" aria-label="object reply, in or out, from gate to decoder">
+              <path class="hit" d="M120 116 H520"/>
+              <path class="leg" d="M120 116 H272"/><path class="leg" d="M368 116 H520" marker-end="url(#arrowf)"/>
+              <polygon class="symbol" points="280,104 376,104 368,128 272,128"/>
+              <text class="id" x="324" y="120" text-anchor="middle">reply</text>
+              <text class="id dim" x="324" y="96" text-anchor="middle">1. gate to decoder</text>
+              <text class="id dim" x="324" y="146" text-anchor="middle">sha256 4be1c09d5e2a</text>
+            </a>
+          </svg>
+  </div>
+</section>
 </div>
 </body></html>

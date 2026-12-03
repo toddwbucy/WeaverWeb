@@ -3548,10 +3548,18 @@ no Hugging Face tool is needed on the machine:
 
 **Claude Code drafts a wire and its test beside the console, and a second service runs
 that test**, on the operator's answers of 2026-11-30 to the Executor's plan of
-2026-11-29 (`docs/project/brief-2026-11-30-claude-code-on-the-console.md`). The Loop
-page is their first reader and is not this section's. The two services, their units and
-what each directive guards are section 8.4's. This section holds what the console sees:
-the asks, the credential, its check, the switch and the record.
+2026-11-29 (`docs/project/brief-2026-11-30-claude-code-on-the-console.md`). That test is
+the **pre-push check**, a quick check of function before code reaches an agent and never
+a test of one (section 6.3). The Loop page is their first reader and is not this
+section's: from the checkpoint of 2026-12-15 it carries Claude Code's strip, through the
+same asks and for an admin as every page of this section is, the operator's rulings of
+2026-12-02 having everyone sign in as the administrator for now. **The chat window is the
+fixture, and the coding model in it the operator's choice**, Claude Code the first: any
+model in it runs as its own user, headless, writes only to the drafts folder, hands back
+each draft as a pair, the code and its test, and has its test run as the pre-push check
+with no network. The two services, their units and what each directive guards are
+section 8.4's. This section holds what the console sees: the asks, the credential, its
+check, the switch and the record.
 
 **Neither service is the server's child.** `weaver-claude` runs Claude Code on the drafts
 folder, and `weaver-wire-test` runs a draft's test with no network. Each is a binary of
@@ -4680,13 +4688,16 @@ pages take in place of the document's fields** (section 6.2):
 **The store stays open.** The state mount is required for every agent (section 8.3), and
 whether the store `none` the document admits stays is not ruled (section 10).
 
-**The board** wires what was declared and shows only that. It is held and waits on
-contracts WeaverAgent has yet to write. When it comes, a component is a compiled
-primitive the harness is pre-wired to, a wire is one ask and one return written in
-Python by the operator, and a function that makes several asks is a node the wires
-converge on. No page draws a wire or carries Python until then. **An agent is binaries
-by hash plus wires by hash**, and the pages render that card. **The trace is the record
-and not a component**, so no page declares a component for it.
+**The board** draws what was declared and the objects between them, and nothing else.
+It is the Loop page's (section 6.3), on the operator's rulings of 2026-12-02, and the
+loop contract it draws against is `weaver-harness-loop-contract`. A staged part is a
+compiled primitive the harness is pre-wired to; **a wire is one ask and one return**,
+the leg of an object; and **an object**, a line with its flow symbol, is where several
+wires meet, one piece of Python with one test and one hash. Until the board is drawn, the
+Loop page carries the loop's Python as text and, from the checkpoint of 2026-12-15, lists
+its objects. **An agent is binaries by hash plus wires by hash**, and the pages render
+that card. **The trace is the record and not a component**, so no page declares a
+component for it.
 
 **The trace's destination is a field set when the agent is created**, on the operator's
 ruling of 2026-11-15, which amends the rulings of 2026-11-11 for the destination alone
@@ -5844,17 +5855,147 @@ they leave open is section 10's.
 
 **The loop the agent runs is one the operator creates in Weaver Web**, on the operator's
 words of 2026-11-25: "January runs a loop the operator created in Weaver Web. Any
-loop." "The loop page for January is a text editor on the wire file, plus reload." "The
-first created loop is today's compiled loop written as wires, with the trace shown
-identical." A loop is one wire file, the grammar of `weaver-harness-loop-contract`
-section 7: one UTF-8 Python file of at most 256 KiB defining `on_turn(board, text)`.
-Weaver Web keeps its text, versioned per agent; the agent's side runs it. **Test**,
-whether the loop is functional, and **evaluate**, the agent's behaviour in context, are
-his two later words: create and test are on the January path, and evaluate follows.
-This act builds create and reload. Laying a saved version on the appliance and reading
-it back are section 7.4's, on the page as Install and Read back (the loop's carry, child
-4), and so is saving a draft of Claude Code's as a version, the page's From a draft pane
-where Claude Code's switch is on (child 6); test waits on the agent's side (section 10).
+loop." A loop is one wire file, the grammar of `weaver-harness-loop-contract` section 7:
+one UTF-8 Python file of at most 256 KiB defining `on_turn(board, text)`. Weaver Web
+keeps its text, versioned per agent; the agent's side runs it. The loop is a component
+of the harness, not a second party beside it. **Test**, whether the loop is functional,
+and **evaluate**, the agent's behaviour in context, are his two later words: create and
+test are on the January path, and evaluate follows.
+
+**The page for January is the drawn board**, on the operator's rulings of 2026-12-02,
+which ratified the Loop page's design: on 2027-01-18 the board is drawn and fully
+working, the administrator its only user, a working prototype to show other engineers
+and not a code release; the release is expected in February. This replaces his words of
+2026-11-25, "The loop page for January is a text editor on the wire file, plus reload."
+**The checkpoint of 2026-12-15 takes the shorter route**, by the same rulings: today's
+page shows the agent's objects as a list, with Claude Code's strip beside it, and the
+board follows. The operator saves a loop as objects, each object's test passes, Weaver
+Web assembles them into one file and records which objects made it, and that file is the
+next saved version, installed and run as every version is.
+
+**This section holds three things.** The page as ratified and what each date builds of
+it; the objects and the assembler, which the checkpoint builds first; and the page as it
+stands, which the checkpoint builds on. Today's page builds create and reload. Laying a
+saved version on the appliance and reading it back are section 7.4's, on the page as
+Install and Read back (the loop's carry, child 4), and so is saving a draft of Claude
+Code's as a version, the page's From a draft pane where Claude Code's switch is on
+(child 6).
+
+**The page as ratified has five regions**, with only the board panning and zooming:
+
+- **The head** runs across the top: the agent's name, the maintenance mark, the tuple's
+  chips, Run end to end, and Apply and reload, which is an unload and a load until two
+  reloads exist (WeaverAgent #685).
+- **The left column** holds three boxes, each folding to its header, in this order: the
+  deployment record as Confirm locked it, read only; the system prompt's box; and the
+  pieces, the staged parts and the flow symbols to draw with.
+- **The board** fills the middle. It draws the loop as a frame, the gate the door on its
+  edge, and the staged parts and the objects inside it, the decoder one station the loop
+  may visit once, several times or not at all. The trace runs along the frame's foot as
+  the harness's own work, and what state holds is teed off it. A staged part is drawn
+  with double side bars and state as a cylinder; an object is a line with its flow
+  symbol on it.
+- **The bottom strip** has two tabs: Claude Code, which writes each object and its test,
+  and Talk to the agent, the test prompt through the gate.
+- **The right column** holds the per-turn trace template, what one turn will leave on
+  the trace, and under it the panel of whatever is selected.
+
+With the board, the tab named Build becomes Loop and opens the agent's own loop page.
+The server draws the board as SVG, so it reads with no script; one served script,
+`board.js`, adds pan, zoom, select and drag under `script-src 'self'`, and saves go
+through htmx as everywhere else. The grid, its collapse plan and the board's vocabulary
+are the design system's (`docs/design/system/components/LoopPage` and `Board`, act J1).
+
+**The system prompt's box** sits between the deployment record and the pieces. The
+operator drops the prompt's plain text in it. It can be changed only while the agent is
+unloaded, and while the agent is loaded the box is locked and says why. Setting up an
+agent is administrative, so the prompt goes in through admin-con and never the gate, by
+version 4's `install_prompt` of `weaver-admin-operator-contract` (section 8.12, at
+WeaverAgent `e06f1f09`, the merge of #715), and the harness seats it at the front of the
+context at every load. Its hash belongs to the load-time prompt tuple, beside the loop
+file's. The box's behaviour is an act of its own.
+
+**What each date holds.**
+
+| Date | Holds |
+|---|---|
+| 2026-12-15, the checkpoint | none of the five regions: today's page gains the object list with Assemble and save, and Claude Code's strip |
+| 2027-01-18, the prototype | all five regions, the administrator the only user: the board drawn and drawn on, the left boxes, the strip's two tabs and the right column; the per-turn trace template is the first to go to February if drawing slips |
+| February, the release | the verb search in the pieces box, the check that each leg can be said as a verb and a noun, and library loops, a folded box that hides wires on the board and never on the trace |
+
+**Objects.** A connection the operator draws is an **object**: a line with a flow symbol
+on it, the line and the symbol one object with parts. Its **symbol** is one of three, a
+process, a decision, or an in or out for a turn arriving or a reply leaving, and says
+what is done and to what. Its **ends** say where it comes from and where it goes. Its
+**legs** are its asks: **each leg is one ask and one return** from the loop contract's
+closed list, section 6.1's wire, and an object is where several wires meet. A leg names
+its condition, its verb, its mechanical noun, its ask and its **keeps entry**, what of
+the event its ask writes to the trace stays in state. **The whole object is one piece of
+Python with one test and one hash**: its Python and its test are the pair Claude Code
+writes (section 2.16), and the object is selected, tested and hashed as one. **Weaver
+Web keeps the objects**, each version append only, with its symbol, legs, ends, Python
+and test and a hash of each, and the appliance keeps running one file. Saving an object
+takes a loop save's order and grant (below), and an object's Python and test enter no
+audit record, log line or error, as a version's text does not.
+
+**A leg's keeps entry is part of its object** and covered by its hash, on the operator's
+ruling of 2026-12-02 that what stays in state is declared in the loop, on each write to
+the trace, when the loop is made. Weaver Web stores each entry from the first act that
+stores objects, though nothing reads it yet. **Merging the entries into the loop's file**
+is a later step, after WeaverAgent's act that defines that table in the loop and its
+reading at load; until then the assembled file carries none, and the agent keeps what its
+declaration elects. The harness keeps the system prompt's text whatever a loop declares.
+
+**Objects do not go on the trace.** The trace records the asks, and it is given no field
+naming an object. To get from a trace back to the code, the load record names the file
+by its sha256, and Weaver Web names the objects that made it.
+
+**A passed test before assembly**, on the operator's ruling of 2026-12-02. An object's
+test runs as the **pre-push check**: `weaver-wire-test` runs it on the console's host
+against a stand-in that answers the loop's asks with fixed values, with no network
+(sections 2.16 and 8.4). It is a quick check of function, close to a lint, and says
+nothing of a real agent; the real test is the end to end run through the gate. A pass is
+recorded against the object's exact hashes and the Python version the runner reported.
+**An object whose current hashes have no passed test is not assembled**, and neither is
+one whose leg names an ask outside the loop contract's closed list. That the operator
+read the test, which Claude Code wrote too, is a mark and blocks nothing.
+
+**The assembler** is Weaver Web's, written in Rust. It builds the one loop file in a
+fixed template, **the same objects in the same order giving the same bytes**:
+
+- **It puts objects in order and writes no logic**, on the operator's ruling of
+  2026-12-02 that a decision's `if` stays in the object's own Python. It calls every
+  object, in order, on every turn, and **stops calling once the pass has ended**
+  (`board.ended`), so an object after the one that ends the pass is not called that turn.
+- **A decision is a branch inside one object**, not a fork in the order of objects. A leg
+  not taken costs nothing, since the object's `if` skips it, and a retry lives inside one
+  object, since the assembler does not loop.
+- **It keeps the grammar of section 7 of the loop contract**: it names each object's
+  function itself, never with two leading underscores, so two objects cannot collide;
+  an object's constants live inside its function; and it never edits an object's own
+  text.
+- **One end rule, in one place.** On today's seam, version 1 of the loop contract
+  (`weaver-loop/1`), a board where no object reaches `turn`, or where more than one does,
+  is refused, an object reaching `turn` where one of its legs names that ask. The rule is
+  one function, since once the harness takes the loop contract's version 2 it becomes:
+  every pass reaches `end` or `refuse`.
+- **The file is the agent's next saved version** (`agent_loop`), so a save's bounds and
+  its judgment of the text, Install, Read back, Reload and Which loop ran stand unchanged.
+  **Its record names the file's sha256 and every object version that made it**, in
+  order. The digest a load event names (section 2.12) then equals the one on that record,
+  so the page names the objects that ran.
+
+**The default loop is WeaverAgent's**, the one every new agent is laid with (section
+7.4), and the board a new agent opens on shows it. On the operator's rulings of
+2026-12-02 it is the bare loop, the gate, the decoder and out, a verification loop: it
+shows the model running, WeaverAgent and a basic loop running, and the gate operating,
+and its state holds only a short, generic system prompt installed at setup. It manages no
+context and keeps nothing else in state, since both are the operator's choices. It
+becomes the one-line loop with WeaverAgent's act that installs the prompt through
+admin-con, or right after it. Weaver Web's copy of it is the first draft below.
+
+**The page as it stands**, which the checkpoint builds on, follows. The checkpoint's
+acts add their panes to it and state them here.
 
 **Where it sits.** `GET /agents/{agent}/loop`, one page per agent, in stage 1 Declare,
 in the Build page's place once Confirm stands: Build's pane links to it where the setup
@@ -5868,20 +6009,25 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
 
 1. **The wire file** (`1 Declare`). The stored head's text, in a `<textarea>`, with the
    head's version number, its sha256, its byte count, its author and its time. **With
-   no version stored**, the text is today's compiled loop written as wires, offered as
-   the first draft and not saved, and the pane says so: "No loop is saved for this
-   agent. The text below is today's compiled loop written as wires, offered as a first
-   draft; it is not saved until you save it." It is the file
+   no version stored**, the text is Weaver Web's copy of WeaverAgent's default loop
+   (above), offered as the first draft and not saved, and the pane says so: "No loop is
+   saved for this agent. The text below is today's compiled loop written as wires,
+   offered as a first draft; it is not saved until you save it." It is the file
    `tests/fixtures/loop-wires-today.py`, carried byte for byte from the agent's side and
-   pinned by its sha256, and the binary serves it from that file. **Beside the stored
+   pinned by its sha256, and the binary serves it from that file. **The copy has drifted
+   from WeaverAgent's default since it was carried**, and it is replaced once, when
+   WeaverAgent's default becomes the one-line loop: by that file byte for byte from a
+   named WeaverAgent commit, pinned by its sha256, the pane's sentence then naming it the
+   default loop every new agent is laid with. **Beside the stored
    digest, one sentence says what a save does not do**: "A saved loop is kept in
    Weaver Web and is not on the appliance until it is installed. An install changes no
    running agent: a reload runs the loop the appliance holds, the one the last install
    laid." For a
    person holding `operator` on the agent the textarea is a form with Save, carrying
    the version read (0 where none is stored); for every other holder it is drawn read
-   only, with no form. The surfaces answer `script-src 'self'`, so the editor is the
-   browser's own textarea and nothing more.
+   only, with no form. The surfaces answer `script-src 'self'`, and today's editor is the
+   browser's own textarea; the board's one served script comes with the board (above),
+   under the same policy.
 2. **Which loop ran** (`3 Run`): the register row's `loop_ran` (section 2.12), read at
    the page's read. "The compiled loop ran at the last load."; "The wires ran at the
    last load, sha256 `<hex>`," followed by "the saved version `<n>`." where a stored
@@ -7182,7 +7328,8 @@ the read is drawn in its words. **Open: whether a draft needs a passed test befo
 is saved as a loop.** The Planner's reading of 2026-11-30, not a ruling, is that the
 last test's result is shown beside the button and gates nothing. The pane shows none:
 a page's load makes no ask (section 2.16), and the result of a test is read only by
-asking one.
+asking one. **An object is ruled**: on the operator's ruling of 2026-12-02 its test
+passes before it is assembled (section 6.3).
 
 **Not carried, as version 2 opens none:** a reload verb, a removal of a loop, a list of the
 loop folder, and any history of loops beyond the console's saved versions.
@@ -9673,9 +9820,10 @@ wire_test_socket = "<the runner's socket, absolute>"
 
 **The two fixtures** stand in `tests/fixtures/` and are carried in the binary, so no
 install path names them: WeaverAgent's `loop-runner/weaver_board.py`, byte for byte, and
-the fake harness end, `fake_harness.py`, this repository's own, a standard-library script
-that runs one pass of a wire over a socket pair it makes itself, answering each ask of
-the closed list with a fixed frame of the contract's form, and reaches no agent. Each is
+the pre-push check's stand-in for the harness's end, `fake_harness.py`, this repository's
+own (the file keeps its name), a standard-library script that runs one pass of a wire
+over a socket pair it makes itself, answering each ask of the closed list with a fixed
+frame of the contract's form, and reaches no agent. Each is
 pinned by its SHA-256 in a constant, and the runner refuses to start where either is not
 its pin. A wire's test imports the wire, `fake_harness` and through it `weaver_board`.
 

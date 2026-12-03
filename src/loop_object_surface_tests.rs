@@ -249,12 +249,15 @@ async fn a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt() {
 
 /// **A pair saves nothing where its asks are not its legs, or its run is
 /// not its writer**: a Python asking what no leg names, a leg naming what
-/// the Python never asks, a run that wrote other bytes, and a run naming no
-/// prompt are each refused 422 with nothing saved, the asks recorded.
+/// the Python never asks, a run that wrote other bytes, a run naming no
+/// prompt, and a Python or a test holding a carriage return, which its test
+/// would never match once folded, are each refused 422 with nothing saved,
+/// the asks recorded.
 ///
 /// Perturbation: skip the scan, and the Python asking `fullness` beside a
 /// card naming only the turn saves; take the run's prompt without checking
-/// the files it wrote, and the run that wrote other bytes saves.
+/// the files it wrote, and the run that wrote other bytes saves; fold a
+/// draft's CRLF as a wire file's save does, and the CRLF Python saves.
 #[tokio::test]
 async fn a_pair_whose_asks_are_not_its_legs_saves_nothing() {
     let Some(o) = rigged(true).await else {
@@ -272,6 +275,9 @@ async fn a_pair_whose_asks_are_not_its_legs_saves_nothing() {
         &[("put_turn.py", PYTHON), ("test_put_turn.py", TEST)],
         false,
     ));
+    let crlf_python = Answers::of(&PYTHON.replace('\n', "\r\n"));
+    let mut crlf_test = Answers::of(PYTHON);
+    crlf_test.test = TEST.replace('\n', "\r\n");
     for (answers, legs, run, said) in [
         (
             Answers::of(PYTHON),
@@ -287,6 +293,8 @@ async fn a_pair_whose_asks_are_not_its_legs_saves_nothing() {
         ),
         (other_bytes, LEGS, RUN, "did not write both files"),
         (no_prompt, LEGS, RUN, "names no prompt"),
+        (crlf_python, LEGS, "", "The Python holds a carriage return"),
+        (crlf_test, LEGS, "", "The test holds a carriage return"),
     ] {
         let fake = serving(answers).await;
         let app = switched_on(&o, &fake);
@@ -446,4 +454,43 @@ async fn the_object_pane_and_its_paths_stand_only_where_the_switch_is_on() {
         "{page}"
     );
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
+}
+
+/// **An object's tests are said with each test's Python and time**: the
+/// last test that is a pass is said as the pass, even where a failure
+/// shares its millisecond; a failure after a pass names its own Python
+/// beside the pass's; a version never passed names its last test's.
+///
+/// Perturbation: take the last test as the pass where the two share their
+/// time, and a failure recorded in the pass's millisecond is said as a
+/// pass.
+#[test]
+fn an_objects_tests_are_said_with_each_ones_python() {
+    use crate::store::loop_object::Tested;
+    use crate::surfaces::loop_page::tested_said;
+    let at = chrono::Utc::now();
+    let pass = Tested {
+        state: "passed".into(),
+        python: "3.15".into(),
+        at,
+    };
+    let failed = Tested {
+        state: "failed".into(),
+        python: "3.14".into(),
+        at,
+    };
+    assert_eq!(tested_said(None, None), "Never tested.");
+    assert!(tested_said(Some(&pass), Some(&pass)).starts_with("Passed under Python 3.15, "));
+    let said = tested_said(Some(&failed), Some(&pass));
+    assert!(
+        said.starts_with("Last test failed under Python 3.14, ")
+            && said.contains("; last passed under Python 3.15, "),
+        "{said}"
+    );
+    let said = tested_said(Some(&failed), None);
+    assert!(
+        said.starts_with("Last test failed under Python 3.14, ")
+            && said.ends_with("; never passed."),
+        "{said}"
+    );
 }

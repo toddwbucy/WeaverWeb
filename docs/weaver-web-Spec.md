@@ -5959,8 +5959,12 @@ update, a delete and a truncate refused by trigger:
 
 - **Its name** is its Python function's name and its draft's: a lower-case letter, then
   lower-case letters, digits and `_`, at most 64, never `test_` first (section 2.16's
-  draft names), never `on_turn`, the loop's own entry, and never a Python keyword. An
-  object's versions count from 1 under its name on its agent.
+  draft names), never a Python keyword, and never a name the assembled file or its
+  runner already holds: `on_turn`, the loop's own entry; `board` and `text`, the
+  entry's two parameters; `json`, `re` and `weaver_board`, the file's imports; and
+  `fake_harness`, the runner's other fixture, whose name the runner refuses (section
+  2.16). An object of one of those names would rebind it in the one file, or its test
+  could never run. An object's versions count from 1 under its name on its agent.
 - **Its card** is its declaration in one canonical text: a `symbol` line (`process`,
   `decision` or `in_out`), a `from` line and a `to` line for its ends, then a `leg` line
   per leg, from 1 to 64, its five members split by tabs in the order condition, verb,
@@ -6014,19 +6018,23 @@ answering as an unknown agent (404) and one without `operator` 403, each one ref
 record of the kind `object` with the action `object save from a draft`, before the agent
 is resolved and before any ask; then `weaver-claude`'s `read` of `<name>.py`, its `read`
 of `test_<name>.py`, and, where a run is named, its `run` of that run, each through
-section 2.16's core with its own admin gate and records. The Python is judged as a wire
-file is and the test within 1 MiB. **Where a run is named, it must have written both
+section 2.16's core with its own admin gate and records. **A Python or a test holding a
+carriage return is refused**, never folded: the object's test runs the drafts as they
+stand, so a CRLF the save stored as LF would never match the bytes tested, and the
+version could never pass. The Python is judged as a wire file is and the test within
+1 MiB. **Where a run is named, it must have written both
 files at the digests of the bytes read**, and the object takes the digest of the prompt
 the run answered (section 2.16); a run that wrote other bytes, or a service that names
 no prompt, saves nothing. **The Python and the legs are read against each other** (the
 Planner's rider of 2026-12-03), by a static scan of the Python's text: it defines `def
 <name>(board, text):` at a line's start, and the asks it makes, each a call of the
-board's method of that name or of `board.ask` with the name a string literal, are the
-asks its legs name, none missing and none extra; a `board.ask` whose name is not a
-literal is refused, since the scan cannot read it. The scan reads the text as written,
-comments and strings included, so it is the checkpoint's check and not a parse. Each
-refusal is 422, says what failed and that nothing was saved. Then the save above, its
-outcome answered as a loop's save's: 303 to the page, stale 409, authority gone 403.
+board's method of that name or of `board.ask` whose first argument is that one string
+literal alone, whitespace allowed between the tokens as Python allows it, are the asks
+its legs name, none missing and none extra; a `board.ask` whose first argument is
+anything else is refused, since the scan cannot read it. The scan reads the text as
+written, comments and strings included, so it is the checkpoint's check and not a parse.
+Each refusal is 422, says what failed and that nothing was saved. Then the save above,
+its outcome answered as a loop's save's: 303 to the page, stale 409, authority gone 403.
 
 **An object's test** (`POST /agents/{agent}/loop/objects/{object}/test`, mounted beside
 it) takes the same grant before the version is resolved (an unknown version 404), its
@@ -6438,6 +6446,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-draft-pair-is-saved-as-an-object-only-where-its-asks-are-its-legs
+```
+
+```graph
+node: web-an-objects-name-is-never-one-the-file-or-its-runner-holds
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-objects-name-is-never-one-the-file-or-its-runner-holds
+```
+
+```graph
+node: web-an-objects-tests-are-said-with-each-tests-python-and-time
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-objects-tests-are-said-with-each-tests-python-and-time
 ```
 
 ```graph
@@ -10486,7 +10514,9 @@ a local address, through the same seam that sets the API's base.
 | an object's save against a stale version of that object refuses (section 6.3) | perturbation in `src/store/loop_object_tests.rs`, `an_object_save_against_a_stale_head_refuses`: drop the head check from the insert, and a save naming a version past the head lands (measured 2026-12-03) |
 | an object's version is never changed or removed (section 6.3) | perturbation in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: drop migration `0046`'s row trigger, and an update of a version's test lands (measured 2026-12-03) |
 | an object's hash covers its card, its Python and its test, and the schema holds every digest to its text (section 6.3) | perturbations in `src/store/loop_object.rs`, `the_objects_hash_covers_every_part`: leave the card's digest out of the hash, and a change to a leg's keeps entry alone no longer changes it; and in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: loosen migration `0046`'s `loop_object_hash_is_its_parts`, and a row naming a hash not its parts' lands (each measured 2026-12-03) |
-| a draft pair is saved as an object only where the asks its Python makes are the asks its legs name, and only from the run that wrote it (section 6.3) | perturbations in `src/loop_object_surface_tests.rs`, `a_pair_whose_asks_are_not_its_legs_saves_nothing`: skip the scan, and a Python asking `fullness` beside a card naming only the turn saves; take the run's prompt without checking the files it wrote, and a run that wrote other bytes saves. `a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt`: read no run where one is named, and the version names no prompt. `an_object_save_or_test_without_operator_asks_nothing`: drop the `operator` check, and an observer's save is not refused. `the_object_pane_and_its_paths_stand_only_where_the_switch_is_on`: draw the pane outside the switch's condition, and the page with the switch off draws it. In `src/store/loop_object.rs`, `the_python_and_its_legs_are_read_against_each_other`: drop the check of a leg's ask the Python never makes, and that card passes (each measured 2026-12-03) |
+| a draft pair is saved as an object only where the asks its Python makes are the asks its legs name, only where neither file holds a carriage return, and, where a run is named, only where that run wrote the exact pair (section 6.3) | perturbations in `src/loop_object_surface_tests.rs`, `a_pair_whose_asks_are_not_its_legs_saves_nothing`: skip the scan, and a Python asking `fullness` beside a card naming only the turn saves; take the run's prompt without checking the files it wrote, and a run that wrote other bytes saves; fold a draft's CRLF as a wire file's save does, and the CRLF Python saves. `a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt`: read no run where one is named, and the version names no prompt. `an_object_save_or_test_without_operator_asks_nothing`: drop the `operator` check, and an observer's save is not refused. `the_object_pane_and_its_paths_stand_only_where_the_switch_is_on`: draw the pane outside the switch's condition, and the page with the switch off draws it. In `src/store/loop_object.rs`, `the_python_and_its_legs_are_read_against_each_other`: drop the check of a leg's ask the Python never makes, and that card passes; take the dot only right after `board`, and a call with a space before the dot goes unseen; take a `board.ask` literal without checking what follows it, and a conditional first argument passes (each measured 2026-12-03) |
+| an object's name is never one the assembled file or its runner already holds (section 6.3) | perturbation in `src/store/loop_object.rs`, `an_objects_name_is_checked`: drop the reserved names, and an object named `board` or `json` passes (measured 2026-12-03) |
+| an object's tests are said with each test's Python and time, the last test said as the pass only where it passed (section 6.3) | perturbation in `src/loop_object_surface_tests.rs`, `an_objects_tests_are_said_with_each_ones_python`: take the last test as the pass where the two share their time, and a failure in the pass's millisecond is said as a pass (measured 2026-12-03) |
 | an object's pass is recorded only against its own files, and a pass is exit 0 (section 6.3) | perturbations in `src/store/loop_object_tests.rs`, `a_test_is_recorded_only_against_its_versions_files`: drop migration `0047`'s insert trigger, and a row naming a test digest not the version's lands; and in `src/loop_object_surface_tests.rs`, `an_objects_pass_is_recorded_only_against_its_own_files`: record the runner's answer without comparing its digests to the version's, and the test of other bytes reaches the insert, answered 500 by the trigger and not 409 (each measured 2026-12-03) |
 | the same objects in the same order assemble the same bytes, the file naming each object version's hash, and an assembled file runs as a wire file that stops calling objects once the pass has ended (section 6.3) | perturbations in `src/store/loop_assembly.rs`, `the_same_objects_in_the_same_order_give_the_same_bytes`: leave the object versions' hashes out of the docstring, and two lists differing only in a keeps entry give the same bytes; `what_the_file_needs_of_each_object_is_checked`: skip the top-level check, and an object holding a constant at its top level assembles; and in `src/wire_test_tests.rs`, `an_assembled_file_runs_as_a_wire_file`, three objects assembled and run by the runner against the pre-push check's stand-in: write `on_turn` without its `board.ended` check, and the object after the turn asks and raises (each measured 2026-12-03) |
 | a board ends in exactly one object reaching turn on today's seam, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `a_board_ends_in_exactly_one_object_reaching_turn`: let `end_rule` take any count above zero, and two objects reaching turn assemble (measured 2026-12-03) |

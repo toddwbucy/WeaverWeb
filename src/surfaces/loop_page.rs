@@ -497,24 +497,32 @@ struct ObjectRow {
 }
 
 /// **An object's tests, said**: its last pass, and its last test where
-/// that is not the pass.
+/// that is not a pass, each with its Python and its time (Spec 6.3). The
+/// last test is the pass where it passed, whatever its time, since two
+/// tests can share a millisecond.
 pub fn tested_said(
     last: Option<&crate::store::loop_object::Tested>,
     passed: Option<&crate::store::loop_object::Tested>,
 ) -> String {
     match (last, passed) {
         (None, _) => "Never tested.".to_owned(),
-        (Some(last), Some(pass)) if last.at == pass.at => {
+        (Some(last), Some(pass)) if last.state == "passed" => {
             format!("Passed under Python {}, {}.", pass.python, when(pass.at))
         }
         (Some(last), Some(pass)) => format!(
-            "Last test {} {}; last passed under Python {}, {}.",
+            "Last test {} under Python {}, {}; last passed under Python {}, {}.",
             last.state,
+            last.python,
             when(last.at),
             pass.python,
             when(pass.at)
         ),
-        (Some(last), None) => format!("Last test {} {}; never passed.", last.state, when(last.at)),
+        (Some(last), None) => format!(
+            "Last test {} under Python {}, {}; never passed.",
+            last.state,
+            last.python,
+            when(last.at)
+        ),
     }
 }
 
@@ -724,7 +732,7 @@ async fn read_objects(
     id: &AgentId,
     head: Option<&LoopVersion>,
 ) -> anyhow::Result<(Vec<ObjectRow>, String, String)> {
-    let heads = store.object_heads(id).await?;
+    let heads = store.object_head_cards(id).await?;
     let mut rows = Vec::with_capacity(heads.len());
     for h in &heads {
         let (last, passed) = store.object_tested(&h.object_id).await?;

@@ -6033,10 +6033,15 @@ update, a delete and a truncate refused by trigger:
   per leg, from 1 to 64, its five members split by tabs in the order condition, verb,
   noun, ask, keeps entry, every line ended by a line feed. Each member and each end is
   1 to 256 bytes with no control character and no space at either end, and each ask is
-  one of the loop contract's closed list on today's seam (`seated`, `turn_context`,
-  `first_turn`, `fullness`, `flush`, `recall`, `shape`, `turn`). The store writes the
+  one of the loop contract's closed list on today's seam, version 2 (`weaver-loop/2`,
+  at WeaverAgent `7926684e`, the merge of its pull request 717): `seated`,
+  `first_turn`, `fullness`, `flush`, `recall`, `shape`, `decode` and `end`. The frame
+  `refuse`, which ends a pass too, is no ask, so no leg names it. The store writes the
   card from its parts and refuses any text it would not write, so a card has one
-  spelling; at most 16 KiB.
+  spelling; at most 16 KiB. **A card stored under version 1** (`weaver-loop/1`, whose
+  list had `turn_context` and `turn` where version 2 has `decode` and `end`) still
+  reads back, and its object says it was written for version 1; no new card names
+  either ask, and nothing is migrated (the Planner's answer of 2026-12-03).
 - **Its Python** is at most 262,144 bytes, a wire file's bound, and **its test** at most
   1 MiB, a draft file's (section 2.16), neither empty, each judged as a wire file is.
 - **Its digests**: the card's, the Python's and the test's, each the SHA-256 of its
@@ -6092,8 +6097,9 @@ no prompt, saves nothing. **The Python and the legs are read against each other*
 Planner's rider of 2026-12-03), by a static scan of the Python's text: it defines `def
 <name>(board, text):` at a line's start, and the asks it makes, each a call of the
 board's method of that name or of `board.ask` whose first argument is that one string
-literal alone, whitespace allowed between the tokens as Python allows it, are the asks
-its legs name, none missing and none extra; a `board.ask` whose first argument is
+literal alone, whitespace allowed between the tokens as Python allows it, and
+`board.turn`, which makes two asks, `decode` and `end`, as version 2's board does, are
+the asks its legs name, none missing and none extra; a `board.ask` whose first argument is
 anything else is refused, since the scan cannot read it. The scan reads the text as
 written, comments and strings included, so it is the checkpoint's check and not a parse.
 Each refusal is 422, says what failed and that nothing was saved. Then the save above,
@@ -6124,7 +6130,14 @@ test's Python against, **the version the runner names** in its `tested` answer (
 2.16; an object's test, above), since the runner refuses `wrong_python` on a mismatch and
 so holds the version, and the server's config names none. **An object whose current
 hashes have no passed test is not assembled**, and neither is one whose leg names an ask
-outside the loop contract's closed list. That the operator read the test, which Claude
+outside the loop contract's closed list. **An object written for version 1 of the loop
+contract is not assembled**: Assemble refuses it, 422, naming the object, its version
+and the asks version 2 does not have, and the objects pane marks it "Written for version
+1 of the loop contract" (the Planner's answer of 2026-12-03). A head assembled before
+version 2 still draws the objects it was assembled from, and the grid's panel of such an
+object carries the same mark in the same words (the Planner's answer of 2026-12-04). A
+new version of it,
+written for version 2, is saved as any object is. That the operator read the test, which Claude
 Code wrote too, is a mark and blocks nothing.
 
 **The assembler** is Weaver Web's, written in Rust. It builds the one loop file in a
@@ -6141,11 +6154,14 @@ fixed template, **the same objects in the same order giving the same bytes**:
   function itself, never with two leading underscores, so two objects cannot collide;
   an object's constants live inside its function; and it never edits an object's own
   text.
-- **One end rule, in one place.** On today's seam, version 1 of the loop contract
-  (`weaver-loop/1`), a board where no object reaches `turn`, or where more than one does,
-  is refused, an object reaching `turn` where one of its legs names that ask. The rule is
-  one function, since once the harness takes the loop contract's version 2 it becomes:
-  every pass reaches `end` or `refuse`.
+- **One end rule, in one place.** On today's seam, version 2 of the loop contract
+  (`weaver-loop/2`), every pass reaches `end` or `refuse`. What a file's text shows of
+  that is that some object reaches `end`, an object reaching it where one of its legs
+  names that ask, so a list where none does is refused. More than one object may reach
+  it, since a decision's branch may end the pass in either and the file calls no object
+  once the pass has ended. A pass whose objects all return without ending it is refused
+  by the runner (the loop contract, section 4), so `refuse` needs no leg. The rule is one
+  function (`end_rule`).
 - **The file is the agent's next saved version** (`agent_loop`), so a save's bounds and
   its judgment of the text, Install, Read back, Reload and Which loop ran stand unchanged.
   **Its record names the file's sha256 and every object version that made it**, in
@@ -6212,9 +6228,10 @@ identity in calling order.
 2026-12-02 it is the bare loop, the gate, the decoder and out, a verification loop: it
 shows the model running, WeaverAgent and a basic loop running, and the gate operating,
 and its state holds only a short, generic system prompt installed at setup. It manages no
-context and keeps nothing else in state, since both are the operator's choices. It
-becomes the one-line loop with WeaverAgent's act that installs the prompt through
-admin-con, or right after it. Weaver Web's copy of it is the first draft below.
+context and keeps nothing else in state, since both are the operator's choices. It is
+the one-line loop, WeaverAgent's `loop-runner/default-wires.py` since its `7926684e`:
+one `board.turn` of the turn's text, a decode and the end. Weaver Web's copy of it is the
+first draft below.
 
 **The page as it stands**, which the checkpoint builds on, follows. The checkpoint's
 acts add their panes to it and state them here.
@@ -6234,14 +6251,11 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    head's version number, its sha256, its byte count, its author and its time. **With
    no version stored**, the text is Weaver Web's copy of WeaverAgent's default loop
    (above), offered as the first draft and not saved, and the pane says so: "No loop is
-   saved for this agent. The text below is today's compiled loop written as wires,
-   offered as a first draft; it is not saved until you save it." It is the file
-   `tests/fixtures/loop-wires-today.py`, carried byte for byte from the agent's side and
-   pinned by its sha256, and the binary serves it from that file. **The copy has drifted
-   from WeaverAgent's default since it was carried**, and it is replaced once, when
-   WeaverAgent's default becomes the one-line loop: by that file byte for byte from a
-   named WeaverAgent commit, pinned by its sha256, the pane's sentence then naming it the
-   default loop every new agent is laid with. **Beside the stored
+   saved for this agent. The text below is the default loop every new agent is laid
+   with, WeaverAgent's one-line loop, offered as a first draft; it is not saved until you
+   save it." It is the file `tests/fixtures/default-wires.py`, WeaverAgent's
+   `loop-runner/default-wires.py` at `7926684e` byte for byte, pinned by its sha256, and
+   the binary serves it from that file. **Beside the stored
    digest, one sentence says what a save does not do**: "A saved loop is kept in
    Weaver Web and is not on the appliance until it is installed. An install changes no
    running agent: a reload runs the loop the appliance holds, the one the last install
@@ -10242,13 +10256,22 @@ wire_test_socket = "<the runner's socket, absolute>"
 ```
 
 **The two fixtures** stand in `tests/fixtures/` and are carried in the binary, so no
-install path names them: WeaverAgent's `loop-runner/weaver_board.py`, byte for byte, and
-the pre-push check's stand-in for the harness's end, `fake_harness.py`, this repository's
-own (the file keeps its name), a standard-library script that runs one pass of a wire
-over a socket pair it makes itself, answering each ask of the closed list with a fixed
-frame of the contract's form, and reaches no agent. Each is
-pinned by its SHA-256 in a constant, and the runner refuses to start where either is not
-its pin. A wire's test imports the wire, `fake_harness` and through it `weaver_board`.
+install path names them: WeaverAgent's `loop-runner/weaver_board.py`, byte for byte, at
+`7926684e`, version 2 of the loop contract (`weaver-loop/2`), and the pre-push check's
+stand-in for the harness's end, `fake_harness.py`, this repository's own (the file keeps
+its name), a standard-library script that runs one pass of a wire over a socket pair it
+makes itself, answering each ask of version 2's closed list with a fixed frame of the
+contract's form (a decode with a generation, its count from 1 in the pass), ending the
+pass at `end` or `refuse`, and reaches no agent; its result names each decode's delta and
+the end's reply. Each is pinned by its SHA-256 in a constant, and the runner refuses to
+start where either is not its pin. A wire's test imports the wire, `fake_harness` and
+through it `weaver_board`. **Beside them, and not in the binary, the frames file**
+`tests/fixtures/loop-frames.json`: the loop seam's frames, valid and broken, which
+WeaverAgent's relay and board client both read, carried byte for byte from WeaverAgent's
+`crates/weaver-harness/tests/fixtures/loop-frames.json` at `7926684e` and pinned by its
+SHA-256, and the carried board meets every one of its frames by its verdict. **The run's
+fixed prompt** (`RUN_PROMPT`) names version 2, so a pair Claude Code writes is written for
+it, and an object's prompt digest says so.
 
 **No test reaches a real `claude`, the API or a network.** A fake `claude`, written by
 the test at its start, is the only `claude` on the child's `PATH`, and `weaver-claude`
@@ -10619,7 +10642,7 @@ a local address, through the same seam that sets the API's base.
 | the config and the credential's file are read only where root or the service's own uid owns them, the API's base is `https`, and no temporary copy of the credential outlives a start or a clear | perturbation in `src/claude_tests.rs`: `the_config_is_refused_unless_its_own_shape`, a config of neither owner refused through the owner's seam; drop the check, and it loads. `a_credential_file_of_another_owner_is_unreadable`; drop the check, and the foreign file is read. `the_api_base_is_https_but_for_loopback_under_test`; take `http` to any host, and `http://api.example/` is taken. `a_cut_writes_copy_is_swept_at_start_and_at_clear`; skip the sweep at start, and the planted copy stands (each measured 2026-11-30) |
 | what a run wrote is listed from the drafts folder's own descriptor, never through a link | perturbation in `src/claude_tests.rs`, `what_a_run_wrote_is_listed_without_following_a_link`: a file written through a link to a folder outside is not listed, one in a real subfolder is, with its digest; follow links in the walk's status and open, and the outside file is listed (measured 2026-11-30). No test races the walk; the descriptor is the claim's mechanism |
 | a wire's test is held apart (no network, no socket under `/run`, no sight of the runner, nothing outliving it) and runs under the Python the config names | perturbation in `src/wire_test_tests.rs`: `a_draft_that_dials_out_reaches_nothing`, a draft dialing a listener the test holds on loopback, fails its dial; drop the network namespace, and the dial reaches the listener. `a_socket_outside_the_tests_folder_is_not_reached`: `/run` is empty to the test and a socket the test holds in a hidden folder is not reached; drop the mounts, and both are seen. `a_test_cannot_remove_the_services_socket`: the runner's socket's folder is empty to the test, its unlink fails, the socket stands and the next test completes; leave the socket's folder off the hidden list, and the draft removes the socket (measured 2026-12-01). `a_test_reads_no_draft_but_its_own_copy`: the drafts folder is empty to the test and another draft there is not read; leave the drafts folder off the hidden list, and it is read (measured 2026-12-01). `the_runners_config_is_absolute`: a socket's folder or a drafts folder holding the scratch folder or the Python is refused, and so is one of `/run`, the socket's folder and the drafts folder within another; drop the first check, and a socket beside the scratch folder is taken, and drop the second, and a drafts folder within the socket's is taken (each measured 2026-12-01). `a_test_cannot_signal_the_runner`: a `SIGSTOP` to the runner's pid and to the test's parent reaches neither; drop the PID namespace, and both are stopped. `nothing_of_a_test_outlives_it`: a process that left the group by `setsid` ends with the test; drop the PID namespace, and it outlives the test. `a_draft_that_loops_is_cut_and_its_group_ended`: a test past its bound is cut and a forked process ignoring `SIGTERM` ends with it; end the leader alone and drop the PID namespace, and it outlives the cut. `a_test_dropped_mid_run_leaves_no_folder_and_nothing_running`: make the folder's drop do nothing, and its folder stays. `a_test_that_cannot_be_held_apart_is_refused_no_isolation` and `a_spawn_error_not_the_isolations_is_refused_failed`: answer every spawn error one way, and one of the two fails. `a_wrong_python_is_refused`: a start on another version is refused, and a Python changed since the start refuses a test `wrong_python`; drop the check at a test, and the changed Python runs it. `a_draft_that_passes_runs_with_the_fixtures_beside_it` finds the environment exactly `HOME` and `LC_ALL`, `-I` in force and the test its namespace's init; start the child without clearing its environment, and the test's own variables reach it. In `tests/wire_test_start.rs`, `the_runner_is_not_dumpable`: the real binary's environment is not readable through `/proc` by a process of its uid; drop the call, and it is (each measured 2026-11-30) |
-| the board fixture is WeaverAgent's byte for byte | perturbation in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: the board's pin is the brief's figure, measured on WeaverAgent's `main` on 2026-11-30, and each fixture's file in `tests/fixtures/` is the bytes the binary carries and matches its pin; change one byte of either file, and its pin fails (measured 2026-11-30). The runner refuses to start where either is not its pin. The Planner measures the board's figure again against WeaverAgent's tree at each push word |
+| the board fixture and the frames file are WeaverAgent's byte for byte, at `7926684e` | perturbation in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: the board's pin is the figure measured on WeaverAgent's `loop-runner/weaver_board.py` at `7926684e`, the frames file's on its `loop-frames.json` at the same commit, and each fixture's file in `tests/fixtures/` is the bytes the binary carries and matches its pin; change one byte of any of the three files, and its pin fails (measured 2026-12-03). `the_carried_board_meets_every_frame_of_the_frames_file`: every case of the frames file judged by the carried board's own checks meets its verdict; carry version 1's board, and the hellos of version 2 are refused (measured 2026-12-03). The runner refuses to start where either fixture is not its pin. The Planner measures the figures again against WeaverAgent's tree at each push word |
 | with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | perturbation in `src/claude_code_tests.rs`, `with_the_switch_off_every_path_answers_404_and_no_socket_is_opened`: a config naming both sockets with the switch off mounts nothing, an admin's `send` and `test` and a `GET` each answer 404, neither fake service is dialed and nothing is recorded; the same config with the switch on answers the `send`; read the switch as on, and the 404s fail. `the_switch_is_off_by_default_and_on_names_both_sockets`: a switch on without either socket, or with one relative, is refused at load (each measured 2026-11-30) |
 | every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | perturbations in `src/claude_code_tests.rs`: `each_ask_is_one_first_record_and_its_outcome`, a `send`, a status and a `test` each one first record and its `ok` outcome, the run kept naming its ask, the `test` reaching the tester alone, a refused `stop` `failed`, an unreachable socket `failed`, an ask sent and answered with no readable line left with no outcome, and three bodies not of the vocabulary refused with no record; write no outcome at a refusal, write `failed` at an unknown outcome, keep no run, or ask the test of `weaver-claude`, and it fails. `a_run_acknowledged_and_unrecorded_is_never_failed`: a `send` answered with a run already kept is answered 500 naming the run, its first record standing with no outcome; write `failed` for an answered ask whose record fails, as for an ask not sent, and it fails. `a_run_not_of_its_shape_is_an_unknown_outcome`: a `send` answered with a run not of its shape is answered 502 saying it is unknown, with no outcome; write `failed` for it, and it fails (each measured 2026-12-01). `an_ask_without_the_admin_grant_is_refused_with_one_record`: three asks from a person without the grant, each one refusal record and no socket dialed. `a_grant_gone_after_the_gate_is_refused_and_dials_nothing`: the grant removed while the ask is held after the gate, the ask refused in its transaction with its first record's `failed` outcome, no row and no dial; drop the re-check, and the ask is sent. `a_message_is_recorded_whole_and_one_past_its_bound_is_refused`: a 64 KiB message is its row's whole, one byte more is 413 with no record; drop the bound, or cut the message in the row, and it fails. `no_record_carries_the_credentials_value`: a `credential_set` reaches the service with its value, and no row of `audit`, `claude_ask` or `claude_run` holds it, the row its size; record the value, and it fails. `the_client_reads_an_answer_at_the_testers_bound` and `an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable`: a `tested` answer whose kept output is every byte escaped to six is read whole, and a line past 4 MiB is refused, never cut; read the line unbounded, and the second fails; a line bound under `ANSWER_BOUND` does not compile, by a constant assertion in `src/claude/client.rs` (each measured 2026-11-30) |
 | the two pages of section 2.16 stand for an admin where the switch is on, the bar naming them, and their load asks nothing | perturbations in `src/claude_code_tests.rs`, `the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load`: off, both pages answer 404; on, a person without the admin grant is refused 403, an admin reads both with the bar naming Claude Code, every pane's form posts its ask, the credential's status is the page's own post at load, and neither fake service is dialed nor anything recorded; serve a person without the grant, ask the status at the page's load, or name the pages nowhere in the bar, and it fails (each measured 2026-11-30) |
@@ -10654,7 +10677,8 @@ a local address, through the same seam that sets the API's base.
 | an object's tests are said with each test's Python and time, the last test said as the pass only where it passed (section 6.3) | perturbation in `src/loop_object_surface_tests.rs`, `an_objects_tests_are_said_with_each_ones_python`: take the last test as the pass where the two share their time, and a failure in the pass's millisecond is said as a pass (measured 2026-12-03) |
 | an object's pass is recorded only against its own files, and a pass is exit 0 (section 6.3) | perturbations in `src/store/loop_object_tests.rs`, `a_test_is_recorded_only_against_its_versions_files`: drop migration `0047`'s insert trigger, and a row naming a test digest not the version's lands; and in `src/loop_object_surface_tests.rs`, `an_objects_pass_is_recorded_only_against_its_own_files`: record the runner's answer without comparing its digests to the version's, and the test of other bytes reaches the insert, answered 500 by the trigger and not 409 (each measured 2026-12-03) |
 | the same objects in the same order assemble the same bytes, the file naming each object version's hash, and an assembled file runs as a wire file that stops calling objects once the pass has ended (section 6.3) | perturbations in `src/store/loop_assembly.rs`, `the_same_objects_in_the_same_order_give_the_same_bytes`: leave the object versions' hashes out of the docstring, and two lists differing only in a keeps entry give the same bytes; `what_the_file_needs_of_each_object_is_checked`: skip the top-level check, and an object holding a constant at its top level assembles; and in `src/wire_test_tests.rs`, `an_assembled_file_runs_as_a_wire_file`, three objects assembled and run by the runner against the pre-push check's stand-in: write `on_turn` without its `board.ended` check, and the object after the turn asks and raises (each measured 2026-12-03) |
-| a board ends in exactly one object reaching turn on today's seam, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `a_board_ends_in_exactly_one_object_reaching_turn`: let `end_rule` take any count above zero, and two objects reaching turn assemble (measured 2026-12-03) |
+| every pass reaches end or refuse on today's seam, version 2, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `every_pass_reaches_end_or_refuse`: have `end_rule` pass every list, and a list of the room's object alone assembles (measured 2026-12-03) |
+| an object written for version 1 of the loop contract is marked and never assembled, nothing migrated (section 6.3) | perturbations: in `src/store/loop_assembly.rs`, `an_object_written_for_version_1_is_not_assembled`: drop the version check, and the refusal is the list's, the version unnamed; in `src/store/loop_object.rs`, `a_version_1_card_reads_back_and_is_never_written`: take version 1's asks at `Card::check` too, and a new card naming `turn` is saved; in `src/loop_assemble_tests.rs`, `an_object_stored_for_version_1_is_marked_and_not_assembled`: drop the pane's mark, and the page says nothing of the version (each measured 2026-12-03; the pane read at `/loop/panes` since J2, measured again 2026-12-04); in `src/loop_grid_tests.rs`, `a_version_1_object_on_the_board_carries_the_mark_in_its_panel`: draw no mark in the grid's panel, and the version 1 object's panel says nothing of the version |
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
 | Claude Code's strip stands on the Loop page only where the switch is on, its forms posting to the panel's own routes for a person holding the admin grant and its reason for any other, a page's load asking nothing (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the strip's forms whatever the admin grant, and a grant holder without it is offered them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-03) |
@@ -10668,7 +10692,7 @@ a local address, through the same seam that sets the API's base.
 | the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03) |
 | the board's script is served under `script-src 'self'`, its one request a GET of the page an object's link names, and it writes nothing; every hook it reads stands on the page (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`: send the selection as a POST, and the module writes (measured 2026-12-03) |
 | the board's script lands only the latest selection, and a click with a modifier, another button or already taken keeps the browser's own way (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`, since no script runtime runs in the suite; perturbation: drop either guard, and its line is missing (measured 2026-12-03) |
-| the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
+| the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |
 | a reload asks `load` only after `unload` exits 0 (section 6.3) | perturbation in `src/loop_tests.rs`, `a_reload_asks_load_only_after_unload_exits_0`, against the real listener and a fake admin-con at the frame level: ask `load` after any answer, and an `unload` refused is followed by a `load` frame; say a step's refusal by its kind alone, and the refused `load` names no member (measured 2026-12-01) |

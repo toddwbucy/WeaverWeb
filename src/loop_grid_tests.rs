@@ -17,10 +17,11 @@ use crate::admin_tests::send_as;
 use crate::host;
 use crate::loop_tests::decoded;
 use crate::store::AgentId;
-use crate::store::loop_assembly_tests::object;
+use crate::store::loop_assembly_tests::{object, object_for_version_1, save_file};
 use crate::store::loop_object::Symbol;
 use crate::surfaces::loop_board::{Board, Made, NONE_SAVED, Placed, SAVED_AS_TEXT, lay_out};
 use crate::surfaces::loop_grid::{PANEL_NONE, PANEL_NOT_ON_BOARD};
+use crate::surfaces::loop_page::VERSION_1_MARK;
 use crate::verbs_tests::{Operated, operated};
 
 /// The rig, ada holding admin and operator on karl, bea operator alone.
@@ -326,7 +327,8 @@ async fn the_selection_by_query_member_shows_its_panel() {
         "<summary>put_turn <span class=\"pill\">process</span>".to_owned(),
         format!("1, {}", put.object_id),
         "gate to decoder".to_owned(),
-        "<th>leg 1</th><td class=\"mono\">always | ask | turn | turn | none</td>".to_owned(),
+        "<th>leg 1</th><td class=\"mono\">always | ask | decode | decode | none</td>".to_owned(),
+        "<th>leg 2</th><td class=\"mono\">always | ask | end | end | none</td>".to_owned(),
         format!("sha256 {}", put.sha256),
         "Passed under Python 3.15".to_owned(),
         format!("<pre class=\"raw\">{}</pre>", put.python),
@@ -338,6 +340,47 @@ async fn the_selection_by_query_member_shows_its_panel() {
     let page = grid(&o, &o.bea_session, "?object=ob-ffffffffffffffff").await;
     assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
     assert!(!page.contains("object selected"), "{page}");
+}
+
+/// **A head assembled under version 1 of the loop contract marks its
+/// version 1 object in the panel** (the Planner's answer of 2026-12-04),
+/// with the objects pane's own words: a head saved before version 2 still
+/// draws the objects it was assembled from, and an object whose card names
+/// `turn` carries the mark where it is selected; a version 2 object of the
+/// same head carries none. No save of today's assembles a version 1 object,
+/// so the head is saved by the store's own save, past the assembler.
+///
+/// Perturbation: draw no mark in the panel, and the version 1 object's
+/// panel says nothing of the version.
+#[tokio::test]
+async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let room = object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let old = object_for_version_1(&s, &o.bea, &karl, "put_old").await;
+    // The file stands in for one version 1's assembler wrote; the record
+    // names the objects that head was assembled from.
+    let file = crate::store::loop_assembly::assemble(&[room.clone(), put]).unwrap();
+    let ids = vec![room.object_id.clone(), old.object_id.clone()];
+    let (_, saved) = save_file(&s, &o.bea, &karl, 0, &file, &ids).await;
+    assert!(saved.is_ok(), "{saved:?}");
+
+    let page = grid(&o, &o.bea_session, &format!("?object={}", old.object_id)).await;
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    assert!(
+        panel.contains("<th>leg 1</th><td class=\"mono\">always | put | turn | turn | none</td>"),
+        "{panel}"
+    );
+    assert_eq!(decoded(panel).matches(VERSION_1_MARK).count(), 1, "{panel}");
+
+    let page = grid(&o, &o.bea_session, &format!("?object={}", room.object_id)).await;
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    assert!(panel.contains("<summary>check_room "), "{panel}");
+    assert!(!decoded(panel).contains(VERSION_1_MARK), "{panel}");
 }
 
 /// **The page holds no form and no script that saves**: inside its main,

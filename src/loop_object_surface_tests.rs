@@ -28,12 +28,11 @@ use crate::verbs_tests::{Operated, operated};
 
 const PYTHON: &str = "import weaver_board\n\ndef put_turn(board, text):\n    board.fullness()\n    board.turn([{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": text}]}])\n";
 
-const TEST: &str = "import fake_harness\nimport put_turn\n\nr = fake_harness.run_pass(put_turn.put_turn, \"hello\")\nassert r.ended_by == \"turn\", r\n";
+const TEST: &str = "import fake_harness\nimport put_turn\n\nr = fake_harness.run_pass(put_turn.put_turn, \"hello\")\nassert r.ended_by == \"end\", r\n";
 
 /// The legs the form declares for [`PYTHON`]: a read of the room, then the
-/// turn.
-const LEGS: &str =
-    "always | read | room | fullness | none\nalways | put | turn | turn | the turn's text";
+/// turn's two asks, its decode and the end.
+const LEGS: &str = "always | read | room | fullness | none\nalways | put | turn | decode | the turn's text\nalways | end | pass | end | none";
 
 /// The run that wrote the pair, and the prompt's digest it answers.
 const RUN: &str = "cr-0123456789abcdef";
@@ -210,7 +209,7 @@ async fn a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt() {
     assert_eq!((head.name.as_str(), head.version), ("put_turn", 1));
     assert_eq!((head.python.as_str(), head.test.as_str()), (PYTHON, TEST));
     assert_eq!(head.prompt_sha256.as_deref(), Some(PROMPT));
-    assert_eq!(head.card.legs.len(), 2);
+    assert_eq!(head.card.legs.len(), 3);
     assert_eq!(head.card.legs[1].keeps, "the turn's text");
     let records: Vec<(Option<String>, String, Option<String>)> = sqlx::query_as(
         "SELECT target_id, action, outcome FROM audit WHERE target_kind = 'object' \
@@ -263,7 +262,7 @@ async fn a_pair_whose_asks_are_not_its_legs_saves_nothing() {
     let Some(o) = rigged(true).await else {
         return;
     };
-    let turn_only = "always | put | turn | turn | none";
+    let turn_only = "always | put | turn | decode | none\nalways | end | pass | end | none";
     let only_turn = "import weaver_board\n\ndef put_turn(board, text):\n    board.turn([])\n";
     let mut other_bytes = Answers::of(PYTHON);
     other_bytes.run = Some(written(

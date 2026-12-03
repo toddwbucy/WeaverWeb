@@ -227,7 +227,7 @@ const WIRE: &str = r#"import weaver_board
 
 def on_turn(board, text):
     board.seated()
-    board.turn_context()
+    board.first_turn()
     board.flush(0)
     board.turn([{"role": "user", "content": [{"type": "text", "text": text}]}])
 "#;
@@ -246,9 +246,10 @@ import fake_harness
 import wire
 
 r = fake_harness.run_pass(wire.on_turn, "hello")
-assert r.ended_by == "turn", r
-assert r.asks == ["seated", "turn_context", "flush", "turn"], r
+assert r.ended_by == "end", r
+assert r.asks == ["seated", "first_turn", "flush", "decode", "end"], r
 assert r.delta[0]["content"][0]["text"] == "hello"
+assert r.reply == {"decode": 1}, r
 print("ENV", sorted(os.environ))
 print("ISOLATED", sys.flags.isolated)
 print("PID", os.getpid(), os.getppid())
@@ -314,14 +315,15 @@ async fn a_draft_that_fails_answers_its_exit_and_output() {
 import wire
 
 r = fake_harness.run_pass(wire.on_turn, "hello")
-assert r.asks == ["turn"], "the wire asked %r" % (r.asks,)
+assert r.asks == ["decode", "end"], "the wire asked %r" % (r.asks,)
 "#,
     );
     let (state, exit, _, output, _) = tested(rig.test("wire").await);
     assert_eq!((state, exit), (TestState::Failed, Some(1)), "{output}");
     assert!(
-        output
-            .contains("AssertionError: the wire asked ['seated', 'turn_context', 'flush', 'turn']"),
+        output.contains(
+            "AssertionError: the wire asked ['seated', 'first_turn', 'flush', 'decode', 'end']"
+        ),
         "{output}"
     );
     assert!(rig.scratch_empty());
@@ -709,17 +711,29 @@ print("REACHED")
     );
 }
 
-/// **The two fixtures are their pins**: the board WeaverAgent's byte for
-/// byte, by the brief's figure, and the fake harness end by its own; the
-/// bytes the binary carries are the files in `tests/fixtures/`.
+/// **The fixtures are their pins**: the board WeaverAgent's byte for
+/// byte, by the figure measured on its `loop-runner/weaver_board.py` at
+/// `7926684e`, the fake harness end by its own, and the frames file
+/// WeaverAgent's `loop-frames.json` at the same commit; the bytes the
+/// binary carries are the files in `tests/fixtures/`.
 ///
-/// Perturbation: change one byte of either file, and its pin fails.
+/// Perturbation: change one byte of any of the three files, and its pin
+/// fails.
 #[test]
 fn the_fixtures_are_their_pins() {
     assert_eq!(
         fixtures::BOARD_SHA256,
-        "9cf95f62b54a3d8ec4028b429653ffb63c750760962b61827874bbd36814b3c7",
-        "the board's pin is the brief's"
+        "587438303e1c4b9f70481a8059a97bbbfb228b7d3612029b94975da720115cb4",
+        "the board's pin is WeaverAgent's file at 7926684e"
+    );
+    let frames = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/loop-frames.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        fixtures::sha256(&frames),
+        fixtures::LOOP_FRAMES_SHA256,
+        "the frames file is WeaverAgent's at 7926684e"
     );
     for (name, bytes, pin) in fixtures::FIXTURES {
         let on_disk = std::fs::read(
@@ -732,6 +746,58 @@ fn the_fixtures_are_their_pins() {
         assert_eq!(fixtures::sha256(&on_disk), pin, "{name}");
     }
     assert_eq!(fixtures::verify(), Ok(()));
+}
+
+/// **The carried board meets every frame of the frames file** (the loop
+/// contract, sections 2 and 4): each case read and judged by the board's
+/// own `read_frame`, then `check_hello` or `check_loop_frame` by its phase,
+/// as WeaverAgent's board client's test judges them, is valid where its
+/// verdict says valid and refused where it names a reason. The frames file
+/// holds 80 cases at least. Python runs isolated, writing no bytecode, the
+/// fixtures' folder its one import path.
+///
+/// Perturbation: carry version 1's board, and the hellos of version 2 are
+/// refused.
+#[test]
+fn the_carried_board_meets_every_frame_of_the_frames_file() {
+    let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let script = r#"import json, sys
+sys.path.insert(0, sys.argv[1])
+import weaver_board as wb
+cases = json.load(open(sys.argv[1] + "/loop-frames.json"))["cases"]
+def verdict(case):
+    raw = bytes.fromhex(case["bytes_hex"]) if case.get("text") is None else case["text"].encode("utf-8", "surrogatepass")
+    try:
+        frame = wb.read_frame(raw)
+        if case["phase"] == "hello":
+            wb.check_hello(frame, "a" * 64)
+        else:
+            wb.check_loop_frame(frame, 1)
+    except wb.Refused:
+        return "refused"
+    return "valid"
+wrong = [c["name"] for c in cases if verdict(c) != ("valid" if c["verdict"] == "valid" else "refused")]
+print("CASES", len(cases))
+print("WRONG", wrong)
+"#;
+    let out = std::process::Command::new(python3())
+        .args(["-I", "-B", "-c", script])
+        .arg(&fixtures_dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cases: usize = said
+        .lines()
+        .find_map(|l| l.strip_prefix("CASES "))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(cases >= 80, "{said}");
+    assert!(said.contains("WRONG []"), "{said}");
 }
 
 /// **A Python not the one expected is refused**, at the start and at a test
@@ -908,9 +974,16 @@ fn the_runners_config_is_absolute() {
     }
 }
 
-/// An object version as the assembler reads it, its digests unread here.
+/// An object version as the assembler reads it, its digests unread here:
+/// a leg per ask, `turn` standing for `board.turn`'s two, a decode and the
+/// end.
 fn part(n: u8, name: &str, ask: &str, body: &str) -> crate::store::loop_object::LoopObject {
     use crate::store::loop_object::{Card, Leg, LoopObject, Symbol};
+    let asks: &[&str] = if ask == "turn" {
+        &["decode", "end"]
+    } else {
+        &[ask]
+    };
     LoopObject {
         object_id: format!("ob-{n:016x}"),
         name: name.into(),
@@ -919,13 +992,16 @@ fn part(n: u8, name: &str, ask: &str, body: &str) -> crate::store::loop_object::
             symbol: Symbol::Process,
             from: "gate".into(),
             to: "decoder".into(),
-            legs: vec![Leg {
-                when: "always".into(),
-                verb: "ask".into(),
-                noun: ask.into(),
-                ask: ask.into(),
-                keeps: "none".into(),
-            }],
+            legs: asks
+                .iter()
+                .map(|ask| Leg {
+                    when: "always".into(),
+                    verb: "ask".into(),
+                    noun: (*ask).into(),
+                    ask: (*ask).into(),
+                    keeps: "none".into(),
+                })
+                .collect(),
         },
         card_sha256: String::new(),
         python: format!("import weaver_board\n\ndef {name}(board, text):\n{body}"),
@@ -942,7 +1018,8 @@ fn part(n: u8, name: &str, ask: &str, body: &str) -> crate::store::loop_object::
 /// **An assembled file runs as a wire file** (Spec 6.3; the checkpoint's
 /// act C3): three objects assembled, the file run by the runner against the
 /// pre-push check's stand-in, which serves one pass. The objects are called
-/// in order, the pass ends with the turn carrying the text, and the object
+/// in order, the pass ends with the turn's decode carrying the text and its
+/// end replying with that decode, and the object
 /// after the one that ends the pass is not called, since a call of it would
 /// ask after the pass ended and raise.
 ///
@@ -970,8 +1047,9 @@ import assembled
 
 r = fake_harness.run_pass(assembled.on_turn, "hello")
 assert r.raised is None, r.raised
-assert r.ended_by == "turn", r
-assert r.asks == ["fullness", "turn"], r.asks
+assert r.ended_by == "end", r
+assert r.asks == ["fullness", "decode", "end"], r.asks
+assert r.reply == {"decode": 1}, r.reply
 assert r.delta[0]["content"][0]["text"] == "hello", r.delta
 print("RAN")
 "#,

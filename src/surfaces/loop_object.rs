@@ -651,16 +651,16 @@ mod tests {
     /// split by `|`, the run empty or a run's identity.
     #[test]
     fn the_object_form_is_parsed_and_checked() {
-        let form =
-            parse_object(body("always+%7C+put+%7C+turn+%7C+turn+%7C+none", "").as_bytes()).unwrap();
+        let form = parse_object(body("always+%7C+put+%7C+turn+%7C+decode+%7C+none", "").as_bytes())
+            .unwrap();
         assert_eq!(form.name, "put_turn");
         assert_eq!(form.card.legs.len(), 1);
-        assert_eq!(form.card.legs[0].ask, "turn");
+        assert_eq!(form.card.legs[0].ask, "decode");
         assert_eq!(form.run, None);
         let run = format!("cr-{}", "a".repeat(16));
         let form = parse_object(
             body(
-                "always|read|room|fullness|none%0D%0A%0D%0Aalways|put|turn|turn|none",
+                "always|read|room|fullness|none%0D%0A%0D%0Aalways|put|turn|decode|none",
                 &run,
             )
             .as_bytes(),
@@ -669,14 +669,14 @@ mod tests {
         assert_eq!(form.card.legs.len(), 2);
         assert_eq!(form.run, Some(run));
         for bad in [
-            body("always|put|turn|turn", ""),
+            body("always|put|turn|decode", ""),
             body("always|put|turn|send|none", ""),
-            body("always|put|turn|turn|none", "cr-xyz"),
+            body("always|put|turn|decode|none", "cr-xyz"),
             body("", ""),
-            format!("{}&name=other", body("always|put|turn|turn|none", "")),
-            body("always|put|turn|turn|none", "").replace("name=put_turn", "name=on_turn"),
-            body("always|put|turn|turn|none", "").replace("symbol=process", "symbol=fork"),
-            body("always|put|turn|turn|none", "").replace("&run=", "&text="),
+            format!("{}&name=other", body("always|put|turn|decode|none", "")),
+            body("always|put|turn|decode|none", "").replace("name=put_turn", "name=on_turn"),
+            body("always|put|turn|decode|none", "").replace("symbol=process", "symbol=fork"),
+            body("always|put|turn|decode|none", "").replace("&run=", "&text="),
         ] {
             assert!(parse_object(bad.as_bytes()).is_err(), "{bad}");
         }

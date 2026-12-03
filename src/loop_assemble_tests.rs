@@ -15,7 +15,7 @@ use crate::host;
 use crate::loop_tests::decoded;
 use crate::store::AgentId;
 use crate::store::loop_assembly::assemble;
-use crate::store::loop_assembly_tests::object;
+use crate::store::loop_assembly_tests::{object, object_for_version_1};
 use crate::verbs_tests::{Operated, operated};
 
 async fn post_assemble(
@@ -114,8 +114,8 @@ async fn an_operator_assembles_the_heads_named_and_the_page_names_them() {
     );
 }
 
-/// **A head with no passed test, an unknown name or a board breaking the
-/// end rule is not assembled**: each 422 naming what failed, nothing saved.
+/// **A head with no passed test, an unknown name or a list breaking the
+/// end rule (no object reaching `end`) is not assembled**: each 422 naming what failed, nothing saved.
 ///
 /// Perturbation: drop the route's check of each head's pass, and the save
 /// reaches the record's trigger and is answered 500, not 422.
@@ -145,11 +145,52 @@ async fn a_head_with_no_pass_is_not_assembled() {
             "{body}"
         );
     }
-    let _ = object(&s, &o.bea, &karl, "put_again", "turn", true).await;
-    let (status, body) = post_assemble(&o, &o.bea_session, 0, "put_turn\nput_again").await;
+    let _ = object(&s, &o.bea, &karl, "read_room", "fullness", true).await;
+    let (status, body) = post_assemble(&o, &o.bea_session, 0, "read_room").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.contains("More than one object reaches turn"), "{body}");
+    assert!(body.contains("No object reaches end"), "{body}");
     assert!(s.loop_head(&karl).await.unwrap().is_none(), "nothing saved");
+}
+
+/// **An object stored for version 1 of the loop contract is marked and
+/// never assembled** (the Planner's answer of 2026-12-03): a version stored
+/// before version 2, its card naming `turn`, its test passed, is marked on
+/// the objects pane as written for version 1, and Assemble naming it is
+/// refused 422 naming the version, nothing saved and nothing migrated.
+///
+/// Perturbation: drop the mark from the pane, and the page says nothing
+/// of the version; drop the assembler's version check, and the refusal is
+/// the list's, the version unnamed.
+#[tokio::test]
+async fn an_object_stored_for_version_1_is_marked_and_not_assembled() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let version = object_for_version_1(&s, &o.bea, &karl, "put_old").await;
+    let object_id = version.object_id.clone();
+    let uri = format!("/agents/{}/loop/panes", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    let page = decoded(&page);
+    assert_eq!(
+        page.matches(crate::surfaces::loop_page::VERSION_1_MARK)
+            .count(),
+        1,
+        "{page}"
+    );
+    let (status, body) = post_assemble(&o, &o.bea_session, 0, "put_old").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        decoded(&body).contains(
+            "The object put_old version 1 is written for version 1 of the loop contract: a leg names turn"
+        ),
+        "{body}"
+    );
+    assert!(s.loop_head(&karl).await.unwrap().is_none(), "nothing saved");
+    let still = s.object_version(&karl, &object_id).await.unwrap().unwrap();
+    assert_eq!(still.card, version.card, "nothing migrated");
 }
 
 /// **Without `operator`, assembly is refused before anything is read**: no

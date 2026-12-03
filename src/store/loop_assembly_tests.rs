@@ -14,19 +14,82 @@ use crate::store::loop_text::{Saved, digest};
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
 
-fn card(ask: &str) -> Card {
+/// A card of one leg per ask, `turn` standing for `board.turn`'s two, a
+/// decode and the end.
+pub(crate) fn card(ask: &str) -> Card {
+    let asks: &[&str] = if ask == "turn" {
+        &["decode", "end"]
+    } else {
+        &[ask]
+    };
     Card {
         symbol: Symbol::Process,
         from: "gate".into(),
         to: "decoder".into(),
-        legs: vec![Leg {
-            when: "always".into(),
-            verb: "ask".into(),
-            noun: ask.into(),
-            ask: ask.into(),
-            keeps: "none".into(),
-        }],
+        legs: asks
+            .iter()
+            .map(|ask| Leg {
+                when: "always".into(),
+                verb: "ask".into(),
+                noun: (*ask).into(),
+                ask: (*ask).into(),
+                keeps: "none".into(),
+            })
+            .collect(),
     }
+}
+
+/// **An object version stored as version 1's save wrote it**, its card
+/// naming `turn`, its test recorded as passed. No save of today's takes
+/// the card, so the row goes in by SQL, its digests the table's own: what
+/// a store holds from before version 2 of the loop contract.
+pub(crate) async fn object_for_version_1(
+    s: &Store,
+    person: &str,
+    agent: &AgentId,
+    name: &str,
+) -> LoopObject {
+    let card = "symbol process\nfrom gate\nto decoder\nleg always\tput\tturn\tturn\tnone\n";
+    let object_id = s.mint_key("ob").await.unwrap();
+    sqlx::query(
+        "WITH d AS (SELECT $3::text AS card, $4::text AS python, $5::text AS test), \
+         h AS (SELECT card, python, test, \
+                 encode(sha256(convert_to(card, 'UTF8')), 'hex') AS c, \
+                 encode(sha256(convert_to(python, 'UTF8')), 'hex') AS p, \
+                 encode(sha256(convert_to(test, 'UTF8')), 'hex') AS t FROM d) \
+         INSERT INTO loop_object (object_id, agent_id, name, version, card, card_sha256, \
+           python, python_sha256, test, test_sha256, sha256, saved_by) \
+         SELECT $1, $2, $7, 1, card, c, python, p, test, t, \
+           encode(sha256(convert_to(c || E'\\n' || p || E'\\n' || t || E'\\n', 'UTF8')), 'hex'), $6 \
+         FROM h",
+    )
+    .bind(&object_id)
+    .bind(agent.as_str())
+    .bind(card)
+    .bind(format!("def {name}(board, text):\n    board.turn([])\n"))
+    .bind(format!("import {name}\n"))
+    .bind(person)
+    .bind(name)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let version = s.object_version(agent, &object_id).await.unwrap().unwrap();
+    assert_eq!(version.card.contract_version(), 1);
+    let ask_id = s.mint_key("ca").await.unwrap();
+    let run = crate::store::loop_object::TestRun {
+        state: "passed",
+        exit: Some(0),
+        millis: 10,
+        python: "3.15",
+        python_sha256: &version.python_sha256,
+        test_sha256: &version.test_sha256,
+    };
+    assert!(
+        s.record_object_test(&ask_id, agent, &version, person, &run)
+            .await
+            .unwrap()
+    );
+    version
 }
 
 /// An object saved, and, where `passed`, its test recorded as passed.
@@ -72,7 +135,7 @@ pub(crate) async fn object(
 
 /// One assembled save as a surface makes it: the identity minted, the first
 /// record naming the file's digest and its objects, then the write.
-async fn save_file(
+pub(crate) async fn save_file(
     s: &Store,
     person: &str,
     agent: &AgentId,

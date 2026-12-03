@@ -6062,6 +6062,34 @@ fixed template, **the same objects in the same order giving the same bytes**:
   order. The digest a load event names (section 2.12) then equals the one on that record,
   so the page names the objects that ran.
 
+**How the file is written** (`src/store/loop_assembly.rs`; the checkpoint's act C3).
+`assemble` takes the object versions in the order the operator gave and writes, in this
+order: a docstring naming each version's name, number, `ob-` identity and hash, one a
+line in calling order, so one digest resolves to one list even while a keeps entry is
+not yet in the file's code; the three imports the loop contract allows, `import json`,
+`import re` and `import weaver_board`; each object's Python as saved, never edited, two
+blank lines before each; and `on_turn(board, text)`, calling each object's function in
+order with `if board.ended: return` before every call after the first. Before it
+writes, it checks what the file needs of each object: 1 to 64 objects, each name once;
+each card as stored; **each Python's top level holds only those imports and its one
+`def <name>(board, text):`** (the loop contract's grammar, section 7, for a file that
+holds many objects: an object's constants and helpers live inside its function, and no
+object brings a second docstring), read by lines, so a string whose continuation lines
+are not indented is refused; the scan of its asks against its legs (C2); the end rule,
+one function (`end_rule`); and the file within a wire file's 262,144 bytes. Each refusal
+names what failed.
+
+**The record** is migration `0048`, `loop_assembly`, append only: one row per assembled
+version, its `lp-` identity, the file's sha256 and its object versions in calling order,
+inserted in the loop save's own transaction (`Store::save_assembled`, which shares
+`save_loop`'s session, grant and head checks and its outcome), so a version and its
+record land together or not at all. Its trigger checks, at the insert, that the version
+is the agent's own with that digest, that no object version is named twice, and that
+**every object version is the agent's own with a test recorded as passed against its
+own Python and test** (C2's `0047`); a refusal fails the save. The save's action is a
+loop save's, followed by `assembled from` and the object versions in order, never a
+text. A version saved as text has no record.
+
 **The default loop is WeaverAgent's**, the one every new agent is laid with (section
 7.4), and the board a new agent opens on shows it. On the operator's rulings of
 2026-12-02 it is the bare loop, the gate, the decoder and out, a verification loop: it
@@ -6374,6 +6402,36 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-an-objects-pass-is-recorded-only-against-its-own-files
+```
+
+```graph
+node: web-the-same-objects-in-the-same-order-assemble-the-same-bytes
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-same-objects-in-the-same-order-assemble-the-same-bytes
+```
+
+```graph
+node: web-a-board-ends-in-exactly-one-object-reaching-turn
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-board-ends-in-exactly-one-object-reaching-turn
+```
+
+```graph
+node: web-an-assembly-names-the-passed-objects-that-made-it
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-assembly-names-the-passed-objects-that-made-it
 ```
 
 ## 7. The seams
@@ -10364,6 +10422,9 @@ a local address, through the same seam that sets the API's base.
 | an object's hash covers its card, its Python and its test, and the schema holds every digest to its text (section 6.3) | perturbations in `src/store/loop_object.rs`, `the_objects_hash_covers_every_part`: leave the card's digest out of the hash, and a change to a leg's keeps entry alone no longer changes it; and in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: loosen migration `0046`'s `loop_object_hash_is_its_parts`, and a row naming a hash not its parts' lands (each measured 2026-12-03) |
 | a draft pair is saved as an object only where the asks its Python makes are the asks its legs name, and only from the run that wrote it (section 6.3) | perturbations in `src/loop_object_surface_tests.rs`, `a_pair_whose_asks_are_not_its_legs_saves_nothing`: skip the scan, and a Python asking `fullness` beside a card naming only the turn saves; take the run's prompt without checking the files it wrote, and a run that wrote other bytes saves. `a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt`: read no run where one is named, and the version names no prompt. `an_object_save_or_test_without_operator_asks_nothing`: drop the `operator` check, and an observer's save is not refused. `the_object_pane_and_its_paths_stand_only_where_the_switch_is_on`: draw the pane outside the switch's condition, and the page with the switch off draws it. In `src/store/loop_object.rs`, `the_python_and_its_legs_are_read_against_each_other`: drop the check of a leg's ask the Python never makes, and that card passes (each measured 2026-12-03) |
 | an object's pass is recorded only against its own files, and a pass is exit 0 (section 6.3) | perturbations in `src/store/loop_object_tests.rs`, `a_test_is_recorded_only_against_its_versions_files`: drop migration `0047`'s insert trigger, and a row naming a test digest not the version's lands; and in `src/loop_object_surface_tests.rs`, `an_objects_pass_is_recorded_only_against_its_own_files`: record the runner's answer without comparing its digests to the version's, and the test of other bytes reaches the insert, answered 500 by the trigger and not 409 (each measured 2026-12-03) |
+| the same objects in the same order assemble the same bytes, the file naming each object version's hash, and an assembled file runs as a wire file that stops calling objects once the pass has ended (section 6.3) | perturbations in `src/store/loop_assembly.rs`, `the_same_objects_in_the_same_order_give_the_same_bytes`: leave the object versions' hashes out of the docstring, and two lists differing only in a keeps entry give the same bytes; `what_the_file_needs_of_each_object_is_checked`: skip the top-level check, and an object holding a constant at its top level assembles; and in `src/wire_test_tests.rs`, `an_assembled_file_runs_as_a_wire_file`, three objects assembled and run by the runner against the pre-push check's stand-in: write `on_turn` without its `board.ended` check, and the object after the turn asks and raises (each measured 2026-12-03) |
+| a board ends in exactly one object reaching turn on today's seam, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `a_board_ends_in_exactly_one_object_reaching_turn`: let `end_rule` take any count above zero, and two objects reaching turn assemble (measured 2026-12-03) |
+| an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

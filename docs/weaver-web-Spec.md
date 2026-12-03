@@ -5994,9 +5994,12 @@ fixed template, **the same objects in the same order giving the same bytes**:
   the order called, so the file's digest covers every part of every object, its keeps
   entries, verbs, nouns and ends among them, and not only its Python. Two different lists
   of object versions therefore never give the same bytes, and the same list always does.
-  **A load event's digest (section 2.12) then resolves to exactly one list of object
-  versions**: every assembly record bearing that digest names the same list, so the page
-  names the objects that ran.
+  **A load of an assembled file then resolves, by its load event's digest (section
+  2.12), to exactly one list of object versions**: every assembly record bearing that
+  digest names the same list, so the page names the objects that ran. A load whose
+  digest no assembly record bears, a version saved as text or a file laid from
+  elsewhere, has no list: the page says which loop ran as for any saved version, or
+  that no saved version here has the digest, and names no objects.
 
 **The default loop is WeaverAgent's**, the one every new agent is laid with (section
 7.4), and the board a new agent opens on shows it. On the operator's rulings of

@@ -78,7 +78,7 @@ async fn loop_page(o: &Operated, session: &str) -> String {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop/panes", o.karl),
         None,
         session,
     )

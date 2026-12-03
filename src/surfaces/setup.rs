@@ -167,9 +167,53 @@ impl Page {
             Page::Directories => "Directories",
             Page::Placement => "Placement",
             Page::Confirm => "Confirm",
-            Page::Build => "Build",
+            Page::Build => "Loop",
         }
     }
+
+    /// **The page's address for this setup.** The last step is the Loop tab
+    /// (Spec 6.3; the operator's walk notes 7 and 8): named Loop, it opens
+    /// the agent's own loop page where Confirm stands and the box is
+    /// paired, and the build page's stub before that.
+    fn href(self, setup: &Setup) -> String {
+        if self == Page::Build
+            && let Some(href) = loop_href(setup)
+        {
+            return href;
+        }
+        format!("/setup/{}/{}", setup.setup_id, self.slug())
+    }
+}
+
+/// **The agent's loop page**, where Confirm stands and the setup's box is
+/// paired: the register row the pairing wrote.
+fn loop_href(setup: &Setup) -> Option<String> {
+    setup
+        .paired
+        .as_ref()
+        .filter(|_| setup.state == "confirmed")
+        .map(|(agent, _)| format!("/agents/{agent}/loop"))
+}
+
+/// **A step of the Loop page's rail**: the setup's pages, the Loop tab the
+/// one marked.
+pub(crate) struct RailStep {
+    pub(crate) title: &'static str,
+    pub(crate) href: String,
+    pub(crate) here: bool,
+}
+
+/// **The Loop page's rail for an agent's setup** (Spec 6.3): the setup's
+/// pages in the path's order, the Loop tab marked.
+pub(crate) fn loop_rail(setup: &Setup) -> Vec<RailStep> {
+    Page::ALL
+        .iter()
+        .map(|p| RailStep {
+            title: p.title(),
+            href: p.href(setup),
+            here: *p == Page::Build,
+        })
+        .collect()
 }
 
 pub fn routes(seams: Seams) -> Router<Store> {
@@ -284,7 +328,7 @@ fn frame(setup: &Setup, here: Page) -> Frame {
         .get(at + 1)
         .filter(|_| here != Page::Confirm || setup.state == "confirmed")
         .map(|p| Next {
-            href: format!("/setup/{}/{}", setup.setup_id, p.slug()),
+            href: p.href(setup),
             title: p.title(),
         });
     Frame {
@@ -297,13 +341,13 @@ fn frame(setup: &Setup, here: Page) -> Frame {
             .iter()
             .map(|p| Step {
                 title: p.title(),
-                href: format!("/setup/{}/{}", setup.setup_id, p.slug()),
+                href: p.href(setup),
                 here: *p == here,
             })
             .collect(),
         previous: Some(match at.checked_sub(1).and_then(|p| Page::ALL.get(p)) {
             Some(p) => Next {
-                href: format!("/setup/{}/{}", setup.setup_id, p.slug()),
+                href: p.href(setup),
                 title: p.title(),
             },
             None => Next {
@@ -953,11 +997,7 @@ async fn page(
             admin: true,
             chrome,
             frame,
-            loop_href: setup
-                .paired
-                .as_ref()
-                .filter(|_| setup.state == "confirmed")
-                .map(|(agent, _)| format!("/agents/{agent}/loop")),
+            loop_href: loop_href(&setup),
         }
         .render(),
         // Each is its child module's, never routed here.

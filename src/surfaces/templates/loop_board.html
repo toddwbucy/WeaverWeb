@@ -1,0 +1,51 @@
+{#- **The board, drawn by the server** (Spec 6.3, act J2), in the Board's
+    vocabulary (`docs/design/system/components/Board`): the loop's frame,
+    the gate a staged part across its left edge, the decoder and state
+    inside, the harness's own work as thin dotted lines, the trace along
+    the frame's foot, then each object of the head's assembly in calling
+    order, a link that selects it with no script. Every number is
+    `surfaces::loop_board::lay_out`'s; every word is escaped here. -#}
+{%- macro part(p) %}
+<rect class="part" x="{{ p.at.x }}" y="{{ p.at.y }}" width="{{ p.at.w }}" height="{{ p.at.h }}"/>
+<line class="part-bar" x1="{{ p.bar_left }}" y1="{{ p.at.y }}" x2="{{ p.bar_left }}" y2="{{ p.at.y + p.at.h }}"/><line class="part-bar" x1="{{ p.bar_right }}" y1="{{ p.at.y }}" x2="{{ p.bar_right }}" y2="{{ p.at.y + p.at.h }}"/>
+<text class="label" x="{{ p.cx }}" y="{{ p.label_y }}" text-anchor="middle">{{ p.name }}</text>
+<text class="id dim" x="{{ p.cx }}" y="{{ p.sub_y }}" text-anchor="middle">{{ p.sub }}</text>
+{%- endmacro %}
+{%- macro line(l, class) %}
+<path class="{{ class }}" d="{{ l.d }}"/>
+<text class="id dim" x="{{ l.x }}" y="{{ l.y }}" text-anchor="{{ l.anchor }}">{{ l.words }}</text>
+{%- endmacro %}
+<svg class="flow" viewBox="0 0 {{ board.width }} {{ board.height }}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{ board_aria }}">
+<defs>
+<pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
+<marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
+<marker id="arrow-selected" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+</defs>
+<rect x="-2000" y="-2000" width="{{ board.width + 4000 }}" height="{{ board.height + 4000 }}" fill="url(#dots)"/>
+<rect class="loop-frame" x="{{ board.frame.x }}" y="{{ board.frame.y }}" width="{{ board.frame.w }}" height="{{ board.frame.h }}"/>
+<text class="label" x="{{ board.frame_label_x }}" y="{{ board.frame_label_y }}">the loop</text>
+{%- call part(board.gate) %}
+{%- call part(board.decoder) %}
+<path class="state" d="{{ board.state.body }}"/>
+<path class="state-rim" d="{{ board.state.rim }}"/>
+<text class="label" x="{{ board.state.cx }}" y="{{ board.state.label_y }}" text-anchor="middle">state</text>
+{%- call line(board.prompt, "harness") %}
+{%- call line(board.teed, "harness") %}
+{%- call line(board.trace, "trace") %}
+{%- for o in board.objects %}
+<a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}">
+<path class="hit" d="{{ o.hit }}"/>
+<path class="leg" d="{{ o.leg_in }}"/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"/>
+<polygon class="symbol" points="{{ o.points }}"/>
+<text class="id" x="{{ o.cx }}" y="{{ o.name_y }}" text-anchor="middle">{{ o.name }}</text>
+<text class="id dim" x="{{ o.cx }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>
+<text class="id dim" x="{{ o.cx }}" y="{{ o.hash_y }}" text-anchor="middle">{{ o.hash }}</text>
+{%- if o.untested %}
+<text class="id hold" x="{{ o.cx }}" y="{{ o.untested_y }}" text-anchor="middle">test not passed</text>
+{%- endif %}
+</a>
+{%- endfor %}
+{%- for w in board.words %}
+<text class="id dim" x="{{ w.x }}" y="{{ w.y }}" text-anchor="middle">{{ w.text }}</text>
+{%- endfor %}
+</svg>

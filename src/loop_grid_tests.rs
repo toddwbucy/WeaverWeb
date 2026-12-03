@@ -1,0 +1,354 @@
+//! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
+//! conforms: web-an-untested-object-is-drawn-untested
+//! conforms: web-a-text-head-draws-the-frame-and-its-line
+//! conforms: web-an-object-is-selected-by-its-query-member
+//! conforms: web-the-loop-page-in-its-grid-saves-nothing
+//!
+//! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
+//! server from the assembly that made the saved head, in calling order; a
+//! head saved as text drawn as the frame and its line; the panel of the
+//! object the query names; and nothing on the page that saves. No service
+//! is asked, and no name is a real one.
+
+use askama::Template;
+use axum::http::StatusCode;
+
+use crate::admin_tests::send_as;
+use crate::host;
+use crate::loop_tests::decoded;
+use crate::store::AgentId;
+use crate::store::loop_assembly_tests::object;
+use crate::store::loop_object::Symbol;
+use crate::surfaces::loop_board::{Board, Made, NONE_SAVED, Placed, SAVED_AS_TEXT, lay_out};
+use crate::surfaces::loop_grid::{PANEL_NONE, PANEL_NOT_ON_BOARD};
+use crate::verbs_tests::{Operated, operated};
+
+/// The rig, ada holding admin and operator on karl, bea operator alone.
+async fn rigged() -> Option<Operated> {
+    let o = operated(&["show"]).await?;
+    let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    Some(o)
+}
+
+/// The Loop page, read as `session`, with `query` after its address.
+async fn grid(o: &Operated, session: &str, query: &str) -> String {
+    let uri = format!("/agents/{}/loop{query}", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    decoded(&page)
+}
+
+/// The heads named, assembled and saved as bea.
+async fn assembled(o: &Operated, order: &str) {
+    let order: String = order
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'0'..=b'9' | b'_' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let (status, _, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/loop/assemble", o.karl),
+        Some(format!("version=0&order={order}")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}
+
+/// The text inside the page's `<main>`, the masthead's own forms left out.
+fn main_of(page: &str) -> &str {
+    let from = page.find("<main").expect("a main");
+    let to = page.rfind("</main>").expect("its end");
+    &page[from..to]
+}
+
+/// **The board draws every object of the head's assembly in calling
+/// order**, and no object the assembly does not name: each a link that
+/// selects it, the objects table in the same order, and the loop file's
+/// chip naming the head's digest.
+///
+/// Perturbation: lay the objects out in name order rather than the
+/// assembly's, and the board's order is not the calling order.
+#[tokio::test]
+async fn the_board_draws_the_heads_assembly_in_calling_order() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let room = object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let late = object(&s, &o.bea, &karl, "a_note", "shape", true).await;
+    let left_out = object(&s, &o.bea, &karl, "left_out", "shape", true).await;
+    assembled(&o, "check_room\nput_turn\na_note").await;
+    let head = s.loop_head(&karl).await.unwrap().expect("saved");
+
+    let page = grid(&o, &o.bea_session, "").await;
+    crate::surfaces::assert_framed(&page);
+    assert!(page.contains("<main class=\"workspace full\">"), "{page}");
+    assert!(page.contains("<div class=\"loop-grid\">"), "{page}");
+    let drawn: Vec<usize> = [
+        ("1", &room),
+        ("2", &put),
+        ("3", &late),
+    ]
+    .iter()
+    .map(|(n, ob)| {
+        let mark = format!(
+            "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\">",
+            o.karl, ob.object_id, ob.name
+        );
+        page.find(&mark)
+            .unwrap_or_else(|| panic!("{mark} in {page}"))
+    })
+    .collect();
+    assert!(
+        drawn.windows(2).all(|w| w[0] < w[1]),
+        "calling order: {drawn:?}"
+    );
+    assert!(!page.contains(&left_out.object_id), "{page}");
+    for (n, ob) in [(1, &room), (2, &put), (3, &late)] {
+        assert!(page.contains(&format!("{n}. gate to decoder")), "{page}");
+        assert!(
+            page.contains(&format!("sha256 {}", &ob.sha256[..12])),
+            "{page}"
+        );
+    }
+    let table: Vec<usize> = ["check_room", "put_turn", "a_note"]
+        .iter()
+        .map(|name| {
+            page.find(&format!(
+                "\">{name}</a><span class=\"note read\">process</span>"
+            ))
+            .unwrap_or_else(|| panic!("{name} in the table: {page}"))
+        })
+        .collect();
+    assert!(table.windows(2).all(|w| w[0] < w[1]), "{table:?}");
+    assert!(
+        page.contains(&format!("loop file sha256 {}", &head.sha256[..12])),
+        "{page}"
+    );
+    assert!(page.contains("class=\"loop-frame\""), "{page}");
+    assert!(page.contains(PANEL_NONE), "{page}");
+}
+
+#[derive(Template)]
+#[template(path = "loop_board.html")]
+struct BoardAlone {
+    board: Board,
+    board_aria: String,
+}
+
+/// **An object with no passed test is drawn untested**: its link's class
+/// dashes its legs and the words `test not passed` stand under it; a
+/// passed object carries neither. An assembled object always has a pass
+/// (migration `0048`), so the board's drawing is rendered alone here.
+///
+/// Perturbation: draw every object as passed, and the untested object
+/// carries no mark.
+#[test]
+fn an_untested_object_is_drawn_untested() {
+    let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
+    let placed = |id, name, passed| Placed {
+        object_id: id,
+        name,
+        symbol: Symbol::Decision,
+        from: "decoder",
+        to: "state",
+        sha256: sha,
+        passed,
+    };
+    let objects = [
+        placed("ob-0000000000000001", "fullness", false),
+        placed("ob-0000000000000002", "recall", true),
+    ];
+    let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+    let drawn = BoardAlone {
+        board,
+        board_aria: "a board".into(),
+    }
+    .render()
+    .unwrap();
+    assert!(
+        drawn.contains("<a class=\"object untested\" href=\"/p?object=ob-0000000000000001#board\""),
+        "{drawn}"
+    );
+    assert_eq!(
+        drawn.matches(">test not passed</text>").count(),
+        1,
+        "{drawn}"
+    );
+    assert!(
+        drawn.contains("<a class=\"object\" href=\"/p?object=ob-0000000000000002#board\""),
+        "{drawn}"
+    );
+}
+
+/// **A head saved as text draws the frame, the staged parts and its
+/// line**, and no object, though the agent has objects; with no loop saved
+/// the line says so.
+///
+/// Perturbation: draw no line where the head was saved as text, and the
+/// board says nothing of why it holds no object.
+#[tokio::test]
+async fn a_text_head_draws_the_frame_and_its_line() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let _ = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+
+    let page = grid(&o, &o.bea_session, "").await;
+    for line in NONE_SAVED {
+        let drawn = format!(">{line}</text>");
+        assert!(page.contains(&drawn), "{drawn}: {page}");
+    }
+    assert!(page.contains("no loop saved"), "{page}");
+
+    let (status, _, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/loop", o.karl),
+        Some("version=0&text=def+on_turn%28board%2C+text%29%3A%0A++++return%0A".into()),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let page = grid(&o, &o.bea_session, "").await;
+    for mark in [
+        "class=\"loop-frame\"",
+        ">the loop</text>",
+        ">gate</text>",
+        ">decoder</text>",
+        ">state</text>",
+        "class=\"trace\"",
+        "trace: every event, in order",
+        "class=\"harness\"",
+    ] {
+        assert!(page.contains(mark), "{mark}: {page}");
+    }
+    for line in SAVED_AS_TEXT {
+        let drawn = format!(">{line}</text>");
+        assert!(page.contains(&drawn), "{drawn}: {page}");
+    }
+    assert!(!page.contains("<a class=\"object"), "{page}");
+}
+
+/// **The query member `object` selects that object and shows its
+/// panel**: its legs, its hash, its test and its Python in `pre.raw`, the
+/// object drawn selected; an identity on no object of the board selects
+/// nothing and says so.
+///
+/// Perturbation: ignore the query, and no panel is shown.
+#[tokio::test]
+async fn the_selection_by_query_member_shows_its_panel() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let _ = object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    assembled(&o, "check_room\nput_turn").await;
+
+    let page = grid(&o, &o.bea_session, &format!("?object={}", put.object_id)).await;
+    assert!(
+        page.contains(&format!(
+            "<a class=\"object selected\" href=\"/agents/{}/loop?object={}#board\"",
+            o.karl, put.object_id
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains("marker-end=\"url(#arrow-selected)\""),
+        "{page}"
+    );
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    for mark in [
+        "<summary>put_turn <span class=\"pill\">process</span>".to_owned(),
+        format!("1, {}", put.object_id),
+        "gate to decoder".to_owned(),
+        "<th>leg 1</th><td class=\"mono\">always | ask | turn | turn | none</td>".to_owned(),
+        format!("sha256 {}", put.sha256),
+        "Passed under Python 3.15".to_owned(),
+        format!("<pre class=\"raw\">{}</pre>", put.python),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
+    }
+    assert!(!page.contains(PANEL_NONE), "{page}");
+
+    let page = grid(&o, &o.bea_session, "?object=ob-ffffffffffffffff").await;
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+    assert!(!page.contains("object selected"), "{page}");
+}
+
+/// **The page holds no form and no script that saves**: inside its main,
+/// the one form is Apply and reload, today's reload route, and no htmx
+/// write; the page's scripts are the site's; today's panes are one plain
+/// link away, where the wire file stands; and Run end to end is drawn
+/// disabled with its reason.
+///
+/// Perturbation: draw today's save form on the grid, and the page holds a
+/// form that saves.
+#[tokio::test]
+async fn the_loop_page_in_its_grid_saves_nothing() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let page = grid(&o, &o.ada_session, "").await;
+    let main = main_of(&page);
+    let actions: Vec<&str> = main
+        .split("<form ")
+        .skip(1)
+        .map(|f| {
+            f.split("action=\"")
+                .nth(1)
+                .and_then(|a| a.split('"').next())
+                .unwrap_or("")
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [format!("/agents/{}/loop/reload", o.karl).as_str()],
+        "{main}"
+    );
+    for write in ["hx-post", "hx-put", "hx-patch", "hx-delete"] {
+        assert!(!main.contains(write), "{write}: {main}");
+    }
+    assert!(!main.contains("<script"), "{main}");
+    let scripts: Vec<&str> = page
+        .split("<script src=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    assert_eq!(scripts, ["/assets/surfaces/htmx.min.js"], "{page}");
+    assert!(
+        main.contains(
+            "<button type=\"button\" disabled aria-describedby=\"run-why\">Run end to end</button>"
+        ),
+        "{main}"
+    );
+    assert!(
+        main.contains(crate::surfaces::loop_grid::RUN_NOT_YET),
+        "{main}"
+    );
+    let panes = format!("/agents/{}/loop/panes", o.karl);
+    assert!(
+        main.contains(&format!("<a href=\"{panes}\" id=\"panes-link\">")),
+        "{main}"
+    );
+    let (status, _, today) = send_as(&o.rig.app, "GET", &panes, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(today.contains("id=\"wire-file\""), "{today}");
+    // bea holds no admin grant: no deployment record, its reason instead.
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(
+        page.contains(crate::surfaces::loop_grid::RECORD_NOT_ADMIN),
+        "{page}"
+    );
+}

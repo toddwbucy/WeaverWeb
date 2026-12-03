@@ -1,0 +1,696 @@
+//! conforms: web-an-objects-text-enters-no-audit-record
+//! conforms: web-an-object-save-against-a-stale-version-refuses
+//! conforms: web-an-object-version-is-never-changed-or-removed
+//! conforms: web-an-objects-hash-covers-its-card-python-and-test
+//!
+//! **An agent's loop objects, versioned** (Spec 6.3, migration `0046`;
+//! the checkpoint's act C1). An object is a line with its flow symbol, one
+//! piece of Python with one test and one hash; the assembler puts objects
+//! in order into the one loop file the appliance runs. One row per version
+//! of an object, never changed or removed.
+//!
+//! **The card** is the object's declaration as one canonical text: its
+//! symbol, its two ends, and its legs, each leg one ask and one return
+//! with its condition, verb, mechanical noun, ask and keeps entry
+//! ([`Card`]). [`Card::text`] writes it from its parts and [`Card::parse`]
+//! reads it back, refusing any text [`Card::text`] would not write, so a
+//! card has one spelling and its digest names it.
+//!
+//! **The object's hash** ([`object_sha256`]) is the digest of the card's,
+//! the Python's and the test's digests, so a change to any part changes it,
+//! a leg's keeps entry among them. The schema checks every digest.
+//!
+//! **A save** takes the loop save's order and grant (Spec 6.3, 2.13): it
+//! re-checks the person's session and their `operator` grant inside its
+//! transaction, under the identity exclusion held shared, and lands only
+//! where the version the person read of that object is still its head, its
+//! `ok` outcome committed with it. **No text enters an audit record**: the
+//! record names the version's `ob-` identity, and its action the object's
+//! name, its hash and the two texts' byte counts ([`action`]).
+
+use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+
+use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::commit::commit_with_outcome;
+use crate::store::identity::session_stands;
+use crate::store::loop_text::{Saved, WIRE_FILE_MOST, digest};
+use crate::store::{AgentId, Store};
+
+/// **The most bytes an object's test holds**, a draft file's 1 MiB (Spec
+/// 2.16). Its Python holds at most [`WIRE_FILE_MOST`], since it goes into
+/// one wire file.
+pub const TEST_MOST: usize = 1 << 20;
+
+/// The most bytes a card holds.
+pub const CARD_MOST: usize = 16 << 10;
+
+/// The most legs an object has.
+pub const LEGS_MOST: usize = 64;
+
+/// The most bytes one field of a card holds: a leg's member or an end.
+pub const FIELD_MOST: usize = 256;
+
+/// **The loop contract's closed list of asks** on today's seam,
+/// `weaver-loop/1` (`weaver-harness-loop-contract` section 2.2, at
+/// WeaverAgent `e06f1f09`): a leg names one of these, or the object is not
+/// assembled (Spec 6.3).
+pub const ASKS: &[&str] = &[
+    "seated",
+    "turn_context",
+    "first_turn",
+    "fullness",
+    "flush",
+    "recall",
+    "shape",
+    "turn",
+];
+
+/// Python's keywords, soft ones included: no object's function bears one.
+const KEYWORDS: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "case", "class",
+    "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if",
+    "import", "in", "is", "lambda", "match", "nonlocal", "not", "or", "pass", "raise", "return",
+    "try", "type", "while", "with", "yield", "_",
+];
+
+/// **An object's flow symbol**: what is done and to what (Spec 6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Symbol {
+    /// A process, drawn as a box.
+    Process,
+    /// A decision, drawn as a diamond: an object whose Python branches.
+    Decision,
+    /// An in or out, a turn arriving or a reply leaving, drawn as a
+    /// parallelogram.
+    InOut,
+}
+
+impl Symbol {
+    /// The symbol's word on the card.
+    pub fn word(self) -> &'static str {
+        match self {
+            Symbol::Process => "process",
+            Symbol::Decision => "decision",
+            Symbol::InOut => "in_out",
+        }
+    }
+
+    /// The symbol a card's word names.
+    pub fn of(word: &str) -> Option<Symbol> {
+        match word {
+            "process" => Some(Symbol::Process),
+            "decision" => Some(Symbol::Decision),
+            "in_out" => Some(Symbol::InOut),
+            _ => None,
+        }
+    }
+}
+
+/// **One leg**: one ask and one return, Spec 6.1's wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leg {
+    /// When the leg is taken, in the operator's words: `always`, or the
+    /// condition the object's Python tests.
+    pub when: String,
+    pub verb: String,
+    /// The mechanical noun.
+    pub noun: String,
+    /// An ask of [`ASKS`].
+    pub ask: String,
+    /// **What of the event the ask writes to the trace stays in state**, in
+    /// the operator's words, `none` for nothing (Spec 6.3). Stored and
+    /// hashed now; read once the loop's file carries the merged table.
+    pub keeps: String,
+}
+
+/// **An object's declaration**: its symbol, its ends and its legs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    pub symbol: Symbol,
+    /// Where the object's line comes from: a staged part or an object.
+    pub from: String,
+    /// Where it goes.
+    pub to: String,
+    pub legs: Vec<Leg>,
+}
+
+/// Why a card, a name or a part of either is refused, in one sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn refused<T>(said: impl Into<String>) -> Result<T, Refused> {
+    Err(Refused(said.into()))
+}
+
+/// **A field of a card**: not empty, at most [`FIELD_MOST`] bytes, no
+/// control character (a tab and a line feed are the card's own marks), and
+/// no space at either end, so it reads back as written.
+fn field(what: &str, value: &str) -> Result<(), Refused> {
+    if value.is_empty() {
+        return refused(format!("The {what} is empty."));
+    }
+    if value.len() > FIELD_MOST {
+        return refused(format!("The {what} is longer than {FIELD_MOST} bytes."));
+    }
+    if value.chars().any(char::is_control) {
+        return refused(format!("The {what} holds a control character."));
+    }
+    if value.trim() != value {
+        return refused(format!("The {what} begins or ends with a space."));
+    }
+    Ok(())
+}
+
+impl Card {
+    /// **Every part checked**: the ends and each leg's members as fields,
+    /// one leg at least and at most [`LEGS_MOST`], each leg's ask one of
+    /// [`ASKS`], and the whole within [`CARD_MOST`].
+    pub fn check(&self) -> Result<(), Refused> {
+        field("line's start", &self.from)?;
+        field("line's end", &self.to)?;
+        if self.legs.is_empty() {
+            return refused("The object has no leg.");
+        }
+        if self.legs.len() > LEGS_MOST {
+            return refused(format!("The object has more than {LEGS_MOST} legs."));
+        }
+        for (n, leg) in self.legs.iter().enumerate() {
+            let n = n + 1;
+            field(&format!("leg {n}'s condition"), &leg.when)?;
+            field(&format!("leg {n}'s verb"), &leg.verb)?;
+            field(&format!("leg {n}'s noun"), &leg.noun)?;
+            field(&format!("leg {n}'s keeps entry"), &leg.keeps)?;
+            if !ASKS.contains(&leg.ask.as_str()) {
+                return refused(format!(
+                    "Leg {n}'s ask is not in the loop contract's list: {}.",
+                    ASKS.join(", ")
+                ));
+            }
+        }
+        if self.write().len() > CARD_MOST {
+            return refused(format!("The card is longer than {CARD_MOST} bytes."));
+        }
+        Ok(())
+    }
+
+    fn write(&self) -> String {
+        let mut text = format!(
+            "symbol {}\nfrom {}\nto {}\n",
+            self.symbol.word(),
+            self.from,
+            self.to
+        );
+        for leg in &self.legs {
+            text.push_str(&format!(
+                "leg {}\t{}\t{}\t{}\t{}\n",
+                leg.when, leg.verb, leg.noun, leg.ask, leg.keeps
+            ));
+        }
+        text
+    }
+
+    /// **The card's one spelling**, checked: `symbol`, `from` and `to`
+    /// lines, then a `leg` line per leg, its five members in order split by
+    /// tabs, each line ended by a line feed.
+    pub fn text(&self) -> Result<String, Refused> {
+        self.check()?;
+        Ok(self.write())
+    }
+
+    /// **The card a text spells**, refusing any text [`Card::text`] would
+    /// not write.
+    pub fn parse(text: &str) -> Result<Card, Refused> {
+        let Some(body) = text.strip_suffix('\n') else {
+            return refused("The card does not end with a line feed.");
+        };
+        let mut lines = body.split('\n');
+        let mut line = |key: &str| -> Result<String, Refused> {
+            match lines.next().and_then(|l| l.strip_prefix(key)) {
+                Some(rest) => Ok(rest.to_owned()),
+                None => refused(format!("The card has no {} line in its place.", key.trim())),
+            }
+        };
+        let symbol = line("symbol ")?;
+        let Some(symbol) = Symbol::of(&symbol) else {
+            return refused("The card's symbol is not process, decision or in_out.");
+        };
+        let from = line("from ")?;
+        let to = line("to ")?;
+        let mut legs = Vec::new();
+        for l in lines {
+            let Some(rest) = l.strip_prefix("leg ") else {
+                return refused("The card has a line that is not a leg after its ends.");
+            };
+            let members: Vec<&str> = rest.split('\t').collect();
+            let [when, verb, noun, ask, keeps] = members.as_slice() else {
+                return refused("A leg of the card does not hold its five members.");
+            };
+            legs.push(Leg {
+                when: (*when).to_owned(),
+                verb: (*verb).to_owned(),
+                noun: (*noun).to_owned(),
+                ask: (*ask).to_owned(),
+                keeps: (*keeps).to_owned(),
+            });
+        }
+        let card = Card {
+            symbol,
+            from,
+            to,
+            legs,
+        };
+        if card.text()? != text {
+            return refused("The card is not in its one spelling.");
+        }
+        Ok(card)
+    }
+
+    /// **Whether the object reaches `turn`**: one of its legs names that
+    /// ask. The assembler's end rule reads it (Spec 6.3).
+    pub fn reaches_turn(&self) -> bool {
+        self.legs.iter().any(|leg| leg.ask == "turn")
+    }
+}
+
+/// **An object's name**: its Python function's name and its draft's name,
+/// a lower-case letter then lower-case letters, digits and `_`, at most
+/// 64, never `test_` first, never the loop's entry `on_turn`, never a
+/// Python keyword. The schema checks all but the keywords.
+pub fn check_name(name: &str) -> Result<(), Refused> {
+    let mut chars = name.chars();
+    let shaped = name.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !shaped {
+        return refused(
+            "The name is not a lower-case letter then lower-case letters, digits and _, at most 64.",
+        );
+    }
+    if name.starts_with("test_") {
+        return refused("The name begins with test_, which names a test.");
+    }
+    if name == "on_turn" {
+        return refused("The name on_turn is the loop's own entry.");
+    }
+    if KEYWORDS.contains(&name) {
+        return refused("The name is a Python keyword.");
+    }
+    Ok(())
+}
+
+/// **The object's hash**: the SHA-256, lowercase hex, of the card's, the
+/// Python's and the test's digests, each followed by a line feed, in that
+/// order. The schema checks it.
+pub fn object_sha256(card_sha256: &str, python_sha256: &str, test_sha256: &str) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!("{card_sha256}\n{python_sha256}\n{test_sha256}\n").as_bytes())
+    )
+}
+
+/// **A save's audit action**: the object's name, its hash and the two
+/// texts' byte counts, and never a text (Spec 2.13).
+pub fn action(name: &str, sha256: &str, python: usize, test: usize) -> String {
+    format!("object save {name} sha256 {sha256} python {python} bytes test {test} bytes")
+}
+
+/// **An object to save**, its texts already judged as a wire file's are
+/// (Spec 6.3): stored with LF, UTF-8, no NUL and no lone carriage return.
+#[derive(Debug, Clone)]
+pub struct NewObject<'a> {
+    pub name: &'a str,
+    pub card: &'a Card,
+    pub python: &'a str,
+    pub test: &'a str,
+    /// The digest of the fixed prompt the coding model ran under, where it
+    /// is known.
+    pub prompt_sha256: Option<&'a str>,
+}
+
+impl NewObject<'_> {
+    /// **Every part checked**, and the card's text: the name, the card,
+    /// the Python within [`WIRE_FILE_MOST`] and the test within
+    /// [`TEST_MOST`], neither empty, and a prompt digest, where given,
+    /// 64 lowercase hex.
+    pub fn check(&self) -> Result<String, Refused> {
+        check_name(self.name)?;
+        let card = self.card.text()?;
+        if self.python.is_empty() {
+            return refused("The object's Python is empty.");
+        }
+        if self.python.len() > WIRE_FILE_MOST {
+            return refused(format!(
+                "The object's Python is longer than {WIRE_FILE_MOST} bytes, a wire file's bound."
+            ));
+        }
+        if self.test.is_empty() {
+            return refused("The object's test is empty.");
+        }
+        if self.test.len() > TEST_MOST {
+            return refused(format!(
+                "The object's test is longer than {TEST_MOST} bytes."
+            ));
+        }
+        if let Some(p) = self.prompt_sha256
+            && !(p.len() == 64
+                && p.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
+            return refused("The prompt's digest is not 64 lower-case hex digits.");
+        }
+        Ok(card)
+    }
+
+    /// The hash the saved row will hold.
+    pub fn sha256(&self) -> Result<String, Refused> {
+        let card = self.check()?;
+        Ok(object_sha256(
+            &digest(&card),
+            &digest(self.python),
+            &digest(self.test),
+        ))
+    }
+}
+
+/// A stored version of an object, as a page reads it.
+#[derive(Debug, Clone)]
+pub struct LoopObject {
+    pub object_id: String,
+    pub name: String,
+    pub version: i32,
+    pub card: Card,
+    pub card_sha256: String,
+    pub python: String,
+    pub python_sha256: String,
+    pub test: String,
+    pub test_sha256: String,
+    pub prompt_sha256: Option<String>,
+    pub sha256: String,
+    /// The name of the person who saved it.
+    pub saved_by: String,
+    pub saved_at: DateTime<Utc>,
+}
+
+fn object_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<LoopObject> {
+    let card: String = r.get("card");
+    Ok(LoopObject {
+        object_id: r.get("object_id"),
+        name: r.get("name"),
+        version: r.get("version"),
+        card: Card::parse(&card).map_err(|e| anyhow::anyhow!("a stored card: {e}"))?,
+        card_sha256: r.get("card_sha256"),
+        python: r.get("python"),
+        python_sha256: r.get("python_sha256"),
+        test: r.get("test"),
+        test_sha256: r.get("test_sha256"),
+        prompt_sha256: r.get("prompt_sha256"),
+        sha256: r.get("sha256"),
+        saved_by: r.get("saved_by"),
+        saved_at: r.get("saved_at"),
+    })
+}
+
+impl Store {
+    /// **A save's first record**, written before the save (Spec 2.13): the
+    /// person by their session, the target the version's `ob-` identity
+    /// minted for it, the action [`action`]'s, so the record holds the
+    /// object's name, its hash and its texts' byte counts and never a text.
+    /// The object is checked first; a refusal is an error, since the
+    /// surface checks before it writes.
+    pub async fn object_save_first(
+        &self,
+        person: &str,
+        object_id: &str,
+        object: &NewObject<'_>,
+    ) -> anyhow::Result<String> {
+        let sha256 = object.sha256().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let said = action(object.name, &sha256, object.python.len(), object.test.len());
+        let principal = Principal::Person {
+            person_id: person,
+            method: PersonMethod::Session,
+        };
+        self.audit_first(principal, Target::Object(object_id), &said)
+            .await
+    }
+
+    /// **The agent's objects at their heads**, each object's latest
+    /// version, by name.
+    pub async fn object_heads(&self, agent: &AgentId) -> anyhow::Result<Vec<LoopObject>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (o.name) o.object_id, o.name, o.version, o.card, o.card_sha256, o.python, \
+             o.python_sha256, o.test, o.test_sha256, o.prompt_sha256, o.sha256, \
+             p.name AS saved_by, o.saved_at \
+             FROM loop_object o JOIN person p ON p.person_id = o.saved_by \
+             WHERE o.agent_id = $1 ORDER BY o.name, o.version DESC",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(object_of).collect()
+    }
+
+    /// **One version of the agent's objects**, by its `ob-` identity, or
+    /// none where the agent saved none of that identity.
+    pub async fn object_version(
+        &self,
+        agent: &AgentId,
+        object_id: &str,
+    ) -> anyhow::Result<Option<LoopObject>> {
+        let row = sqlx::query(
+            "SELECT o.object_id, o.name, o.version, o.card, o.card_sha256, o.python, \
+             o.python_sha256, o.test, o.test_sha256, o.prompt_sha256, o.sha256, \
+             p.name AS saved_by, o.saved_at \
+             FROM loop_object o JOIN person p ON p.person_id = o.saved_by \
+             WHERE o.agent_id = $1 AND o.object_id = $2",
+        )
+        .bind(agent.as_str())
+        .bind(object_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(object_of).transpose()
+    }
+
+    /// **A person's save of an object** at the version of it they read (0
+    /// for a new name): in one transaction under the identity exclusion
+    /// held shared, the session and the `operator` grant re-checked, then
+    /// the version inserted at that object's head plus one only where its
+    /// head is still the one read, as a loop's save is. The object is
+    /// checked first ([`NewObject::check`]); a refusal there is an error,
+    /// since the surface checks before it writes the first record.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_object(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        read: i32,
+        object_id: &str,
+        object: &NewObject<'_>,
+        first: &str,
+    ) -> anyhow::Result<Saved> {
+        let card = object.check().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut tx = crate::store::access::shared_hold(self).await?;
+        let operator: bool = if session_stands(&mut tx, session_id, person).await? {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND agent_id = $2 \
+                 AND role = 'operator' AND revoked_at IS NULL)",
+            )
+            .bind(person)
+            .bind(agent.as_str())
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            false
+        };
+        if !operator {
+            tx.rollback().await?;
+            return Ok(Saved::AuthorityGone);
+        }
+        // **A version read at the integer's top is stale**, as a loop's is.
+        let Some(next) = read.checked_add(1) else {
+            tx.rollback().await?;
+            return Ok(Saved::Stale);
+        };
+        let (card_sha256, python_sha256, test_sha256) =
+            (digest(&card), digest(object.python), digest(object.test));
+        let sha256 = object_sha256(&card_sha256, &python_sha256, &test_sha256);
+        let version: Option<i32> = sqlx::query_scalar(
+            "INSERT INTO loop_object (object_id, agent_id, name, version, card, card_sha256, \
+             python, python_sha256, test, test_sha256, prompt_sha256, sha256, saved_by) \
+             SELECT $1, $2, $3, $14, $5, $6, $7, $8, $9, $10, $11, $12, $13 \
+             WHERE coalesce((SELECT max(version) FROM loop_object \
+                             WHERE agent_id = $2 AND name = $3), 0) = $4 \
+             ON CONFLICT (agent_id, name, version) DO NOTHING RETURNING version",
+        )
+        .bind(object_id)
+        .bind(agent.as_str())
+        .bind(object.name)
+        .bind(read)
+        .bind(&card)
+        .bind(&card_sha256)
+        .bind(object.python)
+        .bind(&python_sha256)
+        .bind(object.test)
+        .bind(&test_sha256)
+        .bind(object.prompt_sha256)
+        .bind(&sha256)
+        .bind(person)
+        .bind(next)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(version) = version else {
+            tx.rollback().await?;
+            return Ok(Saved::Stale);
+        };
+        commit_with_outcome(tx, "object save", self, first).await?;
+        Ok(Saved::Done { version })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn_card() -> Card {
+        Card {
+            symbol: Symbol::Process,
+            from: "gate".into(),
+            to: "decoder".into(),
+            legs: vec![Leg {
+                when: "always".into(),
+                verb: "put".into(),
+                noun: "turn".into(),
+                ask: "turn".into(),
+                keeps: "none".into(),
+            }],
+        }
+    }
+
+    /// **A card has one spelling, and reads back as it was written.**
+    #[test]
+    fn a_card_reads_back_as_written() {
+        let card = turn_card();
+        let text = card.text().unwrap();
+        assert_eq!(
+            text,
+            "symbol process\nfrom gate\nto decoder\nleg always\tput\tturn\tturn\tnone\n"
+        );
+        assert_eq!(Card::parse(&text).unwrap(), card);
+        assert!(card.reaches_turn());
+    }
+
+    /// **Any text the card's writer would not write is refused**: no last
+    /// line feed, a CRLF, a doubled space, a sixth member, no leg, a line
+    /// out of place, an ask outside the contract's list, an unknown symbol.
+    #[test]
+    fn a_card_not_in_its_one_spelling_is_refused() {
+        let good = turn_card().text().unwrap();
+        for bad in [
+            good.trim_end().to_owned(),
+            good.replace('\n', "\r\n"),
+            good.replace("from gate", "from  gate"),
+            good.replace("\tnone\n", "\tnone\tmore\n"),
+            "symbol process\nfrom gate\nto decoder\n".to_owned(),
+            good.replace("symbol process\nfrom gate\n", "from gate\nsymbol process\n"),
+            good.replace("\tturn\tnone", "\tsend\tnone"),
+            good.replace("process", "fork"),
+        ] {
+            assert!(Card::parse(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// **A card's parts are checked**: an empty field, a control
+    /// character, an ask outside the list, no leg, too many legs.
+    #[test]
+    fn a_cards_parts_are_checked() {
+        let mut c = turn_card();
+        c.legs[0].verb = String::new();
+        assert!(c.text().is_err());
+        let mut c = turn_card();
+        c.legs[0].keeps = "the\ttext".into();
+        assert!(c.text().is_err());
+        let mut c = turn_card();
+        c.legs[0].ask = "send".into();
+        assert_eq!(
+            c.text().unwrap_err().0,
+            "Leg 1's ask is not in the loop contract's list: seated, turn_context, first_turn, \
+             fullness, flush, recall, shape, turn."
+        );
+        let mut c = turn_card();
+        c.legs.clear();
+        assert!(c.text().is_err());
+        let mut c = turn_card();
+        c.legs = vec![c.legs[0].clone(); LEGS_MOST + 1];
+        assert!(c.text().is_err());
+        let mut c = turn_card();
+        c.legs[0].ask = "fullness".into();
+        assert!(!c.reaches_turn());
+    }
+
+    /// **An object's name is its function's**: the drafts' shape, never
+    /// `test_` first, never `on_turn`, never a keyword.
+    #[test]
+    fn an_objects_name_is_checked() {
+        for good in ["put_turn", "w_01", "a"] {
+            assert_eq!(check_name(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            "Put",
+            "1st",
+            "put-turn",
+            "test_put",
+            "on_turn",
+            "if",
+            "match",
+            &"a".repeat(65),
+        ] {
+            assert!(check_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// **The object's hash covers every part**: a change to a leg's keeps
+    /// entry alone, to the Python alone or to the test alone changes it.
+    #[test]
+    fn the_objects_hash_covers_every_part() {
+        let card = turn_card();
+        let new = |card: &Card, python: &str, test: &str| {
+            NewObject {
+                name: "put_turn",
+                card,
+                python,
+                test,
+                prompt_sha256: None,
+            }
+            .sha256()
+            .unwrap()
+        };
+        let base = new(&card, "def put_turn(board, text):\n    pass\n", "# t\n");
+        let mut kept = card.clone();
+        kept.legs[0].keeps = "the text".into();
+        assert_ne!(
+            base,
+            new(&kept, "def put_turn(board, text):\n    pass\n", "# t\n")
+        );
+        assert_ne!(
+            base,
+            new(&card, "def put_turn(board, text):\n    return\n", "# t\n")
+        );
+        assert_ne!(
+            base,
+            new(&card, "def put_turn(board, text):\n    pass\n", "# u\n")
+        );
+        assert_eq!(
+            base,
+            new(&card, "def put_turn(board, text):\n    pass\n", "# t\n")
+        );
+    }
+}

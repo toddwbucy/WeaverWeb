@@ -5950,6 +5950,42 @@ declaration elects. The harness keeps the system prompt's text whatever a loop d
 naming an object. To get from a trace back to the code, the load record names the file
 by its sha256, and Weaver Web names the objects that made it.
 
+**How an object is stored** (migration `0046`, `src/store/loop_object.rs`; the
+checkpoint's act C1). One row of `loop_object` per version of an object, its identity
+`ob-` and 16 hex digits, written by that module alone and never changed or removed, an
+update, a delete and a truncate refused by trigger:
+
+- **Its name** is its Python function's name and its draft's: a lower-case letter, then
+  lower-case letters, digits and `_`, at most 64, never `test_` first (section 2.16's
+  draft names), never `on_turn`, the loop's own entry, and never a Python keyword. An
+  object's versions count from 1 under its name on its agent.
+- **Its card** is its declaration in one canonical text: a `symbol` line (`process`,
+  `decision` or `in_out`), a `from` line and a `to` line for its ends, then a `leg` line
+  per leg, from 1 to 64, its five members split by tabs in the order condition, verb,
+  noun, ask, keeps entry, every line ended by a line feed. Each member and each end is
+  1 to 256 bytes with no control character and no space at either end, and each ask is
+  one of the loop contract's closed list on today's seam (`seated`, `turn_context`,
+  `first_turn`, `fullness`, `flush`, `recall`, `shape`, `turn`). The store writes the
+  card from its parts and refuses any text it would not write, so a card has one
+  spelling; at most 16 KiB.
+- **Its Python** is at most 262,144 bytes, a wire file's bound, and **its test** at most
+  1 MiB, a draft file's (section 2.16), neither empty, each judged as a wire file is.
+- **Its digests**: the card's, the Python's and the test's, each the SHA-256 of its
+  text, and **the object's hash**, the SHA-256 of those three in that order, each
+  followed by a line feed. The schema checks all four, each by a constraint of its own
+  name. **The prompt's digest** stands beside them and outside the object's hash, since
+  it says how the pair was written and not what the object is; none where no coding
+  model's prompt is known.
+
+**An object's save** takes the loop save's order (above): the identity minted, the
+first record, then one transaction under the identity exclusion held shared that
+re-checks the session and the `operator` grant and inserts the version at that object's
+head plus one only where the head is the version the person read (0 for a new name),
+otherwise stale, its outcome committed with it. The record's target kind is `object`,
+naming the version, and its action is `object save <name> sha256 <hash> python <n> bytes
+test <n> bytes`, never a text or a leg's members. No surface writes an object in this
+act; a draft pair's save (C2) is the first.
+
 **A passed test before assembly**, on the operator's ruling of 2026-12-02. An object's
 test runs as the **pre-push check**: `weaver-wire-test` runs it on the console's host
 against a stand-in that answers the loop's asks with fixed values, with no network
@@ -6237,6 +6273,46 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-reload-left-half-done-is-drawn-and-alerted
+```
+
+```graph
+node: web-an-objects-text-enters-no-audit-record
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-objects-text-enters-no-audit-record
+```
+
+```graph
+node: web-an-object-save-against-a-stale-version-refuses
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-object-save-against-a-stale-version-refuses
+```
+
+```graph
+node: web-an-object-version-is-never-changed-or-removed
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-object-version-is-never-changed-or-removed
+```
+
+```graph
+node: web-an-objects-hash-covers-its-card-python-and-test
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-objects-hash-covers-its-card-python-and-test
 ```
 
 ## 7. The seams
@@ -10221,6 +10297,10 @@ a local address, through the same seam that sets the API's base.
 | a loop's save runs from its first record in a task the request cannot cut, bounded until its COMMIT is sent (sections 2.13, 6.3) | perturbation in `src/loop_tests.rs`, `a_save_stalled_past_its_bound_is_never_made`: run the save in the request's own future, and the held commit is not bounded (measured 2026-12-01) |
 | admin-con waits for each line of a read's answer within its bound, and a read left there is `unknown` (section 7.4) | perturbation in `src/link/service_invoker_tests.rs`, `a_read_the_service_stops_answering_is_unknown_at_its_bound`: read the line unbounded, and the read is not answered in time (measured 2026-12-01) |
 | a loop's version is never changed or removed (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: drop migration `0042`'s trigger, and an update of a version's text lands |
+| an object's texts enter no audit record: the save's records hold its name, its hash and its byte counts, and no record holds its Python, its test or a leg's keeps entry (section 6.3) | perturbation in `src/store/loop_object_tests.rs`, `an_objects_text_enters_no_audit_record`: write the Python into the action, and the audit read finds it (measured 2026-12-03) |
+| an object's save against a stale version of that object refuses (section 6.3) | perturbation in `src/store/loop_object_tests.rs`, `an_object_save_against_a_stale_head_refuses`: drop the head check from the insert, and a save naming a version past the head lands (measured 2026-12-03) |
+| an object's version is never changed or removed (section 6.3) | perturbation in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: drop migration `0046`'s row trigger, and an update of a version's test lands (measured 2026-12-03) |
+| an object's hash covers its card, its Python and its test, and the schema holds every digest to its text (section 6.3) | perturbations in `src/store/loop_object.rs`, `the_objects_hash_covers_every_part`: leave the card's digest out of the hash, and a change to a leg's keeps entry alone no longer changes it; and in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: loosen migration `0046`'s `loop_object_hash_is_its_parts`, and a row naming a hash not its parts' lands (each measured 2026-12-03) |
 | the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

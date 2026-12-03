@@ -631,6 +631,7 @@ fn answer_of(record: &Record) -> Answer {
         state: record.state,
         exit: record.exit,
         files: record.files.clone(),
+        prompt_sha256: Some(super::fixtures::sha256(RUN_PROMPT.as_bytes())),
     }
 }
 

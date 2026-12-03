@@ -245,16 +245,23 @@ pub(crate) fn version_of(raw: &[u8]) -> Result<i32, String> {
 /// after the fold. A save's text and a draft of Claude Code's are judged
 /// here alike. Each refusal is one sentence.
 pub fn judged(raw: Vec<u8>) -> Result<String, String> {
+    judged_as(raw, WIRE_FILE_MOST, "a wire file")
+}
+
+/// **[`judged`], under another bound**: an object's test is judged as a
+/// wire file is, within a draft file's 1 MiB (Spec 6.3), its bound named
+/// as `kind`'s.
+pub fn judged_as(raw: Vec<u8>, most: usize, kind: &str) -> Result<String, String> {
     let text = String::from_utf8(raw).map_err(|_| "The file is not UTF-8.".to_owned())?;
     let text = text.replace("\r\n", "\n");
     if text.is_empty() {
         return Err("The file is empty.".to_owned());
     }
-    if text.len() > WIRE_FILE_MOST {
+    if text.len() > most {
         return Err(format!(
-            "The file is {} bytes; a wire file is at most {}.",
+            "The file is {} bytes; {kind} is at most {}.",
             grouped(text.len()),
-            grouped(WIRE_FILE_MOST)
+            grouped(most)
         ));
     }
     if text.contains('\0') {

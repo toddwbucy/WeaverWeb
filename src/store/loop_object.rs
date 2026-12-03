@@ -380,6 +380,104 @@ impl NewObject<'_> {
     }
 }
 
+/// **The Python and its legs read against each other**, by a static scan
+/// (Spec 6.3; the Planner's rider of 2026-12-03): the Python defines the
+/// object's function, `def <name>(board, text):` at a line's start, and
+/// the asks it makes are the asks its legs name, no more and no fewer. An
+/// ask is a call of the board's method of that name, `board.<ask>(`, or of
+/// `board.ask("<ask>"` with the name a string literal; a `board.ask(` whose
+/// name is anything else is refused, since the scan cannot read it. The
+/// scan reads the text as written, comments and strings included, so it is
+/// a check of the checkpoint's and not a parse: a call written in a comment
+/// counts as made.
+pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
+    let def = format!("def {name}(board, text):");
+    if !python.lines().any(|line| line == def) {
+        return refused(format!(
+            "The Python does not define the object's function as {def} at a line's start."
+        ));
+    }
+    let mut made = std::collections::BTreeSet::new();
+    let mut rest = python;
+    while let Some(at) = rest.find("board.") {
+        let after = &rest[at + "board.".len()..];
+        // `board.` inside another name, as `myboard.`, is not the board.
+        let inside = rest[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        rest = after;
+        if inside {
+            continue;
+        }
+        let method: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let called = after[method.len()..].trim_start().starts_with('(');
+        if !called {
+            continue;
+        }
+        if method == "ask" {
+            let args = after[method.len()..].trim_start()[1..].trim_start();
+            let quoted = ['"', '\''].into_iter().find_map(|q| {
+                let inner = args.strip_prefix(q)?;
+                let end = inner.find(q)?;
+                Some(inner[..end].to_owned())
+            });
+            match quoted {
+                Some(ask) if ASKS.contains(&ask.as_str()) => {
+                    made.insert(ask);
+                }
+                Some(ask) => {
+                    return refused(format!(
+                        "The Python asks {ask}, which is not in the loop contract's list."
+                    ));
+                }
+                None => {
+                    return refused(
+                        "The Python calls board.ask with a name that is not a string literal, which the check cannot read.",
+                    );
+                }
+            }
+        } else if ASKS.contains(&method.as_str()) {
+            made.insert(method);
+        }
+    }
+    let named: std::collections::BTreeSet<String> =
+        card.legs.iter().map(|leg| leg.ask.clone()).collect();
+    if let Some(ask) = made.difference(&named).next() {
+        return refused(format!("The Python asks {ask}, which no leg names."));
+    }
+    if let Some(ask) = named.difference(&made).next() {
+        return refused(format!(
+            "A leg names the ask {ask}, which the Python never makes."
+        ));
+    }
+    Ok(())
+}
+
+/// **A test as the runner answered it**, to record against a version.
+#[derive(Debug, Clone)]
+pub struct TestRun<'a> {
+    /// `passed`, `failed` or `cut`.
+    pub state: &'a str,
+    pub exit: Option<i32>,
+    pub millis: u64,
+    pub python: &'a str,
+    pub python_sha256: &'a str,
+    pub test_sha256: &'a str,
+}
+
+/// **An object version's last test and its last pass**, as a page shows
+/// them: each the end, the Python and the time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tested {
+    pub state: String,
+    pub python: String,
+    pub at: DateTime<Utc>,
+}
+
 /// A stored version of an object, as a page reads it.
 #[derive(Debug, Clone)]
 pub struct LoopObject {
@@ -476,6 +574,72 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         row.as_ref().map(object_of).transpose()
+    }
+
+    /// **A test of a version recorded** (migration `0047`), under the
+    /// `test` ask that ran it: only where the two files the runner ran are
+    /// the version's own, which the trigger checks again. Answers whether a
+    /// row was written; a test of other bytes writes none.
+    pub async fn record_object_test(
+        &self,
+        ask_id: &str,
+        agent: &AgentId,
+        object: &LoopObject,
+        person: &str,
+        run: &TestRun<'_>,
+    ) -> anyhow::Result<bool> {
+        if run.python_sha256 != object.python_sha256 || run.test_sha256 != object.test_sha256 {
+            return Ok(false);
+        }
+        let millis = i64::try_from(run.millis).unwrap_or(i64::MAX);
+        sqlx::query(
+            "INSERT INTO loop_object_test (ask_id, object_id, agent_id, state, exit, millis, \
+             python, python_sha256, test_sha256, tested_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind(ask_id)
+        .bind(&object.object_id)
+        .bind(agent.as_str())
+        .bind(run.state)
+        .bind(run.exit)
+        .bind(millis)
+        .bind(run.python)
+        .bind(run.python_sha256)
+        .bind(run.test_sha256)
+        .bind(person)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
+    /// **A version's last test, and its last pass**, each none where none
+    /// is recorded. A version whose last pass is none is not assembled
+    /// (Spec 6.3).
+    pub async fn object_tested(
+        &self,
+        object_id: &str,
+    ) -> anyhow::Result<(Option<Tested>, Option<Tested>)> {
+        let last = sqlx::query(
+            "SELECT state, python, tested_at FROM loop_object_test WHERE object_id = $1 \
+             ORDER BY tested_at DESC, ask_id DESC LIMIT 1",
+        )
+        .bind(object_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let passed = sqlx::query(
+            "SELECT state, python, tested_at FROM loop_object_test \
+             WHERE object_id = $1 AND state = 'passed' \
+             ORDER BY tested_at DESC, ask_id DESC LIMIT 1",
+        )
+        .bind(object_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let of = |r: sqlx::postgres::PgRow| Tested {
+            state: r.get("state"),
+            python: r.get("python"),
+            at: r.get("tested_at"),
+        };
+        Ok((last.map(of), passed.map(of)))
     }
 
     /// **A person's save of an object** at the version of it they read (0
@@ -692,5 +856,89 @@ mod tests {
             base,
             new(&card, "def put_turn(board, text):\n    pass\n", "# t\n")
         );
+    }
+
+    /// **The Python and its legs are read against each other** (the
+    /// Planner's rider of 2026-12-03): the function defined at a line's
+    /// start, every ask the Python makes named by a leg and every leg's ask
+    /// made, through a board method or `board.ask` with a literal name.
+    ///
+    /// Perturbation: drop the check of the legs' asks the Python never
+    /// makes, and a card naming `fullness` beside a Python asking only the
+    /// turn passes.
+    #[test]
+    fn the_python_and_its_legs_are_read_against_each_other() {
+        let turn = turn_card();
+        let mut both = turn_card();
+        both.legs.insert(
+            0,
+            Leg {
+                when: "always".into(),
+                verb: "read".into(),
+                noun: "room".into(),
+                ask: "fullness".into(),
+                keeps: "none".into(),
+            },
+        );
+        let def = "def put_turn(board, text):\n";
+        let ok = |python: &str, card: &Card| scan("put_turn", python, card);
+        assert!(ok(&format!("{def}    board.turn([])\n"), &turn).is_ok());
+        assert!(
+            ok(
+                &format!("{def}    board.wait(board.ask('fullness'))\n    board.turn([])\n"),
+                &both
+            )
+            .is_ok()
+        );
+        assert!(
+            ok(
+                &format!("{def}    myboard.fullness()\n    board.turn([])\n"),
+                &turn
+            )
+            .is_ok(),
+            "another name ending in board is not the board"
+        );
+        assert!(
+            ok(
+                &format!("{def}    board.ended\n    board.turn([])\n"),
+                &turn
+            )
+            .is_ok(),
+            "a property read is no ask"
+        );
+        for (python, card, why) in [
+            (
+                "def other(board, text):\n    board.turn([])\n",
+                &turn,
+                "the function",
+            ),
+            (
+                "    def put_turn(board, text):\n        board.turn([])\n",
+                &turn,
+                "at a line's start",
+            ),
+            (
+                &*format!("{def}    board.fullness()\n    board.turn([])\n"),
+                &turn,
+                "an ask no leg names",
+            ),
+            (
+                &*format!("{def}    board.turn([])\n"),
+                &both,
+                "a leg's ask never made",
+            ),
+            (
+                &*format!("{def}    board.ask(name)\n    board.turn([])\n"),
+                &turn,
+                "a name the scan cannot read",
+            ),
+            (
+                &*format!("{def}    board.ask(\"send\")\n    board.turn([])\n"),
+                &turn,
+                "an ask not in the list",
+            ),
+        ] {
+            assert!(scan("put_turn", python, card).is_err(), "{why}");
+        }
     }
 }

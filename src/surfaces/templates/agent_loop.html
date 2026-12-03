@@ -49,6 +49,26 @@
   </div>
   <footer>Two acts, each your own and recorded: Claude Code's read of the draft, and the save, whose record names the read and the digest Weaver Web computed, never the text.</footer>
 </section>
+<section class="pane" id="draft-as-object">
+  <header><span class="stage"><b>1</b> Declare</span><h2>A draft as an object</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
+  <div class="body">
+  <p>Saves the pair <span class="mono">name.py</span> and <span class="mono">test_name.py</span> of the drafts folder as the next version of the object of that name, with the card you declare here. The Python must define <span class="mono">def name(board, text):</span> and ask exactly the asks its legs name. Naming the run that wrote the pair records the digest of the prompt it ran under.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/objects">
+  <label>The object's name <input type="text" name="name" required maxlength="64" pattern="[a-z][a-z0-9_]{0,63}" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>Its symbol <select name="symbol"{% if !draft.offered %} disabled{% endif %}><option value="process">process</option><option value="decision">decision</option><option value="in_out">in_out</option></select></label>
+  <label>From <input type="text" name="from" required maxlength="256" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>To <input type="text" name="to" required maxlength="256" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>Its legs, one a line: condition | verb | noun | ask | keeps entry <textarea name="legs" rows="4" required spellcheck="false"{% if !draft.offered %} disabled{% endif %}></textarea></label>
+  <label>The object's version you read, 0 for a new object <input type="text" name="version" required maxlength="10" pattern="[0-9]{1,10}" inputmode="numeric" value="0" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>The run that wrote the pair, or blank <input type="text" name="run" maxlength="19" pattern="(cr-[0-9a-f]{16})?" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <div class="row"><button type="submit"{% if !draft.offered %} disabled{% endif %}>Save as an object</button></div>
+  </form>
+  {%- if !draft.offered %}
+  <p class="note read">{{ draft.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Each read is your own ask and recorded; the save's record names the object's hash and byte counts, never a text. An object is assembled only once its test has passed.</footer>
+</section>
 {%- endif %}
 <section class="pane" id="install">
   <header><span class="stage"><b>3</b> Run</span><h2>Install</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>

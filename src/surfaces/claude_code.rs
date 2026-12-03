@@ -91,6 +91,7 @@ pub fn mark_mounted() {
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
         .merge(super::loop_draft::routes(seams.clone()))
+        .merge(super::loop_object::routes(seams.clone()))
         .route(
             ASK_PATH,
             post(

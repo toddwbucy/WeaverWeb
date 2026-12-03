@@ -66,6 +66,8 @@ mod loop_install_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod loop_strip_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod loop_tests;
 #[cfg(test)]
 mod migration_0038_tests;

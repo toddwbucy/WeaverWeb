@@ -474,6 +474,10 @@ struct LoopPage {
     /// The names the Assemble form starts with: the head's assembly's, or
     /// every object's.
     order: String,
+    /// Claude Code's strip (C5): drawn where the switch is on, its forms
+    /// for a person holding the admin grant, else its reason.
+    strip_not_admin: &'static str,
+    message_bound: usize,
 }
 
 /// **An object's head, as the objects pane shows it** (Spec 6.3).
@@ -513,6 +517,9 @@ pub fn tested_said(
         (Some(last), None) => format!("Last test {} {}; never passed.", last.state, when(last.at)),
     }
 }
+
+/// Why the strip's forms are not offered.
+pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding the admin grant.";
 
 /// **The reload pane** (Spec 6.3): offered where the person holds
 /// `operator`, their grants carry `unload` and `load`, and the live
@@ -678,6 +685,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         head_from,
         objects,
         order,
+        strip_not_admin: STRIP_NOT_ADMIN,
+        message_bound: crate::claude::run::MESSAGE_BOUND,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

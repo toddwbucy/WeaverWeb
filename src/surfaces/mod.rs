@@ -141,7 +141,8 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/build-status", post(build_status::set))
         .route("/assets/surfaces/instrument.css", get(stylesheet))
         .route("/assets/surfaces/htmx.min.js", get(htmx))
-        .route("/assets/surfaces/trace.js", get(trace_module));
+        .route("/assets/surfaces/trace.js", get(trace_module))
+        .route("/assets/surfaces/board.js", get(board_module));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
     script_policy(router)
@@ -223,6 +224,18 @@ async fn trace_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/trace.js"),
+    )
+}
+
+/// **The Loop page's board module** (Spec 6.3, act J2), one hand-written
+/// file vendored into the binary: pan, zoom, fit and the keyboard inside
+/// the board's view, and a click selecting an object by reading the page
+/// its link names. It writes nothing.
+async fn board_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/board.js"),
     )
 }
 

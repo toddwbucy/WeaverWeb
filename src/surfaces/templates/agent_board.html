@@ -20,7 +20,7 @@
     the board, the strip's place and the right column of objects. Read
     only: the one form is Apply and reload, today's reload route; nothing
     here saves, and today's panes are one plain link away. No inline
-    script. -#}
+    script: `board.js` pans, zooms and selects, and writes nothing. -#}
 <div class="loop-page">
 <div class="loop-grid">
 <header class="loop-head">
@@ -126,4 +126,5 @@
 </aside>
 </div>
 </div>
+<script type="module" src="/assets/surfaces/board.js"></script>
 {% endblock %}

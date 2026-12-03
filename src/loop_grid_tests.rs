@@ -289,7 +289,8 @@ async fn the_selection_by_query_member_shows_its_panel() {
 
 /// **The page holds no form and no script that saves**: inside its main,
 /// the one form is Apply and reload, today's reload route, and no htmx
-/// write; the page's scripts are the site's; today's panes are one plain
+/// write; the page's scripts are the site's htmx and the board's module,
+/// neither inline; today's panes are one plain
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
 ///
@@ -320,13 +321,21 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
     for write in ["hx-post", "hx-put", "hx-patch", "hx-delete"] {
         assert!(!main.contains(write), "{write}: {main}");
     }
-    assert!(!main.contains("<script"), "{main}");
     let scripts: Vec<&str> = page
-        .split("<script src=\"")
+        .split("<script ")
         .skip(1)
-        .filter_map(|s| s.split('"').next())
+        .map(|s| s.split('>').next().unwrap_or(""))
         .collect();
-    assert_eq!(scripts, ["/assets/surfaces/htmx.min.js"], "{page}");
+    assert_eq!(
+        scripts,
+        [
+            "type=\"module\" src=\"/assets/surfaces/board.js\"",
+            "src=\"/assets/surfaces/htmx.min.js\""
+        ],
+        "{page}"
+    );
+    assert_eq!(page.matches("</script>").count(), 2, "{page}");
+    assert!(!page.contains("<script>"), "{page}");
     assert!(
         main.contains(
             "<button type=\"button\" disabled aria-describedby=\"run-why\">Run end to end</button>"
@@ -351,4 +360,96 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
         page.contains(crate::surfaces::loop_grid::RECORD_NOT_ADMIN),
         "{page}"
     );
+}
+
+/// **The board's module pans, zooms and selects, and writes nothing**: it is
+/// served as a script under `script-src 'self'`, its one request is a GET
+/// of the page an object's link names, sent with no method, body or form,
+/// and nothing in it stores, posts or submits; it moves the drawing's
+/// viewBox; and every hook it reads stands on the page: the view, the
+/// bar's three buttons, the zoom's readout, the panel and the objects
+/// table.
+///
+/// Perturbation: send the selection as a POST, and the module writes.
+#[tokio::test]
+async fn the_board_script_reads_and_never_writes() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let (status, headers, module) = send_as(
+        &o.rig.app,
+        "GET",
+        "/assets/surfaces/board.js",
+        None,
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(
+        headers
+            .get(axum::http::header::CONTENT_SECURITY_POLICY)
+            .unwrap(),
+        "script-src 'self'"
+    );
+    assert_eq!(module.matches("fetch(").count(), 1, "{module}");
+    assert!(
+        module.contains("fetch(href, { credentials: \"same-origin\" })"),
+        "{module}"
+    );
+    for write in [
+        "method",
+        "body:",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "XMLHttpRequest",
+        "sendBeacon",
+        "FormData",
+        "submit",
+        "localStorage",
+        "sessionStorage",
+        "indexedDB",
+        "cookie",
+        "hx-",
+        "htmx",
+        "WebSocket",
+        "EventSource",
+    ] {
+        assert!(!module.contains(write), "{write}: {module}");
+    }
+    assert!(module.contains("svg.setAttribute(\"viewBox\""), "{module}");
+
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    assembled(&o, "put_turn").await;
+    let page = grid(&o, &o.ada_session, "").await;
+    let main = main_of(&page);
+    for hook in [
+        "<div class=\"board-view\" tabindex=\"0\"",
+        "data-zoom=\"out\"",
+        "data-zoom=\"in\"",
+        "data-zoom=\"fit\"",
+        "<span class=\"zoom\">",
+        "id=\"panel\"",
+        "id=\"object-table\"",
+        "<a class=\"object",
+    ] {
+        assert!(main.contains(hook), "{hook}: {main}");
+    }
+    for read in [
+        "\".board-view\"",
+        "\".board-bar .zoom\"",
+        "\".board-bar button[data-zoom]\"",
+        "getElementById(\"panel\")",
+        "#object-table a[href]",
+        "svg.flow a.object",
+    ] {
+        assert!(module.contains(read), "{read}: {module}");
+    }
 }

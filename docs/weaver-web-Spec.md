@@ -5985,6 +5985,17 @@ otherwise stale, its outcome committed with it. The record's target kind is `obj
 naming the version, and its action is `object save <name> sha256 <hash> python <n> bytes
 test <n> bytes`, never a text or a leg's members.
 
+**Claude Code's strip on today's Loop page** (the checkpoint's act C5; section 2.16).
+Where the `claude_code` switch is on, the page ends with the strip. For a person holding
+the admin grant it holds three forms, Send (a message and the drafts folder's files to
+read with it), Read the run and Read the file, each posting to the panel's own route
+(`/admin/claude-code/send`, `/run` and `/read`) through the one ask core, recorded as
+the panel's asks are, its answer drawn in the strip through htmx, or as the answer's
+page without it. For any other grant holder the strip says it is for a person holding
+the admin grant, and holds no form. A page's load asks nothing. The strip writes no
+object: the operator saves the pair Claude Code wrote through A draft as an object
+(below).
+
 **A draft pair saved as an object** (`src/surfaces/loop_object.rs`; the checkpoint's act
 C2). The pane A draft as an object, on today's Loop page, and its route, `POST
 /agents/{agent}/loop/objects`, stand only where the `claude_code` switch is on, mounted
@@ -6463,6 +6474,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-loop-is-assembled-from-the-heads-named-each-passed
+```
+
+```graph
+node: web-claude-codes-strip-stands-on-the-loop-page-for-an-admin
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-claude-codes-strip-stands-on-the-loop-page-for-an-admin
 ```
 
 ## 7. The seams
@@ -10457,6 +10478,7 @@ a local address, through the same seam that sets the API's base.
 | a board ends in exactly one object reaching turn on today's seam, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `a_board_ends_in_exactly_one_object_reaching_turn`: let `end_rule` take any count above zero, and two objects reaching turn assemble (measured 2026-12-03) |
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
+| Claude Code's strip stands on the Loop page only where the switch is on, its forms posting to the panel's own routes for a person holding the admin grant and its reason for any other, a page's load asking nothing (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the strip's forms whatever the admin grant, and a grant holder without it is offered them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-03) |
 | the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

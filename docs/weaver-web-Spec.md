@@ -5936,9 +5936,18 @@ no loop saved the line says so. **Each object is a link** carrying the query mem
 `object` with its `ob-` identity, so it is selected with no script: the right column then
 shows its panel, its version, ends, legs, hash, test and Python in `pre.raw`, under the
 objects table (object and symbol, asks, test); an identity on no object of the board
-selects nothing and says so. **Nothing on the page saves**: its one form is Apply and
-reload. Today's panes, the wire file, the objects with Test and Assemble and save,
-Install, Read back, Reload and Claude Code's strip, stand at `GET
+selects nothing and says so. **The board's script** (`assets/surfaces/board.js`, served
+at `GET /assets/surfaces/board.js` under `script-src 'self'`, no build step) adds what a
+link cannot. Pan and zoom move the drawing's `viewBox`, so the dot grid moves with it,
+and stay inside the board's view: a drag pans, the wheel and a pinch zoom at the pointer
+and never scroll or zoom the page, the bar's buttons zoom out, in and fit, and in the
+focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, or on
+its row in the objects table, reads the page its link names with a GET and takes the
+panel and the objects' marks from it, so the view keeps its pan and zoom; where that
+read fails, the link is followed as with no script. A drag's release selects nothing.
+The script sends no other request and writes nothing. **Nothing on the page saves**: its
+one form is Apply and reload. Today's panes, the wire file, the objects with Test and
+Assemble and save, Install, Read back, Reload and Claude Code's strip, stand at `GET
 /agents/{agent}/loop/panes`, one plain link from the head, and every form there posts to
 the route it posted to before; a save still answers with the Loop page. The strip's two
 tabs (act J4), the per-turn trace template (act J5) and drawing on the board (act J3) are
@@ -6202,8 +6211,8 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    person holding `operator` on the agent the textarea is a form with Save, carrying
    the version read (0 where none is stored); for every other holder it is drawn read
    only, with no form. The surfaces answer `script-src 'self'`, and today's editor is the
-   browser's own textarea; the board's one served script comes with the board (above),
-   under the same policy.
+   browser's own textarea; the board's one served script, `board.js`, comes with the
+   board (above), under the same policy.
 2. **Which loop ran** (`3 Run`): the register row's `loop_ran` (section 2.12), read at
    the page's read. "The compiled loop ran at the last load."; "The wires ran at the
    last load, sha256 `<hex>`," followed by "the saved version `<n>`." where a stored
@@ -6583,6 +6592,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-loop-page-in-its-grid-saves-nothing
+```
+
+```graph
+node: web-the-board-script-reads-and-never-writes
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-board-script-reads-and-never-writes
 ```
 
 ## 7. The seams
@@ -10583,7 +10602,8 @@ a local address, through the same seam that sets the API's base.
 | an object with no passed test is drawn untested, its legs dashed and its words saying so (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `an_untested_object_is_drawn_untested`: draw every object as passed, and the untested object carries no mark (measured 2026-12-03) |
 | a head saved as text is drawn as the frame and the staged parts with its line, and no object (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_text_head_draws_the_frame_and_its_line`: draw no line for a head saved as text, and the board says nothing of why it holds no object (measured 2026-12-03) |
 | the query member `object` selects that object of the board and shows its panel, its legs, hash, test and Python; an identity on no object selects nothing (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_selection_by_query_member_shows_its_panel`: ignore the query, and no panel is shown (measured 2026-12-03) |
-| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03) |
+| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03) |
+| the board's script is served under `script-src 'self'`, its one request a GET of the page an object's link names, and it writes nothing; every hook it reads stands on the page (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`: send the selection as a POST, and the module writes (measured 2026-12-03) |
 | the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

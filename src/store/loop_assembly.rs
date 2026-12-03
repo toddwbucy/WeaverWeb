@@ -24,7 +24,7 @@
 //! version with no passed test against its own files, so the save is
 //! refused with it.
 
-use super::loop_object::{Card, LoopObject, Refused, scan};
+use super::loop_object::{Card, LoopObject, Refused, check_name, scan};
 use super::loop_text::{Saved, WIRE_FILE_MOST, action};
 use crate::store::{AgentId, Store};
 
@@ -114,6 +114,9 @@ pub fn assemble(objects: &[LoopObject]) -> Result<String, Refused> {
                 object.name
             ));
         }
+        // **The name rule again**, for a version stored before a name
+        // was reserved: one object's name never hides another's call.
+        check_name(&object.name)?;
         object.card.check()?;
         top_level(&object.name, &object.python)?;
         scan(&object.name, &object.python, &object.card)?;
@@ -404,5 +407,27 @@ mod tests {
         );
         assert!(assemble(&[room(), room(), put()]).is_err(), "named twice");
         assert!(assemble(&[]).is_err());
+    }
+
+    /// **An object named after a builtin never reaches the file**: an
+    /// object `len` reading the room, and a `put_turn` that calls the
+    /// builtin `len(text)`, each pass alone; assembled together, `len` would
+    /// rebind the builtin for `put_turn`, whose call would then lack its
+    /// `text`. The pair is refused, naming the builtin, whatever was stored.
+    ///
+    /// Perturbation: drop the name rule from the assembler, and the pair
+    /// assembles.
+    #[test]
+    fn an_object_named_after_a_builtin_is_not_assembled() {
+        let shadow = object(3, "len", "fullness", "    board.fullness()\n");
+        let counts = object(
+            2,
+            "put_turn",
+            "turn",
+            "    if len(text) > 0:\n        board.turn([])\n",
+        );
+        assert!(assemble(std::slice::from_ref(&counts)).is_ok());
+        let refused = assemble(&[shadow, counts]).unwrap_err().0;
+        assert!(refused.contains("len is a Python builtin"), "{refused}");
     }
 }

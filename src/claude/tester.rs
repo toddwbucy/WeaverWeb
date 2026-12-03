@@ -92,7 +92,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')\n";
 
 /// The names a draft may not take: the fixtures' modules, which stand beside
 /// it in the run's folder.
-const FIXTURE_MODULES: [&str; 2] = ["weaver_board", "fake_harness"];
+pub(crate) const FIXTURE_MODULES: [&str; 2] = ["weaver_board", "fake_harness"];
 
 /// **`weaver-wire-test`'s config** (Spec 8.4). Every location is the
 /// install's and has no default here, since a default would be a box path

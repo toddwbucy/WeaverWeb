@@ -36,7 +36,11 @@ install and read-back, the save points listed and restored by name. Version 2 of
    stands, and C5 once C2 stands. When the Spec's pull request merges, the base is
    retargeted to `main`.
    - **C1: objects and their hashes stored**, append only, each leg's keeps entry among
-     them, so the later merge needs no change of schema.
+     them, so the later merge needs no change of schema. **The addendum of 2026-12-03**,
+     for C1 and C2: each object version leaves room for the hash of the prompt Claude Code
+     ran under, beside the hashes of the code and the test. Today that prompt is
+     `RUN_PROMPT` in `src/claude/run.rs`; a fuller fixed prompt for the chat window, being
+     drafted, takes the same field, so no schema change comes later.
    - **C2: a draft pair saved as an object**, its test's pass recorded against the
      object's hashes.
    - **C3: the assembler and its record** of which objects made each file. Today's end

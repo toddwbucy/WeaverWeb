@@ -280,10 +280,115 @@ impl Card {
     }
 }
 
+/// **The names the assembled file or its runner already hold** (Spec
+/// 6.3): the loop's entry `on_turn`, the dispatcher's two parameters, the
+/// file's three imports and the test runner's two fixture modules. An
+/// object of one of these names would rebind it in the one module, so
+/// another object or the dispatcher would call the function in its place,
+/// or its test could never run, since the runner refuses a fixture's name.
+pub const RESERVED: [&str; 7] = [
+    "on_turn",
+    "board",
+    "text",
+    "json",
+    "re",
+    "weaver_board",
+    "fake_harness",
+];
+
+/// **Python's builtins whose names an object could take**, the lower-case
+/// ones, as the runner's Python 3.15 names them (`dir(builtins)`, section
+/// 2.16). The loop contract's grammar forbids a few of them inside a
+/// function and allows the rest, so any object may call them; an object
+/// named after one would rebind it for every object in the one file, and
+/// another object's call of the builtin would call the object instead.
+/// `every_builtin_of_the_runners_python_is_reserved` holds this list to
+/// the runner's own Python.
+pub const BUILTINS: [&str; 77] = [
+    "abs",
+    "aiter",
+    "all",
+    "anext",
+    "any",
+    "ascii",
+    "bin",
+    "bool",
+    "breakpoint",
+    "bytearray",
+    "bytes",
+    "callable",
+    "chr",
+    "classmethod",
+    "compile",
+    "complex",
+    "copyright",
+    "credits",
+    "delattr",
+    "dict",
+    "dir",
+    "divmod",
+    "enumerate",
+    "eval",
+    "exec",
+    "exit",
+    "filter",
+    "float",
+    "format",
+    "frozendict",
+    "frozenset",
+    "getattr",
+    "globals",
+    "hasattr",
+    "hash",
+    "help",
+    "hex",
+    "id",
+    "input",
+    "int",
+    "isinstance",
+    "issubclass",
+    "iter",
+    "len",
+    "license",
+    "list",
+    "locals",
+    "map",
+    "max",
+    "memoryview",
+    "min",
+    "next",
+    "object",
+    "oct",
+    "open",
+    "ord",
+    "pow",
+    "print",
+    "property",
+    "quit",
+    "range",
+    "repr",
+    "reversed",
+    "round",
+    "sentinel",
+    "set",
+    "setattr",
+    "slice",
+    "sorted",
+    "staticmethod",
+    "str",
+    "sum",
+    "super",
+    "tuple",
+    "type",
+    "vars",
+    "zip",
+];
+
 /// **An object's name**: its Python function's name and its draft's name,
 /// a lower-case letter then lower-case letters, digits and `_`, at most
-/// 64, never `test_` first, never the loop's entry `on_turn`, never a
-/// Python keyword. The schema checks all but the keywords.
+/// 64, never `test_` first, never one of [`RESERVED`] or [`BUILTINS`],
+/// never a Python keyword. The schema checks the shape, `test_` and `on_turn`; this
+/// checks the rest.
 pub fn check_name(name: &str) -> Result<(), Refused> {
     let mut chars = name.chars();
     let shaped = name.len() <= 64
@@ -297,8 +402,15 @@ pub fn check_name(name: &str) -> Result<(), Refused> {
     if name.starts_with("test_") {
         return refused("The name begins with test_, which names a test.");
     }
-    if name == "on_turn" {
-        return refused("The name on_turn is the loop's own entry.");
+    if RESERVED.contains(&name) {
+        return refused(format!(
+            "The name {name} is the assembled file's or its test runner's own."
+        ));
+    }
+    if BUILTINS.contains(&name) {
+        return refused(format!(
+            "The name {name} is a Python builtin, which the assembled file would hide from every object."
+        ));
     }
     if KEYWORDS.contains(&name) {
         return refused("The name is a Python keyword.");
@@ -385,11 +497,12 @@ impl NewObject<'_> {
 /// object's function, `def <name>(board, text):` at a line's start, and
 /// the asks it makes are the asks its legs name, no more and no fewer. An
 /// ask is a call of the board's method of that name, `board.<ask>(`, or of
-/// `board.ask("<ask>"` with the name a string literal; a `board.ask(` whose
-/// name is anything else is refused, since the scan cannot read it. The
-/// scan reads the text as written, comments and strings included, so it is
-/// a check of the checkpoint's and not a parse: a call written in a comment
-/// counts as made.
+/// `board.ask("<ask>")` whose first argument is that one string literal
+/// alone, whitespace allowed between the tokens as Python allows it; a
+/// `board.ask(` whose first argument is anything else is refused, since the
+/// scan cannot read it. The scan reads the text as written, comments and
+/// strings included, so it is a check of the checkpoint's and not a parse:
+/// a call written in a comment counts as made.
 pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
     let def = format!("def {name}(board, text):");
     if !python.lines().any(|line| line == def) {
@@ -397,33 +510,52 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
             "The Python does not define the object's function as {def} at a line's start."
         ));
     }
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // Whitespace between tokens, a backslash's line continuation among it.
+    let gap = |s: &str| -> usize {
+        let mut i = 0;
+        loop {
+            let rest = &s[i..];
+            let trimmed = rest.trim_start();
+            i += rest.len() - trimmed.len();
+            match trimmed.strip_prefix("\\\n") {
+                Some(_) => i += 2,
+                None => return i,
+            }
+        }
+    };
     let mut made = std::collections::BTreeSet::new();
     let mut rest = python;
-    while let Some(at) = rest.find("board.") {
-        let after = &rest[at + "board.".len()..];
-        // `board.` inside another name, as `myboard.`, is not the board.
-        let inside = rest[..at]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    while let Some(at) = rest.find("board") {
+        let after = &rest[at + "board".len()..];
+        // `board` inside another name, as `myboard` or `board_x`, is not
+        // the board.
+        let inside = rest[..at].chars().next_back().is_some_and(ident)
+            || after.chars().next().is_some_and(ident);
         rest = after;
         if inside {
             continue;
         }
-        let method: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        let called = after[method.len()..].trim_start().starts_with('(');
-        if !called {
+        let Some(dotted) = after[gap(after)..].strip_prefix('.') else {
             continue;
-        }
+        };
+        let named = &dotted[gap(dotted)..];
+        let method: String = named.chars().take_while(|c| ident(*c)).collect();
+        let tail = &named[method.len()..];
+        let Some(args) = tail[gap(tail)..].strip_prefix('(') else {
+            continue;
+        };
         if method == "ask" {
-            let args = after[method.len()..].trim_start()[1..].trim_start();
+            let args = &args[gap(args)..];
             let quoted = ['"', '\''].into_iter().find_map(|q| {
                 let inner = args.strip_prefix(q)?;
                 let end = inner.find(q)?;
-                Some(inner[..end].to_owned())
+                let next = &inner[end + 1..];
+                // The literal alone: a call's close or its next argument
+                // follows, never an operator or another string.
+                next[gap(next)..]
+                    .starts_with([')', ','])
+                    .then(|| inner[..end].to_owned())
             });
             match quoted {
                 Some(ask) if ASKS.contains(&ask.as_str()) => {
@@ -436,7 +568,7 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
                 }
                 None => {
                     return refused(
-                        "The Python calls board.ask with a name that is not a string literal, which the check cannot read.",
+                        "The Python calls board.ask with a first argument that is not one string literal alone, which the check cannot read.",
                     );
                 }
             }
@@ -497,6 +629,16 @@ pub struct LoopObject {
     pub saved_at: DateTime<Utc>,
 }
 
+/// **An object's head without its texts**: what the Objects pane shows.
+#[derive(Debug, Clone)]
+pub struct ObjectCard {
+    pub object_id: String,
+    pub name: String,
+    pub version: i32,
+    pub card: Card,
+    pub sha256: String,
+}
+
 fn object_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<LoopObject> {
     let card: String = r.get("card");
     Ok(LoopObject {
@@ -553,6 +695,32 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(object_of).collect()
+    }
+
+    /// **The agent's objects at their heads, their cards alone**: each
+    /// object's latest version by name, as [`Store::object_heads`] reads
+    /// them, without its Python or test, for the Objects pane, which shows
+    /// neither.
+    pub async fn object_head_cards(&self, agent: &AgentId) -> anyhow::Result<Vec<ObjectCard>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (o.name) o.object_id, o.name, o.version, o.card, o.sha256 \
+             FROM loop_object o WHERE o.agent_id = $1 ORDER BY o.name, o.version DESC",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                let card: String = r.get("card");
+                Ok(ObjectCard {
+                    object_id: r.get("object_id"),
+                    name: r.get("name"),
+                    version: r.get("version"),
+                    card: Card::parse(&card).map_err(|e| anyhow::anyhow!("a stored card: {e}"))?,
+                    sha256: r.get("sha256"),
+                })
+            })
+            .collect()
     }
 
     /// **One version of the agent's objects**, by its `ob-` identity, or
@@ -614,32 +782,38 @@ impl Store {
 
     /// **A version's last test, and its last pass**, each none where none
     /// is recorded. A version whose last pass is none is not assembled
-    /// (Spec 6.3).
+    /// (Spec 6.3). **Both are read in one statement**, so from one
+    /// snapshot: a pass committed between two reads cannot be the last pass
+    /// while the last test is none.
     pub async fn object_tested(
         &self,
         object_id: &str,
     ) -> anyhow::Result<(Option<Tested>, Option<Tested>)> {
-        let last = sqlx::query(
-            "SELECT state, python, tested_at FROM loop_object_test WHERE object_id = $1 \
-             ORDER BY tested_at DESC, ask_id DESC LIMIT 1",
+        let rows = sqlx::query(
+            "(SELECT 'last' AS which, state, python, tested_at FROM loop_object_test \
+              WHERE object_id = $1 ORDER BY tested_at DESC, ask_id DESC LIMIT 1) \
+             UNION ALL \
+             (SELECT 'passed' AS which, state, python, tested_at FROM loop_object_test \
+              WHERE object_id = $1 AND state = 'passed' \
+              ORDER BY tested_at DESC, ask_id DESC LIMIT 1)",
         )
         .bind(object_id)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await?;
-        let passed = sqlx::query(
-            "SELECT state, python, tested_at FROM loop_object_test \
-             WHERE object_id = $1 AND state = 'passed' \
-             ORDER BY tested_at DESC, ask_id DESC LIMIT 1",
-        )
-        .bind(object_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let of = |r: sqlx::postgres::PgRow| Tested {
-            state: r.get("state"),
-            python: r.get("python"),
-            at: r.get("tested_at"),
-        };
-        Ok((last.map(of), passed.map(of)))
+        let mut last = None;
+        let mut passed = None;
+        for r in rows {
+            let read = Tested {
+                state: r.get("state"),
+                python: r.get("python"),
+                at: r.get("tested_at"),
+            };
+            match r.get::<String, _>("which").as_str() {
+                "last" => last = Some(read),
+                _ => passed = Some(read),
+            }
+        }
+        Ok((last, passed))
     }
 
     /// **A person's save of an object** at the version of it they read (0
@@ -800,7 +974,12 @@ mod tests {
     }
 
     /// **An object's name is its function's**: the drafts' shape, never
-    /// `test_` first, never `on_turn`, never a keyword.
+    /// `test_` first, never a reserved name, never a keyword. The reserved
+    /// names hold every fixture module the test runner refuses.
+    ///
+    /// Perturbation: drop the reserved names, and an object named `board`
+    /// or `json` passes; drop the builtins, and an object named `len`
+    /// passes.
     #[test]
     fn an_objects_name_is_checked() {
         for good in ["put_turn", "w_01", "a"] {
@@ -813,11 +992,23 @@ mod tests {
             "put-turn",
             "test_put",
             "on_turn",
+            "board",
+            "text",
+            "json",
+            "re",
+            "weaver_board",
+            "fake_harness",
+            "len",
+            "print",
+            "sentinel",
             "if",
             "match",
             &"a".repeat(65),
         ] {
             assert!(check_name(bad).is_err(), "{bad}");
+        }
+        for module in crate::claude::tester::FIXTURE_MODULES {
+            assert!(RESERVED.contains(&module), "{module}");
         }
     }
 
@@ -906,6 +1097,18 @@ mod tests {
             .is_ok(),
             "a property read is no ask"
         );
+        assert!(
+            ok(&format!("{def}    board .ask( 'turn' , [])\n"), &turn).is_ok(),
+            "whitespace between the tokens, the literal alone"
+        );
+        assert!(
+            ok(
+                &format!("{def}    board_x.fullness()\n    board.turn([])\n"),
+                &turn
+            )
+            .is_ok(),
+            "a name beginning with board is not the board"
+        );
         for (python, card, why) in [
             (
                 "def other(board, text):\n    board.turn([])\n",
@@ -936,6 +1139,26 @@ mod tests {
                 &*format!("{def}    board.ask(\"send\")\n    board.turn([])\n"),
                 &turn,
                 "an ask not in the list",
+            ),
+            (
+                &*format!("{def}    board .fullness()\n    board.turn([])\n"),
+                &turn,
+                "an ask no leg names, a space before the dot",
+            ),
+            (
+                &*format!("{def}    board. fullness ()\n    board.turn([])\n"),
+                &turn,
+                "an ask no leg names, spaces after the dot",
+            ),
+            (
+                &*format!("{def}    board.ask('turn' if text else 'seated')\n"),
+                &turn,
+                "a first argument that only begins with a literal",
+            ),
+            (
+                &*format!("{def}    board.ask('tu' 'rn')\n"),
+                &turn,
+                "two literals joined",
             ),
         ] {
             assert!(scan("put_turn", python, card).is_err(), "{why}");

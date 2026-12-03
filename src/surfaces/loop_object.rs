@@ -21,7 +21,10 @@
 //! 5. the `read` of the Python, then the `read` of the test, and where the
 //!    form names the run that wrote them, that run's `run`, each through
 //!    Claude Code's ask core with its own records;
-//! 6. each file judged as a wire file is, the test within 1 MiB; where a
+//! 6. each file refused where it holds a carriage return, since its test
+//!    runs the drafts as they stand and a CRLF folded at the save would
+//!    never match them, then judged as a wire file is, the test within
+//!    1 MiB; where a
 //!    run is named, both files must be among what it wrote, at the digests
 //!    of the bytes read, and the object takes the digest of the prompt the
 //!    run answered; the Python scanned against the legs
@@ -65,6 +68,12 @@ pub const OBJECTS_PATH: &str = "/agents/{agent}/loop/objects";
 pub const TEST_PATH: &str = "/agents/{agent}/loop/objects/{object}/test";
 
 /// The form's refusal: not exactly its seven fields, each once.
+/// **A draft holding a carriage return is refused, never folded** (Spec
+/// 6.3): its test runs the drafts folder's files as they stand, so a CRLF
+/// the save stored as LF would never match the bytes tested, and the
+/// version could never pass.
+pub const DRAFT_CARRIAGE_RETURN: &str = "holds a carriage return; an object's test runs the drafts as they stand, so a draft is saved only with line feeds alone. Have Claude Code write it again with line feeds.";
+
 pub const NOT_THE_OBJECT_FORM: &str = "The form names the object, its symbol, its two ends, its legs, the version you read and the run that wrote it, each once.";
 
 /// A save refused before the pair is read: its hash is not yet known.
@@ -461,6 +470,11 @@ async fn landed(
     test: Vec<u8>,
     prompt: Option<String>,
 ) -> Response {
+    for (said, raw) in [("The Python", &python), ("The test", &test)] {
+        if raw.contains(&b'\r') {
+            return unsaved(format!("{said} {DRAFT_CARRIAGE_RETURN}")).into_response();
+        }
+    }
     let python = match judged(python) {
         Ok(text) => text,
         Err(why) => return unsaved(format!("The Python: {why}")).into_response(),

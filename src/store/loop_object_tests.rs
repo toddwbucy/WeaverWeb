@@ -39,7 +39,7 @@ fn card(keeps: &str) -> Card {
 }
 
 /// The open session of `person`, by its row.
-async fn session_of(s: &Store, person: &str) -> i64 {
+pub(super) async fn session_of(s: &Store, person: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT session_id FROM session WHERE person_id = $1 AND closed_at IS NULL \
          ORDER BY session_id DESC LIMIT 1",
@@ -62,7 +62,7 @@ type Record = (
 
 /// One save as a surface makes it: the identity minted, the first record
 /// naming it, then the write.
-async fn save(
+pub(super) async fn save(
     s: &Store,
     person: &str,
     agent: &AgentId,

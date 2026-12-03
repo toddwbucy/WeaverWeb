@@ -907,3 +907,76 @@ fn the_runners_config_is_absolute() {
         assert!(TesterConfig::load(&path).is_err(), "{to}");
     }
 }
+
+/// An object version as the assembler reads it, its digests unread here.
+fn part(n: u8, name: &str, ask: &str, body: &str) -> crate::store::loop_object::LoopObject {
+    use crate::store::loop_object::{Card, Leg, LoopObject, Symbol};
+    LoopObject {
+        object_id: format!("ob-{n:016x}"),
+        name: name.into(),
+        version: 1,
+        card: Card {
+            symbol: Symbol::Process,
+            from: "gate".into(),
+            to: "decoder".into(),
+            legs: vec![Leg {
+                when: "always".into(),
+                verb: "ask".into(),
+                noun: ask.into(),
+                ask: ask.into(),
+                keeps: "none".into(),
+            }],
+        },
+        card_sha256: String::new(),
+        python: format!("import weaver_board\n\ndef {name}(board, text):\n{body}"),
+        python_sha256: String::new(),
+        test: String::new(),
+        test_sha256: String::new(),
+        prompt_sha256: None,
+        sha256: format!("{n:064x}"),
+        saved_by: "bea".into(),
+        saved_at: chrono::Utc::now(),
+    }
+}
+
+/// **An assembled file runs as a wire file** (Spec 6.3; the checkpoint's
+/// act C3): three objects assembled, the file run by the runner against the
+/// pre-push check's stand-in, which serves one pass. The objects are called
+/// in order, the pass ends with the turn carrying the text, and the object
+/// after the one that ends the pass is not called, since a call of it would
+/// ask after the pass ended and raise.
+///
+/// Perturbation: write the assembler's `on_turn` without its `board.ended`
+/// check, and the third object's ask raises after the turn.
+#[tokio::test]
+async fn an_assembled_file_runs_as_a_wire_file() {
+    let file = crate::store::loop_assembly::assemble(&[
+        part(1, "check_room", "fullness", "    board.fullness()\n"),
+        part(
+            2,
+            "put_turn",
+            "turn",
+            "    board.turn([{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": text}]}])\n",
+        ),
+        part(3, "after_turn", "shape", "    board.shape()\n"),
+    ])
+    .unwrap();
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "assembled",
+        &file,
+        r#"import fake_harness
+import assembled
+
+r = fake_harness.run_pass(assembled.on_turn, "hello")
+assert r.raised is None, r.raised
+assert r.ended_by == "turn", r
+assert r.asks == ["fullness", "turn"], r.asks
+assert r.delta[0]["content"][0]["text"] == "hello", r.delta
+print("RAN")
+"#,
+    );
+    let (state, exit, _, output, _) = tested(rig.test("assembled").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+    assert!(output.contains("RAN"), "{output}");
+}

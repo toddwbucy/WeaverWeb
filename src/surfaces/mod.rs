@@ -27,6 +27,7 @@ pub mod hugging_face;
 pub mod keys;
 pub mod loop_draft;
 pub mod loop_install;
+pub mod loop_object;
 pub mod loop_page;
 pub mod reading;
 pub mod record;

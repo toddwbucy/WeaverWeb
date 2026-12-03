@@ -8,7 +8,7 @@
 //! holding `operator` on it. No name is a real one.
 
 use crate::host;
-use crate::store::loop_object::{Card, Leg, LoopObject, NewObject, Symbol, object_sha256};
+use crate::store::loop_object::{Card, Leg, LoopObject, NewObject, Symbol, TestRun, object_sha256};
 use crate::store::loop_text::{Saved, digest};
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
@@ -434,4 +434,150 @@ async fn an_object_save_after_the_grant_ends_lands_nothing() {
         Saved::AuthorityGone
     );
     assert!(s.object_heads(&karl).await.unwrap().is_empty());
+}
+
+/// A runner's answer of `state` on the files with these digests.
+fn ran<'a>(state: &'a str, exit: Option<i32>, python: &'a str, test: &'a str) -> TestRun<'a> {
+    TestRun {
+        state,
+        exit,
+        millis: 120,
+        python: "3.15",
+        python_sha256: python,
+        test_sha256: test,
+    }
+}
+
+/// **A test is recorded only against its version's own files** (migration
+/// `0047`): a pass on the version's two digests lands and reads back as the
+/// version's last test and last pass; a test of other bytes writes no row,
+/// at the store's method and again at the trigger; a pass not exit 0 is
+/// refused; a recorded test is never changed or removed.
+///
+/// Perturbation: drop `0047`'s insert trigger, and a row naming a test
+/// whose digest is not the version's lands.
+#[tokio::test]
+async fn a_test_is_recorded_only_against_its_versions_files() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let c = card("none");
+    let one = NewObject {
+        name: "put_turn",
+        card: &c,
+        python: PYTHON,
+        test: TEST,
+        prompt_sha256: None,
+    };
+    let (object_id, _, saved) = save(&s, &o.bea, &karl, 0, &one).await;
+    assert_eq!(saved, Saved::Done { version: 1 });
+    let version = s.object_version(&karl, &object_id).await.unwrap().unwrap();
+    assert_eq!(s.object_tested(&object_id).await.unwrap(), (None, None));
+    let (python, test) = (digest(PYTHON), digest(TEST));
+    let failed = s.mint_key("ca").await.unwrap();
+    assert!(
+        s.record_object_test(
+            &failed,
+            &karl,
+            &version,
+            &o.bea,
+            &ran("failed", Some(1), &python, &test)
+        )
+        .await
+        .unwrap()
+    );
+    let (last, passed) = s.object_tested(&object_id).await.unwrap();
+    assert_eq!(last.unwrap().state, "failed");
+    assert_eq!(passed, None, "a failed test is no pass");
+    let pass = s.mint_key("ca").await.unwrap();
+    assert!(
+        s.record_object_test(
+            &pass,
+            &karl,
+            &version,
+            &o.bea,
+            &ran("passed", Some(0), &python, &test)
+        )
+        .await
+        .unwrap()
+    );
+    let (last, passed) = s.object_tested(&object_id).await.unwrap();
+    assert_eq!(last.as_ref().map(|t| t.state.as_str()), Some("passed"));
+    assert_eq!(passed.map(|t| t.python), Some("3.15".to_owned()));
+    let other = digest("import put_turn\n# changed since the save\n");
+    let stray = s.mint_key("ca").await.unwrap();
+    assert!(
+        !s.record_object_test(
+            &stray,
+            &karl,
+            &version,
+            &o.bea,
+            &ran("passed", Some(0), &python, &other)
+        )
+        .await
+        .unwrap(),
+        "a test of other bytes records nothing"
+    );
+    let rows = |id: String| {
+        let s = s.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM loop_object_test WHERE ask_id = $1")
+                .bind(id)
+                .fetch_one(&s.pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(rows(stray.clone()).await, 0);
+    let insert = "INSERT INTO loop_object_test (ask_id, object_id, agent_id, state, exit, millis, \
+                  python, python_sha256, test_sha256, tested_by) \
+                  VALUES ($1, $2, $3, $4, $5, 1, '3.15', $6, $7, $8)";
+    let direct = |state: &'static str, exit: i32, test: String| {
+        let s = s.clone();
+        let (object_id, karl, bea, python) = (
+            object_id.clone(),
+            karl.clone(),
+            o.bea.clone(),
+            python.clone(),
+        );
+        async move {
+            let ask = s.mint_key("ca").await.unwrap();
+            sqlx::query(insert)
+                .bind(ask)
+                .bind(object_id)
+                .bind(karl.as_str())
+                .bind(state)
+                .bind(exit)
+                .bind(python)
+                .bind(test)
+                .bind(bea)
+                .execute(&s.pool)
+                .await
+        }
+    };
+    let e = direct("passed", 0, other.clone()).await.unwrap_err();
+    assert!(e.to_string().contains("names its version"), "{e}");
+    let e = direct("passed", 1, test.clone()).await.unwrap_err();
+    assert!(e.to_string().contains("a_pass_is_exit_0"), "{e}");
+    let e = direct("failed", 0, test.clone()).await.unwrap_err();
+    assert!(e.to_string().contains("a_pass_is_exit_0"), "{e}");
+    for sql in [
+        "UPDATE loop_object_test SET state = 'failed', exit = 1 WHERE ask_id = $1",
+        "DELETE FROM loop_object_test WHERE ask_id = $1",
+    ] {
+        let e = sqlx::query(sql)
+            .bind(&pass)
+            .execute(&s.pool)
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("append-only"), "{sql}: {e}");
+    }
+    let e = sqlx::query("TRUNCATE loop_object_test")
+        .execute(&s.pool)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("append-only"), "{e}");
+    assert_eq!(rows(pass).await, 1);
 }

@@ -488,7 +488,7 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     assert!(pairing.contains("not enrolled"), "{pairing}");
     assert!(
         pairing.contains(&format!(
-            r#"<a href="/setup/{setup}/directories">Next: Directories</a>"#
+            r#"<a href="/setup/{setup}/models">Next: Models</a>"#
         )),
         "{pairing}"
     );
@@ -2346,9 +2346,10 @@ pub(crate) async fn version_of(s: &Store, setup: &str) -> String {
 /// first report's one card, then the second's two. Confirm holds for a drive not
 /// mounted, for a state drive one byte under 9 GiB of filesystem, and for a
 /// kept device a later report lacks, naming each, and its post writes
-/// nothing; the directories page draws the first two on the drive, and the
-/// placement page names the lacking card. Once a laid report stands,
-/// its models drive short of the picks' need a warning on the directories page
+/// nothing; the Pair page's directories as mounted draw the first two on
+/// the drive, and the placement page names the lacking card. Once a laid
+/// report stands, its models drive short of the picks' need a warning on
+/// the Pair page
 /// and no hold, Confirm writes the tuple with the box's members typed as
 /// ruled, and the box's `setup describe` reads the laying back with the
 /// adapter's members.
@@ -2497,7 +2498,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         }
     };
     held_for("the models drive at /srv/weaver-models is not mounted").await;
-    let drives = read(format!("/setup/{setup}/directories")).await;
+    let drives = read(format!("/pair/{setup}")).await;
     assert!(
         drives.contains(
             r#"<span class="status fail">not mounted</span> Confirm holds until the box mounts it."#
@@ -2511,7 +2512,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     });
     sent(&admin_config, Stage::Pairing, &small_state).await;
     held_for("under 9 GiB").await;
-    let drives = read(format!("/setup/{setup}/directories")).await;
+    let drives = read(format!("/pair/{setup}")).await;
     assert!(
         drives.contains(&format!(
             r#"<span class="status fail">under 9 GiB</span> Its filesystem is {} bytes"#,
@@ -2541,7 +2542,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         v["drives"][1]["free_bytes"] = serde_json::json!(1);
     });
     sent(&admin_config, Stage::Pairing, &short).await;
-    let drives = read(format!("/setup/{setup}/directories")).await;
+    let drives = read(format!("/pair/{setup}")).await;
     assert!(
         drives.contains(
             r#"<span class="status hold">warning</span> Its free space is under the picks' need"#
@@ -2843,9 +2844,7 @@ async fn a_refused_reports_arrival_is_logged_once_with_its_detail_escaped() {
     );
 
     for _ in 0..2 {
-        let page =
-            crate::setup_place_tests::read(&rig.app, &format!("/setup/{setup}/directories"), &ada)
-                .await;
+        let page = crate::setup_place_tests::read(&rig.app, &format!("/pair/{setup}"), &ada).await;
         assert!(page.contains("Refused for cause 4: "), "{page}");
     }
     assert_eq!(
@@ -2870,14 +2869,13 @@ async fn a_refused_reports_arrival_is_logged_once_with_its_detail_escaped() {
 /// **The panes a box's reports feed are served in each status, end to end**
 /// (Spec 6.2): a box enrolled against the real listener sends `setup report`
 /// through it, and the pages read the kept reports. Before any report the
-/// pairing stage's report on the Pair page, read only, the directories on
-/// the directories page, and the placement page's devices, each wait; the
-/// directories page draws no report of its own (the operator's ruling of
-/// 2026-11-24). A refused pairing report is drawn refused by its cause on
+/// pairing stage's report on the Pair page, read only, the directories as
+/// mounted at the Pair page's end (the operator's second walk of
+/// 2026-12-03), and the placement page's devices, each wait. A refused pairing report is drawn refused by its cause on
 /// the Pair page, and the devices are refused naming it. A pairing report whose
 /// machine's product holds a script element is drawn read, the value
 /// escaped, and the devices are read from it. A refused report sent again
-/// is drawn refused on the directories page, and Confirm holds naming it.
+/// is drawn refused in the Pair page's directories, and Confirm holds naming it.
 /// A report with its drives mounted that reads is drawn with each drive and
 /// its judgments.
 #[tokio::test]
@@ -2914,11 +2912,7 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     let drives = "The directories as mounted";
     let devices = "The devices";
 
-    for (page, heading) in [
-        ("pair", pairing),
-        ("directories", drives),
-        ("placement", devices),
-    ] {
+    for (page, heading) in [("pair", pairing), ("pair", drives), ("placement", devices)] {
         let shown = page_of(page).await;
         crate::surfaces::assert_inputs_drawn(&shown);
         assert_eq!(
@@ -2937,10 +2931,6 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
             "No report has arrived at the pairing stage. A box brings its report with the pairing; this row was paired before the report crossed with it, and the appliance's setup script sends one with admin-con setup report."
         ),
         "{shown}"
-    );
-    assert!(
-        !page_of("directories").await.contains(pairing),
-        "the directories page draws no report of its own"
     );
     let address = pane(&shown, "Weaver Web's address");
     assert!(
@@ -2993,7 +2983,7 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     );
 
     sent(&config, Stage::Pairing, refused).await;
-    let shown = page_of("directories").await;
+    let shown = page_of("pair").await;
     crate::surfaces::assert_inputs_drawn(&shown);
     let report = pane(&shown, drives);
     assert_eq!(status(report), mark("fail", "refused"));
@@ -3011,7 +3001,7 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
         &crate::setup_place_tests::laid_pairing_report(),
     )
     .await;
-    let shown = page_of("directories").await;
+    let shown = page_of("pair").await;
     crate::surfaces::assert_inputs_drawn(&shown);
     let report = pane(&shown, drives);
     assert_eq!(status(report), mark("ok", "read"));
@@ -3254,7 +3244,7 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     let pairing = page(&rig.app, &location, &ada).await;
     assert!(
         pairing.contains(&format!(
-            r#"<a href="/setup/{setup}/directories">Next: Directories</a>"#
+            r#"<a href="/setup/{setup}/models">Next: Models</a>"#
         )),
         "{pairing}"
     );

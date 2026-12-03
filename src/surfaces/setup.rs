@@ -123,15 +123,16 @@ pub(crate) const FIRST_PASSWORD: &str = "Its first password";
 
 /// **The setup's pages, in the path's order** (Spec 6.2). Pairing is no
 /// page of the setup: it is New agent's, before the declaration.
-/// **The declaration starts at directories** (the operator's ruling of
-/// 2026-11-23: "The declaration starts at directories, not drives").
-/// **The adapter's step comes right after the model's** (the operator's
+/// **The declaration starts at Models** (the operator's second walk of
+/// 2026-12-03: the directories are "just reporting back what should have
+/// been reported on the previous pairing page once it was confirmed
+/// good"), so the directories as mounted are the Pair page's, read only,
+/// and no tab of the setup's. **The adapter's step comes right after the model's** (the operator's
 /// words of 2026-11-27, the Planner's brief of 2026-11-28, part 4): the
 /// decoder is picked on Models, and its pick lands on Adapter, which picks
 /// an adapter from a repository or goes on with none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
-    Directories,
     Models,
     Adapter,
     Placement,
@@ -140,8 +141,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
-        Page::Directories,
+    const ALL: [Page; 5] = [
         Page::Models,
         Page::Adapter,
         Page::Placement,
@@ -153,7 +153,6 @@ impl Page {
         match self {
             Page::Models => "models",
             Page::Adapter => "adapter",
-            Page::Directories => "directories",
             Page::Placement => "placement",
             Page::Confirm => "confirm",
             Page::Build => "build",
@@ -164,12 +163,21 @@ impl Page {
         match self {
             Page::Models => "Models",
             Page::Adapter => "Adapter",
-            Page::Directories => "Directories",
             Page::Placement => "Placement",
             Page::Confirm => "Confirm",
             Page::Build => "Build",
         }
     }
+}
+
+/// **The agent's loop page**, where Confirm stands and the setup's box is
+/// paired: the register row the pairing wrote.
+fn loop_href(setup: &Setup) -> Option<String> {
+    setup
+        .paired
+        .as_ref()
+        .filter(|_| setup.state == "confirmed")
+        .map(|(agent, _)| format!("/agents/{agent}/loop"))
 }
 
 pub fn routes(seams: Seams) -> Router<Store> {
@@ -234,10 +242,12 @@ pub fn routes(seams: Seams) -> Router<Store> {
             .route("/pair/{setup}/code", pair::route(seams.clone()));
     }
     // The pages drawn here alone. The rest are their child modules'.
-    for p in [Page::Directories, Page::Build] {
-        router = router.route(&format!("/setup/{{setup}}/{}", p.slug()), read!(p));
-    }
+    router = router.route(
+        &format!("/setup/{{setup}}/{}", Page::Build.slug()),
+        read!(Page::Build),
+    );
     router
+        .route("/setup/{setup}/directories", get(directories_moved))
         .merge(models::routes(&seams))
         .merge(placement::routes(&seams))
         .merge(confirm::routes(&seams))
@@ -725,29 +735,46 @@ struct PairingPage {
     /// When a row kept under version 1's stage `drives` arrived, named and
     /// feeding nothing.
     drives_kept: Option<String>,
+    /// **The directories as mounted, read only, once the box is paired**
+    /// (Spec 6.2; the operator's second walk of 2026-12-03): the report's
+    /// drives, judged, at the page's end, with nothing to set. None before.
+    directories: Option<report::Shown<report::DrivesBody>>,
+    /// The console's `model_cache`, where set, for the page's "Not in this
+    /// version" note on an agent on a host.
+    model_cache: Option<String>,
     /// The way on once the box is paired: the declaration's first page.
     declare: Option<Next>,
 }
 
-/// The report as the Pair page draws it, and when a row kept under the
-/// stage `drives` arrived.
-type PairingReport = (Option<report::Shown<report::PairingBody>>, Option<String>);
+/// **What the Pair page draws from the box's report**: the report, when a
+/// row kept under the stage `drives` arrived, and the directories as
+/// mounted. Each is none before the box is paired.
+#[derive(Default)]
+struct PairingReport {
+    report: Option<report::Shown<report::PairingBody>>,
+    drives_kept: Option<String>,
+    directories: Option<report::Shown<report::DrivesBody>>,
+}
 
 /// **The report for the Pair page**: read once the setup's box is paired,
-/// and none before, since no report arrives before it.
+/// and none before, since no report arrives before it. The directories as
+/// mounted are judged against the picks' need where a model is picked, as
+/// Models judges them.
 async fn pairing_report(
     store: &Store,
     seams: &Seams,
     setup: &Setup,
 ) -> anyhow::Result<PairingReport> {
     if setup.paired.is_none() {
-        return Ok((None, None));
+        return Ok(PairingReport::default());
     }
     let reports = store.reports(seams.boxes.as_ref(), &setup.setup_id).await?;
-    Ok((
-        Some(report::Shown::of(&reports.report, report::PairingBody::of)),
-        reports.drives_kept.map(when),
-    ))
+    let need = need(store, &setup.setup_id).await?;
+    Ok(PairingReport {
+        report: Some(report::Shown::of(&reports.report, report::PairingBody::of)),
+        drives_kept: reports.drives_kept.map(when),
+        directories: Some(directories(&reports, need.as_ref())),
+    })
 }
 
 /// The Pair page as drawn, the waiting box's pane given.
@@ -757,7 +784,11 @@ fn pairing_page(
     chrome: super::Chrome,
     setup: &Setup,
     pair: pair::PairPane,
-    (report, drives_kept): PairingReport,
+    PairingReport {
+        report,
+        drives_kept,
+        directories,
+    }: PairingReport,
 ) -> PairingPage {
     let link = link_of(seams.cfg.link_address());
     PairingPage {
@@ -778,6 +809,12 @@ fn pairing_page(
         pair,
         report,
         drives_kept,
+        directories,
+        model_cache: seams
+            .cfg
+            .model_cache
+            .as_ref()
+            .map(|p| p.display().to_string()),
         declare: setup
             .paired
             .is_some()
@@ -808,20 +845,6 @@ async fn pair_box(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &st
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }
-}
-
-#[derive(Template)]
-#[template(path = "setup_directories.html")]
-struct DirectoriesPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
-    frame: Frame,
-    /// The console's `model_cache`, where set.
-    model_cache: Option<String>,
-    /// The directories as mounted, from the report, judged (Spec 6.2).
-    directories: report::Shown<report::DrivesBody>,
 }
 
 /// **The directories as mounted**, from the report, judged against `need`.
@@ -887,6 +910,21 @@ async fn need(store: &Store, setup_id: &str) -> anyhow::Result<Option<Need>> {
     }))
 }
 
+/// **The directories page's old address** (the operator's second walk of
+/// 2026-12-03): the directories as mounted are the Pair page's now, so the
+/// address leads there. It reads nothing, so it answers before any gate;
+/// the Pair page stands behind its own.
+async fn directories_moved(Path(setup): Path<String>) -> Response {
+    if !is_setup_id(&setup) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, pair_href(&setup))],
+    )
+        .into_response()
+}
+
 #[derive(Template)]
 #[template(path = "setup_build.html")]
 struct BuildPage {
@@ -919,45 +957,13 @@ async fn page(
     let frame = frame(&setup, at);
     let who = session.name.clone();
     let rendered = match at {
-        Page::Directories => {
-            let (need, reports) = match async {
-                Ok::<_, anyhow::Error>((
-                    need(&store, setup_id).await?,
-                    store.reports(seams.boxes.as_ref(), setup_id).await?,
-                ))
-            }
-            .await
-            {
-                Ok(read) => read,
-                Err(e) => return fault(e),
-            };
-            let directories = directories(&reports, need.as_ref());
-            DirectoriesPage {
-                here: "declarations",
-                who,
-                admin: true,
-                chrome,
-                frame,
-                model_cache: seams
-                    .cfg
-                    .model_cache
-                    .as_ref()
-                    .map(|p| p.display().to_string()),
-                directories,
-            }
-            .render()
-        }
         Page::Build => BuildPage {
             here: "declarations",
             who,
             admin: true,
             chrome,
             frame,
-            loop_href: setup
-                .paired
-                .as_ref()
-                .filter(|_| setup.state == "confirmed")
-                .map(|(agent, _)| format!("/agents/{agent}/loop")),
+            loop_href: loop_href(&setup),
         }
         .render(),
         // Each is its child module's, never routed here.

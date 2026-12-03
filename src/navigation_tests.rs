@@ -297,7 +297,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
 /// state word, sorted by name, and holds one button, Create new agent,
 /// which opens New agent, and nothing else. A setup's row opens its
 /// declaration: its Pair page while it waits for its appliance, its
-/// directories page once paired, confirmed or not. An agent no setup names
+/// Models page once paired, confirmed or not. An agent no setup names
 /// opens its own page under a grant and its row on the register without
 /// one. **A load state is said only under a grant.** A person who is not an
 /// admin sees the agents they hold a grant on, each opening its own page,
@@ -402,17 +402,17 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             retired.clone(),
             row("/admin/agents", "box-c/jane", "registered"),
             row(
-                &format!("/setup/{}/directories", setups["karl"]),
+                &format!("/setup/{}/models", setups["karl"]),
                 "box-karl/karl",
                 "paired",
             ),
             row(
-                &format!("/setup/{}/directories", setups["lena"]),
+                &format!("/setup/{}/models", setups["lena"]),
                 "box-lena/lena",
                 "declaring",
             ),
             row(
-                &format!("/setup/{}/directories", setups["mara"]),
+                &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
                 "loaded",
             ),
@@ -452,7 +452,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         &[
             row(&format!("/agents/{jane}"), "box-c/jane", "loaded"),
             row(
-                &format!("/setup/{}/directories", setups["mara"]),
+                &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
                 "confirmed",
             ),
@@ -524,7 +524,6 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         &format!("/pair/{setup}"),
         &format!("/setup/{setup}/models"),
         &format!("/setup/{setup}/adapter"),
-        &format!("/setup/{setup}/directories"),
         &format!("/setup/{setup}/placement"),
         &format!("/setup/{setup}/confirm"),
         &format!("/setup/{setup}/build"),
@@ -542,7 +541,6 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         ("IAM", Some("Grants")),
         ("IAM", Some("Hugging Face")),
         ("IAM", Some("Passkeys")),
-        ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),

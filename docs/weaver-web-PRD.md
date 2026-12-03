@@ -1475,8 +1475,8 @@ person at the console chooses (the operator's ruling of 2026-11-24, `weaver-web-
 section 8.2). A host
 install points at a state directory and a
 models directory, and attaches and formats nothing, on the addendum to the same rulings,
-and the directories page shows the directories the operator named with free space
-against the need. A host's models directory defaults to that user's default Hugging Face cache, so
+and its form, not in this version, would show the directories the operator named with
+free space against the need. A host's models directory defaults to that user's default Hugging Face cache, so
 models already pulled there are found, and the appliance keeps its models mount. A
 host's load check, on the operator's word of 2026-11-16, asks that both directories
 exist, the state directory be writable with at least 10 GiB free and the models

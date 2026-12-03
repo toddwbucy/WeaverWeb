@@ -66,7 +66,7 @@ async fn build_status_stands_behind_a_switch_off_by_default() {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/directories");
+    let uri = format!("/setup/{setup}/models");
 
     let (status, _, page) = send_as(&rig.app, "GET", &uri, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -126,9 +126,10 @@ async fn build_status_stands_behind_a_switch_off_by_default() {
 /// **What this version does not offer is gathered in one note below the
 /// panes** (the operator's design of 2026-11-29, grammar item 3; Spec
 /// 6.2): no page of an open setup, New agent among them, holds an unbuilt
-/// pane; Models, Placement, Directories and Build each hold one "Not in
-/// this version" note, after every pane and before the page's foot, naming
-/// what the page would offer; the Adapter and Confirm pages hold none.
+/// pane; Models, Placement, Build and the paired Pair page each hold one
+/// "Not in this version" note, after every pane and before the page's
+/// foot, naming what the page would offer; the Adapter and Confirm pages
+/// hold none.
 ///
 /// Perturbation: put the fit's pane back on Placement, and an unbuilt pane
 /// stands in the working flow.
@@ -146,14 +147,19 @@ async fn what_this_version_does_not_offer_is_one_note_below_the_panes() {
             vec!["<li>Another shard order: ", "<li>The fit: "],
         ),
         (
-            "directories",
+            "pair",
             vec!["<li>An agent on a host rather than an appliance."],
         ),
         ("build", vec!["<li>The board and the prompt tuple panel, "]),
         ("adapter", vec![]),
         ("confirm", vec![]),
     ] {
-        let shown = read(&rig.app, &format!("/setup/{setup}/{page}"), &ada).await;
+        let uri = if page == "pair" {
+            format!("/pair/{setup}")
+        } else {
+            format!("/setup/{setup}/{page}")
+        };
+        let shown = read(&rig.app, &uri, &ada).await;
         assert!(
             !shown.contains(r#"<span class="backing unbuilt">"#),
             "{page}: {shown}"
@@ -210,7 +216,7 @@ async fn confirmed_setup() -> Option<(
 
 /// **A confirmed setup's pages are its record** (the operator's design of
 /// 2026-11-29, grammar item 4; Spec 6.2): Models, Adapter, Placement,
-/// Directories, Confirm, Build and the Pair page of a confirmed setup hold
+/// Confirm, Build and the Pair page of a confirmed setup hold
 /// no form, input, select, text area or button in their workspace and no
 /// "no pick" mark; Models and Adapter show the picks as records, the
 /// decoder's repository and the adapter's with its scale, and Placement the
@@ -228,7 +234,6 @@ async fn a_confirmed_setups_pages_are_its_record() {
         format!("/setup/{setup}/models"),
         format!("/setup/{setup}/adapter"),
         format!("/setup/{setup}/placement"),
-        format!("/setup/{setup}/directories"),
         format!("/setup/{setup}/confirm"),
         format!("/setup/{setup}/build"),
         format!("/pair/{setup}"),

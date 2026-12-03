@@ -677,13 +677,11 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
         "/pair".to_owned(),
         format!("/pair/{setup}"),
         format!("/setup/{setup}/models"),
-        format!("/setup/{setup}/directories"),
         format!("/setup/{setup}/placement"),
         format!("/setup/{setup}/confirm"),
         format!("/setup/{setup}/build"),
         format!("/pair/{unknown}"),
         format!("/setup/{unknown}/models"),
-        format!("/setup/{unknown}/directories"),
         format!("/setup/{unknown}/placement"),
         format!("/setup/{unknown}/confirm"),
     ] {
@@ -782,13 +780,15 @@ async fn a_second_open_setup_of_one_name_is_refused() {
 /// `new_agent_holds_what_an_agent_needs_the_steps_and_one_form`), the Pair
 /// page before
 /// and after its box is paired, as a virtual machine at a loopback address
-/// and with the console at an unspecified one, the directories page with no key and then with one, the
+/// and with the console at an unspecified one, the
 /// placement and confirm pages with nothing read, and the build page. No
 /// page of the setup, New agent and the Pair page among them, carries a
 /// stage mark on a pane or a rail's tab. **No page of
 /// the setup names a Pairing step**: its rail holds the five pages of the
-/// declaration, Directories first, and the old pairing and drives pages
-/// answer as no route does. **No page waits on the image's setup script**:
+/// declaration, Models first, and the old pairing and drives pages answer
+/// as no route does. **The paired Pair page ends with the directories as
+/// mounted**, read only, and names the model cache where it is set (the
+/// operator's second walk of 2026-12-03); the unpaired one draws neither. **No page waits on the image's setup script**:
 /// none holds "the image's setup script", "first boot" or the held setup
 /// command's pane.
 #[tokio::test]
@@ -812,16 +812,9 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         "{shown}"
     );
     new_agent.push(("the Pair page, paired".to_owned(), shown));
-    // The adapter's page is walked last of the six, so the indexes the
+    // The adapter's page is walked last of the five, so the indexes the
     // checks below read stand as they stood before it.
-    for p in [
-        "directories",
-        "models",
-        "placement",
-        "confirm",
-        "build",
-        "adapter",
-    ] {
+    for p in ["models", "placement", "confirm", "build", "adapter"] {
         let uri = format!("/setup/{setup}/{p}");
         walked.push((uri.clone(), page(&rig.app, &uri, &ada).await));
     }
@@ -845,10 +838,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     let warned = page(&every.app, &format!("/pair/{}", other.unwrap()), &bea).await;
     assert!(warned.contains("an unspecified address"), "{warned}");
     new_agent.push(("the Pair page, unspecified".to_owned(), warned));
-    walked.push((
-        "the directories page, read again".to_owned(),
-        page(&rig.app, &format!("/setup/{setup}/directories"), &ada).await,
-    ));
 
     for (uri, page) in &walked {
         let faults = walk(page);
@@ -862,29 +851,22 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
             "{uri}: no setup rail"
         );
     }
-    // Every page of a setup carries the rail of its six pages in order,
+    // Every page of a setup carries the rail of its five pages in order,
     // the current one marked, each served, and none of them Pairing.
-    let directories = &walked[0].1;
-    let rail = between(directories, r#"<nav class="rail""#, "</nav>").unwrap();
-    let order: Vec<usize> = [
-        "Directories",
-        "Models",
-        "Adapter",
-        "Placement",
-        "Confirm",
-        "Build",
-    ]
-    .iter()
-    .map(|t| {
-        rail.find(&format!("\">{t}</a>"))
-            .unwrap_or_else(|| panic!("{t}: {rail}"))
-    })
-    .collect();
+    let models = &walked[0].1;
+    let rail = between(models, r#"<nav class="rail""#, "</nav>").unwrap();
+    let order: Vec<usize> = ["Models", "Adapter", "Placement", "Confirm", "Build"]
+        .iter()
+        .map(|t| {
+            rail.find(&format!("\">{t}</a>"))
+                .unwrap_or_else(|| panic!("{t}: {rail}"))
+        })
+        .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{rail}");
-    assert_eq!(rail.matches(r#"<a class="step"#).count(), 6, "{rail}");
+    assert_eq!(rail.matches(r#"<a class="step"#).count(), 5, "{rail}");
     assert!(
         rail.contains(&format!(
-            r#"<a class="step here" href="/setup/{setup}/directories">"#
+            r#"<a class="step here" href="/setup/{setup}/models">"#
         )),
         "{rail}"
     );
@@ -899,7 +881,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     };
     let feet = [
         format!(r#"<a href="/pair/{setup}">Previous: Pair</a>"#),
-        previous("Directories"),
         previous("Adapter"),
         previous("Placement"),
         previous("Confirm"),
@@ -956,6 +937,7 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         assert!(!page.contains(&format!("/setup/{setup}/pairing")), "{uri}");
     }
     for gone in ["pairing", "drives"] {
+        // (The directories page's address leads to the Pair page, below.)
         let (status, _, _) = send_as(
             &rig.app,
             "GET",
@@ -983,10 +965,9 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         "{rail}"
     );
     for (at, next) in [
-        (0, "models\">Next: Models"),
-        (1, "adapter\">Next: Adapter"),
-        (5, "placement\">Next: Placement"),
-        (2, "confirm\">Next: Confirm"),
+        (0, "adapter\">Next: Adapter"),
+        (4, "placement\">Next: Placement"),
+        (1, "confirm\">Next: Confirm"),
     ] {
         assert!(
             walked[at]
@@ -998,7 +979,7 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         );
     }
     // Confirm's way forward stands only once Confirm does.
-    assert!(!walked[3].1.contains("Next:"), "{}", walked[3].1);
+    assert!(!walked[2].1.contains("Next:"), "{}", walked[2].1);
     // The Pair page offers no way on to the declaration before its box is
     // paired: the page read under its own URI, before `paired`, selected by
     // that URI so that the list's order cannot move the read.
@@ -1009,16 +990,53 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         .collect();
     assert_eq!(unpaired.len(), 1, "the unpaired Pair page is read once");
     assert!(!unpaired[0].contains("Next:"), "{pairing}: {}", unpaired[0]);
-    // The directories page names the model cache where it is set, and no
-    // SSH key: the appliance ships with SSH off and the SSH keys page is
-    // retired (the Planner's brief of 2026-11-28, part 5).
-    let drives = &walked[walked.len() - 1].1;
+    // **The directories as mounted are the paired Pair page's**, at its
+    // end, read only, with the model cache named where it is set; the
+    // unpaired Pair page draws neither. No page names an SSH key: the
+    // appliance ships with SSH off and the SSH keys page is retired (the
+    // Planner's brief of 2026-11-28, part 5).
+    let directories = "<h2>The directories as mounted</h2>";
+    let cache_shown = cache.path().display().to_string();
+    assert!(!unpaired[0].contains(directories), "{}", unpaired[0]);
+    assert!(!unpaired[0].contains(&cache_shown), "{}", unpaired[0]);
+    let drives = &new_agent
+        .iter()
+        .find(|(uri, _)| uri == "the Pair page, paired")
+        .expect("the paired Pair page is read")
+        .1;
+    let at = drives
+        .find(directories)
+        .unwrap_or_else(|| panic!("{drives}"));
     assert!(
-        drives.contains(&cache.path().display().to_string()),
-        "{drives}"
+        drives
+            .find("<h2>The box's report at the pairing stage</h2>")
+            .unwrap()
+            < at,
+        "the directories follow the report: {drives}"
     );
-    assert!(!drives.contains("/admin/ssh-key"), "{drives}");
-    assert!(!drives.contains("SSH key"), "{drives}");
+    assert!(
+        !between(drives, directories, "</section>")
+            .unwrap()
+            .contains("<form"),
+        "nothing to set: {drives}"
+    );
+    assert!(drives.contains(&cache_shown), "{drives}");
+    for (uri, page) in walked.iter().chain(&new_agent) {
+        assert!(!page.contains("/admin/ssh-key"), "{uri}");
+        assert!(!page.contains("SSH key"), "{uri}");
+    }
+    // **The directories page's old address leads to the Pair page**, and a
+    // malformed setup's is refused as every setup address is.
+    let (status, headers, _) = send_as(
+        &rig.app,
+        "GET",
+        &format!("/setup/{setup}/directories"),
+        None,
+        &ada,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], pairing.as_str());
     // The build page says the console does not declare what no setup page
     // asks yet, and that a load does not need it; it links no retired
     // screen.
@@ -1101,14 +1119,7 @@ async fn a_declaration_opens_once_its_box_is_paired() {
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
     let setup = setup.unwrap();
-    for p in [
-        "directories",
-        "models",
-        "adapter",
-        "placement",
-        "confirm",
-        "build",
-    ] {
+    for p in ["models", "adapter", "placement", "confirm", "build"] {
         let uri = format!("/setup/{setup}/{p}");
         let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &ada).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
@@ -1181,7 +1192,7 @@ async fn a_declaration_opens_once_its_box_is_paired() {
         "nothing written"
     );
     paired(s, &setup).await;
-    page(&rig.app, &format!("/setup/{setup}/directories"), &ada).await;
+    page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
 }
 
 /// **The Pair page says what to do at the appliance** (the operator's
@@ -1690,14 +1701,7 @@ async fn new_agent_holds_what_an_agent_needs_the_steps_and_one_form() {
     others.push(format!("/pair/{setup}"));
     none_hold_it(&rig.app, &ada, &others, "begun the old way, unpaired").await;
     paired(s, &setup).await;
-    for p in [
-        "directories",
-        "models",
-        "adapter",
-        "placement",
-        "confirm",
-        "build",
-    ] {
+    for p in ["models", "adapter", "placement", "confirm", "build"] {
         others.push(format!("/setup/{setup}/{p}"));
     }
     none_hold_it(&rig.app, &ada, &others, "paired").await;

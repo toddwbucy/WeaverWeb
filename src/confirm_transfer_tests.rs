@@ -361,11 +361,13 @@ async fn refusal_drawn(rig: &Rig, setup: &str, session: &str, why: &str) {
 /// first record with no outcome, the pane drawing each file's bar and
 /// re-fetching it, and no form; a second post while it runs is refused
 /// saying so, asking and recording nothing. Once the end is landed `done`, the tuple is
-/// written, the outcome is `ok`, and the fragment leads to the build page.
+/// written, the outcome is `ok`, and the fragment leads straight to the
+/// agent's Loop page (the operator's second walk of 2026-12-03).
 ///
 /// Perturbation: write the tuple at the post, not at the end, and the
 /// setup is confirmed while the transfer runs; draw a bar with no name, and
-/// the bar's name is not its row's.
+/// the bar's name is not its row's; lead to the build page, as before, and
+/// the redirect names it.
 #[tokio::test]
 async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -444,9 +446,10 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let (agent, _) = s.setup(&setup).await.unwrap().unwrap().paired.unwrap();
     assert_eq!(
         headers.get("HX-Redirect").and_then(|v| v.to_str().ok()),
-        Some(format!("/setup/{setup}/build").as_str())
+        Some(format!("/agents/{agent}/loop").as_str())
     );
 }
 

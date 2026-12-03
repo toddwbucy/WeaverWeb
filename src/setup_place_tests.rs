@@ -978,10 +978,14 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert!(shown.contains(&confirmed.tuple_id), "{shown}");
     assert!(shown.contains("card-b, 0000:07:00.0"), "{shown}");
     assert!(!shown.contains(&action), "{shown}");
+    // The Loop tab opens the agent's loop page once Confirm stands and the
+    // box is paired (Spec 6.3, act J2).
+    let next = match rig.store().setup(&setup).await.unwrap().unwrap().paired {
+        Some((agent, _)) => format!("/agents/{agent}/loop"),
+        None => format!("/setup/{setup}/build"),
+    };
     assert!(
-        shown.contains(&format!(
-            r#"<a href="/setup/{setup}/build">Next: Build</a>"#
-        )),
+        shown.contains(&format!(r#"<a href="{next}">Next: Loop</a>"#)),
         "{shown}"
     );
 

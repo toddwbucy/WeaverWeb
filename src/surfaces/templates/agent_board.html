@@ -1,0 +1,129 @@
+{% extends "instrument.html" %}
+{% block title %}the loop of {{ name }} - weaver-web{% endblock %}
+{% block rail %}
+{#- **The Loop tab** (Spec 6.3; the operator's walk notes 7 and 8): the
+    setup's pages in the path's order where an admin reads an agent whose
+    setup is paired, its Build page named Loop and opening this page; else
+    the page's own mark alone. The stage is named once, at the rail's head. -#}
+<nav class="rail" aria-label="The loop of {{ name }}">
+  <span class="stage"><b>1</b> Declare</span>
+  {%- for step in steps %}
+  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
+  {%- endfor %}
+  <span class="left"><a href="/agents/{{ agent_id }}">{{ label }}</a>, {{ agent_id }}; your roles: {{ roles }}</span>
+</nav>
+{% endblock %}
+{% block mainclass %} full{% endblock %}
+{% block body %}
+{#- **The Loop page in its grid** (Spec 6.3, act J2; the design system's
+    LoopPage and Board): the head, the left column of what was declared,
+    the board, the strip's place and the right column of objects. Read
+    only: the one form is Apply and reload, today's reload route; nothing
+    here saves, and today's panes are one plain link away. No inline
+    script. -#}
+<div class="loop-page">
+<div class="loop-grid">
+<header class="loop-head">
+  <h1>{{ name }}</h1>
+  <span class="status{{ mark_class }}">{{ mark }}</span>
+  <span class="tuple">{% for chip in chips %}<span class="pill">{{ chip }}</span>{% endfor %}</span>
+  <label class="drawer-toggle left"><input type="checkbox">Declared</label><label class="drawer-toggle right"><input type="checkbox">Objects</label>
+  <a href="/agents/{{ agent_id }}/loop/panes" id="panes-link">Today's panes</a>
+  <span class="actions">
+    <button type="button" disabled aria-describedby="run-why">Run end to end</button>
+    <form method="post" action="/agents/{{ agent_id }}/loop/reload"><button type="submit" class="verb primary"{% if !reload.offered %} disabled aria-describedby="reload-why"{% endif %}>Apply and reload</button></form>
+  </span>
+  <span class="note read" id="run-why">{{ run_why }}</span>
+  {%- if !reload.offered %}
+  <span class="note read" id="reload-why">{{ reload.reason }}</span>
+  {%- endif %}
+</header>
+<aside class="loop-left" aria-label="What was declared">
+  <details class="loop-box" open id="deployment-record">
+    <summary>Deployment record <span class="backing built">built</span></summary>
+    {%- if record.is_empty() %}
+    <div class="body"><p class="note read">{{ record_said }}</p></div>
+    {%- else %}
+    <div class="body flush"><table><tbody>
+      {%- for row in record %}
+      <tr><th>{{ row.0 }}</th><td class="mono">{{ row.1 }}</td></tr>
+      {%- endfor %}
+    </tbody></table></div>
+    {%- endif %}
+  </details>
+  <details class="loop-box" open id="system-prompt">
+    <summary>System prompt <span class="backing unbuilt">unbuilt</span></summary>
+    <div class="body">
+      <div class="loop-drop"><label for="prompt-text">The system prompt's text</label><textarea id="prompt-text" rows="4" readonly></textarea></div>
+      <p class="note read">{{ prompt_said }}</p>
+    </div>
+  </details>
+  <details class="loop-box" open id="pieces">
+    <summary>Pieces <span class="backing built">built</span></summary>
+    <div class="body">
+      <label>staged parts</label>
+      <div class="loop-pieces">
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state</div>
+      </div>
+      <label>flow symbols</label>
+      <div class="loop-pieces">
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+      </div>
+    </div>
+  </details>
+</aside>
+<section class="board" id="board" aria-label="The board">
+  <div class="board-bar">
+    <span>drag to pan, wheel or pinch to zoom</span>
+    <span class="right"><button type="button" data-zoom="out">zoom out</button><span class="zoom">100%</span><button type="button" data-zoom="in">zoom in</button><button type="button" data-zoom="fit">fit</button></span>
+  </div>
+  <div class="board-view" tabindex="0" aria-label="The board's drawing">
+{% include "loop_board.html" %}
+  </div>
+</section>
+<section class="loop-strip" aria-label="Claude Code and the agent">
+  <p class="note read">{{ strip_said }}</p>
+</section>
+<aside class="loop-right" aria-label="The objects">
+  <details class="loop-box" open id="object-table">
+    <summary>Objects <span class="backing built">built</span></summary>
+    {%- if rows.is_empty() %}
+    <div class="body"><p class="note read">{{ objects_said }}</p></div>
+    {%- else %}
+    <div class="body flush"><table>
+      <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
+      <tbody>
+      {%- for r in rows %}
+        <tr><td><a class="mono" href="{{ r.href }}">{{ r.name }}</a><span class="note read">{{ r.symbol }}</span></td><td class="mono">{{ r.asks }}</td><td><span class="status {{ r.test_class }}">{{ r.test }}</span></td></tr>
+      {%- endfor %}
+      </tbody></table></div>
+    {%- endif %}
+  </details>
+  {%- if let Some(p) = panel %}
+  <details class="loop-box" open id="panel">
+    <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>
+    <div class="body flush"><table><tbody>
+      <tr><th>version</th><td class="mono">{{ p.version }}, {{ p.object_id }}</td></tr>
+      <tr><th>ends</th><td class="mono">{{ p.from }} to {{ p.to }}</td></tr>
+      {%- for leg in p.legs %}
+      <tr><th>leg {{ loop.index }}</th><td class="mono">{{ leg }}</td></tr>
+      {%- endfor %}
+      <tr><th>hash</th><td class="mono">sha256 {{ p.sha256 }}</td></tr>
+      <tr><th>test</th><td>{{ p.tested }}</td></tr>
+    </tbody></table>
+<pre class="raw">{{ p.python }}</pre></div>
+  </details>
+  {%- else %}
+  <details class="loop-box" open id="panel">
+    <summary>Selected <span class="backing built">built</span></summary>
+    <div class="body"><p class="note read">{{ panel_said }}</p></div>
+  </details>
+  {%- endif %}
+</aside>
+</div>
+</div>
+{% endblock %}

@@ -872,7 +872,7 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         "Adapter",
         "Placement",
         "Confirm",
-        "Build",
+        "Loop",
     ]
     .iter()
     .map(|t| {

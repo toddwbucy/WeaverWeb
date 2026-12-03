@@ -575,7 +575,8 @@ fn test_ask() -> ConsoleAsk {
 
 /// **The client reads a `tested` answer at the tester's own bound**: its
 /// output's kept tail every byte a control byte, each escaped to six, the
-/// line within `tester::ANSWER_BOUND` and read whole.
+/// Python and the two digests beside it, the line within
+/// `tester::ANSWER_BOUND` and read whole.
 #[tokio::test]
 async fn the_client_reads_an_answer_at_the_testers_bound() {
     let tested = Answer::Tested {
@@ -585,6 +586,9 @@ async fn the_client_reads_an_answer_at_the_testers_bound() {
         millis: u64::MAX,
         output: "\u{1}".repeat(tester::OUTPUT_KEPT),
         output_bytes: u64::MAX,
+        python: Some("3.15".into()),
+        wire_sha256: Some("a".repeat(64)),
+        test_sha256: Some("b".repeat(64)),
     };
     let line = serde_json::to_string(&tested).unwrap();
     assert!(line.len() > 6 * tester::OUTPUT_KEPT && line.len() < tester::ANSWER_BOUND);

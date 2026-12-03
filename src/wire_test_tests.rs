@@ -234,17 +234,14 @@ def on_turn(board, text):
 
 /// **A draft that passes runs with the two fixtures beside it**, in
 /// isolated mode, its environment built from nothing, and its folder is
-/// removed after.
+/// removed after; its answer names the Python and the two files' digests.
 ///
 /// Perturbation: start the child without clearing its environment, and the
 /// test's own variables reach it.
 #[tokio::test]
 async fn a_draft_that_passes_runs_with_the_fixtures_beside_it() {
     let rig = Rig::new(limits()).await;
-    rig.plant(
-        "wire",
-        WIRE,
-        r#"import hashlib, os, sys
+    let test = r#"import hashlib, os, sys
 import fake_harness
 import wire
 
@@ -259,9 +256,30 @@ for name in ("weaver_board.py", "fake_harness.py"):
     with open(name, "rb") as f:
         print("PIN", name, hashlib.sha256(f.read()).hexdigest())
 print("FILES", sorted(os.listdir(".")))
-"#,
+"#;
+    rig.plant("wire", WIRE, test);
+    let answer = rig.test("wire").await;
+    // **What the pass is recorded against** (Spec 6.3): the Python the
+    // runner checked and the digests of the two files it laid.
+    let Answer::Tested {
+        python,
+        wire_sha256,
+        test_sha256,
+        ..
+    } = &answer
+    else {
+        panic!("not tested: {answer:?}");
+    };
+    assert_eq!(python.as_deref(), Some(version_of(&python3()).as_str()));
+    assert_eq!(
+        wire_sha256.as_deref(),
+        Some(fixtures::sha256(WIRE.as_bytes()).as_str())
     );
-    let (state, exit, _, output, bytes) = tested(rig.test("wire").await);
+    assert_eq!(
+        test_sha256.as_deref(),
+        Some(fixtures::sha256(test.as_bytes()).as_str())
+    );
+    let (state, exit, _, output, bytes) = tested(answer);
     assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
     assert!(output.contains("ENV ['HOME', 'LC_ALL']"), "{output}");
     assert!(output.contains("ISOLATED 1"), "{output}");
@@ -887,5 +905,107 @@ fn the_runners_config_is_absolute() {
     ] {
         std::fs::write(&path, good.replace(from, to)).unwrap();
         assert!(TesterConfig::load(&path).is_err(), "{to}");
+    }
+}
+
+/// An object version as the assembler reads it, its digests unread here.
+fn part(n: u8, name: &str, ask: &str, body: &str) -> crate::store::loop_object::LoopObject {
+    use crate::store::loop_object::{Card, Leg, LoopObject, Symbol};
+    LoopObject {
+        object_id: format!("ob-{n:016x}"),
+        name: name.into(),
+        version: 1,
+        card: Card {
+            symbol: Symbol::Process,
+            from: "gate".into(),
+            to: "decoder".into(),
+            legs: vec![Leg {
+                when: "always".into(),
+                verb: "ask".into(),
+                noun: ask.into(),
+                ask: ask.into(),
+                keeps: "none".into(),
+            }],
+        },
+        card_sha256: String::new(),
+        python: format!("import weaver_board\n\ndef {name}(board, text):\n{body}"),
+        python_sha256: String::new(),
+        test: String::new(),
+        test_sha256: String::new(),
+        prompt_sha256: None,
+        sha256: format!("{n:064x}"),
+        saved_by: "bea".into(),
+        saved_at: chrono::Utc::now(),
+    }
+}
+
+/// **An assembled file runs as a wire file** (Spec 6.3; the checkpoint's
+/// act C3): three objects assembled, the file run by the runner against the
+/// pre-push check's stand-in, which serves one pass. The objects are called
+/// in order, the pass ends with the turn carrying the text, and the object
+/// after the one that ends the pass is not called, since a call of it would
+/// ask after the pass ended and raise.
+///
+/// Perturbation: write the assembler's `on_turn` without its `board.ended`
+/// check, and the third object's ask raises after the turn.
+#[tokio::test]
+async fn an_assembled_file_runs_as_a_wire_file() {
+    let file = crate::store::loop_assembly::assemble(&[
+        part(1, "check_room", "fullness", "    board.fullness()\n"),
+        part(
+            2,
+            "put_turn",
+            "turn",
+            "    board.turn([{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": text}]}])\n",
+        ),
+        part(3, "after_turn", "shape", "    board.shape()\n"),
+    ])
+    .unwrap();
+    let rig = Rig::new(limits()).await;
+    rig.plant(
+        "assembled",
+        &file,
+        r#"import fake_harness
+import assembled
+
+r = fake_harness.run_pass(assembled.on_turn, "hello")
+assert r.raised is None, r.raised
+assert r.ended_by == "turn", r
+assert r.asks == ["fullness", "turn"], r.asks
+assert r.delta[0]["content"][0]["text"] == "hello", r.delta
+print("RAN")
+"#,
+    );
+    let (state, exit, _, output, _) = tested(rig.test("assembled").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+    assert!(output.contains("RAN"), "{output}");
+}
+
+/// **Every builtin an object could be named after is reserved**: each
+/// lower-case name in the runner's Python's builtins (`python3 -I`, as the
+/// runner runs a test) is in the name rule's list, so no object hides a
+/// builtin from another in the assembled file (Spec 6.3).
+///
+/// Perturbation: leave `len` off the list, and the runner's Python names a
+/// builtin the rule does not reserve.
+#[test]
+fn every_builtin_of_the_runners_python_is_reserved() {
+    let out = std::process::Command::new(python3())
+        .args([
+            "-I",
+            "-c",
+            "import builtins; print(' '.join(n for n in dir(builtins) if n[:1].islower()))",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let named = String::from_utf8(out.stdout).unwrap();
+    let names: Vec<&str> = named.split_whitespace().collect();
+    assert!(names.contains(&"len"), "{named}");
+    for name in names {
+        assert!(
+            crate::store::loop_object::BUILTINS.contains(&name),
+            "the runner's Python's builtin {name} is not reserved"
+        );
     }
 }

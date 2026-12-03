@@ -265,12 +265,21 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         .await;
     assert!(run.starts_with("cr-") && run.len() == 19, "{run}");
     let Answer::Run {
-        state, exit, files, ..
+        state,
+        exit,
+        files,
+        prompt_sha256,
+        ..
     } = rig.ended(&run).await
     else {
         panic!("not a run");
     };
     assert_eq!((state, exit), (RunState::Done, Some(0)));
+    assert_eq!(
+        prompt_sha256.as_deref(),
+        Some(sha256(crate::claude::run::RUN_PROMPT.as_bytes()).as_str()),
+        "the run names the digest of the prompt it ran under"
+    );
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].path, "wire.py");
     assert_eq!(files[0].size, 12);

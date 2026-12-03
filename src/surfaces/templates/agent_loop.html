@@ -13,6 +13,9 @@
   <div class="body">
   {%- if let Some(head) = head %}
   <p class="saved">Version {{ head.version }}, saved {{ head.saved_at }} by {{ head.saved_by }}: {{ head.bytes }} bytes, sha256 <span class="mono">{{ head.sha256 }}</span>.</p>
+  {%- if !head_from.is_empty() %}
+  <p class="saved">{{ head_from }}</p>
+  {%- endif %}
   <p class="note">{{ not_on_the_appliance }}</p>
   {%- else %}
   <p class="note">{{ no_loop_saved }}</p>
@@ -33,6 +36,37 @@
   </div>
   <footer>The grammar is the agent's side's: one UTF-8 Python file of at most 262,144 bytes defining on_turn(board, text). Weaver Web keeps the text and judges its bytes alone.</footer>
 </section>
+<section class="pane" id="objects">
+  <header><span class="stage"><b>1</b> Declare</span><h2>Objects</h2><span class="backing built">built</span><span class="source">the objects saved here</span></header>
+  <div class="body">
+  {%- if objects.is_empty() %}
+  <p class="note">No object is saved for this agent.</p>
+  {%- else %}
+  <ul class="objects">
+  {%- for o in objects %}
+  <li id="{{ o.object_id }}"><p><b class="mono">{{ o.name }}</b> version {{ o.version }}, {{ o.symbol }}, from {{ o.from }} to {{ o.to }}; sha256 <span class="mono">{{ o.sha256 }}</span></p>
+  <ol class="legs">{% for leg in o.legs %}<li class="mono">{{ leg }}</li>{% endfor %}</ol>
+  <p class="note{% if !o.passed %} read{% endif %}">{{ o.tested }}</p>
+  {%- if drafts && draft.offered %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/objects/{{ o.object_id }}/test"><button type="submit">Test</button></form>
+  {%- endif %}
+  </li>
+  {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if operator %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/assemble">
+  <input type="hidden" name="version" value="{{ version }}">
+  <label>The objects in calling order, one a line <textarea name="order" rows="6" required spellcheck="false" autocomplete="off">
+{{ order }}</textarea></label>
+  <div class="row"><button type="submit"{% if objects.is_empty() %} disabled{% endif %}>Assemble and save</button></div>
+  </form>
+  {%- else %}
+  <p class="note read">Assembling the loop is for a person holding operator on the agent.</p>
+  {%- endif %}
+  </div>
+  <footer>Assemble builds one wire file from each named object's latest version, in order, and saves it as the next version of the loop; each must have a passed test, exactly one must reach turn, and the record names every object version that made it.</footer>
+</section>
 {%- if drafts %}
 <section class="pane" id="from-a-draft">
   <header><span class="stage"><b>1</b> Declare</span><h2>From a draft</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
@@ -48,6 +82,26 @@
   {%- endif %}
   </div>
   <footer>Two acts, each your own and recorded: Claude Code's read of the draft, and the save, whose record names the read and the digest Weaver Web computed, never the text.</footer>
+</section>
+<section class="pane" id="draft-as-object">
+  <header><span class="stage"><b>1</b> Declare</span><h2>A draft as an object</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
+  <div class="body">
+  <p>Saves the pair <span class="mono">name.py</span> and <span class="mono">test_name.py</span> of the drafts folder as the next version of the object of that name, with the card you declare here. The Python must define <span class="mono">def name(board, text):</span> and ask exactly the asks its legs name. Naming the run that wrote the pair records the digest of the prompt it ran under.</p>
+  <form method="post" action="/agents/{{ agent_id }}/loop/objects">
+  <label>The object's name <input type="text" name="name" required maxlength="64" pattern="[a-z][a-z0-9_]{0,63}" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>Its symbol <select name="symbol"{% if !draft.offered %} disabled{% endif %}><option value="process">process</option><option value="decision">decision</option><option value="in_out">in_out</option></select></label>
+  <label>From <input type="text" name="from" required maxlength="256" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>To <input type="text" name="to" required maxlength="256" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>Its legs, one a line: condition | verb | noun | ask | keeps entry <textarea name="legs" rows="4" required spellcheck="false"{% if !draft.offered %} disabled{% endif %}></textarea></label>
+  <label>The object's version you read, 0 for a new object <input type="text" name="version" required maxlength="10" pattern="[0-9]{1,10}" inputmode="numeric" value="0" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <label>The run that wrote the pair, or blank <input type="text" name="run" maxlength="19" pattern="(cr-[0-9a-f]{16})?" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
+  <div class="row"><button type="submit"{% if !draft.offered %} disabled{% endif %}>Save as an object</button></div>
+  </form>
+  {%- if !draft.offered %}
+  <p class="note read">{{ draft.reason }}</p>
+  {%- endif %}
+  </div>
+  <footer>Each read is your own ask and recorded; the save's record names the object's hash and byte counts, never a text. An object is assembled only once its test has passed.</footer>
 </section>
 {%- endif %}
 <section class="pane" id="install">
@@ -76,6 +130,9 @@
   <header><span class="stage"><b>3</b> Run</span><h2>Which loop ran</h2><span class="backing built">built</span><span class="source">the agent's last load{% if !ran_at.is_empty() %}, named at {{ ran_at }}{% endif %}</span></header>
   <div class="body">
   <p>{{ ran }}</p>
+  {%- if !ran_from.is_empty() %}
+  <p>{{ ran_from }}</p>
+  {%- endif %}
   </div>
   <footer>What ran at the last load, as its load event or admin's show named it, dated at the load event or at the show that changed it; not what the appliance holds now.</footer>
 </section>
@@ -90,5 +147,38 @@
   </div>
   <footer>Each step is your own ask, recorded and audited as a verb is.</footer>
 </section>
+{%- if drafts %}
+<section class="pane strip" id="claude-code-strip">
+  <header><span class="stage"><b>1</b> Declare</span><h2>Claude Code</h2><span class="backing built">built</span><span class="source">weaver-claude, <code>send</code>, <code>run</code> and <code>read</code></span></header>
+  <div class="body">
+  {%- if admin %}
+  <p>Ask Claude Code to write an object's pair into the drafts folder, read the run, and read what it wrote; then save the pair above as an object. Each ask is the console's own, as on Claude Code's panel.</p>
+  <form method="post" action="/admin/claude-code/send" class="field" hx-post="/admin/claude-code/send" hx-target="#strip-send-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="strip-message">Message</label>
+    <textarea id="strip-message" name="message" rows="5" maxlength="{{ message_bound }}" required></textarea>
+    <label for="strip-context">Files of the drafts folder to read with it, one path a line</label>
+    <textarea id="strip-context" name="context" rows="2" spellcheck="false"></textarea>
+    <div class="row"><button type="submit" class="verb primary">Send</button></div>
+  </form>
+  <div id="strip-send-answer"></div>
+  <form method="post" action="/admin/claude-code/run" class="field" hx-post="/admin/claude-code/run" hx-target="#strip-run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="strip-run">The run</label>
+    <input id="strip-run" type="text" name="run" class="mono" spellcheck="false" autocomplete="off" maxlength="64" placeholder="cr-" required>
+    <div class="row"><button type="submit">Read the run</button></div>
+  </form>
+  <div id="strip-run-answer"></div>
+  <form method="post" action="/admin/claude-code/read" class="field" hx-post="/admin/claude-code/read" hx-target="#strip-read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <label for="strip-path">A file of the drafts folder</label>
+    <input id="strip-path" type="text" name="path" class="mono" spellcheck="false" autocomplete="off" maxlength="4096" required>
+    <div class="row"><button type="submit">Read the file</button></div>
+  </form>
+  <div id="strip-read-answer"></div>
+  {%- else %}
+  <p class="note read">{{ strip_not_admin }}</p>
+  {%- endif %}
+  </div>
+  <footer>One run at a time, at most 15 minutes. The message is kept in the record whole, since what is sent to Claude Code spends the console's credential. Claude Code writes code and tests and runs neither.</footer>
+</section>
+{%- endif %}
 </div>
 {% endblock %}

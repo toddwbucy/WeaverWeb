@@ -92,7 +92,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')\n";
 
 /// The names a draft may not take: the fixtures' modules, which stand beside
 /// it in the run's folder.
-const FIXTURE_MODULES: [&str; 2] = ["weaver_board", "fake_harness"];
+pub(crate) const FIXTURE_MODULES: [&str; 2] = ["weaver_board", "fake_harness"];
 
 /// **`weaver-wire-test`'s config** (Spec 8.4). Every location is the
 /// install's and has no default here, since a default would be a box path
@@ -274,8 +274,15 @@ impl Tester {
                 (fixtures::HARNESS_NAME, fixtures::HARNESS),
             ],
         );
+        // **What the pass is recorded against** (Spec 6.3): the Python the
+        // test runs under and the digests of the two files laid.
+        let ran = Ran {
+            python: found,
+            wire_sha256: fixtures::sha256(&wire_bytes),
+            test_sha256: fixtures::sha256(&test_bytes),
+        };
         let answer = match laid {
-            Ok(()) => self.run(draft, folder.path(), &test).await,
+            Ok(()) => self.run(draft, folder.path(), &test, ran).await,
             Err(e) => Err(Refusal::new(
                 "failed",
                 format!("the test's folder could not be laid: {e}"),
@@ -286,7 +293,13 @@ impl Tester {
     }
 
     /// The test run in `folder`, held apart, its group ended on every end.
-    async fn run(&self, draft: &str, folder: &Path, test: &str) -> Result<Answer, Refusal> {
+    async fn run(
+        &self,
+        draft: &str,
+        folder: &Path,
+        test: &str,
+        ran: Ran,
+    ) -> Result<Answer, Refusal> {
         let (reader, writer) = std::io::pipe()
             .map_err(|e| Refusal::new("failed", format!("the output's pipe: {e}")))?;
         let error = writer
@@ -365,8 +378,19 @@ impl Tester {
             millis,
             output: String::from_utf8_lossy(&kept).into_owned(),
             output_bytes: bytes,
+            python: Some(ran.python),
+            wire_sha256: Some(ran.wire_sha256),
+            test_sha256: Some(ran.test_sha256),
         })
     }
+}
+
+/// **What a test ran on**: the Python's version the runner checked, and
+/// the digests of the wire and the test it laid.
+struct Ran {
+    python: String,
+    wire_sha256: String,
+    test_sha256: String,
 }
 
 /// **The runner's process made not dumpable**, at its binary's start: no

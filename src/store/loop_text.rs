@@ -236,6 +236,27 @@ impl Store {
         text: &str,
         first: &str,
     ) -> anyhow::Result<Saved> {
+        self.save_version(session_id, person, agent, read, loop_id, text, first, None)
+            .await
+    }
+
+    /// **[`Store::save_loop`]'s one transaction**, and, where `assembly`
+    /// names the object versions an assembled file was built from, its
+    /// record (`loop_assembly`, migration `0048`) inserted beside the
+    /// version before the commit (`src/store/loop_assembly.rs`), so a
+    /// record refused fails the save.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn save_version(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        read: i32,
+        loop_id: &str,
+        text: &str,
+        first: &str,
+        assembly: Option<&[String]>,
+    ) -> anyhow::Result<Saved> {
         let mut tx = crate::store::access::shared_hold(self).await?;
         let operator: bool = if session_stands(&mut tx, session_id, person).await? {
             sqlx::query_scalar(
@@ -281,6 +302,18 @@ impl Store {
             tx.rollback().await?;
             return Ok(Saved::Stale);
         };
+        if let Some(objects) = assembly {
+            sqlx::query(
+                "INSERT INTO loop_assembly (loop_id, agent_id, sha256, objects) \
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(loop_id)
+            .bind(agent.as_str())
+            .bind(digest(text))
+            .bind(objects)
+            .execute(&mut *tx)
+            .await?;
+        }
         commit_with_outcome(tx, "loop save", self, first).await?;
         Ok(Saved::Done { version })
     }

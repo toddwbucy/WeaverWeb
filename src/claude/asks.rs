@@ -145,6 +145,11 @@ pub enum Answer {
         state: RunState,
         exit: Option<i32>,
         files: Vec<Written>,
+        /// **The digest of the fixed prompt the run ran under** (`RUN_PROMPT`,
+        /// Spec 2.16), lowercase hex: what an object saved from the run's
+        /// pair names (Spec 6.3). Absent from a service built before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_sha256: Option<String>,
     },
     File {
         path: String,
@@ -166,6 +171,16 @@ pub enum Answer {
         millis: u64,
         output: String,
         output_bytes: u64,
+        /// **The Python the runner checked the test's against**, its major
+        /// and minor version, and **the digests of the two files it ran**,
+        /// the wire's and the test's, lowercase hex: what a pass is recorded
+        /// against (Spec 6.3). Absent from a runner built before them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        python: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wire_sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test_sha256: Option<String>,
     },
     Refused {
         word: String,

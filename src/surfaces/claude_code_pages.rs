@@ -378,6 +378,7 @@ impl Shown {
                 state,
                 exit,
                 files,
+                ..
             } => Shown::Run(RunView {
                 run,
                 state: match state {
@@ -417,6 +418,7 @@ impl Shown {
                 millis,
                 output,
                 output_bytes,
+                ..
             } => Shown::Tested(TestedView {
                 draft,
                 state: match state {

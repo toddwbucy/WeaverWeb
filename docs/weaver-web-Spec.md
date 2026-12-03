@@ -5934,7 +5934,11 @@ the event its ask writes to the trace stays in state. **The whole object is one 
 Python with one test and one hash**: its Python and its test are the pair Claude Code
 writes (section 2.16), and the object is selected, tested and hashed as one. **Weaver
 Web keeps the objects**, each version append only, with its symbol, legs, ends, Python
-and test and a hash of each, and the appliance keeps running one file. Saving an object
+and test and a hash of each, and the appliance keeps running one file. **Each version
+also holds the hash of the fixed prompt Claude Code ran under** when it wrote the pair,
+beside the hashes of the code and the test: today `RUN_PROMPT` (`src/claude/run.rs`),
+and the fuller fixed prompt for the chat window in the same field when it comes, so it
+needs no change of schema (the Planner's addendum of 2026-12-03). Saving an object
 takes a loop save's order and grant (below), and an object's Python and test enter no
 audit record, log line or error, as a version's text does not.
 

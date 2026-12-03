@@ -30,6 +30,9 @@ pub mod identity;
 mod identity_tests;
 pub mod key;
 pub mod loop_install;
+pub mod loop_object;
+#[cfg(all(test, feature = "passkeys"))]
+mod loop_object_tests;
 pub mod loop_text;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_text_tests;

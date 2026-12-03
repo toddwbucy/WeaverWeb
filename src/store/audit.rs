@@ -139,6 +139,9 @@ pub enum Target<'a> {
     /// A version of an agent's loop, by its own identity (`lp-`), for its
     /// save (Spec 6.3).
     Loop(&'a str),
+    /// A version of an agent's loop object, by its own identity (`ob-`),
+    /// for its save (Spec 6.3, migration `0046`).
+    Object(&'a str),
 }
 
 impl Target<'_> {
@@ -158,6 +161,7 @@ impl Target<'_> {
             Target::SshKey(_) => "ssh_key",
             Target::Ask(_) => "ask",
             Target::Loop(_) => "loop",
+            Target::Object(_) => "object",
         }
     }
 
@@ -175,7 +179,8 @@ impl Target<'_> {
             | Target::Setup(id)
             | Target::SshKey(id)
             | Target::Ask(id)
-            | Target::Loop(id) => Some(id),
+            | Target::Loop(id)
+            | Target::Object(id) => Some(id),
         }
     }
 }

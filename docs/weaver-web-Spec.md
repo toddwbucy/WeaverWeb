@@ -5934,11 +5934,9 @@ the event its ask writes to the trace stays in state. **The whole object is one 
 Python with one test and one hash**: its Python and its test are the pair Claude Code
 writes (section 2.16), and the object is selected, tested and hashed as one. **Weaver
 Web keeps the objects**, each version append only, with its symbol, legs, ends, Python
-and test and a hash of each, and the appliance keeps running one file. **Each version
-also holds the hash of the fixed prompt Claude Code ran under** when it wrote the pair,
-beside the hashes of the code and the test: today `RUN_PROMPT` (`src/claude/run.rs`),
-and the fuller fixed prompt for the chat window in the same field when it comes, so it
-needs no change of schema (the Planner's addendum of 2026-12-03). Saving an object
+and test and a hash of each, and the digest of the prompt Claude Code wrote the pair
+under (how an object is stored, below), and the appliance keeps running one file. Saving
+an object
 takes a loop save's order and grant (below), and an object's Python and test enter no
 audit record, log line or error, as a version's text does not.
 
@@ -5978,8 +5976,11 @@ update, a delete and a truncate refused by trigger:
   text, and **the object's hash**, the SHA-256 of those three in that order, each
   followed by a line feed. The schema checks all four, each by a constraint of its own
   name. **The prompt's digest** stands beside them and outside the object's hash, since
-  it says how the pair was written and not what the object is; none where no coding
-  model's prompt is known.
+  it says how the pair was written and not what the object is: the digest of the fixed
+  prompt Claude Code ran under when it wrote the pair, today `RUN_PROMPT`
+  (`src/claude/run.rs`), and the fuller fixed prompt for the chat window in the same
+  field when it comes, with no change of schema (the Planner's addendum of 2026-12-03);
+  none where no coding model's prompt is known.
 
 **An object's save** takes the loop save's order (above): the identity minted, the
 first record, then one transaction under the identity exclusion held shared that
@@ -6048,13 +6049,12 @@ against a stand-in that answers the loop's asks with fixed values, with no netwo
 (sections 2.16 and 8.4). It is a quick check of function, close to a lint, and says
 nothing of a real agent; the real test is the end to end run through the gate. A pass is
 recorded against the object's exact hashes and the Python version the runner checked the
-test's Python against. **That version comes from the runner**: the act that records a
-pass adds it to the `tested` answer, which today names none (section 2.16), since the
-runner refuses `wrong_python` on a mismatch and so holds the version, and the server's
-config names none. **An object whose current hashes have no passed test is not
-assembled**, and neither is one whose leg names an ask outside the loop contract's closed
-list. That the operator read the test, which Claude Code wrote too, is a mark and blocks
-nothing.
+test's Python against, **the version the runner names** in its `tested` answer (section
+2.16; an object's test, above), since the runner refuses `wrong_python` on a mismatch and
+so holds the version, and the server's config names none. **An object whose current
+hashes have no passed test is not assembled**, and neither is one whose leg names an ask
+outside the loop contract's closed list. That the operator read the test, which Claude
+Code wrote too, is a mark and blocks nothing.
 
 **The assembler** is Weaver Web's, written in Rust. It builds the one loop file in a
 fixed template, **the same objects in the same order giving the same bytes**:
@@ -6078,18 +6078,15 @@ fixed template, **the same objects in the same order giving the same bytes**:
 - **The file is the agent's next saved version** (`agent_loop`), so a save's bounds and
   its judgment of the text, Install, Read back, Reload and Which loop ran stand unchanged.
   **Its record names the file's sha256 and every object version that made it**, in
-  order. **The file names them too**: its docstring lists each object version's hash in
-  the order called, so the file's digest covers every part of every object, its keeps
-  entries, verbs, nouns and ends among them, and not only its Python. Two different lists
-  of object versions therefore never give the same bytes, and the same list always does.
-  **A load of an assembled file then resolves, by its load event's digest (section
-  2.12), to exactly one list of object versions**: every assembly record bearing that
-  digest names the same list, so the page says which objects the loaded file was
-  assembled from. That list is not which objects ran on a turn, since a pass that ends
-  at one object calls none after it: which asks ran is the trace's. A load whose
-  digest no assembly record bears, a version saved as text or a file laid from
-  elsewhere, has no list: the page says which loop ran as for any saved version, or
-  that no saved version here has the digest, and names no objects.
+  order, and the file's docstring names them too (how the file is written, below).
+  **A load of an assembled file therefore resolves, by its load event's digest (section
+  2.12), to exactly one list of object versions**, the objects the loaded file was
+  assembled from, which the page names (Assemble and save, below). That list is not
+  which objects ran on a turn, since a pass that ends at one object calls none after
+  it: which asks ran is the trace's. A load whose digest no assembly record bears, a
+  version saved as text or a file laid from elsewhere, has no list: the page says which
+  loop ran as for any saved version, or that no saved version here has the digest, and
+  names no objects.
 
 **How the file is written** (`src/store/loop_assembly.rs`; the checkpoint's act C3).
 `assemble` takes the object versions in the order the operator gave and writes, in this
@@ -6137,8 +6134,7 @@ pass read (none 422, naming the head), the file assembled (its refusal 422), the
 record, and `Store::save_assembled`, answered as a loop save is. **The page names what
 made a file**: under the saved head and under Which loop ran, where an assembly of the
 agent's has that digest, "Assembled from" and each object version's name, number and
-identity in calling order, so the digest a load event names and the one on the assembly
-record are seen to be one file.
+identity in calling order.
 
 **The default loop is WeaverAgent's**, the one every new agent is laid with (section
 7.4), and the board a new agent opens on shows it. On the operator's rulings of

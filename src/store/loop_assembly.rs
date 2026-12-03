@@ -164,6 +164,16 @@ pub fn assemble(objects: &[LoopObject]) -> Result<String, Refused> {
     Ok(file)
 }
 
+/// **The object versions a file was assembled from, said**: each its
+/// name, number and identity, in calling order.
+pub fn assembled_said(objects: &[(String, String, i32)]) -> String {
+    let parts: Vec<String> = objects
+        .iter()
+        .map(|(id, name, version)| format!("{name} version {version} ({id})"))
+        .collect();
+    format!("Assembled from {}.", parts.join(", "))
+}
+
 /// **An assembled save's audit action**: a save's, and the object versions
 /// that made it, in order, never a text.
 pub fn assembled_action(sha256: &str, bytes: usize, objects: &[String]) -> String {
@@ -204,6 +214,37 @@ impl Store {
             Some(objects),
         )
         .await
+    }
+
+    /// **The object versions an agent's file of this digest was assembled
+    /// from**, in calling order, each its identity, name and number: what
+    /// the page says of the loop that ran (Spec 6.3). None where no
+    /// assembly of the agent's has that digest.
+    pub async fn assembled_from(
+        &self,
+        agent: &AgentId,
+        sha256: &str,
+    ) -> anyhow::Result<Option<Vec<(String, String, i32)>>> {
+        let objects: Option<Vec<String>> = sqlx::query_scalar(
+            "SELECT objects FROM loop_assembly WHERE agent_id = $1 AND sha256 = $2 \
+             ORDER BY assembled_at DESC, loop_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(sha256)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(objects) = objects else {
+            return Ok(None);
+        };
+        let rows: Vec<(String, String, i32)> = sqlx::query_as(
+            "SELECT o.object_id, o.name, o.version FROM unnest($1::text[]) WITH ORDINALITY AS l(id, n) \
+             JOIN loop_object o ON o.object_id = l.id AND o.agent_id = $2 ORDER BY l.n",
+        )
+        .bind(&objects)
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(Some(rows))
     }
 
     /// **The record of an assembled version**: the file's sha256 and its

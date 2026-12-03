@@ -46,6 +46,7 @@ use axum::routing::get;
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
+use crate::store::loop_assembly::assembled_said;
 use crate::store::loop_text::{LoopVersion, Saved, WIRE_FILE_MOST, action, digest};
 use crate::store::{AgentId, Store};
 use crate::surfaces::alerts::Step;
@@ -87,7 +88,7 @@ const VERSION_MOST: i64 = i32::MAX as i64;
 /// The loop page's routes, merged into the reading surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
-    let read_seams = seams.clone();
+    let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -117,6 +118,21 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
                     let seams = read_seams.clone();
                     async move { super::loop_install::read(store, &seams, headers, agent).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_assemble::ASSEMBLE_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = assemble_seams.clone();
+                    async move {
+                        super::loop_assemble::assemble_and_save(store, &seams, headers, agent, body)
+                            .await
+                    }
                 },
             ),
         )
@@ -447,6 +463,55 @@ struct LoopPage {
     not_on_the_appliance: &'static str,
     ran: String,
     ran_at: String,
+    /// The object versions the loop that ran was assembled from, said, or
+    /// empty.
+    ran_from: String,
+    /// The object versions the saved head was assembled from, said, or
+    /// empty where it was saved as text.
+    head_from: String,
+    /// The objects pane (C4): each object's head, its card and its tests.
+    objects: Vec<ObjectRow>,
+    /// The names the Assemble form starts with: the head's assembly's, or
+    /// every object's.
+    order: String,
+}
+
+/// **An object's head, as the objects pane shows it** (Spec 6.3).
+struct ObjectRow {
+    object_id: String,
+    name: String,
+    version: i32,
+    symbol: &'static str,
+    from: String,
+    to: String,
+    /// Each leg as `condition | verb | noun | ask | keeps entry`.
+    legs: Vec<String>,
+    sha256: String,
+    /// Its last test and its last pass, said.
+    tested: String,
+    passed: bool,
+}
+
+/// **An object's tests, said**: its last pass, and its last test where
+/// that is not the pass.
+pub fn tested_said(
+    last: Option<&crate::store::loop_object::Tested>,
+    passed: Option<&crate::store::loop_object::Tested>,
+) -> String {
+    match (last, passed) {
+        (None, _) => "Never tested.".to_owned(),
+        (Some(last), Some(pass)) if last.at == pass.at => {
+            format!("Passed under Python {}, {}.", pass.python, when(pass.at))
+        }
+        (Some(last), Some(pass)) => format!(
+            "Last test {} {}; last passed under Python {}, {}.",
+            last.state,
+            when(last.at),
+            pass.python,
+            when(pass.at)
+        ),
+        (Some(last), None) => format!("Last test {} {}; never passed.", last.state, when(last.at)),
+    }
 }
 
 /// **The reload pane** (Spec 6.3): offered where the person holds
@@ -530,7 +595,11 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     };
-    let (head, ran, ran_at) = match read_loop(&store, &id).await {
+    let (head, ran, ran_at, ran_from) = match read_loop(&store, &id).await {
+        Ok(read) => read,
+        Err(e) => return fault(e),
+    };
+    let (objects, order, head_from) = match read_objects(&store, &id, head.as_ref()).await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -605,6 +674,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         not_on_the_appliance: NOT_ON_THE_APPLIANCE,
         ran,
         ran_at,
+        ran_from,
+        head_from,
+        objects,
+        order,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),
@@ -616,15 +689,77 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
 async fn read_loop(
     store: &Store,
     id: &AgentId,
-) -> anyhow::Result<(Option<LoopVersion>, String, String)> {
+) -> anyhow::Result<(Option<LoopVersion>, String, String, String)> {
     let head = store.loop_head(id).await?;
     let (member, at) = store.loop_ran(id).await?;
-    let version = match member.as_deref() {
-        Some(sha256) if sha256 != "compiled" => store.loop_version_of(id, sha256).await?,
-        _ => None,
+    let (version, ran_from) = match member.as_deref() {
+        Some(sha256) if sha256 != "compiled" => (
+            store.loop_version_of(id, sha256).await?,
+            store
+                .assembled_from(id, sha256)
+                .await?
+                .map(|o| assembled_said(&o))
+                .unwrap_or_default(),
+        ),
+        _ => (None, String::new()),
     };
     let ran = ran_said(member.as_deref(), at.is_some(), version);
-    Ok((head, ran, at.map(when).unwrap_or_default()))
+    Ok((head, ran, at.map(when).unwrap_or_default(), ran_from))
+}
+
+/// **The objects pane's rows, and the order the Assemble form starts
+/// with** (Spec 6.3): every object's head with its tests; the names of the
+/// saved head's assembly where it has one, else every object's by name.
+async fn read_objects(
+    store: &Store,
+    id: &AgentId,
+    head: Option<&LoopVersion>,
+) -> anyhow::Result<(Vec<ObjectRow>, String, String)> {
+    let heads = store.object_heads(id).await?;
+    let mut rows = Vec::with_capacity(heads.len());
+    for h in &heads {
+        let (last, passed) = store.object_tested(&h.object_id).await?;
+        rows.push(ObjectRow {
+            object_id: h.object_id.clone(),
+            name: h.name.clone(),
+            version: h.version,
+            symbol: h.card.symbol.word(),
+            from: h.card.from.clone(),
+            to: h.card.to.clone(),
+            legs: h
+                .card
+                .legs
+                .iter()
+                .map(|l| {
+                    format!(
+                        "{} | {} | {} | {} | {}",
+                        l.when, l.verb, l.noun, l.ask, l.keeps
+                    )
+                })
+                .collect(),
+            sha256: h.sha256.clone(),
+            tested: tested_said(last.as_ref(), passed.as_ref()),
+            passed: passed.is_some(),
+        });
+    }
+    let made = match head {
+        Some(head) => store.assembled_from(id, &head.sha256).await?,
+        None => None,
+    };
+    let head_from = made.as_ref().map(|o| assembled_said(o)).unwrap_or_default();
+    let order = match made {
+        Some(objects) => objects
+            .into_iter()
+            .map(|(_, name, _)| name)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => heads
+            .iter()
+            .map(|h| h.name.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    Ok((rows, order, head_from))
 }
 
 /// **A reload's steps as a page** (Spec 6.3): each step's ask and how it

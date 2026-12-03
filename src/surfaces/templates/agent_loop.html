@@ -13,6 +13,9 @@
   <div class="body">
   {%- if let Some(head) = head %}
   <p class="saved">Version {{ head.version }}, saved {{ head.saved_at }} by {{ head.saved_by }}: {{ head.bytes }} bytes, sha256 <span class="mono">{{ head.sha256 }}</span>.</p>
+  {%- if !head_from.is_empty() %}
+  <p class="saved">{{ head_from }}</p>
+  {%- endif %}
   <p class="note">{{ not_on_the_appliance }}</p>
   {%- else %}
   <p class="note">{{ no_loop_saved }}</p>
@@ -32,6 +35,37 @@
   {%- endif %}
   </div>
   <footer>The grammar is the agent's side's: one UTF-8 Python file of at most 262,144 bytes defining on_turn(board, text). Weaver Web keeps the text and judges its bytes alone.</footer>
+</section>
+<section class="pane" id="objects">
+  <header><span class="stage"><b>1</b> Declare</span><h2>Objects</h2><span class="backing built">built</span><span class="source">the objects saved here</span></header>
+  <div class="body">
+  {%- if objects.is_empty() %}
+  <p class="note">No object is saved for this agent.</p>
+  {%- else %}
+  <ul class="objects">
+  {%- for o in objects %}
+  <li id="{{ o.object_id }}"><p><b class="mono">{{ o.name }}</b> version {{ o.version }}, {{ o.symbol }}, from {{ o.from }} to {{ o.to }}; sha256 <span class="mono">{{ o.sha256 }}</span></p>
+  <ol class="legs">{% for leg in o.legs %}<li class="mono">{{ leg }}</li>{% endfor %}</ol>
+  <p class="note{% if !o.passed %} read{% endif %}">{{ o.tested }}</p>
+  {%- if drafts && draft.offered %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/objects/{{ o.object_id }}/test"><button type="submit">Test</button></form>
+  {%- endif %}
+  </li>
+  {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if operator %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/assemble">
+  <input type="hidden" name="version" value="{{ version }}">
+  <label>The objects in calling order, one a line <textarea name="order" rows="6" required spellcheck="false" autocomplete="off">
+{{ order }}</textarea></label>
+  <div class="row"><button type="submit"{% if objects.is_empty() %} disabled{% endif %}>Assemble and save</button></div>
+  </form>
+  {%- else %}
+  <p class="note read">Assembling the loop is for a person holding operator on the agent.</p>
+  {%- endif %}
+  </div>
+  <footer>Assemble builds one wire file from each named object's latest version, in order, and saves it as the next version of the loop; each must have a passed test, exactly one must reach turn, and the record names every object version that made it.</footer>
 </section>
 {%- if drafts %}
 <section class="pane" id="from-a-draft">
@@ -96,6 +130,9 @@
   <header><span class="stage"><b>3</b> Run</span><h2>Which loop ran</h2><span class="backing built">built</span><span class="source">the agent's last load{% if !ran_at.is_empty() %}, named at {{ ran_at }}{% endif %}</span></header>
   <div class="body">
   <p>{{ ran }}</p>
+  {%- if !ran_from.is_empty() %}
+  <p>{{ ran_from }}</p>
+  {%- endif %}
   </div>
   <footer>What ran at the last load, as its load event or admin's show named it, dated at the load event or at the show that changed it; not what the appliance holds now.</footer>
 </section>

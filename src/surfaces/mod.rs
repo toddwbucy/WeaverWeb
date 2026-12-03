@@ -25,6 +25,7 @@ pub mod grants;
 pub mod hugging_face;
 #[cfg(feature = "passkeys")]
 pub mod keys;
+pub mod loop_assemble;
 pub mod loop_draft;
 pub mod loop_install;
 pub mod loop_object;

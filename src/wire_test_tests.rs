@@ -980,3 +980,32 @@ print("RAN")
     assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
     assert!(output.contains("RAN"), "{output}");
 }
+
+/// **Every builtin an object could be named after is reserved**: each
+/// lower-case name in the runner's Python's builtins (`python3 -I`, as the
+/// runner runs a test) is in the name rule's list, so no object hides a
+/// builtin from another in the assembled file (Spec 6.3).
+///
+/// Perturbation: leave `len` off the list, and the runner's Python names a
+/// builtin the rule does not reserve.
+#[test]
+fn every_builtin_of_the_runners_python_is_reserved() {
+    let out = std::process::Command::new(python3())
+        .args([
+            "-I",
+            "-c",
+            "import builtins; print(' '.join(n for n in dir(builtins) if n[:1].islower()))",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let named = String::from_utf8(out.stdout).unwrap();
+    let names: Vec<&str> = named.split_whitespace().collect();
+    assert!(names.contains(&"len"), "{named}");
+    for name in names {
+        assert!(
+            crate::store::loop_object::BUILTINS.contains(&name),
+            "the runner's Python's builtin {name} is not reserved"
+        );
+    }
+}

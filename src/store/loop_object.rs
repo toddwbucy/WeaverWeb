@@ -296,10 +296,98 @@ pub const RESERVED: [&str; 7] = [
     "fake_harness",
 ];
 
+/// **Python's builtins whose names an object could take**, the lower-case
+/// ones, as the runner's Python 3.15 names them (`dir(builtins)`, section
+/// 2.16). The loop contract's grammar forbids a few of them inside a
+/// function and allows the rest, so any object may call them; an object
+/// named after one would rebind it for every object in the one file, and
+/// another object's call of the builtin would call the object instead.
+/// `every_builtin_of_the_runners_python_is_reserved` holds this list to
+/// the runner's own Python.
+pub const BUILTINS: [&str; 77] = [
+    "abs",
+    "aiter",
+    "all",
+    "anext",
+    "any",
+    "ascii",
+    "bin",
+    "bool",
+    "breakpoint",
+    "bytearray",
+    "bytes",
+    "callable",
+    "chr",
+    "classmethod",
+    "compile",
+    "complex",
+    "copyright",
+    "credits",
+    "delattr",
+    "dict",
+    "dir",
+    "divmod",
+    "enumerate",
+    "eval",
+    "exec",
+    "exit",
+    "filter",
+    "float",
+    "format",
+    "frozendict",
+    "frozenset",
+    "getattr",
+    "globals",
+    "hasattr",
+    "hash",
+    "help",
+    "hex",
+    "id",
+    "input",
+    "int",
+    "isinstance",
+    "issubclass",
+    "iter",
+    "len",
+    "license",
+    "list",
+    "locals",
+    "map",
+    "max",
+    "memoryview",
+    "min",
+    "next",
+    "object",
+    "oct",
+    "open",
+    "ord",
+    "pow",
+    "print",
+    "property",
+    "quit",
+    "range",
+    "repr",
+    "reversed",
+    "round",
+    "sentinel",
+    "set",
+    "setattr",
+    "slice",
+    "sorted",
+    "staticmethod",
+    "str",
+    "sum",
+    "super",
+    "tuple",
+    "type",
+    "vars",
+    "zip",
+];
+
 /// **An object's name**: its Python function's name and its draft's name,
 /// a lower-case letter then lower-case letters, digits and `_`, at most
-/// 64, never `test_` first, never one of [`RESERVED`], never a Python
-/// keyword. The schema checks the shape, `test_` and `on_turn`; this
+/// 64, never `test_` first, never one of [`RESERVED`] or [`BUILTINS`],
+/// never a Python keyword. The schema checks the shape, `test_` and `on_turn`; this
 /// checks the rest.
 pub fn check_name(name: &str) -> Result<(), Refused> {
     let mut chars = name.chars();
@@ -317,6 +405,11 @@ pub fn check_name(name: &str) -> Result<(), Refused> {
     if RESERVED.contains(&name) {
         return refused(format!(
             "The name {name} is the assembled file's or its test runner's own."
+        ));
+    }
+    if BUILTINS.contains(&name) {
+        return refused(format!(
+            "The name {name} is a Python builtin, which the assembled file would hide from every object."
         ));
     }
     if KEYWORDS.contains(&name) {
@@ -885,7 +978,8 @@ mod tests {
     /// names hold every fixture module the test runner refuses.
     ///
     /// Perturbation: drop the reserved names, and an object named `board`
-    /// or `json` passes.
+    /// or `json` passes; drop the builtins, and an object named `len`
+    /// passes.
     #[test]
     fn an_objects_name_is_checked() {
         for good in ["put_turn", "w_01", "a"] {
@@ -904,6 +998,9 @@ mod tests {
             "re",
             "weaver_board",
             "fake_harness",
+            "len",
+            "print",
+            "sentinel",
             "if",
             "match",
             &"a".repeat(65),

@@ -234,17 +234,14 @@ def on_turn(board, text):
 
 /// **A draft that passes runs with the two fixtures beside it**, in
 /// isolated mode, its environment built from nothing, and its folder is
-/// removed after.
+/// removed after; its answer names the Python and the two files' digests.
 ///
 /// Perturbation: start the child without clearing its environment, and the
 /// test's own variables reach it.
 #[tokio::test]
 async fn a_draft_that_passes_runs_with_the_fixtures_beside_it() {
     let rig = Rig::new(limits()).await;
-    rig.plant(
-        "wire",
-        WIRE,
-        r#"import hashlib, os, sys
+    let test = r#"import hashlib, os, sys
 import fake_harness
 import wire
 
@@ -259,9 +256,30 @@ for name in ("weaver_board.py", "fake_harness.py"):
     with open(name, "rb") as f:
         print("PIN", name, hashlib.sha256(f.read()).hexdigest())
 print("FILES", sorted(os.listdir(".")))
-"#,
+"#;
+    rig.plant("wire", WIRE, test);
+    let answer = rig.test("wire").await;
+    // **What the pass is recorded against** (Spec 6.3): the Python the
+    // runner checked and the digests of the two files it laid.
+    let Answer::Tested {
+        python,
+        wire_sha256,
+        test_sha256,
+        ..
+    } = &answer
+    else {
+        panic!("not tested: {answer:?}");
+    };
+    assert_eq!(python.as_deref(), Some(version_of(&python3()).as_str()));
+    assert_eq!(
+        wire_sha256.as_deref(),
+        Some(fixtures::sha256(WIRE.as_bytes()).as_str())
     );
-    let (state, exit, _, output, bytes) = tested(rig.test("wire").await);
+    assert_eq!(
+        test_sha256.as_deref(),
+        Some(fixtures::sha256(test.as_bytes()).as_str())
+    );
+    let (state, exit, _, output, bytes) = tested(answer);
     assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
     assert!(output.contains("ENV ['HOME', 'LC_ALL']"), "{output}");
     assert!(output.contains("ISOLATED 1"), "{output}");

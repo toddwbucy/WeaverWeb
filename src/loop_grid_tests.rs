@@ -188,6 +188,59 @@ fn an_untested_object_is_drawn_untested() {
     );
 }
 
+/// **No object is drawn as a line its card does not declare** (the review
+/// of 2026-12-03): an object from the gate to the decoder, or back, is a
+/// line between them with its arrow; one whose end names another part, the
+/// state, is its symbol and its ends in words, with no line and no arrow,
+/// and its link's area is its symbol's width.
+///
+/// Perturbation: draw every object's legs, and the object to the state
+/// carries an arrow onto the decoder.
+#[test]
+fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
+    let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
+    let placed = |id, name, from, to| Placed {
+        object_id: id,
+        name,
+        symbol: Symbol::Process,
+        from,
+        to,
+        sha256: sha,
+        passed: true,
+    };
+    let objects = [
+        placed("ob-0000000000000001", "put_turn", "gate", "decoder"),
+        placed("ob-0000000000000002", "keep_note", "decoder", "state"),
+        placed("ob-0000000000000003", "reply", "decoder", "gate"),
+    ];
+    let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+    assert_eq!(
+        board.objects.iter().map(|o| o.spans).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    let drawn = BoardAlone {
+        board,
+        board_aria: "a board".into(),
+    }
+    .render()
+    .unwrap();
+    let link = |id: &str| {
+        let at = drawn
+            .find(&format!("href=\"/p?object={id}#board\""))
+            .unwrap_or_else(|| panic!("{id}: {drawn}"));
+        let rest = &drawn[at..];
+        rest[..rest.find("</a>").unwrap()].to_owned()
+    };
+    for id in ["ob-0000000000000001", "ob-0000000000000003"] {
+        assert_eq!(link(id).matches("class=\"leg\"").count(), 2, "{id}");
+        assert!(link(id).contains("marker-end="), "{id}");
+    }
+    let note = link("ob-0000000000000002");
+    assert!(!note.contains("class=\"leg\""), "{note}");
+    assert!(!note.contains("marker-end="), "{note}");
+    assert!(note.contains("from decoder to state"), "{note}");
+}
+
 /// **A head saved as text draws the frame, the staged parts and its
 /// line**, and no object, though the agent has objects; with no loop saved
 /// the line says so.
@@ -366,8 +419,10 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
 /// served as a script under `script-src 'self'`, its one request is a GET
 /// of the page an object's link names, sent with no method, body or form,
 /// and nothing in it stores, posts or submits; it moves the drawing's
-/// viewBox; and every hook it reads stands on the page: the view, the
-/// bar's three buttons, the zoom's readout, the panel and the objects
+/// viewBox; a selection a later click has passed changes nothing, and a
+/// click with a modifier, another button or already taken keeps the
+/// browser's own way; and every hook it reads stands on the page: the view,
+/// the bar's three buttons, the zoom's readout, the panel and the objects
 /// table.
 ///
 /// Perturbation: send the selection as a POST, and the module writes.
@@ -442,6 +497,27 @@ async fn the_board_script_reads_and_never_writes() {
     ] {
         assert!(main.contains(hook), "{hook}: {main}");
     }
+    // **Only the latest selection lands, and a modified click keeps the
+    // browser's way** (the review of 2026-12-03): no runtime runs the
+    // module here, so its guards are read as written. Perturbation: drop
+    // either guard, and its line is missing.
+    // The click's guard is read as one block, since the keys' handler
+    // names some of the same modifiers.
+    let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
+    for guard in [
+        "const ticket = ++latest;",
+        "if (ticket !== latest) return;",
+        "if (ticket === latest) window.location.assign(href);",
+        click_guard,
+    ] {
+        assert!(module.contains(guard), "{guard}: {module}");
+    }
+    let take = module.find(click_guard).unwrap();
+    let cancel = module.rfind("event.preventDefault();").unwrap();
+    assert!(
+        take < cancel,
+        "the guard stands before the link is cancelled"
+    );
     for read in [
         "\".board-view\"",
         "\".board-bar .zoom\"",

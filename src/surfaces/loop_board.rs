@@ -126,6 +126,13 @@ pub struct Drawn {
     pub class: String,
     pub aria: String,
     pub hit: String,
+    /// **Whether its line is drawn between the gate and the decoder**: only
+    /// where its ends are those two, one each way. An object whose end
+    /// names another part, the state among them, is drawn as its symbol and
+    /// its ends said in words, with no line, since the board places no part
+    /// but the gate and the decoder on its rows yet and draws no connection
+    /// the card does not declare (the review of 2026-12-03).
+    pub spans: bool,
     pub leg_in: String,
     pub leg_out: String,
     /// The arrow's marker: `arrow`, or `arrow-selected`.
@@ -284,6 +291,7 @@ pub fn lay_out(
             // The line runs toward its `to`: from the decoder's side to the
             // gate's where it goes to the gate, else from the gate's side.
             let leftward = o.to == "gate";
+            let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
             let (start, end) = if leftward { (x1, x0) } else { (x0, x1) };
             let (near, far) = if leftward {
                 (mid + hw, mid - hw)
@@ -346,7 +354,12 @@ pub fn lay_out(
                 href: format!("{page}?object={}#board", o.object_id),
                 class,
                 aria,
-                hit: format!("M{start} {y} H{end}"),
+                hit: if spans {
+                    format!("M{start} {y} H{end}")
+                } else {
+                    format!("M{} {y} H{}", mid - hw, mid + hw)
+                },
+                spans,
                 leg_in: format!("M{start} {y} H{near}"),
                 leg_out: format!("M{far} {y} H{end}"),
                 marker: if is_selected {
@@ -417,7 +430,8 @@ mod tests {
             object_id: id,
             name,
             symbol: Symbol::Process,
-            from: "gate",
+            // From the decoder where it goes to the gate, else from the gate.
+            from: if to == "gate" { "decoder" } else { "gate" },
             to,
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed,

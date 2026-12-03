@@ -35,7 +35,7 @@
 {%- for o in board.objects %}
 <a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}">
 <path class="hit" d="{{ o.hit }}"/>
-<path class="leg" d="{{ o.leg_in }}"/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"/>
+{% if o.spans %}<path class="leg" d="{{ o.leg_in }}"/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"/>{% endif %}
 <polygon class="symbol" points="{{ o.points }}"/>
 <text class="id" x="{{ o.cx }}" y="{{ o.name_y }}" text-anchor="middle">{{ o.name }}</text>
 <text class="id dim" x="{{ o.cx }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>

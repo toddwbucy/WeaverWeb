@@ -237,8 +237,11 @@ pub(crate) async fn page(
             objects.push((object, passed.is_some(), tested));
         }
         let (setup, confirmed) = if admin {
+            // The rail shows the setup as it stands now; the record is the
+            // confirmed setup's, which an open `replace box` setup begun
+            // since does not hide.
             let setup = store.setup_of_agent(id.as_str()).await?;
-            let confirmed = match setup.as_ref().filter(|s| s.state == "confirmed") {
+            let confirmed = match store.confirmed_setup_of_agent(id.as_str()).await? {
                 Some(s) => store.deployment_tuple(&s.setup_id).await?,
                 None => None,
             };

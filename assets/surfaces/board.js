@@ -174,12 +174,18 @@ if (svg) {
   // **A click selects the object**: the link's own page is read with a GET,
   // and its panel and each object's marks are taken from it, so the board
   // keeps its pan and zoom. Where the read fails, the link is followed as it
-  // is with no script.
+  // is with no script. **Only the latest selection lands**: each read takes
+  // a number, and a read a later click has passed changes nothing, neither
+  // the panel, the marks and the address, nor, where it fails, the page.
+  let latest = 0;
   const select = async (href) => {
+    const ticket = ++latest;
     try {
       const answer = await fetch(href, { credentials: "same-origin" });
       if (!answer.ok) throw new Error(String(answer.status));
-      const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+      const text = await answer.text();
+      if (ticket !== latest) return;
+      const page = new DOMParser().parseFromString(text, "text/html");
       const panel = page.getElementById("panel");
       const here = document.getElementById("panel");
       if (!panel || !here) throw new Error("no panel");
@@ -195,15 +201,28 @@ if (svg) {
       }
       history.replaceState(null, "", href);
     } catch {
-      window.location.assign(href);
+      if (ticket === latest) window.location.assign(href);
     }
   };
 
   // An object on the board, or its row in the objects table. A drag's
   // release is no click; a click from the keyboard (`detail` 0) always is.
+  // A click another handler took, or one with a modifier or another button,
+  // keeps the browser's own way with the link, a new tab among them.
   document.addEventListener("click", (event) => {
     const link = event.target.closest("svg.flow a.object, #object-table a[href]");
     if (!link) return;
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      dragged = false;
+      return;
+    }
     event.preventDefault();
     const fromDrag = dragged && event.detail !== 0 && svg.contains(link);
     dragged = false;

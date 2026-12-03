@@ -981,6 +981,77 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
     );
 }
 
+/// **An open `replace box` setup hides no confirmed record** (Spec 6.3;
+/// the review of 2026-12-03): a setup begun since, paired to the same agent
+/// as `replace box` and still open, is the setup the rail shows, and the
+/// deployment record is still the confirmed setup's tuple.
+///
+/// Perturbation: read the record from the latest setup begun, and the page
+/// says no tuple is confirmed.
+#[tokio::test]
+async fn an_open_replacement_setup_hides_no_confirmed_record() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
+        return;
+    };
+    let s = rig.store();
+    let (app, _dir) = with_reading(&rig);
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
+    let first = s.setup(&setup).await.unwrap().expect("the setup");
+    let agent = first.paired.clone().expect("paired").0;
+    let confirmed = s
+        .deployment_tuple(&setup)
+        .await
+        .unwrap()
+        .expect("confirmed");
+    // **The replacement as the exchange leaves it**: a new open setup of
+    // the same name, begun later, its row the agent's, paired as `replace
+    // box`. Written by SQL, since this test is of the page and not of the
+    // exchange.
+    let replacement = s.mint_key("st").await.unwrap();
+    sqlx::query(
+        "INSERT INTO agent_setup (setup_id, name, begun_by, begun_at, agent_id, paired_as, paired_at) \
+         SELECT $1, name, begun_by, begun_at + interval '1 minute', agent_id, 'replace box', now() \
+         FROM agent_setup WHERE setup_id = $2",
+    )
+    .bind(&replacement)
+    .bind(&setup)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let shown = s.setup_of_agent(&agent).await.unwrap().expect("a setup");
+    assert_eq!(
+        shown.setup_id, replacement,
+        "the rail's setup is the open one"
+    );
+    assert_eq!(shown.state, "open");
+    let href = format!("/agents/{agent}/loop");
+    let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = crate::loop_tests::decoded(&page);
+    assert!(
+        !page.contains(crate::surfaces::loop_grid::RECORD_NONE),
+        "{page}"
+    );
+    let record = &page[page.find("id=\"deployment-record\"").expect("the record")..];
+    let record = &record[..record.find("</details>").expect("its end")];
+    assert!(
+        record.contains(&format!(
+            "<th>tuple</th><td class=\"mono\">{}</td>",
+            confirmed.tuple_id
+        )),
+        "{record}"
+    );
+}
+
 /// **A grant held is not granted again** (Spec 6.2): where the confirming
 /// person already holds a live `operator` grant on the agent, Confirm
 /// writes the tuple, its outcome `ok`, and no second grant and no `grant

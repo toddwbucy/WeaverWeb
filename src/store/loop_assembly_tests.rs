@@ -30,7 +30,7 @@ fn card(ask: &str) -> Card {
 }
 
 /// An object saved, and, where `passed`, its test recorded as passed.
-async fn object(
+pub(crate) async fn object(
     s: &Store,
     person: &str,
     agent: &AgentId,

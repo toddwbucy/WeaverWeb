@@ -6090,6 +6090,27 @@ own Python and test** (C2's `0047`); a refusal fails the save. The save's action
 loop save's, followed by `assembled from` and the object versions in order, never a
 text. A version saved as text has no record.
 
+**Assemble and save on today's Loop page** (`src/surfaces/loop_assemble.rs` and the
+Objects pane; the checkpoint's act C4). The Objects pane lists every object's head: its
+name, number, symbol, ends and hash, each leg as `condition | verb | noun | ask | keeps
+entry`, and its tests said (never tested, last test and last pass, each with the Python
+and the time), with a Test button where Claude Code's switch is on and the person holds
+`operator` and the admin grant (C2's route). Every grant holder reads it. A person
+holding `operator` assembles: the form names objects in calling order, one a line, and
+starts with the saved head's assembly's names, or every object's. `POST
+/agents/{agent}/loop/assemble` asks no service and stands whatever the switch says. It
+takes a loop save's order: the form parsed with no record (400: 1 to 64 names, each once
+and of a name's shape, and the version of the loop read); the session; the grant, none
+answering as an unknown agent (404) and one without `operator` 403, each one refusal
+record with the action `loop save assembled`; the agent resolved; then, in the save's
+bounded step, each name resolved to its object's head (unknown 422), each head's last
+pass read (none 422, naming the head), the file assembled (its refusal 422), the first
+record, and `Store::save_assembled`, answered as a loop save is. **The page names what
+made a file**: under the saved head and under Which loop ran, where an assembly of the
+agent's has that digest, "Assembled from" and each object version's name, number and
+identity in calling order, so the digest a load event names and the one on the assembly
+record are seen to be one file.
+
 **The default loop is WeaverAgent's**, the one every new agent is laid with (section
 7.4), and the board a new agent opens on shows it. On the operator's rulings of
 2026-12-02 it is the bare loop, the gate, the decoder and out, a verification loop: it
@@ -6432,6 +6453,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-an-assembly-names-the-passed-objects-that-made-it
+```
+
+```graph
+node: web-a-loop-is-assembled-from-the-heads-named-each-passed
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-loop-is-assembled-from-the-heads-named-each-passed
 ```
 
 ## 7. The seams
@@ -10425,6 +10456,7 @@ a local address, through the same seam that sets the API's base.
 | the same objects in the same order assemble the same bytes, the file naming each object version's hash, and an assembled file runs as a wire file that stops calling objects once the pass has ended (section 6.3) | perturbations in `src/store/loop_assembly.rs`, `the_same_objects_in_the_same_order_give_the_same_bytes`: leave the object versions' hashes out of the docstring, and two lists differing only in a keeps entry give the same bytes; `what_the_file_needs_of_each_object_is_checked`: skip the top-level check, and an object holding a constant at its top level assembles; and in `src/wire_test_tests.rs`, `an_assembled_file_runs_as_a_wire_file`, three objects assembled and run by the runner against the pre-push check's stand-in: write `on_turn` without its `board.ended` check, and the object after the turn asks and raises (each measured 2026-12-03) |
 | a board ends in exactly one object reaching turn on today's seam, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `a_board_ends_in_exactly_one_object_reaching_turn`: let `end_rule` take any count above zero, and two objects reaching turn assemble (measured 2026-12-03) |
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
+| a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
 | the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

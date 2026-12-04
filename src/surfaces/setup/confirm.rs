@@ -583,7 +583,7 @@ async fn transfer_fragment(
     // admin holding none goes to the build page, since the Loop page would
     // answer them 404.
     if setup.state == "confirmed" {
-        let next = match super::loop_href(&store, &session.person_id, &setup).await {
+        let next = match super::loop_href_for(&store, &session.person_id, &setup).await {
             Ok(href) => href.unwrap_or_else(|| format!("/setup/{setup_id}/build")),
             Err(e) => return fault(e),
         };
@@ -693,12 +693,16 @@ pub(super) async fn page(
     } else {
         (None, None)
     };
+    let loop_open = match super::loop_open(&store, &session.person_id, &setup).await {
+        Ok(open) => open,
+        Err(e) => return fault(e),
+    };
     let rendered = ConfirmPage {
         here: "declarations",
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, Page::Confirm),
+        frame: frame(&setup, Page::Confirm, loop_open),
         version: setup.version,
         members: members_shown,
         confirmed,

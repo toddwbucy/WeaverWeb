@@ -839,8 +839,10 @@ async fn grant_adds(s: &Store) -> i64 {
 /// **An admin holding no role on the agent is not sent to its Loop page**
 /// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, a second
 /// admin, bob, holding no grant on the agent, reads the transfer's fragment
-/// and is sent to the build page, whose text links no loop page, since the
-/// Loop page would answer bob 404; ada is sent to the Loop page.
+/// and is sent to the build page, whose text links no loop page, and the
+/// rail's Loop step on every setup page leads bob to the build page, since
+/// the Loop page would answer bob 404; ada is sent to the Loop page, and
+/// her rail's Loop step leads there.
 ///
 /// Perturbation: send every admin to the Loop page, and bob's redirect is
 /// a page that answers 404.
@@ -901,6 +903,18 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
         !build.contains(&format!("/agents/{agent}/loop\"")),
         "{build}"
     );
+    // **The rail's Loop step** leads ada to the Loop page and bob to the
+    // build page, on every setup page.
+    let step = |href: String| format!("href=\"{href}\">Loop</a>");
+    for (session, href) in [
+        (&ada, format!("/agents/{agent}/loop")),
+        (&bob, format!("/setup/{setup}/build")),
+    ] {
+        for page in ["models", "placement", "confirm", "build"] {
+            let shown = read(&app, &format!("/setup/{setup}/{page}"), session).await;
+            assert!(shown.contains(&step(href.clone())), "{page}: {shown}");
+        }
+    }
 }
 
 /// **The person who confirms an agent opens the loop page the Build page

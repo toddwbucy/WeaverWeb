@@ -172,9 +172,11 @@ impl Page {
     /// **The page's address for this setup.** The last step is the Loop tab
     /// (Spec 6.3; the operator's walk notes 7 and 8): named Loop, it opens
     /// the agent's own loop page where Confirm stands and the box is
-    /// paired, and the build page's stub before that.
-    fn href(self, setup: &Setup) -> String {
+    /// paired and the person reading may open it (`loop_open`), and the
+    /// build page's stub otherwise.
+    fn href(self, setup: &Setup, loop_open: bool) -> String {
         if self == Page::Build
+            && loop_open
             && let Some(href) = loop_href(setup)
         {
             return href;
@@ -202,31 +204,46 @@ pub(crate) struct RailStep {
 }
 
 /// **The Loop page's rail for an agent's setup** (Spec 6.3): the setup's
-/// pages in the path's order, the Loop tab marked.
+/// pages in the path's order, the Loop tab marked. The Loop page answers
+/// only a person holding a role on the agent, so its own rail opens it.
 pub(crate) fn loop_rail(setup: &Setup) -> Vec<RailStep> {
     Page::ALL
         .iter()
         .map(|p| RailStep {
             title: p.title(),
-            href: p.href(setup),
+            href: p.href(setup, true),
             here: *p == Page::Build,
         })
         .collect()
 }
 
-/// **The agent's loop page, for the person reading**: where Confirm stands
-/// and the setup's box is paired, the register row the pairing wrote, and
-/// only where the person holds a role on it, since the Loop page answers
-/// any other person as it answers an unknown agent (404). Confirm grants
-/// the confirming admin `operator`; another admin may hold no role.
-async fn loop_href(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<Option<String>> {
+/// **Whether the person reading may open the agent's loop page**: Confirm
+/// stands, the setup's box is paired, and the person holds a role on the
+/// register row the pairing wrote, since the Loop page answers any other
+/// person as it answers an unknown agent (404). Confirm grants the
+/// confirming admin `operator`; another admin may hold no role.
+async fn loop_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<bool> {
     let Some((agent, _)) = setup.paired.as_ref().filter(|_| setup.state == "confirmed") else {
-        return Ok(None);
+        return Ok(false);
     };
     let Ok(id) = agent.parse::<crate::store::AgentId>() else {
-        return Ok(None);
+        return Ok(false);
     };
-    Ok((!store.roles_on(person, &id).await?.is_empty()).then(|| format!("/agents/{agent}/loop")))
+    Ok(!store.roles_on(person, &id).await?.is_empty())
+}
+
+/// **The agent's loop page, for the person reading**, where they may open
+/// it ([`loop_open`]), else `None`.
+async fn loop_href_for(
+    store: &Store,
+    person: &str,
+    setup: &Setup,
+) -> anyhow::Result<Option<String>> {
+    Ok(if loop_open(store, person, setup).await? {
+        loop_href(setup)
+    } else {
+        None
+    })
 }
 
 pub fn routes(seams: Seams) -> Router<Store> {
@@ -336,14 +353,16 @@ struct Next {
 
 /// The frame of `here`. **Confirm's way forward is Confirm itself**, so
 /// the confirm page offers the next page only once the setup is confirmed
-/// (Spec 6.2).
-fn frame(setup: &Setup, here: Page) -> Frame {
+/// (Spec 6.2). `loop_open` says whether the person reading may open the
+/// agent's loop page ([`loop_open`]), so the Loop step leads there or to
+/// the build page.
+fn frame(setup: &Setup, here: Page, loop_open: bool) -> Frame {
     let at = Page::ALL.iter().position(|p| *p == here).unwrap_or(0);
     let next = Page::ALL
         .get(at + 1)
         .filter(|_| here != Page::Confirm || setup.state == "confirmed")
         .map(|p| Next {
-            href: p.href(setup),
+            href: p.href(setup, loop_open),
             title: p.title(),
         });
     Frame {
@@ -356,13 +375,13 @@ fn frame(setup: &Setup, here: Page) -> Frame {
             .iter()
             .map(|p| Step {
                 title: p.title(),
-                href: p.href(setup),
+                href: p.href(setup, loop_open),
                 here: *p == here,
             })
             .collect(),
         previous: Some(match at.checked_sub(1).and_then(|p| Page::ALL.get(p)) {
             Some(p) => Next {
-                href: p.href(setup),
+                href: p.href(setup, loop_open),
                 title: p.title(),
             },
             None => Next {
@@ -1003,7 +1022,11 @@ async fn page(
         Ok(chrome) => chrome,
         Err(e) => return fault(e),
     };
-    let frame = frame(&setup, at);
+    let loop_open = match loop_open(&store, &session.person_id, &setup).await {
+        Ok(open) => open,
+        Err(e) => return fault(e),
+    };
+    let frame = frame(&setup, at, loop_open);
     let who = session.name.clone();
     let rendered = match at {
         Page::Build => BuildPage {
@@ -1012,10 +1035,7 @@ async fn page(
             admin: true,
             chrome,
             frame,
-            loop_href: match loop_href(&store, &session.person_id, &setup).await {
-                Ok(href) => href,
-                Err(e) => return fault(e),
-            },
+            loop_href: loop_open.then(|| loop_href(&setup)).flatten(),
         }
         .render(),
         // Each is its child module's, never routed here.

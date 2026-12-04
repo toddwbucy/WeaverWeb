@@ -32,6 +32,7 @@ pub mod loop_grid;
 pub mod loop_install;
 pub mod loop_object;
 pub mod loop_page;
+pub mod loop_sketch;
 pub mod reading;
 pub mod record;
 pub mod setup;

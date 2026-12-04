@@ -1,0 +1,298 @@
+//! conforms: web-a-drawn-card-is-saved-before-any-python
+//!
+//! **A drawn card saved from the Loop page's panel** (Spec 6.3; act J3,
+//! child 1), against the real router with Claude Code's switch off, since
+//! drawing asks no service: an operator's card saved before any Python and
+//! drawn on the board dashed with no code yet, in the table, its panel
+//! showing its card and the form for its next version; the form for a new
+//! one with nothing selected, an operator's alone; the save's refusals in
+//! an object save's order, each a grant refusal one record and every other
+//! none; a name an object bears refused.
+
+use axum::http::{StatusCode, header};
+
+use crate::admin_tests::{form, send_as, signed_in};
+use crate::host;
+use crate::loop_tests::decoded;
+use crate::passkeys_tests::authenticator;
+use crate::store::AgentId;
+use crate::store::loop_object::{Card, Leg, NewObject, Symbol};
+use crate::store::loop_object_tests::save as save_object;
+use crate::surfaces::loop_board::NO_CODE_YET;
+use crate::surfaces::loop_grid::{DRAW_SAID, SKETCH_NO_CODE};
+use crate::surfaces::loop_sketch::{NAME_IS_AN_OBJECT, NOT_THE_SKETCH_FORM};
+use crate::verbs_tests::{Operated, operated};
+
+const LEGS: &str = "always | put | turn | decode | none\nalways | end | pass | end | none";
+
+/// The drawing form as the panel posts it, the version read `version`.
+fn drawn(name: &str, legs: &str, version: &str) -> String {
+    form(&[
+        ("name", name),
+        ("symbol", "process"),
+        ("from", "gate"),
+        ("to", "decoder"),
+        ("legs", legs),
+        ("version", version),
+    ])
+}
+
+/// A drawing posted by `session`: its status, its `Location` and its body.
+async fn post(o: &Operated, session: &str, body: String) -> (StatusCode, Option<String>, String) {
+    let (status, headers, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/loop/sketches", o.karl),
+        Some(body),
+        session,
+    )
+    .await;
+    let location = headers
+        .get(header::LOCATION)
+        .map(|l| l.to_str().unwrap().to_owned());
+    (status, location, body)
+}
+
+/// The grid page for `session`, decoded.
+async fn grid(o: &Operated, session: &str, query: &str) -> String {
+    let (status, _, page) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}/loop{query}", o.karl),
+        None,
+        session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    decoded(&page)
+}
+
+/// Every audit record whose target is a drawn card, oldest first: its
+/// person, its outcome and its refusal.
+async fn sketch_records(o: &Operated) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT person_id, outcome, refusal FROM audit WHERE target_kind = 'sketch' \
+         ORDER BY at, audit_id",
+    )
+    .fetch_all(&o.rig.store().pool)
+    .await
+    .unwrap()
+}
+
+/// **An operator draws a card before any Python, and the board draws it
+/// dashed with no code yet**: the save answers 303 to the board with the new
+/// version selected, whatever Claude Code's switch; the board draws the card
+/// as a dashed object row, the table lists it with no code yet, and its
+/// panel shows its card and the form for its next version, its name fixed;
+/// that form's save is version 2.
+///
+/// Perturbations: draw a drawn card as an object, and the board's row is
+/// not dashed; leave the drawn cards out of the board's read, and the page
+/// draws nothing.
+#[tokio::test]
+async fn an_operator_draws_a_card_and_the_board_draws_it_dashed() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let (status, location, body) = post(&o, &o.bea_session, drawn("put_turn", LEGS, "0")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let location = location.expect("the board");
+    let prefix = format!("/agents/{}/loop?object=dr-", o.karl);
+    assert!(
+        location.starts_with(&prefix) && location.ends_with("#board"),
+        "{location}"
+    );
+    let id = &location["/agents/".len() + o.karl.len() + "/loop?object=".len()..location.len() - 6];
+
+    let page = grid(&o, &o.bea_session, &format!("?object={id}")).await;
+    assert!(page.contains("class=\"object sketch selected\""), "{page}");
+    assert!(page.contains("stroke-dasharray=\"4 3\""), "{page}");
+    assert!(page.contains(NO_CODE_YET), "{page}");
+    assert!(
+        page.contains("drawn card put_turn, process, from gate to decoder, no code yet"),
+        "{page}"
+    );
+    assert!(page.contains(SKETCH_NO_CODE), "{page}");
+    for leg in [
+        "always | put | turn | decode | none",
+        "always | end | pass | end | none",
+    ] {
+        assert!(page.contains(leg), "{leg}: {page}");
+    }
+    assert!(page.contains(&format!("1, {id}")), "{page}");
+    assert!(
+        page.contains("<input type=\"hidden\" name=\"name\" value=\"put_turn\">"),
+        "the next version's form, its name fixed: {page}"
+    );
+    assert!(
+        page.contains("<input type=\"hidden\" name=\"version\" value=\"1\">"),
+        "{page}"
+    );
+
+    let (status, location, body) = post(
+        &o,
+        &o.bea_session,
+        drawn(
+            "put_turn",
+            "always | put | turn | decode | the turn\nalways | end | pass | end | none",
+            "1",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_ne!(location.as_deref(), Some(location_of(&o, id).as_str()));
+    let karl: AgentId = o.karl.parse().unwrap();
+    let heads = o.rig.store().sketch_heads(&karl).await.unwrap();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].version, 2);
+    assert_eq!(heads[0].card.legs[0].keeps, "the turn");
+    let records = sketch_records(&o).await;
+    assert_eq!(
+        records.len(),
+        4,
+        "two firsts and their outcomes: {records:?}"
+    );
+}
+
+fn location_of(o: &Operated, id: &str) -> String {
+    format!("/agents/{}/loop?object={id}#board", o.karl)
+}
+
+/// **The drawing form stands for an operator alone**: with nothing
+/// selected, a person holding `operator` is offered the form for a new
+/// card, posting to the drawn cards' route; an observer is not; and a
+/// selection that is no drawn card offers none.
+///
+/// Perturbation: offer the form whatever the grant, and the observer's page
+/// holds it.
+#[tokio::test]
+async fn the_drawing_form_stands_for_an_operator_alone() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let action = format!("action=\"/agents/{}/loop/sketches\"", o.karl);
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(page.contains(&action) && page.contains(DRAW_SAID), "{page}");
+    assert!(
+        page.contains("name=\"name\" class=\"mono\" required"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<input type=\"hidden\" name=\"version\" value=\"0\">"),
+        "{page}"
+    );
+    for symbol in ["process", "decision", "in_out"] {
+        assert!(
+            page.contains(&format!("name=\"symbol\" value=\"{symbol}\"")),
+            "{symbol}: {page}"
+        );
+    }
+    assert!(page.contains("decode, end"), "version 2's asks: {page}");
+
+    let s = o.rig.store().clone();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = grid(&o, &cara_session, "").await;
+    assert!(
+        !page.contains(&action) && !page.contains(DRAW_SAID),
+        "{page}"
+    );
+
+    let page = grid(&o, &o.bea_session, "?object=ob-0000000000000001").await;
+    assert!(!page.contains(&action), "{page}");
+}
+
+/// **A save's refusals take an object save's order**: a malformed form is
+/// 400 with no record; a person whose grant carries no `operator` is 403
+/// and one without a grant 404 as an unknown agent, each one refusal
+/// record; nothing is saved.
+///
+/// Perturbation: drop the route's `operator` check, and the observer is
+/// refused only inside the save's transaction, with no refusal record.
+#[tokio::test]
+async fn a_drawn_card_without_operator_is_refused_with_one_record() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let (status, _, body) = post(&o, &o.bea_session, "name=put_turn".to_owned()).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::BAD_REQUEST, NOT_THE_SKETCH_FORM)
+    );
+    let (status, _, _) = post(
+        &o,
+        &o.bea_session,
+        drawn("put_turn", "always | put | turn | turn | none", "0"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a version 1 ask");
+    assert!(
+        sketch_records(&o).await.is_empty(),
+        "a malformed form: no record"
+    );
+
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (dan, dan_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "dan").await;
+    let (status, _, _) = post(&o, &cara_session, drawn("put_turn", LEGS, "0")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, stranger) = post(&o, &dan_session, drawn("put_turn", LEGS, "0")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, _, unknown) = send_as(
+        &o.rig.app,
+        "POST",
+        "/agents/ag-ffffffffffffffff/loop/sketches",
+        Some(drawn("put_turn", LEGS, "0")),
+        &dan_session,
+    )
+    .await;
+    assert_eq!(stranger, unknown, "identical to an unknown agent's answer");
+    let records = sketch_records(&o).await;
+    let who: Vec<_> = records.iter().map(|r| r.0.clone().unwrap()).collect();
+    assert_eq!(who, [cara.clone(), dan.clone(), dan]);
+    assert!(records.iter().all(|r| r.2.is_some()), "{records:?}");
+    let karl: AgentId = o.karl.parse().unwrap();
+    assert!(s.sketch_heads(&karl).await.unwrap().is_empty());
+}
+
+/// **A card under a name an object bears is refused**, 422 with no record
+/// and nothing saved, since the object's card changes with its next
+/// version.
+#[tokio::test]
+async fn a_drawn_card_under_an_objects_name_is_refused() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let card = Card {
+        symbol: Symbol::Process,
+        from: "gate".into(),
+        to: "decoder".into(),
+        legs: vec![Leg {
+            when: "always".into(),
+            verb: "put".into(),
+            noun: "turn".into(),
+            ask: "decode".into(),
+            keeps: "none".into(),
+        }],
+    };
+    let object = NewObject {
+        name: "put_turn",
+        card: &card,
+        python: "def put_turn(board, text):\n    board.decode([])\n",
+        test: "import put_turn\n",
+        prompt_sha256: None,
+    };
+    save_object(&s, &o.bea, &karl, 0, &object).await;
+    let (status, _, body) = post(&o, &o.bea_session, drawn("put_turn", LEGS, "0")).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, NAME_IS_AN_OBJECT)
+    );
+    assert!(sketch_records(&o).await.is_empty());
+    assert!(s.sketch_heads(&karl).await.unwrap().is_empty());
+}

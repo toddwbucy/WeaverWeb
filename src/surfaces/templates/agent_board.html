@@ -171,10 +171,51 @@
     </tbody></table>
 <pre class="raw">{{ p.python }}</pre></div>
   </details>
+  {%- else if let Some(k) = sketch_panel %}
+  <details class="loop-box" open id="panel">
+    <summary>{{ k.name }} <span class="pill">{{ k.symbol }}</span> <span class="backing built">built</span></summary>
+    <div class="body flush"><table><tbody>
+      <tr><th>version</th><td class="mono">{{ k.version }}, {{ k.sketch_id }}</td></tr>
+      <tr><th>ends</th><td class="mono">{{ k.from }} to {{ k.to }}</td></tr>
+      {%- for leg in k.legs %}
+      <tr><th>leg {{ loop.index }}</th><td class="mono">{{ leg }}</td></tr>
+      {%- endfor %}
+      <tr><th>drawn</th><td>{{ k.saved }}</td></tr>
+      <tr><th>code</th><td><p class="status hold">{{ sketch_no_code }}</p></td></tr>
+    </tbody></table></div>
+  </details>
   {%- else %}
   <details class="loop-box" open id="panel">
     <summary>Selected <span class="backing built">built</span></summary>
     <div class="body"><p class="note read">{{ panel_said }}</p></div>
+  </details>
+  {%- endif %}
+  {#- **The drawing form** (Spec 6.3, act J3, child 1): a card saved before
+      any Python, for a person holding operator, the next version of the
+      selected drawn card or a new one where nothing is selected; a plain
+      form, answered 303 to the board with the new version selected. -#}
+  {%- if let Some(d) = draw %}
+  <details class="loop-box" open id="draw">
+    <summary>{% if d.fixed %}Its next version{% else %}Draw an object{% endif %} <span class="backing built">built</span></summary>
+    <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field body">
+      <p class="note read">{{ draw_said }}</p>
+      {%- if d.fixed %}
+      <input type="hidden" name="name" value="{{ d.name }}">
+      {%- else %}
+      <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
+      {%- endif %}
+      <fieldset><legend>Its symbol</legend>
+      {%- for (word, said) in symbols %}
+      <label><input type="radio" name="symbol" value="{{ word }}" required{% if d.symbol == *word %} checked{% endif %}> {{ said }}</label>
+      {%- endfor %}
+      </fieldset>
+      <label>From <input type="text" name="from" class="mono" list="draw-ends" value="{{ d.from }}" required maxlength="256" spellcheck="false" autocomplete="off"></label>
+      <label>To <input type="text" name="to" class="mono" list="draw-ends" value="{{ d.to }}" required maxlength="256" spellcheck="false" autocomplete="off"></label>
+      <datalist id="draw-ends">{% for e in ends %}<option value="{{ e }}">{% endfor %}</datalist>
+      <label>Its legs, one a line: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" required spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
+      <input type="hidden" name="version" value="{{ d.version }}">
+      <div class="row"><button type="submit" class="verb primary">Save the drawn card</button></div>
+    </form>
   </details>
   {%- endif %}
 </aside>

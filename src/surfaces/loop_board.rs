@@ -6,8 +6,9 @@
 //! a frame, the gate a staged part across its left edge, the decoder and
 //! state inside, the trace along its foot, the harness's own work as thin
 //! lines, and the objects of the assembly that made the saved head, one row
-//! each in calling order. The layout is fixed and computed here from the
-//! objects alone, so the same objects give the same drawing; stored
+//! each in calling order, then the drawn cards that have no code yet (act
+//! J3, child 1), one row each by name, dashed. The layout is fixed and
+//! computed here from the objects alone, so the same objects give the same drawing; stored
 //! positions are act J3's. Nothing here is markup: the board is numbers and
 //! words, which the page's template draws in the Board's vocabulary
 //! (`docs/design/system/components/Board`) and escapes as it draws them.
@@ -65,6 +66,20 @@ pub struct Placed<'a> {
     pub sha256: &'a str,
     pub passed: bool,
 }
+
+/// **A drawn card as the board takes it**: its `dr-` identity, its name,
+/// its symbol and its ends, with no Python, test or hash yet.
+#[derive(Debug, Clone)]
+pub struct Sketched<'a> {
+    pub sketch_id: &'a str,
+    pub name: &'a str,
+    pub symbol: Symbol,
+    pub from: &'a str,
+    pub to: &'a str,
+}
+
+/// What the board says under a drawn card in place of its hash.
+pub const NO_CODE_YET: &str = "no code yet";
 
 /// **A symbol in words**, as the board and the panels say it.
 pub fn symbol_said(symbol: Symbol) -> &'static str {
@@ -158,6 +173,9 @@ pub struct Drawn {
     pub hash_y: i32,
     pub untested: bool,
     pub untested_y: i32,
+    /// **A drawn card with no code yet**: its symbol and legs dashed, and
+    /// [`NO_CODE_YET`] in its hash's place.
+    pub sketch: bool,
 }
 
 /// **The board laid out**: the drawing's size, the frame, the parts, the
@@ -215,12 +233,31 @@ fn ends_said(n: usize, from: &str, to: &str) -> String {
     format!("{n}. {from} to {to}")
 }
 
-/// **The board for these objects**, in calling order. `decoder` is the
-/// line under the decoder's name; `selected` the `ob-` identity of the
-/// selected object, if any; `page` the page's own address, each object's
-/// link that address with the object named.
+/// One row of the board: an object, numbered in calling order and with
+/// its hash, or a drawn card, with neither.
+struct Row<'a> {
+    id: &'a str,
+    name: &'a str,
+    symbol: Symbol,
+    from: &'a str,
+    to: &'a str,
+    ends: String,
+    number: Option<usize>,
+    sha256: Option<&'a str>,
+    passed: bool,
+    /// The row's place on the board, from 0.
+    at: usize,
+}
+
+/// **The board for these objects**, in calling order, then these drawn
+/// cards. `decoder` is the line under the decoder's name; `selected` the
+/// `ob-` or `dr-` identity of the selected object or card, if any; `page`
+/// the page's own address, each one's link that address with it named. The
+/// drawn cards take the rows after the objects, or after the board's words
+/// where no assembly made the head.
 pub fn lay_out(
     objects: &[Placed<'_>],
+    sketches: &[Sketched<'_>],
     made: Made,
     decoder: &str,
     selected: Option<&str>,
@@ -231,23 +268,57 @@ pub fn lay_out(
     } else {
         &[]
     };
-    let symbol_w = drawn
+    // **Every row, in its order**: the objects, then the drawn cards after
+    // the objects or after the words' row.
+    let first_sketch = if made == Made::Assembled {
+        drawn.len()
+    } else {
+        1
+    };
+    let mut rows_of: Vec<Row<'_>> = drawn
+        .iter()
+        .enumerate()
+        .map(|(i, o)| Row {
+            id: o.object_id,
+            name: o.name,
+            symbol: o.symbol,
+            from: o.from,
+            to: o.to,
+            ends: ends_said(i + 1, o.from, o.to),
+            number: Some(i + 1),
+            sha256: Some(o.sha256),
+            passed: o.passed,
+            at: i,
+        })
+        .collect();
+    rows_of.extend(sketches.iter().enumerate().map(|(j, k)| Row {
+        id: k.sketch_id,
+        name: k.name,
+        symbol: k.symbol,
+        from: k.from,
+        to: k.to,
+        ends: format!("{} to {}", k.from, k.to),
+        number: None,
+        sha256: None,
+        passed: false,
+        at: first_sketch + j,
+    }));
+    let symbol_w = rows_of
         .iter()
         .map(|o| width_of(o.name) + 24)
         .max()
         .unwrap_or(0)
         .max(72);
-    let ends_w = drawn
+    let ends_w = rows_of
         .iter()
-        .enumerate()
-        .map(|(i, o)| width_of(&ends_said(i + 1, o.from, o.to)) + 16)
+        .map(|o| width_of(&o.ends) + 16)
         .max()
         .unwrap_or(0)
         .min(LINE_MOST);
     let line_w = (symbol_w + 2 * LEG).max(ends_w).max(LINE_LEAST);
     let x0 = GATE_W;
     let x1 = x0 + line_w;
-    let rows = drawn.len().max(1) as i32;
+    let rows = rows_of.last().map(|r| r.at + 1).unwrap_or(0).max(1) as i32;
     let rows_h = rows * ROW;
     let parts_y = ROWS_TOP + 8;
     let parts_h = rows_h - 16;
@@ -309,12 +380,12 @@ pub fn lay_out(
     };
     let hw = symbol_w / 2;
     let mid = x0 + line_w / 2;
-    let objects = drawn
+    let objects = rows_of
         .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let y = ROWS_TOP + i as i32 * ROW + ROW / 2;
-            let is_selected = selected == Some(o.object_id);
+        .map(|o| {
+            let sketch = o.sha256.is_none();
+            let y = ROWS_TOP + o.at as i32 * ROW + ROW / 2;
+            let is_selected = selected == Some(o.id);
             // The line runs toward its `to`: from the decoder's side to the
             // gate's where it goes to the gate, else from the gate's side.
             let leftward = o.to == "gate";
@@ -357,28 +428,38 @@ pub fn lay_out(
                 ),
             };
             let mut class = "object".to_owned();
-            if !o.passed {
+            if sketch {
+                class.push_str(" sketch");
+            } else if !o.passed {
                 class.push_str(" untested");
             }
             if is_selected {
                 class.push_str(" selected");
             }
-            let mut aria = format!(
-                "object {}, {}, {}, from {} to {}",
-                i + 1,
-                o.name,
-                symbol_said(o.symbol),
-                o.from,
-                o.to
-            );
-            if !o.passed {
+            let mut aria = match o.number {
+                Some(n) => format!(
+                    "object {n}, {}, {}, from {} to {}",
+                    o.name,
+                    symbol_said(o.symbol),
+                    o.from,
+                    o.to
+                ),
+                None => format!(
+                    "drawn card {}, {}, from {} to {}, {NO_CODE_YET}",
+                    o.name,
+                    symbol_said(o.symbol),
+                    o.from,
+                    o.to
+                ),
+            };
+            if !sketch && !o.passed {
                 aria.push_str(", its test not passed");
             }
             if is_selected {
                 aria.push_str(", selected");
             }
             Drawn {
-                href: format!("{page}?object={}#board", o.object_id),
+                href: format!("{page}?object={}#board", o.id),
                 class,
                 aria,
                 hit: if spans {
@@ -398,12 +479,16 @@ pub fn lay_out(
                 cx: mid,
                 name: o.name.to_owned(),
                 name_y: y + 4,
-                ends: ends_said(i + 1, o.from, o.to),
+                ends: o.ends.clone(),
                 ends_y: y - 20,
-                hash: format!("sha256 {}", o.sha256.get(..12).unwrap_or(o.sha256)),
+                hash: match o.sha256 {
+                    Some(sha256) => format!("sha256 {}", sha256.get(..12).unwrap_or(sha256)),
+                    None => NO_CODE_YET.to_owned(),
+                },
                 hash_y: y + 28,
-                untested: !o.passed,
+                untested: !sketch && !o.passed,
                 untested_y: y + 42,
+                sketch,
             }
         })
         .collect();
@@ -452,6 +537,57 @@ pub fn lay_out(
 mod tests {
     use super::*;
 
+    /// **A drawn card takes the row after the objects**, or the row below
+    /// the board's words where no assembly made the head, never over them:
+    /// dashed, with no code yet in its hash's place, no number, its ends in
+    /// words, and its link selecting it by its `dr-` identity.
+    ///
+    /// Perturbation: start the drawn cards at the first row where nothing
+    /// is assembled, and the card is drawn over the board's words.
+    #[test]
+    fn a_drawn_card_takes_its_row_after_the_objects() {
+        let objects = vec![placed("ob-1", "put_turn", "decoder", true)];
+        let sketches = vec![Sketched {
+            sketch_id: "dr-1",
+            name: "check_room",
+            symbol: Symbol::Decision,
+            from: "gate",
+            to: "state",
+        }];
+        let board = lay_out(
+            &objects,
+            &sketches,
+            Made::Assembled,
+            "a model",
+            Some("dr-1"),
+            "/p",
+        );
+        assert_eq!(board.objects.len(), 2);
+        let (object, drawn) = (&board.objects[0], &board.objects[1]);
+        assert!(!object.sketch && drawn.sketch && !drawn.untested);
+        assert_eq!(drawn.class, "object sketch selected");
+        assert_eq!(drawn.hash, NO_CODE_YET);
+        assert_eq!(drawn.ends, "gate to state");
+        assert_eq!(drawn.href, "/p?object=dr-1#board");
+        assert_eq!(drawn.name_y - object.name_y, ROW);
+        assert!(
+            drawn.aria.starts_with("drawn card check_room, decision"),
+            "{}",
+            drawn.aria
+        );
+
+        for made in [Made::Unsaved, Made::Text] {
+            let board = lay_out(&[], &sketches, made, "a model", None, "/p");
+            assert_eq!(board.objects.len(), 1);
+            let last_words = board.words.last().expect("the board's words").y;
+            assert!(
+                board.objects[0].ends_y > last_words + 8,
+                "{made:?}: the card's words at {} over the board's at {last_words}",
+                board.objects[0].ends_y
+            );
+        }
+    }
+
     fn placed<'a>(id: &'a str, name: &'a str, to: &'a str, passed: bool) -> Placed<'a> {
         Placed {
             object_id: id,
@@ -496,18 +632,25 @@ mod tests {
             "cut-00003-of-00003.gguf",
             "granite-3.3-8b-instruct-Q4_K_M-00001-of-00002.gguf",
         ] {
-            let board = lay_out(&[], Made::Unsaved, name, None, "/agents/ag-1/loop");
+            let board = lay_out(&[], &[], Made::Unsaved, name, None, "/agents/ag-1/loop");
             holds(&board);
             assert_eq!(board.decoder.sub, name);
             assert_eq!(board.decoder.whole, None);
         }
         let long = format!("{}.gguf", "a".repeat(120));
-        let board = lay_out(&[], Made::Unsaved, &long, None, "/agents/ag-1/loop");
+        let board = lay_out(&[], &[], Made::Unsaved, &long, None, "/agents/ag-1/loop");
         holds(&board);
         assert_eq!(board.decoder.at.w, PART_MOST);
         assert!(board.decoder.sub.ends_with(CUT), "{}", board.decoder.sub);
         assert_eq!(board.decoder.whole.as_deref(), Some(long.as_str()));
-        let short = lay_out(&[], Made::Unsaved, "staged part", None, "/agents/ag-1/loop");
+        let short = lay_out(
+            &[],
+            &[],
+            Made::Unsaved,
+            "staged part",
+            None,
+            "/agents/ag-1/loop",
+        );
         assert_eq!(
             short.decoder.at.w, PART_W,
             "a short name keeps the least width"
@@ -523,8 +666,8 @@ mod tests {
             placed("ob-0000000000000002", "reply", "gate", true),
         ];
         let page = "/agents/ag-0000000000000001/loop";
-        let one = lay_out(&objects, Made::Assembled, "a model", None, page);
-        let two = lay_out(&objects, Made::Assembled, "a model", None, page);
+        let one = lay_out(&objects, &[], Made::Assembled, "a model", None, page);
+        let two = lay_out(&objects, &[], Made::Assembled, "a model", None, page);
         assert_eq!(one, two);
         assert_eq!(
             one.objects
@@ -551,7 +694,7 @@ mod tests {
             placed("ob-0000000000000001", "seat", "decoder", true),
             placed("ob-0000000000000002", "reply", "gate", false),
         ];
-        let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+        let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
         assert_eq!(board.objects[0].class, "object");
         assert!(!board.objects[0].untested);
         assert_eq!(board.objects[1].class, "object untested");
@@ -564,13 +707,13 @@ mod tests {
     #[test]
     fn a_text_head_draws_no_object_and_its_line() {
         let objects = [placed("ob-0000000000000001", "seat", "decoder", true)];
-        let board = lay_out(&objects, Made::Text, "a model", None, "/p");
+        let board = lay_out(&objects, &[], Made::Text, "a model", None, "/p");
         assert!(board.objects.is_empty());
         assert_eq!(
             board.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             SAVED_AS_TEXT
         );
-        let none = lay_out(&[], Made::Unsaved, "a model", None, "/p");
+        let none = lay_out(&[], &[], Made::Unsaved, "a model", None, "/p");
         assert_eq!(
             none.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             NONE_SAVED

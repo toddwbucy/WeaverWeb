@@ -167,7 +167,7 @@ fn an_untested_object_is_drawn_untested() {
         placed("ob-0000000000000001", "fullness", false),
         placed("ob-0000000000000002", "recall", true),
     ];
-    let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+    let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
     let drawn = BoardAlone {
         board,
         board_aria: "a board".into(),
@@ -214,7 +214,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         placed("ob-0000000000000002", "keep_note", "decoder", "state"),
         placed("ob-0000000000000003", "reply", "decoder", "gate"),
     ];
-    let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+    let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
     assert_eq!(
         board.objects.iter().map(|o| o.spans).collect::<Vec<_>>(),
         [true, false, true]
@@ -392,6 +392,9 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
 ///
+/// The drawing form (act J3, child 1) stands beside them in each view for
+/// a person holding operator: it saves a drawn card, never the loop.
+///
 /// Perturbation: draw today's save form on the grid, and the page holds a
 /// form that saves.
 #[tokio::test]
@@ -402,9 +405,15 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
     let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
     let actions = members(main, "<form ", "action=\"");
+    // **The drawing form** (act J3, child 1) stands beside Apply and reload
+    // for a person holding operator: it saves a drawn card, never the loop.
+    let sketches = format!("/agents/{}/loop/sketches", o.karl);
     assert_eq!(
         actions,
-        [format!("/agents/{}/loop/reload", o.karl).as_str()],
+        [
+            format!("/agents/{}/loop/reload", o.karl).as_str(),
+            sketches.as_str()
+        ],
         "{main}"
     );
     for write in ["hx-post", "hx-put", "hx-patch", "hx-delete"] {
@@ -471,10 +480,10 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
     let asks =
         ["send", "run", "read", "test", "missing"].map(|r| format!("/admin/claude-code/{r}"));
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 6, "{main}");
+    assert_eq!(actions.len(), 7, "{main}");
     for action in actions {
         assert!(
-            action == reload || asks.iter().any(|a| a == action),
+            action == reload || action == sketches || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
     }
@@ -498,7 +507,7 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
     let turn = format!("/agents/{}/turn", o.karl);
     assert_eq!(
         members(main, "<form ", "action=\""),
-        [reload.as_str(), turn.as_str()],
+        [reload.as_str(), turn.as_str(), sketches.as_str()],
         "{main}"
     );
     for posted in members(main, "<form ", "hx-post=\"") {

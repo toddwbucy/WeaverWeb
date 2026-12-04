@@ -19,7 +19,13 @@
 //!   server as SVG: the objects of the assembly that made the saved head,
 //!   in calling order, each a link that selects it.
 //! - **The right column**: the objects table, and the panel of the object
-//!   the query member `object` names, where it is one of the board's.
+//!   the query member `object` names, where it is one of the board's. A
+//!   drawn card (act J3, child 1), a card declared before any Python, is a
+//!   row of the board and of the table, dashed and marked no code yet; its
+//!   panel shows its card and, for a person holding `operator`, the form
+//!   that saves its next version. With nothing selected, the panel offers
+//!   that person the form that draws a new one. Each form posts to
+//!   `loop_sketch::SKETCHES_PATH`.
 //! - **The bottom strip** (act J4): two tabs, Claude Code and Talk to the
 //!   agent, each a link carrying the query member `strip`, so a tab is
 //!   chosen with no script. Claude Code's tab, where the switch is on and
@@ -42,10 +48,11 @@ use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::store::Store;
-use crate::store::loop_object::LoopObject;
+use crate::store::loop_object::{ASKS, Card, LoopObject};
+use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
-    Board, Made, NONE_SAVED, Placed, SAVED_AS_TEXT, lay_out, symbol_said,
+    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, symbol_said,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::reading::{Seams, fault, not_found, readable, when};
@@ -107,6 +114,82 @@ pub const PANEL_NONE: &str =
     "Select an object on the board or in the table to see its legs, hash, test and Python.";
 /// The panel where the query names no object of the board.
 pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.";
+/// **What the drawing form says**, for a person holding `operator`.
+pub const DRAW_SAID: &str = "Draw an object: declare its card first, its symbol, its two ends and its legs. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
+/// What a drawn card's panel says of its code.
+pub const SKETCH_NO_CODE: &str = "No code yet: this card was drawn before any Python. Its object is saved from Claude Code's drafts under its name.";
+/// **The flow symbols the form offers**: each card word and its words.
+const SYMBOLS: [(&str, &str); 3] = [
+    ("process", "process"),
+    ("decision", "decision, a branch inside its Python"),
+    ("in_out", "in or out"),
+];
+/// The staged parts an end may name, beside the objects and drawn cards.
+const PARTS: [&str; 4] = ["gate", "decoder", "state", "trace"];
+
+/// **The form that saves a drawn card**: a new one, its name free and its
+/// version 0, or the next version of one, its name fixed.
+struct DrawForm {
+    name: String,
+    fixed: bool,
+    symbol: &'static str,
+    from: String,
+    to: String,
+    legs: String,
+    version: i32,
+}
+
+impl DrawForm {
+    fn new() -> DrawForm {
+        DrawForm {
+            name: String::new(),
+            fixed: false,
+            symbol: "process",
+            from: String::new(),
+            to: String::new(),
+            legs: String::new(),
+            version: 0,
+        }
+    }
+
+    fn of(sketch: &Sketch) -> DrawForm {
+        DrawForm {
+            name: sketch.name.clone(),
+            fixed: true,
+            symbol: sketch.card.symbol.word(),
+            from: sketch.card.from.clone(),
+            to: sketch.card.to.clone(),
+            legs: legs_said(&sketch.card).join("\n"),
+            version: sketch.version,
+        }
+    }
+}
+
+/// A card's legs as the form writes them, one a line.
+fn legs_said(card: &Card) -> Vec<String> {
+    card.legs
+        .iter()
+        .map(|l| {
+            format!(
+                "{} | {} | {} | {} | {}",
+                l.when, l.verb, l.noun, l.ask, l.keeps
+            )
+        })
+        .collect()
+}
+
+/// **A drawn card's panel**: its card, and the form for its next version
+/// where the person holds `operator`.
+struct SketchPanel {
+    name: String,
+    symbol: &'static str,
+    sketch_id: String,
+    version: i32,
+    from: String,
+    to: String,
+    legs: Vec<String>,
+    saved: String,
+}
 
 /// One row of the objects table.
 struct ObjectRow {
@@ -162,6 +245,16 @@ struct GridPage {
     objects_said: String,
     panel: Option<Panel>,
     panel_said: &'static str,
+    sketch_panel: Option<SketchPanel>,
+    /// The drawing form, where the person holds `operator` and either no
+    /// object is selected or a drawn card is.
+    draw: Option<DrawForm>,
+    draw_said: &'static str,
+    sketch_no_code: &'static str,
+    symbols: &'static [(&'static str, &'static str)],
+    asks: String,
+    /// What an end may name: the staged parts, the objects and the cards.
+    ends: Vec<String>,
 }
 
 /// **The maintenance mark**, from the register row's load state: an agent
@@ -367,9 +460,10 @@ pub(crate) async fn page(
             (Some(_), None) => Made::Text,
             (None, None) => Made::Unsaved,
         };
-        Ok::<_, anyhow::Error>((head, made, objects, setup, confirmed))
+        let sketches = store.sketch_heads(&id).await?;
+        Ok::<_, anyhow::Error>((head, made, objects, setup, confirmed, sketches))
     };
-    let (head, made, objects, setup, confirmed) = match read.await {
+    let (head, made, objects, setup, confirmed, sketches) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -393,7 +487,17 @@ pub(crate) async fn page(
         .as_ref()
         .map(|c| c.tuple.decoder.choice.clone())
         .unwrap_or_else(|| "staged part".to_owned());
-    let board = lay_out(&placed, made, &decoder, selected, &page_href);
+    let sketched: Vec<Sketched<'_>> = sketches
+        .iter()
+        .map(|k| Sketched {
+            sketch_id: &k.sketch_id,
+            name: &k.name,
+            symbol: k.card.symbol,
+            from: &k.card.from,
+            to: &k.card.to,
+        })
+        .collect();
+    let board = lay_out(&placed, &sketched, made, &decoder, selected, &page_href);
     let rows = objects
         .iter()
         .map(|(o, passed, _)| {
@@ -412,6 +516,22 @@ pub(crate) async fn page(
                 test_class: if *passed { "ok" } else { "hold" },
             }
         })
+        .chain(sketches.iter().map(|k| {
+            let mut asks: Vec<&str> = Vec::new();
+            for leg in &k.card.legs {
+                if !asks.contains(&leg.ask.as_str()) {
+                    asks.push(&leg.ask);
+                }
+            }
+            ObjectRow {
+                name: k.name.clone(),
+                href: format!("{page_href}?object={}#board", k.sketch_id),
+                symbol: symbol_said(k.card.symbol),
+                asks: asks.join(", "),
+                test: NO_CODE_YET,
+                test_class: "hold",
+            }
+        }))
         .collect();
     let panel = selected.and_then(|sel| {
         objects
@@ -442,10 +562,39 @@ pub(crate) async fn page(
                     .then_some(super::loop_page::VERSION_1_MARK),
             })
     });
-    let panel_said = match (selected, &panel) {
-        (Some(_), None) => PANEL_NOT_ON_BOARD,
+    let sketch = selected.and_then(|sel| sketches.iter().find(|k| k.sketch_id == sel));
+    let sketch_panel = sketch.map(|k| SketchPanel {
+        name: k.name.clone(),
+        symbol: symbol_said(k.card.symbol),
+        sketch_id: k.sketch_id.clone(),
+        version: k.version,
+        from: k.card.from.clone(),
+        to: k.card.to.clone(),
+        legs: legs_said(&k.card),
+        saved: format!("by {}, {}", k.saved_by, when(k.saved_at)),
+    });
+    let panel_said = match (selected, &panel, &sketch_panel) {
+        (Some(_), None, None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
     };
+    // **The drawing form**, a person holding `operator`'s alone: the next
+    // version of the selected drawn card, or a new one where nothing is
+    // selected. Presentation alone: the save checks the grant again.
+    let draw = match (operator, selected, sketch) {
+        (true, _, Some(k)) => Some(DrawForm::of(k)),
+        (true, None, None) => Some(DrawForm::new()),
+        _ => None,
+    };
+    let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
+    for name in objects
+        .iter()
+        .map(|(o, _, _)| &o.name)
+        .chain(sketches.iter().map(|k| &k.name))
+    {
+        if !ends.contains(name) {
+            ends.push(name.clone());
+        }
+    }
     let objects_said = match made {
         Made::Assembled => String::new(),
         Made::Text => SAVED_AS_TEXT.join(" "),
@@ -513,6 +662,13 @@ pub(crate) async fn page(
         objects_said,
         panel,
         panel_said,
+        sketch_panel,
+        draw,
+        draw_said: DRAW_SAID,
+        sketch_no_code: SKETCH_NO_CODE,
+        symbols: &SYMBOLS,
+        asks: ASKS.join(", "),
+        ends,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

@@ -35,8 +35,10 @@
 {%- for o in board.objects %}
 <a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}">
 <path class="hit" d="{{ o.hit }}"/>
-{% if o.spans %}<path class="leg" d="{{ o.leg_in }}"/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"/>{% endif %}
-<polygon class="symbol" points="{{ o.points }}"/>
+{#- A drawn card with no code yet is dashed, by the SVG attribute, which
+    no rule of the design's stylesheet sets for a symbol. -#}
+{% if o.spans %}<path class="leg" d="{{ o.leg_in }}"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/>{% endif %}
+<polygon class="symbol" points="{{ o.points }}"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/>
 <text class="id" x="{{ o.cx }}" y="{{ o.name_y }}" text-anchor="middle">{{ o.name }}</text>
 <text class="id dim" x="{{ o.cx }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>
 <text class="id dim" x="{{ o.cx }}" y="{{ o.hash_y }}" text-anchor="middle">{{ o.hash }}</text>

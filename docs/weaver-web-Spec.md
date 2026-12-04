@@ -5964,8 +5964,8 @@ its row in the objects table, reads the page its link names with a GET and takes
 panel and the objects' marks from it, so the view keeps its pan and zoom; where that
 read fails, the link is followed as with no script. A drag's release selects nothing.
 The script sends no other request and writes nothing. **Nothing on the page saves the
-loop**: its forms are Apply and reload, the strip's asks and a turn (act J4, below), none
-of which writes it. Today's panes, the wire file, the objects with Test and Assemble and save,
+loop**: its forms are Apply and reload, the strip's asks, a turn (act J4, below) and the
+drawing form (act J3, below), none of which writes it. Today's panes, the wire file, the objects with Test and Assemble and save,
 Install, Read back and Reload, stand at `GET /agents/{agent}/loop/panes`, one plain link
 from the head, and every form there posts to the route it posted to before; a save still
 answers with the Loop page. **The decoder's box holds the name under it**: it widens from
@@ -6069,6 +6069,40 @@ head plus one only where the head is the version the person read (0 for a new na
 otherwise stale, its outcome committed with it. The record's target kind is `object`,
 naming the version, and its action is `object save <name> sha256 <hash> python <n> bytes
 test <n> bytes`, never a text or a leg's members.
+
+**A drawn card** (`src/store/loop_sketch.rs`, `src/surfaces/loop_sketch.rs`, migration
+`0049`; act J3, child 1). Drawing an object declares its card first: its flow symbol,
+its two ends and its legs, each leg one ask and one return with a condition, a verb, a
+noun and what it keeps, the asks version 2's list. An object version needs its Python
+and its test, so a card drawn before them is a row of its own, `loop_sketch`, one row
+per version of a name, by its `dr-` identity, append only by trigger, its card in the
+object's own grammar (above), its digest checked by the schema. A decision is drawn and
+carded as one object whose branch is inside its Python, as every object's is. **The
+board draws a drawn card** in the row after the objects, or below the board's words where
+no assembly made the head, as its symbol with its ends in words, unnumbered, symbol and
+legs dashed and `no code yet` in its hash's place; the objects table lists it with `no
+code yet` for its test. Each is a link carrying the query member `object` with its `dr-`
+identity, and its panel shows its version, ends, legs, its author and time, and that it
+has no code yet. **A drawn card stands until an object of its name is saved**: from then
+the board's read leaves the name out. **The drawing form** stands in the right column for
+a person holding `operator` alone: with nothing selected, a new card's (its name free,
+version 0); with a drawn card selected, its next version's (its name fixed); with an
+object selected, none. It is a plain form, its legs written one a line as an object's
+form writes them (`condition | verb | noun | ask | keeps`), the ends offered from the
+staged parts, the objects and the drawn cards, and it posts to `POST
+/agents/{agent}/loop/sketches`, which stands whatever Claude Code's switch, since drawing
+asks no service. Its order is an object's save's: the agent's identity and the form
+parsed, the name by an object's rule and the card checked, with no record (400); the
+session; the grant before the agent is resolved, none answering as an unknown agent
+(404) and one without `operator` 403, each one refusal record; the agent resolved
+(404); a name an object of the agent bears refused, 422 with no record, since the
+object's card changes with the object's next version; then the first record and one
+transaction under the identity exclusion held shared that re-checks the session and the
+`operator` grant, refuses a name an object took since (422, the outcome failed), and
+inserts the version at that name's head plus one only where the head is the version read
+(stale 409, authority gone 403). It answers 303 to the board with the new version
+selected. The record's target kind is `sketch`, naming the version, and its action is
+`drawn card <name> sha256 <card digest>, <n> bytes`, never the card's text.
 
 **The Loop page's strip** (act J4, children 1 and 2; sections 2.13 and 2.16). The grid's
 bottom strip has two tabs, Claude Code and Talk to the agent, each a plain link to the
@@ -10719,7 +10753,9 @@ a local address, through the same seam that sets the API's base.
 | no object is drawn as a line its card does not declare: only an object from the gate to the decoder, or back, is a line between them (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `no_object_is_drawn_as_a_line_its_card_does_not_declare`: draw every object's legs, and the object to the state carries an arrow onto the decoder (measured 2026-12-03) |
 | a head saved as text is drawn as the frame and the staged parts with its line, and no object (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_text_head_draws_the_frame_and_its_line`: draw no line for a head saved as text, and the board says nothing of why it holds no object (measured 2026-12-03) |
 | the query member `object` selects that object of the board and shows its panel, its legs, hash, test and Python; an identity on no object selects nothing (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_selection_by_query_member_shows_its_panel`: ignore the query, and no panel is shown (measured 2026-12-03) |
-| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
+| a drawn card's version lands at its name's head plus one before any Python, never changed or removed, its digest its card's, its record naming the version and holding none of its text, the save re-checking the `operator` grant inside its write, and a name an object bears left off the board and refused (section 6.3) | perturbations in `src/store/loop_sketch_tests.rs`, `a_drawn_card_lands_at_its_head_and_reads_back`: drop the head check from the insert, and a save naming a version past the head lands; `a_drawn_card_gives_way_to_an_object_of_its_name`: drop the object check from the save, and the card lands under the object's name; `a_drawn_card_is_never_changed_or_removed`: drop migration `0049`'s row trigger, and the update lands; `a_drawn_cards_save_rechecks_the_operator_grant`: a save after the grant's removal lands nothing (each measured 2026-12-04) |
+| an operator's drawn card is saved from the panel's plain form whatever Claude Code's switch, answered 303 to the board with it selected, drawn dashed with no code yet after the objects or below the board's words, listed in the table, its panel showing its card and its next version's form; the drawing form an operator's alone; the save's refusals in an object save's order, a grant refusal one record and a malformed form or a name an object bears none (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `an_operator_draws_a_card_and_the_board_draws_it_dashed`: draw a drawn card as an object, and the board's row is not dashed; leave the drawn cards out of the board's read, and the page draws nothing; `the_drawing_form_stands_for_an_operator_alone`: offer the form whatever the grant, and the observer's page holds it; `a_drawn_card_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record. In `src/surfaces/loop_board.rs`, `a_drawn_card_takes_its_row_after_the_objects`: start the drawn cards at the first row where nothing is assembled, and the card is drawn over the board's words (each measured 2026-12-04) |
+| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the drawing form, which saves a drawn card and never the loop, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
 | the board's script is served under `script-src 'self'`, its one request a GET of the page an object's link names, and it writes nothing; every hook it reads stands on the page (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`: send the selection as a POST, and the module writes (measured 2026-12-03) |
 | the board's script lands only the latest selection, and a click with a modifier, another button or already taken keeps the browser's own way (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`, since no script runtime runs in the suite; perturbation: drop either guard, and its line is missing (measured 2026-12-03) |
 | the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |

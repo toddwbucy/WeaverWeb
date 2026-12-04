@@ -2917,7 +2917,7 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
         crate::surfaces::assert_inputs_drawn(&shown);
         assert_eq!(
             status(pane(&shown, heading)),
-            mark("hold", "waiting"),
+            mark("blocked", "Blocked"),
             "{page}"
         );
         assert!(crate::setup_tests::walk(&shown).is_empty(), "{page}");

@@ -18,7 +18,11 @@
 //! in templates. **Markdown is prose**, and only its fenced code blocks are
 //! scanned, since a fence is what someone copies to run. `docs/` is prose
 //! end to end and is left out. This file is left out too: its plants and
-//! pattern lists name what it hunts.
+//! pattern lists name what it hunts. **A served font is glyph data, not
+//! text** (the unified design of 2026-12-04 serves four from the binary):
+//! a file named `.woff2` that opens with the format's signature `wOF2` is
+//! compressed, its bytes spell words by chance, and it is not read. Every
+//! other file is, a binary of any other kind included.
 
 use std::path::{Path, PathBuf};
 
@@ -204,11 +208,20 @@ fn walk(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A served font: named `.woff2` and opening with the format's signature.
+/// Both are required, so neither a name nor a signature alone skips a file.
+fn is_font(rel: &Path, bytes: &[u8]) -> bool {
+    rel.extension().is_some_and(|e| e == "woff2") && bytes.starts_with(b"wOF2")
+}
+
 /// Every privileged invocation under `root`, as `family: path:line: text`.
 fn privileged_invocations(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for rel in files(root) {
         let bytes = std::fs::read(root.join(&rel)).unwrap();
+        if is_font(&rel, &bytes) {
+            continue;
+        }
         let text = String::from_utf8_lossy(&bytes);
         let markdown = rel.extension().is_some_and(|e| e == "md");
         let mut fenced = false;
@@ -247,8 +260,9 @@ fn the_repository_holds_no_privileged_invocation() {
 
 /// **The scan finds one of each family when it is planted**, in each file
 /// syntax it reads, and nothing in a comment, in Markdown prose, under
-/// `docs/`, or behind a symlinked directory: a watch that cannot fail is
-/// not a test. **No file is excepted**: the program's word is found in the
+/// `docs/`, behind a symlinked directory, or in a served font: a watch that
+/// cannot fail is not a test. A file with only the font's name, or only
+/// its signature, is read. **No file is excepted**: the program's word is found in the
 /// two files that once held admin-con's invoker, as anywhere else.
 #[test]
 fn a_planted_privileged_invocation_of_each_family_is_found() {
@@ -320,6 +334,12 @@ fn a_planted_privileged_invocation_of_each_family_is_found() {
         "docs/note.rs",
         format!("fn d() {{ {setresuid}(0, 0, 0); }}\n"),
     );
+    write(
+        "assets/fonts/real.woff2",
+        format!("wOF2\n{escalate} true\n"),
+    );
+    write("assets/fonts/named.woff2", format!("{escalate} true\n"));
+    write("assets/signed.bin", format!("wOF2\n{escalate} true\n"));
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(
         outside.path().join("hidden.rs"),
@@ -350,6 +370,8 @@ fn a_planted_privileged_invocation_of_each_family_is_found() {
         (PROGRAM, "src/link/sudo_invoker_tests.rs"),
         (CHILD_ID, "src/link/sudo_invoker_tests.rs"),
         (PROGRAM, "src/other/sudo_invoker.rs"),
+        (PROGRAM, "assets/fonts/named.woff2"),
+        (PROGRAM, "assets/signed.bin"),
     ]
     .iter()
     .map(|(f, p)| ((*f).to_owned(), (*p).to_owned()))

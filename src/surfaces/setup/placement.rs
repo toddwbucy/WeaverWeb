@@ -186,7 +186,7 @@ impl DevicesView {
                             refused.cause.words()
                         )),
                     ),
-                    Report::Waiting | Report::Read { .. } => ("hold", "waiting", None),
+                    Report::Waiting | Report::Read { .. } => ("blocked", "Blocked", None),
                 };
                 let kept_stand = (!kept.is_empty()).then(|| {
                     format!(
@@ -278,7 +278,7 @@ pub(super) async fn page(
             kept: None,
             above: false,
             waits: "a decoder picked on the models page",
-            status: "hold",
+            status: "blocked",
         },
         Some(None) => ContextView {
             min: MAX_TOKENS_PER_TURN,
@@ -287,7 +287,7 @@ pub(super) async fn page(
             kept: None,
             above: false,
             waits: "the decoder's maximum context, which its header does not carry",
-            status: "hold",
+            status: "blocked",
         },
         Some(Some(max)) if none_fits(max).is_some() => ContextView {
             min: MAX_TOKENS_PER_TURN,

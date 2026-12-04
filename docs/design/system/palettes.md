@@ -1,138 +1,64 @@
-# Palettes, 2026-11-06
+# The palette, 2026-12-04
 
-The built stylesheet's purple was rejected on 2026-11-06 as a default, not a ruling. From the proposals that followed, six themes were chosen the same day: three dark, Slate as the default with Graphite and Umber, and three light, Chalk, Mist and Paper. Each keeps the same roles, the same contrast rules and hue reserved for meaning: the accent is the one action hue, `ok`, `hold` and `fail` belong to status alone, and the neutrals carry at most a slight bias toward the accent. Every pair below was measured; the floors are 4.5:1 for text on `bg` and `panel`, 3:1 for `faint` and for the accent as a ring.
+The six themes of 2026-11-06 (Slate the default, Graphite, Umber, Chalk, Mist and Paper) were
+replaced on 2026-12-04 by the unified design that Weaver Web shares with the suite's other
+screens: Floorplan's dark and light, by Todd's ruling that "the Slate scheme goes, Floorplan's is
+much better". The six themes and their measurements are in git's history. A stored choice of one
+of them reads as the theme of its kind: `slate`, `graphite` and `umber` as Dark, `chalk`, `mist`
+and `paper` as Light.
 
-## The dark themes
+`tokens.json` is the unified design's tokens and holds every value; `tokens.css` carries the ones
+the grammar draws, with Weaver Web's role names as aliases. The rules are in the brand book,
+`README.md`, under Color.
 
-| role | Slate | Graphite | Umber |
+## The roles and their values
+
+| role | unified token | dark | light |
 | --- | --- | --- | --- |
-| bg | `#15181d` | `#121212` | `#191613` |
-| panel | `#1b1f25` | `#191919` | `#201c18` |
-| inset | `#22272f` | `#212121` | `#28231e` |
-| line | `#303742` | `#2f2f2f` | `#38312a` |
-| line-soft | `#272d36` | `#262626` | `#2e2823` |
-| fg | `#e6e9ed` | `#e8e8e8` | `#ebe6df` |
-| dim | `#9ba4ae` | `#a0a0a0` | `#a69d92` |
-| faint | `#6c7580` | `#6e6e6e` | `#746b61` |
-| accent | `#7cb8e0` | `#5fc6da` | `#62c4b3` |
-| ok | `#8ad39c` | `#8ed49a` | `#8fd49b` |
-| hold | `#e2ab4e` | `#e3aa49` | `#e4ab4a` |
-| fail | `#ee8a7c` | `#ef8a7b` | `#ee8b7b` |
+| `bg` | `bg` | `#0f0f0f` | `#f3f3f1` |
+| `panel` | `surface` | `#191919` | `#ffffff` |
+| `inset` | `raise` | `#232323` | `#ebebe8` |
+| `line` | `hair-2` | `rgba(255, 255, 255, .1)` | `rgba(0, 0, 0, .15)` |
+| `line-soft` | `hair` | `rgba(255, 255, 255, .06)` | `rgba(0, 0, 0, .09)` |
+| `fg` | `text` | `#ececec` | `#161616` |
+| `dim` | `text-2` | `#b4b4b4` | `#3f3f3f` |
+| `faint` | `text-3` | `#8b8b8b` | `#595959` |
+| `accent` | `ring` | `rgba(255, 255, 255, .88)` | `rgba(0, 0, 0, .85)` |
+| `accent-soft` | `focus` | `rgba(255, 255, 255, .16)` | `rgba(0, 0, 0, .14)` |
+| `ok` | `ok` | `#6fd7a8` | `#1a8a5b` |
+| `hold` | `sev-medium` | `#f0c36b` | `#946000` |
+| `fail` | `sev-high` | `#f28b8b` | `#c94a4a` |
+| (none) | `blocked` | `#e07a2a` | `#96410f` |
+| (the primary's fill) | `on` | `#ececec` | `#161616` |
+| (the primary's text) | `on-text` | `#0f0f0f` | `#fff` |
 
-| measured pair | floor | Slate | Graphite | Umber |
-| --- | --- | --- | --- | --- |
-| fg on bg | 4.5 | 14.6 | 15.3 | 14.5 |
-| dim on bg | 4.5 | 7.0 | 7.2 | 6.7 |
-| dim on inset | 4.5 | 5.9 | 6.2 | 5.8 |
-| faint on bg | 3.0 | 3.8 | 3.7 | 3.4 |
-| accent as text on bg | 4.5 | 8.3 | 9.4 | 8.6 |
-| accent as ring on panel | 3.0 | 7.7 | 8.9 | 8.1 |
-| ok on panel | 4.5 | 9.4 | 10.1 | 9.7 |
-| hold on panel | 4.5 | 8.0 | 8.5 | 8.2 |
-| fail on panel | 4.5 | 6.7 | 7.2 | 6.9 |
+`line`, `line-soft`, `accent` and `accent-soft` are the theme's ink at low alpha, never a fixed
+tint. There is no brand hue: the primary button is the ink itself.
 
-- Slate, the default: neutrals biased toward blue, a sky accent. The nearest to the 2026-09-30 canvas's instrument look.
-- Graphite: true neutral greys, a cyan accent. The quietest ground; the accent carries the whole identity.
-- Umber: neutrals biased warm, a teal accent against them. The most distinct from every terminal theme.
+## Measured
 
-Carbon (bg `#0e1013`, cobalt accent `#6ea4ff`) was proposed beside them and not chosen.
+Computed from `tokens.json` with WCAG's contrast ratio, a tint laid over `surface` first. A
+status word is its word role: the status color in dark, its text color (`ok-text`, `warn-text`,
+`err-text`) in light, where `ok`, `sev-medium` and `sev-high` sit under 4.5:1 on `surface`. The
+test `text_and_every_status_word_stand_at_4_5_to_1_in_both_themes` in `src/surfaces/mod.rs`
+holds every pair below to its floor.
 
-## The light themes
-
-| role | Chalk | Mist | Paper |
+| measured pair | floor | dark | light |
 | --- | --- | --- | --- |
-| bg | `#f5f5f5` | `#f3f5f8` | `#f7f4ee` |
-| panel | `#ffffff` | `#ffffff` | `#fffdf9` |
-| inset | `#ebebeb` | `#e8ecf1` | `#eee9e0` |
-| line | `#d2d2d2` | `#cdd4dc` | `#d8d0c4` |
-| line-soft | `#e3e3e3` | `#dde2e9` | `#e5dfd4` |
-| fg | `#1f1f1f` | `#1c2128` | `#25211c` |
-| dim | `#5e5e5e` | `#59636e` | `#625a4f` |
-| faint | `#858585` | `#7e8b98` | `#8a8176` |
-| accent | `#0c7a8a` | `#1c6ea6` | `#0f7c6d` |
-| ok | `#1e7a3a` | `#1e7a3a` | `#1e7a3a` |
-| hold | `#87580a` | `#87580a` | `#87580a` |
-| fail | `#b0392d` | `#b0392d` | `#b0392d` |
+| text on surface | 4.5 | 14.9 | 18.1 |
+| text-2 on surface | 4.5 | 8.5 | 10.5 |
+| text-3 on surface | 4.5 | 5.2 | 7.0 |
+| ok word on surface | 4.5 | 10.0 | 7.6 |
+| hold word on surface | 4.5 | 10.7 | 8.5 |
+| fail word on surface | 4.5 | 7.4 | 6.6 |
+| blocked on surface | 4.5 | 5.8 | 6.9 |
+| ok word on its tint | 4.5 | 8.6 | 6.5 |
+| hold word on its tint | 4.5 | 9.1 | 7.5 |
+| fail word on its tint | 4.5 | 6.3 | 5.7 |
+| blocked on its tint | 4.5 | 5.0 | 5.9 |
+| on-text on on | 4.5 | 16.2 | 18.1 |
+| ring on surface | 3.0 | 13.8 | 15.1 |
 
-| measured pair | floor | Chalk | Mist | Paper |
-| --- | --- | --- | --- | --- |
-| fg on bg | 4.5 | 15.1 | 14.8 | 14.6 |
-| dim on bg | 4.5 | 5.9 | 5.6 | 6.2 |
-| dim on inset | 4.5 | 5.4 | 5.2 | 5.6 |
-| faint on bg | 3.0 | 3.4 | 3.2 | 3.5 |
-| accent as text on bg | 4.5 | 4.6 | 5.0 | 4.6 |
-| accent as ring on panel | 3.0 | 5.0 | 5.5 | 5.0 |
-| ok on panel | 4.5 | 5.4 | 5.4 | 5.3 |
-| hold on panel | 4.5 | 6.1 | 6.1 | 6.0 |
-| fail on panel | 4.5 | 6.1 | 6.1 | 6.0 |
-
-- Chalk: true neutral, a deep cyan accent. Graphite's partner.
-- Mist: cool blue-grey, a steel-blue accent. Slate's partner, and so the light a browser preferring light gets under the default.
-- Paper: warm off-white, a deep teal accent. Umber's partner.
-
-Frost (bg `#fafbfd`, cobalt accent `#2a5bd7`) was proposed beside them and not chosen. The status hues are one set across the lights, darkened to read as text on white, and one set across the darks, so a status reads the same under any theme.
-
-## For instrument.css
-
-The six themes as `instrument.css` carries them. Slate is `:root`; a browser preferring light gets Mist, Slate's partner; a `data-theme` on the root names any of the six. `focus` is `var(--accent)`.
-
-```css
-:root {
-  --bg: #15181d; --panel: #1b1f25; --inset: #22272f;
-  --line: #303742; --line-soft: #272d36;
-  --fg: #e6e9ed; --dim: #9ba4ae; --faint: #6c7580;
-  --accent: #7cb8e0; --accent-soft: #7cb8e02e;
-  --ok: #8ad39c; --hold: #e2ab4e; --fail: #ee8a7c;
-}
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f3f5f8; --panel: #ffffff; --inset: #e8ecf1;
-    --line: #cdd4dc; --line-soft: #dde2e9;
-    --fg: #1c2128; --dim: #59636e; --faint: #7e8b98;
-    --accent: #1c6ea6; --accent-soft: #1c6ea622;
-    --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
-  }
-}
-:root[data-theme="slate"] {
-  --bg: #15181d; --panel: #1b1f25; --inset: #22272f;
-  --line: #303742; --line-soft: #272d36;
-  --fg: #e6e9ed; --dim: #9ba4ae; --faint: #6c7580;
-  --accent: #7cb8e0; --accent-soft: #7cb8e02e;
-  --ok: #8ad39c; --hold: #e2ab4e; --fail: #ee8a7c;
-}
-:root[data-theme="graphite"] {
-  --bg: #121212; --panel: #191919; --inset: #212121;
-  --line: #2f2f2f; --line-soft: #262626;
-  --fg: #e8e8e8; --dim: #a0a0a0; --faint: #6e6e6e;
-  --accent: #5fc6da; --accent-soft: #5fc6da2e;
-  --ok: #8ed49a; --hold: #e3aa49; --fail: #ef8a7b;
-}
-:root[data-theme="umber"] {
-  --bg: #191613; --panel: #201c18; --inset: #28231e;
-  --line: #38312a; --line-soft: #2e2823;
-  --fg: #ebe6df; --dim: #a69d92; --faint: #746b61;
-  --accent: #62c4b3; --accent-soft: #62c4b32e;
-  --ok: #8fd49b; --hold: #e4ab4a; --fail: #ee8b7b;
-}
-:root[data-theme="chalk"] {
-  --bg: #f5f5f5; --panel: #ffffff; --inset: #ebebeb;
-  --line: #d2d2d2; --line-soft: #e3e3e3;
-  --fg: #1f1f1f; --dim: #5e5e5e; --faint: #858585;
-  --accent: #0c7a8a; --accent-soft: #0c7a8a22;
-  --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
-}
-:root[data-theme="mist"] {
-  --bg: #f3f5f8; --panel: #ffffff; --inset: #e8ecf1;
-  --line: #cdd4dc; --line-soft: #dde2e9;
-  --fg: #1c2128; --dim: #59636e; --faint: #7e8b98;
-  --accent: #1c6ea6; --accent-soft: #1c6ea622;
-  --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
-}
-:root[data-theme="paper"] {
-  --bg: #f7f4ee; --panel: #fffdf9; --inset: #eee9e0;
-  --line: #d8d0c4; --line-soft: #e5dfd4;
-  --fg: #25211c; --dim: #625a4f; --faint: #8a8176;
-  --accent: #0f7c6d; --accent-soft: #0f7c6d22;
-  --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
-}
-```
+In light, six kind and method colors of the unified tokens (`m-GET`, `m-PUT`, `n-data`,
+`n-library`, `n-script`, `n-worker`) and `ok` sit between 3.9:1 and 4.4:1 on `surface`; they are
+kept for dots, lines and edges, never for text.

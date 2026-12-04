@@ -22,9 +22,11 @@ pub const ROW: i32 = 88;
 const GATE_W: i32 = 120;
 /// The decoder's least width, and its most: between them it widens to
 /// hold the name under it whole (the Planner's render of 2026-12-03, where
-/// a model's file name ran past both edges of the box).
+/// a model's file name ran past both edges of the box). The most holds 52
+/// characters of the `id` type, as 400 held 51 before the unified design's
+/// 14px floor widened each character.
 const PART_W: i32 = 160;
-const PART_MOST: i32 = 400;
+const PART_MOST: i32 = 500;
 /// What a part's box keeps beside its name on each side: the side bar's
 /// 10 and a margin inside it.
 const PART_INSET: i32 = 16;
@@ -38,8 +40,9 @@ const LINE_MOST: i32 = 1200;
 /// Each leg's least length either side of the symbol.
 const LEG: i32 = 80;
 /// The width one character of the `id` type takes, near enough to lay out
-/// by: 11.7px of a monospace face.
-const CHAR_W: f64 = 7.1;
+/// by: 14px of Atkinson Hyperlegible Mono, the unified design's floor, whose
+/// advance the design measures as 80 characters in 860px at 17px (0.632em).
+const CHAR_W: f64 = 8.86;
 /// The frame's top, and the top of the first row's band.
 const FRAME_TOP: i32 = 24;
 const ROWS_TOP: i32 = 72;

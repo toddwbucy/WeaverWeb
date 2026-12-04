@@ -1091,11 +1091,15 @@ Passkeys, the sub-tabs they may open.
 **The theme selector stands last at the top row's right**, on every page,
 with a session or without (the operator's words of 2026-11-27, "can you add
 a theme selector, perhaps a dropdown on the upper right corner"; the
-Planner's brief of 2026-11-28, part 6): one drop-down naming the design
-system's six themes, Slate, Graphite, Umber, Chalk, Mist and Paper, with
-Auto first. **The choice is kept per browser**, in the cookie
-`__Host-weaver_theme` (`Secure`, `HttpOnly`, `SameSite=Strict`, a year),
-holding one of the six and nothing else; Auto clears it. `POST /theme`
+Planner's brief of 2026-11-28, part 6): one drop-down naming Auto, Dark and
+Light, the unified design's two themes (2026-12-04, Todd's ruling that "the
+Slate scheme goes, Floorplan's is much better"). **The choice is kept per
+browser**, in the cookie `__Host-weaver_theme` (`Secure`, `HttpOnly`,
+`SameSite=Strict`, a year), holding `dark` or `light` and nothing else; Auto
+clears it. **A stored choice of one of the six older themes falls back by its
+kind** (the Planner's ruling of 2026-12-04): `slate`, `graphite` and `umber`
+read as Dark, `chalk`, `mist` and `paper` as Light, until the person's next
+choice rewrites the cookie; a post of one is refused as any other value. `POST /theme`
 keeps it, for whoever asks, since it writes nothing but the browser's own
 cookie, passes the `Origin` check as every post does, refuses any other
 value 400 keeping nothing, and answers htmx 204 with `HX-Refresh` and the
@@ -1103,11 +1107,10 @@ form alone with a redirect to `/`. **The server draws the choice**: the
 layer every surface passes through (`surfaces::script_policy`) sets
 `data-theme` on a page's root and marks the choice selected before the page
 leaves, so no page is drawn in one theme and repainted in another. Auto sets
-no attribute, and the stylesheet's own rule holds: Slate, or Mist where the
+no attribute, and the stylesheet's own rule holds: Dark, or Light where the
 browser prefers light. A fragment carries neither. No script is added: htmx
 posts on change and reloads on the answer, and without htmx the form's
-button, drawn in `noscript`, posts it. The stylesheet and its tokens are
-unchanged.
+button, drawn in `noscript`, posts it.
 
 **Build status stands behind a switch, off by default** (the operator's design of
 2026-11-29, its grammar item 2, ratified by the operator the same day; it revises the
@@ -4518,8 +4521,12 @@ with its own destination rather than a mode of a list beside it. Their
 destinations are the charter's section 3 and are not restated.
 
 **The surfaces serve their own assets from `/assets/surfaces/`**: the
-stylesheet `instrument.css`, the vendored htmx, the passkey module and the
-trace module of section 2.13's live view, four assets. The
+stylesheet `instrument.css`, the vendored htmx, the passkey module, the
+trace module of section 2.13's live view and the board module of section
+6.3, five assets; and from `/assets/fonts/` the four font files the
+stylesheet's `@font-face` rules name, Atkinson Hyperlegible Next and Mono in
+their Latin and Latin Extended ranges (the unified design of 2026-12-04), so
+no page fetches a font from the web. The
 stylesheet is the design system's: `docs/design/system/tokens.css` followed
 by `docs/design/system/components/bundle.css` without its import line, and
 nothing else, pinned byte for byte by a test in `src/surfaces/mod.rs`, so
@@ -4527,7 +4534,16 @@ the served pages wear the pane grammar of PRD section 3.0 and the copy
 served cannot drift from the copy that is the record. Each
 is a file of the binary, each is served under section 2.13's
 `Content-Security-Policy: script-src 'self'`, and no other asset route
-stands.
+stands. **The stylesheet holds the unified design's rules** (PRD section
+3.0), each held by a test in `src/surfaces/mod.rs`: nothing set under 14px
+and no letter spacing; the dark block and both light blocks define the same
+properties, and every property used is defined; each theme's colors are
+`tokens.json`'s value for value; every `url(` is a font this server serves;
+and text and every status word stand at 4.5:1 or above in both themes,
+computed from `tokens.json`. **The page census**: a template, and every page
+a test renders, carries no `style` attribute or element and names only
+classes the stylesheet draws or a named hook, so a page left in a grammar the
+stylesheet no longer draws is found.
 
 **A surface that renders what is kept reads the store and nothing else** - Open a trace,
 The Record, Experiments, the matrix, and the returned half of Stage. **Section 4's six reads
@@ -5305,7 +5321,9 @@ named for it, which holds the agent's folder and its home side by side.
 **Every pane carries its backing and its status**, healthy states included: its backing
 (`built`, `partly` or `unbuilt`), shown only where the browser's "Show build status"
 switch is on (section 2.8), and a status word in a status mark (`ok`, `hold` or `fail`,
-the design system's Marks). **A setup page names its stage once, at the rail's head**
+the design system's Marks), or `Blocked`, in its own color, on a pane that waits on
+another step or on the box's report and whose footer names what it waits on (the
+unified design of 2026-12-04). **A setup page names its stage once, at the rail's head**
 (the operator's design of 2026-11-29, grammar item 1, which revises the walk notes of
 the same day that dropped the "1 Declare" marks). New agent and the Pair page name it
 once, above the title. No pane's title and no rail's tab carries one. **No pane is
@@ -5974,7 +5992,8 @@ loop, and no form posts the loop's text or a draft as the loop. Today's panes, t
 Install, Read back and Reload, stand at `GET /agents/{agent}/loop/panes`, one plain link
 from the head, and every form there posts to the route it posted to before; a save still
 answers with the Loop page. **The decoder's box holds the name under it**: it widens from
-160 to 400 units to hold the model's file name whole between its side bars, and a name
+160 to 500 units to hold the model's file name whole between its side bars (52 characters of
+the 14px `id` type, the unified design's floor of 2026-12-04), and a name
 past that is cut to the box with `...` and drawn whole in the line's `title` (the
 Planner's render of 2026-12-03, where `m-00001-of-00002.gguf` ran past both edges). The
 per-turn trace template is act J5's, and drawing and moving on the board act J3's (below).
@@ -10545,6 +10564,10 @@ a local address, through the same seam that sets the API's base.
 | the position is stored at ingest | perturbation: after ingest, alter the summary's counts and reread, the stored position is unchanged |
 | an uncertified diagnostic record is not drawn | perturbation: drop the outcome check, an unknown run renders |
 | the served stylesheet is the design system's and every served page wears the frame | the byte-for-byte pin `the_stylesheet_is_the_design_systems` in `src/surfaces/mod.rs`, perturbation: append a rule to `bundle.css` without regenerating `instrument.css`, and the pin fails "has drifted"; and `assert_framed` (`src/surfaces/mod.rs`) in each page's test, perturbation: drop `workspace` from the base template's `main`, and 94 tests fail, every page's among them, each on the frame's assertion |
+| the served stylesheet holds the unified design's rules: nothing set under 14px and no letter spacing, the dark block and both light blocks define the same properties and every property used is defined, each theme's colors are `tokens.json`'s value for value, and every `url(` is a font this server serves, which answers its file's bytes (PRD section 3.0, section 2.8) | tests in `src/surfaces/mod.rs`, each measured 2026-12-04: set a pane footer's type at 13px, or give a label letter spacing, and `nothing_is_set_under_14px_and_nothing_carries_letter_spacing` fails; drop `--ok-word` from the light block `data-theme` names, and `the_themes_define_the_same_properties_and_every_one_used` fails; change one digit of the dark `--bg`, and `each_themes_colors_are_the_unified_designs` fails; name a font on another host, and `every_url_is_a_font_this_server_serves` fails |
+| text and every status word stand at 4.5:1 or above in both themes, a status word drawn in its word role, computed from `tokens.json` (PRD section 3.0) | `text_and_every_status_word_stand_at_4_5_to_1_in_both_themes` in `src/surfaces/mod.rs`: give light's `ok-text` the value of `ok`, and it fails (measured 2026-12-04) |
+| every template, and every page a test renders, draws in the grammar alone: no `style` attribute or element, and only classes the stylesheet draws or a named hook (section 2.8) | `every_template_draws_in_the_grammar_alone` in `src/surfaces/mod.rs`, and the census in `assert_framed` on each rendered page: give a template a class the stylesheet does not draw, and it fails (measured 2026-12-04) |
+| a setup pane that waits on another step is marked Blocked, in its own color, never hold (PRD section 3.0) | the setup walk in `src/setup_tests.rs`, `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`: let a waiting pane marked hold pass the walk, and it fails (measured 2026-12-04) |
 | the agent page carries the eight stages in order with Run current, offers or disables every lifecycle verb and never hides one, and says each connector's status in a word | tests in `src/reading_tests.rs`, `src/alerts_tests.rs` and `src/surfaces/reading.rs`: drop a stage from the rail's table, or swap two, and `the_agent_page_carries_the_eight_stages_with_run_current` fails on the order; change a stage's backing in `stages.md` without the table, and `the_rails_stages_are_stages_md` fails; hide the verbs not offered, and `a_verb_not_offered_is_disabled_with_why_and_never_absent` finds them absent; render a connector's hue without its word, and `the_agents_connectors_show_last_heard_and_the_cut` fails |
 | every script a served page runs is a file of this binary's, none inline, and the Live trace pane reads its stream through the trace module, holding at most what the window holds | `the_live_trace_pane_reads_its_stream_through_the_module` in `src/reading_tests.rs` and `the_module_is_small_and_the_page_has_no_inline_script` in `src/passkeys_tests.rs`: drop the pane list's `data-stream`, and the list naming the agent's stream is not found; put an inline script in the agent page or the enrollment page, and the page's script check finds it. Set the module's `RING_CAP` apart from `traceview`'s, or the ring's apart from the 10,000 section 2.13 states, and the module's test finds them differ. **Measured in the browser on 2026-11-07**, headless Chromium 154, against a stand-in and not the server: a local server answering with the agent page the server rendered (dumped from that test), the repository's assets and the policy's header, and a stream in the server's format: an inline script and an inline `onerror` handler put in the Live trace pane were both refused by `script-src 'self'` and reported, neither ran, and the trace module ran beside them and rendered every event |
 | no surface writes a position or a run | compile-fail: a doctest constructing a recorded-table writer from an authoring path does not compile |
@@ -10720,7 +10743,7 @@ a local address, through the same seam that sets the API's base.
 | a row saved with the withdrawn placement reads without it, and a document or a form carrying it is refused naming it | perturbation in `src/declarations_tests.rs`: `a_document_or_a_form_carrying_placement_is_refused_as_an_unknown_member`, admit the member on the parse, or on the form, and a document or a post carrying it is judged a declaration; `a_saved_body_carrying_placement_reads_without_it`, read a saved body with the parse alone, and a row saved before 2026-11-14 does not read, or discard every unknown member on read, and a body carrying a member no grammar held reads |
 | a declaration row's authored half never changes | perturbation in `src/declarations_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
 | the bar stands in two rows: Agents, Agent Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding its one sub-tab, the Agents list, marked on every page of the tab; a person sees the sub-tabs they may open, and a page without a session Agent Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_three_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Agent Operations or put IAM before Agent Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Agent Operations, and it fails on its place; drop Agent Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Agent Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
-| the theme is chosen in the masthead and drawn by the server | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto |
+| the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
 | a page names its stage once: the agent page's step bar each of the eight once and no pane, the register and the hand-over one `2 Provision` above the title | perturbations in `src/reading_tests.rs`, `the_agent_page_carries_the_eight_stages_with_run_current`, and `src/agents_tests.rs`, `the_register_names_provision_once_above_its_title`: put a mark back on a pane's header, and each fails (measured 2026-11-29) |
 | what a version does not offer stands in one "Not in this version" note below a setup page's panes, no pane is unbuilt; a confirmed setup's pages hold no control and no "no pick" mark, its picks, context, turn context and card drawn as records; Confirm shows one hash per part kept in Git LFS, labelled as its blob's name | perturbations in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes`, `a_confirmed_setups_pages_are_its_record` and `confirm_shows_one_hash_per_part`: put the fit's pane back on Placement, draw Placement open whatever the state, offer the browse on a confirmed Models page, or draw the blob's row beside the hash's, and each fails (measured 2026-11-29) |

@@ -3,14 +3,22 @@
 //! **The theme selector** (Spec 2.8; the operator's words of 2026-11-27,
 //! "can you add a theme selector, perhaps a dropdown on the upper right
 //! corner"; the Planner's brief of 2026-11-28, part 6). The masthead names
-//! the design system's six themes and auto in one drop-down at its right.
+//! the design system's two themes and auto in one drop-down at its right:
+//! Auto, Dark and Light, the unified design's of 2026-12-04, which replaced
+//! the six themes by Todd's ruling ("the Slate scheme goes, Floorplan's is
+//! much better").
 //! The choice is kept per browser, in a cookie of its own, and **the server
 //! draws it**: every page this tree serves leaves the server with
 //! `data-theme` already on its root and the choice already selected, so no
 //! page is ever drawn in one theme and then repainted in another. Auto is
-//! no attribute at all, so the stylesheet's own rule holds: Slate, or Mist
-//! where the browser prefers light (the design system's README). The
-//! stylesheet and its tokens are untouched.
+//! no attribute at all, so the stylesheet's own rule holds: Dark, or Light
+//! where the browser prefers light (the design system's README).
+//!
+//! **A stored choice of one of the six older themes falls back by its
+//! kind** (the Planner's ruling of 2026-12-04): `slate`, `graphite` and
+//! `umber` read as Dark, and `chalk`, `mist` and `paper` as Light, so a
+//! person keeps the darkness they chose. The cookie keeps its old word
+//! until their next choice rewrites it.
 //!
 //! **No script of its own.** The drop-down posts through htmx on change,
 //! and the answer asks htmx to reload the page, which the server draws in
@@ -32,9 +40,18 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-/// The design system's six themes, Slate first as its default, then the
-/// other darks and the lights in the README's order.
-pub const THEMES: [&str; 6] = ["slate", "graphite", "umber", "chalk", "mist", "paper"];
+/// The design system's two themes, Dark first as its default.
+pub const THEMES: [&str; 2] = ["dark", "light"];
+
+/// The six older themes, each with the theme of its kind it reads as.
+pub const FALLBACKS: [(&str, &str); 6] = [
+    ("slate", "dark"),
+    ("graphite", "dark"),
+    ("umber", "dark"),
+    ("chalk", "light"),
+    ("mist", "light"),
+    ("paper", "light"),
+];
 
 /// The cookie that keeps a browser's choice. Like the session's, it is
 /// `__Host-` and `Secure`, `HttpOnly` (no script reads it) and
@@ -50,8 +67,9 @@ const KEPT_SECS: u64 = 365 * 24 * 60 * 60;
 /// it is answered as a fault rather than cut.
 const PAGE_BOUND: usize = 16 << 20;
 
-/// **The browser's choice**, one of [`THEMES`], or none for auto: a
-/// missing cookie, or one holding anything else, reads as auto.
+/// **The browser's choice**, one of [`THEMES`], or none for auto: an older
+/// theme reads as the theme of its kind ([`FALLBACKS`]), and a missing
+/// cookie, or one holding anything else, reads as auto.
 pub fn chosen(headers: &HeaderMap) -> Option<&'static str> {
     headers
         .get_all(header::COOKIE)
@@ -59,7 +77,18 @@ pub fn chosen(headers: &HeaderMap) -> Option<&'static str> {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
-        .find_map(|value| THEMES.iter().copied().find(|theme| *theme == value))
+        .find_map(|value| {
+            THEMES
+                .iter()
+                .copied()
+                .find(|theme| *theme == value)
+                .or_else(|| {
+                    FALLBACKS
+                        .iter()
+                        .find(|(old, _)| *old == value)
+                        .map(|(_, theme)| *theme)
+                })
+        })
 }
 
 /// **The choice set on a page's text**: `data-theme` on the root where a
@@ -141,11 +170,7 @@ pub async fn set(headers: HeaderMap, Form(ask): Form<ThemeAsk>) -> Response {
     } else if THEMES.contains(&ask.theme.as_str()) {
         format!("{COOKIE}={}; {ATTRIBUTES}; Max-Age={KEPT_SECS}", ask.theme)
     } else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "a theme is auto or one of slate, graphite, umber, chalk, mist and paper",
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, "a theme is auto, dark or light").into_response();
     };
     let cookie = HeaderValue::from_str(&cookie).expect("a theme's cookie is ASCII");
     let mut answer = if headers.contains_key("hx-request") {
@@ -167,8 +192,8 @@ mod tests {
 
     const PAGE: &str = r#"<!doctype html>
 <html lang="en">
-<body><select name="other"><option value="auto">elsewhere</option><option value="graphite">elsewhere</option></select>
-<select name="theme" hx-post="/theme"><option value="auto">Auto</option><option value="slate">Slate</option><option value="graphite">Graphite</option></select></body>"#;
+<body><select name="other"><option value="auto">elsewhere</option><option value="dark">elsewhere</option></select>
+<select name="theme" hx-post="/theme"><option value="auto">Auto</option><option value="dark">Dark</option><option value="light">Light</option></select></body>"#;
 
     fn headers(cookie: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -177,26 +202,52 @@ mod tests {
     }
 
     /// **A browser's choice is read from its cookie alone**, among the
-    /// others, and anything not one of the six reads as auto.
+    /// others, and anything not one of the two or the six older reads as
+    /// auto.
     #[test]
     fn the_choice_is_read_from_its_cookie_and_anything_else_is_auto() {
         assert_eq!(chosen(&HeaderMap::new()), None);
         assert_eq!(
             chosen(&headers(
-                "__Host-weaver_session=abc; __Host-weaver_theme=umber"
+                "__Host-weaver_session=abc; __Host-weaver_theme=light"
             )),
-            Some("umber")
+            Some("light")
         );
-        assert_eq!(chosen(&headers("__Host-weaver_theme=paper")), Some("paper"));
+        assert_eq!(chosen(&headers("__Host-weaver_theme=dark")), Some("dark"));
         for odd in [
-            "__Host-weaver_theme=Paper",
+            "__Host-weaver_theme=Dark",
             "__Host-weaver_theme=auto",
             "__Host-weaver_theme=",
             "__Host-weaver_theme=\"><script>",
-            "__Host-weaver_themex=paper",
-            "weaver_theme=paper",
+            "__Host-weaver_themex=light",
+            "weaver_theme=light",
         ] {
             assert_eq!(chosen(&headers(odd)), None, "{odd}");
+        }
+    }
+
+    /// **A stored older theme falls back by its kind** (the Planner's
+    /// ruling of 2026-12-04): the three older darks read as Dark and the
+    /// three older lights as Light, drawn on the page as that theme.
+    ///
+    /// Perturbation: read every older theme as auto, and the darks fail.
+    #[test]
+    fn an_older_theme_falls_back_by_its_kind() {
+        for (old, kind) in [
+            ("slate", "dark"),
+            ("graphite", "dark"),
+            ("umber", "dark"),
+            ("chalk", "light"),
+            ("mist", "light"),
+            ("paper", "light"),
+        ] {
+            let cookie = format!("__Host-weaver_theme={old}");
+            assert_eq!(chosen(&headers(&cookie)), Some(kind), "{old}");
+            let page = apply(PAGE, chosen(&headers(&cookie)));
+            assert!(
+                page.contains(&format!(r#"<html lang="en" data-theme="{kind}">"#)),
+                "{old}: {page}"
+            );
         }
     }
 
@@ -209,13 +260,13 @@ mod tests {
     /// case fails.
     #[test]
     fn the_choice_is_set_on_the_root_and_the_drop_down() {
-        let page = apply(PAGE, Some("graphite"));
+        let page = apply(PAGE, Some("dark"));
         assert!(
-            page.contains(r#"<html lang="en" data-theme="graphite">"#),
+            page.contains(r#"<html lang="en" data-theme="dark">"#),
             "{page}"
         );
         assert!(
-            page.contains(r#"<option value="graphite" selected>Graphite</option>"#),
+            page.contains(r#"<option value="dark" selected>Dark</option>"#),
             "{page}"
         );
         assert!(
@@ -223,7 +274,7 @@ mod tests {
             "{page}"
         );
         assert!(
-            page.contains(r#"<option value="graphite">elsewhere</option>"#),
+            page.contains(r#"<option value="dark">elsewhere</option>"#),
             "{page}"
         );
         assert_eq!(page.matches(" selected").count(), 1, "{page}");
@@ -240,6 +291,6 @@ mod tests {
         assert_eq!(page.matches(" selected").count(), 1, "{page}");
 
         let fragment = "<p>no root and no drop-down</p>";
-        assert_eq!(apply(fragment, Some("mist")), fragment);
+        assert_eq!(apply(fragment, Some("light")), fragment);
     }
 }

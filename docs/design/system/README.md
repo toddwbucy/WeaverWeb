@@ -19,25 +19,39 @@ Teach the difference, never hide it. A local developer arrives from LM Studio, O
 
 ## Color
 
-Set the page in `bg`, every pane in `panel` bordered by `line`, and a pane's header, a table head and an input's field in `inset`. Text is `fg`; secondary text is `dim`; a note under a control is `faint`, and because `faint` is below 4.5:1 in both themes, a fact a person must act on is never set in it.
+The colors are the unified design's of 2026-12-04, which Weaver Web shares with the suite's other screens: Floorplan's dark and light, by Todd's ruling that "the Slate scheme goes, Floorplan's is much better". The six themes of 2026-11-06 are gone. Dark is the default; a browser preferring light gets Light; the masthead's menu names Auto, Dark and Light, and a stored choice of an older theme reads as the theme of its kind. `tokens.json` holds the values; `tokens.css` carries them, held to `tokens.json` value for value by a test.
 
-Six themes stand, chosen on 2026-11-06 from the proposals in Palettes: Slate is the default, Graphite and Umber the other darks, and Chalk, Mist and Paper the lights. Every rule in this section holds under each of them.
+Weaver Web's role names stay, each an alias of a unified token, so a rule names a role and the value comes from one place:
 
-Hue is reserved for meaning. `accent` is the one action hue: the current stage's underline, the focus ring, a primary button's border, a link under the pointer, the network field on a connector node. `ok`, `hold` and `fail` belong to status and to nothing else, and each always stands beside its word: `connected` in `ok`, `in transition` in `hold`, `revoked` in `fail`. Green and red are never the only difference between two things. No stage, no pane kind and no backing state owns a hue: those are marks (below), told apart by weight, outline and luminance.
+| Role | Unified token | What it paints |
+| --- | --- | --- |
+| `bg` | `bg` | the page, and the board's canvas with its dot grid (`grid`, 24px pitch) |
+| `panel` | `surface` | every pane |
+| `inset` | `raise` | a pane's header, a table head, a field, a soft button |
+| `line`, `line-soft` | `hair-2`, `hair` | borders and dividers, the ink at low alpha, never a fixed tint |
+| `fg`, `dim`, `faint` | `text`, `text-2`, `text-3` | text, secondary text, a note |
+| `accent`, `accent-soft` | `ring`, `focus` | the focus ring and the selection outline; a selected row or chip |
+| `ok`, `hold`, `fail` | `ok`, `sev-medium`, `sev-high` | status, each beside its word |
+| (none) | `blocked` | a blocker, beside the word "Blocked" |
 
-Every theme keeps each token's role and lightness order. Slate is the default; a browser preferring light gets Mist, Slate's partner; a theme control, when one is added, names the six in the masthead with auto beside them.
+There is no brand hue. The solid action color is the ink itself: a primary button is `on` with `on-text`, `on-hover` under the pointer. Hue carries meaning only. `ok`, `hold` and `fail` belong to status and each always stands beside its word: `connected` in `ok`, `in transition` in `hold`, `revoked` in `fail`. `blocked` is for a blocker and never a failure or a health result: a step waiting on another, as a setup page's pane that waits on a pick, is `Blocked`, not `hold` and not `fail`. A status word is drawn in its word role (`ok-word`, `hold-word`, `fail-word`): the status color in dark, its text color (`ok-text`, `warn-text`, `err-text`) in light, where the status colors sit under 4.5:1 on `surface`. Green and red are never the only difference between two things. `text-3` holds 5.2:1 in dark and may carry text; a test computes every text and status word at 4.5:1 or above in both themes from `tokens.json`.
 
 ## Type
 
-Two families, no files: `sans` is the system stack for text and `mono` is the system monospace for every identifier. Set a page's one title in `title`, a pane's title in `pane-title`, prose in `body`, the line under a title in `lede` and `dim`, navigation in `nav`, table cells and stream rows in `cell`, a table head or a field's label in `label`.
+Two families, served from the binary and never fetched from the web: `sans` is Atkinson Hyperlegible Next for everything, `mono` is Atkinson Hyperlegible Mono for every identifier, both variable files at weights 200 to 800 under the SIL Open Font License (`assets/fonts/`, at `/assets/fonts/`). The type is large and legible: nothing is set under 14px.
 
-Everything that came from the agent or the store is an identifier and is set in `id`: agent ids, run ids, process ids, verbs, state words, fingerprints, paths, raw values. The text inside a mark is `pill`. A stage mark's numeral is `stage-numeral` in a boxed square.
+- `title` (30px, 600): a page's one title. `pane-title` (19px, 600): a pane's title.
+- `body` (17px): the page default. `prose` and `lede` (18px): running text and the line under a title, in `dim`.
+- `nav` and `control` (16px): navigation, buttons and fields.
+- `cell` (15px): table cells and stream rows; `label` (15px, 500): a table head or a field's label.
+- `caption` (14px): a pane's source line and footer.
+- `id` (15px mono): everything that came from the agent or the store, agent ids, run ids, verbs, state words, fingerprints, paths, raw values; `path` (14px mono) for a path under a name; `pill` (14px mono) for the text in a mark; `terminal` (17px mono) for the Claude column; `stage-numeral` (14px mono, 600) in a round box.
 
-Emphasis is weight and luminance: 600 for a title, 500 for a label, `dim` to recede. No italics, no all-caps, no letterspacing.
+Give text room rather than shrinking it: let a pane grow, shorten the copy, or truncate with an ellipsis. A column of running text stays under about 760px (`text-w`); the width a wide screen gives goes to columns, never to longer lines. Emphasis is weight and luminance: 600 for a title, 500 for a label, `dim` to recede. No italics, no all-caps, no letter spacing.
 
 ## Spacing, radius, size
 
-Everything sits on the 4px scale. A pane header pads `space-2` `space-3`; a pane body pads `space-4`; panes are `space-4` apart; the workspace pads `space-6` at the sides and `space-12` at the bottom. A control is `control-h` tall, and `control-h-verb` where it changes the agent. Panes and dialogs take `radius-md`; controls and diagram nodes `radius-sm`; every mark `radius-pill`.
+Everything sits on the 4px scale. A pane header pads `space-2` `space-4` and stands at least 52px; a pane body pads `space-4`; panes are `space-4` apart; the workspace pads `space-6` at the sides and `space-12` at the bottom. A control is `control-h` (36px) tall, a pill (`radius-pill`); a field takes `radius-sm` (12px); panes take `radius-md` (10px), as every drawing of the unified design draws them; a mark is `mark-h` (28px) and a pill. Panes cast no shadow.
 
 ## The pane grammar
 
@@ -85,10 +99,10 @@ The trace is the record of the whole lifecycle and no stage's own (ruling of 202
 
 ## Marks
 
-A mark is a word in a pill, never a bare color and never a blank.
+A mark is a word in a pill, never a bare color and never a blank: `pill` type (14px mono), 28px tall.
 
-- Absence (`.absent`, dashed): `absent` (the record did not carry the member), `not served` (a seam with no party yet), `no state` (no `show` has answered), `none` (admin named none).
-- Status (`.status`): `connected`, `live`, `loaded`, `answered`, `read` (a box's report the reader read) in `ok`; `in transition`, `waiting`, `replayed`, `decision standing`, `in flight` (an ask past the page's wait), `not asked` (an ask the console refused or held) in `hold`; `not connected`, `revoked`, `retired`, `failed`, `lost contact`, `refused` and `misfiled` (a box's report the reader refused, or kept under the other stage) in `fail`. A directory's judgments on the directories and models pages are marks too: `mounted`, `at least 9 GiB` and `room` in `ok`, `warning` in `hold`, `not mounted` and `under 9 GiB` in `fail`, and a kept card a later report lacks is `lacking` in `fail`. Each carries a dot and its word.
+- Absence (`.absent`, dashed, no fill): `absent` (the record did not carry the member), `not served` (a seam with no party yet), `no state` (no `show` has answered), `none` (admin named none).
+- Status (`.status`), a dot and its word on the status tint: `connected`, `live`, `loaded`, `answered`, `read` (a box's report the reader read) in `ok`; `in transition`, `waiting`, `replayed`, `decision standing`, `in flight` (an ask past the page's wait), `not asked` (an ask the console refused or held) in `hold`; `not connected`, `revoked`, `retired`, `failed`, `lost contact`, `refused` and `misfiled` (a box's report the reader refused, or kept under the other stage) in `fail`; `Blocked` (`.status.blocked`), a step that waits on another, in `blocked` with a 1px `blocked` edge. A directory's judgments on the directories and models pages are marks too: `mounted`, `at least 9 GiB` and `room` in `ok`, `warning` in `hold`, `not mounted` and `under 9 GiB` in `fail`, and a kept card a later report lacks is `lacking` in `fail`. The class `warn`, which the code names for a state in progress (a run, a download, an aging credential), is drawn as `hold`.
 - Backing (`.backing`): `built` (solid, filled), `partly` (half filled), `unbuilt` (dashed). These say whether a pane's backing exists today and nothing about the agent.
 - Query (`.pill.query`): a chip on The Record is a query clause; clearing it widens the list in place.
 - A discontinuity in a stream is a hatched row (`.stream li.mark`) carrying the mark's reason as admin-con or the server wrote it, a sentence naming what was not relayed and why: a record past the relay's bound, a backfill begun inside the file, a file truncated, rewritten or replaced, admin-con reconnected, the link to admin-con lost (`src/link/admin_con.rs`, `src/link/listener.rs`).
@@ -97,13 +111,13 @@ A zero, a blank cell and an empty string are values. None of them stands in for 
 
 ## Controls
 
-Every control is a real button, link, input, label or form. A verb is a form with one button in `.verb` (`control-h-verb`, `id`); the button's text is the verb's word. A verb that does not apply is disabled, not hidden, with a note saying why, one of three: "not in your roles", "admin-con not connected", "above the ceiling". A turn is a `textarea` in `mono` and a `.verb` button reading "Place the turn". An ask's answer is drawn in place, below the pane that asked, with an asking line standing in its place while the ask is in flight; the form still posts without a script, its answer then a page of its own. The focus ring is `focus`, 2px, offset 2px, on every control. Targets are 32px or taller, 36px where the action changes the agent.
+Every control is a real button, link, input, label or form. A verb is a form with one button in `.verb` (`control-h-verb`, `id`); the button's text is the verb's word. A verb that does not apply is disabled, not hidden, with a note saying why, one of three: "not in your roles", "admin-con not connected", "above the ceiling". A turn is a `textarea` in `mono` and a `.verb` button reading "Place the turn". An ask's answer is drawn in place, below the pane that asked, with an asking line standing in its place while the ask is in flight; the form still posts without a script, its answer then a page of its own. Controls are pills, 36px tall: a soft button on `inset` with a `line` border, a primary button solid `on` with `on-text`. Hover is an ink tint and a step up in text color, never a hue change; a press scales the button to 0.97. A control that does not apply is drawn at 40% opacity with its reason beside it, never hidden. The focus ring is `ring`, 2px, offset 2px, on every control. Targets are 32px or taller, 36px where the action changes the agent. Switching theme is instant, never animated.
 
 A field on the declaration screen carries, beside its label, when a mistake there is caught: `.when.now` ("caught now", admin holds custody or can ask) or `.when.load` ("caught at load", only the organ can answer). The artifact is the clearest field of the second kind. Under the label, in `dim`, the field says what it waits on before it takes effect (Spec 6.1). Every field is edited in place on the screen; there is no pop-up.
 
 ## Iconography
 
-None. No icon font, no emoji, no glyphs. The non-text marks are the stage numeral, the status dot, the hatch, and on the board the flow vocabulary, each shape with its word beside it: the staged part, state, the three flow symbols and the folded library box (`components/Board`). That is the whole set.
+None: words, not icons. No icon font, no emoji, no glyphs. The non-text marks are the stage numeral, the status dot, the hatch, and on the board the flow vocabulary, each shape with its word beside it: the staged part, state, the three flow symbols and the folded library box (`components/Board`). That is the whole set.
 
 ## Voice
 

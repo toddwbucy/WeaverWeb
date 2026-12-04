@@ -1,84 +1,186 @@
-/* The design system's tokens as CSS custom properties: every value here is one
-   tokens.json holds, and the pane grammar's bundle.css imports this file. Slate is
-   :root; a browser preferring light gets Mist, Slate's partner; a data-theme on the
-   root names any of the six themes. The color blocks are palettes.md's, for
-   instrument.css. */
+/* The design system's tokens as CSS custom properties: the unified design of 2026-12-04, whose
+   tokens.json is this directory's, and the pane grammar's bundle.css imports this file. Dark is
+   :root; a browser preferring light gets Light; a data-theme on the root names dark or light.
+   Each color value here is tokens.json's for its theme, held by a test in src/surfaces/mod.rs.
+   Weaver Web's role names (panel, inset, line, fg, dim, accent and the rest) are aliases of the
+   unified tokens, so the grammar's rules name roles and the values come from one place. A status
+   word is drawn in its word role, the status color in dark and its text color in light, where
+   ok, sev-medium and sev-high sit under 4.5:1 on surface (the unified design's rule). */
 
-/* ---- color ---- */
-:root {
-  --bg: #15181d; --panel: #1b1f25; --inset: #22272f;
-  --line: #303742; --line-soft: #272d36;
-  --fg: #e6e9ed; --dim: #9ba4ae; --faint: #6c7580;
-  --accent: #7cb8e0; --accent-soft: #7cb8e02e;
-  --ok: #8ad39c; --hold: #e2ab4e; --fail: #ee8a7c;
+/* ---- fonts: Atkinson Hyperlegible Next and Mono, served from the binary, never fetched ---- */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("/assets/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("/assets/fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("/assets/fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("/assets/fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ---- color: the unified design's dark, then its light ---- */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f0f0f;
+  --grid: #1f1f1f;
+  --surface: #191919;
+  --surface-hover: #1e1e1e;
+  --raise: #232323;
+  --raise-2: #2b2b2b;
+  --hair: rgba(255, 255, 255, .06);
+  --hair-2: rgba(255, 255, 255, .1);
+  --text: #ececec;
+  --text-2: #b4b4b4;
+  --text-3: #8b8b8b;
+  --text-4: #5c5c5c;
+  --on: #ececec;
+  --on-hover: #fff;
+  --on-text: #0f0f0f;
+  --ok: #6fd7a8;
+  --sev-high: #f28b8b;
+  --sev-medium: #f0c36b;
+  --blocked: #e07a2a;
+  --on-blocked: #0f0f0f;
+  --ok-bg: rgba(111, 215, 168, .08);
+  --warn-bg: rgba(240, 195, 107, .08);
+  --fail-bg: rgba(242, 139, 139, .10);
+  --blocked-bg: rgba(224, 122, 42, .12);
+  --ok-text: #a9e5c9;
+  --warn-text: #f3d79b;
+  --err-text: #f6a5a5;
+  --ring: rgba(255, 255, 255, .88);
+  --focus: rgba(255, 255, 255, .16);
+  --scrim-2: rgba(0, 0, 0, .5);
+  --ok-word: var(--ok); --hold-word: var(--sev-medium); --fail-word: var(--sev-high);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
+  --shadow-lift: 0 18px 40px -20px rgba(0, 0, 0, 1);
+  --shadow-deep: 0 24px 64px -24px rgba(0, 0, 0, .9);
 }
 @media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f3f5f8; --panel: #ffffff; --inset: #e8ecf1;
-    --line: #cdd4dc; --line-soft: #dde2e9;
-    --fg: #1c2128; --dim: #59636e; --faint: #7e8b98;
-    --accent: #1c6ea6; --accent-soft: #1c6ea622;
-    --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bg: #f3f3f1;
+    --grid: #d2d2ce;
+    --surface: #ffffff;
+    --surface-hover: #fbfbfa;
+    --raise: #ebebe8;
+    --raise-2: #e0e0dc;
+    --hair: rgba(0, 0, 0, .09);
+    --hair-2: rgba(0, 0, 0, .15);
+    --text: #161616;
+    --text-2: #3f3f3f;
+    --text-3: #595959;
+    --text-4: #666666;
+    --on: #161616;
+    --on-hover: #000;
+    --on-text: #fff;
+    --ok: #1a8a5b;
+    --sev-high: #c94a4a;
+    --sev-medium: #946000;
+    --blocked: #96410f;
+    --on-blocked: #ffffff;
+    --ok-bg: rgba(26, 138, 91, .12);
+    --warn-bg: rgba(217, 160, 40, .16);
+    --fail-bg: rgba(201, 74, 74, .10);
+    --blocked-bg: rgba(150, 65, 15, .10);
+    --ok-text: #14603f;
+    --warn-text: #6b4500;
+    --err-text: #b42323;
+    --ring: rgba(0, 0, 0, .85);
+    --focus: rgba(0, 0, 0, .14);
+    --scrim-2: rgba(20, 20, 20, .38);
+    --ok-word: var(--ok-text); --hold-word: var(--warn-text); --fail-word: var(--err-text);
+    --shadow-card: 0 0 0 1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06), 0 12px 28px -18px rgba(0, 0, 0, .3);
+    --shadow-lift: 0 16px 32px -18px rgba(0, 0, 0, .4);
+    --shadow-deep: 0 20px 48px -22px rgba(0, 0, 0, .4);
   }
 }
-:root[data-theme="slate"] {
-  --bg: #15181d; --panel: #1b1f25; --inset: #22272f;
-  --line: #303742; --line-soft: #272d36;
-  --fg: #e6e9ed; --dim: #9ba4ae; --faint: #6c7580;
-  --accent: #7cb8e0; --accent-soft: #7cb8e02e;
-  --ok: #8ad39c; --hold: #e2ab4e; --fail: #ee8a7c;
-}
-:root[data-theme="graphite"] {
-  --bg: #121212; --panel: #191919; --inset: #212121;
-  --line: #2f2f2f; --line-soft: #262626;
-  --fg: #e8e8e8; --dim: #a0a0a0; --faint: #6e6e6e;
-  --accent: #5fc6da; --accent-soft: #5fc6da2e;
-  --ok: #8ed49a; --hold: #e3aa49; --fail: #ef8a7b;
-}
-:root[data-theme="umber"] {
-  --bg: #191613; --panel: #201c18; --inset: #28231e;
-  --line: #38312a; --line-soft: #2e2823;
-  --fg: #ebe6df; --dim: #a69d92; --faint: #746b61;
-  --accent: #62c4b3; --accent-soft: #62c4b32e;
-  --ok: #8fd49b; --hold: #e4ab4a; --fail: #ee8b7b;
-}
-:root[data-theme="chalk"] {
-  --bg: #f5f5f5; --panel: #ffffff; --inset: #ebebeb;
-  --line: #d2d2d2; --line-soft: #e3e3e3;
-  --fg: #1f1f1f; --dim: #5e5e5e; --faint: #858585;
-  --accent: #0c7a8a; --accent-soft: #0c7a8a22;
-  --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
-}
-:root[data-theme="mist"] {
-  --bg: #f3f5f8; --panel: #ffffff; --inset: #e8ecf1;
-  --line: #cdd4dc; --line-soft: #dde2e9;
-  --fg: #1c2128; --dim: #59636e; --faint: #7e8b98;
-  --accent: #1c6ea6; --accent-soft: #1c6ea622;
-  --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
-}
-:root[data-theme="paper"] {
-  --bg: #f7f4ee; --panel: #fffdf9; --inset: #eee9e0;
-  --line: #d8d0c4; --line-soft: #e5dfd4;
-  --fg: #25211c; --dim: #625a4f; --faint: #8a8176;
-  --accent: #0f7c6d; --accent-soft: #0f7c6d22;
-  --ok: #1e7a3a; --hold: #87580a; --fail: #b0392d;
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3f1;
+  --grid: #d2d2ce;
+  --surface: #ffffff;
+  --surface-hover: #fbfbfa;
+  --raise: #ebebe8;
+  --raise-2: #e0e0dc;
+  --hair: rgba(0, 0, 0, .09);
+  --hair-2: rgba(0, 0, 0, .15);
+  --text: #161616;
+  --text-2: #3f3f3f;
+  --text-3: #595959;
+  --text-4: #666666;
+  --on: #161616;
+  --on-hover: #000;
+  --on-text: #fff;
+  --ok: #1a8a5b;
+  --sev-high: #c94a4a;
+  --sev-medium: #946000;
+  --blocked: #96410f;
+  --on-blocked: #ffffff;
+  --ok-bg: rgba(26, 138, 91, .12);
+  --warn-bg: rgba(217, 160, 40, .16);
+  --fail-bg: rgba(201, 74, 74, .10);
+  --blocked-bg: rgba(150, 65, 15, .10);
+  --ok-text: #14603f;
+  --warn-text: #6b4500;
+  --err-text: #b42323;
+  --ring: rgba(0, 0, 0, .85);
+  --focus: rgba(0, 0, 0, .14);
+  --scrim-2: rgba(20, 20, 20, .38);
+  --ok-word: var(--ok-text); --hold-word: var(--warn-text); --fail-word: var(--err-text);
+  --shadow-card: 0 0 0 1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06), 0 12px 28px -18px rgba(0, 0, 0, .3);
+  --shadow-lift: 0 16px 32px -18px rgba(0, 0, 0, .4);
+  --shadow-deep: 0 20px 48px -22px rgba(0, 0, 0, .4);
 }
 
-/* ---- focus, type, spacing, radius, size: one value under every theme ---- */
+/* ---- Weaver Web's role names, aliases of the unified tokens under either theme ---- */
 :root {
-  --focus: var(--accent);
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --type-title: 600 20.25px/1.3 var(--font-sans);
-  --type-pane-title: 600 15px/1.4 var(--font-sans);
-  --type-body: 400 15px/1.55 var(--font-sans);
-  --type-lede: 400 13.8px/1.5 var(--font-sans);
-  --type-nav: 400 13.8px/1.4 var(--font-sans);
-  --type-cell: 400 13.2px/1.45 var(--font-sans);
-  --type-label: 500 12.6px/1.4 var(--font-sans);
-  --type-id: 400 12.9px/1.5 var(--font-mono);
-  --type-pill: 400 11.7px/1.6 var(--font-mono);
-  --type-stage-numeral: 600 12.6px/1 var(--font-mono);
+  --panel: var(--surface);
+  --inset: var(--raise);
+  --line: var(--hair-2);
+  --line-soft: var(--hair);
+  --fg: var(--text);
+  --dim: var(--text-2);
+  --faint: var(--text-3);
+  --accent: var(--ring);
+  --accent-soft: var(--focus);
+  --hold: var(--sev-medium);
+  --fail: var(--sev-high);
+  --ok-soft: var(--ok-bg);
+  --hold-soft: var(--warn-bg);
+  --fail-soft: var(--fail-bg);
+}
+
+/* ---- type, spacing, radius, size: one value under either theme ---- */
+:root {
+  --font-sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --type-title: 600 30px/1.25 var(--font-sans);
+  --type-pane-title: 600 19px/1.3 var(--font-sans);
+  --type-prose: 400 18px/1.55 var(--font-sans);
+  --type-body: 400 17px/1.45 var(--font-sans);
+  --type-lede: 400 18px/1.55 var(--font-sans);
+  --type-nav: 400 16px/1.4 var(--font-sans);
+  --type-control: 400 16px/1.25 var(--font-sans);
+  --type-cell: 400 15px/1.45 var(--font-sans);
+  --type-label: 500 15px/1.4 var(--font-sans);
+  --type-caption: 400 14px/1.4 var(--font-sans);
+  --type-id: 400 15px/1.55 var(--font-mono);
+  --type-path: 400 14px/1.5 var(--font-mono);
+  --type-pill: 400 14px/1.2 var(--font-mono);
+  --type-terminal: 400 17px/1.5 var(--font-mono);
+  --type-stage-numeral: 600 14px/1 var(--font-mono);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -87,17 +189,22 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;
-  --radius-sm: 4px;
+  --gutter: 28px;
+  --grid-pitch: 24px;
+  --radius-sm: 12px;
   --radius-md: 10px;
   --radius-pill: 999px;
-  --masthead-h: 44px;
-  --rail-h: 40px;
-  --control-h: 32px;
+  --masthead-h: 52px;
+  --rail-h: 48px;
+  --control-h: 36px;
   --control-h-verb: 36px;
-  --content-w: 1180px;
-  --loop-left-w: 288px;
-  --loop-right-w: 360px;
-  --loop-left-w-narrow: 232px;
-  --loop-right-w-narrow: 288px;
-  --loop-strip-h: 232px;
+  --mark-h: 28px;
+  --text-w: 760px;
+  --content-w: 1320px;
+  --loop-left-w: 336px;
+  --loop-right-w: 400px;
+  --loop-left-w-narrow: 288px;
+  --loop-right-w-narrow: 320px;
+  --loop-strip-h: 260px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
 }

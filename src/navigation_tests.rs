@@ -824,10 +824,12 @@ async fn post_theme(app: &axum::Router, theme: &str, htmx: bool) -> axum::respon
 /// **The theme is chosen in the masthead and drawn by the server** (Spec
 /// 2.8; the Planner's brief of 2026-11-28, part 6): every page carries the
 /// drop-down at the masthead's right, with or without a session; a post
-/// keeps one of the six in the browser's cookie, or clears it for auto,
+/// keeps dark or light in the browser's cookie, or clears it for auto,
 /// answering htmx with a reload and the form alone with a redirect, and
 /// refusing any other value; and a page leaves the server with `data-theme`
-/// on its root and the choice selected, auto setting no attribute.
+/// on its root and the choice selected, auto setting no attribute. A
+/// stored older theme is drawn as the theme of its kind, and is never kept
+/// from a post.
 ///
 /// Perturbation: drop the layer's call from `script_policy`, and a page
 /// with the cookie leaves with no theme; keep any value posted, and the
@@ -841,7 +843,7 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
 
-    let answer = post_theme(&rig.app, "graphite", true).await;
+    let answer = post_theme(&rig.app, "light", true).await;
     assert_eq!(answer.status(), StatusCode::NO_CONTENT);
     assert_eq!(answer.headers()["hx-refresh"], "true");
     let cookie = answer.headers()[axum::http::header::SET_COOKIE]
@@ -850,7 +852,7 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
         .to_owned();
     assert_eq!(
         cookie,
-        "__Host-weaver_theme=graphite; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"
+        "__Host-weaver_theme=light; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"
     );
     let answer = post_theme(&rig.app, "auto", false).await;
     assert_eq!(answer.status(), StatusCode::SEE_OTHER);
@@ -861,7 +863,7 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
             .unwrap()
             .ends_with("Max-Age=0")
     );
-    for odd in ["Graphite", "solarized", "", "slate; Path=/x"] {
+    for odd in ["Light", "solarized", "", "dark; Path=/x", "slate", "paper"] {
         let answer = post_theme(&rig.app, odd, true).await;
         assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{odd}");
         assert!(
@@ -873,18 +875,19 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
     }
 
     let karl = format!("{ada}; __Host-weaver_theme=umber");
+    // umber, an older dark, is drawn as Dark.
     for uri in ["/agents", "/record", "/admin/persons", "/pair"] {
         let (status, headers, page) = send_as(&rig.app, "GET", uri, None, &karl).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {page}");
         assert!(
-            page.contains(r#"<html lang="en" data-theme="umber">"#),
+            page.contains(r#"<html lang="en" data-theme="dark">"#),
             "{uri}: {page}"
         );
         assert!(
-            page.contains(r#"<option value="umber" selected>Umber</option>"#),
+            page.contains(r#"<option value="dark" selected>Dark</option>"#),
             "{uri}: {page}"
         );
-        for other in ["auto", "slate", "graphite", "chalk", "mist", "paper"] {
+        for other in ["auto", "light"] {
             assert!(
                 !page.contains(&format!(r#"<option value="{other}" selected>"#)),
                 "{uri}: {other}"
@@ -918,9 +921,9 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
-        page.contains(r#"<html lang="en" data-theme="paper">"#)
-            && page.contains(r#"<option value="paper" selected>Paper</option>"#),
-        "a page without a session carries the choice: {page}"
+        page.contains(r#"<html lang="en" data-theme="light">"#)
+            && page.contains(r#"<option value="light" selected>Light</option>"#),
+        "a page without a session carries the choice, paper drawn as Light: {page}"
     );
     // A fragment carries neither the root nor the drop-down.
     let (_, _, fragment) = send_as(&rig.app, "GET", "/availability", None, &karl).await;

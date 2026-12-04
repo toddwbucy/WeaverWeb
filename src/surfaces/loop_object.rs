@@ -54,6 +54,7 @@ use crate::store::identity::is_agent_id;
 use crate::store::loop_object::{
     Card, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_name, scan,
 };
+use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
 use crate::surfaces::claude_code::{Seams, asked_then};
@@ -511,7 +512,19 @@ async fn landed(
             &first,
         )
         .await;
-    landed_answer(&store, &agent, &first, saved).await
+    // **A saved version is shown selected on the board** (act J3, child 3),
+    // so its panel, with its Test, is the page the save lands on.
+    match saved {
+        Ok(Saved::Done { .. }) => (
+            StatusCode::SEE_OTHER,
+            [(
+                header::LOCATION,
+                format!("/agents/{agent}/loop?object={object_id}#board"),
+            )],
+        )
+            .into_response(),
+        other => landed_answer(&store, &agent, &first, other).await,
+    }
 }
 
 async fn test(
@@ -611,7 +624,10 @@ async fn test(
             {
                 Ok(true) if state == TestState::Passed => (
                     StatusCode::SEE_OTHER,
-                    [(header::LOCATION, format!("/agents/{agent}/loop"))],
+                    [(
+                        header::LOCATION,
+                        format!("/agents/{agent}/loop?object={}#board", version.object_id),
+                    )],
                 )
                     .into_response(),
                 Ok(true) => (

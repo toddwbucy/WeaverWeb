@@ -142,6 +142,12 @@ pub enum Target<'a> {
     /// A version of an agent's loop object, by its own identity (`ob-`),
     /// for its save (Spec 6.3, migration `0046`).
     Object(&'a str),
+    /// A version of a drawn card, by its own identity (`dr-`), for its
+    /// save (Spec 6.3, migration `0049`).
+    Sketch(&'a str),
+    /// A move on the Loop page's board, by its row's own identity (`bp-`),
+    /// for the move (Spec 6.3, migration `0050`).
+    Place(&'a str),
 }
 
 impl Target<'_> {
@@ -162,6 +168,8 @@ impl Target<'_> {
             Target::Ask(_) => "ask",
             Target::Loop(_) => "loop",
             Target::Object(_) => "object",
+            Target::Sketch(_) => "sketch",
+            Target::Place(_) => "place",
         }
     }
 
@@ -180,7 +188,9 @@ impl Target<'_> {
             | Target::SshKey(id)
             | Target::Ask(id)
             | Target::Loop(id)
-            | Target::Object(id) => Some(id),
+            | Target::Object(id)
+            | Target::Sketch(id)
+            | Target::Place(id) => Some(id),
         }
     }
 }

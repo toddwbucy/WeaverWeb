@@ -386,7 +386,8 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 /// **The page holds no form and no script that saves**: inside its main,
 /// the one form is Apply and reload, today's reload route, and no htmx
 /// write, where Claude Code's switch is off, and where it is on the strip's
-/// five asks stand beside it and nothing else; the page's scripts are the site's htmx and the board's module,
+/// five asks stand beside it and nothing else, and on Talk to the agent's
+/// tab with gate-con connected the turn's composer and nothing else; the page's scripts are the site's htmx and the board's module,
 /// neither inline; today's panes are one plain
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
@@ -487,6 +488,28 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
         assert!(!main.contains(write), "{write}: {main}");
     }
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
+
+    // **On Talk to the agent's tab**, with gate-con connected, the turn's
+    // composer stands beside Apply and reload (act J4, child 2): a turn,
+    // which writes no loop, and nothing else.
+    let mut gate = crate::verbs_tests::dial_gate(&o).await;
+    let page = grid(&o, &o.ada_session, "?strip=talk").await;
+    let main = main_of(&page);
+    let turn = format!("/agents/{}/turn", o.karl);
+    assert_eq!(
+        members(main, "<form ", "action=\""),
+        [reload.as_str(), turn.as_str()],
+        "{main}"
+    );
+    for posted in members(main, "<form ", "hx-post=\"") {
+        assert!(posted.is_empty() || posted == turn, "{posted}");
+    }
+    while let Some(frame) = gate.recv().await {
+        assert!(
+            !matches!(frame, crate::link::frames::ToClient::Turn { .. }),
+            "a page's load places no turn"
+        );
+    }
 }
 
 /// Each `<form` tag's member `name`, or empty where it has none.

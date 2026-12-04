@@ -90,11 +90,33 @@
     Claude Code's tab, where the switch is on and for an admin, posts each
     ask to Claude Code's own routes through htmx, its answer drawn in the
     log's row for it (the run, or the drafts folder), or as the answer's
-    page without htmx. A page's load asks nothing. -#}
+    page without htmx. Talk to the agent's tab, where the person's grants
+    carry turn and gate-con is connected, places a turn through the
+    reading surface's own route, its answer drawn in the tab's row as the
+    agent page draws it, its text in no record. A page's load asks
+    nothing. -#}
 <section class="loop-strip" id="strip" aria-label="Claude Code and the agent">
   <nav class="strip-tabs" aria-label="The strip's tabs"><a href="{{ strip.claude_href }}"{% if !strip.talk %} class="here" aria-current="page"{% endif %}>Claude Code</a><a href="{{ strip.talk_href }}"{% if strip.talk %} class="here" aria-current="page"{% endif %}>Talk to the agent</a><span class="source">{% if strip.talk %}the gate, as a turn{% else %}weaver-claude and weaver-wire-test{% endif %}</span></nav>
   {%- if strip.talk %}
-  <ol class="strip-log"><li><b>the agent</b><span class="note read">{{ strip.talk_said }}</span></li></ol>
+  {%- if let Some(said) = strip.talk_said %}
+  <ol class="strip-log"><li><b>the agent</b><span class="note read">{{ said }}</span></li></ol>
+  {%- else %}
+  <ol class="strip-log">
+    <li><b>the agent</b><div>
+      {%- if let Some(shared) = strip.shared %}
+      <p class="note read">{{ shared }}</p>
+      {%- endif %}
+      <div class="asked" id="talk-asked">
+        <p class="asking note read" role="status">Placing the turn through gate-con: its answer is drawn here within the page's wait of {{ strip.wait }} s.</p>
+        <div class="answer" id="talk-answer" aria-live="polite"></div>
+      </div>
+    </div></li>
+  </ol>
+  <form method="post" action="/agents/{{ agent_id }}/turn" class="strip-compose" hx-post="/agents/{{ agent_id }}/turn" hx-target="#talk-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#talk-asked">
+    <textarea name="text" rows="2" required aria-label="Your turn to the agent"></textarea>
+    <button type="submit" class="verb primary">Place the turn</button>
+  </form>
+  {%- endif %}
   {%- else if let Some(said) = strip.said %}
   <ol class="strip-log"><li><b>Claude Code</b><span class="note read">{{ said }}</span></li></ol>
   {%- else %}

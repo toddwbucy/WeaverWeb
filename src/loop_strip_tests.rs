@@ -8,20 +8,30 @@
 //! routes; with the switch off it says so, and for any other person it
 //! says why, with no form. A page's load asks nothing, every answer lands
 //! in a row the strip holds, and a send from the strip is the panel's
-//! send, recorded. Today's panes hold no strip. The services are fakes at
-//! their sockets.
+//! send, recorded. Today's panes hold no strip. Talk to the agent's tab
+//! (act J4, child 2) holds the turn's composer where the person's grants
+//! carry `turn` and gate-con is connected, else why not; a turn from it is
+//! the reading surface's turn, its answer drawn in the tab's row and its
+//! text in no record. The services are fakes at their sockets.
 
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 
-use crate::admin_tests::send_as;
+use crate::admin_tests::{send_as, signed_in};
 use crate::claude::client::Client;
 use crate::claude_code_tests::{Fake, panel_answers, post_form, tested_answers};
 use crate::host;
+use crate::link::frames::FromClient;
 use crate::loop_tests::decoded;
-use crate::surfaces::loop_grid::{STRIP_NOT_ADMIN, STRIP_OFF, TALK_NOT_YET};
-use crate::verbs_tests::{Operated, operated};
+use crate::passkeys_tests::authenticator;
+use crate::surfaces::loop_grid::{
+    STRIP_NOT_ADMIN, STRIP_OFF, TALK_NO_GATE, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED,
+    talk_said,
+};
+use crate::verbs_tests::{
+    Operated, SAID, assert_fragment, close, dial_gate, operated, place_hx, take_turn, wait_records,
+};
 
 /// The rig, ada holding admin and operator on karl, bea operator alone.
 async fn rigged() -> Option<Operated> {
@@ -149,9 +159,9 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
 }
 
 /// **The strip's tabs are links**: Claude Code's is shown by default, the
-/// query member `strip=talk` shows Talk to the agent's, which says it comes
-/// in a later act and holds no form, and each tab's link keeps the selected
-/// object.
+/// query member `strip=talk` shows Talk to the agent's, which with no
+/// gate-con connected says so and holds no form, and each tab's link keeps
+/// the selected object.
 ///
 /// Perturbation: read no `strip` member, and the page asked for Talk to the
 /// agent shows Claude Code's tab.
@@ -184,8 +194,8 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
         )),
         "{page}"
     );
-    assert!(page.contains(TALK_NOT_YET), "{page}");
-    assert!(!holds_a_form(&page), "{page}");
+    assert!(page.contains(TALK_NOT_CONNECTED), "{page}");
+    assert!(!holds_a_form(&page) && !page.contains("/turn\""), "{page}");
 
     let object = "ob-0000000000000001";
     let (_, _, page) = send_as(
@@ -304,4 +314,135 @@ async fn a_send_from_the_strip_is_the_panels_send() {
             .any(|(_, outcome)| outcome.as_deref() == Some("ok")),
         "{rows:?}"
     );
+}
+
+/// The opening tag of the strip's turn form on agent `karl`'s grid page.
+fn turn_tag<'p>(page: &'p str, karl: &str) -> Option<&'p str> {
+    let from = page.find(&format!(
+        "<form method=\"post\" action=\"/agents/{karl}/turn\""
+    ))?;
+    let to = from + page[from..].find('>').expect("the tag's end");
+    Some(&page[from..to])
+}
+
+/// **Why Talk to the agent's tab holds no composer**, in the agent page's
+/// order (Spec 2.13): gate-con not made first, then no `turn`, then
+/// gate-con not connected; with all three met, the composer.
+#[test]
+fn the_talk_tabs_reasons_take_the_agent_pages_order() {
+    assert_eq!(talk_said(true, false, false), Some(TALK_NO_GATE));
+    assert_eq!(talk_said(true, true, true), Some(TALK_NO_GATE));
+    assert_eq!(talk_said(false, false, true), Some(TALK_NOT_CARRIED));
+    assert_eq!(talk_said(false, false, false), Some(TALK_NOT_CARRIED));
+    assert_eq!(talk_said(false, true, false), Some(TALK_NOT_CONNECTED));
+    assert_eq!(talk_said(false, true, true), None);
+}
+
+/// **Talk to the agent's tab holds the turn's composer** where the
+/// person's grants carry `turn` and gate-con is connected, whatever the
+/// admin grant and whatever Claude Code's switch: its form posts to the
+/// agent's turn route and its answer lands in the tab's own row. An
+/// observer, whose grant carries no `turn`, is told why and given no form;
+/// the shared-conversation note stands only where a second enabled person
+/// holds `turn`.
+///
+/// Perturbations: draw the composer whatever the person's grants, and the
+/// observer's page holds the form; draw the shared note whatever the
+/// holders, and the lone holder's page carries it.
+#[tokio::test]
+async fn the_talk_tab_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let uri = format!("/agents/{}/loop?strip=talk", o.karl);
+    let page_as = |session: String| {
+        let (app, uri) = (o.rig.app.clone(), uri.clone());
+        async move {
+            let (status, _, page) = send_as(&app, "GET", &uri, None, &session).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            decoded(&page)
+        }
+    };
+    let page = page_as(o.bea_session.clone()).await;
+    assert!(page.contains(TALK_NOT_CONNECTED), "no gate-con: {page}");
+    assert!(turn_tag(&page, &o.karl).is_none(), "{page}");
+
+    let _gate = dial_gate(&o).await;
+    let page = page_as(o.bea_session.clone()).await;
+    let tag = turn_tag(&page, &o.karl).unwrap_or_else(|| panic!("the composer: {page}"));
+    assert!(
+        tag.contains(&format!("hx-post=\"/agents/{}/turn\"", o.karl))
+            && tag.contains("hx-target=\"#talk-answer\"")
+            && tag.contains("hx-indicator=\"#talk-asked\""),
+        "{tag}"
+    );
+    assert!(page.contains("id=\"talk-answer\""), "{page}");
+    assert!(page.contains("name=\"text\""), "{page}");
+    assert!(!page.contains(TALK_SHARED), "one holder: no note: {page}");
+    assert!(
+        !holds_a_form(&page),
+        "no Claude Code form on this tab: {page}"
+    );
+
+    let s = o.rig.store().clone();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = page_as(cara_session).await;
+    assert!(page.contains(TALK_NOT_CARRIED), "{page}");
+    assert!(turn_tag(&page, &o.karl).is_none(), "{page}");
+
+    let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = page_as(o.bea_session.clone()).await;
+    assert!(page.contains(TALK_SHARED), "two holders: the note: {page}");
+    assert!(turn_tag(&page, &o.karl).is_some(), "{page}");
+}
+
+/// **A turn from the strip is the agent's turn**: posted as the tab posts
+/// it, through htmx, it reaches gate-con as a turn frame carrying the text,
+/// its answer is a fragment for the tab's row drawing the agent's answer,
+/// and its records, the first and the outcome, hold nothing of the text. Nothing is saved: the
+/// loop's head is as it was.
+#[tokio::test]
+async fn a_turn_from_the_strip_is_the_agents_turn() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    let head = o
+        .rig
+        .store()
+        .loop_head(&o.karl.parse::<crate::store::AgentId>().unwrap())
+        .await
+        .unwrap()
+        .map(|h| h.sha256);
+    let placed = place_hx(&o.rig, &o.bea_session, &o.karl, SAID);
+    let (id, text) = take_turn(&mut gate).await;
+    assert_eq!(text, SAID);
+    gate.send(FromClient::Turn {
+        id,
+        close: Some(close("answered", Some("a reply"), None, None)),
+        error: None,
+    })
+    .await;
+    let (status, _, body) = placed.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(
+        decoded(&body).contains("the agent's answer") && body.contains("a reply"),
+        "{body}"
+    );
+    assert!(!body.contains(SAID), "{body}");
+    let records = wait_records(&o, "the first record and its outcome", |r| r.len() == 2).await;
+    assert!(records.iter().all(|r| r.action == "turn"), "{records:#?}");
+    assert!(!format!("{records:?}").contains(SAID), "{records:#?}");
+    let after = o
+        .rig
+        .store()
+        .loop_head(&o.karl.parse::<crate::store::AgentId>().unwrap())
+        .await
+        .unwrap()
+        .map(|h| h.sha256);
+    assert_eq!(head, after, "a turn saves no loop");
 }

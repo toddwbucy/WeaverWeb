@@ -1711,7 +1711,7 @@ pub(crate) fn ask_hx(
 }
 
 /// A turn placed from the page through htmx, its request its own task.
-fn place_hx(
+pub(crate) fn place_hx(
     rig: &Rig,
     session: &str,
     agent: &str,

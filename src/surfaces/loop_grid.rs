@@ -26,10 +26,14 @@
 //!   for a person holding the admin grant, holds the composer and the two
 //!   rows its answers land in, each form posting to Claude Code's own
 //!   routes (`claude_code_pages`) through the one ask core; for anyone
-//!   else it says why it holds no form.
+//!   else it says why it holds no form. Talk to the agent's tab (act J4,
+//!   child 2) is the test prompt through the gate: where the person's
+//!   grants carry `turn` and gate-con is connected, the turn's composer,
+//!   posting to the reading surface's own turn route, its answer drawn in
+//!   the tab's row; else why not.
 //!
-//! **Nothing here saves the loop**: the page's forms are Apply and reload
-//! and the strip's asks, none of which writes the loop, and today's panes,
+//! **Nothing here saves the loop**: the page's forms are Apply and reload,
+//! the strip's asks and a turn, none of which writes the loop, and today's panes,
 //! where the wire file, the objects, Install and Read back stand, are one
 //! plain link away at `loop_page::PANES_PATH`.
 
@@ -55,9 +59,45 @@ pub const PROMPT_NOT_YET: &str = "The system prompt arrives with WeaverAgent's a
 pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding the admin grant.";
 /// What Claude Code's tab says where the switch is off.
 pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
-/// What Talk to the agent's tab says until its act.
-pub const TALK_NOT_YET: &str =
-    "Talk to the agent, the test prompt through the gate, comes to this strip in a later act.";
+/// Why Talk to the agent's tab holds no composer: the agent's gate-con is
+/// not made yet, in the agent page's words.
+pub const TALK_NO_GATE: &str = "No turn: gate-con is created at the loop's install.";
+/// Why: the person's grants on the agent carry no `turn`.
+pub const TALK_NOT_CARRIED: &str =
+    "Talk to the agent is for a person whose roles carry turn on this agent.";
+/// Why: gate-con is not connected.
+pub const TALK_NOT_CONNECTED: &str =
+    "No turn: gate-con is not connected, so the agent takes no turn now.";
+/// **The shared-conversation note** (Spec 2.13), where more than one
+/// enabled person holds `turn` on the agent, in the agent page's words.
+pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
+
+/// **Why Talk to the agent's tab holds no composer**, or `None` where it
+/// holds one, in the agent page's order (Spec 2.13): an agent whose
+/// gate-con is not made yet, then grants carrying no `turn`, then gate-con
+/// not connected. Presentation alone: the turn's route checks everything
+/// again.
+pub(crate) fn talk_said(admin_alone: bool, carried: bool, connected: bool) -> Option<&'static str> {
+    if admin_alone {
+        Some(TALK_NO_GATE)
+    } else if !carried {
+        Some(TALK_NOT_CARRIED)
+    } else if !connected {
+        Some(TALK_NOT_CONNECTED)
+    } else {
+        None
+    }
+}
+
+/// What the page knows of the agent's turns, for Talk to the agent's tab.
+struct Turns {
+    admin_alone: bool,
+    carried: bool,
+    connected: bool,
+    shared: bool,
+    /// The page's wait for an answer, the silence bound, in seconds.
+    wait: u64,
+}
 /// The deployment record for a person without the admin grant.
 pub const RECORD_NOT_ADMIN: &str = "The deployment record is for a person holding the admin grant.";
 /// The deployment record where no tuple is confirmed.
@@ -210,14 +250,20 @@ struct Strip {
     talk_href: String,
     /// Why Claude Code's tab holds no form, where it holds none.
     said: Option<&'static str>,
-    talk_said: &'static str,
+    /// Why Talk to the agent's tab holds no composer, where it holds none.
+    talk_said: Option<&'static str>,
+    /// The shared-conversation note, beside the composer where it stands.
+    shared: Option<&'static str>,
+    wait: u64,
     message_bound: usize,
 }
 
 impl Strip {
     /// The strip for this page: `on` the switch, `admin` whether the person
-    /// holds the admin grant, `query` the page's own.
-    fn of(page: &str, query: Option<&str>, on: bool, admin: bool) -> Strip {
+    /// holds the admin grant, `turns` what the page knows of the agent's
+    /// turns, `query` the page's own.
+    fn of(page: &str, query: Option<&str>, on: bool, admin: bool, turns: &Turns) -> Strip {
+        let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
         let object = selected_of(query);
         let claude_href = match object {
             Some(id) => format!("{page}?object={id}#strip"),
@@ -238,7 +284,9 @@ impl Strip {
             } else {
                 None
             },
-            talk_said: TALK_NOT_YET,
+            shared: (talk_said.is_none() && turns.shared).then_some(TALK_SHARED),
+            talk_said,
+            wait: turns.wait,
             message_bound: crate::claude::run::MESSAGE_BOUND,
         }
     }
@@ -420,6 +468,20 @@ pub(crate) async fn page(
         ),
     };
     let (mark_class, mark) = mark_said(row.load_state.as_deref());
+    // **The turn's composer** where the person's grants carry `turn` and
+    // gate-con is connected, and the shared-conversation note by the
+    // grants page's own query, as the agent page reads them (Spec 2.13).
+    let shared = match store.shared_turn().await {
+        Ok(shared) => shared.iter().any(|a| a == id.as_str()),
+        Err(e) => return fault(e),
+    };
+    let turns = Turns {
+        admin_alone: row.admin_alone(),
+        carried: granted.contains("turn"),
+        connected: row.gate.connected,
+        shared,
+        wait: seams.asker.silence().as_secs(),
+    };
     let page = GridPage {
         here: "agents",
         who: session.name,
@@ -440,7 +502,13 @@ pub(crate) async fn page(
         prompt_said: PROMPT_NOT_YET,
         board,
         board_aria,
-        strip: Strip::of(&page_href, query.as_deref(), seams.cfg.claude_code, admin),
+        strip: Strip::of(
+            &page_href,
+            query.as_deref(),
+            seams.cfg.claude_code,
+            admin,
+            &turns,
+        ),
         rows,
         objects_said,
         panel,

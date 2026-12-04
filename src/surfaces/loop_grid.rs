@@ -1,5 +1,5 @@
 //! conforms: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
-//! conforms: web-the-loop-page-in-its-grid-saves-nothing
+//! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-an-object-is-selected-by-its-query-member
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2; the design system's
@@ -17,37 +17,52 @@
 //!   prompt's box, read only until WeaverAgent's act 5; the pieces.
 //! - **The board**, laid out by `surfaces::loop_board` and drawn by the
 //!   server as SVG: the objects of the assembly that made the saved head,
-//!   in calling order, each a link that selects it.
+//!   in calling order, then each saved object it does not name (act J3,
+//!   child 3), each a link that selects it.
 //! - **The right column**: the objects table, and the panel of the object
-//!   the query member `object` names, where it is one of the board's.
+//!   the query member `object` names, where it is one of the board's. A
+//!   drawn card (act J3, child 1), a card declared before any Python, is a
+//!   row of the board and of the table, dashed and marked no code yet; its
+//!   panel shows its card and, for a person holding `operator`, the form
+//!   that saves its next version. With nothing selected, the panel offers
+//!   that person the form that draws a new one. Each form posts to
+//!   `loop_sketch::SKETCHES_PATH`. Where the switch is on, for a person
+//!   holding `operator` and the admin grant, a selected item's panel saves
+//!   Claude Code's drafts as it with its card, and an object's runs its
+//!   latest version's Test (act J3, child 3); under the table, Assemble
+//!   stands for a person holding `operator`, in the board's order.
 //! - **The bottom strip** (act J4): two tabs, Claude Code and Talk to the
 //!   agent, each a link carrying the query member `strip`, so a tab is
 //!   chosen with no script. Claude Code's tab, where the switch is on and
 //!   for a person holding the admin grant, holds the composer and the two
 //!   rows its answers land in, each form posting to Claude Code's own
-//!   routes (`claude_code_pages`) through the one ask core; for anyone
+//!   routes (`claude_code_pages`) through the one ask core, the composer
+//!   tied to the selected object's card (act J3, child 3); for anyone
 //!   else it says why it holds no form. Talk to the agent's tab (act J4,
 //!   child 2) is the test prompt through the gate: where the person's
 //!   grants carry `turn` and gate-con is connected, the turn's composer,
 //!   posting to the reading surface's own turn route, its answer drawn in
 //!   the tab's row; else why not.
 //!
-//! **Nothing here saves the loop**: the page's forms are Apply and reload,
-//! the strip's asks and a turn, none of which writes the loop, and today's panes,
-//! where the wire file, the objects, Install and Read back stand, are one
-//! plain link away at `loop_page::PANES_PATH`.
+//! **Assemble alone writes the loop here**: the page's other forms are
+//! Apply and reload, the strip's asks, a turn, the drawing form, and an
+//! object's Test and the drafts' save, none of which writes the loop; no
+//! form posts the loop's text. Today's panes, where the wire file, Install
+//! and Read back stand, are one plain link away at `loop_page::PANES_PATH`.
 
 use askama::Template;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::store::Store;
-use crate::store::loop_object::LoopObject;
+use crate::store::loop_object::{ASKS, Card, LoopObject};
+use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
-    Board, Made, NONE_SAVED, Placed, SAVED_AS_TEXT, lay_out, symbol_said,
+    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, symbol_said,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
+use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, not_found, readable, when};
 use crate::surfaces::setup::{RailStep, loop_rail};
 
@@ -107,6 +122,94 @@ pub const PANEL_NONE: &str =
     "Select an object on the board or in the table to see its legs, hash, test and Python.";
 /// The panel where the query names no object of the board.
 pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.";
+/// **What the drawing form says**, for a person holding `operator`.
+pub const DRAW_SAID: &str = "Draw an object: declare its card first, its symbol, its two ends and its legs. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
+/// What a drawn card's panel says of its code.
+pub const SKETCH_NO_CODE: &str = "No code yet: this card was drawn before any Python. Its object is saved from Claude Code's drafts under its name.";
+/// **Why a panel holds no draft's save** where the switch is on (act J3,
+/// child 3): the save reads Claude Code's drafts, an ask of the admin's,
+/// and writes the object, a save of the operator's.
+pub const SAVE_DRAFT_NEEDS: &str = "Saving Claude Code's drafts as this object is for a person holding operator on the agent and the admin grant.";
+/// What a draft's save says, above its one field.
+pub const SAVE_DRAFT_SAID: &str = "Saves the drafts folder's pair, name.py and test_name.py, as this object's next version with the card shown here. Naming the run that wrote them records the prompt it ran under.";
+/// **What the Assemble form says** (act J3, child 3).
+pub const ASSEMBLE_SAID: &str = "Assemble builds one wire file from each named object's latest version, in this order, and saves it as the loop's next version. It starts as the board's order, the assembly's objects in calling order and then the objects it does not name, each whose latest version has passed its test.";
+/// **The flow symbols the form offers**: each card word and its words.
+const SYMBOLS: [(&str, &str); 3] = [
+    ("process", "process"),
+    ("decision", "decision, a branch inside its Python"),
+    ("in_out", "in or out"),
+];
+/// The staged parts an end may name, beside the objects and drawn cards.
+const PARTS: [&str; 4] = ["gate", "decoder", "state", "trace"];
+
+/// **The form that saves a drawn card**: a new one, its name free and its
+/// version 0, or the next version of one, its name fixed.
+struct DrawForm {
+    name: String,
+    fixed: bool,
+    symbol: &'static str,
+    from: String,
+    to: String,
+    legs: String,
+    version: i32,
+}
+
+impl DrawForm {
+    fn new() -> DrawForm {
+        DrawForm {
+            name: String::new(),
+            fixed: false,
+            symbol: "process",
+            from: String::new(),
+            to: String::new(),
+            legs: String::new(),
+            version: 0,
+        }
+    }
+
+    fn of(sketch: &Sketch) -> DrawForm {
+        DrawForm {
+            name: sketch.name.clone(),
+            fixed: true,
+            symbol: sketch.card.symbol.word(),
+            from: sketch.card.from.clone(),
+            to: sketch.card.to.clone(),
+            legs: legs_said(&sketch.card).join("\n"),
+            version: sketch.version,
+        }
+    }
+}
+
+/// A card's legs as the form writes them, one a line.
+fn legs_said(card: &Card) -> Vec<String> {
+    card.legs
+        .iter()
+        .map(|l| {
+            format!(
+                "{} | {} | {} | {} | {}",
+                l.when, l.verb, l.noun, l.ask, l.keeps
+            )
+        })
+        .collect()
+}
+
+/// **A drawn card's panel**: its card, and the form for its next version
+/// where the person holds `operator`.
+struct SketchPanel {
+    name: String,
+    symbol: &'static str,
+    sketch_id: String,
+    version: i32,
+    from: String,
+    to: String,
+    legs: Vec<String>,
+    saved: String,
+    /// The draft's save as its first object, version 0, as a panel's
+    /// stands.
+    save: Option<SaveDraft>,
+    save_said: Option<&'static str>,
+}
 
 /// One row of the objects table.
 struct ObjectRow {
@@ -116,6 +219,8 @@ struct ObjectRow {
     asks: String,
     test: &'static str,
     test_class: &'static str,
+    /// A saved object the head's assembly does not name.
+    loose: bool,
 }
 
 /// **The selected object's panel**: its legs, its hash, its test and its
@@ -133,6 +238,61 @@ struct Panel {
     tested: String,
     python: String,
     version_1: Option<&'static str>,
+    /// Whether the head's assembly names it (act J3, child 3).
+    assembled: bool,
+    /// Its latest version and that version's test, where a later version
+    /// than the one drawn was saved since the assembly.
+    newer: Option<String>,
+    /// Where its latest version's test is run, where the switch is on for
+    /// a person holding operator and the admin grant.
+    test_href: Option<String>,
+    /// The draft's save, as [`test_href`](Panel::test_href) stands.
+    save: Option<SaveDraft>,
+    /// Why no save stands, where the switch is on.
+    save_said: Option<&'static str>,
+}
+
+/// **The save of Claude Code's drafts as the selected object** (act J3,
+/// child 3): the card it saves with, the selected object's latest or the
+/// drawn card's, and the version read, its head's or 0 for a name no
+/// object bears. A plain form to `POST /agents/{agent}/loop/objects`.
+struct SaveDraft {
+    name: String,
+    symbol: &'static str,
+    from: String,
+    to: String,
+    legs: String,
+    version: i32,
+}
+
+impl SaveDraft {
+    fn of(name: &str, card: &Card, version: i32) -> SaveDraft {
+        SaveDraft {
+            name: name.to_owned(),
+            symbol: card.symbol.word(),
+            from: card.from.clone(),
+            to: card.to.clone(),
+            legs: legs_said(card).join("\n"),
+            version,
+        }
+    }
+}
+
+/// **The Assemble form on the board** (act J3, child 3): the loop's head
+/// version read, the names in the board's order whose latest version
+/// passed, one a line, and the names left out for no pass.
+struct AssembleView {
+    version: i32,
+    order: String,
+    left_out: String,
+}
+
+/// **The strip's tie to the selection** (act J3, child 3): the selected
+/// object's or drawn card's name and its card's text, carried by the
+/// composer and sent with the message.
+struct Tie {
+    name: String,
+    card: String,
 }
 
 #[derive(Template)]
@@ -162,6 +322,30 @@ struct GridPage {
     objects_said: String,
     panel: Option<Panel>,
     panel_said: &'static str,
+    sketch_panel: Option<SketchPanel>,
+    /// The drawing form, where the person holds `operator` and either no
+    /// object is selected or a drawn card is.
+    draw: Option<DrawForm>,
+    draw_said: &'static str,
+    sketch_no_code: &'static str,
+    /// One turn's trace template (act J5), and its rows' words.
+    template: loop_template::Template,
+    template_opens: &'static str,
+    template_closes: &'static str,
+    template_said: &'static str,
+    save_draft_said: &'static str,
+    assemble: Option<AssembleView>,
+    assemble_said: &'static str,
+    /// **The script's hooks on the board**, a person holding `operator`'s
+    /// alone: where a move is sent, and the page's own address, from which
+    /// the script re-reads the board after a move. Presentation alone: the
+    /// move checks the grant again.
+    place_href: Option<String>,
+    page_href: String,
+    symbols: &'static [(&'static str, &'static str)],
+    asks: String,
+    /// What an end may name: the staged parts, the objects and the cards.
+    ends: Vec<String>,
 }
 
 /// **The maintenance mark**, from the register row's load state: an agent
@@ -256,13 +440,22 @@ struct Strip {
     shared: Option<&'static str>,
     wait: u64,
     message_bound: usize,
+    /// The composer's tie to the selection, where the composer stands.
+    tie: Option<Tie>,
 }
 
 impl Strip {
     /// The strip for this page: `on` the switch, `admin` whether the person
     /// holds the admin grant, `turns` what the page knows of the agent's
     /// turns, `query` the page's own.
-    fn of(page: &str, query: Option<&str>, on: bool, admin: bool, turns: &Turns) -> Strip {
+    fn of(
+        page: &str,
+        query: Option<&str>,
+        on: bool,
+        admin: bool,
+        turns: &Turns,
+        tie: Option<Tie>,
+    ) -> Strip {
         let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
         let object = selected_of(query);
         let claude_href = match object {
@@ -288,6 +481,7 @@ impl Strip {
             talk_said,
             wait: turns.wait,
             message_bound: crate::claude::run::MESSAGE_BOUND,
+            tie: if on && admin { tie } else { None },
         }
     }
 }
@@ -367,9 +561,21 @@ pub(crate) async fn page(
             (Some(_), None) => Made::Text,
             (None, None) => Made::Unsaved,
         };
-        Ok::<_, anyhow::Error>((head, made, objects, setup, confirmed))
+        let sketches = store.sketch_heads(&id).await?;
+        let places = store.places(&id).await?;
+        // **Every object at its head** with its test (act J3, child 3):
+        // the version a save reads and Assemble takes.
+        let mut heads: Vec<(LoopObject, bool, String)> = Vec::new();
+        for object in store.object_heads(&id).await? {
+            let (last, passed) = store.object_tested(&object.object_id).await?;
+            let tested = tested_said(last.as_ref(), passed.as_ref());
+            heads.push((object, passed.is_some(), tested));
+        }
+        Ok::<_, anyhow::Error>((
+            head, made, objects, setup, confirmed, sketches, places, heads,
+        ))
     };
-    let (head, made, objects, setup, confirmed) = match read.await {
+    let (head, made, objects, setup, confirmed, sketches, places, heads) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -377,9 +583,26 @@ pub(crate) async fn page(
     let reload = reload_view(operator, &granted, &row);
     let page_href = format!("/agents/{agent}/loop");
     let selected = selected_of(query.as_deref());
-    let placed: Vec<Placed<'_>> = objects
+    // **The board's objects** (act J3, child 3): the assembly's in calling
+    // order, then each object it does not name at its head, by name, so a
+    // drawn card's object stands on the board once saved.
+    let shown: Vec<(&LoopObject, bool, &str, bool)> = objects
         .iter()
-        .map(|(o, passed, _)| Placed {
+        .map(|(o, passed, tested)| (o, *passed, tested.as_str(), true))
+        .chain(
+            heads
+                .iter()
+                .filter(|(h, _, _)| !objects.iter().any(|(o, _, _)| o.name == h.name))
+                .map(|(o, passed, tested)| (o, *passed, tested.as_str(), false)),
+        )
+        .collect();
+    let head_of = |name: &str| heads.iter().find(|(h, _, _)| h.name == name);
+    let on = seams.cfg.claude_code;
+    let drafts = on && admin && operator;
+    let save_said = (on && !drafts).then_some(SAVE_DRAFT_NEEDS);
+    let placed: Vec<Placed<'_>> = shown
+        .iter()
+        .map(|(o, passed, _, assembled)| Placed {
             object_id: &o.object_id,
             name: &o.name,
             symbol: o.card.symbol,
@@ -387,16 +610,30 @@ pub(crate) async fn page(
             to: &o.card.to,
             sha256: &o.sha256,
             passed: *passed,
+            assembled: *assembled,
         })
         .collect();
     let decoder = confirmed
         .as_ref()
         .map(|c| c.tuple.decoder.choice.clone())
         .unwrap_or_else(|| "staged part".to_owned());
-    let board = lay_out(&placed, made, &decoder, selected, &page_href);
-    let rows = objects
+    let sketched: Vec<Sketched<'_>> = sketches
         .iter()
-        .map(|(o, passed, _)| {
+        .map(|k| Sketched {
+            sketch_id: &k.sketch_id,
+            name: &k.name,
+            symbol: k.card.symbol,
+            from: &k.card.from,
+            to: &k.card.to,
+        })
+        .collect();
+    let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
+    let board = lay_out(
+        &placed, &sketched, &spots, made, &decoder, selected, &page_href,
+    );
+    let rows = shown
+        .iter()
+        .map(|(o, passed, _, assembled)| {
             let mut asks: Vec<&str> = Vec::new();
             for leg in &o.card.legs {
                 if !asks.contains(&leg.ask.as_str()) {
@@ -410,14 +647,39 @@ pub(crate) async fn page(
                 asks: asks.join(", "),
                 test: if *passed { "passed" } else { "not passed" },
                 test_class: if *passed { "ok" } else { "hold" },
+                loose: !*assembled,
             }
         })
+        .chain(sketches.iter().map(|k| {
+            let mut asks: Vec<&str> = Vec::new();
+            for leg in &k.card.legs {
+                if !asks.contains(&leg.ask.as_str()) {
+                    asks.push(&leg.ask);
+                }
+            }
+            ObjectRow {
+                name: k.name.clone(),
+                href: format!("{page_href}?object={}#board", k.sketch_id),
+                symbol: symbol_said(k.card.symbol),
+                asks: asks.join(", "),
+                test: NO_CODE_YET,
+                test_class: "hold",
+                loose: false,
+            }
+        }))
         .collect();
     let panel = selected.and_then(|sel| {
-        objects
+        shown
             .iter()
-            .find(|(o, _, _)| o.object_id == sel)
-            .map(|(o, _, tested)| Panel {
+            .find(|(o, _, _, _)| o.object_id == sel)
+            .map(|(o, _, tested, assembled)| {
+                // The latest version, which a save reads and a test runs.
+                let (latest, _, latest_tested) = head_of(&o.name)
+                    .map(|(h, p, t)| (h, *p, t.as_str()))
+                    .unwrap_or((o, false, tested));
+                (o, tested, *assembled, latest, latest_tested)
+            })
+            .map(|(o, tested, assembled, latest, latest_tested)| Panel {
                 name: o.name.clone(),
                 symbol: symbol_said(o.card.symbol),
                 object_id: o.object_id.clone(),
@@ -436,16 +698,108 @@ pub(crate) async fn page(
                     })
                     .collect(),
                 sha256: o.sha256.clone(),
-                tested: tested.clone(),
+                tested: tested.to_string(),
                 python: o.python.clone(),
                 version_1: (o.card.contract_version() == 1)
                     .then_some(super::loop_page::VERSION_1_MARK),
+                assembled,
+                newer: (latest.version != o.version).then(|| {
+                    format!(
+                        "Version {}, saved since the loop was assembled, is its latest: {}",
+                        latest.version, latest_tested
+                    )
+                }),
+                test_href: drafts
+                    .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
+                save: drafts.then(|| SaveDraft::of(&o.name, &latest.card, latest.version)),
+                save_said,
             })
     });
-    let panel_said = match (selected, &panel) {
-        (Some(_), None) => PANEL_NOT_ON_BOARD,
+    let sketch = selected.and_then(|sel| sketches.iter().find(|k| k.sketch_id == sel));
+    let sketch_panel = sketch.map(|k| SketchPanel {
+        name: k.name.clone(),
+        symbol: symbol_said(k.card.symbol),
+        sketch_id: k.sketch_id.clone(),
+        version: k.version,
+        from: k.card.from.clone(),
+        to: k.card.to.clone(),
+        legs: legs_said(&k.card),
+        saved: format!("by {}, {}", k.saved_by, when(k.saved_at)),
+        save: drafts.then(|| SaveDraft::of(&k.name, &k.card, 0)),
+        save_said,
+    });
+    // **The strip's tie**: the selected object's latest card, or the drawn
+    // card's.
+    let tie = selected.and_then(|sel| {
+        let (name, card) = match shown.iter().find(|(o, _, _, _)| o.object_id == sel) {
+            Some((o, _, _, _)) => {
+                let latest = head_of(&o.name).map(|(h, _, _)| h).unwrap_or(o);
+                (&o.name, &latest.card)
+            }
+            None => {
+                let k = sketch?;
+                (&k.name, &k.card)
+            }
+        };
+        Some(Tie {
+            name: name.clone(),
+            card: card.text().ok()?,
+        })
+    });
+    // **Assemble**, a person holding `operator`'s alone: the board's order,
+    // each name whose latest version passed; the rest named as left out.
+    let assemble = (operator && !shown.is_empty()).then(|| {
+        let (mut order, mut left_out) = (Vec::new(), Vec::new());
+        for (o, _, _, _) in &shown {
+            match head_of(&o.name) {
+                Some((_, true, _)) => order.push(o.name.as_str()),
+                _ => left_out.push(o.name.as_str()),
+            }
+        }
+        AssembleView {
+            version: head.as_ref().map_or(0, |h| h.version),
+            order: order.join("\n"),
+            left_out: left_out.join(", "),
+        }
+    });
+    // **One turn's trace template** (act J5): the selected object's or
+    // drawn card's legs, else the assembled loop's in calling order.
+    let template = match (
+        selected.and_then(|sel| shown.iter().find(|(o, _, _, _)| o.object_id == sel)),
+        sketch,
+    ) {
+        (Some((o, _, _, _)), _) => loop_template::of_item(&o.name, &o.card),
+        (None, Some(k)) => loop_template::of_item(&k.name, &k.card),
+        (None, None) => {
+            let assembled: Vec<(&str, &Card)> = objects
+                .iter()
+                .map(|(o, _, _)| (o.name.as_str(), &o.card))
+                .collect();
+            loop_template::of_loop((made == Made::Assembled).then_some(&assembled[..]))
+        }
+    };
+    let panel_said = match (selected, &panel, &sketch_panel) {
+        (Some(_), None, None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
     };
+    // **The drawing form**, a person holding `operator`'s alone: the next
+    // version of the selected drawn card, or a new one where nothing is
+    // selected. Presentation alone: the save checks the grant again.
+    let draw = match (operator, selected, sketch) {
+        (true, _, Some(k)) => Some(DrawForm::of(k)),
+        (true, None, None) => Some(DrawForm::new()),
+        _ => None,
+    };
+    let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
+    for name in shown
+        .iter()
+        .map(|(o, _, _, _)| &o.name)
+        .chain(sketches.iter().map(|k| &k.name))
+    {
+        if !ends.contains(name) {
+            ends.push(name.clone());
+        }
+    }
     let objects_said = match made {
         Made::Assembled => String::new(),
         Made::Text => SAVED_AS_TEXT.join(" "),
@@ -508,11 +862,28 @@ pub(crate) async fn page(
             seams.cfg.claude_code,
             admin,
             &turns,
+            tie,
         ),
         rows,
         objects_said,
         panel,
         panel_said,
+        sketch_panel,
+        template,
+        template_opens: loop_template::OPENS,
+        template_closes: loop_template::CLOSES,
+        template_said: loop_template::A_TEMPLATE,
+        save_draft_said: SAVE_DRAFT_SAID,
+        assemble,
+        assemble_said: ASSEMBLE_SAID,
+        draw,
+        draw_said: DRAW_SAID,
+        sketch_no_code: SKETCH_NO_CODE,
+        place_href: operator.then(|| format!("{page_href}/place")),
+        page_href: page_href.clone(),
+        symbols: &SYMBOLS,
+        asks: ASKS.join(", "),
+        ends,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

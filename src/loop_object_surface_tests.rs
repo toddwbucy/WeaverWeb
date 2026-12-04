@@ -26,16 +26,16 @@ use crate::store::AgentId;
 use crate::store::loop_object::LoopObject;
 use crate::verbs_tests::{Operated, operated};
 
-const PYTHON: &str = "import weaver_board\n\ndef put_turn(board, text):\n    board.fullness()\n    board.turn([{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": text}]}])\n";
+pub(crate) const PYTHON: &str = "import weaver_board\n\ndef put_turn(board, text):\n    board.fullness()\n    board.turn([{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": text}]}])\n";
 
-const TEST: &str = "import fake_harness\nimport put_turn\n\nr = fake_harness.run_pass(put_turn.put_turn, \"hello\")\nassert r.ended_by == \"end\", r\n";
+pub(crate) const TEST: &str = "import fake_harness\nimport put_turn\n\nr = fake_harness.run_pass(put_turn.put_turn, \"hello\")\nassert r.ended_by == \"end\", r\n";
 
 /// The legs the form declares for [`PYTHON`]: a read of the room, then the
 /// turn's two asks, its decode and the end.
-const LEGS: &str = "always | read | room | fullness | none\nalways | put | turn | decode | the turn's text\nalways | end | pass | end | none";
+pub(crate) const LEGS: &str = "always | read | room | fullness | none\nalways | put | turn | decode | the turn's text\nalways | end | pass | end | none";
 
 /// The run that wrote the pair, and the prompt's digest it answers.
-const RUN: &str = "cr-0123456789abcdef";
+pub(crate) const RUN: &str = "cr-0123456789abcdef";
 const PROMPT: &str = "9e8d7c6b5a49382716051f2e3d4c5b6a798897a6b5c4d3e2f1001f2e3d4c5b6a";
 
 /// What the fake answers.
@@ -64,7 +64,7 @@ impl Answers {
 
 /// A run's answer that wrote `files`, naming the prompt's digest where
 /// `prompt` is true.
-fn written(files: &[(&str, &str)], prompt: bool) -> Answer {
+pub(crate) fn written(files: &[(&str, &str)], prompt: bool) -> Answer {
     Answer::Run {
         run: RUN.to_owned(),
         state: RunState::Done,
@@ -82,7 +82,7 @@ fn written(files: &[(&str, &str)], prompt: bool) -> Answer {
 }
 
 /// A runner's answer of `state` on the files whose texts are given.
-fn tested(state: TestState, exit: i32, python: Option<&str>, test: &str) -> Answer {
+pub(crate) fn tested(state: TestState, exit: i32, python: Option<&str>, test: &str) -> Answer {
     Answer::Tested {
         draft: "put_turn".to_owned(),
         state,
@@ -139,7 +139,7 @@ fn form(legs: &str, version: i32, run: &str) -> String {
     )
 }
 
-fn url_encoded(text: &str) -> String {
+pub(crate) fn url_encoded(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-' | b'.' => (b as char).to_string(),

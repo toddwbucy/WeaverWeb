@@ -98,7 +98,8 @@ pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
     let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
-    let panes_seams = seams.clone();
+    let (panes_seams, sketch_seams) = (seams.clone(), seams.clone());
+    let place_seams = seams.clone();
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -152,6 +153,30 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
                     let seams = reload_seams.clone();
                     async move { reload(store, &seams, headers, agent).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_sketch::SKETCHES_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = sketch_seams.clone();
+                    async move { super::loop_sketch::save(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_place::PLACE_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = place_seams.clone();
+                    async move { super::loop_place::place(store, &seams, headers, agent, body).await }
                 },
             ),
         )

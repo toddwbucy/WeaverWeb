@@ -1,6 +1,6 @@
-"""fake_harness: a stand-in for the harness's end of the loop seam, version 2
-(weaver-loop/2), for a wire's test on the console (weaver-web Spec 2.16 and 8.4;
-WeaverAgent's weaver-harness-loop-contract, sections 1 to 3, at 7926684e). Standard library only. It reaches no agent: the pair it serves is a
+"""fake_harness: a stand-in for the harness's end of the loop seam, version 3
+(weaver-loop/3), for a wire's test on the console (weaver-web Spec 2.16 and 8.4;
+WeaverAgent's weaver-harness-loop-contract, sections 1 to 3, at cffb87ef). Standard library only. It reaches no agent: the pair it serves is a
 socket pair made here, and every return it sends is a fixed frame.
 
 A wire's test runs one pass of its wire file through it:
@@ -16,7 +16,13 @@ A wire's test runs one pass of its wire file through it:
 run_pass opens pass 1 on a fresh pair, calls on_turn(board, text) on the loop's end, and
 answers each ask on the harness's end, in the order they arrive, with ANSWERS or with the
 answers it is given. A decode is answered with a generation, its decode counted from 1
-within the pass. It reads each frame as the harness's relay would and records it. An end
+within the pass. A write is kept in STATE, one dict held for the stand-in's whole run and
+never cleared between passes, and answered true; a read gives the newest value written
+under its key, {"found": True, "value": v}, or {"found": False} where none was, so a
+wire's test can read back in a later pass what an earlier one wrote. An answer given for
+"write" of False keeps nothing, as a write the harness's tee did not take; one given for
+"read" is sent as it is, None among them, a state member that did not answer. It reads
+each frame as the harness's relay would and records it. An end
 or a refuse ends the pass. The result says how the pass ended, every ask in order, each
 ask's frame, each decode's delta, the end's reply, what on_turn raised, and the breach
 the board met or the harness's end found, if any.
@@ -31,7 +37,7 @@ import weaver_board
 
 # One fixed answer per ask of the closed list that is answered, of the contract's form
 # (section 2.2): nothing seated, a first turn, room left, a flush and a recall that find
-# nothing, no shape, and a decode completed. A decode's answer is a generation's members
+# nothing, no shape, a decode completed, a write taken, and a read from STATE. A decode's answer is a generation's members
 # but its count, which the serve adds; an answer given for "decode" may be a halt's
 # members, {"halted": r}, as well.
 ANSWERS = {
@@ -43,7 +49,12 @@ ANSWERS = {
     "shape": None,
     "decode": {"text": "the fake's answer", "finish": "completed", "resident": 0,
                "capacity": 4096, "cut": None},
+    "write": True,
+    "read": "from STATE",
 }
+
+# The values written, by key, for the stand-in's whole run: the newest write wins.
+STATE = {}
 
 # How long either end waits for the other before the pass is called stuck, in seconds.
 WAIT = 30
@@ -87,7 +98,13 @@ def _serve(sock, number, answers, result):
                 result.reply = frame["reply"]
                 return
             value = answers[name]
-            if name == "decode":
+            if name == "write":
+                if value is True:
+                    STATE[frame["key"]] = weaver_board.exact(frame["value"])
+            elif name == "read" and value == ANSWERS["read"]:
+                key = frame["key"]
+                value = {"found": True, "value": STATE[key]} if key in STATE else {"found": False}
+            elif name == "decode":
                 decodes += 1
                 result.deltas.append(frame["delta"])
                 result.delta = frame["delta"]

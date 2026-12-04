@@ -6122,8 +6122,17 @@ line from each end it declares that the board draws**: a staged part's facing si
 gate's right edge, the decoder's left, both at the parts' middle), the state's rim, the
 trace under the symbol, or another row's centre, to the symbol's edge facing it and on;
 where either end names nothing the board draws, the row is its symbol with its ends in
-words and no line, as before. The drawing grows to hold a place past the frame. A row
-nobody has moved keeps its fixed row and its line between the gate and the decoder.
+words and no line, as before. The drawing grows to hold a place past the frame, its words
+included. **A placed row's words stand clear of the parts** (the Planner's browser check
+of 2026-12-04): its ends above its symbol, moved aside just past a staged part's box, the
+state's or the words the board draws of its own (the prompt's, the tee's, the trace's and
+the words in place of objects) where they would meet one; its hash and the untested line
+under its symbol, else above its ends, else aside the same way; where nothing is clear,
+where they were. A row nobody has moved keeps its fixed row and its line between the gate
+and the decoder, **passing over a row that a placed card stands on or a placed card's line
+crosses**, its symbol and its words counted, up to four rows; where none of those is
+clear, it keeps its own. A placed row keeps its index, so the rows of the rest do not
+close up under a move.
 **The move's route**, `POST /agents/{agent}/loop/place`, stands whatever Claude Code's
 switch and takes a save's order: the agent's identity and the form parsed (`name`, `x`
 and `y`, each once; the name by an object's rule, each coordinate a whole number of
@@ -6177,6 +6186,25 @@ passed its test, the order the operator's to edit; the names left out for no pas
 named under it. The route takes each name's latest version, as on the panes. The board's
 script replaces the composer's tie and the strip's tab links with the panel on a
 selection, so a send is about the object selected.
+
+**One turn's trace template** (`src/surfaces/loop_template.rs`; act J5). The right column
+opens with what one turn leaves on the trace as the cards declare it, derived on the
+server from the cards alone, with no store change and no ask, for every grant holder.
+With nothing selected it is the assembled loop's, each object's legs in calling order,
+each row naming its object; where no assembly made the head it holds no leg and says
+why, since a loop saved as text leaves what its own Python asks. With an object or a
+drawn card selected it is that item's legs alone, the object's selected version's. Each
+row is a leg's condition and ask, the events the ask leaves and what the leg keeps,
+between the turn's opening, `turn.started`, and its close, `turn.closed`. **The events are
+the loop contract's** (`weaver-harness-loop-contract` sections 2.2 and 3.3, at WeaverAgent
+`7926684e`): `seated`, `first_turn`, `fullness` and `shape` one `loop.ask`; `flush` its
+flush or refusal, then `loop.ask`; `recall` its recall, then `loop.ask`; `decode` the
+decode's messages and model events and its tool rounds, then `loop.ask`; `end` no
+`loop.ask`, the turn's close recording it; an ask of version 1 nothing on version 2's
+seam. It says it is a template and not a record: a leg runs where its condition holds,
+and a pass that halts or breaks leaves less. It stands first in the selection's region
+(`#picked`), so the board's script replaces it with the panel. **A mark in a panel's cell
+wraps** inside the right column rather than widening the table past it.
 
 **The Loop page's strip** (act J4, children 1 and 2; sections 2.13 and 2.16). The grid's
 bottom strip has two tabs, Claude Code and Talk to the agent, each a plain link to the
@@ -6830,6 +6858,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-selection-ties-claude-code-to-its-object
+```
+
+```graph
+node: web-the-turns-trace-template-is-the-cards-reading
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-turns-trace-template-is-the-cards-reading
+```
+
+```graph
+node: web-a-placed-rows-words-and-the-free-rows-stand-clear
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-placed-rows-words-and-the-free-rows-stand-clear
 ```
 
 ## 7. The seams
@@ -10857,6 +10905,8 @@ a local address, through the same seam that sets the API's base.
 | a move keeps the name's place, the latest standing, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the board bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the board stands the name at its first place; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
 | an operator's move answers 204 to htmx and 303 otherwise, and the board then draws the row at its place with a line from each end it declares that the board draws, and no line where an end names nothing it draws; the script's hooks an operator's alone; the move's refusals in a save's order, a grant refusal one record and a malformed form or a name nothing on the board bears none (section 6.3) | perturbations in `src/loop_place_surface_tests.rs`, `a_move_places_the_item_and_the_board_draws_it_there`: draw a placed row on its fixed row, and its centre is not its place; answer htmx 303, and the script's move is not 204; `the_boards_hooks_for_a_move_are_an_operators_alone`: name the move's address whatever the grant, and the observer's drawing carries it; `a_move_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the move's transaction, with no refusal record; drop the route's check of the name, and the refusal leaves a record. In `src/surfaces/loop_board.rs`, `a_placed_row_is_drawn_at_its_place_with_its_lines`: anchor a row's end at the row itself, and its line does not reach the row it names (each measured 2026-12-04) |
 | a selection ties the strip's send to the selected object's or drawn card's card, which a send carries first in the run's context under its name, and a send with a name and no card, or a card and no name, is refused with no ask; the selected item's panel saves Claude Code's drafts as it with its card and the head's version, landing the object selected and drawn unassembled with its Test, and a passed test brings it into the Assemble form in the board's order; the save and Test stand for a person holding `operator` and the admin grant with the switch on, Assemble for `operator` whatever the switch (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_selection_ties_the_strips_send_to_its_card`: leave the card out of the composer, and the tie carries no card; `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: answer an object's save 303 to the board with nothing selected, and the save does not land on its panel; let Assemble take every head whether its test passed, and the untested object is not left out; `the_drafts_save_test_and_assemble_stand_by_grant`: offer the save whatever the admin grant, and the operator without it is offered a save its asks would refuse; carry the panel's own version rather than the latest's, and the save is stale; run Test on the panel's version, and the later version is never tested from it. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the tie out of what a selection replaces, and its line is missing. In `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
+| the right column draws one turn's trace template first in the selection's region, for every grant holder: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order; draw the template outside `#picked`, and the page holds it outside the region a selection replaces. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask (each measured 2026-12-04) |
+| a placed row's words stand clear of the staged parts' boxes and the board's own words, and a row nobody has moved passes over a row a placed card stands on or a placed card's line crosses, up to four, keeping its own where none is clear; a mark in a panel's cell wraps inside the right column (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `a_placed_rows_words_stand_clear_of_the_parts`: draw a placed row's words at its centre, and its ends cross the decoder's box; `a_free_row_stands_clear_of_a_placed_cards_line`: give each free row its index, and the card's name lies on the placed card's line; where no row is clear, take the last one passed over, and the card runs down the board. In `src/loop_template_tests.rs`, `a_mark_in_a_panels_cell_wraps_inside_the_column`: drop the rule, and the mark keeps every pill's `nowrap` (each measured 2026-12-04) |
 | the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

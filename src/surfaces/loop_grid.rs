@@ -62,6 +62,7 @@ use crate::surfaces::loop_board::{
     Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, symbol_said,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
+use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, not_found, readable, when};
 use crate::surfaces::setup::{RailStep, loop_rail};
 
@@ -327,6 +328,11 @@ struct GridPage {
     draw: Option<DrawForm>,
     draw_said: &'static str,
     sketch_no_code: &'static str,
+    /// One turn's trace template (act J5), and its rows' words.
+    template: loop_template::Template,
+    template_opens: &'static str,
+    template_closes: &'static str,
+    template_said: &'static str,
     save_draft_said: &'static str,
     assemble: Option<AssembleView>,
     assemble_said: &'static str,
@@ -756,6 +762,22 @@ pub(crate) async fn page(
             left_out: left_out.join(", "),
         }
     });
+    // **One turn's trace template** (act J5): the selected object's or
+    // drawn card's legs, else the assembled loop's in calling order.
+    let template = match (
+        selected.and_then(|sel| shown.iter().find(|(o, _, _, _)| o.object_id == sel)),
+        sketch,
+    ) {
+        (Some((o, _, _, _)), _) => loop_template::of_item(&o.name, &o.card),
+        (None, Some(k)) => loop_template::of_item(&k.name, &k.card),
+        (None, None) => {
+            let assembled: Vec<(&str, &Card)> = objects
+                .iter()
+                .map(|(o, _, _)| (o.name.as_str(), &o.card))
+                .collect();
+            loop_template::of_loop((made == Made::Assembled).then_some(&assembled[..]))
+        }
+    };
     let panel_said = match (selected, &panel, &sketch_panel) {
         (Some(_), None, None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
@@ -847,6 +869,10 @@ pub(crate) async fn page(
         panel,
         panel_said,
         sketch_panel,
+        template,
+        template_opens: loop_template::OPENS,
+        template_closes: loop_template::CLOSES,
+        template_said: loop_template::A_TEMPLATE,
         save_draft_said: SAVE_DRAFT_SAID,
         assemble,
         assemble_said: ASSEMBLE_SAID,

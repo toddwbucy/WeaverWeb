@@ -261,8 +261,9 @@ async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
     assert_eq!(field(&page, &objects, "version"), "1");
     let assemble = format!("/agents/{}/loop/assemble", o.karl);
     assert!(
-        page.contains("Left out, their latest version not passed: put_turn."),
-        "{page}"
+        page.contains(crate::surfaces::loop_grid::ASSEMBLE_NONE_PASSED)
+            && !page.contains(&format!("action=\"{assemble}\"")),
+        "Assemble waits for a pass: {page}"
     );
 
     let (status, headers, answer) = send_as(&app, "POST", &test, None, &o.ada_session).await;
@@ -275,8 +276,10 @@ async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
     let at = page.find(&format!("action=\"{assemble}\"")).unwrap();
     let form = &page[at..at + page[at..].find("</form>").unwrap()];
     assert!(form.contains("name=\"version\" value=\"0\""), "{form}");
-    assert!(form.contains(">put_turn</textarea>"), "{form}");
-    assert!(!form.contains("Left out"), "{form}");
+    assert!(
+        form.contains("<input type=\"hidden\" name=\"order\" value=\"put_turn\">"),
+        "{form}"
+    );
 
     let (status, _, answer) = send_as(
         &app,
@@ -300,7 +303,8 @@ async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
 /// save stands; an observer is offered none of the three. An assembled
 /// object with a later version saved shows that version, and its Test and
 /// save are the later version's; Assemble leaves out a name whose latest
-/// version has not passed.
+/// version has not passed, and with no name left it waits, disabled with
+/// its reason.
 ///
 /// Perturbations: offer the save whatever the admin grant, and the operator
 /// without it is offered a save its asks would refuse; carry the panel's
@@ -335,22 +339,23 @@ async fn the_drafts_save_test_and_assemble_stand_by_grant() {
         "the latest version's test: {page}"
     );
     assert_eq!(field(&page, &objects, "version"), "2");
-    assert!(
-        page.contains("Left out, their latest version not passed: put_turn."),
-        "{page}"
+    let waits = format!(
+        "disabled aria-describedby=\"assemble-why\">Assemble</button><span class=\"why\" id=\"assemble-why\">{}</span>",
+        crate::surfaces::loop_grid::ASSEMBLE_NONE_PASSED
     );
+    assert!(page.contains(&waits), "{page}");
 
     let page = grid(&on, &o, &o.bea_session, &selected).await;
     assert!(page.contains(SAVE_DRAFT_NEEDS), "{page}");
     assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
     assert!(!page.contains("/test\""), "{page}");
-    assert!(page.contains(&assemble), "{page}");
+    assert!(page.contains(&waits), "{page}");
 
     let page = grid(&o.rig.app, &o, &o.ada_session, &selected).await;
     assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
     assert!(!page.contains("/test\""), "{page}");
     assert!(!page.contains(SAVE_DRAFT_NEEDS), "{page}");
-    assert!(page.contains(&assemble), "{page}");
+    assert!(page.contains(&waits), "{page}");
 
     let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
     let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
@@ -359,6 +364,10 @@ async fn the_drafts_save_test_and_assemble_stand_by_grant() {
     assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
     assert!(!page.contains("/test\""), "{page}");
     assert!(!page.contains(&assemble), "{page}");
+    assert!(
+        page.contains(crate::surfaces::loop_grid::ASSEMBLE_NOT_OPERATOR),
+        "{page}"
+    );
 }
 
 /// **A later version selected reads as itself** (the review of
@@ -411,15 +420,17 @@ async fn a_later_version_selected_reads_as_itself() {
     );
 }
 
-/// **Assemble leaves a version 1 card out of its order, and says why**
-/// (the review of 2026-12-04): a name whose latest card was written for
-/// version 1 of the loop contract is not in the order, passed or not, since
-/// Assemble refuses it, and is named apart from the names not passed.
+/// **Assemble leaves a version 1 card out of its order** (the review of
+/// 2026-12-04): a name whose latest card was written for version 1 of the
+/// loop contract is not in the order, passed or not, since Assemble refuses
+/// it. Its panel says why
+/// (`a_version_1_object_on_the_board_carries_the_mark_in_its_panel`);
+/// Build holds the button alone (Todd's walk of 2026-12-04).
 ///
 /// Perturbation: take a passed head whatever its card's version, and the
 /// version 1 card stands in the order Assemble refuses.
 #[tokio::test]
-async fn assemble_leaves_a_version_1_card_out_and_says_why() {
+async fn assemble_leaves_a_version_1_card_out_of_its_order() {
     let Some(o) = rigged().await else {
         return;
     };
@@ -431,12 +442,11 @@ async fn assemble_leaves_a_version_1_card_out_and_says_why() {
     let assemble = format!("action=\"/agents/{}/loop/assemble\"", o.karl);
     let at = page.find(&assemble).expect("the Assemble form");
     let form = &page[at..at + page[at..].find("</form>").unwrap()];
-    assert!(form.contains(">put_turn</textarea>"), "{form}");
     assert!(
-        form.contains("Left out, their latest card written for version 1 of the loop contract, which Assemble refuses passed or not: old_turn."),
+        form.contains("<input type=\"hidden\" name=\"order\" value=\"put_turn\">"),
         "{form}"
     );
-    assert!(!form.contains("not passed: old_turn"), "{form}");
+    assert!(!form.contains("old_turn"), "{form}");
 }
 
 /// **A selection keeps the strip's tab** (the review of 2026-12-04): on

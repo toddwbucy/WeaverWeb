@@ -17,6 +17,7 @@
     </form>
 {% endmacro %}
 {% block title %}the loop of {{ name }} - weaver-web{% endblock %}
+{% block head %}<link rel="stylesheet" href="/loop/columns.css">{% endblock %}
 {% block rail %}
 {#- **The Loop tab** (Spec 6.3; the operator's walk notes 7 and 8): the
     setup's pages in the path's order where an admin reads an agent whose
@@ -35,24 +36,36 @@
 {#- **The Loop page in its grid** (Spec 6.3, act J2; the unified design's
     LoopWide of 2026-12-04): the head; the left column, the pieces, Build
     (Assemble, Apply and Reload) and what was declared; the board with one
-    turn's timeline under it; the right column of objects and the
+    turn's timeline under it; the objects column and the panel of the
     selection; and the Claude column. Assemble alone writes the loop, and
     today's panes are one plain link away. No inline script: `board.js`
     pans, zooms, selects and moves. -#}
-<div class="loop-page">
+<div class="loop-page{{ columns_class }}">
+<div class="loop-fit">
 <div class="loop-grid">
 <header class="loop-head">
   <h1>{{ name }}</h1>
   <span class="status{{ mark_class }}">{{ mark }}</span>
   <span class="tuple">{% for chip in chips %}<span class="pill">{{ chip }}</span>{% endfor %}</span>
-  <label class="drawer-toggle left"><input type="checkbox">Build</label><label class="drawer-toggle right"><input type="checkbox">Objects</label>
   <a href="/agents/{{ agent_id }}/loop/panes" id="panes-link">Today's panes</a>
   <span class="actions">
     <button type="button" disabled aria-describedby="run-why">Run end to end</button>
   </span>
   <span class="note read" id="run-why">{{ run_why }}</span>
 </header>
-<aside class="loop-left" aria-label="Pieces, Build and what was declared">
+{#- **The rails** (the unified design's child 3; Todd's walk of 2026-12-04,
+    "the columns themselves are supposed to fold"): each side column, Build,
+    the objects and the panel, folded or drawn as its rail by the page's
+    width, is a 44px rail the column's height: the word open, a count, the
+    column's name. A folded column's rail opens it by a plain form; a rail
+    drawn by width opens its column over the board's edge, a checkbox in a
+    label, keeping nothing. -#}
+<div class="loop-rail left">
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Build, {{ left_count }} to act on"><span class="op">open</span><span class="count">{{ left_count }}</span><span class="name">Build</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Build over the board, {{ left_count }} to act on"><span class="op">open</span><span class="count">{{ left_count }}</span><span class="name">Build</span></label>
+</div>
+<aside class="loop-left" id="loop-left" aria-label="Pieces, Build and what was declared">
+  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Build</button></form>
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>
     <div class="body">
@@ -70,46 +83,22 @@
       </div>
     </div>
   </details>
-  {#- **Build** (the unified design's LoopWide, 2026-12-04): the loop's three
-      verbs in their order, each offered or disabled with its reason as on
-      today's panes. Assemble writes the loop; Apply is Install, which lays
-      the saved version on the appliance; Reload runs what the appliance
-      holds. -#}
+  {#- **Build** (Todd's walk of 2026-12-04): the loop's three verbs, numbered,
+      a button a line and nothing else, a disabled verb with its reason in one
+      short line. What each verb does is the operator's documentation
+      (`README.md`), not the page's. Assemble takes the board's order. -#}
   <details class="loop-box" open id="build">
     <summary>Build <span class="backing built">built</span></summary>
     <div class="body">
       <ol class="loop-steps">
-      <li><h3>Assemble</h3><p class="note read">Puts the tested objects together into one loop, the saved version.</p>
-    {%- if let Some(a) = assemble %}
-    <form method="post" action="/agents/{{ agent_id }}/loop/assemble" class="field">
-      <p class="note read">{{ assemble_said }}</p>
-      <input type="hidden" name="version" value="{{ a.version }}">
-      <label>The objects in calling order, one a line <textarea name="order" rows="4" required spellcheck="false" autocomplete="off">{{ a.order }}</textarea></label>
-      {%- if !a.left_out.is_empty() %}
-      <p class="note read">Left out, their latest version not passed: {{ a.left_out }}.</p>
-      {%- endif %}
-      {%- if !a.version_1.is_empty() %}
-      <p class="note read">Left out, their latest card written for version 1 of the loop contract, which Assemble refuses passed or not: {{ a.version_1 }}.</p>
-      {%- endif %}
-      <div class="row"><button type="submit" class="verb primary">Assemble and save</button></div>
-    </form>
-    {%- endif %}
-      {%- if assemble.is_none() %}
-      <p class="note read">{{ assemble_said_not }}</p>
-      {%- endif %}
-      </li>
-      <li><h3>Apply</h3><p class="note read">Installs the saved version on the appliance. It changes no running agent until Reload.</p>
-      <form method="post" action="/agents/{{ agent_id }}/loop/install"><input type="hidden" name="loop" value="{{ install_loop }}"><button type="submit" class="verb"{% if !install.offered %} disabled aria-describedby="install-why"{% endif %}>Apply</button></form>
-      {%- if !install.offered %}
-      <p class="note read" id="install-why">{{ install.reason }}</p>
-      {%- endif %}
-      </li>
-      <li><h3>Reload</h3><p class="note read">Unloads and loads the agent, so its next turn runs the loop the appliance holds.</p>
-      <form method="post" action="/agents/{{ agent_id }}/loop/reload"><button type="submit" class="verb primary"{% if !reload.offered %} disabled aria-describedby="reload-why"{% endif %}>Reload</button></form>
-      {%- if !reload.offered %}
-      <p class="note read" id="reload-why">{{ reload.reason }}</p>
-      {%- endif %}
-      </li>
+      <li>
+      {%- if let Some(a) = assemble %}<form method="post" action="/agents/{{ agent_id }}/loop/assemble"><input type="hidden" name="version" value="{{ a.version }}"><input type="hidden" name="order" value="{{ a.order }}"><button type="submit" class="verb primary">Assemble</button></form>
+      {%- else %}<button type="button" class="verb" disabled aria-describedby="assemble-why">Assemble</button><span class="why" id="assemble-why">{{ assemble_why }}</span>
+      {%- endif %}</li>
+      <li><form method="post" action="/agents/{{ agent_id }}/loop/install"><input type="hidden" name="loop" value="{{ install_loop }}"><button type="submit" class="verb"{% if !install.offered %} disabled aria-describedby="install-why"{% endif %}>Apply</button></form>
+      {%- if !install.offered %}<span class="why" id="install-why">{{ install_why }}</span>{% endif %}</li>
+      <li><form method="post" action="/agents/{{ agent_id }}/loop/reload"><button type="submit" class="verb primary"{% if !reload.offered %} disabled aria-describedby="reload-why"{% endif %}>Reload</button></form>
+      {%- if !reload.offered %}<span class="why" id="reload-why">{{ reload_why }}</span>{% endif %}</li>
       </ol>
     </div>
   </details>
@@ -133,6 +122,13 @@
     {%- endif %}
   </details>
 </aside>
+{#- **The gaps** (child 3): each resizes the column beside it, the board
+    giving or taking the difference; `columns.js` drags them and moves them
+    by the keys. With no script they stand still. -#}
+<div class="loop-gap gl" data-column="left" data-word="Resize Build" role="separator" aria-orientation="vertical" aria-label="Resize Build" aria-controls="loop-left" tabindex="0"></div>
+<div class="loop-gap go" data-column="objects" data-word="Resize Objects" role="separator" aria-orientation="vertical" aria-label="Resize Objects" aria-controls="loop-objects" tabindex="0"></div>
+<div class="loop-gap gp" data-column="panel" data-word="Resize Panel" role="separator" aria-orientation="vertical" aria-label="Resize Panel" aria-controls="loop-panel" tabindex="0"></div>
+<div class="loop-gap gc" data-column="claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="strip" tabindex="0"></div>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
     <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag an object to move it, or pick a flow symbol in Pieces and click its two ends to draw one{% endif %}</span>
@@ -238,7 +234,12 @@
   {%- endif %}
   {%- endif %}
 </section>
-<aside class="loop-right" aria-label="The objects">
+<div class="loop-rail objects">
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="objects"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Objects, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Objects</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Objects over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Objects</span></label>
+</div>
+<aside class="loop-objects" id="loop-objects" aria-label="The objects">
+  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="objects"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Objects</button></form>
   <details class="loop-box" open id="object-table">
     <summary>Objects <span class="backing built">built</span></summary>
     {%- if rows.is_empty() %}
@@ -253,6 +254,13 @@
       </tbody></table></div>
     {%- endif %}
   </details>
+</aside>
+<div class="loop-rail panel">
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Panel, {{ panel_count }} selected"><span class="op">open</span><span class="count">{{ panel_count }}</span><span class="name">Panel</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Panel over the board, {{ panel_count }} selected"><span class="op">open</span><span class="count">{{ panel_count }}</span><span class="name">Panel</span></label>
+</div>
+<aside class="loop-panel" id="loop-panel" aria-label="The selection">
+  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Panel</button></form>
   {#- **The selection**: the panel and the drawing form, which a selection
       through the board's script replaces together. -#}
   <div id="picked" class="loop-picked">
@@ -381,5 +389,7 @@
 </aside>
 </div>
 </div>
+</div>
 <script type="module" src="/assets/surfaces/board.js"></script>
+<script type="module" src="/assets/surfaces/columns.js"></script>
 {% endblock %}

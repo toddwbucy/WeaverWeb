@@ -2,6 +2,7 @@
 //! conforms: web-an-untested-object-is-drawn-untested
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-a-placed-rows-words-and-the-free-rows-stand-clear
+//! conforms: web-the-boards-words-meet-nothing-it-draws
 //!
 //! **The board, laid out by the server** (Spec 6.3, act J2): the loop as
 //! a frame, the gate a staged part across its left edge, the decoder and
@@ -46,6 +47,8 @@ const CHAR_W: f64 = 8.86;
 /// The frame's top, and the top of the first row's band.
 const FRAME_TOP: i32 = 24;
 const ROWS_TOP: i32 = 72;
+/// How far under the trace line the board's first line of words stands.
+const WORDS_UNDER: i32 = 30;
 
 /// **What made the saved head**, which says what the board draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,14 +515,15 @@ pub fn lay_out(
 ) -> Board {
     // **Every row, in its order**: the assembly's objects in calling order,
     // numbered; then the objects it does not name, unnumbered (act J3,
-    // child 3); then the drawn cards; the first row after the words' row
-    // where no assembly made the head, which draws no assembled object.
+    // child 3); then the drawn cards. Where no assembly made the head, no
+    // assembled object is drawn, and the board's words stand under the
+    // trace line, clear of every part (the Planner's browser check of
+    // 2026-12-04).
     let drawn: Vec<&Placed<'_>> = objects
         .iter()
         .filter(|o| !o.assembled || made == Made::Assembled)
         .collect();
-    let first = usize::from(made != Made::Assembled);
-    let first_sketch = first + drawn.len();
+    let first_sketch = drawn.len();
     let mut rows_of: Vec<Row<'_>> = drawn
         .iter()
         .enumerate()
@@ -538,7 +542,7 @@ pub fn lay_out(
                 number,
                 sha256: Some(o.sha256),
                 passed: o.passed,
-                at: first + i,
+                at: i,
             }
         })
         .collect();
@@ -683,14 +687,16 @@ pub fn lay_out(
         Made::Text => Some(SAVED_AS_TEXT),
         Made::Unsaved => Some(NONE_SAVED),
     };
+    // **The board's words**: under the trace line, centred in the frame,
+    // whose width holds them where the line between the parts does not.
     let words: Vec<Words> = said
         .map(|lines| {
             lines
                 .iter()
                 .enumerate()
                 .map(|(i, text)| Words {
-                    x: mid,
-                    y: ROWS_TOP + ROW / 2 - 6 + i as i32 * 18,
+                    x: (frame_x + frame_right) / 2,
+                    y: trace_y + WORDS_UNDER + i as i32 * 18,
                     text,
                 })
                 .collect()
@@ -899,7 +905,7 @@ pub fn lay_out(
             }
         })
         .collect::<Vec<Drawn>>();
-    let frame_bottom = trace_y + 24;
+    let frame_bottom = words.last().map_or(trace_y + 24, |w| w.y + 20);
     // **The drawing holds every placed row**, its words above and under it.
     let width = objects
         .iter()
@@ -1099,13 +1105,13 @@ mod tests {
         );
     }
 
-    /// **A drawn card takes the row after the objects**, or the row below
-    /// the board's words where no assembly made the head, never over them:
+    /// **A drawn card takes the row after the objects**, or the first row
+    /// where no assembly made the head, above the board's words:
     /// dashed, with no code yet in its hash's place, no number, its ends in
     /// words, and its link selecting it by its `dr-` identity.
     ///
-    /// Perturbation: start the drawn cards at the first row where nothing
-    /// is assembled, and the card is drawn over the board's words.
+    /// Perturbation: draw the board's words in the first row between the
+    /// parts, as before, and the card meets them.
     #[test]
     fn a_drawn_card_takes_its_row_after_the_objects() {
         let objects = vec![placed("ob-1", "put_turn", "decoder", true)];
@@ -1142,12 +1148,116 @@ mod tests {
         for made in [Made::Unsaved, Made::Text] {
             let board = lay_out(&[], &sketches, &[], made, "a model", None, "/p");
             assert_eq!(board.objects.len(), 1);
-            let last_words = board.words.last().expect("the board's words").y;
-            assert!(
-                board.objects[0].ends_y > last_words + 8,
-                "{made:?}: the card's words at {} over the board's at {last_words}",
-                board.objects[0].ends_y
-            );
+            let card = &board.objects[0];
+            let boxes = [
+                Rect {
+                    x: card.cx - 60,
+                    y: card.cy - 14,
+                    w: 120,
+                    h: 28,
+                },
+                words_box(card.ends_x, card.ends_y, &card.ends, "middle"),
+                words_box(card.hash_x, card.hash_y, &card.hash, "middle"),
+            ];
+            for w in &board.words {
+                let at = words_box(w.x, w.y, w.text, "middle");
+                assert!(
+                    boxes.iter().all(|b| !overlaps(&at, b)),
+                    "{made:?}: the card meets {:?}",
+                    w.text
+                );
+            }
+        }
+    }
+
+    /// **The board's words meet nothing it draws** (the Planner's browser
+    /// check of 2026-12-04, where "No loop is saved for this agent" started
+    /// inside the gate's box and ran into the decoder's): where no assembly
+    /// made the head, each line of the board's words stands under the trace
+    /// line and inside the frame, and its box meets neither staged part's
+    /// box, the state's, a line's words, the trace line nor a drawn card's
+    /// symbol or words, by the layout's own coordinates.
+    ///
+    /// Perturbation: draw the words in the first row between the parts, as
+    /// before, and the first line's box meets the decoder's.
+    #[test]
+    fn the_boards_words_meet_nothing_it_draws() {
+        let sketches = [Sketched {
+            sketch_id: "dr-1",
+            name: "check_room",
+            symbol: Symbol::Decision,
+            from: "gate",
+            to: "state",
+        }];
+        for (made, cards) in [
+            (Made::Unsaved, &[][..]),
+            (Made::Text, &[][..]),
+            (Made::Unsaved, &sketches[..]),
+            (Made::Text, &sketches[..]),
+        ] {
+            let board = lay_out(&[], cards, &[], made, "a model", None, "/p");
+            assert_eq!(board.words.len(), 2, "{made:?}");
+            let state = Rect {
+                x: board.state.cx - 50,
+                y: board.state.label_y - 42,
+                w: 100,
+                h: 80,
+            };
+            let mut drawn = vec![
+                ("the gate", board.gate.at.clone()),
+                ("the decoder", board.decoder.at.clone()),
+                ("the state", state),
+            ];
+            for l in [&board.prompt, &board.teed, &board.trace] {
+                drawn.push((l.words, words_box(l.x, l.y, l.words, l.anchor)));
+            }
+            for o in &board.objects {
+                drawn.push((
+                    "a card's symbol",
+                    Rect {
+                        x: o.cx - 60,
+                        y: o.cy - 14,
+                        w: 120,
+                        h: 28,
+                    },
+                ));
+                drawn.push((
+                    "a card's ends",
+                    words_box(o.ends_x, o.ends_y, &o.ends, "middle"),
+                ));
+                drawn.push((
+                    "a card's hash",
+                    words_box(o.hash_x, o.hash_y, &o.hash, "middle"),
+                ));
+            }
+            let trace_y = board
+                .teed
+                .d
+                .split(['M', ' ', 'V'])
+                .filter(|p| !p.is_empty())
+                .nth(1)
+                .unwrap()
+                .parse::<i32>()
+                .unwrap();
+            let frame = &board.frame;
+            for w in &board.words {
+                let at = words_box(w.x, w.y, w.text, "middle");
+                for (what, r) in &drawn {
+                    assert!(!overlaps(&at, r), "{made:?}: {:?} meets {what}", w.text);
+                }
+                assert!(
+                    at.y > trace_y,
+                    "{made:?}: {:?} under the trace line",
+                    w.text
+                );
+                assert!(
+                    at.x >= frame.x
+                        && at.x + at.w <= frame.x + frame.w
+                        && at.y + at.h <= frame.y + frame.h,
+                    "{made:?}: {:?} inside the frame",
+                    w.text
+                );
+            }
         }
     }
 

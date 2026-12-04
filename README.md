@@ -1,0 +1,80 @@
+# Weaver Web
+
+Weaver Web is the frontend of the WeaverTools suite. This file is the operator's
+documentation of the pages, for what a page does not say itself.
+
+## The Loop page
+
+An agent's Loop page shows its loop as a board in the middle. Build is on the left, the
+objects and the panel of what is selected are on the right, and the Claude column is
+at the far right.
+
+### Build
+
+Build holds the loop's three verbs, numbered, in the order they are used. Each verb is
+one button. A disabled verb gives its reason in one short line.
+
+1. **Assemble** puts the tested objects together into one loop and saves it as the
+   loop's next version. It builds one wire file from each object's latest version. It
+   uses the board's order: first the assembly's objects in calling order, then the
+   objects the assembly does not name.
+   - An object goes in only when its latest version passed its test.
+   - An object whose latest card was written for version 1 of the loop contract is left
+     out, passed or not, since Assemble refuses that card.
+   - The objects table and each object's panel tell you which objects are left out and
+     why.
+   - Assemble is for a person holding operator on the agent.
+2. **Apply** installs the saved version on the appliance. It does not change a running
+   agent until Reload. It asks admin-con for `install-loop` and is offered only when your
+   grants and the connection's ceiling carry that verb.
+3. **Reload** unloads and loads the agent, so its next turn runs the loop the appliance
+   holds. It asks for `unload` and `load`, and is offered to a person holding operator
+   whose grants and the connection's ceiling carry both.
+
+| Build says | It means |
+|---|---|
+| Needs operator on this agent. | Assemble and Reload are for a person holding operator on the agent. |
+| No object is saved yet. | Assemble puts saved objects together, and none is saved. |
+| No object has passed its test. | No object's latest version has passed its test with a card Assemble takes. |
+| No version is saved yet. | Apply installs a saved version. Assemble one first. |
+| Your grants lack install-loop. | Your grants on this agent do not carry `install-loop`. |
+| Your grants lack unload and load. | Your grants on this agent do not carry both `unload` and `load`. |
+| The ceiling lacks install-loop. | The connection's ceiling does not grant `install-loop`. |
+| The ceiling lacks unload and load. | The connection's ceiling does not grant both `unload` and `load`. |
+| admin-con is not connected. | admin-con is not connected, so nothing can be asked. |
+| Not here yet on this agent. | The agent's admin service speaks an earlier version of the operator contract, which carries no loop. This is not a failure. |
+
+### The columns
+
+Build, the objects and the panel are side columns. The board and the Claude column are
+not.
+
+- **Folding.** Each side column folds whole to a 44px rail, using its Fold button at its
+  head. The rail shows the word open, a count and the column's name. Its button opens
+  the column again. The board and the Claude column never fold.
+- **Resizing.** Drag the 16px gap beside a column to resize it. The board gives or takes
+  the difference.
+  - With the gap focused, the arrow keys move it 16px.
+  - Home or a double-click puts the column's default width back.
+  - Dragging a side column well under its floor folds it.
+  - Dragging the gap beside a rail outward opens the column.
+- **Floors.** Build and the objects are at least 360px, the panel 480px, the Claude
+  column 892px and the board 1200px.
+- **Kept.** Your browser keeps the widths and folds in one cookie of its own, which names
+  no person. Without script, the Fold and open buttons still work and the gaps stand
+  still.
+
+The page draws as many columns as its width holds. A folded column gives its width back:
+a folded objects column 316px and a folded panel 436px. The widths below are the page's
+own width plus what the folds give back.
+
+| Width | What the page draws |
+|---|---|
+| 3356px and wider | Every column as kept. |
+| 3040px to 3355px | As above, but Build is a rail that opens over the board's edge. |
+| Under 3040px, the laptop pattern | Each side column is a rail that opens over the board's edge, and the Claude column is the strip under the board. |
+| 760px and narrower | One column, which the page scrolls. |
+
+For example, with the objects and the panel both folded the wide grid starts at 2288px.
+On a 2560px page with all three side columns folded, the page draws three 44px rails, a
+1472px board and the 892px Claude column at full height.

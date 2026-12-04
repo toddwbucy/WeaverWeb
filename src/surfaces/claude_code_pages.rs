@@ -6,9 +6,10 @@
 //! where the switch is on and nowhere else, for a session whose person
 //! holds a live admin grant:
 //!
-//! - `GET /admin/claude-code`, **the panel**: send a message, read a run
-//!   and the files it wrote, read one file, run a draft's test, and read
-//!   the missing-primitives report.
+//! - `GET /admin/claude-code`, **the panel**: that the switch is on, read
+//!   from the config, which no page writes; that Claude Code is asked from
+//!   the strip of each agent's Loop page (act J4, `loop_grid`), whose forms
+//!   post to this module's routes; and the credential's link.
 //! - `GET /admin/claude-code/credential`, **the credential**: its status,
 //!   set, check and clear.
 //!
@@ -18,7 +19,8 @@
 //! recorded; the credential's status is read by the page's own post at its
 //! load, which htmx makes, and by a button without it.
 //!
-//! **Each answer is drawn in the pane that asked**: through htmx, a
+//! **Each answer is drawn where it was asked**, the strip's row for it or
+//! the credential's pane: through htmx, a
 //! fragment at 200, a refusal or a failure among them naming its status,
 //! since the page's htmx swaps no 413 or 502 and the admin would see
 //! nothing; without htmx, the answer's page at 200, or the bare words at
@@ -50,6 +52,14 @@ use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
 use crate::surfaces::gate;
 use crate::surfaces::hugging_face::bytes;
 use crate::surfaces::record::NoSession;
+
+/// **What the page says of the switch** (the Planner's answer of
+/// 2026-12-03): the config is the switch, read at the start, and no page
+/// writes it. The page stands only where the switch is on, so it says on.
+pub const SWITCH_ON: &str = "Claude Code is on: this server's config sets claude_code on. The config is the switch, read at the server's start; no page changes it.";
+/// **Where the asks are** (Spec 6.3, act J4): in the strip of each agent's
+/// Loop page, for a person holding the admin grant.
+pub const ASKS_WHERE: &str = "Claude Code is asked from the strip at the foot of each agent's Loop page: send a message, read a run and the files it wrote, read a file, run a draft's test and read the missing primitives.";
 
 /// The panel's path, and the credential page's.
 pub const PANEL: &str = "/admin/claude-code";
@@ -189,17 +199,49 @@ struct SendForm {
     /// Paths of the drafts folder, one a line.
     #[serde(default)]
     context: String,
+    /// **The object the send is tied to** (Spec 6.3, act J3, child 3): the
+    /// name of the object or drawn card selected on the Loop page's board,
+    /// or none.
+    #[serde(default)]
+    object: String,
+    /// Its card in the card's own grammar, sent with the message as the
+    /// text [`card_text_name`] names.
+    #[serde(default)]
+    card: String,
+}
+
+/// The refusal of a tie: a name not of an object's shape, a card without a
+/// name or a name without a card.
+pub const NOT_A_TIE: &str = "A send tied to an object names the object by an object's rule and carries its card, or carries neither.";
+
+/// **The name a tied send's card goes under**, in the run's context.
+pub fn card_text_name(object: &str) -> String {
+    format!("the card of the object {object}")
 }
 
 impl Asked for SendForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        let context = self
+        let mut context: Vec<Context> = self
             .context
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .map(|path| Context::File(path.to_owned()))
             .collect();
+        match (self.object.as_str(), self.card.as_str()) {
+            ("", "") => {}
+            (object, card) if !card.trim().is_empty() => {
+                crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
+                context.insert(
+                    0,
+                    Context::Text {
+                        name: card_text_name(object),
+                        text: card.replace("\r\n", "\n"),
+                    },
+                );
+            }
+            _ => return Err(NOT_A_TIE),
+        }
         Ok(ConsoleAsk::Claude(Ask::Send {
             message: self.message,
             context,
@@ -513,7 +555,8 @@ struct PanelPage {
     who: String,
     admin: bool,
     chrome: super::Chrome,
-    message_bound: usize,
+    switch_on: &'static str,
+    asks_where: &'static str,
 }
 
 #[derive(Template)]
@@ -543,7 +586,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
             who: session.name,
             admin: true,
             chrome,
-            message_bound: crate::claude::run::MESSAGE_BOUND,
+            switch_on: SWITCH_ON,
+            asks_where: ASKS_WHERE,
         }
         .render(),
         Which::Credential => CredentialPage {
@@ -638,5 +682,49 @@ impl IntoAsk for ConsoleAsk {
 impl<F: Fn() -> ConsoleAsk> IntoAsk for F {
     fn into_ask(self) -> ConsoleAsk {
         self()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A tied send carries the card as a named text**, first in the
+    /// context; a send with neither field is untied; a name without a card,
+    /// a card without a name or a name of another shape is refused.
+    ///
+    /// Perturbation: send the card after the files, and it is not first.
+    #[test]
+    fn a_tied_send_carries_the_objects_card() {
+        let send = |object: &str, card: &str| {
+            SendForm {
+                message: "Write it.".into(),
+                context: "notes.md\n".into(),
+                object: object.into(),
+                card: card.into(),
+            }
+            .ask()
+        };
+        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) =
+            send("put_turn", "process gate decoder\r\nleg\r\n")
+        else {
+            panic!("a tied send is an ask");
+        };
+        assert!(
+            matches!(&context[0], Context::Text { name, text }
+                if *name == card_text_name("put_turn") && text == "process gate decoder\nleg\n"),
+            "{context:?}"
+        );
+        assert!(matches!(&context[1], Context::File(path) if path == "notes.md"));
+        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) = send("", "") else {
+            panic!("an untied send is an ask");
+        };
+        assert_eq!(context.len(), 1);
+        for (object, card) in [("put_turn", ""), ("", "a card"), ("Put", "a card")] {
+            assert!(
+                matches!(send(object, card), Err(NOT_A_TIE)),
+                "{object} {card}"
+            );
+        }
     }
 }

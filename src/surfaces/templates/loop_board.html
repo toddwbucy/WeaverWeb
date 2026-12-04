@@ -9,13 +9,17 @@
 <rect class="part" x="{{ p.at.x }}" y="{{ p.at.y }}" width="{{ p.at.w }}" height="{{ p.at.h }}"/>
 <line class="part-bar" x1="{{ p.bar_left }}" y1="{{ p.at.y }}" x2="{{ p.bar_left }}" y2="{{ p.at.y + p.at.h }}"/><line class="part-bar" x1="{{ p.bar_right }}" y1="{{ p.at.y }}" x2="{{ p.bar_right }}" y2="{{ p.at.y + p.at.h }}"/>
 <text class="label" x="{{ p.cx }}" y="{{ p.label_y }}" text-anchor="middle">{{ p.name }}</text>
-<text class="id dim" x="{{ p.cx }}" y="{{ p.sub_y }}" text-anchor="middle">{{ p.sub }}</text>
+<text class="id dim" x="{{ p.cx }}" y="{{ p.sub_y }}" text-anchor="middle">{% if let Some(whole) = p.whole %}<title>{{ whole }}</title>{% endif %}{{ p.sub }}</text>
 {%- endmacro %}
 {%- macro line(l, class) %}
 <path class="{{ class }}" d="{{ l.d }}"/>
 <text class="id dim" x="{{ l.x }}" y="{{ l.y }}" text-anchor="{{ l.anchor }}">{{ l.words }}</text>
 {%- endmacro %}
-<svg class="flow" viewBox="0 0 {{ board.width }} {{ board.height }}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{ board_aria }}">
+{#- **The script's hooks** (act J3, child 2): where a move is sent and the
+    page's own address, on the drawing for a person holding operator alone;
+    each end the board draws marked `data-end`; each row its name and its
+    symbol's centre. -#}
+<svg class="flow" viewBox="{{ board.min_x }} {{ board.min_y }} {{ board.width - board.min_x }} {{ board.height - board.min_y }}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{ board_aria }}"{% if let Some(href) = place_href %} data-place="{{ href }}" data-page="{{ page_href }}"{% endif %}>
 <defs>
 <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
 <marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
@@ -24,24 +28,34 @@
 <rect x="-2000" y="-2000" width="{{ board.width + 4000 }}" height="{{ board.height + 4000 }}" fill="url(#dots)"/>
 <rect class="loop-frame" x="{{ board.frame.x }}" y="{{ board.frame.y }}" width="{{ board.frame.w }}" height="{{ board.frame.h }}"/>
 <text class="label" x="{{ board.frame_label_x }}" y="{{ board.frame_label_y }}">the loop</text>
+<g data-end="gate">
 {%- call part(board.gate) %}
+</g>
+<g data-end="decoder">
 {%- call part(board.decoder) %}
+</g>
+<g data-end="state">
 <path class="state" d="{{ board.state.body }}"/>
 <path class="state-rim" d="{{ board.state.rim }}"/>
 <text class="label" x="{{ board.state.cx }}" y="{{ board.state.label_y }}" text-anchor="middle">state</text>
+</g>
 {%- call line(board.prompt, "harness") %}
 {%- call line(board.teed, "harness") %}
+<g data-end="trace">
 {%- call line(board.trace, "trace") %}
+</g>
 {%- for o in board.objects %}
-<a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}">
+<a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}" data-name="{{ o.name }}" data-x="{{ o.cx }}" data-y="{{ o.cy }}">
 <path class="hit" d="{{ o.hit }}"/>
-{% if o.spans %}<path class="leg" d="{{ o.leg_in }}"/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"/>{% endif %}
-<polygon class="symbol" points="{{ o.points }}"/>
+{#- A drawn card with no code yet is dashed, by the SVG attribute, which
+    no rule of the design's stylesheet sets for a symbol. -#}
+{% if o.spans %}<path class="leg" d="{{ o.leg_in }}"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/>{% endif %}
+<polygon class="symbol" points="{{ o.points }}"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/>
 <text class="id" x="{{ o.cx }}" y="{{ o.name_y }}" text-anchor="middle">{{ o.name }}</text>
-<text class="id dim" x="{{ o.cx }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>
-<text class="id dim" x="{{ o.cx }}" y="{{ o.hash_y }}" text-anchor="middle">{{ o.hash }}</text>
+<text class="id dim" x="{{ o.ends_x }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>
+<text class="id dim" x="{{ o.hash_x }}" y="{{ o.hash_y }}" text-anchor="middle">{{ o.hash }}</text>
 {%- if o.untested %}
-<text class="id hold" x="{{ o.cx }}" y="{{ o.untested_y }}" text-anchor="middle">test not passed</text>
+<text class="id hold" x="{{ o.untested_x }}" y="{{ o.untested_y }}" text-anchor="middle">test not passed</text>
 {%- endif %}
 </a>
 {%- endfor %}

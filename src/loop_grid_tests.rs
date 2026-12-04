@@ -2,7 +2,7 @@
 //! conforms: web-an-untested-object-is-drawn-untested
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-an-object-is-selected-by-its-query-member
-//! conforms: web-the-loop-page-in-its-grid-saves-nothing
+//! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
@@ -68,12 +68,14 @@ fn main_of(page: &str) -> &str {
 }
 
 /// **The board draws every object of the head's assembly in calling
-/// order**, and no object the assembly does not name: each a link that
-/// selects it, the objects table in the same order, and the loop file's
-/// chip naming the head's digest.
+/// order**, numbered, and after them each object the assembly does not
+/// name, unnumbered and said not assembled (act J3, child 3): each a link
+/// that selects it, the objects table in the same order, and the loop
+/// file's chip naming the head's digest.
 ///
-/// Perturbation: lay the objects out in name order rather than the
-/// assembly's, and the board's order is not the calling order.
+/// Perturbations: lay the objects out in name order rather than the
+/// assembly's, and the board's order is not the calling order; leave the
+/// heads out of the board, and the saved object is not drawn.
 #[tokio::test]
 async fn the_board_draws_the_heads_assembly_in_calling_order() {
     let Some(o) = rigged().await else {
@@ -100,7 +102,7 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
     .iter()
     .map(|(n, ob)| {
         let mark = format!(
-            "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\">",
+            "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\"",
             o.karl, ob.object_id, ob.name
         );
         page.find(&mark)
@@ -111,7 +113,14 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
         drawn.windows(2).all(|w| w[0] < w[1]),
         "calling order: {drawn:?}"
     );
-    assert!(!page.contains(&left_out.object_id), "{page}");
+    let loose = format!(
+        "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"saved object left_out, process, from gate to decoder, not assembled\"",
+        o.karl, left_out.object_id
+    );
+    let at = page
+        .find(&loose)
+        .unwrap_or_else(|| panic!("{loose} in {page}"));
+    assert!(drawn[2] < at, "after the assembly's objects");
     for (n, ob) in [(1, &room), (2, &put), (3, &late)] {
         assert!(page.contains(&format!("{n}. gate to decoder")), "{page}");
         assert!(
@@ -119,15 +128,18 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
             "{page}"
         );
     }
-    let table: Vec<usize> = ["check_room", "put_turn", "a_note"]
-        .iter()
-        .map(|name| {
-            page.find(&format!(
-                "\">{name}</a><span class=\"note read\">process</span>"
-            ))
-            .unwrap_or_else(|| panic!("{name} in the table: {page}"))
-        })
-        .collect();
+    let table: Vec<usize> = [
+        "check_room</a><span class=\"note read\">process</span>",
+        "put_turn</a><span class=\"note read\">process</span>",
+        "a_note</a><span class=\"note read\">process</span>",
+        "left_out</a><span class=\"note read\">process, not assembled</span>",
+    ]
+    .iter()
+    .map(|row| {
+        page.find(&format!("\">{row}"))
+            .unwrap_or_else(|| panic!("{row} in the table: {page}"))
+    })
+    .collect();
     assert!(table.windows(2).all(|w| w[0] < w[1]), "{table:?}");
     assert!(
         page.contains(&format!("loop file sha256 {}", &head.sha256[..12])),
@@ -142,6 +154,8 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
 struct BoardAlone {
     board: Board,
     board_aria: String,
+    place_href: Option<String>,
+    page_href: String,
 }
 
 /// **An object with no passed test is drawn untested**: its link's class
@@ -162,15 +176,18 @@ fn an_untested_object_is_drawn_untested() {
         to: "state",
         sha256: sha,
         passed,
+        assembled: true,
     };
     let objects = [
         placed("ob-0000000000000001", "fullness", false),
         placed("ob-0000000000000002", "recall", true),
     ];
-    let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+    let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
     let drawn = BoardAlone {
         board,
         board_aria: "a board".into(),
+        place_href: None,
+        page_href: "/p".into(),
     }
     .render()
     .unwrap();
@@ -208,13 +225,14 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         to,
         sha256: sha,
         passed: true,
+        assembled: true,
     };
     let objects = [
         placed("ob-0000000000000001", "put_turn", "gate", "decoder"),
         placed("ob-0000000000000002", "keep_note", "decoder", "state"),
         placed("ob-0000000000000003", "reply", "decoder", "gate"),
     ];
-    let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+    let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
     assert_eq!(
         board.objects.iter().map(|o| o.spans).collect::<Vec<_>>(),
         [true, false, true]
@@ -222,6 +240,8 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     let drawn = BoardAlone {
         board,
         board_aria: "a board".into(),
+        place_href: None,
+        page_href: "/p".into(),
     }
     .render()
     .unwrap();
@@ -243,7 +263,8 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
 }
 
 /// **A head saved as text draws the frame, the staged parts and its
-/// line**, and no object, though the agent has objects; with no loop saved
+/// line**, and no assembled object; a saved object is drawn below the line,
+/// unnumbered and said not assembled (act J3, child 3); with no loop saved
 /// the line says so.
 ///
 /// Perturbation: draw no line where the head was saved as text, and the
@@ -290,7 +311,14 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         let drawn = format!(">{line}</text>");
         assert!(page.contains(&drawn), "{drawn}: {page}");
     }
-    assert!(!page.contains("<a class=\"object"), "{page}");
+    assert_eq!(page.matches("<a class=\"object").count(), 1, "{page}");
+    assert!(
+        page.contains(
+            "aria-label=\"saved object put_turn, process, from gate to decoder, not assembled\""
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("aria-label=\"object 1"), "{page}");
 }
 
 /// **The query member `object` selects that object and shows its
@@ -385,33 +413,39 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 
 /// **The page holds no form and no script that saves**: inside its main,
 /// the one form is Apply and reload, today's reload route, and no htmx
-/// write; the page's scripts are the site's htmx and the board's module,
+/// write, where Claude Code's switch is off, and where it is on the strip's
+/// five asks stand beside it and nothing else, and on Talk to the agent's
+/// tab with gate-con connected the turn's composer and nothing else; the page's scripts are the site's htmx and the board's module,
 /// neither inline; today's panes are one plain
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
 ///
+/// The drawing form (act J3, child 1) stands beside them in each view for
+/// a person holding operator: it saves a drawn card, never the loop. With
+/// an object on the board (act J3, child 3), Assemble is the one form that
+/// writes the loop, and with the switch on and the object selected its
+/// Test and the drafts' save, which write an object, stand beside it; no
+/// form posts the loop's text or a draft as the loop.
+///
 /// Perturbation: draw today's save form on the grid, and the page holds a
-/// form that saves.
+/// form that saves the loop's text.
 #[tokio::test]
-async fn the_loop_page_in_its_grid_saves_nothing() {
+async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let Some(o) = rigged().await else {
         return;
     };
     let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
-    let actions: Vec<&str> = main
-        .split("<form ")
-        .skip(1)
-        .map(|f| {
-            f.split("action=\"")
-                .nth(1)
-                .and_then(|a| a.split('"').next())
-                .unwrap_or("")
-        })
-        .collect();
+    let actions = members(main, "<form ", "action=\"");
+    // **The drawing form** (act J3, child 1) stands beside Apply and reload
+    // for a person holding operator: it saves a drawn card, never the loop.
+    let sketches = format!("/agents/{}/loop/sketches", o.karl);
     assert_eq!(
         actions,
-        [format!("/agents/{}/loop/reload", o.karl).as_str()],
+        [
+            format!("/agents/{}/loop/reload", o.karl).as_str(),
+            sketches.as_str()
+        ],
         "{main}"
     );
     for write in ["hx-post", "hx-put", "hx-patch", "hx-delete"] {
@@ -456,21 +490,165 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
         page.contains(crate::surfaces::loop_grid::RECORD_NOT_ADMIN),
         "{page}"
     );
+
+    // **With the switch on**, the strip's asks stand beside Apply and
+    // reload (act J4): every other form, and every htmx post, is one of
+    // Claude Code's five ask routes, none of which writes the loop.
+    let fake = crate::claude_code_tests::Fake::start(|_| String::new()).await;
+    let app = o.rig.with_claude_code(crate::claude::client::Client::new(
+        fake.socket.clone(),
+        fake.socket.clone(),
+    ));
+    let (_, _, page) = send_as(
+        &app,
+        "GET",
+        &format!("/agents/{}/loop", o.karl),
+        None,
+        &o.ada_session,
+    )
+    .await;
+    let main = main_of(&page);
+    let reload = format!("/agents/{}/loop/reload", o.karl);
+    let asks =
+        ["send", "run", "read", "test", "missing"].map(|r| format!("/admin/claude-code/{r}"));
+    let actions = members(main, "<form ", "action=\"");
+    assert_eq!(actions.len(), 7, "{main}");
+    for action in actions {
+        assert!(
+            action == reload || action == sketches || asks.iter().any(|a| a == action),
+            "{action}: {main}"
+        );
+    }
+    for posted in members(main, "<form ", "hx-post=\"") {
+        assert!(
+            posted.is_empty() || asks.iter().any(|a| a == posted),
+            "{posted}"
+        );
+    }
+    for write in ["hx-put", "hx-patch", "hx-delete"] {
+        assert!(!main.contains(write), "{write}: {main}");
+    }
+    assert!(fake.seen().is_empty(), "a page's load asks nothing");
+
+    // **With an object on the board, selected** (act J3, child 3).
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let (_, _, page) = send_as(
+        &app,
+        "GET",
+        &format!("/agents/{}/loop?object={}", o.karl, put.object_id),
+        None,
+        &o.ada_session,
+    )
+    .await;
+    let main = main_of(&page);
+    let assemble = format!("/agents/{}/loop/assemble", o.karl);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+    let test = format!("/agents/{}/loop/objects/{}/test", o.karl, put.object_id);
+    let actions = members(main, "<form ", "action=\"");
+    assert_eq!(
+        actions.len(),
+        9,
+        "reload, five asks, Assemble, Test, the save: {main}"
+    );
+    for action in &actions {
+        assert!(
+            *action == reload
+                || *action == assemble
+                || *action == objects
+                || *action == test
+                || asks.iter().any(|a| a == action),
+            "{action}: {main}"
+        );
+    }
+    for whole in ["loop", "loop/draft"] {
+        let text = format!("/agents/{}/{whole}", o.karl);
+        assert!(!actions.contains(&text.as_str()), "{text}: {main}");
+    }
+    // Its htmx posts too (the review of 2026-12-04): a form may keep an
+    // allowed `action` while its `hx-post` names another route.
+    for posted in members(main, "<form ", "hx-post=\"") {
+        assert!(
+            posted.is_empty()
+                || posted == assemble
+                || posted == objects
+                || posted == test
+                || asks.iter().any(|a| a == posted),
+            "{posted}: {main}"
+        );
+    }
+    for write in ["hx-put", "hx-patch", "hx-delete"] {
+        assert!(!main.contains(write), "{write}: {main}");
+    }
+    assert!(fake.seen().is_empty(), "a page's load asks nothing");
+
+    // **On Talk to the agent's tab**, with gate-con connected, the turn's
+    // composer stands beside Apply and reload (act J4, child 2): a turn,
+    // which writes no loop, and nothing else but Assemble, the object put
+    // above standing on the board, and the drawing form.
+    let mut gate = crate::verbs_tests::dial_gate(&o).await;
+    let page = grid(&o, &o.ada_session, "?strip=talk").await;
+    let main = main_of(&page);
+    let turn = format!("/agents/{}/turn", o.karl);
+    assert_eq!(
+        members(main, "<form ", "action=\""),
+        [
+            reload.as_str(),
+            turn.as_str(),
+            assemble.as_str(),
+            sketches.as_str()
+        ],
+        "{main}"
+    );
+    for posted in members(main, "<form ", "hx-post=\"") {
+        assert!(posted.is_empty() || posted == turn, "{posted}");
+    }
+    while let Some(frame) = gate.recv().await {
+        assert!(
+            !matches!(frame, crate::link::frames::ToClient::Turn { .. }),
+            "a page's load places no turn"
+        );
+    }
 }
 
-/// **The board's module pans, zooms and selects, and writes nothing**: it is
-/// served as a script under `script-src 'self'`, its one request is a GET
-/// of the page an object's link names, sent with no method, body or form,
-/// and nothing in it stores, posts or submits; it moves the drawing's
-/// viewBox; a selection a later click has passed changes nothing, and a
-/// click with a modifier, another button or already taken keeps the
-/// browser's own way; and every hook it reads stands on the page: the view,
-/// the bar's three buttons, the zoom's readout, the panel and the objects
-/// table.
+/// Each `<form` tag's member `name`, or empty where it has none.
+fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
+    page.split(tag)
+        .skip(1)
+        .map(|f| {
+            let f = f.split('>').next().unwrap_or("");
+            f.split(name)
+                .nth(1)
+                .and_then(|a| a.split('"').next())
+                .unwrap_or("")
+        })
+        .collect()
+}
+
+/// **The board's module pans, zooms and selects, and its one write is a
+/// move** (act J3, child 2): it is served as a script under `script-src
+/// 'self'`; its one read is a GET of a page, sent with no method, body or
+/// form; its one write is the move, `htmx.ajax` posting the name and place
+/// to the address the drawing names for an operator alone, clamped to the
+/// board, then the board redrawn from a read; nothing in it stores, submits
+/// or opens another channel; it moves the drawing's viewBox; a selection a
+/// later click has passed changes nothing, a selection takes the panel and
+/// the drawing form together, and a click with a modifier, another button
+/// or already taken keeps the browser's own way; and every hook it reads
+/// stands on the page: the view, the bar's three buttons, the zoom's
+/// readout, the selection, the objects table, and for an operator the
+/// move's address, the pieces to draw and the drawing's status line.
 ///
-/// Perturbation: send the selection as a POST, and the module writes.
+/// Perturbations: send the selection as a POST, and the module writes
+/// twice; send a move where the drawing names no address, and the guard is
+/// missing; drop any guard of the review of 2026-12-04 (the pinch over a
+/// held object, the redraw a selection passed, the move not kept, the
+/// latest fill, the tab kept, the origin, the latest redraw, the move's own
+/// errors, the redraw waiting for a drag, the moves sent in turn, the place
+/// a second drag starts from), and its line is missing.
 #[tokio::test]
-async fn the_board_script_reads_and_never_writes() {
+async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
         return;
     };
@@ -498,10 +676,21 @@ async fn the_board_script_reads_and_never_writes() {
         module.contains("fetch(href, { credentials: \"same-origin\" })"),
         "{module}"
     );
+    assert_eq!(module.matches("POST").count(), 1, "{module}");
+    assert!(
+        module.contains(
+            "await window.htmx.ajax(\"POST\", placeHref, { values: { name, x, y }, swap: \"none\" });"
+        ),
+        "{module}"
+    );
+    assert_eq!(
+        module.matches("htmx").count(),
+        6,
+        "the comment, the two notes, the two error events and the call: {module}"
+    );
     for write in [
         "method",
         "body:",
-        "POST",
         "PUT",
         "PATCH",
         "DELETE",
@@ -514,7 +703,6 @@ async fn the_board_script_reads_and_never_writes() {
         "indexedDB",
         "cookie",
         "hx-",
-        "htmx",
         "WebSocket",
         "EventSource",
     ] {
@@ -535,11 +723,17 @@ async fn the_board_script_reads_and_never_writes() {
         "data-zoom=\"fit\"",
         "<span class=\"zoom\">",
         "id=\"panel\"",
+        "id=\"picked\"",
         "id=\"object-table\"",
         "<a class=\"object",
+        "data-place=\"",
+        "data-draw=\"process\"",
+        "class=\"draw-said\"",
+        "<form method=\"post\" action=\"",
     ] {
         assert!(main.contains(hook), "{hook}: {main}");
     }
+    assert!(main.contains(" data-new>"), "the new card's form: {main}");
     // **Only the latest selection lands, and a modified click keeps the
     // browser's way** (the review of 2026-12-03): no runtime runs the
     // module here, so its guards are read as written. Perturbation: drop
@@ -548,26 +742,74 @@ async fn the_board_script_reads_and_never_writes() {
     // names some of the same modifiers.
     let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
     for guard in [
+        "const placeHref = svg.dataset.place;",
+        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object\");",
+        "if (placeHref) {",
+        "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
+        "const PLACE_MOST = 8000;",
+        "here.replaceWith(document.importNode(picked, true));",
+        "for (const id of [\"tie\", \"strip-tabs\"]) {",
+        "if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));",
+        "    } finally {\n      redraw();\n    }",
         "const ticket = ++latest;",
         "if (ticket !== latest) return;",
         "if (ticket === latest) window.location.assign(href);",
         click_guard,
+        // **The review of 2026-12-04**: a second touch while an object is
+        // held makes a pinch, the object back and no move sent; a redraw a
+        // selection passed reads again; a move not kept is said; only the
+        // latest drawing's fill lands, Escape passing a fill in flight; a
+        // drawing's read keeps the strip's tab; a redraw takes the
+        // drawing's origin.
+        "if (moving && event.pointerId !== moving.id) {",
+        "held.set(id, { x: now.x, y: now.y, from: { x: now.x, y: now.y } });",
+        "landed += 1;",
+        "if (seen !== landed) {",
+        "const NOT_KEPT = [\"htmx:responseError\", \"htmx:sendError\"];",
+        "if (!kept) say(",
+        "if (mine !== filling) return;",
+        "if (event.key === \"Escape\" && (drawing || pending)) {",
+        "const plain = window.location.pathname + (talk ? \"?strip=talk\" : \"\");",
+        "home.x = size.x;",
+        "home.y = size.y;",
+        // Its second pass: only the latest redraw lands, and only the
+        // move's own request's errors say it was not kept.
+        "if (mine !== drawn) return;",
+        "if (mine === drawn) window.location.reload();",
+        "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
+        "      if (moving) {\n        waiting = true;\n        return;\n      }",
+        "if (again) redraw();",
+        // Its third pass: moves are sent one at a time, each after the
+        // last has settled, so no move is dropped from the queue and each
+        // one's errors are its own.
+        "const turn = moves.then(() => send(name, x, y));",
+        "moves = turn.catch(() => {});",
+        // Its fourth pass: a moved object stands where it was sent, so a
+        // second drag before the redraw starts from the place shown.
+        "at: { x: Number(node.dataset.x) + base.x, y: Number(node.dataset.y) + base.y },",
+        "node.dataset.dx = String(sent.x - Number(node.dataset.x));",
+        "node.dataset.dy = String(sent.y - Number(node.dataset.y));",
     ] {
         assert!(module.contains(guard), "{guard}: {module}");
     }
-    let take = module.find(click_guard).unwrap();
-    let cancel = module.rfind("event.preventDefault();").unwrap();
-    assert!(
-        take < cancel,
-        "the guard stands before the link is cancelled"
+    // The click's guard ends with the link's cancel, so it stands before it.
+    assert_eq!(
+        crate::store::loop_place::PLACE_MOST,
+        8000,
+        "the script's bound is the store's"
     );
     for read in [
         "\".board-view\"",
         "\".board-bar .zoom\"",
         "\".board-bar button[data-zoom]\"",
-        "getElementById(\"panel\")",
+        "getElementById(\"picked\")",
         "#object-table a[href]",
         "svg.flow a.object",
+        "\".board-bar .draw-said\"",
+        "\"#pieces [data-draw]\"",
+        "\"#draw form[data-new]\"",
+        "svg.flow [data-end]",
+        "\".board-view svg.flow\"",
     ] {
         assert!(module.contains(read), "{read}: {module}");
     }

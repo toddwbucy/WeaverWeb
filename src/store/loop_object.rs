@@ -202,6 +202,20 @@ impl Card {
             field(&format!("leg {n}'s verb"), &leg.verb)?;
             field(&format!("leg {n}'s noun"), &leg.noun)?;
             field(&format!("leg {n}'s keeps entry"), &leg.keeps)?;
+            // **A leg's member holds no `|`** where the card is written:
+            // the forms that show a card's legs, one a line, split them on
+            // it, so a card holding one could not be saved again as it
+            // stands (the review of 2026-12-04). A stored card reads back
+            // whatever it holds.
+            if !stored
+                && [&leg.when, &leg.verb, &leg.noun, &leg.keeps]
+                    .iter()
+                    .any(|m| m.contains('|'))
+            {
+                return refused(format!(
+                    "Leg {n} holds a |, which splits a leg's members in its form."
+                ));
+            }
             let ask = leg.ask.as_str();
             if !(ASKS.contains(&ask) || stored && ASKS_VERSION_1.contains(&ask)) {
                 return refused(format!(
@@ -1052,6 +1066,33 @@ mod tests {
         let mut c = turn_card();
         c.legs[1].ask = "fullness".into();
         assert!(!c.reaches_end());
+    }
+
+    /// **A written card's legs hold no `|`, and a stored one reads back
+    /// whatever it holds** (the review of 2026-12-04): the forms that show
+    /// a card's legs split them on it, so every card written can be saved
+    /// again from its form as it stands.
+    ///
+    /// Perturbation: drop the check, and a keeps entry holding `|` is
+    /// written.
+    #[test]
+    fn a_written_cards_legs_hold_no_bar() {
+        for member in 0..4 {
+            let mut c = turn_card();
+            let leg = &mut c.legs[0];
+            let field = [&mut leg.when, &mut leg.verb, &mut leg.noun, &mut leg.keeps]
+                .into_iter()
+                .nth(member)
+                .unwrap();
+            field.push_str(" | more");
+            assert_eq!(
+                c.text().unwrap_err().0,
+                "Leg 1 holds a |, which splits a leg's members in its form.",
+                "member {member}"
+            );
+            let stored = c.write();
+            assert_eq!(Card::parse(&stored).unwrap(), c, "member {member}");
+        }
     }
 
     /// **An object's name is its function's**: the drafts' shape, never

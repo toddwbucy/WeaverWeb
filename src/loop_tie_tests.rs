@@ -1,0 +1,495 @@
+//! conforms: web-a-selection-ties-claude-code-to-its-object
+//!
+//! **A selection on the Loop page ties Claude Code to its object** (Spec
+//! 6.3; act J3, child 3), against the real router with the switch on and
+//! the services one fake at its socket: the strip's composer carries the
+//! selected object's or drawn card's name and card, which a send carries
+//! as a named text; the panel's save of the drafts, its card the selection's,
+//! lands the object selected on the board, where it stands unassembled with
+//! its Test; a passed test brings it into the Assemble form, in the board's
+//! order; each stands only for the grants a save and an ask take. No test
+//! starts a service, Claude Code or a Python.
+
+use axum::http::StatusCode;
+
+use crate::admin_tests::{send_as, signed_in};
+use crate::claude::asks::TestState;
+use crate::claude::client::Client;
+use crate::claude_code_tests::Fake;
+use crate::host;
+use crate::loop_object_surface_tests::{LEGS, PYTHON, RUN, TEST, tested, url_encoded, written};
+use crate::loop_tests::decoded;
+use crate::passkeys_tests::authenticator;
+use crate::store::loop_assembly_tests::object;
+use crate::store::loop_object::{Card, Symbol};
+use crate::store::loop_sketch_tests::draw;
+use crate::store::{AgentId, Store};
+use crate::surfaces::claude_code_pages::card_text_name;
+use crate::surfaces::loop_grid::{PANEL_NOT_ON_BOARD, SAVE_DRAFT_NEEDS};
+use crate::verbs_tests::{Operated, operated};
+
+/// The rig: ada holding admin and operator on karl, bea operator alone.
+async fn rigged() -> Option<Operated> {
+    let o = operated(&["show"]).await?;
+    let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    Some(o)
+}
+
+/// Both services at one socket: a send starts [`RUN`], which wrote the
+/// pair; the pair reads as [`PYTHON`] and [`TEST`]; a test passes.
+async fn serving() -> Fake {
+    Fake::start(move |line| {
+        let asked: serde_json::Value = serde_json::from_str(line).unwrap();
+        let file = |path: &str, text: &str| {
+            let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, text);
+            serde_json::json!({"file": {"path": path, "size": text.len(), "bytes": encoded}})
+                .to_string()
+        };
+        match (asked["ask"].as_str(), asked["path"].as_str()) {
+            (Some("send"), _) => format!(r#"{{"sent":{{"run":"{RUN}"}}}}"#),
+            (Some("read"), Some("put_turn.py")) => file("put_turn.py", PYTHON),
+            (Some("read"), Some("test_put_turn.py")) => file("test_put_turn.py", TEST),
+            (Some("run"), _) => serde_json::to_string(&written(
+                &[("put_turn.py", PYTHON), ("test_put_turn.py", TEST)],
+                true,
+            ))
+            .unwrap(),
+            (Some("test"), _) => {
+                serde_json::to_string(&tested(TestState::Passed, 0, Some("3.13"), TEST)).unwrap()
+            }
+            _ => panic!("an ask the fake does not answer: {line}"),
+        }
+    })
+    .await
+}
+
+fn switched_on(o: &Operated, fake: &Fake) -> axum::Router {
+    o.rig
+        .with_claude_code(Client::new(fake.socket.clone(), fake.socket.clone()))
+}
+
+/// The card [`PYTHON`] answers: a process from the gate to the decoder with
+/// [`LEGS`].
+fn card() -> Card {
+    Card {
+        symbol: Symbol::Process,
+        from: "gate".into(),
+        to: "decoder".into(),
+        legs: crate::surfaces::loop_object::legs_of(LEGS).unwrap(),
+    }
+}
+
+/// The grid page at `query` for `session` on `app`, decoded.
+async fn grid(app: &axum::Router, o: &Operated, session: &str, query: &str) -> String {
+    let (status, _, page) = send_as(
+        app,
+        "GET",
+        &format!("/agents/{}/loop{query}", o.karl),
+        None,
+        session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    decoded(&page)
+}
+
+/// The value of the field `name` in the form posting to `action`.
+fn field(page: &str, action: &str, name: &str) -> String {
+    let at = page
+        .find(&format!("action=\"{action}\""))
+        .unwrap_or_else(|| panic!("a form posting {action}: {page}"));
+    let form = &page[at..at + page[at..].find("</form>").unwrap()];
+    let mark = format!("name=\"{name}\" value=\"");
+    let from = form
+        .find(&mark)
+        .unwrap_or_else(|| panic!("{name} in {form}"))
+        + mark.len();
+    form[from..from + form[from..].find('"').unwrap()].to_owned()
+}
+
+/// The first `ob-` identity after `mark` in a location.
+fn object_in(location: &str) -> String {
+    let at = location.find("object=ob-").expect("an object selected") + "object=".len();
+    location[at..at + 19].to_owned()
+}
+
+/// **A selection ties the strip's send to its card**: with a drawn card
+/// selected, the composer carries its name and its card's text, and a
+/// send from it gives Claude Code the card first in the run's context,
+/// under its name, the person's own context after it; with nothing selected the composer carries no tie, and a
+/// person without the admin grant has no composer to carry one.
+///
+/// Perturbation: leave the card out of the composer, and the tie carries
+/// no card.
+#[tokio::test]
+async fn a_selection_ties_the_strips_send_to_its_card() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (sketch, _, _) = draw(&s, &o.bea, &karl, 0, "put_turn", &card()).await;
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+
+    let page = grid(&app, &o, &o.ada_session, "").await;
+    assert!(!page.contains("name=\"object\""), "{page}");
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
+    let text = card().text().unwrap();
+    assert_eq!(
+        field(&page, "/admin/claude-code/send", "object"),
+        "put_turn"
+    );
+    assert_eq!(field(&page, "/admin/claude-code/send", "card"), text);
+    assert!(
+        page.contains("About put_turn: its card goes with the message."),
+        "{page}"
+    );
+
+    let body = format!(
+        "message=Write+its+Python+and+test.&context=notes.md&object=put_turn&card={}",
+        url_encoded(&text)
+    );
+    let (status, _, answer) = send_as(
+        &app,
+        "POST",
+        "/admin/claude-code/send",
+        Some(body),
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let seen = fake.seen();
+    let asked: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
+    assert_eq!(asked["ask"], "send");
+    assert_eq!(
+        asked["context"][0]["text"]["name"],
+        card_text_name("put_turn")
+    );
+    assert_eq!(asked["context"][0]["text"]["text"], text.as_str());
+    // The person's own context stays, after the card (the review of
+    // 2026-12-04).
+    assert_eq!(asked["context"][1]["file"], "notes.md");
+    assert_eq!(asked["context"].as_array().unwrap().len(), 2);
+
+    let page = grid(&app, &o, &o.bea_session, &format!("?object={sketch}")).await;
+    assert!(!page.contains("name=\"object\""), "{page}");
+}
+
+/// **From a drawn card to an assembled loop, on the Loop page alone**: the
+/// drawn card's panel saves the drafts as its object with its card, the
+/// version read 0; the save lands the object selected, drawn unassembled,
+/// its panel holding Test and the save of its next version; a passed test
+/// brings its name into the Assemble form, whose post assembles it, and
+/// the board then draws it numbered.
+///
+/// Perturbations: answer an object's save 303 to the board with nothing
+/// selected, and the save does not land on its panel; let Assemble take
+/// every head whether its test passed, and the untested object is not left
+/// out.
+#[tokio::test]
+async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (sketch, _, _) = draw(&s, &o.bea, &karl, 0, "put_turn", &card()).await;
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
+    let mut body = String::new();
+    for (name, want) in [
+        ("name", "put_turn"),
+        ("symbol", "process"),
+        ("from", "gate"),
+        ("to", "decoder"),
+        ("legs", LEGS),
+        ("version", "0"),
+    ] {
+        let value = field(&page, &objects, name);
+        assert_eq!(value, want, "{name}");
+        body.push_str(&format!("{name}={}&", url_encoded(&value)));
+    }
+    body.push_str(&format!("run={RUN}"));
+    let (status, headers, answer) =
+        send_as(&app, "POST", &objects, Some(body), &o.ada_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    let location = headers[axum::http::header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let saved = object_in(&location);
+    assert_eq!(
+        location,
+        format!("/agents/{}/loop?object={saved}#board", o.karl)
+    );
+
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={saved}")).await;
+    assert!(
+        page.contains("aria-label=\"saved object put_turn, process, from gate to decoder, not assembled, its test not passed, selected\""),
+        "{page}"
+    );
+    assert!(!page.contains(&sketch), "the drawn card gives way: {page}");
+    let test = format!("/agents/{}/loop/objects/{saved}/test", o.karl);
+    assert!(page.contains(&format!("action=\"{test}\"")), "{page}");
+    assert_eq!(field(&page, &objects, "version"), "1");
+    let assemble = format!("/agents/{}/loop/assemble", o.karl);
+    assert!(
+        page.contains("Left out, their latest version not passed: put_turn."),
+        "{page}"
+    );
+
+    let (status, headers, answer) = send_as(&app, "POST", &test, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert_eq!(
+        headers[axum::http::header::LOCATION],
+        format!("/agents/{}/loop?object={saved}#board", o.karl).as_str()
+    );
+    let page = grid(&app, &o, &o.ada_session, "").await;
+    let at = page.find(&format!("action=\"{assemble}\"")).unwrap();
+    let form = &page[at..at + page[at..].find("</form>").unwrap()];
+    assert!(form.contains("name=\"version\" value=\"0\""), "{form}");
+    assert!(form.contains(">put_turn</textarea>"), "{form}");
+    assert!(!form.contains("Left out"), "{form}");
+
+    let (status, _, answer) = send_as(
+        &app,
+        "POST",
+        &assemble,
+        Some("version=0&order=put_turn".to_owned()),
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    let page = grid(&app, &o, &o.ada_session, "").await;
+    assert!(
+        page.contains("aria-label=\"object 1, put_turn, process, from gate to decoder\""),
+        "{page}"
+    );
+}
+
+/// **Test, the drafts' save and Assemble stand by grant**: with the switch
+/// off, Assemble stands for an operator and neither Test nor the save; with
+/// it on, a person holding operator without the admin grant is told why no
+/// save stands; an observer is offered none of the three. An assembled
+/// object with a later version saved shows that version, and its Test and
+/// save are the later version's; Assemble leaves out a name whose latest
+/// version has not passed.
+///
+/// Perturbations: offer the save whatever the admin grant, and the operator
+/// without it is offered a save its asks would refuse; carry the panel's
+/// own version rather than the latest's, and the save is stale; run Test on
+/// the panel's version, and the later version is never tested from it.
+#[tokio::test]
+async fn the_drafts_save_test_and_assemble_stand_by_grant() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let first = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    assembled(&s, &o, "put_turn").await;
+    let later = later_version(&s, &o, &karl, &first).await;
+    let fake = serving().await;
+    let on = switched_on(&o, &fake);
+    let selected = format!("?object={}", first.object_id);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+    let assemble = format!("action=\"/agents/{}/loop/assemble\"", o.karl);
+
+    let page = grid(&on, &o, &o.ada_session, &selected).await;
+    assert!(
+        page.contains("Version 2, saved since the loop was assembled, is its latest"),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "action=\"/agents/{}/loop/objects/{later}/test\"",
+            o.karl
+        )),
+        "the latest version's test: {page}"
+    );
+    assert_eq!(field(&page, &objects, "version"), "2");
+    assert!(
+        page.contains("Left out, their latest version not passed: put_turn."),
+        "{page}"
+    );
+
+    let page = grid(&on, &o, &o.bea_session, &selected).await;
+    assert!(page.contains(SAVE_DRAFT_NEEDS), "{page}");
+    assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
+    assert!(!page.contains("/test\""), "{page}");
+    assert!(page.contains(&assemble), "{page}");
+
+    let page = grid(&o.rig.app, &o, &o.ada_session, &selected).await;
+    assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
+    assert!(!page.contains("/test\""), "{page}");
+    assert!(!page.contains(SAVE_DRAFT_NEEDS), "{page}");
+    assert!(page.contains(&assemble), "{page}");
+
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = grid(&on, &o, &cara_session, &selected).await;
+    assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
+    assert!(!page.contains("/test\""), "{page}");
+    assert!(!page.contains(&assemble), "{page}");
+}
+
+/// **A later version selected reads as itself** (the review of
+/// 2026-12-04): a save or a passed test of a later version of an assembled
+/// object selects that version, and the page shows its own panel, Test and
+/// template, the board marking its name's row, which stays the assembly's
+/// version in calling order.
+///
+/// Perturbation: find the selection among the board's rows alone, and the
+/// later version's page says no object on the board has its identity.
+#[tokio::test]
+async fn a_later_version_selected_reads_as_itself() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let first = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    assembled(&s, &o, "put_turn").await;
+    let later = later_version(&s, &o, &karl, &first).await;
+    let fake = serving().await;
+    let on = switched_on(&o, &fake);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+
+    let page = grid(&on, &o, &o.ada_session, &format!("?object={later}")).await;
+    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+    assert!(
+        page.contains("What put_turn's legs leave in a turn"),
+        "its own template: {page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "action=\"/agents/{}/loop/objects/{later}/test\"",
+            o.karl
+        )),
+        "its own Test: {page}"
+    );
+    assert_eq!(field(&page, &objects, "version"), "2");
+    assert!(
+        !page.contains("saved since the loop was assembled"),
+        "it is the latest: {page}"
+    );
+    assert!(
+        page.contains("aria-label=\"object 1, put_turn, process, from gate to decoder, selected\""),
+        "the board marks its name's row, the assembly's: {page}"
+    );
+    assert!(
+        page.contains(&format!("?object={}#board", first.object_id)),
+        "the row stays the assembly's version: {page}"
+    );
+}
+
+/// **Assemble leaves a version 1 card out of its order, and says why**
+/// (the review of 2026-12-04): a name whose latest card was written for
+/// version 1 of the loop contract is not in the order, passed or not, since
+/// Assemble refuses it, and is named apart from the names not passed.
+///
+/// Perturbation: take a passed head whatever its card's version, and the
+/// version 1 card stands in the order Assemble refuses.
+#[tokio::test]
+async fn assemble_leaves_a_version_1_card_out_and_says_why() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    crate::store::loop_assembly_tests::object_for_version_1(&s, &o.bea, &karl, "old_turn").await;
+    let page = grid(&o.rig.app, &o, &o.bea_session, "").await;
+    let assemble = format!("action=\"/agents/{}/loop/assemble\"", o.karl);
+    let at = page.find(&assemble).expect("the Assemble form");
+    let form = &page[at..at + page[at..].find("</form>").unwrap()];
+    assert!(form.contains(">put_turn</textarea>"), "{form}");
+    assert!(
+        form.contains("Left out, their latest card written for version 1 of the loop contract, which Assemble refuses passed or not: old_turn."),
+        "{form}"
+    );
+    assert!(!form.contains("not passed: old_turn"), "{form}");
+}
+
+/// **A selection keeps the strip's tab** (the review of 2026-12-04): on
+/// Talk to the agent's tab, each link selecting an object or a drawn card,
+/// on the board and in the table, carries `strip=talk`, so the page it
+/// names shows the same tab; on Claude Code's tab, none does.
+///
+/// Perturbation: build the links from the page's address alone, and the
+/// Talk tab's links name Claude Code's.
+#[tokio::test]
+async fn a_selection_keeps_the_strips_tab() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let (sketch, _, _) = draw(
+        &s,
+        &o.bea,
+        &karl,
+        0,
+        "keep_note",
+        &crate::store::loop_sketch_tests::card("none"),
+    )
+    .await;
+    let page_href = format!("/agents/{}/loop", o.karl);
+    let talk = grid(&o.rig.app, &o, &o.ada_session, "?strip=talk").await;
+    let plain = grid(&o.rig.app, &o, &o.ada_session, "").await;
+    for id in [&put.object_id, &sketch] {
+        let kept = format!("href=\"{page_href}?strip=talk&object={id}#board\"");
+        assert_eq!(
+            talk.matches(&kept).count(),
+            2,
+            "the board's and the table's: {talk}"
+        );
+        let bare = format!("href=\"{page_href}?object={id}#board\"");
+        assert!(!talk.contains(&bare), "{bare}: {talk}");
+        assert_eq!(plain.matches(&bare).count(), 2, "{plain}");
+    }
+    assert!(!plain.contains("strip=talk&object="), "{plain}");
+}
+
+/// The loop assembled from `order` as the panes' form would.
+async fn assembled(s: &Store, o: &Operated, order: &str) {
+    let karl: AgentId = o.karl.parse().unwrap();
+    let read = s.loop_head(&karl).await.unwrap().map_or(0, |h| h.version);
+    let (status, _, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/loop/assemble", o.karl),
+        Some(format!("version={read}&order={order}")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}
+
+/// A second version of `first`, untested: its `ob-` identity.
+async fn later_version(
+    s: &Store,
+    o: &Operated,
+    karl: &AgentId,
+    first: &crate::store::loop_object::LoopObject,
+) -> String {
+    let python = format!("{}# again\n", first.python);
+    let new = crate::store::loop_object::NewObject {
+        name: &first.name,
+        card: &first.card,
+        python: &python,
+        test: &first.test,
+        prompt_sha256: None,
+    };
+    let (object_id, _, saved) =
+        crate::store::loop_object_tests::save(s, &o.bea, karl, 1, &new).await;
+    assert_eq!(saved, crate::store::loop_text::Saved::Done { version: 2 });
+    object_id
+}

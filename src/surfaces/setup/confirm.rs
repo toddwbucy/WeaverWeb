@@ -578,10 +578,15 @@ async fn transfer_fragment(
     };
     // **A confirmed setup leads straight to its agent's Loop page** (Spec
     // 6.2, 6.3; the operator's second walk of 2026-12-03: "we just didnt go
-    // strait to the loop page, I had to click a sperate link"). A confirmed
-    // setup's box is paired, so the build page is the fallback alone.
+    // strait to the loop page, I had to click a sperate link"), for a
+    // person holding a role on the agent, as the confirming admin does; an
+    // admin holding none goes to the build page, since the Loop page would
+    // answer them 404.
     if setup.state == "confirmed" {
-        let next = super::loop_href(&setup).unwrap_or_else(|| format!("/setup/{setup_id}/build"));
+        let next = match super::loop_href(&store, &session.person_id, &setup).await {
+            Ok(href) => href.unwrap_or_else(|| format!("/setup/{setup_id}/build")),
+            Err(e) => return fault(e),
+        };
         return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
     }
     let transfer = match transfer_view(&store, seams.transfers.as_ref(), &setup).await {

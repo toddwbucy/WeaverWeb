@@ -170,14 +170,19 @@ impl Page {
     }
 }
 
-/// **The agent's loop page**, where Confirm stands and the setup's box is
-/// paired: the register row the pairing wrote.
-fn loop_href(setup: &Setup) -> Option<String> {
-    setup
-        .paired
-        .as_ref()
-        .filter(|_| setup.state == "confirmed")
-        .map(|(agent, _)| format!("/agents/{agent}/loop"))
+/// **The agent's loop page, for the person reading**: where Confirm stands
+/// and the setup's box is paired, the register row the pairing wrote, and
+/// only where the person holds a role on it, since the Loop page answers
+/// any other person as it answers an unknown agent (404). Confirm grants
+/// the confirming admin `operator`; another admin may hold no role.
+async fn loop_href(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<Option<String>> {
+    let Some((agent, _)) = setup.paired.as_ref().filter(|_| setup.state == "confirmed") else {
+        return Ok(None);
+    };
+    let Ok(id) = agent.parse::<crate::store::AgentId>() else {
+        return Ok(None);
+    };
+    Ok((!store.roles_on(person, &id).await?.is_empty()).then(|| format!("/agents/{agent}/loop")))
 }
 
 pub fn routes(seams: Seams) -> Router<Store> {
@@ -963,7 +968,10 @@ async fn page(
             admin: true,
             chrome,
             frame,
-            loop_href: loop_href(&setup),
+            loop_href: match loop_href(&store, &session.person_id, &setup).await {
+                Ok(href) => href,
+                Err(e) => return fault(e),
+            },
         }
         .render(),
         // Each is its child module's, never routed here.

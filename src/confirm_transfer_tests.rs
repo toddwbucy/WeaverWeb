@@ -836,6 +836,73 @@ async fn grant_adds(s: &Store) -> i64 {
     .unwrap()
 }
 
+/// **An admin holding no role on the agent is not sent to its Loop page**
+/// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, a second
+/// admin, bob, holding no grant on the agent, reads the transfer's fragment
+/// and is sent to the build page, whose text links no loop page, since the
+/// Loop page would answer bob 404; ada is sent to the Loop page.
+///
+/// Perturbation: send every admin to the Loop page, and bob's redirect is
+/// a page that answers 404.
+#[tokio::test]
+async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
+        return;
+    };
+    let s = rig.store();
+    let (app, _dir) = with_reading(&rig);
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
+    let (agent, _) = s.setup(&setup).await.unwrap().unwrap().paired.unwrap();
+    let (_, bob) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "bob",
+    )
+    .await;
+    let redirect = |session: String| {
+        let app = rig.app.clone();
+        let setup = setup.clone();
+        async move {
+            let (status, headers, _) = crate::admin_tests::send_as(
+                &app,
+                "GET",
+                &format!("/setup/{setup}/confirm/transfer"),
+                None,
+                &session,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            headers
+                .get("HX-Redirect")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        }
+    };
+    assert_eq!(
+        redirect(ada.clone()).await.as_deref(),
+        Some(format!("/agents/{agent}/loop").as_str())
+    );
+    assert_eq!(
+        redirect(bob.clone()).await.as_deref(),
+        Some(format!("/setup/{setup}/build").as_str())
+    );
+    let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
+    assert!(
+        !build.contains(&format!("/agents/{agent}/loop\"")),
+        "{build}"
+    );
+}
+
 /// **The person who confirms an agent opens the loop page the Build page
 /// links** (Spec 6.2): an admin, holding no grant on the agent, confirms
 /// the setup, follows the Build page's link to the agent's loop page, and

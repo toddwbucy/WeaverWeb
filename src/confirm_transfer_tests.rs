@@ -361,11 +361,13 @@ async fn refusal_drawn(rig: &Rig, setup: &str, session: &str, why: &str) {
 /// first record with no outcome, the pane drawing each file's bar and
 /// re-fetching it, and no form; a second post while it runs is refused
 /// saying so, asking and recording nothing. Once the end is landed `done`, the tuple is
-/// written, the outcome is `ok`, and the fragment leads to the build page.
+/// written, the outcome is `ok`, and the fragment leads straight to the
+/// agent's Loop page (the operator's second walk of 2026-12-03).
 ///
 /// Perturbation: write the tuple at the post, not at the end, and the
 /// setup is confirmed while the transfer runs; draw a bar with no name, and
-/// the bar's name is not its row's.
+/// the bar's name is not its row's; lead to the build page, as before, and
+/// the redirect names it.
 #[tokio::test]
 async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -444,9 +446,10 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let (agent, _) = s.setup(&setup).await.unwrap().unwrap().paired.unwrap();
     assert_eq!(
         headers.get("HX-Redirect").and_then(|v| v.to_str().ok()),
-        Some(format!("/setup/{setup}/build").as_str())
+        Some(format!("/agents/{agent}/loop").as_str())
     );
 }
 
@@ -833,6 +836,87 @@ async fn grant_adds(s: &Store) -> i64 {
     .unwrap()
 }
 
+/// **An admin holding no role on the agent is not sent to its Loop page**
+/// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, a second
+/// admin, bob, holding no grant on the agent, reads the transfer's fragment
+/// and is sent to the build page, whose text links no loop page, and the
+/// rail's Loop step on every setup page leads bob to the build page, since
+/// the Loop page would answer bob 404; ada is sent to the Loop page, and
+/// her rail's Loop step leads there.
+///
+/// Perturbation: send every admin to the Loop page, and bob's redirect is
+/// a page that answers 404.
+#[tokio::test]
+async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
+    let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
+        return;
+    };
+    let s = rig.store();
+    let (app, _dir) = with_reading(&rig);
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    tuple_written(s, &setup).await;
+    let (agent, _) = s.setup(&setup).await.unwrap().unwrap().paired.unwrap();
+    let (_, bob) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "bob",
+    )
+    .await;
+    let redirect = |session: String| {
+        let app = rig.app.clone();
+        let setup = setup.clone();
+        async move {
+            let (status, headers, _) = crate::admin_tests::send_as(
+                &app,
+                "GET",
+                &format!("/setup/{setup}/confirm/transfer"),
+                None,
+                &session,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            headers
+                .get("HX-Redirect")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        }
+    };
+    assert_eq!(
+        redirect(ada.clone()).await.as_deref(),
+        Some(format!("/agents/{agent}/loop").as_str())
+    );
+    assert_eq!(
+        redirect(bob.clone()).await.as_deref(),
+        Some(format!("/setup/{setup}/build").as_str())
+    );
+    let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
+    assert!(
+        !build.contains(&format!("/agents/{agent}/loop\"")),
+        "{build}"
+    );
+    // **The rail's Loop step** leads ada to the Loop page and bob to the
+    // build page, on every setup page.
+    let step = |href: String| format!("href=\"{href}\">Loop</a>");
+    for (session, href) in [
+        (&ada, format!("/agents/{agent}/loop")),
+        (&bob, format!("/setup/{setup}/build")),
+    ] {
+        for page in ["models", "placement", "confirm", "build"] {
+            let shown = read(&app, &format!("/setup/{setup}/{page}"), session).await;
+            assert!(shown.contains(&step(href.clone())), "{page}: {shown}");
+        }
+    }
+}
+
 /// **The person who confirms an agent opens the loop page the Build page
 /// links** (Spec 6.2): an admin, holding no grant on the agent, confirms
 /// the setup, follows the Build page's link to the agent's loop page, and
@@ -939,10 +1023,10 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
         .expect("confirmed");
     let href = format!("/agents/{agent}/loop");
 
-    let directories = read(&app, &format!("/setup/{setup}/directories"), &ada).await;
+    let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(
-        directories.contains(&format!("<a class=\"step\" href=\"{href}\">Loop</a>")),
-        "{directories}"
+        models.contains(&format!("<a class=\"step\" href=\"{href}\">Loop</a>")),
+        "{models}"
     );
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -953,7 +1037,7 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
     );
     assert!(
         page.contains(&format!(
-            "<a class=\"step\" href=\"/setup/{setup}/directories\">Directories</a>"
+            "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"
         )),
         "{page}"
     );

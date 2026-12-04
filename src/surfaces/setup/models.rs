@@ -646,12 +646,16 @@ async fn page(
     } else {
         Vec::new()
     };
+    let loop_open = match super::loop_open(&store, &session.person_id, &setup).await {
+        Ok(open) => open,
+        Err(e) => return fault(e),
+    };
     let rendered = ModelsPage {
         here: "declarations",
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, here),
+        frame: frame(&setup, here, loop_open),
         step: here.slug(),
         adapter_step: here == Page::Adapter,
         roles: vec![role_view(Role::of_page(here), &rows, &setup)],

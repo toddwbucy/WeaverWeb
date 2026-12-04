@@ -91,8 +91,6 @@ async fn the_pairing_pages_report_is_served_waiting_refused_and_read() {
     *reported.pairing.lock().unwrap() = Some(pairing_report());
     let page = read(&rig.app, &format!("/pair/{}", unpaired.unwrap()), &ada).await;
     assert!(!page.contains(PAIRING_PANE), "unpaired: {page}");
-    let page = read(&rig.app, &format!("/setup/{setup}/directories"), &ada).await;
-    assert!(!page.contains(PAIRING_PANE), "the directories page: {page}");
     *reported.pairing.lock().unwrap() = None;
 
     let page = read(&rig.app, &uri, &ada).await;
@@ -314,18 +312,21 @@ async fn the_pair_page_draws_the_network_and_what_a_blank_appliance_lacks() {
     assert!(!shown.contains("<form"), "read only: {shown}");
     assert!(pair_walk(&page).is_empty(), "{:?}", pair_walk(&page));
 
-    let page = read(&rig.app, &format!("/setup/{setup}/directories"), &ada).await;
-    assert!(!page.contains("default path"), "{page}");
+    // **The directories as mounted close the paired Pair page**, read
+    // only (the operator's second walk of 2026-12-03).
+    let directories = pane(&page, DRIVES_PANE);
+    assert!(!directories.contains("default path"), "{directories}");
     assert!(
-        page.contains(
+        directories.contains(
             "a state disk and a models disk, each mounted at a place the operator chooses."
         ),
-        "{page}"
+        "{directories}"
     );
     assert!(
-        page.contains("The box reports each directory at the place the operator chose, and the next pane names and judges them."),
-        "{page}"
+        directories.contains("Weaver Web lists and formats no disk, and nothing here is set."),
+        "{directories}"
     );
+    assert!(!directories.contains("<form"), "read only: {directories}");
 }
 
 /// **The Build page says the agent's account and its folder are laid at the
@@ -356,7 +357,10 @@ async fn the_build_page_says_the_account_is_laid_at_the_pairing() {
 }
 
 /// **Build links the agent's loop page where Confirm stands and the box
-/// is paired** (Spec 6.2, 6.3), and not before Confirm.
+/// is paired** (Spec 6.2, 6.3), and not before Confirm, and only for a
+/// person holding a role on the agent, as Confirm's grant gives the
+/// confirming admin; the setup here is confirmed by hand, so the grant is
+/// written by hand too.
 #[tokio::test]
 async fn the_build_page_links_the_loop_page_once_confirmed() {
     let reported = Arc::new(Reported::default());
@@ -378,7 +382,19 @@ async fn the_build_page_links_the_loop_page_once_confirmed() {
         .await
         .unwrap();
     let confirmed = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
-    assert!(confirmed.contains(&link), "{confirmed}");
+    assert!(
+        !confirmed.contains(&link),
+        "not without a role: {confirmed}"
+    );
+    let person: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    let granted =
+        crate::host::grant_add(rig.store(), &person, "operator", Some(&agent), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let granted = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
+    assert!(granted.contains(&link), "{granted}");
 }
 
 /// **A value a report chose is drawn through the templates' escaping**
@@ -422,8 +438,9 @@ async fn a_value_a_report_chose_is_drawn_escaped() {
     }
 }
 
-/// **The directories page draws the directories as mounted, each with its
-/// judgments** (Spec 6.2), from the report: waiting where none has
+/// **The Pair page draws the directories as mounted, each with its
+/// judgments** (Spec 6.2; the operator's second walk of 2026-12-03), from
+/// the report, at the page's end: waiting where none has
 /// arrived, refused by its cause, and read (the operator lays the disks
 /// before pairing), each directory at the place the operator chose,
 /// with its role, path, label, filesystem, size, free space and project
@@ -438,13 +455,13 @@ async fn a_value_a_report_chose_is_drawn_escaped() {
 ///
 /// Perturbation: judge the margin again, and the short filesystem warns.
 #[tokio::test]
-async fn the_directories_page_draws_the_directories_as_mounted_with_their_judgments() {
+async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
     let reported = Arc::new(Reported::default());
     let Some((rig, _fake, _, _cache)) = rig_boxed(true, reported.clone()).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/directories");
+    let uri = format!("/pair/{setup}");
 
     let page = read(&rig.app, &uri, &ada).await;
     let waiting = pane(&page, DRIVES_PANE);

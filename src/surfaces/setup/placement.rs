@@ -333,12 +333,16 @@ pub(super) async fn page(
             })
             .collect()
     });
+    let loop_open = match super::loop_open(&store, &session.person_id, &setup).await {
+        Ok(open) => open,
+        Err(e) => return fault(e),
+    };
     let rendered = PlacementPage {
         here: "declarations",
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, Page::Placement),
+        frame: frame(&setup, Page::Placement, loop_open),
         version: setup.version,
         open: setup.state == "open",
         context,

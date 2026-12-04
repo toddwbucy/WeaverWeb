@@ -38,7 +38,7 @@
 //!    they hold none. Any other end writes the first record's
 //!    `failed` outcome, and the setup stays open.
 //!
-//! Once confirmed, the pane's fragment leads to the build page.
+//! Once confirmed, the pane's fragment leads to the agent's Loop page.
 
 use askama::Template;
 use axum::Router;
@@ -548,8 +548,8 @@ struct TransferFragment {
 
 /// **The transfer's fragment**, re-fetched every 3 seconds while it runs
 /// (Spec 6.2, step 3), read without refreshing the session's last use, as
-/// the downloads' fragment is. A confirmed setup leads to the build page;
-/// an ended transfer answers 286, which stops the re-fetch.
+/// the downloads' fragment is. A confirmed setup leads to its agent's Loop
+/// page; an ended transfer answers 286, which stops the re-fetch.
 async fn transfer_fragment(
     store: Store,
     seams: &Seams,
@@ -576,9 +576,18 @@ async fn transfer_fragment(
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     };
+    // **A confirmed setup leads straight to its agent's Loop page** (Spec
+    // 6.2, 6.3; the operator's second walk of 2026-12-03: "we just didnt go
+    // strait to the loop page, I had to click a sperate link"), for a
+    // person holding a role on the agent, as the confirming admin does; an
+    // admin holding none goes to the build page, since the Loop page would
+    // answer them 404.
     if setup.state == "confirmed" {
-        let build = format!("/setup/{setup_id}/build");
-        return (StatusCode::OK, [("HX-Redirect", build)]).into_response();
+        let next = match super::loop_href_for(&store, &session.person_id, &setup).await {
+            Ok(href) => href.unwrap_or_else(|| format!("/setup/{setup_id}/build")),
+            Err(e) => return fault(e),
+        };
+        return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
     }
     let transfer = match transfer_view(&store, seams.transfers.as_ref(), &setup).await {
         Ok(transfer) => transfer,
@@ -684,12 +693,16 @@ pub(super) async fn page(
     } else {
         (None, None)
     };
+    let loop_open = match super::loop_open(&store, &session.person_id, &setup).await {
+        Ok(open) => open,
+        Err(e) => return fault(e),
+    };
     let rendered = ConfirmPage {
         here: "declarations",
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, Page::Confirm),
+        frame: frame(&setup, Page::Confirm, loop_open),
         version: setup.version,
         members: members_shown,
         confirmed,

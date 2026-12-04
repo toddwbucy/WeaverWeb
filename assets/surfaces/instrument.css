@@ -352,6 +352,14 @@ svg.flow .object:focus { outline: none; }
 svg.flow .object:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 svg.flow .arrow { fill: var(--dim); }
 svg.flow .arrow.selected { fill: var(--accent); }
+/* The loop's frame (act J2): the loop drawn as a frame round its parts and objects, the gate a
+   staged part across its left edge, the door; the trace a line along its foot; the harness's own
+   work, the stored prompt brought to the front at load and state teed off the trace, thin dotted
+   lines that are no object. An object on a served board is a link, so it is selected with no
+   script; the link carries the object's class. */
+svg.flow .loop-frame { fill: none; stroke: var(--fg); stroke-width: 2; }
+svg.flow .trace { fill: none; stroke: var(--dim); stroke-width: 2; }
+svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dasharray: 1 3; }
 
 /* ---- the Loop page's collapse: narrow side columns, then drawers, then one column ---- */
 @container loop (max-width: 1399px) {
@@ -393,6 +401,8 @@ svg.flow .arrow.selected { fill: var(--accent); }
 .workspace > .lede { margin: 0 0 var(--space-4); font: var(--type-lede); color: var(--dim); }
 /* A page of one short form, sign-in and enroll, narrows its workspace so the field is not stranded across the content width (Workspace). */
 .workspace.narrow { max-width: 560px; }
+/* The Loop page's grid fills the window under the masthead and the rail, so its workspace takes no width bound and no padding (Workspace, LoopPage). */
+.workspace.full { max-width: none; padding: 0; }
 /* The open-alert count is a status pill among the masthead's links, whose padding and underline would distort it (Masthead). */
 .masthead a.status { padding: 1px var(--space-2); border-bottom-width: 1px; }
 /* The brand and the sign-out button keep their one line; at phone width the masthead's row wraps, its links to a second line, rather than running past the page's edge (Masthead). */

@@ -38,7 +38,7 @@
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -85,10 +85,17 @@ pub const LOOP_FORM_MOST: usize = 2 * 1024 * 1024;
 /// The most a version read may be: a Postgres `integer`.
 const VERSION_MOST: i64 = i32::MAX as i64;
 
+/// **Today's panes** (Spec 6.3): the wire file, the objects, Install,
+/// Read back, Reload and Claude Code's strip, one plain link from the Loop
+/// page's grid, which holds `/agents/{agent}/loop` from act J2. The forms'
+/// routes do not change.
+pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
+
 /// The loop page's routes, merged into the reading surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
     let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
+    let panes_seams = seams.clone();
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -146,11 +153,25 @@ pub fn routes(seams: Seams) -> Router<Store> {
             ),
         )
         .route(
-            "/agents/{agent}/loop",
+            PANES_PATH,
             get(
                 move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
-                    let seams = seams.clone();
+                    let seams = panes_seams.clone();
                     async move { page(store, &seams, headers, agent).await }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/loop",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      RawQuery(query): RawQuery| {
+                    let seams = seams.clone();
+                    async move {
+                        super::loop_grid::page(store, &seams, headers, agent, query).await
+                    }
                 },
             )
             .post(
@@ -534,9 +555,37 @@ pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding t
 /// connection's ceiling grants both; otherwise disabled with the reason,
 /// since a page offers or disables a verb and never hides one. Presentation
 /// alone: each ask checks everything again.
-struct ReloadView {
-    offered: bool,
-    reason: &'static str,
+pub(crate) struct ReloadView {
+    pub(crate) offered: bool,
+    pub(crate) reason: &'static str,
+}
+
+/// **The reload pane's offer**, by the first condition that fails, for
+/// today's panes and the Loop page's Apply and reload alike.
+pub(crate) fn reload_view(
+    operator: bool,
+    granted: &std::collections::BTreeSet<String>,
+    row: &crate::link::register::Agent,
+) -> ReloadView {
+    let ceiling = live_ceiling(row);
+    let reason = if !operator {
+        RELOAD_NOT_OPERATOR
+    } else if !(granted.contains("unload") && granted.contains("load")) {
+        RELOAD_NOT_GRANTED
+    } else if !row.admin.connected {
+        RELOAD_NOT_CONNECTED
+    } else if !["unload", "load"]
+        .iter()
+        .all(|v| ceiling.iter().any(|c| c == v))
+    {
+        RELOAD_NOT_CEILING
+    } else {
+        ""
+    };
+    ReloadView {
+        offered: reason.is_empty(),
+        reason,
+    }
 }
 
 /// Why reload is not offered, by the first condition that fails.
@@ -631,20 +680,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     };
     let ceiling = live_ceiling(&row);
     let operator = roles.iter().any(|r| r == "operator");
-    let reason = if !operator {
-        RELOAD_NOT_OPERATOR
-    } else if !(granted.contains("unload") && granted.contains("load")) {
-        RELOAD_NOT_GRANTED
-    } else if !row.admin.connected {
-        RELOAD_NOT_CONNECTED
-    } else if !["unload", "load"]
-        .iter()
-        .all(|v| ceiling.iter().any(|c| c == v))
-    {
-        RELOAD_NOT_CEILING
-    } else {
-        ""
-    };
+    let reload = reload_view(operator, &granted, &row);
     let text = head
         .as_ref()
         .map(|h| h.text.clone())
@@ -666,10 +702,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         agent_id: agent,
         label: format!("{}/{}", row.r#box, row.name),
         operator,
-        reload: ReloadView {
-            offered: reason.is_empty(),
-            reason,
-        },
+        reload,
         install,
         install_loop,
         read_back,

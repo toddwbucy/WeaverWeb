@@ -5900,11 +5900,63 @@ Code's as a version, the page's From a draft pane where Claude Code's switch is 
 - **The right column** holds the per-turn trace template, what one turn will leave on
   the trace, and under it the panel of whatever is selected.
 
-With the board, the tab named Build becomes Loop and opens the agent's own loop page.
-The server draws the board as SVG, so it reads with no script; one served script,
-`board.js`, adds pan, zoom, select and drag under `script-src 'self'`, and saves go
-through htmx as everywhere else. The grid, its collapse plan and the board's vocabulary
-are the design system's (`docs/design/system/components/LoopPage` and `Board`, act J1).
+With the board, the tab named Build becomes Loop and opens the agent's own loop page. The
+server draws the board as SVG, so it reads with no script; one served script, `board.js`,
+adds pan, zoom, select and drag under `script-src 'self'`, and saves go through htmx as
+everywhere else. The grid, its collapse plan and the board's vocabulary are the design
+system's (`docs/design/system/components/LoopPage` and `Board`, act J1, and the loop's
+frame, the trace and the harness's lines, act J2).
+
+**The Loop page in its grid** (`src/surfaces/loop_grid.rs` over
+`src/surfaces/loop_board.rs`; act J2, the read-only board). `GET /agents/{agent}/loop` is
+the page in its grid, in `main.workspace.full`, read by every grant holder as every
+reading page is. **The Loop tab**: the setup's last step is named Loop, and where Confirm
+stands and the box is paired it opens this page; before that it opens the build page's
+stub. On this page an admin reading an agent whose setup is paired sees the setup's steps
+in the rail, the Loop tab marked; anyone else sees the stage's mark alone. **The head**
+names the agent, its maintenance mark (in maintenance where the register row says
+`unloaded`, live where it names another state, and that the state was never read where it
+names none), the tuple's chips, Run end to end drawn disabled with its reason, and Apply
+and reload, a form posting to today's reload route, offered or disabled with its reason
+as today's reload pane is. **The left column** holds the deployment record as Confirm
+locked it, read from the agent's latest confirmed setup, so a `replace box` setup begun
+since and still open hides no record, for a person holding the admin grant, as the setup pages are (who else may
+read it is IAM's, later); the system prompt's box, read only, saying the prompt arrives
+with WeaverAgent's act 5; and the pieces, the three staged parts and the three symbols as
+swatches. **The board** is laid out by the server, a fixed layout computed from the
+objects alone, so the same objects give the same drawing (stored positions are act J3's):
+the loop's frame, the gate a staged part across its left edge, the decoder and state
+inside, the stored prompt brought to the front at load and state teed off the trace as
+the harness's thin lines, the trace along the frame's foot, and **the objects of the
+assembly that made the saved head, one row each in calling order**, each with its symbol,
+its line toward its end, its name, its ends and the first twelve of its hash. **Only an
+object from the gate to the decoder, or back, is drawn as a line between them**; one
+whose end names another part, the state among them, is drawn as its symbol with its ends
+in words and no line, since no connection the card does not declare is drawn (lines to
+the other parts come with stored positions, act J3). An object
+with no passed test is drawn untested (no assembled object lacks one today, by migration
+`0048`). A head saved as text is drawn as the frame and the staged parts with one line
+saying the loop was saved as text and its objects appear once it is assembled, and with
+no loop saved the line says so. **Each object is a link** carrying the query member
+`object` with its `ob-` identity, so it is selected with no script: the right column then
+shows its panel, its version, ends, legs, hash, test and Python in `pre.raw`, under the
+objects table (object and symbol, asks, test); an identity on no object of the board
+selects nothing and says so. **The board's script** (`assets/surfaces/board.js`, served
+at `GET /assets/surfaces/board.js` under `script-src 'self'`, no build step) adds what a
+link cannot. Pan and zoom move the drawing's `viewBox`, so the dot grid moves with it,
+and stay inside the board's view: a drag pans, the wheel and a pinch zoom at the pointer
+and never scroll or zoom the page, the bar's buttons zoom out, in and fit, and in the
+focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, or on
+its row in the objects table, reads the page its link names with a GET and takes the
+panel and the objects' marks from it, so the view keeps its pan and zoom; where that
+read fails, the link is followed as with no script. A drag's release selects nothing.
+The script sends no other request and writes nothing. **Nothing on the page saves**: its
+one form is Apply and reload. Today's panes, the wire file, the objects with Test and
+Assemble and save, Install, Read back, Reload and Claude Code's strip, stand at `GET
+/agents/{agent}/loop/panes`, one plain link from the head, and every form there posts to
+the route it posted to before; a save still answers with the Loop page. The strip's two
+tabs (act J4), the per-turn trace template (act J5) and drawing on the board (act J3) are
+not in this act.
 
 **The system prompt's box** sits between the deployment record and the pieces. The
 operator drops the prompt's plain text in it. It can be changed only while the agent is
@@ -6159,9 +6211,10 @@ admin-con, or right after it. Weaver Web's copy of it is the first draft below.
 **The page as it stands**, which the checkpoint builds on, follows. The checkpoint's
 acts add their panes to it and state them here.
 
-**Where it sits.** `GET /agents/{agent}/loop`, one page per agent, in stage 1 Declare,
-in the Build page's place once Confirm stands: Build's pane links to it where the setup
-is confirmed and paired, and the agent page links to it under its Declare pane (section
+**Where it sits.** `GET /agents/{agent}/loop/panes` since act J2, one plain link from
+the Loop page's grid (above), which holds `GET /agents/{agent}/loop`; one page per
+agent, in stage 1 Declare. The build page's stub links to the grid where the setup is
+confirmed and paired, and the agent page links to it under its Declare pane (section
 2.13). Its text panes carry `1 Declare`; its reload pane carries `3 Run`, since reload
 is Run's verbs. The eight stages stay. **Every grant holder reads it**, and an agent
 the person holds no grant on answers exactly as an unknown one (404), the identity
@@ -6188,8 +6241,8 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    person holding `operator` on the agent the textarea is a form with Save, carrying
    the version read (0 where none is stored); for every other holder it is drawn read
    only, with no form. The surfaces answer `script-src 'self'`, and today's editor is the
-   browser's own textarea; the board's one served script comes with the board (above),
-   under the same policy.
+   browser's own textarea; the board's one served script, `board.js`, comes with the
+   board (above), under the same policy.
 2. **Which loop ran** (`3 Run`): the register row's `loop_ran` (section 2.12), read at
    the page's read. "The compiled loop ran at the last load."; "The wires ran at the
    last load, sha256 `<hex>`," followed by "the saved version `<n>`." where a stored
@@ -6529,6 +6582,76 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-claude-codes-strip-stands-on-the-loop-page-for-an-admin
+```
+
+```graph
+node: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
+```
+
+```graph
+node: web-the-board-draws-the-heads-assembly-in-calling-order
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-board-draws-the-heads-assembly-in-calling-order
+```
+
+```graph
+node: web-an-untested-object-is-drawn-untested
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-untested-object-is-drawn-untested
+```
+
+```graph
+node: web-a-text-head-draws-the-frame-and-its-line
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-text-head-draws-the-frame-and-its-line
+```
+
+```graph
+node: web-an-object-is-selected-by-its-query-member
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-object-is-selected-by-its-query-member
+```
+
+```graph
+node: web-the-loop-page-in-its-grid-saves-nothing
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-page-in-its-grid-saves-nothing
+```
+
+```graph
+node: web-the-board-script-reads-and-never-writes
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-board-script-reads-and-never-writes
 ```
 
 ## 7. The seams
@@ -10526,6 +10649,16 @@ a local address, through the same seam that sets the API's base.
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
 | Claude Code's strip stands on the Loop page only where the switch is on, its forms posting to the panel's own routes for a person holding the admin grant and its reason for any other, a page's load asking nothing (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the strip's forms whatever the admin grant, and a grant holder without it is offered them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-03) |
+| the setup's last step is named Loop and opens the agent's loop page in its grid once Confirm stands and the box is paired, the page's rail marking it and its left column holding the deployment record as Confirm locked it (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `the_loop_tab_opens_the_agents_loop_page_in_its_grid`: leave the step on the build page's stub, and the rail's Loop links no loop page (measured 2026-12-03) |
+| the Loop page's deployment record is the agent's latest confirmed setup's, an open `replace box` setup begun since hiding none (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_open_replacement_setup_hides_no_confirmed_record`: read the record from the latest setup begun, and the page says no tuple is confirmed (measured 2026-12-03) |
+| the board draws every object of the assembly that made the saved head, in calling order, each a link that selects it, and no object the assembly does not name (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_draws_the_heads_assembly_in_calling_order`: lay the objects out in name order, and the board's order is not the calling order (measured 2026-12-03) |
+| an object with no passed test is drawn untested, its legs dashed and its words saying so (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `an_untested_object_is_drawn_untested`: draw every object as passed, and the untested object carries no mark (measured 2026-12-03) |
+| no object is drawn as a line its card does not declare: only an object from the gate to the decoder, or back, is a line between them (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `no_object_is_drawn_as_a_line_its_card_does_not_declare`: draw every object's legs, and the object to the state carries an arrow onto the decoder (measured 2026-12-03) |
+| a head saved as text is drawn as the frame and the staged parts with its line, and no object (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_text_head_draws_the_frame_and_its_line`: draw no line for a head saved as text, and the board says nothing of why it holds no object (measured 2026-12-03) |
+| the query member `object` selects that object of the board and shows its panel, its legs, hash, test and Python; an identity on no object selects nothing (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_selection_by_query_member_shows_its_panel`: ignore the query, and no panel is shown (measured 2026-12-03) |
+| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03) |
+| the board's script is served under `script-src 'self'`, its one request a GET of the page an object's link names, and it writes nothing; every hook it reads stands on the page (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`: send the selection as a POST, and the module writes (measured 2026-12-03) |
+| the board's script lands only the latest selection, and a click with a modifier, another button or already taken keeps the browser's own way (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`, since no script runtime runs in the suite; perturbation: drop either guard, and its line is missing (measured 2026-12-03) |
 | the first draft is today's compiled loop as wires, byte for byte (section 6.3) | the pin `the_first_draft_is_todays_loop_as_wires` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

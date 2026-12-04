@@ -62,6 +62,8 @@ mod loop_assemble_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_draft_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod loop_grid_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod loop_install_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;

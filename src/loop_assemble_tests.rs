@@ -89,7 +89,7 @@ async fn an_operator_assembles_the_heads_named_and_the_page_names_them() {
         .execute(&s.pool)
         .await
         .unwrap();
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
     let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);

@@ -121,7 +121,7 @@ async fn the_first_draft_is_todays_loop_as_wires() {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop/panes", o.karl),
         None,
         &o.bea_session,
     )
@@ -151,7 +151,7 @@ async fn the_loop_page_says_a_saved_loop_is_not_on_the_appliance() {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop/panes", o.karl),
         None,
         &o.bea_session,
     )
@@ -210,7 +210,8 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     assert_eq!(bad, StatusCode::BAD_REQUEST);
     let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await;
+    let panes = format!("/agents/{}/loop/panes", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &panes, None, &cay_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(textarea(&page), FIRST_DRAFT);
 }
@@ -238,7 +239,7 @@ async fn which_loop_ran_is_said_from_the_row() {
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
     saved(&s, &o.bea, &karl, 0, FIRST_DRAFT).await;
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
     let page = |digest: String| {
         let (s, app, session, karl, uri) = (
             s.clone(),
@@ -505,13 +506,16 @@ async fn only_an_operator_holder_saves_a_loop() {
         Some("only a person holding operator on the agent saves its loop")
     );
     assert!(s.loop_head(&karl).await.unwrap().is_none());
-    let observer = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await.2;
+    let panes = format!("{uri}/panes");
+    let observer = send_as(&o.rig.app, "GET", &panes, None, &cay_session)
+        .await
+        .2;
     assert!(
         !observer.contains(&format!("action=\"{uri}\"")),
         "{observer}"
     );
     assert!(observer.contains("readonly"));
-    let operator = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session)
+    let operator = send_as(&o.rig.app, "GET", &panes, None, &o.bea_session)
         .await
         .2;
     assert!(
@@ -589,7 +593,7 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     let page = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop/panes", o.karl),
         None,
         &o.bea_session,
     )
@@ -712,7 +716,7 @@ async fn the_reload_pane_says_why_it_is_not_offered() {
     let Some(o) = operated(&["show", "unload"]).await else {
         return;
     };
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
     let disabled = "<button type=\"submit\" class=\"verb\" disabled>Reload</button>";
     let page = decoded(
         &send_as(&o.rig.app, "GET", &uri, None, &o.bea_session)

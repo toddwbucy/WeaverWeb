@@ -55,7 +55,8 @@ pub enum Made {
 }
 
 /// **An object as the board takes it**: an object version of the head's
-/// assembly, with whether a test passed against its own files.
+/// assembly, or the head of an object the assembly does not name (act J3,
+/// child 3), with whether a test passed against its own files.
 #[derive(Debug, Clone)]
 pub struct Placed<'a> {
     pub object_id: &'a str,
@@ -65,6 +66,9 @@ pub struct Placed<'a> {
     pub to: &'a str,
     pub sha256: &'a str,
     pub passed: bool,
+    /// Whether the head's assembly names it: numbered in calling order
+    /// where it does, else drawn after the assembly's objects, unnumbered.
+    pub assembled: bool,
 }
 
 /// **A drawn card as the board takes it**: its `dr-` identity, its name,
@@ -77,6 +81,11 @@ pub struct Sketched<'a> {
     pub from: &'a str,
     pub to: &'a str,
 }
+
+/// **An object the head's assembly does not name** (act J3, child 3), said
+/// in its link's label: saved, so drawn and selectable, and assembled only
+/// by Assemble.
+pub const NOT_ASSEMBLED: &str = "not assembled";
 
 /// What the board says under a drawn card in place of its hash.
 pub const NO_CODE_YET: &str = "no code yet";
@@ -270,32 +279,36 @@ pub fn lay_out(
     selected: Option<&str>,
     page: &str,
 ) -> Board {
-    let drawn: &[Placed<'_>] = if made == Made::Assembled {
-        objects
-    } else {
-        &[]
-    };
-    // **Every row, in its order**: the objects, then the drawn cards after
-    // the objects or after the words' row.
-    let first_sketch = if made == Made::Assembled {
-        drawn.len()
-    } else {
-        1
-    };
+    // **Every row, in its order**: the assembly's objects in calling order,
+    // numbered; then the objects it does not name, unnumbered (act J3,
+    // child 3); then the drawn cards; the first row after the words' row
+    // where no assembly made the head, which draws no assembled object.
+    let drawn: Vec<&Placed<'_>> = objects
+        .iter()
+        .filter(|o| !o.assembled || made == Made::Assembled)
+        .collect();
+    let first = usize::from(made != Made::Assembled);
+    let first_sketch = first + drawn.len();
     let mut rows_of: Vec<Row<'_>> = drawn
         .iter()
         .enumerate()
-        .map(|(i, o)| Row {
-            id: o.object_id,
-            name: o.name,
-            symbol: o.symbol,
-            from: o.from,
-            to: o.to,
-            ends: ends_said(i + 1, o.from, o.to),
-            number: Some(i + 1),
-            sha256: Some(o.sha256),
-            passed: o.passed,
-            at: i,
+        .map(|(i, o)| {
+            let number = o.assembled.then_some(i + 1);
+            Row {
+                id: o.object_id,
+                name: o.name,
+                symbol: o.symbol,
+                from: o.from,
+                to: o.to,
+                ends: match number {
+                    Some(n) => ends_said(n, o.from, o.to),
+                    None => format!("{} to {}", o.from, o.to),
+                },
+                number,
+                sha256: Some(o.sha256),
+                passed: o.passed,
+                at: first + i,
+            }
         })
         .collect();
     rows_of.extend(sketches.iter().enumerate().map(|(j, k)| Row {
@@ -525,6 +538,13 @@ pub fn lay_out(
                     o.from,
                     o.to
                 ),
+                None if !sketch => format!(
+                    "saved object {}, {}, from {} to {}, {NOT_ASSEMBLED}",
+                    o.name,
+                    symbol_said(o.symbol),
+                    o.from,
+                    o.to
+                ),
                 None => format!(
                     "drawn card {}, {}, from {} to {}, {NO_CODE_YET}",
                     o.name,
@@ -645,6 +665,7 @@ mod tests {
                 to: "check_room",
                 sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
                 passed: true,
+                assembled: true,
             },
             Placed {
                 object_id: "ob-2",
@@ -654,6 +675,7 @@ mod tests {
                 to: "elsewhere",
                 sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
                 passed: true,
+                assembled: true,
             },
         ];
         let places = [("put_turn", 300, 120), ("check_room", 2600, 900)];
@@ -751,6 +773,7 @@ mod tests {
             to,
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed,
+            assembled: true,
         }
     }
 

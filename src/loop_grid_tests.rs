@@ -2,7 +2,7 @@
 //! conforms: web-an-untested-object-is-drawn-untested
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-an-object-is-selected-by-its-query-member
-//! conforms: web-the-loop-page-in-its-grid-saves-nothing
+//! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
@@ -68,12 +68,14 @@ fn main_of(page: &str) -> &str {
 }
 
 /// **The board draws every object of the head's assembly in calling
-/// order**, and no object the assembly does not name: each a link that
-/// selects it, the objects table in the same order, and the loop file's
-/// chip naming the head's digest.
+/// order**, numbered, and after them each object the assembly does not
+/// name, unnumbered and said not assembled (act J3, child 3): each a link
+/// that selects it, the objects table in the same order, and the loop
+/// file's chip naming the head's digest.
 ///
-/// Perturbation: lay the objects out in name order rather than the
-/// assembly's, and the board's order is not the calling order.
+/// Perturbations: lay the objects out in name order rather than the
+/// assembly's, and the board's order is not the calling order; leave the
+/// heads out of the board, and the saved object is not drawn.
 #[tokio::test]
 async fn the_board_draws_the_heads_assembly_in_calling_order() {
     let Some(o) = rigged().await else {
@@ -111,7 +113,14 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
         drawn.windows(2).all(|w| w[0] < w[1]),
         "calling order: {drawn:?}"
     );
-    assert!(!page.contains(&left_out.object_id), "{page}");
+    let loose = format!(
+        "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"saved object left_out, process, from gate to decoder, not assembled\"",
+        o.karl, left_out.object_id
+    );
+    let at = page
+        .find(&loose)
+        .unwrap_or_else(|| panic!("{loose} in {page}"));
+    assert!(drawn[2] < at, "after the assembly's objects");
     for (n, ob) in [(1, &room), (2, &put), (3, &late)] {
         assert!(page.contains(&format!("{n}. gate to decoder")), "{page}");
         assert!(
@@ -119,15 +128,18 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
             "{page}"
         );
     }
-    let table: Vec<usize> = ["check_room", "put_turn", "a_note"]
-        .iter()
-        .map(|name| {
-            page.find(&format!(
-                "\">{name}</a><span class=\"note read\">process</span>"
-            ))
-            .unwrap_or_else(|| panic!("{name} in the table: {page}"))
-        })
-        .collect();
+    let table: Vec<usize> = [
+        "check_room</a><span class=\"note read\">process</span>",
+        "put_turn</a><span class=\"note read\">process</span>",
+        "a_note</a><span class=\"note read\">process</span>",
+        "left_out</a><span class=\"note read\">process, not assembled</span>",
+    ]
+    .iter()
+    .map(|row| {
+        page.find(&format!("\">{row}"))
+            .unwrap_or_else(|| panic!("{row} in the table: {page}"))
+    })
+    .collect();
     assert!(table.windows(2).all(|w| w[0] < w[1]), "{table:?}");
     assert!(
         page.contains(&format!("loop file sha256 {}", &head.sha256[..12])),
@@ -164,6 +176,7 @@ fn an_untested_object_is_drawn_untested() {
         to: "state",
         sha256: sha,
         passed,
+        assembled: true,
     };
     let objects = [
         placed("ob-0000000000000001", "fullness", false),
@@ -212,6 +225,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         to,
         sha256: sha,
         passed: true,
+        assembled: true,
     };
     let objects = [
         placed("ob-0000000000000001", "put_turn", "gate", "decoder"),
@@ -249,7 +263,8 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
 }
 
 /// **A head saved as text draws the frame, the staged parts and its
-/// line**, and no object, though the agent has objects; with no loop saved
+/// line**, and no assembled object; a saved object is drawn below the line,
+/// unnumbered and said not assembled (act J3, child 3); with no loop saved
 /// the line says so.
 ///
 /// Perturbation: draw no line where the head was saved as text, and the
@@ -296,7 +311,14 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         let drawn = format!(">{line}</text>");
         assert!(page.contains(&drawn), "{drawn}: {page}");
     }
-    assert!(!page.contains("<a class=\"object"), "{page}");
+    assert_eq!(page.matches("<a class=\"object").count(), 1, "{page}");
+    assert!(
+        page.contains(
+            "aria-label=\"saved object put_turn, process, from gate to decoder, not assembled\""
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("aria-label=\"object 1"), "{page}");
 }
 
 /// **The query member `object` selects that object and shows its
@@ -399,12 +421,16 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 /// disabled with its reason.
 ///
 /// The drawing form (act J3, child 1) stands beside them in each view for
-/// a person holding operator: it saves a drawn card, never the loop.
+/// a person holding operator: it saves a drawn card, never the loop. With
+/// an object on the board (act J3, child 3), Assemble is the one form that
+/// writes the loop, and with the switch on and the object selected its
+/// Test and the drafts' save, which write an object, stand beside it; no
+/// form posts the loop's text or a draft as the loop.
 ///
 /// Perturbation: draw today's save form on the grid, and the page holds a
-/// form that saves.
+/// form that saves the loop's text.
 #[tokio::test]
-async fn the_loop_page_in_its_grid_saves_nothing() {
+async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let Some(o) = rigged().await else {
         return;
     };
@@ -504,16 +530,60 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
     }
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
 
+    // **With an object on the board, selected** (act J3, child 3).
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let (_, _, page) = send_as(
+        &app,
+        "GET",
+        &format!("/agents/{}/loop?object={}", o.karl, put.object_id),
+        None,
+        &o.ada_session,
+    )
+    .await;
+    let main = main_of(&page);
+    let assemble = format!("/agents/{}/loop/assemble", o.karl);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+    let test = format!("/agents/{}/loop/objects/{}/test", o.karl, put.object_id);
+    let actions = members(main, "<form ", "action=\"");
+    assert_eq!(
+        actions.len(),
+        9,
+        "reload, five asks, Assemble, Test, the save: {main}"
+    );
+    for action in &actions {
+        assert!(
+            *action == reload
+                || *action == assemble
+                || *action == objects
+                || *action == test
+                || asks.iter().any(|a| a == action),
+            "{action}: {main}"
+        );
+    }
+    for whole in ["loop", "loop/draft"] {
+        let text = format!("/agents/{}/{whole}", o.karl);
+        assert!(!actions.contains(&text.as_str()), "{text}: {main}");
+    }
+    assert!(fake.seen().is_empty(), "a page's load asks nothing");
+
     // **On Talk to the agent's tab**, with gate-con connected, the turn's
     // composer stands beside Apply and reload (act J4, child 2): a turn,
-    // which writes no loop, and nothing else.
+    // which writes no loop, and nothing else but Assemble, the object put
+    // above standing on the board, and the drawing form.
     let mut gate = crate::verbs_tests::dial_gate(&o).await;
     let page = grid(&o, &o.ada_session, "?strip=talk").await;
     let main = main_of(&page);
     let turn = format!("/agents/{}/turn", o.karl);
     assert_eq!(
         members(main, "<form ", "action=\""),
-        [reload.as_str(), turn.as_str(), sketches.as_str()],
+        [
+            reload.as_str(),
+            turn.as_str(),
+            assemble.as_str(),
+            sketches.as_str()
+        ],
         "{main}"
     );
     for posted in members(main, "<form ", "hx-post=\"") {
@@ -659,6 +729,8 @@ async fn the_board_scripts_one_write_is_a_move() {
         "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
         "const PLACE_MOST = 8000;",
         "here.replaceWith(document.importNode(picked, true));",
+        "for (const id of [\"tie\", \"strip-tabs\"]) {",
+        "if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));",
         "    } finally {\n      redraw();\n    }",
         "const ticket = ++latest;",
         "if (ticket !== latest) return;",

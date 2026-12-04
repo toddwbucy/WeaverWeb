@@ -1,6 +1,7 @@
 //! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
 //! conforms: web-an-untested-object-is-drawn-untested
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
+//! conforms: web-a-placed-rows-words-and-the-free-rows-stand-clear
 //!
 //! **The board, laid out by the server** (Spec 6.3, act J2): the loop as
 //! a frame, the gate a staged part across its left edge, the decoder and
@@ -55,7 +56,8 @@ pub enum Made {
 }
 
 /// **An object as the board takes it**: an object version of the head's
-/// assembly, with whether a test passed against its own files.
+/// assembly, or the head of an object the assembly does not name (act J3,
+/// child 3), with whether a test passed against its own files.
 #[derive(Debug, Clone)]
 pub struct Placed<'a> {
     pub object_id: &'a str,
@@ -65,6 +67,9 @@ pub struct Placed<'a> {
     pub to: &'a str,
     pub sha256: &'a str,
     pub passed: bool,
+    /// Whether the head's assembly names it: numbered in calling order
+    /// where it does, else drawn after the assembly's objects, unnumbered.
+    pub assembled: bool,
 }
 
 /// **A drawn card as the board takes it**: its `dr-` identity, its name,
@@ -77,6 +82,11 @@ pub struct Sketched<'a> {
     pub from: &'a str,
     pub to: &'a str,
 }
+
+/// **An object the head's assembly does not name** (act J3, child 3), said
+/// in its link's label: saved, so drawn and selectable, and assembled only
+/// by Assemble.
+pub const NOT_ASSEMBLED: &str = "not assembled";
 
 /// What the board says under a drawn card in place of its hash.
 pub const NO_CODE_YET: &str = "no code yet";
@@ -165,13 +175,23 @@ pub struct Drawn {
     pub marker: &'static str,
     pub points: String,
     pub cx: i32,
+    /// The symbol's centre's height: with `cx`, the place a move starts
+    /// from.
+    pub cy: i32,
     pub name: String,
     pub name_y: i32,
     pub ends: String,
+    /// **Each line of words' place**: under or above the symbol, at its
+    /// centre, or moved aside where a placed row's words would meet a
+    /// part's box or a part's words (the Planner's browser check of
+    /// 2026-12-04).
+    pub ends_x: i32,
     pub ends_y: i32,
     pub hash: String,
+    pub hash_x: i32,
     pub hash_y: i32,
     pub untested: bool,
+    pub untested_x: i32,
     pub untested_y: i32,
     /// **A drawn card with no code yet**: its symbol and legs dashed, and
     /// [`NO_CODE_YET`] in its hash's place.
@@ -227,6 +247,211 @@ fn fitted(sub: &str) -> (i32, String, Option<String>) {
     (PART_MOST, format!("{kept}{CUT}"), Some(sub.to_owned()))
 }
 
+/// What a row says under its hash where no test passed against its files.
+pub const UNTESTED_SAID: &str = "test not passed";
+
+/// What a placed row's words keep from a part's box beside them.
+const GAP: i32 = 6;
+
+/// The most rows a free row passes over to stand clear of a placed card
+/// and its lines; past them it takes its own row as before.
+const SKIP_MOST: usize = 4;
+
+/// The box a line of words in the `id` type takes, its baseline at `y`
+/// and its anchor at `x`.
+fn words_box(x: i32, y: i32, text: &str, anchor: &str) -> Rect {
+    let w = width_of(text);
+    let left = match anchor {
+        "end" => x - w,
+        "middle" => x - w / 2,
+        _ => x,
+    };
+    Rect {
+        x: left,
+        y: y - 10,
+        w,
+        h: 14,
+    }
+}
+
+/// Whether two boxes share any area.
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Whether the straight line from `a` to `b` passes through the box
+/// (Liang and Barsky's clip).
+fn crosses(a: (i32, i32), b: (i32, i32), r: &Rect) -> bool {
+    let (x, y) = (f64::from(a.0), f64::from(a.1));
+    let (dx, dy) = (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for (p, q) in [
+        (-dx, x - f64::from(r.x)),
+        (dx, f64::from(r.x + r.w) - x),
+        (-dy, y - f64::from(r.y)),
+        (dy, f64::from(r.y + r.h) - y),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let t = q / p;
+        if p < 0.0 {
+            if t > t1 {
+                return false;
+            }
+            t0 = t0.max(t);
+        } else {
+            if t < t0 {
+                return false;
+            }
+            t1 = t1.min(t);
+        }
+    }
+    true
+}
+
+/// **Where a block of words stands clear** of the parts' boxes and words:
+/// the first of `tries` (one place per line of `texts`) whose every box
+/// meets none and stays on the board; else the first moved sideways just
+/// past an obstacle it meets, the nearest such move that is clear; else
+/// the first as it is.
+fn clear_of(obstacles: &[Rect], texts: &[&str], tries: &[Vec<(i32, i32)>]) -> Vec<(i32, i32)> {
+    let boxes = |at: &[(i32, i32)]| -> Vec<Rect> {
+        texts
+            .iter()
+            .zip(at)
+            .map(|(text, &(x, y))| words_box(x, y, text, "middle"))
+            .collect()
+    };
+    let clear = |at: &[(i32, i32)]| {
+        boxes(at)
+            .iter()
+            .all(|b| b.x >= 0 && b.y >= 0 && !obstacles.iter().any(|o| overlaps(o, b)))
+    };
+    if let Some(at) = tries.iter().find(|at| clear(at)) {
+        return at.clone();
+    }
+    let first = &tries[0];
+    let mine = boxes(first);
+    let left = mine.iter().map(|b| b.x).min().unwrap_or(0);
+    let right = mine.iter().map(|b| b.x + b.w).max().unwrap_or(0);
+    let mut moves: Vec<i32> = obstacles
+        .iter()
+        .filter(|o| mine.iter().any(|b| overlaps(o, b)))
+        .flat_map(|o| [o.x - GAP - right, o.x + o.w + GAP - left])
+        .collect();
+    moves.sort_by_key(|d| (d.abs(), *d));
+    moves
+        .into_iter()
+        .map(|d| first.iter().map(|&(x, y)| (x + d, y)).collect::<Vec<_>>())
+        .find(|at| clear(at))
+        .unwrap_or_else(|| first.clone())
+}
+
+/// A placed card's line: the point it starts at, the card's centre, and
+/// the end it names.
+type Wire<'a> = ((i32, i32), (i32, i32), &'a str);
+
+/// **The free rows** (the Planner's browser check of 2026-12-04): each row
+/// with no stored place takes the first row from its own on that neither a
+/// placed card nor a placed card's line crosses, its symbol and its words
+/// counted, passing over at most [`SKIP_MOST`]; a placed row keeps its
+/// index, as before. The parts' height follows the rows, and a placed
+/// card's line may end at a free row, so the rows are taken again until
+/// they hold, at most eight times.
+fn free_rows(
+    rows: &mut [Row<'_>],
+    places: &[(&str, i32, i32)],
+    (x0, x1, cx): (i32, i32, i32),
+    (mid, hw): (i32, i32),
+) {
+    let Some(first) = rows.first().map(|r| r.at) else {
+        return;
+    };
+    let placed_at = |name: &str| {
+        places
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map(|&(_, x, y)| (x, y))
+    };
+    for _ in 0..8 {
+        let count = rows.last().map(|r| r.at + 1).unwrap_or(0).max(1) as i32;
+        let parts_mid = ROWS_TOP + 8 + (count * ROW - 16) / 2;
+        let state_top = ROWS_TOP + count * ROW + 40;
+        let trace_y = state_top + 100;
+        let centre = |r: &Row<'_>| {
+            placed_at(r.name).unwrap_or((mid, ROWS_TOP + r.at as i32 * ROW + ROW / 2))
+        };
+        let mut lines: Vec<Wire<'_>> = Vec::new();
+        let mut cards: Vec<Rect> = Vec::new();
+        for r in rows.iter() {
+            let Some(c) = placed_at(r.name) else {
+                continue;
+            };
+            cards.push(Rect {
+                x: c.0 - hw,
+                y: c.1 - 30,
+                w: 2 * hw,
+                h: 76,
+            });
+            for end in [r.from, r.to] {
+                let a = match end {
+                    "gate" => Some((x0, parts_mid)),
+                    "decoder" => Some((x1, parts_mid)),
+                    "state" => Some((cx, state_top)),
+                    "trace" => Some((c.0, trace_y)),
+                    name if name != r.name => rows.iter().find(|o| o.name == name).map(centre),
+                    _ => None,
+                };
+                if let Some(a) = a {
+                    lines.push((a, c, end));
+                }
+            }
+        }
+        let mut next = first;
+        let mut ats = Vec::with_capacity(rows.len());
+        for r in rows.iter() {
+            let mut at = next;
+            if placed_at(r.name).is_none() {
+                let w = (2 * hw).max(width_of(&r.ends));
+                let h = if r.sha256.is_some() && !r.passed {
+                    76
+                } else {
+                    62
+                };
+                let blocked = |at: usize| {
+                    let yc = ROWS_TOP + at as i32 * ROW + ROW / 2;
+                    let own = Rect {
+                        x: mid - w / 2,
+                        y: yc - 30,
+                        w,
+                        h,
+                    };
+                    lines
+                        .iter()
+                        .any(|&(a, b, end)| end != r.name && crosses(a, b, &own))
+                        || cards.iter().any(|c| overlaps(c, &own))
+                };
+                at = (next..=next + SKIP_MOST)
+                    .find(|&at| !blocked(at))
+                    .unwrap_or(next);
+            }
+            ats.push(at);
+            next = at + 1;
+        }
+        let held = rows.iter().zip(&ats).all(|(r, at)| r.at == *at);
+        for (r, at) in rows.iter_mut().zip(ats) {
+            r.at = at;
+        }
+        if held {
+            return;
+        }
+    }
+}
+
 /// The words above an object's line: its place in the calling order and
 /// its ends.
 fn ends_said(n: usize, from: &str, to: &str) -> String {
@@ -254,41 +479,49 @@ struct Row<'a> {
 /// `ob-` or `dr-` identity of the selected object or card, if any; `page`
 /// the page's own address, each one's link that address with it named. The
 /// drawn cards take the rows after the objects, or after the board's words
-/// where no assembly made the head.
+/// where no assembly made the head. `places` are the stored places, each a
+/// name and its symbol's centre (act J3, child 2): a placed row is drawn
+/// there, with a line from each end it declares that the board draws, a
+/// staged part, the trace or another row, to its symbol and on.
 pub fn lay_out(
     objects: &[Placed<'_>],
     sketches: &[Sketched<'_>],
+    places: &[(&str, i32, i32)],
     made: Made,
     decoder: &str,
     selected: Option<&str>,
     page: &str,
 ) -> Board {
-    let drawn: &[Placed<'_>] = if made == Made::Assembled {
-        objects
-    } else {
-        &[]
-    };
-    // **Every row, in its order**: the objects, then the drawn cards after
-    // the objects or after the words' row.
-    let first_sketch = if made == Made::Assembled {
-        drawn.len()
-    } else {
-        1
-    };
+    // **Every row, in its order**: the assembly's objects in calling order,
+    // numbered; then the objects it does not name, unnumbered (act J3,
+    // child 3); then the drawn cards; the first row after the words' row
+    // where no assembly made the head, which draws no assembled object.
+    let drawn: Vec<&Placed<'_>> = objects
+        .iter()
+        .filter(|o| !o.assembled || made == Made::Assembled)
+        .collect();
+    let first = usize::from(made != Made::Assembled);
+    let first_sketch = first + drawn.len();
     let mut rows_of: Vec<Row<'_>> = drawn
         .iter()
         .enumerate()
-        .map(|(i, o)| Row {
-            id: o.object_id,
-            name: o.name,
-            symbol: o.symbol,
-            from: o.from,
-            to: o.to,
-            ends: ends_said(i + 1, o.from, o.to),
-            number: Some(i + 1),
-            sha256: Some(o.sha256),
-            passed: o.passed,
-            at: i,
+        .map(|(i, o)| {
+            let number = o.assembled.then_some(i + 1);
+            Row {
+                id: o.object_id,
+                name: o.name,
+                symbol: o.symbol,
+                from: o.from,
+                to: o.to,
+                ends: match number {
+                    Some(n) => ends_said(n, o.from, o.to),
+                    None => format!("{} to {}", o.from, o.to),
+                },
+                number,
+                sha256: Some(o.sha256),
+                passed: o.passed,
+                at: first + i,
+            }
         })
         .collect();
     rows_of.extend(sketches.iter().enumerate().map(|(j, k)| Row {
@@ -318,6 +551,12 @@ pub fn lay_out(
     let line_w = (symbol_w + 2 * LEG).max(ends_w).max(LINE_LEAST);
     let x0 = GATE_W;
     let x1 = x0 + line_w;
+    free_rows(
+        &mut rows_of,
+        places,
+        (x0, x1, x1 + fitted(decoder).0 / 2),
+        (x0 + line_w / 2, symbol_w / 2),
+    );
     let rows = rows_of.last().map(|r| r.at + 1).unwrap_or(0).max(1) as i32;
     let rows_h = rows * ROW;
     let parts_y = ROWS_TOP + 8;
@@ -380,21 +619,131 @@ pub fn lay_out(
     };
     let hw = symbol_w / 2;
     let mid = x0 + line_w / 2;
+    // **Each row's centre**: its stored place where it has one (act J3,
+    // child 2), else its fixed row's on the line between the parts.
+    let centre = |o: &Row<'_>| -> (i32, i32, bool) {
+        match places.iter().find(|(name, _, _)| *name == o.name) {
+            Some((_, x, y)) => (*x, *y, true),
+            None => (mid, ROWS_TOP + o.at as i32 * ROW + ROW / 2, false),
+        }
+    };
+    let parts_mid = parts_y + parts_h / 2;
+    // **Where an end meets the board**: a staged part's facing side, the
+    // state's rim, the trace under the symbol, or another row's centre; an
+    // end the board does not draw has none.
+    let anchor = |end: &str, own: &str, at: (i32, i32)| -> Option<(i32, i32)> {
+        match end {
+            "gate" => Some((x0, parts_mid)),
+            "decoder" => Some((x1, parts_mid)),
+            "state" => Some((cx, state_top)),
+            "trace" => Some((at.0, trace_y)),
+            name if name != own => rows_of.iter().find(|r| r.name == name).map(|r| {
+                let (x, y, _) = centre(r);
+                (x, y)
+            }),
+            _ => None,
+        }
+    };
+    // **The point of a symbol's edge facing `toward`**: its side, or its top
+    // or foot where the point stands within its width.
+    let edge = |at: (i32, i32), toward: (i32, i32)| -> (i32, i32) {
+        let (x, y) = at;
+        if (toward.0 - x).abs() <= hw {
+            if toward.1 < y {
+                (x, y - 12)
+            } else {
+                (x, y + 12)
+            }
+        } else if toward.0 < x {
+            (x - hw, y)
+        } else {
+            (x + hw, y)
+        }
+    };
+    let said = match made {
+        Made::Assembled => None,
+        Made::Text => Some(SAVED_AS_TEXT),
+        Made::Unsaved => Some(NONE_SAVED),
+    };
+    let words: Vec<Words> = said
+        .map(|lines| {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, text)| Words {
+                    x: mid,
+                    y: ROWS_TOP + ROW / 2 - 6 + i as i32 * 18,
+                    text,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // **What a placed row's words keep clear of**: the staged parts' boxes,
+    // the state's, and the words the board draws of its own.
+    let mut obstacles = vec![
+        gate.at.clone(),
+        decoder.at.clone(),
+        Rect {
+            x: cx - 50,
+            y: state_top - 12,
+            w: 100,
+            h: state_bottom - state_top + 24,
+        },
+    ];
+    for l in [&prompt, &teed, &trace] {
+        obstacles.push(words_box(l.x, l.y, l.words, l.anchor));
+    }
+    for w in &words {
+        obstacles.push(words_box(w.x, w.y, w.text, "middle"));
+    }
     let objects = rows_of
         .iter()
         .map(|o| {
             let sketch = o.sha256.is_none();
-            let y = ROWS_TOP + o.at as i32 * ROW + ROW / 2;
+            let (mid, y, placed) = centre(o);
             let is_selected = selected == Some(o.id);
-            // The line runs toward its `to`: from the decoder's side to the
-            // gate's where it goes to the gate, else from the gate's side.
-            let leftward = o.to == "gate";
-            let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
-            let (start, end) = if leftward { (x1, x0) } else { (x0, x1) };
-            let (near, far) = if leftward {
-                (mid + hw, mid - hw)
+            // **Its legs**: placed, a line from each end it declares that the
+            // board draws, to its symbol and on; unplaced, the line between
+            // the gate and the decoder alone, toward its `to`, as before.
+            let (spans, leg_in, leg_out, hit) = if placed {
+                let from = anchor(o.from, o.name, (mid, y));
+                let to = anchor(o.to, o.name, (mid, y));
+                match (from, to) {
+                    (Some(a), Some(b)) => {
+                        let (p, q) = (edge((mid, y), a), edge((mid, y), b));
+                        (
+                            true,
+                            format!("M{} {} L{} {}", a.0, a.1, p.0, p.1),
+                            format!("M{} {} L{} {}", q.0, q.1, b.0, b.1),
+                            format!("M{} {y} H{}", mid - hw, mid + hw),
+                        )
+                    }
+                    _ => (
+                        false,
+                        String::new(),
+                        String::new(),
+                        format!("M{} {y} H{}", mid - hw, mid + hw),
+                    ),
+                }
             } else {
-                (mid - hw, mid + hw)
+                let leftward = o.to == "gate";
+                let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
+                let (start, end) = if leftward { (x1, x0) } else { (x0, x1) };
+                let (near, far) = if leftward {
+                    (mid + hw, mid - hw)
+                } else {
+                    (mid - hw, mid + hw)
+                };
+                (
+                    spans,
+                    format!("M{start} {y} H{near}"),
+                    format!("M{far} {y} H{end}"),
+                    if spans {
+                        format!("M{start} {y} H{end}")
+                    } else {
+                        format!("M{} {y} H{}", mid - hw, mid + hw)
+                    },
+                )
             };
             let points = match o.symbol {
                 Symbol::Process => format!(
@@ -444,6 +793,13 @@ pub fn lay_out(
                     o.from,
                     o.to
                 ),
+                None if !sketch => format!(
+                    "saved object {}, {}, from {} to {}, {NOT_ASSEMBLED}",
+                    o.name,
+                    symbol_said(o.symbol),
+                    o.from,
+                    o.to
+                ),
                 None => format!(
                     "drawn card {}, {}, from {} to {}, {NO_CODE_YET}",
                     o.name,
@@ -458,18 +814,36 @@ pub fn lay_out(
             if is_selected {
                 aria.push_str(", selected");
             }
+            let hash = match o.sha256 {
+                Some(sha256) => format!("sha256 {}", sha256.get(..12).unwrap_or(sha256)),
+                None => NO_CODE_YET.to_owned(),
+            };
+            let untested = !sketch && !o.passed;
+            // **A placed row's words stand clear** of the parts: its ends
+            // above, moved aside where they meet one; its hash and the
+            // untested line under it, else above its ends, else aside.
+            let (ends_at, under) = if placed {
+                let ends_at = clear_of(&obstacles, &[&o.ends], &[vec![(mid, y - 20)]])[0];
+                let mut texts = vec![hash.as_str()];
+                if untested {
+                    texts.push(UNTESTED_SAID);
+                }
+                let n = texts.len();
+                let low = vec![(mid, y + 28), (mid, y + 42)][..n].to_vec();
+                let high = vec![(mid, y - 34), (mid, y - 48)][..n].to_vec();
+                (ends_at, clear_of(&obstacles, &texts, &[low, high]))
+            } else {
+                ((mid, y - 20), vec![(mid, y + 28), (mid, y + 42)])
+            };
+            let untested_at = under.get(1).copied().unwrap_or((mid, y + 42));
             Drawn {
                 href: format!("{page}?object={}#board", o.id),
                 class,
                 aria,
-                hit: if spans {
-                    format!("M{start} {y} H{end}")
-                } else {
-                    format!("M{} {y} H{}", mid - hw, mid + hw)
-                },
+                hit,
                 spans,
-                leg_in: format!("M{start} {y} H{near}"),
-                leg_out: format!("M{far} {y} H{end}"),
+                leg_in,
+                leg_out,
                 marker: if is_selected {
                     "arrow-selected"
                 } else {
@@ -477,43 +851,40 @@ pub fn lay_out(
                 },
                 points,
                 cx: mid,
+                cy: y,
                 name: o.name.to_owned(),
                 name_y: y + 4,
                 ends: o.ends.clone(),
-                ends_y: y - 20,
-                hash: match o.sha256 {
-                    Some(sha256) => format!("sha256 {}", sha256.get(..12).unwrap_or(sha256)),
-                    None => NO_CODE_YET.to_owned(),
-                },
-                hash_y: y + 28,
-                untested: !sketch && !o.passed,
-                untested_y: y + 42,
+                ends_x: ends_at.0,
+                ends_y: ends_at.1,
+                hash,
+                hash_x: under[0].0,
+                hash_y: under[0].1,
+                untested,
+                untested_x: untested_at.0,
+                untested_y: untested_at.1,
                 sketch,
             }
         })
-        .collect();
-    let said = match made {
-        Made::Assembled => None,
-        Made::Text => Some(SAVED_AS_TEXT),
-        Made::Unsaved => Some(NONE_SAVED),
-    };
-    let words = said
-        .map(|lines| {
-            lines
-                .iter()
-                .enumerate()
-                .map(|(i, text)| Words {
-                    x: mid,
-                    y: ROWS_TOP + ROW / 2 - 6 + i as i32 * 18,
-                    text,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+        .collect::<Vec<Drawn>>();
     let frame_bottom = trace_y + 24;
+    // **The drawing holds every placed row**, its words above and under it.
+    let width = objects
+        .iter()
+        .map(|o| {
+            (o.cx + hw)
+                .max(o.ends_x + width_of(&o.ends) / 2)
+                .max(o.hash_x + width_of(&o.hash) / 2)
+                + 24
+        })
+        .fold(frame_right + 24, i32::max);
+    let height = objects
+        .iter()
+        .map(|o| (o.cy + 42).max(o.hash_y).max(o.untested_y) + 24)
+        .fold(frame_bottom + 24, i32::max);
     Board {
-        width: frame_right + 24,
-        height: frame_bottom + 24,
+        width,
+        height,
         frame: Rect {
             x: frame_x,
             y: FRAME_TOP,
@@ -537,6 +908,73 @@ pub fn lay_out(
 mod tests {
     use super::*;
 
+    /// **A placed row is drawn at its place, with a line from each end the
+    /// board draws** (act J3, child 2): its symbol centred on the stored
+    /// point; from the gate's side to its symbol's facing side and on to
+    /// another row's centre where its `to` names that row; with no line
+    /// where an end names nothing the board draws; and the drawing grows to
+    /// hold a place past the frame.
+    ///
+    /// Perturbations: keep a placed row on its fixed row, and its centre is
+    /// not its place; anchor a row's end at the row itself, and the line does
+    /// not reach the row it names.
+    #[test]
+    fn a_placed_row_is_drawn_at_its_place_with_its_lines() {
+        let objects = vec![
+            Placed {
+                object_id: "ob-1",
+                name: "put_turn",
+                symbol: Symbol::Process,
+                from: "gate",
+                to: "check_room",
+                sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+                passed: true,
+                assembled: true,
+            },
+            Placed {
+                object_id: "ob-2",
+                name: "check_room",
+                symbol: Symbol::Decision,
+                from: "put_turn",
+                to: "elsewhere",
+                sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+                passed: true,
+                assembled: true,
+            },
+        ];
+        let places = [("put_turn", 300, 120), ("check_room", 2600, 900)];
+        let board = lay_out(
+            &objects,
+            &[],
+            &places,
+            Made::Assembled,
+            "a model",
+            None,
+            "/p",
+        );
+        let (put, room) = (&board.objects[0], &board.objects[1]);
+        assert_eq!((put.cx, put.cy), (300, 120));
+        assert_eq!((room.cx, room.cy), (2600, 900));
+        assert!(put.spans, "both its ends are drawn");
+        assert!(
+            put.leg_in.starts_with(&format!("M{GATE_W} ")),
+            "from the gate's side: {}",
+            put.leg_in
+        );
+        assert!(
+            put.leg_out.ends_with(" L2600 900"),
+            "to the other row's centre: {}",
+            put.leg_out
+        );
+        assert!(!room.spans, "an end the board does not draw: no line");
+        assert!(board.width >= 2600 + 24 && board.height >= 900 + 24);
+        assert!(
+            put.points.contains(",108"),
+            "its symbol about its centre: {}",
+            put.points
+        );
+    }
+
     /// **A drawn card takes the row after the objects**, or the row below
     /// the board's words where no assembly made the head, never over them:
     /// dashed, with no code yet in its hash's place, no number, its ends in
@@ -557,6 +995,7 @@ mod tests {
         let board = lay_out(
             &objects,
             &sketches,
+            &[],
             Made::Assembled,
             "a model",
             Some("dr-1"),
@@ -577,7 +1016,7 @@ mod tests {
         );
 
         for made in [Made::Unsaved, Made::Text] {
-            let board = lay_out(&[], &sketches, made, "a model", None, "/p");
+            let board = lay_out(&[], &sketches, &[], made, "a model", None, "/p");
             assert_eq!(board.objects.len(), 1);
             let last_words = board.words.last().expect("the board's words").y;
             assert!(
@@ -586,6 +1025,114 @@ mod tests {
                 board.objects[0].ends_y
             );
         }
+    }
+
+    /// **A placed row's words stand clear of the parts** (the Planner's
+    /// browser check of 2026-12-04): a card placed beside the decoder has
+    /// its ends' words moved off the decoder's box, and one placed over the
+    /// prompt's words has its hash moved off them, where under its symbol
+    /// they would have met.
+    ///
+    /// Perturbation: draw a placed row's words at its centre as before,
+    /// and its ends cross the decoder's box.
+    #[test]
+    fn a_placed_rows_words_stand_clear_of_the_parts() {
+        let cards = [Sketched {
+            sketch_id: "dr-1",
+            name: "keep_note",
+            symbol: Symbol::Decision,
+            from: "gate",
+            to: "decoder",
+        }];
+        let bare = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
+        let decoder = bare.decoder.at.clone();
+        let p = &bare.prompt;
+        let prompt = words_box(p.x, p.y, p.words, p.anchor);
+        let beside = (decoder.x - 30, decoder.y + 40);
+        let over = (prompt.x + prompt.w / 2, prompt.y - 20);
+        assert!(overlaps(
+            &words_box(beside.0, beside.1 - 20, "gate to decoder", "middle"),
+            &decoder
+        ));
+        assert!(overlaps(
+            &words_box(over.0, over.1 + 28, NO_CODE_YET, "middle"),
+            &prompt
+        ));
+        for (x, y) in [beside, over] {
+            let places = [("keep_note", x, y)];
+            let board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+            let o = &board.objects[0];
+            assert_eq!((o.cx, o.cy), (x, y));
+            let ends = words_box(o.ends_x, o.ends_y, &o.ends, "middle");
+            let hash = words_box(o.hash_x, o.hash_y, &o.hash, "middle");
+            for words in [&ends, &hash] {
+                for part in [&board.decoder.at, &board.gate.at, &prompt] {
+                    assert!(
+                        !overlaps(words, part),
+                        "{words:?} meets {part:?}, the card at {x},{y}"
+                    );
+                }
+            }
+            assert!(board.width >= ends.x + ends.w && board.width >= hash.x + hash.w);
+        }
+    }
+
+    /// **A free row stands clear of a placed card and its lines** (the
+    /// Planner's browser check of 2026-12-04): a drawn card with no place
+    /// passes over the row a placed card's line crosses, and the row a
+    /// placed card stands on; where every row it may take is crossed, it
+    /// keeps its own.
+    ///
+    /// Perturbations: give each free row its index as before, and the
+    /// card's name lies on the placed card's line; where no row is clear,
+    /// take the last one passed over, and the last case runs the card down
+    /// the board.
+    #[test]
+    fn a_free_row_stands_clear_of_a_placed_cards_line() {
+        let card = |name| Sketched {
+            sketch_id: "dr-1",
+            name,
+            symbol: Symbol::Decision,
+            from: "gate",
+            to: "elsewhere",
+        };
+        let cards = [card("check_room"), card("keep_note")];
+        let bare = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
+        let free = &bare.objects[1];
+        let (mid, own) = (free.cx, free.cy);
+        let parts_mid = bare.gate.label_y + 4;
+        let hw = (width_of("check_room") + 24) / 2;
+        let box_at = |y: i32| Rect {
+            x: mid - hw,
+            y: y - 30,
+            w: 2 * hw,
+            h: 62,
+        };
+
+        // A line from the gate through the free row's centre.
+        let far = (2 * mid - GATE_W, 2 * own - parts_mid);
+        assert!(crosses((GATE_W, parts_mid), far, &box_at(own)));
+        let places = [("check_room", far.0, far.1)];
+        let board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        let moved = &board.objects[1];
+        assert!(moved.cy > own, "{} not past {own}", moved.cy);
+        let gate_mid = board.gate.label_y + 4;
+        assert!(!crosses((GATE_W, gate_mid), far, &box_at(moved.cy)));
+
+        // A placed card on the free row's own row.
+        let places = [("check_room", mid, own)];
+        let board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        assert_eq!(board.objects[1].cy, own + ROW);
+
+        // A line down the whole board, to the trace: no row is clear.
+        let c = Sketched {
+            to: "trace",
+            ..card("check_room")
+        };
+        let cards = [c, card("keep_note")];
+        let places = [("check_room", mid, 30)];
+        let board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        assert_eq!(board.objects[1].cy, own);
     }
 
     fn placed<'a>(id: &'a str, name: &'a str, to: &'a str, passed: bool) -> Placed<'a> {
@@ -598,6 +1145,7 @@ mod tests {
             to,
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed,
+            assembled: true,
         }
     }
 
@@ -632,18 +1180,35 @@ mod tests {
             "cut-00003-of-00003.gguf",
             "granite-3.3-8b-instruct-Q4_K_M-00001-of-00002.gguf",
         ] {
-            let board = lay_out(&[], &[], Made::Unsaved, name, None, "/agents/ag-1/loop");
+            let board = lay_out(
+                &[],
+                &[],
+                &[],
+                Made::Unsaved,
+                name,
+                None,
+                "/agents/ag-1/loop",
+            );
             holds(&board);
             assert_eq!(board.decoder.sub, name);
             assert_eq!(board.decoder.whole, None);
         }
         let long = format!("{}.gguf", "a".repeat(120));
-        let board = lay_out(&[], &[], Made::Unsaved, &long, None, "/agents/ag-1/loop");
+        let board = lay_out(
+            &[],
+            &[],
+            &[],
+            Made::Unsaved,
+            &long,
+            None,
+            "/agents/ag-1/loop",
+        );
         holds(&board);
         assert_eq!(board.decoder.at.w, PART_MOST);
         assert!(board.decoder.sub.ends_with(CUT), "{}", board.decoder.sub);
         assert_eq!(board.decoder.whole.as_deref(), Some(long.as_str()));
         let short = lay_out(
+            &[],
             &[],
             &[],
             Made::Unsaved,
@@ -666,8 +1231,8 @@ mod tests {
             placed("ob-0000000000000002", "reply", "gate", true),
         ];
         let page = "/agents/ag-0000000000000001/loop";
-        let one = lay_out(&objects, &[], Made::Assembled, "a model", None, page);
-        let two = lay_out(&objects, &[], Made::Assembled, "a model", None, page);
+        let one = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, page);
+        let two = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, page);
         assert_eq!(one, two);
         assert_eq!(
             one.objects
@@ -694,7 +1259,7 @@ mod tests {
             placed("ob-0000000000000001", "seat", "decoder", true),
             placed("ob-0000000000000002", "reply", "gate", false),
         ];
-        let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
+        let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
         assert_eq!(board.objects[0].class, "object");
         assert!(!board.objects[0].untested);
         assert_eq!(board.objects[1].class, "object untested");
@@ -707,13 +1272,13 @@ mod tests {
     #[test]
     fn a_text_head_draws_no_object_and_its_line() {
         let objects = [placed("ob-0000000000000001", "seat", "decoder", true)];
-        let board = lay_out(&objects, &[], Made::Text, "a model", None, "/p");
+        let board = lay_out(&objects, &[], &[], Made::Text, "a model", None, "/p");
         assert!(board.objects.is_empty());
         assert_eq!(
             board.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             SAVED_AS_TEXT
         );
-        let none = lay_out(&[], &[], Made::Unsaved, "a model", None, "/p");
+        let none = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
         assert_eq!(
             none.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             NONE_SAVED

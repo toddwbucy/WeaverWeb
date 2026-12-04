@@ -21,7 +21,7 @@ use crate::verbs_tests::operated;
 const MARKED: &str = "noun-marked-5e2a";
 
 /// A drawn card: a decode keeping `keeps`, then the end.
-fn card(keeps: &str) -> Card {
+pub(crate) fn card(keeps: &str) -> Card {
     Card {
         symbol: Symbol::Process,
         from: "gate".into(),
@@ -47,7 +47,7 @@ fn card(keeps: &str) -> Card {
 
 /// One save as the surface makes it: the identity minted, the first record
 /// naming it, then the write, its refusal's outcome recorded.
-async fn draw(
+pub(crate) async fn draw(
     s: &Store,
     person: &str,
     agent: &AgentId,

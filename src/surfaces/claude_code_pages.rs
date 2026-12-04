@@ -199,17 +199,49 @@ struct SendForm {
     /// Paths of the drafts folder, one a line.
     #[serde(default)]
     context: String,
+    /// **The object the send is tied to** (Spec 6.3, act J3, child 3): the
+    /// name of the object or drawn card selected on the Loop page's board,
+    /// or none.
+    #[serde(default)]
+    object: String,
+    /// Its card in the card's own grammar, sent with the message as the
+    /// text [`card_text_name`] names.
+    #[serde(default)]
+    card: String,
+}
+
+/// The refusal of a tie: a name not of an object's shape, a card without a
+/// name or a name without a card.
+pub const NOT_A_TIE: &str = "A send tied to an object names the object by an object's rule and carries its card, or carries neither.";
+
+/// **The name a tied send's card goes under**, in the run's context.
+pub fn card_text_name(object: &str) -> String {
+    format!("the card of the object {object}")
 }
 
 impl Asked for SendForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        let context = self
+        let mut context: Vec<Context> = self
             .context
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .map(|path| Context::File(path.to_owned()))
             .collect();
+        match (self.object.as_str(), self.card.as_str()) {
+            ("", "") => {}
+            (object, card) if !card.trim().is_empty() => {
+                crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
+                context.insert(
+                    0,
+                    Context::Text {
+                        name: card_text_name(object),
+                        text: card.replace("\r\n", "\n"),
+                    },
+                );
+            }
+            _ => return Err(NOT_A_TIE),
+        }
         Ok(ConsoleAsk::Claude(Ask::Send {
             message: self.message,
             context,
@@ -650,5 +682,49 @@ impl IntoAsk for ConsoleAsk {
 impl<F: Fn() -> ConsoleAsk> IntoAsk for F {
     fn into_ask(self) -> ConsoleAsk {
         self()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A tied send carries the card as a named text**, first in the
+    /// context; a send with neither field is untied; a name without a card,
+    /// a card without a name or a name of another shape is refused.
+    ///
+    /// Perturbation: send the card after the files, and it is not first.
+    #[test]
+    fn a_tied_send_carries_the_objects_card() {
+        let send = |object: &str, card: &str| {
+            SendForm {
+                message: "Write it.".into(),
+                context: "notes.md\n".into(),
+                object: object.into(),
+                card: card.into(),
+            }
+            .ask()
+        };
+        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) =
+            send("put_turn", "process gate decoder\r\nleg\r\n")
+        else {
+            panic!("a tied send is an ask");
+        };
+        assert!(
+            matches!(&context[0], Context::Text { name, text }
+                if *name == card_text_name("put_turn") && text == "process gate decoder\nleg\n"),
+            "{context:?}"
+        );
+        assert!(matches!(&context[1], Context::File(path) if path == "notes.md"));
+        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) = send("", "") else {
+            panic!("an untied send is an ask");
+        };
+        assert_eq!(context.len(), 1);
+        for (object, card) in [("put_turn", ""), ("", "a card"), ("Put", "a card")] {
+            assert!(
+                matches!(send(object, card), Err(NOT_A_TIE)),
+                "{object} {card}"
+            );
+        }
     }
 }

@@ -180,6 +180,8 @@ label { font-size: 12.6px; font-weight: 500; color: var(--dim); }
 .loop-box table { font-size: 12.6px; }
 .loop-box th, .loop-box td { padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .loop-box td .note { display: block; }
+/* A mark in a panel's cell is a sentence there, not a word: it wraps inside the right column rather than widening the table past it (the browser check of 2026-12-04). */
+.loop-box td .status, .loop-box td .absent, .loop-box td .pill { white-space: normal; border-radius: var(--radius-sm); }
 .loop-box pre.raw { border-top: 0; overflow-x: auto; white-space: pre; }
 /* The system prompt's box: a field the operator drops the prompt's text on, its border
    dashed until the text is there and drawn in the accent while a drag is over it. */

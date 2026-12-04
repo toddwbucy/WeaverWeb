@@ -531,8 +531,10 @@ impl NewObject<'_> {
 /// the asks it makes are the asks its legs name, no more and no fewer. An
 /// ask is a call of the board's method of that name, `board.<ask>(`, or of
 /// `board.ask("<ask>")` whose first argument is that one string literal
-/// alone, whitespace allowed between the tokens as Python allows it, and
-/// `board.turn(` makes two, `decode` and `end`, as version 2's board does;
+/// alone, whitespace allowed between the tokens as Python allows it, but
+/// never `end`, which the board's `ask` refuses (the pass ends through
+/// `board.end(`), and `board.turn(` makes two, `decode` and `end`, as
+/// version 2's board does;
 /// a `board.ask(` whose first argument is anything else is refused, since
 /// the scan cannot read it. The scan reads the text as written, comments and
 /// strings included, so it is a check of the checkpoint's and not a parse:
@@ -592,6 +594,14 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
                     .then(|| inner[..end].to_owned())
             });
             match quoted {
+                // **`end` is no `board.ask`**: the board refuses it there,
+                // since the pass ends through `board.end(reply)`, so an
+                // object asking it so would refuse every pass.
+                Some(ask) if ask == "end" => {
+                    return refused(
+                        "The Python calls board.ask with end, which the board refuses: a pass ends through board.end(reply) or board.turn.",
+                    );
+                }
                 Some(ask) if ASKS.contains(&ask.as_str()) => {
                     made.insert(ask);
                 }
@@ -1127,7 +1137,8 @@ mod tests {
     ///
     /// Perturbation: drop the check of the legs' asks the Python never
     /// makes, and a card naming `fullness` beside a Python asking only the
-    /// turn passes.
+    /// turn passes; take `end` through `board.ask` as any listed ask, and a
+    /// Python whose pass the board would refuse passes.
     #[test]
     fn the_python_and_its_legs_are_read_against_each_other() {
         let turn = turn_card();
@@ -1233,6 +1244,16 @@ mod tests {
                 &*format!("{def}    board.ask('dec' 'ode')\n"),
                 &turn,
                 "two literals joined",
+            ),
+            (
+                &*format!("{def}    board.decode([])\n    board.ask(\"end\", reply=None)\n"),
+                &turn,
+                "end through board.ask, which the board refuses",
+            ),
+            (
+                &*format!("{def}    board.decode([])\n    board.ask('end')\n"),
+                &turn,
+                "end through board.ask, alone",
             ),
         ] {
             assert!(scan("put_turn", python, card).is_err(), "{why}");

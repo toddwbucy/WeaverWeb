@@ -6100,7 +6100,9 @@ board's method of that name or of `board.ask` whose first argument is that one s
 literal alone, whitespace allowed between the tokens as Python allows it, and
 `board.turn`, which makes two asks, `decode` and `end`, as version 2's board does, are
 the asks its legs name, none missing and none extra; a `board.ask` whose first argument is
-anything else is refused, since the scan cannot read it. The scan reads the text as
+anything else is refused, since the scan cannot read it, and so is a `board.ask` naming
+`end`, which the board's `ask` refuses (a pass ends through `board.end` or
+`board.turn`), so an object asking it so would refuse every pass. The scan reads the text as
 written, comments and strings included, so it is the checkpoint's check and not a parse.
 Each refusal is 422, says what failed and that nothing was saved. Then the save above,
 its outcome answered as a loop's save's: 303 to the page, stale 409, authority gone 403.

@@ -44,7 +44,7 @@
   {%- else %}
   <ul class="objects">
   {%- for o in objects %}
-  <li id="{{ o.object_id }}"><p><b class="mono">{{ o.name }}</b> version {{ o.version }}, {{ o.symbol }}, from {{ o.from }} to {{ o.to }}; sha256 <span class="mono">{{ o.sha256 }}</span></p>{% if let Some(mark) = o.version_1 %}
+  <li id="{{ o.object_id }}"><p><b class="mono">{{ o.name }}</b> version {{ o.version }}, {{ o.symbol }}, from {{ o.from }} to {{ o.to }}; sha256 <span class="mono">{{ o.sha256 }}</span></p>{% if let Some(mark) = o.version_mark %}
   <p class="status hold">{{ mark }}</p>{% endif %}
   <ol class="legs">{% for leg in o.legs %}<li class="mono">{{ leg }}</li>{% endfor %}</ol>
   <p class="note{% if !o.passed %} read{% endif %}">{{ o.tested }}</p>

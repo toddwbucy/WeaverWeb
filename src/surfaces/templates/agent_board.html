@@ -235,7 +235,7 @@
       {%- if let Some(newer) = p.newer %}
       <tr><th>latest</th><td>{{ newer }}</td></tr>
       {%- endif %}
-      {%- if let Some(mark) = p.version_1 %}
+      {%- if let Some(mark) = p.version_mark %}
       <tr><th>contract</th><td><p class="status hold">{{ mark }}</p></td></tr>
       {%- endif %}
     </tbody></table>

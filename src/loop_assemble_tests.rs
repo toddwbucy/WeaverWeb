@@ -193,6 +193,51 @@ async fn an_object_stored_for_version_1_is_marked_and_not_assembled() {
     assert_eq!(still.card, version.card, "nothing migrated");
 }
 
+/// **An object written for version 3 of the loop contract is assembled
+/// and marked** (the Planner's answer of 2026-12-04): a head whose card
+/// names `write`, its test passed, is assembled with the others named, and
+/// the objects pane and the board's panel mark it, in the same words, as
+/// needing an agent whose loop runner is at `weaver-loop/3`; a version 2
+/// object of the same head carries no mark.
+///
+/// Perturbation: read a card naming `write` as version 2, and neither the
+/// pane nor the panel says what agent it needs; have the assembler take
+/// version 2 alone, and the order is refused.
+#[tokio::test]
+async fn an_object_written_for_version_3_is_assembled_and_marked() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let keep = object(&s, &o.bea, &karl, "keep_count", "write", true).await;
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    assert_eq!(keep.card.contract_version(), 3);
+    let (status, body) = post_assemble(&o, &o.bea_session, 0, "keep_count\nput_turn").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let head = s.loop_head(&karl).await.unwrap().expect("saved");
+    assert_eq!(head.text, assemble(&[keep.clone(), put.clone()]).unwrap());
+
+    let mark = crate::surfaces::loop_page::VERSION_3_MARK;
+    let uri = format!("/agents/{}/loop/panes", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    let page = decoded(&page);
+    assert_eq!(page.matches(mark).count(), 1, "{page}");
+    assert!(
+        !page.contains(crate::surfaces::loop_page::VERSION_1_MARK),
+        "{page}"
+    );
+
+    for (id, marked) in [(&keep.object_id, true), (&put.object_id, false)] {
+        let uri = format!("/agents/{}/loop?object={id}", o.karl);
+        let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+        assert_eq!(status, StatusCode::OK);
+        let panel = decoded(&page[page.find("id=\"panel\"").expect("the panel")..]);
+        assert_eq!(panel.contains(mark), marked, "{id}: {panel}");
+    }
+}
+
 /// **Without `operator`, assembly is refused before anything is read**: no
 /// grant answers as an unknown agent, `observer` alone 403, each one
 /// refusal record of the loop's kind naming the action `loop save

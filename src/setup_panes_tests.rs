@@ -357,7 +357,10 @@ async fn the_build_page_says_the_account_is_laid_at_the_pairing() {
 }
 
 /// **Build links the agent's loop page where Confirm stands and the box
-/// is paired** (Spec 6.2, 6.3), and not before Confirm.
+/// is paired** (Spec 6.2, 6.3), and not before Confirm, and only for a
+/// person holding a role on the agent, as Confirm's grant gives the
+/// confirming admin; the setup here is confirmed by hand, so the grant is
+/// written by hand too.
 #[tokio::test]
 async fn the_build_page_links_the_loop_page_once_confirmed() {
     let reported = Arc::new(Reported::default());
@@ -379,7 +382,19 @@ async fn the_build_page_links_the_loop_page_once_confirmed() {
         .await
         .unwrap();
     let confirmed = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
-    assert!(confirmed.contains(&link), "{confirmed}");
+    assert!(
+        !confirmed.contains(&link),
+        "not without a role: {confirmed}"
+    );
+    let person: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    let granted =
+        crate::host::grant_add(rig.store(), &person, "operator", Some(&agent), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let granted = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
+    assert!(granted.contains(&link), "{granted}");
 }
 
 /// **A value a report chose is drawn through the templates' escaping**

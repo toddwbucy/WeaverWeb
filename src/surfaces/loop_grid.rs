@@ -20,7 +20,10 @@
 //!   in calling order, then each saved object it does not name (act J3,
 //!   child 3), each a link that selects it.
 //! - **The right column**: the objects table, and the panel of the object
-//!   the query member `object` names, where it is one of the board's. A
+//!   the query member `object` names, where it is one of the board's, or of
+//!   the staged part the member `part` names, its facts beside where each
+//!   is read from (`surfaces::loop_parts`); with no loop saved, the default
+//!   loop is drawn and selectable as `object=default`. A
 //!   drawn card (act J3, child 1), a card declared before any Python, is a
 //!   row of the board and of the table, dashed and marked no code yet; its
 //!   panel shows its card and, for a person holding `operator`, the form
@@ -62,7 +65,10 @@ use crate::surfaces::loop_board::{
     Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, select_href,
     symbol_said,
 };
-use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
+use crate::surfaces::loop_page::{FIRST_DRAFT_SHA256, ReloadView, reload_view, tested_said};
+use crate::surfaces::loop_parts::{
+    self, DEFAULT_ID, DEFAULT_NAME, DEFAULT_SAID, DefaultPanel, PartLinks, PartPanel, part_of,
+};
 use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, not_found, readable, when};
 use crate::surfaces::setup::{RailStep, loop_rail};
@@ -350,6 +356,13 @@ struct GridPage {
     asks: String,
     /// What an end may name: the staged parts, the objects and the cards.
     ends: Vec<String>,
+    /// **The staged parts' links on the board** (Todd's walk of
+    /// 2026-12-04): each a plain link carrying the query member `part`.
+    parts: PartLinks,
+    /// The selected part's panel, where the query names one.
+    part_panel: Option<PartPanel>,
+    /// The default loop's panel, where no loop is saved and it is selected.
+    default_panel: Option<DefaultPanel>,
 }
 
 /// **The maintenance mark**, from the register row's load state: an agent
@@ -461,13 +474,18 @@ impl Strip {
         tie: Option<Tie>,
     ) -> Strip {
         let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
-        let object = selected_of(query);
-        let claude_href = match object {
-            Some(id) => format!("{page}?object={id}#strip"),
+        // The selection kept: a part where the query names one, else an
+        // object.
+        let kept = match part_of(query) {
+            Some(part) => Some(format!("part={part}")),
+            None => selected_of(query).map(|id| format!("object={id}")),
+        };
+        let claude_href = match &kept {
+            Some(member) => format!("{page}?{member}#strip"),
             None => format!("{page}#strip"),
         };
-        let talk_href = match object {
-            Some(id) => format!("{page}?strip=talk&object={id}#strip"),
+        let talk_href = match &kept {
+            Some(member) => format!("{page}?strip=talk&{member}#strip"),
             None => format!("{page}?strip=talk#strip"),
         };
         Strip {
@@ -586,7 +604,14 @@ pub(crate) async fn page(
     let operator = roles.iter().any(|r| r == "operator");
     let reload = reload_view(operator, &granted, &row);
     let page_href = format!("/agents/{agent}/loop");
-    let selected = selected_of(query.as_deref());
+    // **A staged part selected** (Todd's walk of 2026-12-04) stands in place
+    // of any object: the query names one or the other, and a part wins.
+    let part = part_of(query.as_deref());
+    let selected = if part.is_some() {
+        None
+    } else {
+        selected_of(query.as_deref())
+    };
     // **A selection keeps the strip's tab** (the review of 2026-12-04): a
     // link selecting an item, on the board and in the table, carries
     // `strip=talk` where Talk to the agent's tab is the one shown, so the
@@ -634,12 +659,30 @@ pub(crate) async fn page(
             .map(|(s, _, _, _)| s.object_id.as_str()),
         None => selected,
     };
+    // **The default loop** (Spec 6.3): where no loop is saved, WeaverAgent's
+    // one-line loop drawn as one object, read from its file on each request
+    // and stored nowhere. Its name, `on_turn`, is reserved
+    // (`loop_object::RESERVED`), so no saved object or drawn card bears it.
+    let default_card = (made == Made::Unsaved)
+        .then(loop_parts::default_card)
+        .flatten();
+    let default_selected = default_card.is_some() && selected == Some(DEFAULT_ID);
     let on = seams.cfg.claude_code;
     let drafts = on && admin && operator;
     let save_said = (on && !drafts).then_some(SAVE_DRAFT_NEEDS);
-    let placed: Vec<Placed<'_>> = shown
-        .iter()
-        .map(|(o, passed, _, assembled)| Placed {
+    let default_placed = default_card.as_ref().map(|card| Placed {
+        object_id: DEFAULT_ID,
+        name: DEFAULT_NAME,
+        symbol: card.symbol,
+        from: &card.from,
+        to: &card.to,
+        sha256: FIRST_DRAFT_SHA256,
+        passed: true,
+        assembled: false,
+    });
+    let placed: Vec<Placed<'_>> = default_placed
+        .into_iter()
+        .chain(shown.iter().map(|(o, passed, _, assembled)| Placed {
             object_id: &o.object_id,
             name: &o.name,
             symbol: o.card.symbol,
@@ -648,7 +691,7 @@ pub(crate) async fn page(
             sha256: &o.sha256,
             passed: *passed,
             assembled: *assembled,
-        })
+        }))
         .collect();
     let decoder = confirmed
         .as_ref()
@@ -668,9 +711,23 @@ pub(crate) async fn page(
     let board = lay_out(
         &placed, &sketched, &spots, made, &decoder, marked, &pick_href,
     );
-    let rows = shown
-        .iter()
-        .map(|(o, passed, _, assembled)| {
+    let default_row = default_card.as_ref().map(|card| ObjectRow {
+        name: DEFAULT_NAME.to_owned(),
+        href: select_href(&pick_href, DEFAULT_ID),
+        symbol: "process, the default loop",
+        asks: card
+            .legs
+            .iter()
+            .map(|l| l.ask.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        test: DEFAULT_SAID,
+        test_class: "",
+        loose: false,
+    });
+    let rows = default_row
+        .into_iter()
+        .chain(shown.iter().map(|(o, passed, _, assembled)| {
             let mut asks: Vec<&str> = Vec::new();
             for leg in &o.card.legs {
                 if !asks.contains(&leg.ask.as_str()) {
@@ -686,7 +743,7 @@ pub(crate) async fn page(
                 test_class: if *passed { "ok" } else { "hold" },
                 loose: !*assembled,
             }
-        })
+        }))
         .chain(sketches.iter().map(|k| {
             let mut asks: Vec<&str> = Vec::new();
             for leg in &k.card.legs {
@@ -802,10 +859,11 @@ pub(crate) async fn page(
     });
     // **One turn's trace template** (act J5): the selected object's or
     // drawn card's legs, else the assembled loop's in calling order.
-    let template = match (picked, sketch) {
-        (Some((o, _, _, _)), _) => loop_template::of_item(&o.name, &o.card),
-        (None, Some(k)) => loop_template::of_item(&k.name, &k.card),
-        (None, None) => {
+    let template = match (picked, sketch, default_card.as_ref()) {
+        (Some((o, _, _, _)), _, _) => loop_template::of_item(&o.name, &o.card),
+        (None, Some(k), _) => loop_template::of_item(&k.name, &k.card),
+        (None, None, Some(card)) if default_selected => loop_template::of_item(DEFAULT_NAME, card),
+        (None, None, _) => {
             let assembled: Vec<(&str, &Card)> = objects
                 .iter()
                 .map(|(o, _, _)| (o.name.as_str(), &o.card))
@@ -814,8 +872,37 @@ pub(crate) async fn page(
         }
     };
     let panel_said = match (selected, &panel, &sketch_panel) {
-        (Some(_), None, None) => PANEL_NOT_ON_BOARD,
+        (Some(_), None, None) if !default_selected => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
+    };
+    let default_panel = default_card
+        .as_ref()
+        .filter(|_| default_selected)
+        .map(|card| loop_parts::default_panel(&agent, card, operator));
+    let record = confirmed.as_ref().map(record_rows).unwrap_or_default();
+    let record_said = if admin { RECORD_NONE } else { RECORD_NOT_ADMIN };
+    // **The selected part's panel**, from the page's own reads; state's
+    // reads the declaration saved under the agent's name, as the agent
+    // page's Declare pane does, its failure said in the panel alone.
+    let part_panel = match part {
+        Some("gate") => {
+            let planes = crate::surfaces::reading::planes_of(&seams.asker, &row);
+            let gate = planes.iter().find(|p| p.connector == "gate-con");
+            Some(loop_parts::gate_panel(match gate {
+                Some(p) => (p.word, p.detail.as_str()),
+                None => ("not read", "the register row names no gate plane"),
+            }))
+        }
+        Some("decoder") => Some(loop_parts::decoder_panel(&record, record_said, &row)),
+        Some("state") => {
+            let named = store.declaration_named(&row.name).await;
+            if let Err(e) = &named {
+                tracing::error!(agent = %id.as_str(), "the state panel could not read the declaration saved under the name: {e:#}");
+            }
+            Some(loop_parts::state_panel(&named, PROMPT_NOT_YET))
+        }
+        Some(_) => Some(loop_parts::trace_panel(&row)),
+        None => None,
     };
     // **The drawing form**, a person holding `operator`'s alone: the next
     // version of the selected drawn card, or a new one where nothing is
@@ -886,8 +973,8 @@ pub(crate) async fn page(
         chips: chips(confirmed.as_ref(), head.as_ref().map(|h| h.sha256.as_str())),
         reload,
         run_why: RUN_NOT_YET,
-        record: confirmed.as_ref().map(record_rows).unwrap_or_default(),
-        record_said: if admin { RECORD_NONE } else { RECORD_NOT_ADMIN },
+        record,
+        record_said,
         prompt_said: PROMPT_NOT_YET,
         board,
         board_aria,
@@ -919,6 +1006,9 @@ pub(crate) async fn page(
         symbols: &SYMBOLS,
         asks: ASKS.join(", "),
         ends,
+        parts: PartLinks::of(&pick_href, part),
+        part_panel,
+        default_panel,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

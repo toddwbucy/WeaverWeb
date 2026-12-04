@@ -5971,17 +5971,36 @@ row's lines to the other parts are act J3's, below). An object
 with no passed test is drawn untested (no assembled object lacks one today, by migration
 `0048`). A head saved as text is drawn as the frame and the staged parts with one line
 saying the loop was saved as text, any saved object drawn below it unassembled, and with
-no loop saved the line says so. **Each object is a link** carrying the query member
+no loop saved the line says so and the default loop is drawn under it (below). **Each
+object is a link** carrying the query member
 `object` with its `ob-` identity, so it is selected with no script: the right column then
 shows its panel, its version, ends, legs, hash, test and Python in `pre.raw`, under the
 objects table (object and symbol, asks, test); an identity on no object of the board
-selects nothing and says so. **The board's script** (`assets/surfaces/board.js`, served
+selects nothing and says so. **Each staged part is a link too** (Todd's walk of
+2026-12-04, "when I click on the gate icon nothing is selected"): the gate, the decoder,
+state and the trace each carry the query member `part`, exactly one of those four words
+(`surfaces::loop_parts`), and the right column's panel then holds the facts Weaver Web
+has of that part, each beside where it is read from, under the page's one grant check:
+the gate's, the loop contract this build writes against (`weaver-loop/3` at WeaverAgent
+`cffb87ef`), what crosses it (the turn in and the reply out, never the loop's asks) and
+its door as the agent page reads it; the decoder's, the deployment record's decoder,
+adapter and scale, context length, turn context and devices for a person holding the
+admin grant (anyone else told so) and the tuple the agent last reported in `show`;
+state's, the store and the election from the declaration saved under the agent's name,
+or that none is saved, that a write's value crosses the tee whole whatever the election,
+and the system prompt unbuilt until WeaverAgent's act 5; the trace's, what it holds,
+that it stays on the appliance and Weaver Web keeps a window of it, the trace door as
+admin-con last reported it, and a link to the live view. **A fact Weaver Web cannot know
+is said so, never guessed**: the version the agent's loop runner speaks passes inside the
+appliance between the runner and its relay, and no door carries it. A part named
+otherwise selects nothing, and a part wins over an object in the same query; the strip's
+tabs keep the part. **The board's script** (`assets/surfaces/board.js`, served
 at `GET /assets/surfaces/board.js` under `script-src 'self'`, no build step) adds what a
 link cannot. Pan and zoom move the drawing's `viewBox`, so the dot grid moves with it,
 and stay inside the board's view: a drag pans, the wheel and a pinch zoom at the pointer
 and never scroll or zoom the page, the bar's buttons zoom out, in and fit, and in the
-focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, or on
-its row in the objects table, reads the page its link names with a GET and takes the
+focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, on a
+staged part, or on an object's row in the objects table, reads the page its link names with a GET and takes the
 panel and the objects' marks from it, so the view keeps its pan and zoom; where that
 read fails, the link is followed as with no script. A drag's release selects nothing.
 The script's one write is a move (act J3, below); it sends no other request. **The page
@@ -6453,6 +6472,18 @@ unchanged at `cffb87ef`:
 one `board.turn` of the turn's text, a decode and the end. Weaver Web's copy of it is the
 first draft below.
 
+**With no loop saved, the board draws it** (Todd's walk of
+2026-12-04) as one object, `on_turn`, the file's own function, a process from the gate
+to the decoder, dashed and said "default loop, not saved", a link carrying `object=default`
+like any object's and never moved; its row heads the objects table. It is a reading of
+the file, computed on each request: its legs are one per ask `loop_object::asks_of` reads
+in it (`board.turn` is a decode then an end), in its docstring's words, and no card,
+object row or place is written for it. Its panel holds the file's name, its hash, its
+ends and legs, its text in `pre.raw`, that it is not the agent's until it is saved, and
+for a person holding `operator` a link to today's panes, where its save stands; one
+turn's template is drawn from the same legs. A saved head, as text or assembled, draws no
+default. Its name is reserved (`loop_object::RESERVED`), so no saved object bears it.
+
 **The page as it stands**, which the checkpoint builds on, follows. The checkpoint's
 acts add their panes to it and state them here.
 
@@ -6875,6 +6906,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-an-object-is-selected-by-its-query-member
+```
+
+```graph
+node: web-a-staged-part-is-selected-by-its-query-member
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-staged-part-is-selected-by-its-query-member
+```
+
+```graph
+node: web-a-board-with-no-loop-saved-draws-the-default-loop
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-board-with-no-loop-saved-draws-the-default-loop
 ```
 
 ```graph
@@ -10968,6 +11019,8 @@ a local address, through the same seam that sets the API's base.
 | no object is drawn as a line its card does not declare: only an object from the gate to the decoder, or back, is a line between them (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `no_object_is_drawn_as_a_line_its_card_does_not_declare`: draw every object's legs, and the object to the state carries an arrow onto the decoder (measured 2026-12-03) |
 | a head saved as text is drawn as the frame and the staged parts with its line, and no assembled object, a saved object below the line unassembled (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_text_head_draws_the_frame_and_its_line`: draw no line for a head saved as text, and the board says nothing of why it holds no object (measured 2026-12-03) |
 | the query member `object` selects that object of the board and shows its panel, its legs, hash, test and Python; an identity on no object selects nothing (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_selection_by_query_member_shows_its_panel`: ignore the query, and no panel is shown (measured 2026-12-03) |
+| each staged part, the gate, the decoder, state and the trace, is a link carrying the query member `part`, exactly one of the four words, and its panel holds the facts Weaver Web has of it, each beside where it is read from, the loop runner's version said as unknown; a part wins over an object, and the strip's tabs keep it (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_staged_parts_are_selected_by_their_query_member`: ignore the query's `part`, and no part's panel is shown; say the loop runner's version as read, and the gate's panel claims a fact no door carries; and `the_query_names_its_part_exactly` in `src/surfaces/loop_parts.rs`: read any word as a part, and `gates` and `Gate` select one (measured 2026-12-04) |
+| a board with no loop saved draws the default loop as one object, gate to decoder, dashed and said not saved, selectable by `object=default`, its legs read from WeaverAgent's file on each request, writing no object, drawn card, place or loop; a saved head draws none (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_board_with_no_loop_saved_draws_the_default_loop`: draw no default with no loop saved, and the board holds no object; draw it whatever the head, and a text head draws it too; and `the_default_card_is_read_from_its_file` in `src/surfaces/loop_parts.rs`, which holds the card to the save's own scan (measured 2026-12-04) |
 | a drawn card's version lands at its name's head plus one before any Python, never changed or removed, its digest its card's, its record naming the version and holding none of its text, the save re-checking the `operator` grant inside its write, and a name an object bears left off the board and refused (section 6.3) | perturbations in `src/store/loop_sketch_tests.rs`, `a_drawn_card_lands_at_its_head_and_reads_back`: drop the head check from the insert, and a save naming a version past the head lands; `a_drawn_card_gives_way_to_an_object_of_its_name`: drop the object check from the save, and the card lands under the object's name; `a_drawn_card_is_never_changed_or_removed`: drop migration `0049`'s row trigger, and the update lands; `a_drawn_cards_save_rechecks_the_operator_grant`: a save after the grant's removal lands nothing (each measured 2026-12-04) |
 | an operator's drawn card is saved from the panel's plain form whatever Claude Code's switch, answered 303 to the board with it selected, drawn dashed with no code yet after the objects or below the board's words, listed in the table, its panel showing its card and its next version's form; the drawing form an operator's alone; the save's refusals in an object save's order, a grant refusal one record and a malformed form or a name an object bears none (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `an_operator_draws_a_card_and_the_board_draws_it_dashed`: draw a drawn card as an object, and the board's row is not dashed; leave the drawn cards out of the board's read, and the page draws nothing; `the_drawing_form_stands_for_an_operator_alone`: offer the form whatever the grant, and the observer's page holds it; `a_drawn_card_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record. In `src/surfaces/loop_board.rs`, `a_drawn_card_takes_its_row_after_the_objects`: start the drawn cards at the first row where nothing is assembled, and the card is drawn over the board's words (each measured 2026-12-04) |
 | the Loop page writes the loop by Assemble alone, no form posting the loop's text or a draft as the loop, its other forms Apply and reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the drawing form, which saves a drawn card and never the loop, with an object on the board Assemble for a person holding `operator`, and with the switch on and an object selected its Test and the drafts' save, which write an object, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_writes_the_loop_by_assemble_alone`: draw today's save form on the grid, and the page holds a form that saves the loop's text (measured 2026-12-03, again 2026-12-04); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |

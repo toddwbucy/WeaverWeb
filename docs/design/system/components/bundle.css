@@ -236,6 +236,18 @@ svg.flow .object:focus { outline: none; }
 svg.flow .object:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 svg.flow .arrow { fill: var(--dim); }
 svg.flow .arrow.selected { fill: var(--accent); }
+/* A staged part is a link too (Todd's walk of 2026-12-04): selected, its box takes the ring as an
+   object's line does; the trace's thin line is reached through its hit path. The default loop,
+   read from WeaverAgent's file and stored nowhere, is dashed by the SVG attribute as a drawn
+   card is, and its words stand dim. */
+svg.flow .staged { cursor: pointer; }
+svg.flow .staged .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+svg.flow .staged:hover .part, svg.flow .staged:hover .state { stroke-width: 2; }
+svg.flow .staged.selected .part, svg.flow .staged.selected .part-bar, svg.flow .staged.selected .state, svg.flow .staged.selected .state-rim, svg.flow .staged.selected .trace { stroke: var(--accent); stroke-width: 2; }
+svg.flow .staged.selected .part, svg.flow .staged.selected .state { fill: var(--accent-soft); }
+svg.flow .staged:focus { outline: none; }
+svg.flow .staged:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+svg.flow .object.default .symbol { fill: var(--bg); }
 /* The loop's frame (act J2): the loop drawn as a frame round its parts and objects, the gate a
    staged part across its left edge, the door; the trace a line along its foot; the harness's own
    work, the stored prompt brought to the front at load and state teed off the trace, thin dotted

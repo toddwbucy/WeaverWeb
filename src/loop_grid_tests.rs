@@ -156,6 +156,7 @@ struct BoardAlone {
     board_aria: String,
     place_href: Option<String>,
     page_href: String,
+    parts: crate::surfaces::loop_parts::PartLinks,
 }
 
 /// **An object with no passed test is drawn untested**: its link's class
@@ -188,6 +189,7 @@ fn an_untested_object_is_drawn_untested() {
         board_aria: "a board".into(),
         place_href: None,
         page_href: "/p".into(),
+        parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
     .render()
     .unwrap();
@@ -242,6 +244,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         board_aria: "a board".into(),
         place_href: None,
         page_href: "/p".into(),
+        parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
     .render()
     .unwrap();
@@ -743,7 +746,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
     for guard in [
         "const placeHref = svg.dataset.place;",
-        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object\");",
+        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object:not(.default)\");",
         "if (placeHref) {",
         "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
         "const PLACE_MOST = 8000;",
@@ -813,4 +816,196 @@ async fn the_board_scripts_one_write_is_a_move() {
     ] {
         assert!(module.contains(read), "{read}: {module}");
     }
+}
+
+/// **Each staged part is selected by its query member** (Todd's walk of
+/// 2026-12-04, "when I click on the gate icon nothing is selected"): the
+/// gate, the decoder, state and the trace are each a plain link carrying
+/// `part`, and the panel then holds that part's facts, each beside where it
+/// is read from, a fact Weaver Web cannot know said so (the gate's loop
+/// runner's version). A part named otherwise selects nothing; a part wins
+/// over an object in the same query; the strip's tabs keep the part.
+///
+/// Perturbations: ignore the query's `part`, and no part's panel is shown;
+/// say the runner's version as read, and the gate's panel claims a fact no
+/// door carries.
+#[tokio::test]
+async fn the_staged_parts_are_selected_by_their_query_member() {
+    use crate::surfaces::loop_parts::{
+        CONTRACT_BUILT, GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_FROM, RUNNER_UNKNOWN,
+        TEE_WHOLE, TRACE_HOLDS, TRACE_LIVE, TRACE_STAYS,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let page = grid(&o, &o.bea_session, "").await;
+    for part in ["gate", "decoder", "state", "trace"] {
+        let link = format!(
+            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"the {part}, a staged part: select it for its facts\"><g data-end=\"{part}\">",
+            o.karl
+        );
+        assert!(page.contains(&link), "{link}: {page}");
+    }
+    let panel_of = |page: &str| -> String {
+        page[page.find("id=\"panel\"").expect("the panel")..]
+            .split("</details>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+
+    let page = grid(&o, &o.bea_session, "?part=gate").await;
+    assert!(
+        page.contains(&format!(
+            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, a staged part, selected\">",
+            o.karl
+        )),
+        "{page}"
+    );
+    let panel = panel_of(&page);
+    for mark in [
+        "<summary>gate <span class=\"pill\">staged part</span>",
+        CONTRACT_BUILT,
+        GATE_CROSSES,
+        "<th>its door</th>",
+    ] {
+        assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+    assert!(
+        panel.contains(&format!(
+            "<th>the version the agent's loop runner speaks</th><td><span class=\"note read\">{RUNNER_UNKNOWN}</span></td><td><span class=\"note read\">{RUNNER_FROM}</span></td>"
+        )),
+        "{panel}"
+    );
+    assert!(
+        page.contains(&format!(
+            "href=\"/agents/{}/loop?strip=talk&part=gate#strip\"",
+            o.karl
+        )),
+        "{page}"
+    );
+
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=decoder").await);
+    for mark in [
+        "<summary>decoder <span class=\"pill\">staged part</span>",
+        crate::surfaces::loop_grid::RECORD_NOT_ADMIN,
+        RECORD_FROM,
+        "<th>what the agent last reported loaded</th>",
+    ] {
+        assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+    let panel = panel_of(&grid(&o, &o.ada_session, "?part=decoder").await);
+    assert!(
+        panel.contains(crate::surfaces::loop_grid::RECORD_NONE),
+        "{panel}"
+    );
+
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=state").await);
+    for mark in [
+        "<summary>state <span class=\"pill\">staged part</span>",
+        NO_DECLARATION,
+        TEE_WHOLE,
+        crate::surfaces::loop_grid::PROMPT_NOT_YET,
+    ] {
+        assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=trace").await);
+    for mark in [
+        "<summary>trace <span class=\"pill\">staged part</span>".to_owned(),
+        TRACE_HOLDS.to_owned(),
+        TRACE_STAYS.to_owned(),
+        "<th>the trace door</th>".to_owned(),
+        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
+    }
+
+    let page = grid(&o, &o.bea_session, "?part=gates").await;
+    assert!(page.contains(PANEL_NONE), "{page}");
+    assert!(!page.contains("staged selected"), "{page}");
+    let page = grid(&o, &o.bea_session, "?object=ob-ffffffffffffffff&part=state").await;
+    assert!(panel_of(&page).contains("<summary>state "), "{page}");
+    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+}
+
+/// **A board with no loop saved draws the default loop** (Spec 6.3, "the
+/// board a new agent opens on shows it"): WeaverAgent's one-line loop as one
+/// object, gate to decoder, dashed, marked as the default and not saved,
+/// selectable by `object=default`, its panel the file's text, its legs as
+/// read, and the panes page's save for a person holding operator. It is a
+/// reading of the file on each request: reading the page writes no object,
+/// drawn card, place or loop. A saved head draws no default; its name,
+/// `on_turn`, is reserved, so no saved object bears it.
+///
+/// Perturbations: draw no default where no loop is saved, and the board
+/// holds no object; draw it whatever the head, and a text head draws it
+/// too.
+#[tokio::test]
+async fn a_board_with_no_loop_saved_draws_the_default_loop() {
+    use crate::surfaces::loop_page::{FIRST_DRAFT, FIRST_DRAFT_SHA256};
+    use crate::surfaces::loop_parts::{DEFAULT_PANEL, DEFAULT_SAID};
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let page = grid(&o, &o.bea_session, "").await;
+    let link = format!(
+        "<a class=\"object default\" href=\"/agents/{}/loop?object=default#board\" aria-label=\"the default loop on_turn, process, from gate to decoder, {DEFAULT_SAID}\"",
+        o.karl
+    );
+    assert!(page.contains(&link), "{link}: {page}");
+    assert!(page.contains(&format!(">{DEFAULT_SAID}</text>")), "{page}");
+    assert!(page.contains("stroke-dasharray=\"4 3\""), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<a class=\"mono\" href=\"/agents/{}/loop?object=default#board\">on_turn</a><span class=\"note read\">process, the default loop</span>",
+            o.karl
+        )),
+        "{page}"
+    );
+
+    let page = grid(&o, &o.bea_session, "?object=default").await;
+    assert!(
+        page.contains("<a class=\"object default selected\""),
+        "{page}"
+    );
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    for mark in [
+        "<summary>on_turn <span class=\"pill\">default loop</span>".to_owned(),
+        format!("sha256 {FIRST_DRAFT_SHA256}"),
+        "<th>leg 1</th><td class=\"mono\">always | decodes | the turn's request alone | decode | as the state election keeps it</td>".to_owned(),
+        "<th>leg 2</th><td class=\"mono\">always | ends the pass with | that decode as its reply | end | as the state election keeps it</td>".to_owned(),
+        DEFAULT_PANEL.to_owned(),
+        format!("<pre class=\"raw\">{FIRST_DRAFT}</pre>"),
+        format!("<a href=\"/agents/{}/loop/panes\">Save it on today's panes</a>", o.karl),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
+    }
+    assert!(
+        page.contains("What on_turn's legs leave in a turn"),
+        "{page}"
+    );
+    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+
+    // Reading it wrote nothing.
+    assert!(s.loop_head(&karl).await.unwrap().is_none());
+    assert!(s.object_heads(&karl).await.unwrap().is_empty());
+    assert!(s.sketch_heads(&karl).await.unwrap().is_empty());
+    assert!(s.places(&karl).await.unwrap().is_empty());
+
+    // A saved head draws none either.
+    let (status, _, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/loop", o.karl),
+        Some("version=0&text=def+on_turn%28board%2C+text%29%3A%0A++++return%0A".into()),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let page = grid(&o, &o.bea_session, "?object=default").await;
+    assert!(!page.contains("object default"), "{page}");
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
 }

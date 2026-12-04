@@ -230,9 +230,10 @@ pub const SAVED_AS_TEXT: [&str; 2] = [
     "The loop was saved as text.",
     "Its objects appear once it is assembled.",
 ];
-/// What it says where no loop is saved.
+/// What it says where no loop is saved: the default loop is drawn under it
+/// (Spec 6.3), and the objects once a loop is assembled.
 pub const NONE_SAVED: [&str; 2] = [
-    "No loop is saved for this agent.",
+    "No loop is saved for this agent: the default loop is drawn.",
     "Its objects appear once a loop is assembled.",
 ];
 
@@ -717,6 +718,9 @@ pub fn lay_out(
         .iter()
         .map(|o| {
             let sketch = o.sha256.is_none();
+            // **The default loop** (Spec 6.3): read from its file, stored
+            // nowhere, so marked as the default and not saved, and dashed.
+            let default = o.id == crate::surfaces::loop_parts::DEFAULT_ID;
             let (mid, y, placed) = centre(o);
             let is_selected = selected == Some(o.id);
             // **Its legs**: placed, a line from each end it declares that the
@@ -794,7 +798,9 @@ pub fn lay_out(
                 ),
             };
             let mut class = "object".to_owned();
-            if sketch {
+            if default {
+                class.push_str(" default");
+            } else if sketch {
                 class.push_str(" sketch");
             } else if !o.passed {
                 class.push_str(" untested");
@@ -803,6 +809,14 @@ pub fn lay_out(
                 class.push_str(" selected");
             }
             let mut aria = match o.number {
+                None if default => format!(
+                    "the default loop {}, {}, from {} to {}, {}",
+                    o.name,
+                    symbol_said(o.symbol),
+                    o.from,
+                    o.to,
+                    crate::surfaces::loop_parts::DEFAULT_SAID
+                ),
                 Some(n) => format!(
                     "object {n}, {}, {}, from {} to {}",
                     o.name,
@@ -832,6 +846,7 @@ pub fn lay_out(
                 aria.push_str(", selected");
             }
             let hash = match o.sha256 {
+                Some(_) if default => crate::surfaces::loop_parts::DEFAULT_SAID.to_owned(),
                 Some(sha256) => format!("sha256 {}", sha256.get(..12).unwrap_or(sha256)),
                 None => NO_CODE_YET.to_owned(),
             };
@@ -880,7 +895,7 @@ pub fn lay_out(
                 untested,
                 untested_x: untested_at.0,
                 untested_y: untested_at.1,
-                sketch,
+                sketch: sketch || default,
             }
         })
         .collect::<Vec<Drawn>>();

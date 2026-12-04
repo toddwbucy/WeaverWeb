@@ -220,7 +220,45 @@
     <p class="note read body">{{ template_said }}</p>
     </div>
   </details>
-  {%- if let Some(p) = panel %}
+  {#- **A staged part's panel** (Todd's walk of 2026-12-04): each fact
+      Weaver Web holds of the part beside where it is read from, and a fact
+      it cannot know said so. -#}
+  {%- if let Some(pp) = part_panel %}
+  <details class="loop-box" open id="panel">
+    <summary>{{ pp.name }} <span class="pill">staged part</span> <span class="backing built">built</span></summary>
+    <div class="body flush"><table>
+      <thead><tr><th>fact</th><th>value</th><th>read from</th></tr></thead>
+      <tbody>
+      {%- for f in pp.facts %}
+      <tr><th>{{ f.what }}</th><td>{% if f.known %}{{ f.value }}{% else %}<span class="note read">{{ f.value }}</span>{% endif %}</td><td><span class="note read">{{ f.from }}</span></td></tr>
+      {%- endfor %}
+      </tbody></table>
+    {%- if let Some((href, words)) = pp.link %}
+    <p class="body"><a href="{{ href }}">{{ words }}</a></p>
+    {%- endif %}
+    </div>
+  </details>
+  {#- **The default loop's panel** (Spec 6.3): read from WeaverAgent's file,
+      stored nowhere; its save stands on today's panes. -#}
+  {%- else if let Some(d) = default_panel %}
+  <details class="loop-box" open id="panel">
+    <summary>{{ d.name }} <span class="pill">default loop</span> <span class="backing built">built</span></summary>
+    <div class="body flush"><table><tbody>
+      <tr><th>file</th><td>{{ d.file }}</td></tr>
+      <tr><th>hash</th><td class="mono">sha256 {{ d.sha256 }}</td></tr>
+      <tr><th>ends</th><td class="mono">gate to decoder</td></tr>
+      {%- for leg in d.legs %}
+      <tr><th>leg {{ loop.index }}</th><td class="mono">{{ leg }}</td></tr>
+      {%- endfor %}
+      <tr><th>saved</th><td><p class="note read">{{ d.said }}</p></td></tr>
+    </tbody></table>
+<pre class="raw">{{ d.python }}</pre>
+    {%- if let Some(href) = d.save_href %}
+    <p class="body"><a href="{{ href }}">Save it on today's panes</a></p>
+    {%- endif %}
+    </div>
+  </details>
+  {%- else if let Some(p) = panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>
     <div class="body flush"><table><tbody>

@@ -645,7 +645,8 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// missing; drop any guard of the review of 2026-12-04 (the pinch over a
 /// held object, the redraw a selection passed, the move not kept, the
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
-/// errors, the redraw waiting for a drag), and its line is missing.
+/// errors, the redraw waiting for a drag, the moves sent in turn), and its
+/// line is missing.
 #[tokio::test]
 async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
@@ -778,6 +779,11 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
         "      if (moving) {\n        waiting = true;\n        return;\n      }",
         "if (again) redraw();",
+        // Its third pass: moves are sent one at a time, each after the
+        // last has settled, so no move is dropped from the queue and each
+        // one's errors are its own.
+        "const turn = moves.then(() => send(name, x, y));",
+        "moves = turn.catch(() => {});",
     ] {
         assert!(module.contains(guard), "{guard}: {module}");
     }

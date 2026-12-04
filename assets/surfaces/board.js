@@ -356,9 +356,20 @@ if (svg) {
   // htmx's two error events, raised on the body, the source of a request
   // sent with none, and counted only where they name the move's address,
   // so a failure of another request on the page never says a kept move
-  // was lost.
+  // was lost. **Moves are sent one at a time**, each after the last has
+  // settled: the library queues a second call on the body while one is in
+  // flight, answers it at once and replaces any call already queued, so a
+  // third move would drop the second and the second's outcome would go
+  // unwatched; sent in turn, each move's listeners stand while its own
+  // request is the body's only one, and its outcome is its own.
   const NOT_KEPT = ["htmx:responseError", "htmx:sendError"];
-  const place = async (name, x, y) => {
+  let moves = Promise.resolve();
+  const place = (name, x, y) => {
+    const turn = moves.then(() => send(name, x, y));
+    moves = turn.catch(() => {});
+    return turn;
+  };
+  const send = async (name, x, y) => {
     let kept = true;
     const lost = (event) => {
       const info = event.detail && event.detail.pathInfo;

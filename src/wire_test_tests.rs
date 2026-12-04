@@ -304,6 +304,52 @@ print("FILES", sorted(os.listdir(".")))
     assert!(rig.scratch_empty(), "the test's folder outlived it");
 }
 
+/// **A wire that writes reads its value back in a later pass** (the loop
+/// contract version 3, rows 8 and 9): the stand-in keeps each write for its
+/// whole run, the newest under a key winning, answers it true, and answers
+/// a read with the value or with none found; a write answered false keeps
+/// nothing, and a read's given answer is sent as it is.
+///
+/// Perturbation: clear the stand-in's state between passes, and the later
+/// pass finds nothing.
+#[tokio::test]
+async fn a_wire_that_writes_reads_it_back_in_a_later_pass() {
+    let rig = Rig::new(limits()).await;
+    let wire = r#"import weaver_board
+
+def on_turn(board, text):
+    if text == "keep":
+        assert board.write("count", {"n": -3, "seen": [1, 2]}) is True
+        assert board.write("count", {"n": 4}) is True
+    else:
+        print("READ", board.read("count"), board.read("never"))
+    board.end()
+"#;
+    let test = r#"import fake_harness
+import wire
+
+r = fake_harness.run_pass(wire.on_turn, "keep", number=1)
+assert r.ended_by == "end" and r.broken is None, r
+assert r.asks == ["write", "write", "end"], r
+r = fake_harness.run_pass(wire.on_turn, "read", number=2)
+assert r.ended_by == "end" and r.broken is None, r
+assert r.asks == ["read", "read", "end"], r
+r = fake_harness.run_pass(wire.on_turn, "keep", number=3, answers={"write": False})
+assert r.raised is not None, r
+r = fake_harness.run_pass(wire.on_turn, "read", number=4, answers={"read": None})
+assert r.ended_by == "end", r
+"#;
+    rig.plant("wire", wire, test);
+    let (state, exit, _, output, _) = tested(rig.test("wire").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+    assert!(
+        output.contains("READ {'found': True, 'value': {'n': 4}} {'found': False}"),
+        "{output}"
+    );
+    assert!(output.contains("READ None None"), "{output}");
+    assert!(rig.scratch_empty(), "the test's folder outlived it");
+}
+
 /// **A draft that fails is answered with its exit and its output.**
 #[tokio::test]
 async fn a_draft_that_fails_answers_its_exit_and_output() {
@@ -713,7 +759,7 @@ print("REACHED")
 
 /// **The fixtures are their pins**: the board WeaverAgent's byte for
 /// byte, by the figure measured on its `loop-runner/weaver_board.py` at
-/// `7926684e`, the fake harness end by its own, and the frames file
+/// `cffb87ef`, the fake harness end by its own, and the frames file
 /// WeaverAgent's `loop-frames.json` at the same commit; the bytes the
 /// binary carries are the files in `tests/fixtures/`.
 ///
@@ -723,8 +769,8 @@ print("REACHED")
 fn the_fixtures_are_their_pins() {
     assert_eq!(
         fixtures::BOARD_SHA256,
-        "587438303e1c4b9f70481a8059a97bbbfb228b7d3612029b94975da720115cb4",
-        "the board's pin is WeaverAgent's file at 7926684e"
+        "68a6f1b394a7672fc17574bf707d69f293d2207f4d03a6f64ebaf149956ffb06",
+        "the board's pin is WeaverAgent's file at cffb87ef"
     );
     let frames = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/loop-frames.json"),
@@ -733,7 +779,7 @@ fn the_fixtures_are_their_pins() {
     assert_eq!(
         fixtures::sha256(&frames),
         fixtures::LOOP_FRAMES_SHA256,
-        "the frames file is WeaverAgent's at 7926684e"
+        "the frames file is WeaverAgent's at cffb87ef"
     );
     for (name, bytes, pin) in fixtures::FIXTURES {
         let on_disk = std::fs::read(
@@ -753,11 +799,12 @@ fn the_fixtures_are_their_pins() {
 /// own `read_frame`, then `check_hello` or `check_loop_frame` by its phase,
 /// as WeaverAgent's board client's test judges them, is valid where its
 /// verdict says valid and refused where it names a reason. The frames file
-/// holds 80 cases at least. Python runs isolated, writing no bytecode, the
+/// holds 150 cases at least: version 3's 158, the writes and reads among
+/// them. Python runs isolated, writing no bytecode, the
 /// fixtures' folder its one import path.
 ///
-/// Perturbation: carry version 1's board, and the hellos of version 2 are
-/// refused.
+/// Perturbation: carry version 2's board, and the hellos of version 3 and
+/// its writes and reads are refused.
 #[test]
 fn the_carried_board_meets_every_frame_of_the_frames_file() {
     let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -796,7 +843,7 @@ print("WRONG", wrong)
         .find_map(|l| l.strip_prefix("CASES "))
         .and_then(|n| n.parse().ok())
         .unwrap_or_else(|| panic!("{said}"));
-    assert!(cases >= 80, "{said}");
+    assert!(cases >= 150, "{said}");
     assert!(said.contains("WRONG []"), "{said}");
 }
 

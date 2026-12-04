@@ -187,7 +187,10 @@ async fn the_drawing_form_stands_for_an_operator_alone() {
             "{symbol}: {page}"
         );
     }
-    assert!(page.contains("decode, end"), "version 2's asks: {page}");
+    assert!(
+        page.contains("decode, write, read, end"),
+        "version 3's asks: {page}"
+    );
 
     let s = o.rig.store().clone();
     let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;

@@ -57,11 +57,12 @@ use crate::surfaces::reading::{
 /// **The default loop every new agent is laid with**, the first draft:
 /// WeaverAgent's one-line loop, `loop-runner/default-wires.py` at its
 /// `7926684e` (the merge of its pull request 717, loop contract version 2),
-/// carried byte for byte (Spec 6.3).
+/// carried byte for byte (Spec 6.3), and unchanged at `cffb87ef` (version
+/// 3), whose runner runs it as it stands.
 pub const FIRST_DRAFT: &str = include_str!("../../tests/fixtures/default-wires.py");
 
 /// The first draft's sha256 as WeaverAgent's file was measured at
-/// `7926684e`, its pin's figure.
+/// `7926684e`, its pin's figure, and again at `cffb87ef`.
 pub const FIRST_DRAFT_SHA256: &str =
     "e11ac41761568afb90e85cb30c0f5b060a45c035d32f88d0bad9294ae5ea9ebe";
 
@@ -71,7 +72,23 @@ pub const FIRST_DRAFT_SHA256: &str =
 /// **The mark of an object written for version 1 of the loop contract**
 /// (the Planner's answers of 2026-12-03 and 2026-12-04): the same words on
 /// the objects pane and on the grid's panel, where the object is drawn.
-pub const VERSION_1_MARK: &str = "Written for version 1 of the loop contract: a leg names an ask version 2 does not have. Assemble refuses it; save a new version of it for version 2.";
+pub const VERSION_1_MARK: &str = "Written for version 1 of the loop contract: a leg names an ask versions 2 and 3 do not have. Assemble refuses it; save a new version of it without that ask.";
+
+/// **The mark of an object written for version 3 of the loop contract**
+/// (the Planner's answer of 2026-12-04): Assemble takes it, and an agent
+/// whose loop runner is older refuses it at load, which Weaver Web cannot
+/// see, so the pane and the panel say so.
+pub const VERSION_3_MARK: &str = "Written for version 3 of the loop contract: a leg names write or read. It needs an agent whose loop runner is at weaver-loop/3; an agent on an older carry refuses it at load.";
+
+/// **A card's version mark**: version 1's or version 3's words, or none
+/// for a version 2 card.
+pub fn version_mark(card: &crate::store::loop_object::Card) -> Option<&'static str> {
+    match card.contract_version() {
+        1 => Some(VERSION_1_MARK),
+        3 => Some(VERSION_3_MARK),
+        _ => None,
+    }
+}
 
 pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance until it is installed. An install changes no running agent: a reload runs the loop the appliance holds, the one the last install laid.";
 
@@ -539,11 +556,12 @@ struct ObjectRow {
     /// Its last test and its last pass, said.
     tested: String,
     passed: bool,
-    /// **Written for version 1 of the loop contract**: a leg names an ask
-    /// version 2 does not have, so Assemble refuses it, and the pane says
-    /// so (the Planner's answer of 2026-12-03; nothing is migrated): the
-    /// mark ([`VERSION_1_MARK`]) where it is, else none.
-    version_1: Option<&'static str>,
+    /// **Written for version 1 or version 3 of the loop contract**: a leg
+    /// names an ask version 2 does not have. Assemble refuses version 1
+    /// and takes version 3, and the pane says which (the Planner's answers
+    /// of 2026-12-03 and 2026-12-04; nothing is migrated): the mark
+    /// ([`version_mark`]) where it is, else none.
+    version_mark: Option<&'static str>,
 }
 
 /// **An object's tests, said**: its last pass, and its last test where
@@ -814,7 +832,7 @@ async fn read_objects(
             sha256: h.sha256.clone(),
             tested: tested_said(last.as_ref(), passed.as_ref()),
             passed: passed.is_some(),
-            version_1: (h.card.contract_version() == 1).then_some(VERSION_1_MARK),
+            version_mark: version_mark(&h.card),
         });
     }
     let made = match head {

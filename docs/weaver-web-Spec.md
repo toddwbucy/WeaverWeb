@@ -3701,7 +3701,11 @@ of its own in bytes; one past 4 MiB is answered so too.
 **The two pages** (`src/surfaces/claude_code_pages.rs`), mounted with the ask's route
 where the switch is on and nowhere else, for a session whose person holds a live admin
 grant, a person without one refused 403:
-- **The panel**, `GET /admin/claude-code`: send a message with paths of the drafts
+- **The panel**, `GET /admin/claude-code`: that the switch is on, read from the config,
+  which is the switch, read at the server's start, and which no page writes (the
+  Planner's answer of 2026-12-03); that Claude Code is asked from the strip of each
+  agent's Loop page (section 6.3, act J4); and the credential's link. It holds no form
+  that asks. The asks' forms stand in the strip: send a message with paths of the drafts
   folder as its context, one a line; read a run, its state and the files it wrote, each
   with its size and SHA-256, a running run with its stop; read one file, drawn as text
   where it is UTF-8 with no NUL; run a draft's test, its output's tail and how much of
@@ -3720,7 +3724,8 @@ path (`/admin/claude-code/send`, `run`, `stop`, `read`, `test`, `missing`, and
 recorded as every ask is. The credential's status is the page's own post at its load,
 which its htmx makes, and a button without it, so each reading is one record. **A run is
 read when asked and never polled**, so its readings are as many as the admin's clicks.
-**Each answer is drawn in the pane that asked**: through htmx a fragment at 200, a refusal
+**Each answer is drawn where it was asked**, the strip's row for it on the Loop page or the
+credential's pane: through htmx a fragment at 200, a refusal
 before the ask or a failure to have the service's answer naming its status in the
 fragment, since the page's htmx swaps no 413 or 502 and the admin would see nothing;
 without htmx, the answer as a page of its own with the way back, or a refusal's bare words
@@ -5958,13 +5963,16 @@ focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object
 its row in the objects table, reads the page its link names with a GET and takes the
 panel and the objects' marks from it, so the view keeps its pan and zoom; where that
 read fails, the link is followed as with no script. A drag's release selects nothing.
-The script sends no other request and writes nothing. **Nothing on the page saves**: its
-one form is Apply and reload. Today's panes, the wire file, the objects with Test and
-Assemble and save, Install, Read back, Reload and Claude Code's strip, stand at `GET
-/agents/{agent}/loop/panes`, one plain link from the head, and every form there posts to
-the route it posted to before; a save still answers with the Loop page. The strip's two
-tabs (act J4), the per-turn trace template (act J5) and drawing on the board (act J3) are
-not in this act.
+The script sends no other request and writes nothing. **Nothing on the page saves the
+loop**: its forms are Apply and reload and the strip's asks (act J4, below), none of which
+writes it. Today's panes, the wire file, the objects with Test and Assemble and save,
+Install, Read back and Reload, stand at `GET /agents/{agent}/loop/panes`, one plain link
+from the head, and every form there posts to the route it posted to before; a save still
+answers with the Loop page. **The decoder's box holds the name under it**: it widens from
+160 to 400 units to hold the model's file name whole between its side bars, and a name
+past that is cut to the box with `...` and drawn whole in the line's `title` (the
+Planner's render of 2026-12-03, where `m-00001-of-00002.gguf` ran past both edges). The
+per-turn trace template (act J5) and drawing on the board (act J3) are not in this act.
 
 **The system prompt's box** sits between the deployment record and the pieces. The
 operator drops the prompt's plain text in it. It can be changed only while the agent is
@@ -6062,16 +6070,24 @@ otherwise stale, its outcome committed with it. The record's target kind is `obj
 naming the version, and its action is `object save <name> sha256 <hash> python <n> bytes
 test <n> bytes`, never a text or a leg's members.
 
-**Claude Code's strip on today's Loop page** (the checkpoint's act C5; section 2.16).
-Where the `claude_code` switch is on, the page ends with the strip. For a person holding
-the admin grant it holds three forms, Send (a message and the drafts folder's files to
-read with it), Read the run and Read the file, each posting to the panel's own route
-(`/admin/claude-code/send`, `/run` and `/read`) through the one ask core, recorded as
-the panel's asks are, its answer drawn in the strip through htmx, or as the answer's
-page without it. For any other grant holder the strip says it is for a person holding
-the admin grant, and holds no form. A page's load asks nothing. The strip writes no
-object: the operator saves the pair Claude Code wrote through A draft as an object
-(below).
+**Claude Code's strip on the Loop page** (act J4, child 1; section 2.16). The grid's
+bottom strip has two tabs, Claude Code and Talk to the agent, each a plain link to the
+page carrying the query member `strip` (`strip=talk` for Talk to the agent) and the
+selected object, so a tab is chosen with no script; Claude Code's is shown by default.
+**Claude Code's tab**, where the `claude_code` switch is on and for a person holding the
+admin grant, holds the composer, Send (a message and the drafts folder's files to read
+with it), and two rows its answers land in: the run (Read the run, by its `cr-`
+identity) and the drafts folder (Read the file, Run its test, Missing primitives). Each
+form posts to Claude Code's own route (`/admin/claude-code/send`, `/run`, `/read`,
+`/test` and `/missing`) through the one ask core, recorded as every ask is, its answer
+drawn in its row through htmx, or as the answer's page without it; an answer's own
+forms (Read the run, Read again, Stop, Read, Run its test) target the same two rows.
+With the switch off the tab says Claude Code is off and that the config is the switch;
+for any other grant holder it says it is for a person holding the admin grant; neither
+holds a form. **Talk to the agent's tab** says it comes in a later act (act J4, child 2)
+and holds no form. A page's load asks nothing. Today's panes hold no strip, so Claude
+Code has one home. The strip writes no object: the operator saves the pair Claude Code
+wrote through A draft as an object (below).
 
 **A draft pair saved as an object** (`src/surfaces/loop_object.rs`; the checkpoint's act
 C2). The pane A draft as an object, on today's Loop page, and its route, `POST
@@ -10683,7 +10699,10 @@ a local address, through the same seam that sets the API's base.
 | an object written for version 1 of the loop contract is marked and never assembled, nothing migrated (section 6.3) | perturbations: in `src/store/loop_assembly.rs`, `an_object_written_for_version_1_is_not_assembled`: drop the version check, and the refusal is the list's, the version unnamed; in `src/store/loop_object.rs`, `a_version_1_card_reads_back_and_is_never_written`: take version 1's asks at `Card::check` too, and a new card naming `turn` is saved; in `src/loop_assemble_tests.rs`, `an_object_stored_for_version_1_is_marked_and_not_assembled`: drop the pane's mark, and the page says nothing of the version (each measured 2026-12-03; the pane read at `/loop/panes` since J2, measured again 2026-12-04); in `src/loop_grid_tests.rs`, `a_version_1_object_on_the_board_carries_the_mark_in_its_panel`: draw no mark in the grid's panel, and the version 1 object's panel says nothing of the version |
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
-| Claude Code's strip stands on the Loop page only where the switch is on, its forms posting to the panel's own routes for a person holding the admin grant and its reason for any other, a page's load asking nothing (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the strip's forms whatever the admin grant, and a grant holder without it is offered them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-03) |
+| Claude Code's strip stands on the Loop page's grid only where the switch is on, its five forms posting to Claude Code's own routes for a person holding the admin grant, the switch off said and its reason for any other, a page's load asking nothing, today's panes holding no strip (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the forms whatever the admin grant, and a grant holder without it is offered them; draw them whatever the switch, and the page with the switch off holds them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-04) |
+| the strip's tabs are plain links carrying the query member `strip`, Talk to the agent's saying it comes in a later act and holding no form, each keeping the selected object (section 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strips_tabs_are_links_that_keep_the_selected_object`: read no `strip` member, and the page asked for Talk to the agent shows Claude Code's tab (measured 2026-12-04) |
+| every answer of the strip's asks, and every form an answer offers, lands in a row the strip holds (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `every_answer_lands_in_a_row_the_strip_holds`: leave a draft's test targeting the panel's old `#test-answer`, and the run's answer names a row the strip does not hold (measured 2026-12-04) |
+| the decoder's box holds the model's file name under it, widening to it up to its most and cutting past that with the whole in a `title` (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_decoders_box_holds_the_name_under_it`: keep the box at its least width, and `m-00001-of-00002.gguf` runs past the side bars (measured 2026-12-04) |
 | the setup's last step is named Loop and opens the agent's loop page in its grid once Confirm stands and the box is paired, the page's rail marking it and its left column holding the deployment record as Confirm locked it (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `the_loop_tab_opens_the_agents_loop_page_in_its_grid`: leave the step on the build page's stub, and the rail's Loop links no loop page (measured 2026-12-03) |
 | the Loop page's deployment record is the agent's latest confirmed setup's, an open `replace box` setup begun since hiding none (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_open_replacement_setup_hides_no_confirmed_record`: read the record from the latest setup begun, and the page says no tuple is confirmed (measured 2026-12-03) |
 | the board draws every object of the assembly that made the saved head, in calling order, each a link that selects it, and no object the assembly does not name (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_draws_the_heads_assembly_in_calling_order`: lay the objects out in name order, and the board's order is not the calling order (measured 2026-12-03) |
@@ -10691,7 +10710,7 @@ a local address, through the same seam that sets the API's base.
 | no object is drawn as a line its card does not declare: only an object from the gate to the decoder, or back, is a line between them (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `no_object_is_drawn_as_a_line_its_card_does_not_declare`: draw every object's legs, and the object to the state carries an arrow onto the decoder (measured 2026-12-03) |
 | a head saved as text is drawn as the frame and the staged parts with its line, and no object (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_text_head_draws_the_frame_and_its_line`: draw no line for a head saved as text, and the board says nothing of why it holds no object (measured 2026-12-03) |
 | the query member `object` selects that object of the board and shows its panel, its legs, hash, test and Python; an identity on no object selects nothing (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_selection_by_query_member_shows_its_panel`: ignore the query, and no panel is shown (measured 2026-12-03) |
-| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03) |
+| the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask (measured 2026-12-04) |
 | the board's script is served under `script-src 'self'`, its one request a GET of the page an object's link names, and it writes nothing; every hook it reads stands on the page (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`: send the selection as a POST, and the module writes (measured 2026-12-03) |
 | the board's script lands only the latest selection, and a click with a modifier, another button or already taken keeps the browser's own way (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`, since no script runtime runs in the suite; perturbation: drop either guard, and its line is missing (measured 2026-12-03) |
 | the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |

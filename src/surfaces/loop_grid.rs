@@ -20,11 +20,18 @@
 //!   in calling order, each a link that selects it.
 //! - **The right column**: the objects table, and the panel of the object
 //!   the query member `object` names, where it is one of the board's.
+//! - **The bottom strip** (act J4): two tabs, Claude Code and Talk to the
+//!   agent, each a link carrying the query member `strip`, so a tab is
+//!   chosen with no script. Claude Code's tab, where the switch is on and
+//!   for a person holding the admin grant, holds the composer and the two
+//!   rows its answers land in, each form posting to Claude Code's own
+//!   routes (`claude_code_pages`) through the one ask core; for anyone
+//!   else it says why it holds no form.
 //!
-//! **Nothing here saves**: the page's one form is Apply and reload, and
-//! today's panes, where the wire file, the objects, Install, Read back and
-//! Claude Code's strip stand, are one plain link away at
-//! `loop_page::PANES_PATH`.
+//! **Nothing here saves the loop**: the page's forms are Apply and reload
+//! and the strip's asks, none of which writes the loop, and today's panes,
+//! where the wire file, the objects, Install and Read back stand, are one
+//! plain link away at `loop_page::PANES_PATH`.
 
 use askama::Template;
 use axum::http::HeaderMap;
@@ -44,8 +51,13 @@ use crate::surfaces::setup::{RailStep, loop_rail};
 pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.";
 /// What the system prompt's box says until its act.
 pub const PROMPT_NOT_YET: &str = "The system prompt arrives with WeaverAgent's act 5, installed through admin-con while the agent is unloaded. Until then this box is read only and holds nothing.";
-/// What the strip's place says until its act.
-pub const STRIP_NOT_YET: &str = "Claude Code's strip and Talk to the agent come to this page in a later act. Claude Code's strip stands on today's panes.";
+/// Why Claude Code's tab holds no form for a person without the admin grant.
+pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding the admin grant.";
+/// What Claude Code's tab says where the switch is off.
+pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
+/// What Talk to the agent's tab says until its act.
+pub const TALK_NOT_YET: &str =
+    "Talk to the agent, the test prompt through the gate, comes to this strip in a later act.";
 /// The deployment record for a person without the admin grant.
 pub const RECORD_NOT_ADMIN: &str = "The deployment record is for a person holding the admin grant.";
 /// The deployment record where no tuple is confirmed.
@@ -105,7 +117,7 @@ struct GridPage {
     prompt_said: &'static str,
     board: Board,
     board_aria: String,
-    strip_said: &'static str,
+    strip: Strip,
     rows: Vec<ObjectRow>,
     objects_said: String,
     panel: Option<Panel>,
@@ -186,6 +198,57 @@ fn chips(confirmed: Option<&Confirmed>, head: Option<&str>) -> Vec<String> {
         None => "no loop saved".to_owned(),
     });
     chips
+}
+
+/// **The bottom strip** (Spec 6.3, act J4): its two tabs, each a link to
+/// this page with the query member `strip`, the selected object kept, and
+/// what Claude Code's tab holds.
+struct Strip {
+    /// Talk to the agent's tab is the one shown, else Claude Code's.
+    talk: bool,
+    claude_href: String,
+    talk_href: String,
+    /// Why Claude Code's tab holds no form, where it holds none.
+    said: Option<&'static str>,
+    talk_said: &'static str,
+    message_bound: usize,
+}
+
+impl Strip {
+    /// The strip for this page: `on` the switch, `admin` whether the person
+    /// holds the admin grant, `query` the page's own.
+    fn of(page: &str, query: Option<&str>, on: bool, admin: bool) -> Strip {
+        let object = selected_of(query);
+        let claude_href = match object {
+            Some(id) => format!("{page}?object={id}#strip"),
+            None => format!("{page}#strip"),
+        };
+        let talk_href = match object {
+            Some(id) => format!("{page}?strip=talk&object={id}#strip"),
+            None => format!("{page}?strip=talk#strip"),
+        };
+        Strip {
+            talk: tab_of(query) == Some("talk"),
+            claude_href,
+            talk_href,
+            said: if !on {
+                Some(STRIP_OFF)
+            } else if !admin {
+                Some(STRIP_NOT_ADMIN)
+            } else {
+                None
+            },
+            talk_said: TALK_NOT_YET,
+            message_bound: crate::claude::run::MESSAGE_BOUND,
+        }
+    }
+}
+
+/// The tab the query's `strip` member names, if any.
+fn tab_of(query: Option<&str>) -> Option<&str> {
+    query?
+        .split('&')
+        .find_map(|member| member.strip_prefix("strip="))
 }
 
 /// The `ob-` identity the query's `object` member names, if any.
@@ -377,7 +440,7 @@ pub(crate) async fn page(
         prompt_said: PROMPT_NOT_YET,
         board,
         board_aria,
-        strip_said: STRIP_NOT_YET,
+        strip: Strip::of(&page_href, query.as_deref(), seams.cfg.claude_code, admin),
         rows,
         objects_said,
         panel,

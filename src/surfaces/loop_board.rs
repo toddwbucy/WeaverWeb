@@ -18,8 +18,16 @@ use crate::store::loop_object::Symbol;
 pub const ROW: i32 = 88;
 /// The gate's width: a staged part across the frame's left edge.
 const GATE_W: i32 = 120;
-/// The decoder's width.
+/// The decoder's least width, and its most: between them it widens to
+/// hold the name under it whole (the Planner's render of 2026-12-03, where
+/// a model's file name ran past both edges of the box).
 const PART_W: i32 = 160;
+const PART_MOST: i32 = 400;
+/// What a part's box keeps beside its name on each side: the side bar's
+/// 10 and a margin inside it.
+const PART_INSET: i32 = 16;
+/// What a name cut to its box ends with.
+const CUT: &str = "...";
 /// The narrowest line between the gate and the decoder, so a board's line
 /// of words fits where it has no object.
 const LINE_LEAST: i32 = 400;
@@ -88,6 +96,9 @@ pub struct Part {
     pub sub_y: i32,
     pub name: &'static str,
     pub sub: String,
+    /// The whole line under the name, where `sub` is cut to the box, drawn
+    /// as the line's `title`, else none.
+    pub whole: Option<String>,
 }
 
 /// **State**, a cylinder: its body and its rim as paths.
@@ -184,6 +195,20 @@ fn width_of(text: &str) -> i32 {
     (text.chars().count() as f64 * CHAR_W).ceil() as i32
 }
 
+/// **The decoder's width for the line under its name, and the line as it
+/// is drawn**: wide enough to hold the line whole between the side bars,
+/// from [`PART_W`] to [`PART_MOST`]; a line past the most is cut to the box
+/// with [`CUT`], and its whole is returned for the line's `title`.
+fn fitted(sub: &str) -> (i32, String, Option<String>) {
+    let w = width_of(sub) + 2 * PART_INSET;
+    if w <= PART_MOST {
+        return (w.max(PART_W), sub.to_owned(), None);
+    }
+    let room = ((PART_MOST - 2 * PART_INSET) as f64 / CHAR_W).floor() as usize;
+    let kept: String = sub.chars().take(room - CUT.len()).collect();
+    (PART_MOST, format!("{kept}{CUT}"), Some(sub.to_owned()))
+}
+
 /// The words above an object's line: its place in the calling order and
 /// its ends.
 fn ends_said(n: usize, from: &str, to: &str) -> String {
@@ -227,8 +252,9 @@ pub fn lay_out(
     let parts_y = ROWS_TOP + 8;
     let parts_h = rows_h - 16;
     let frame_x = GATE_W / 2;
-    let frame_right = x1 + PART_W + 40;
-    let part = |x: i32, w: i32, name: &'static str, sub: String| Part {
+    let (decoder_w, decoder_sub, decoder_whole) = fitted(decoder);
+    let frame_right = x1 + decoder_w + 40;
+    let part = |x: i32, w: i32, name: &'static str, sub: String, whole: Option<String>| Part {
         at: Rect {
             x,
             y: parts_y,
@@ -242,9 +268,10 @@ pub fn lay_out(
         sub_y: parts_y + parts_h / 2 + 14,
         name,
         sub,
+        whole,
     };
-    let gate = part(0, GATE_W, "gate", "the door".to_owned());
-    let decoder = part(x1, PART_W, "decoder", decoder.to_owned());
+    let gate = part(0, GATE_W, "gate", "the door".to_owned(), None);
+    let decoder = part(x1, decoder_w, "decoder", decoder_sub, decoder_whole);
     let cx = decoder.cx;
     let parts_bottom = parts_y + parts_h;
     let state_top = ROWS_TOP + rows_h + 40;
@@ -436,6 +463,55 @@ mod tests {
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed,
         }
+    }
+
+    /// **The decoder's box holds the name under it** (the Planner's render
+    /// of 2026-12-03, at 1920 wide: `m-00001-of-00002.gguf` ran past both
+    /// edges of the box). The rig's model file, the longest the suite's
+    /// fixtures carry and a long shard's name are each drawn whole between
+    /// the side bars, the box widening to them and the frame with it; a
+    /// name past the box's most is cut to it and drawn whole in its
+    /// `title`.
+    ///
+    /// Perturbation: keep the box at its least width, and the rig's model
+    /// file runs past the bars.
+    #[test]
+    fn the_decoders_box_holds_the_name_under_it() {
+        let holds = |board: &Board| {
+            let d = &board.decoder;
+            let room = d.bar_right - d.bar_left - 2 * (PART_INSET - 10);
+            assert!(
+                width_of(&d.sub) <= room,
+                "{} takes {} of {room}",
+                d.sub,
+                width_of(&d.sub)
+            );
+            assert!(
+                d.at.x + d.at.w <= board.frame.x + board.frame.w,
+                "inside the frame"
+            );
+        };
+        for name in [
+            "m-00001-of-00002.gguf",
+            "cut-00003-of-00003.gguf",
+            "granite-3.3-8b-instruct-Q4_K_M-00001-of-00002.gguf",
+        ] {
+            let board = lay_out(&[], Made::Unsaved, name, None, "/agents/ag-1/loop");
+            holds(&board);
+            assert_eq!(board.decoder.sub, name);
+            assert_eq!(board.decoder.whole, None);
+        }
+        let long = format!("{}.gguf", "a".repeat(120));
+        let board = lay_out(&[], Made::Unsaved, &long, None, "/agents/ag-1/loop");
+        holds(&board);
+        assert_eq!(board.decoder.at.w, PART_MOST);
+        assert!(board.decoder.sub.ends_with(CUT), "{}", board.decoder.sub);
+        assert_eq!(board.decoder.whole.as_deref(), Some(long.as_str()));
+        let short = lay_out(&[], Made::Unsaved, "staged part", None, "/agents/ag-1/loop");
+        assert_eq!(
+            short.decoder.at.w, PART_W,
+            "a short name keeps the least width"
+        );
     }
 
     /// **The same objects give the same drawing**, each object a row in

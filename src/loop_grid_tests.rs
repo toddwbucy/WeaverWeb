@@ -385,7 +385,8 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 
 /// **The page holds no form and no script that saves**: inside its main,
 /// the one form is Apply and reload, today's reload route, and no htmx
-/// write; the page's scripts are the site's htmx and the board's module,
+/// write, where Claude Code's switch is off, and where it is on the strip's
+/// five asks stand beside it and nothing else; the page's scripts are the site's htmx and the board's module,
 /// neither inline; today's panes are one plain
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
@@ -399,16 +400,7 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
     };
     let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
-    let actions: Vec<&str> = main
-        .split("<form ")
-        .skip(1)
-        .map(|f| {
-            f.split("action=\"")
-                .nth(1)
-                .and_then(|a| a.split('"').next())
-                .unwrap_or("")
-        })
-        .collect();
+    let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions,
         [format!("/agents/{}/loop/reload", o.karl).as_str()],
@@ -456,6 +448,59 @@ async fn the_loop_page_in_its_grid_saves_nothing() {
         page.contains(crate::surfaces::loop_grid::RECORD_NOT_ADMIN),
         "{page}"
     );
+
+    // **With the switch on**, the strip's asks stand beside Apply and
+    // reload (act J4): every other form, and every htmx post, is one of
+    // Claude Code's five ask routes, none of which writes the loop.
+    let fake = crate::claude_code_tests::Fake::start(|_| String::new()).await;
+    let app = o.rig.with_claude_code(crate::claude::client::Client::new(
+        fake.socket.clone(),
+        fake.socket.clone(),
+    ));
+    let (_, _, page) = send_as(
+        &app,
+        "GET",
+        &format!("/agents/{}/loop", o.karl),
+        None,
+        &o.ada_session,
+    )
+    .await;
+    let main = main_of(&page);
+    let reload = format!("/agents/{}/loop/reload", o.karl);
+    let asks =
+        ["send", "run", "read", "test", "missing"].map(|r| format!("/admin/claude-code/{r}"));
+    let actions = members(main, "<form ", "action=\"");
+    assert_eq!(actions.len(), 6, "{main}");
+    for action in actions {
+        assert!(
+            action == reload || asks.iter().any(|a| a == action),
+            "{action}: {main}"
+        );
+    }
+    for posted in members(main, "<form ", "hx-post=\"") {
+        assert!(
+            posted.is_empty() || asks.iter().any(|a| a == posted),
+            "{posted}"
+        );
+    }
+    for write in ["hx-put", "hx-patch", "hx-delete"] {
+        assert!(!main.contains(write), "{write}: {main}");
+    }
+    assert!(fake.seen().is_empty(), "a page's load asks nothing");
+}
+
+/// Each `<form` tag's member `name`, or empty where it has none.
+fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
+    page.split(tag)
+        .skip(1)
+        .map(|f| {
+            let f = f.split('>').next().unwrap_or("");
+            f.split(name)
+                .nth(1)
+                .and_then(|a| a.split('"').next())
+                .unwrap_or("")
+        })
+        .collect()
 }
 
 /// **The board's module pans, zooms and selects, and writes nothing**: it is

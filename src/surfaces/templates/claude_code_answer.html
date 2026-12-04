@@ -1,6 +1,8 @@
-{#- **An ask's answer** (Spec 2.16), drawn in the pane that asked, and on
-    the answer's page for a post made without htmx, so the two cannot
-    drift. The credential's status never carries its value. No inline
+{#- **An ask's answer** (Spec 2.16), drawn where it was asked, the Loop
+    page strip's row (`#run-answer` for a send, a run and a stop,
+    `#read-answer` for a file, a test and the missing report) or the
+    credential's pane, and on the answer's page for a post made without
+    htmx, so the two cannot drift. The credential's status never carries its value. No inline
     script. -#}
 {%- match shown %}
 {%- when Shown::Sent with (run) %}
@@ -26,7 +28,7 @@
     <td>{{ file.size }}</td>
     <td class="mono">{% if file.sha256.is_empty() %}past the listing's bound{% else %}{{ file.sha256 }}{% endif %}</td>
     <td><span class="row"><form method="post" action="/admin/claude-code/read" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="path" value="{{ file.path }}"><button type="submit" class="verb">Read</button></form>
-    {%- if let Some(draft) = file.draft %}<form method="post" action="/admin/claude-code/test" hx-post="/admin/claude-code/test" hx-target="#test-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="draft" value="{{ draft }}"><button type="submit" class="verb">Run its test</button></form>{% endif %}</span></td>
+    {%- if let Some(draft) = file.draft %}<form method="post" action="/admin/claude-code/test" hx-post="/admin/claude-code/test" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="draft" value="{{ draft }}"><button type="submit" class="verb">Run its test</button></form>{% endif %}</span></td>
   </tr>
   {%- endfor %}
   </tbody>

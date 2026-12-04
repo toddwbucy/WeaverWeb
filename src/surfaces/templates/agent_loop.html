@@ -148,38 +148,5 @@
   </div>
   <footer>Each step is your own ask, recorded and audited as a verb is.</footer>
 </section>
-{%- if drafts %}
-<section class="pane strip" id="claude-code-strip">
-  <header><span class="stage"><b>1</b> Declare</span><h2>Claude Code</h2><span class="backing built">built</span><span class="source">weaver-claude, <code>send</code>, <code>run</code> and <code>read</code></span></header>
-  <div class="body">
-  {%- if admin %}
-  <p>Ask Claude Code to write an object's pair into the drafts folder, read the run, and read what it wrote; then save the pair above as an object. Each ask is the console's own, as on Claude Code's panel.</p>
-  <form method="post" action="/admin/claude-code/send" class="field" hx-post="/admin/claude-code/send" hx-target="#strip-send-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
-    <label for="strip-message">Message</label>
-    <textarea id="strip-message" name="message" rows="5" maxlength="{{ message_bound }}" required></textarea>
-    <label for="strip-context">Files of the drafts folder to read with it, one path a line</label>
-    <textarea id="strip-context" name="context" rows="2" spellcheck="false"></textarea>
-    <div class="row"><button type="submit" class="verb primary">Send</button></div>
-  </form>
-  <div id="strip-send-answer"></div>
-  <form method="post" action="/admin/claude-code/run" class="field" hx-post="/admin/claude-code/run" hx-target="#strip-run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
-    <label for="strip-run">The run</label>
-    <input id="strip-run" type="text" name="run" class="mono" spellcheck="false" autocomplete="off" maxlength="64" placeholder="cr-" required>
-    <div class="row"><button type="submit">Read the run</button></div>
-  </form>
-  <div id="strip-run-answer"></div>
-  <form method="post" action="/admin/claude-code/read" class="field" hx-post="/admin/claude-code/read" hx-target="#strip-read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
-    <label for="strip-path">A file of the drafts folder</label>
-    <input id="strip-path" type="text" name="path" class="mono" spellcheck="false" autocomplete="off" maxlength="4096" required>
-    <div class="row"><button type="submit">Read the file</button></div>
-  </form>
-  <div id="strip-read-answer"></div>
-  {%- else %}
-  <p class="note read">{{ strip_not_admin }}</p>
-  {%- endif %}
-  </div>
-  <footer>One run at a time, at most 15 minutes. The message is kept in the record whole, since what is sent to Claude Code spends the console's credential. Claude Code writes code and tests and runs neither.</footer>
-</section>
-{%- endif %}
 </div>
 {% endblock %}

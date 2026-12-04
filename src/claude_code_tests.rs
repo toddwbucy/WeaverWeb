@@ -626,7 +626,7 @@ async fn an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable
 
 /// A form posted to one of the pages' paths under a session's cookie,
 /// through the page's htmx or as a bare post.
-async fn post_form(
+pub(crate) async fn post_form(
     app: &axum::Router,
     uri: &str,
     fields: &[(&str, &str)],
@@ -679,7 +679,9 @@ async fn get_page(app: &axum::Router, uri: &str, session: &str) -> (StatusCode, 
 /// `weaver-claude` as the panel's fake: a run that wrote a draft, its
 /// test, and a note; each file's bytes; one missing primitive; and the
 /// credential's status as the test sets it.
-fn panel_answers(status: Arc<Mutex<String>>) -> impl Fn(&str) -> String + Send + Sync + 'static {
+pub(crate) fn panel_answers(
+    status: Arc<Mutex<String>>,
+) -> impl Fn(&str) -> String + Send + Sync + 'static {
     move |line| {
         let ask: serde_json::Value = serde_json::from_str(line).unwrap();
         match ask["ask"].as_str().unwrap() {
@@ -709,7 +711,7 @@ fn panel_answers(status: Arc<Mutex<String>>) -> impl Fn(&str) -> String + Send +
 
 /// `weaver-wire-test` as the panel's fake: the draft passes, its output's
 /// tail shown of more it wrote.
-fn tested_answers(line: &str) -> String {
+pub(crate) fn tested_answers(line: &str) -> String {
     let ask: serde_json::Value = serde_json::from_str(line).unwrap();
     serde_json::json!({"tested": {
         "draft": ask["draft"], "state": "passed", "exit": 0, "millis": 42,
@@ -735,7 +737,9 @@ const NOT_SET: &str = r#"{"credential":{"state":"not_set"}}"#;
 /// **The pages stand with the switch alone, for an admin alone, and their
 /// load asks nothing**: off, both answer 404; on, a person without an
 /// admin grant is refused 403; an admin reads both, the bar naming Claude
-/// Code under IAM, and neither service is dialed.
+/// Code under IAM, and neither service is dialed. The panel says the switch
+/// is on, read from the config, and that Claude Code is asked from each
+/// agent's Loop page, and holds no form.
 #[tokio::test]
 async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load() {
     let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
@@ -766,13 +770,25 @@ async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_
             "{uri}: the bar names the page: {page}"
         );
     }
+    // **The page says the switch is on and where Claude Code is asked**
+    // (act J4): the asks moved to each agent's Loop page, so the page holds
+    // no form that asks, and keeps the credential's link.
     let (_, panel) = get_page(&on, crate::surfaces::claude_code_pages::PANEL, &ada).await;
-    for action in ["send", "run", "read", "test", "missing"] {
-        assert!(
-            panel.contains(&format!(r#"action="/admin/claude-code/{action}""#)),
-            "the panel posts {action}: {panel}"
-        );
+    let said = crate::loop_tests::decoded(&panel);
+    for words in [
+        crate::surfaces::claude_code_pages::SWITCH_ON,
+        crate::surfaces::claude_code_pages::ASKS_WHERE,
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
     }
+    assert!(
+        !panel.contains(r#"action="/admin/claude-code/"#),
+        "the page holds no form that asks: {panel}"
+    );
+    assert!(
+        panel.contains(r#"<a href="/admin/claude-code/credential">"#),
+        "{panel}"
+    );
     let (_, credential) = get_page(&on, crate::surfaces::claude_code_pages::CREDENTIAL, &ada).await;
     assert!(
         credential.contains(

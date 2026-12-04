@@ -89,9 +89,9 @@ pub const LOOP_FORM_MOST: usize = 2 * 1024 * 1024;
 const VERSION_MOST: i64 = i32::MAX as i64;
 
 /// **Today's panes** (Spec 6.3): the wire file, the objects, Install,
-/// Read back, Reload and Claude Code's strip, one plain link from the Loop
-/// page's grid, which holds `/agents/{agent}/loop` from act J2. The forms'
-/// routes do not change.
+/// Read back and Reload, one plain link from the Loop page's grid, which
+/// holds `/agents/{agent}/loop` from act J2 and Claude Code's strip from act
+/// J4. The forms' routes do not change.
 pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 
 /// The loop page's routes, merged into the reading surface's.
@@ -498,10 +498,6 @@ struct LoopPage {
     /// The names the Assemble form starts with: the head's assembly's, or
     /// every object's.
     order: String,
-    /// Claude Code's strip (C5): drawn where the switch is on, its forms
-    /// for a person holding the admin grant, else its reason.
-    strip_not_admin: &'static str,
-    message_bound: usize,
 }
 
 /// **An object's head, as the objects pane shows it** (Spec 6.3).
@@ -554,9 +550,6 @@ pub fn tested_said(
         ),
     }
 }
-
-/// Why the strip's forms are not offered.
-pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding the admin grant.";
 
 /// **The reload pane** (Spec 6.3): offered where the person holds
 /// `operator`, their grants carry `unload` and `load`, and the live
@@ -734,8 +727,6 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         head_from,
         objects,
         order,
-        strip_not_admin: STRIP_NOT_ADMIN,
-        message_bound: crate::claude::run::MESSAGE_BOUND,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

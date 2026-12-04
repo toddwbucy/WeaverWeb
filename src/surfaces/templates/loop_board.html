@@ -9,7 +9,7 @@
 <rect class="part" x="{{ p.at.x }}" y="{{ p.at.y }}" width="{{ p.at.w }}" height="{{ p.at.h }}"/>
 <line class="part-bar" x1="{{ p.bar_left }}" y1="{{ p.at.y }}" x2="{{ p.bar_left }}" y2="{{ p.at.y + p.at.h }}"/><line class="part-bar" x1="{{ p.bar_right }}" y1="{{ p.at.y }}" x2="{{ p.bar_right }}" y2="{{ p.at.y + p.at.h }}"/>
 <text class="label" x="{{ p.cx }}" y="{{ p.label_y }}" text-anchor="middle">{{ p.name }}</text>
-<text class="id dim" x="{{ p.cx }}" y="{{ p.sub_y }}" text-anchor="middle">{{ p.sub }}</text>
+<text class="id dim" x="{{ p.cx }}" y="{{ p.sub_y }}" text-anchor="middle">{% if let Some(whole) = p.whole %}<title>{{ whole }}</title>{% endif %}{{ p.sub }}</text>
 {%- endmacro %}
 {%- macro line(l, class) %}
 <path class="{{ class }}" d="{{ l.d }}"/>

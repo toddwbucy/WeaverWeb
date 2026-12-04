@@ -4,9 +4,10 @@
 //! **Claude Code's asks through the server** (Spec 2.16): `POST
 //! /admin/claude-code/ask` takes one ask of section 2.16's vocabulary as a
 //! JSON object, for a session whose person holds a live admin grant, and
-//! answers the service's answer as JSON. The two pages that ask the same
-//! asks through forms, drawing each answer in the pane that asked, are
-//! [`super::claude_code_pages`], over the one core here, [`asked`].
+//! answers the service's answer as JSON. The forms that ask the same asks,
+//! in the Loop page's strip and on the credential's page, post to
+//! [`super::claude_code_pages`]'s routes, over the one core here,
+//! [`asked`].
 //!
 //! **The switch.** The surface is mounted only where `claude_code` is on
 //! ([`routes_for`]), so while it is off every path of it answers 404 and no

@@ -11,10 +11,9 @@
 //! no grant answered exactly as an unknown agent). Reads are not audited.
 //!
 //! **The wire file** is the agent's stored head, or, where none is saved,
-//! today's compiled loop written as wires, offered as the first draft and
-//! not saved: the file the agent's side compares with its compiled loop,
-//! carried byte for byte in `tests/fixtures/loop-wires-today.py` and
-//! pinned by its sha256. **One sentence says what a save does not do**:
+//! the default loop every new agent is laid with, WeaverAgent's one-line
+//! loop, offered as the first draft and not saved: carried byte for byte
+//! in `tests/fixtures/default-wires.py` and pinned by its sha256. **One sentence says what a save does not do**:
 //! a saved loop is kept here and is not on the appliance until it is
 //! installed. **Install and Read back** are `surfaces::loop_install`'s
 //! (Spec 7.4), offered here or disabled with the reason. **Which loop ran** is the register row's member,
@@ -55,25 +54,29 @@ use crate::surfaces::reading::{
     when,
 };
 
-/// **Today's compiled loop written as wires**, the first draft: the agent's
-/// side's file at its pushed head, carried byte for byte, last at
-/// WeaverAgent's `623fef40` (its pull request 655, the loop's second act),
-/// whose parse keeps every member of an object as read, a name given twice
-/// among them, so a member a later one replaces is judged too.
-pub const FIRST_DRAFT: &str = include_str!("../../tests/fixtures/loop-wires-today.py");
+/// **The default loop every new agent is laid with**, the first draft:
+/// WeaverAgent's one-line loop, `loop-runner/default-wires.py` at its
+/// `7926684e` (the merge of its pull request 717, loop contract version 2),
+/// carried byte for byte (Spec 6.3).
+pub const FIRST_DRAFT: &str = include_str!("../../tests/fixtures/default-wires.py");
 
-/// The first draft's sha256 as the agent's side's file was measured, its
-/// pin's figure.
+/// The first draft's sha256 as WeaverAgent's file was measured at
+/// `7926684e`, its pin's figure.
 pub const FIRST_DRAFT_SHA256: &str =
-    "03fd4478335695a071881c1e1f2ece183de79bd92b13a083c0a2156d6b8c384c";
+    "e11ac41761568afb90e85cb30c0f5b060a45c035d32f88d0bad9294ae5ea9ebe";
 
 /// **What a save does not do**, beside the stored digest (the Planner's
 /// read of 2026-11-26): a save lays nothing, and an install changes no
 /// running agent (Spec 7.4), so a reload runs what the appliance holds.
+/// **The mark of an object written for version 1 of the loop contract**
+/// (the Planner's answers of 2026-12-03 and 2026-12-04): the same words on
+/// the objects pane and on the grid's panel, where the object is drawn.
+pub const VERSION_1_MARK: &str = "Written for version 1 of the loop contract: a leg names an ask version 2 does not have. Assemble refuses it; save a new version of it for version 2.";
+
 pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance until it is installed. An install changes no running agent: a reload runs the loop the appliance holds, the one the last install laid.";
 
 /// What the pane says where no version is saved.
-pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. The text below is today's compiled loop written as wires, offered as a first draft; it is not saved until you save it.";
+pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. The text below is the default loop every new agent is laid with, WeaverAgent's one-line loop, offered as a first draft; it is not saved until you save it.";
 
 /// **The bound the save's form is read under** (Spec 6.3): 2 MiB. The
 /// largest file the contract admits, in its longest form, is 262,144 line
@@ -515,6 +518,11 @@ struct ObjectRow {
     /// Its last test and its last pass, said.
     tested: String,
     passed: bool,
+    /// **Written for version 1 of the loop contract**: a leg names an ask
+    /// version 2 does not have, so Assemble refuses it, and the pane says
+    /// so (the Planner's answer of 2026-12-03; nothing is migrated): the
+    /// mark ([`VERSION_1_MARK`]) where it is, else none.
+    version_1: Option<&'static str>,
 }
 
 /// **An object's tests, said**: its last pass, and its last test where
@@ -790,6 +798,7 @@ async fn read_objects(
             sha256: h.sha256.clone(),
             tested: tested_said(last.as_ref(), passed.as_ref()),
             passed: passed.is_some(),
+            version_1: (h.card.contract_version() == 1).then_some(VERSION_1_MARK),
         });
     }
     let made = match head {

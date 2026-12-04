@@ -23,18 +23,29 @@ const TEST: &str = "import put_turn\n\n# test-marked-71d0\n";
 /// A prompt's digest, as a coding model's run would name it.
 const PROMPT: &str = "5f0c6c3b1a7e8d9f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071";
 
+/// The card of `board.turn(...)`: its decode keeping `keeps`, then the
+/// end.
 fn card(keeps: &str) -> Card {
     Card {
         symbol: Symbol::Process,
         from: "gate".into(),
         to: "decoder".into(),
-        legs: vec![Leg {
-            when: "always".into(),
-            verb: "put".into(),
-            noun: "turn".into(),
-            ask: "turn".into(),
-            keeps: keeps.into(),
-        }],
+        legs: vec![
+            Leg {
+                when: "always".into(),
+                verb: "put".into(),
+                noun: "turn".into(),
+                ask: "decode".into(),
+                keeps: keeps.into(),
+            },
+            Leg {
+                when: "always".into(),
+                verb: "end".into(),
+                noun: "pass".into(),
+                ask: "end".into(),
+                keeps: "none".into(),
+            },
+        ],
     }
 }
 
@@ -117,6 +128,7 @@ async fn a_save_lands_at_the_objects_head_and_reads_back() {
     let (two_id, _, saved) = save(&s, &o.bea, &karl, 1, &two).await;
     assert_eq!(saved, Saved::Done { version: 2 });
     let mut fullness = card("none");
+    fullness.legs.truncate(1);
     fullness.legs[0].ask = "fullness".into();
     fullness.legs[0].verb = "read".into();
     fullness.legs[0].noun = "fullness".into();

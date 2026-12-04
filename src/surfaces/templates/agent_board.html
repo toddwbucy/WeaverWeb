@@ -114,6 +114,9 @@
       {%- endfor %}
       <tr><th>hash</th><td class="mono">sha256 {{ p.sha256 }}</td></tr>
       <tr><th>test</th><td>{{ p.tested }}</td></tr>
+      {%- if let Some(mark) = p.version_1 %}
+      <tr><th>contract</th><td><p class="status hold">{{ mark }}</p></td></tr>
+      {%- endif %}
     </tbody></table>
 <pre class="raw">{{ p.python }}</pre></div>
   </details>

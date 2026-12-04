@@ -67,7 +67,8 @@ struct ObjectRow {
 }
 
 /// **The selected object's panel**: its legs, its hash, its test and its
-/// Python.
+/// Python, and the version 1 mark where its card is written for version 1
+/// of the loop contract, as the objects pane marks it.
 struct Panel {
     name: String,
     symbol: &'static str,
@@ -79,6 +80,7 @@ struct Panel {
     sha256: String,
     tested: String,
     python: String,
+    version_1: Option<&'static str>,
 }
 
 #[derive(Template)]
@@ -325,6 +327,8 @@ pub(crate) async fn page(
                 sha256: o.sha256.clone(),
                 tested: tested.clone(),
                 python: o.python.clone(),
+                version_1: (o.card.contract_version() == 1)
+                    .then_some(super::loop_page::VERSION_1_MARK),
             })
     });
     let panel_said = match (selected, &panel) {

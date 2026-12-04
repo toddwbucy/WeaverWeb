@@ -1,6 +1,6 @@
-"""fake_harness: a stand-in for the harness's end of the loop seam, for a wire's test on
-the console (weaver-web Spec 2.16 and 8.4; WeaverAgent's weaver-harness-loop-contract,
-sections 1 to 3). Standard library only. It reaches no agent: the pair it serves is a
+"""fake_harness: a stand-in for the harness's end of the loop seam, version 2
+(weaver-loop/2), for a wire's test on the console (weaver-web Spec 2.16 and 8.4;
+WeaverAgent's weaver-harness-loop-contract, sections 1 to 3, at 7926684e). Standard library only. It reaches no agent: the pair it serves is a
 socket pair made here, and every return it sends is a fixed frame.
 
 A wire's test runs one pass of its wire file through it:
@@ -9,15 +9,17 @@ A wire's test runs one pass of its wire file through it:
     import wire                      # the draft beside its test
 
     result = fake_harness.run_pass(wire.on_turn, "the turn's text")
-    assert result.ended_by == "turn"
-    assert result.asks == ["seated", "turn_context", "flush", "turn"]
+    assert result.ended_by == "end"
+    assert result.asks == ["seated", "first_turn", "decode", "end"]
+    assert result.reply == {"decode": 1}
 
 run_pass opens pass 1 on a fresh pair, calls on_turn(board, text) on the loop's end, and
 answers each ask on the harness's end, in the order they arrive, with ANSWERS or with the
-answers it is given. It reads each frame as the harness's relay would and records it.
-A turn or a refuse ends the pass. The result says how the pass ended, every ask in
-order, each ask's frame, the turn's delta, what on_turn raised, and the breach the board
-met or the harness's end found, if any.
+answers it is given. A decode is answered with a generation, its decode counted from 1
+within the pass. It reads each frame as the harness's relay would and records it. An end
+or a refuse ends the pass. The result says how the pass ended, every ask in order, each
+ask's frame, each decode's delta, the end's reply, what on_turn raised, and the breach
+the board met or the harness's end found, if any.
 
 The board's own module, weaver_board, stands beside this file, carried byte for byte
 from WeaverAgent's loop-runner."""
@@ -27,17 +29,20 @@ import threading
 
 import weaver_board
 
-# One fixed answer per ask of the closed list but the turn, of the contract's form
-# (section 2.2): nothing seated, an independent context, a first turn, room left, a
-# flush and a recall that find nothing, and no shape.
+# One fixed answer per ask of the closed list that is answered, of the contract's form
+# (section 2.2): nothing seated, a first turn, room left, a flush and a recall that find
+# nothing, no shape, and a decode completed. A decode's answer is a generation's members
+# but its count, which the serve adds; an answer given for "decode" may be a halt's
+# members, {"halted": r}, as well.
 ANSWERS = {
     "seated": False,
-    "turn_context": "independent",
     "first_turn": True,
     "fullness": {"resident": 0, "capacity": 4096},
     "flush": None,
     "recall": None,
     "shape": None,
+    "decode": {"text": "the fake's answer", "finish": "completed", "resident": 0,
+               "capacity": 4096, "cut": None},
 }
 
 # How long either end waits for the other before the pass is called stuck, in seconds.
@@ -51,7 +56,9 @@ class Result:
         self.asks = []
         self.frames = []
         self.ended_by = None
+        self.deltas = []
         self.delta = None
+        self.reply = None
         self.raised = None
         self.broken = None
         self.harness_broke = None
@@ -62,8 +69,9 @@ class Result:
 
 
 def _serve(sock, number, answers, result):
-    """The harness's end of one pass: each ask read and answered until a turn or a
+    """The harness's end of one pass: each ask read and answered until an end or a
     refuse. A frame that breaks the contract ends the serve, named in the result."""
+    decodes = 0
     try:
         while True:
             frame = weaver_board.read_frame(weaver_board.recv_frame(sock))
@@ -74,11 +82,16 @@ def _serve(sock, number, answers, result):
                 return
             name = frame["ask"]
             result.asks.append(name)
-            if name == "turn":
-                result.ended_by = "turn"
-                result.delta = frame["delta"]
+            if name == "end":
+                result.ended_by = "end"
+                result.reply = frame["reply"]
                 return
             value = answers[name]
+            if name == "decode":
+                decodes += 1
+                result.deltas.append(frame["delta"])
+                result.delta = frame["delta"]
+                value = dict(value, decode=decodes)
             weaver_board.send_frame(sock, weaver_board.encode(
                 {"kind": "return", "pass": number, "tag": frame["tag"], "value": value}))
     except (weaver_board.Refused, weaver_board.Closed) as e:

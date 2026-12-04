@@ -53,19 +53,27 @@ pub const LEGS_MOST: usize = 64;
 pub const FIELD_MOST: usize = 256;
 
 /// **The loop contract's closed list of asks** on today's seam,
-/// `weaver-loop/1` (`weaver-harness-loop-contract` section 2.2, at
-/// WeaverAgent `e06f1f09`): a leg names one of these, or the object is not
-/// assembled (Spec 6.3).
+/// `weaver-loop/2` (`weaver-harness-loop-contract` section 2.2, at
+/// WeaverAgent `7926684e`): a leg names one of these, or the object is not
+/// saved (Spec 6.3). `end` ends the pass; the frame `refuse`, which ends it
+/// too, is no ask, so no leg names it.
 pub const ASKS: &[&str] = &[
     "seated",
-    "turn_context",
     "first_turn",
     "fullness",
     "flush",
     "recall",
     "shape",
-    "turn",
+    "decode",
+    "end",
 ];
+
+/// **The asks version 1 of the loop contract had and version 2 does not**
+/// (`weaver-loop/1`, at WeaverAgent `e06f1f09`): a card stored before
+/// version 2 may name them, and reads back, but is never assembled (the
+/// Planner's answer of 2026-12-03: refused naming the version, marked on
+/// the objects pane, nothing migrated).
+pub const ASKS_VERSION_1: &[&str] = &["turn_context", "turn"];
 
 /// Python's keywords, soft ones included: no object's function bears one.
 const KEYWORDS: &[&str] = &[
@@ -174,6 +182,12 @@ impl Card {
     /// one leg at least and at most [`LEGS_MOST`], each leg's ask one of
     /// [`ASKS`], and the whole within [`CARD_MOST`].
     pub fn check(&self) -> Result<(), Refused> {
+        self.check_shape(false)
+    }
+
+    /// The checks of [`Card::check`], a leg's ask of [`ASKS_VERSION_1`]
+    /// taken too where `stored` says the card was stored before version 2.
+    fn check_shape(&self, stored: bool) -> Result<(), Refused> {
         field("line's start", &self.from)?;
         field("line's end", &self.to)?;
         if self.legs.is_empty() {
@@ -188,7 +202,8 @@ impl Card {
             field(&format!("leg {n}'s verb"), &leg.verb)?;
             field(&format!("leg {n}'s noun"), &leg.noun)?;
             field(&format!("leg {n}'s keeps entry"), &leg.keeps)?;
-            if !ASKS.contains(&leg.ask.as_str()) {
+            let ask = leg.ask.as_str();
+            if !(ASKS.contains(&ask) || stored && ASKS_VERSION_1.contains(&ask)) {
                 return refused(format!(
                     "Leg {n}'s ask is not in the loop contract's list: {}.",
                     ASKS.join(", ")
@@ -226,7 +241,9 @@ impl Card {
     }
 
     /// **The card a text spells**, refusing any text [`Card::text`] would
-    /// not write.
+    /// not write, but for a leg's ask of [`ASKS_VERSION_1`], which a card
+    /// stored before version 2 holds and reads back with
+    /// ([`Card::contract_version`]).
     pub fn parse(text: &str) -> Result<Card, Refused> {
         let Some(body) = text.strip_suffix('\n') else {
             return refused("The card does not end with a line feed.");
@@ -267,16 +284,32 @@ impl Card {
             to,
             legs,
         };
-        if card.text()? != text {
+        card.check_shape(true)?;
+        if card.write() != text {
             return refused("The card is not in its one spelling.");
         }
         Ok(card)
     }
 
-    /// **Whether the object reaches `turn`**: one of its legs names that
+    /// **Whether the object reaches `end`**: one of its legs names that
     /// ask. The assembler's end rule reads it (Spec 6.3).
-    pub fn reaches_turn(&self) -> bool {
-        self.legs.iter().any(|leg| leg.ask == "turn")
+    pub fn reaches_end(&self) -> bool {
+        self.legs.iter().any(|leg| leg.ask == "end")
+    }
+
+    /// **The loop contract's version the card was written for**: 1 where a
+    /// leg names an ask of [`ASKS_VERSION_1`], else 2. The assembler takes
+    /// version 2 alone, and the objects pane marks a version 1 card.
+    pub fn contract_version(&self) -> u8 {
+        if self
+            .legs
+            .iter()
+            .any(|leg| ASKS_VERSION_1.contains(&leg.ask.as_str()))
+        {
+            1
+        } else {
+            2
+        }
     }
 }
 
@@ -498,9 +531,12 @@ impl NewObject<'_> {
 /// the asks it makes are the asks its legs name, no more and no fewer. An
 /// ask is a call of the board's method of that name, `board.<ask>(`, or of
 /// `board.ask("<ask>")` whose first argument is that one string literal
-/// alone, whitespace allowed between the tokens as Python allows it; a
-/// `board.ask(` whose first argument is anything else is refused, since the
-/// scan cannot read it. The scan reads the text as written, comments and
+/// alone, whitespace allowed between the tokens as Python allows it, but
+/// never `end`, which the board's `ask` refuses (the pass ends through
+/// `board.end(`), and `board.turn(` makes two, `decode` and `end`, as
+/// version 2's board does;
+/// a `board.ask(` whose first argument is anything else is refused, since
+/// the scan cannot read it. The scan reads the text as written, comments and
 /// strings included, so it is a check of the checkpoint's and not a parse:
 /// a call written in a comment counts as made.
 pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
@@ -558,6 +594,14 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
                     .then(|| inner[..end].to_owned())
             });
             match quoted {
+                // **`end` is no `board.ask`**: the board refuses it there,
+                // since the pass ends through `board.end(reply)`, so an
+                // object asking it so would refuse every pass.
+                Some(ask) if ask == "end" => {
+                    return refused(
+                        "The Python calls board.ask with end, which the board refuses: a pass ends through board.end(reply) or board.turn.",
+                    );
+                }
                 Some(ask) if ASKS.contains(&ask.as_str()) => {
                     made.insert(ask);
                 }
@@ -572,6 +616,11 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
                     );
                 }
             }
+        } else if method == "turn" {
+            // **The board's `turn` is a decode then an end** (version 2's
+            // `weaver_board.Board.turn`), so it makes both asks.
+            made.insert("decode".to_owned());
+            made.insert("end".to_owned());
         } else if ASKS.contains(&method.as_str()) {
             made.insert(method);
         }
@@ -897,18 +946,23 @@ impl Store {
 mod tests {
     use super::*;
 
+    fn leg(verb: &str, noun: &str, ask: &str) -> Leg {
+        Leg {
+            when: "always".into(),
+            verb: verb.into(),
+            noun: noun.into(),
+            ask: ask.into(),
+            keeps: "none".into(),
+        }
+    }
+
+    /// The card of `board.turn(...)`: a decode, then the end.
     fn turn_card() -> Card {
         Card {
             symbol: Symbol::Process,
             from: "gate".into(),
             to: "decoder".into(),
-            legs: vec![Leg {
-                when: "always".into(),
-                verb: "put".into(),
-                noun: "turn".into(),
-                ask: "turn".into(),
-                keeps: "none".into(),
-            }],
+            legs: vec![leg("put", "turn", "decode"), leg("end", "pass", "end")],
         }
     }
 
@@ -919,10 +973,37 @@ mod tests {
         let text = card.text().unwrap();
         assert_eq!(
             text,
-            "symbol process\nfrom gate\nto decoder\nleg always\tput\tturn\tturn\tnone\n"
+            "symbol process\nfrom gate\nto decoder\nleg always\tput\tturn\tdecode\tnone\nleg always\tend\tpass\tend\tnone\n"
         );
         assert_eq!(Card::parse(&text).unwrap(), card);
-        assert!(card.reaches_turn());
+        assert!(card.reaches_end());
+        assert_eq!(card.contract_version(), 2);
+    }
+
+    /// **A card written for version 1 reads back, and is never written
+    /// again**: a stored card naming `turn` or `turn_context` parses, says
+    /// version 1, and reaches no `end`; a new card naming either is refused
+    /// as outside the list (the Planner's answer of 2026-12-03).
+    ///
+    /// Perturbation: take [`ASKS_VERSION_1`] at [`Card::check`] too, and a
+    /// new card naming `turn` is saved.
+    #[test]
+    fn a_version_1_card_reads_back_and_is_never_written() {
+        for ask in ASKS_VERSION_1 {
+            let text = format!(
+                "symbol process\nfrom gate\nto decoder\nleg always\tput\tturn\t{ask}\tnone\n"
+            );
+            let card = Card::parse(&text).unwrap();
+            assert_eq!(card.contract_version(), 1, "{ask}");
+            assert!(!card.reaches_end(), "{ask}");
+            assert!(
+                card.text()
+                    .unwrap_err()
+                    .0
+                    .starts_with("Leg 1's ask is not in"),
+                "{ask}"
+            );
+        }
     }
 
     /// **Any text the card's writer would not write is refused**: no last
@@ -938,7 +1019,7 @@ mod tests {
             good.replace("\tnone\n", "\tnone\tmore\n"),
             "symbol process\nfrom gate\nto decoder\n".to_owned(),
             good.replace("symbol process\nfrom gate\n", "from gate\nsymbol process\n"),
-            good.replace("\tturn\tnone", "\tsend\tnone"),
+            good.replace("\tdecode\tnone", "\tsend\tnone"),
             good.replace("process", "fork"),
         ] {
             assert!(Card::parse(&bad).is_err(), "{bad:?}");
@@ -959,8 +1040,8 @@ mod tests {
         c.legs[0].ask = "send".into();
         assert_eq!(
             c.text().unwrap_err().0,
-            "Leg 1's ask is not in the loop contract's list: seated, turn_context, first_turn, \
-             fullness, flush, recall, shape, turn."
+            "Leg 1's ask is not in the loop contract's list: seated, first_turn, fullness, \
+             flush, recall, shape, decode, end."
         );
         let mut c = turn_card();
         c.legs.clear();
@@ -969,8 +1050,8 @@ mod tests {
         c.legs = vec![c.legs[0].clone(); LEGS_MOST + 1];
         assert!(c.text().is_err());
         let mut c = turn_card();
-        c.legs[0].ask = "fullness".into();
-        assert!(!c.reaches_turn());
+        c.legs[1].ask = "fullness".into();
+        assert!(!c.reaches_end());
     }
 
     /// **An object's name is its function's**: the drafts' shape, never
@@ -1056,21 +1137,13 @@ mod tests {
     ///
     /// Perturbation: drop the check of the legs' asks the Python never
     /// makes, and a card naming `fullness` beside a Python asking only the
-    /// turn passes.
+    /// turn passes; take `end` through `board.ask` as any listed ask, and a
+    /// Python whose pass the board would refuse passes.
     #[test]
     fn the_python_and_its_legs_are_read_against_each_other() {
         let turn = turn_card();
         let mut both = turn_card();
-        both.legs.insert(
-            0,
-            Leg {
-                when: "always".into(),
-                verb: "read".into(),
-                noun: "room".into(),
-                ask: "fullness".into(),
-                keeps: "none".into(),
-            },
-        );
+        both.legs.insert(0, leg("read", "room", "fullness"));
         let def = "def put_turn(board, text):\n";
         let ok = |python: &str, card: &Card| scan("put_turn", python, card);
         assert!(ok(&format!("{def}    board.turn([])\n"), &turn).is_ok());
@@ -1098,8 +1171,20 @@ mod tests {
             "a property read is no ask"
         );
         assert!(
-            ok(&format!("{def}    board .ask( 'turn' , [])\n"), &turn).is_ok(),
+            ok(
+                &format!("{def}    board .ask( 'decode' , delta=[])\n    board.end()\n"),
+                &turn
+            )
+            .is_ok(),
             "whitespace between the tokens, the literal alone"
+        );
+        assert!(
+            ok(
+                &format!("{def}    board.decode([])\n    board.end(None)\n"),
+                &turn
+            )
+            .is_ok(),
+            "a decode and an end made apart are the turn's two asks"
         );
         assert!(
             ok(
@@ -1151,17 +1236,37 @@ mod tests {
                 "an ask no leg names, spaces after the dot",
             ),
             (
-                &*format!("{def}    board.ask('turn' if text else 'seated')\n"),
+                &*format!("{def}    board.ask('decode' if text else 'seated')\n"),
                 &turn,
                 "a first argument that only begins with a literal",
             ),
             (
-                &*format!("{def}    board.ask('tu' 'rn')\n"),
+                &*format!("{def}    board.ask('dec' 'ode')\n"),
                 &turn,
                 "two literals joined",
             ),
+            (
+                &*format!("{def}    board.decode([])\n    board.ask(\"end\", reply=None)\n"),
+                &turn,
+                "end through board.ask, which the board refuses",
+            ),
+            (
+                &*format!("{def}    board.decode([])\n    board.ask('end')\n"),
+                &turn,
+                "end through board.ask, alone",
+            ),
         ] {
             assert!(scan("put_turn", python, card).is_err(), "{why}");
+        }
+        // **`board.turn` makes both asks**: a card naming the decode alone,
+        // or the end alone, is refused beside it.
+        for missing in ["decode", "end"] {
+            let mut one = turn_card();
+            one.legs.retain(|l| l.ask != missing);
+            assert!(
+                scan("put_turn", &format!("{def}    board.turn([])\n"), &one).is_err(),
+                "{missing}"
+            );
         }
     }
 }

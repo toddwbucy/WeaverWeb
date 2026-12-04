@@ -48,9 +48,10 @@ pub const MISSING_FILE: &str = "missing.json";
 pub const CONFIG_DIR: &str = "claude-config";
 
 /// The run's fixed prompt; the message and its context follow on standard
-/// input.
-pub const RUN_PROMPT: &str =
-    "The task and its context are on standard input. Work only in the current folder.";
+/// input. It names the loop contract's version the drafts are written for,
+/// `weaver-loop/2` since WeaverAgent's `7926684e` (Spec 6.3), so an
+/// object's prompt digest says which version its pair was written under.
+pub const RUN_PROMPT: &str = "The task and its context are on standard input. Work only in the current folder. Each wire you write is for version 2 of the loop contract, weaver-loop/2, and its test runs one pass of it through fake_harness.run_pass.";
 
 /// **What Claude Code would read as instructions or code from its working
 /// folder**: project settings (whose hooks run commands), MCP servers and

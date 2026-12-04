@@ -24,7 +24,7 @@
 //! version with no passed test against its own files, so the save is
 //! refused with it.
 
-use super::loop_object::{Card, LoopObject, Refused, check_name, scan};
+use super::loop_object::{ASKS_VERSION_1, Card, LoopObject, Refused, check_name, scan};
 use super::loop_text::{Saved, WIRE_FILE_MOST, action};
 use crate::store::{AgentId, Store};
 
@@ -40,25 +40,20 @@ fn refused<T>(why: impl Into<String>) -> Result<T, Refused> {
 }
 
 /// **The board's end rule, in one place** (Spec 6.3): on today's seam,
-/// version 1 of the loop contract (`weaver-loop/1`), exactly one object
-/// reaches `turn`, an object reaching it where one of its legs names that
-/// ask. Under the loop contract's version 2 this one function becomes:
-/// every pass reaches `end` or `refuse`.
+/// version 2 of the loop contract (`weaver-loop/2`), every pass reaches
+/// `end` or `refuse`. What a file's text shows of that is that some object
+/// reaches `end`, an object reaching it where one of its legs names that
+/// ask; more than one may, since a decision's branch may end the pass in
+/// either, and the file calls no object once the pass has ended. A pass
+/// whose objects all return without ending it is refused by the runner
+/// (the loop contract, section 4), so `refuse` needs no leg.
 pub fn end_rule(objects: &[(&str, &Card)]) -> Result<(), Refused> {
-    let reaching: Vec<&str> = objects
-        .iter()
-        .filter(|(_, card)| card.reaches_turn())
-        .map(|(name, _)| *name)
-        .collect();
-    match reaching.as_slice() {
-        [_] => Ok(()),
-        [] => refused(
-            "No object reaches turn: on today's seam exactly one object ends the pass with the turn.",
-        ),
-        many => refused(format!(
-            "More than one object reaches turn ({}): on today's seam exactly one does.",
-            many.join(", ")
-        )),
+    if objects.iter().any(|(_, card)| card.reaches_end()) {
+        Ok(())
+    } else {
+        refused(
+            "No object reaches end: on today's seam, version 2 of the loop contract, every pass ends with end or refuse, and no object's leg names end.",
+        )
     }
 }
 
@@ -117,6 +112,25 @@ pub fn assemble(objects: &[LoopObject]) -> Result<String, Refused> {
         // **The name rule again**, for a version stored before a name
         // was reserved: one object's name never hides another's call.
         check_name(&object.name)?;
+        // **A card written for version 1 is not assembled** (the Planner's
+        // answer of 2026-12-03), named so, and nothing is migrated.
+        if object.card.contract_version() == 1 {
+            return refused(format!(
+                "The object {} version {} is written for version 1 of the loop contract: a leg names {}, which version 2 does not have. Save a new version of it for version 2.",
+                object.name,
+                object.version,
+                object
+                    .card
+                    .legs
+                    .iter()
+                    .map(|l| l.ask.as_str())
+                    .filter(|a| ASKS_VERSION_1.contains(a))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ));
+        }
         object.card.check()?;
         top_level(&object.name, &object.python)?;
         scan(&object.name, &object.python, &object.card)?;
@@ -270,18 +284,28 @@ mod tests {
     use super::*;
     use crate::store::loop_object::{Leg, Symbol};
 
+    /// A card of one leg per ask, `turn` standing for `board.turn`'s two,
+    /// a decode and the end.
     fn card(ask: &str) -> Card {
+        let asks: &[&str] = if ask == "turn" {
+            &["decode", "end"]
+        } else {
+            &[ask]
+        };
         Card {
             symbol: Symbol::Process,
             from: "gate".into(),
             to: "decoder".into(),
-            legs: vec![Leg {
-                when: "always".into(),
-                verb: "ask".into(),
-                noun: ask.into(),
-                ask: ask.into(),
-                keeps: "none".into(),
-            }],
+            legs: asks
+                .iter()
+                .map(|ask| Leg {
+                    when: "always".into(),
+                    verb: "ask".into(),
+                    noun: (*ask).into(),
+                    ask: (*ask).into(),
+                    keeps: "none".into(),
+                })
+                .collect(),
         }
     }
 
@@ -351,21 +375,56 @@ mod tests {
         );
     }
 
-    /// **A board ends in exactly one object reaching turn** on today's
-    /// seam: none, or two, is refused, in one function.
+    /// **Every pass reaches end or refuse** on today's seam, version 2 of
+    /// the loop contract, in one function: a list where no object reaches
+    /// `end` is refused, and one where two may, a branch in each, is
+    /// assembled, since the file calls no object once the pass has ended.
     ///
-    /// Perturbation: let the end rule take any count of objects reaching
-    /// turn above zero, and two objects reaching it assemble.
+    /// Perturbation: have the end rule pass every list, and a list of the
+    /// room's object alone assembles.
     #[test]
-    fn a_board_ends_in_exactly_one_object_reaching_turn() {
+    fn every_pass_reaches_end_or_refuse() {
         assert!(assemble(&[room(), put()]).is_ok());
         let none = assemble(&[room()]).unwrap_err().0;
-        assert!(none.starts_with("No object reaches turn"), "{none}");
-        let again = object(3, "put_again", "turn", "    board.turn([])\n");
-        let two = assemble(&[put(), again]).unwrap_err().0;
-        assert!(
-            two.contains("More than one object reaches turn (put_turn, put_again)"),
-            "{two}"
+        assert!(none.starts_with("No object reaches end"), "{none}");
+        let again = object(
+            3,
+            "put_again",
+            "turn",
+            "    if text:\n        board.turn([])\n    else:\n        board.refuse()\n",
+        );
+        assert!(assemble(&[put(), again]).is_ok());
+    }
+
+    /// **An object written for version 1 of the loop contract is not
+    /// assembled** (the Planner's answer of 2026-12-03): refused naming the
+    /// version, the object and the asks version 2 does not have, before any
+    /// other check of it, and nothing is migrated.
+    ///
+    /// Perturbation: drop the version check, and the stored card is refused
+    /// as outside the list, the version unnamed.
+    #[test]
+    fn an_object_written_for_version_1_is_not_assembled() {
+        let mut old = object(
+            2,
+            "put_turn",
+            "turn",
+            "    board.turn_context()\n    board.turn([])\n",
+        );
+        old.card.legs = ["turn_context", "turn"]
+            .iter()
+            .map(|ask| Leg {
+                when: "always".into(),
+                verb: "ask".into(),
+                noun: (*ask).into(),
+                ask: (*ask).into(),
+                keeps: "none".into(),
+            })
+            .collect();
+        let refused = assemble(&[room(), old]).unwrap_err().0;
+        assert_eq!(
+            refused,
+            "The object put_turn version 1 is written for version 1 of the loop contract: a leg names turn and turn_context, which version 2 does not have. Save a new version of it for version 2."
         );
     }
 

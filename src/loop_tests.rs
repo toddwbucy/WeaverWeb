@@ -1,5 +1,5 @@
 //! The loop page (Spec 6.3, `src/surfaces/loop_page.rs`): the first draft
-//! pinned byte for byte to today's compiled loop as wires, the sentence
+//! pinned byte for byte to WeaverAgent's one-line default loop, the sentence
 //! that a saved loop is not on the appliance, which loop ran as the row
 //! says it, and the page read by every grant holder and by no one else.
 //! Each test runs on a store of its own with the verbs' rig: an admin
@@ -93,19 +93,19 @@ pub(crate) async fn saved(s: &Store, person: &str, agent: &AgentId, read: i32, t
     assert!(matches!(done, Saved::Done { .. }), "{done:?}");
 }
 
-/// **The first draft is today's compiled loop written as wires, byte for
-/// byte**: the fixture's sha256 is the figure measured on the agent's
-/// side's file, the binary carries the fixture, and a page with no saved
-/// loop draws it as the wire file, beside the sentence that it is not
-/// saved.
+/// **The first draft is the default loop, WeaverAgent's one-line loop,
+/// byte for byte**: the fixture's sha256 is the figure measured on
+/// WeaverAgent's `loop-runner/default-wires.py` at `7926684e`, the binary
+/// carries the fixture, and a page with no saved loop draws it as the wire
+/// file, beside the sentence that it is not saved.
 ///
 /// Perturbation: change one byte of the fixture, and the pin fails
 /// (measured 2026-11-26).
 #[tokio::test]
-async fn the_first_draft_is_todays_loop_as_wires() {
+async fn the_first_draft_is_the_default_one_line_loop() {
     let on_disk = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/loop-wires-today.py"
+        "/tests/fixtures/default-wires.py"
     ))
     .expect("the fixture");
     assert_eq!(

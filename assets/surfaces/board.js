@@ -1,8 +1,9 @@
 // The Loop page's board (Spec 6.3, act J2; the design system's Board): pan,
 // zoom, fit and the keyboard inside the board's view, and a click selecting
-// an object. The server draws the board, and each object is a link selecting
-// it by the query member `object`, so the page reads and works with no
-// script; this script adds what a link cannot. Pan and zoom move the
+// an object or a staged part. The server draws the board, and each object is
+// a link selecting it by the query member `object`, each staged part by the
+// member `part` (Todd's walk of 2026-12-04), so the page reads and works
+// with no script; this script adds what a link cannot. Pan and zoom move the
 // drawing's viewBox, so the dot grid moves with the drawing, and they stay
 // inside the view: it keeps the drag, the wheel and a pinch, so the page
 // around it neither scrolls nor zooms. A selection reads the link's own
@@ -12,7 +13,7 @@
 //
 // **For a person holding operator** (act J3, child 2), where the drawing
 // names `data-place`, two acts more. A drag of an object or a drawn card
-// moves it, and its release sends the place, the centre of its symbol,
+// moves it, never the default loop, which no store holds, and its release sends the place, the centre of its symbol,
 // through htmx, then re-reads the page's own address and takes the board
 // from it, so the lines are the server's. Picking a flow symbol in Pieces,
 // then clicking a from end and a to end on the board, a part or an object,
@@ -146,7 +147,7 @@ if (svg) {
         redraw();
       }
     }
-    const node = placeHref && !drawing && event.target.closest("svg.flow a.object");
+    const node = placeHref && !drawing && event.target.closest("svg.flow a.object:not(.default)");
     if (node && held.size === 0) {
       const base = shiftOf(node);
       moving = {
@@ -277,20 +278,21 @@ if (svg) {
 
   // **The selection taken from a page read**: the panel and the drawing
   // form together, so a drawn card's next version never stands under
-  // another's panel; the strip's tie and its tabs' links, so a send is
-  // about the object selected (act J3, child 3); and each object's marks.
+  // another's panel; the Claude column's chip and its tabs' links, so a
+  // send is about the object selected (act J3, child 3); the timeline under
+  // the board, the selection's turn; and each object's marks.
   const take = (page) => {
     const picked = page.getElementById("picked");
     const here = document.getElementById("picked");
     if (!picked || !here) throw new Error("no selection");
     here.replaceWith(document.importNode(picked, true));
-    for (const id of ["tie", "strip-tabs"]) {
+    for (const id of ["tie", "strip-tabs", "template"]) {
       const fresh = page.getElementById(id);
       const stale = document.getElementById(id);
       if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));
     }
-    for (const drawn of svg.querySelectorAll("a.object")) {
-      const marked = page.querySelector(`a.object[href="${CSS.escape(drawn.getAttribute("href"))}"]`);
+    for (const drawn of svg.querySelectorAll("a.object, a.staged")) {
+      const marked = page.querySelector(`svg.flow a[href="${CSS.escape(drawn.getAttribute("href"))}"]`);
       if (!marked) continue;
       drawn.setAttribute("class", marked.getAttribute("class"));
       drawn.setAttribute("aria-label", marked.getAttribute("aria-label"));
@@ -419,7 +421,7 @@ if (svg) {
         return;
       }
     }
-    const link = event.target.closest("svg.flow a.object, #object-table a[href]");
+    const link = event.target.closest("svg.flow a.object, svg.flow a.staged, #object-table a[href]");
     if (!link) return;
     if (
       event.defaultPrevented ||

@@ -14,7 +14,7 @@
 <div class="stack">
 {%- endif %}
 <section class="pane">
-  <header><h2>The context length</h2><span class="backing built">built</span><span class="status {{ context.status }}">{{ context.status }}</span><span class="source">the setup, bounded by the box's max-tokens-per-turn and the decoder's header</span></header>
+  <header><h2>The context length</h2><span class="backing built">built</span><span class="status {{ context.status }}">{% if context.status == "blocked" %}Blocked{% else %}{{ context.status }}{% endif %}</span><span class="source">the setup, bounded by the box's max-tokens-per-turn and the decoder's header</span></header>
   <div class="body">
   {%- if !open %}
   <table><tbody><tr><th>Context length</th><td>{% if let Some(kept) = context.kept %}<span class="mono">{{ kept }}</span>{% else %}<span class="absent">none kept</span>{% endif %}</td></tr></tbody></table>
@@ -81,7 +81,7 @@
   {%- endif %}
   </div>
   {%- if cards.is_none() %}
-  {%- if devices.class == "hold" %}
+  {%- if devices.class == "blocked" %}
   <footer>Waits on the survey's report, which brings the cards.</footer>
   {%- else %}
   <footer>Waits on a later report the reader reads, which brings the cards.</footer>
@@ -99,7 +99,7 @@
 </div>
 {%- endif %}
 <section class="pane">
-  <header><h2>The model's layers</h2><span class="backing built">built</span>{% if layers.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">the decoder's header and its pick</span></header>
+  <header><h2>The model's layers</h2><span class="backing built">built</span>{% if layers.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the decoder's header and its pick</span></header>
   <div class="body">
   {%- if let Some(layers) = layers %}
   <table>

@@ -36,13 +36,13 @@ the HeroBench deposits of 2026-09-29 and 2026-09-30. None is a reading from the 
 
 ## Elections made in the drawing
 
-- **One look, a research instrument.** The system sans for text and the system
-  monospace for every identifier, token, position and tuple value, the stacks named in
-  `system/README.md`. Six themes, Slate the default, Graphite and Umber the other darks,
-  Chalk, Mist and Paper the lights, each with its own accent as the one action hue:
-  Slate sky, Graphite cyan, Umber teal, Chalk deep cyan, Mist steel blue, Paper deep
-  teal. Green, amber and red belong to status, each always carrying its word. No
-  gradients, no emoji, no icon fonts. The artboards under `canvas/` draw an earlier look,
+- **One look, a research instrument.** Since 2026-12-04 the look is the unified design
+  Weaver Web shares with the suite's other screens: Atkinson Hyperlegible Next for text
+  and Atkinson Hyperlegible Mono for every identifier, token, position and tuple value,
+  served from the binary, nothing under 14px; Floorplan's dark and light, Dark the
+  default, with no brand hue, the primary button the ink itself (`system/README.md`).
+  Green, amber and red belong to status, each always carrying its word, and a blocker has
+  its own color with the word "Blocked". No gradients, no emoji, no icon fonts. The artboards under `canvas/` draw an earlier look,
   IBM Plex on a near-white ground, and are redrawn under the grammar when their surfaces
   are built.
 - **Absence is a word, never a blank.** The Spec's section 6 rule is drawn as a dashed
@@ -118,12 +118,12 @@ and sit under `system/`, laid out as the artifact keeps them:
 | path | what |
 | --- | --- |
 | `system/README.md` | the brand book: the first principle, the standing positions as mechanisms, color, type, spacing, the pane grammar, navigation across the eight stages, marks, controls |
-| `system/tokens.json` | the tokens: six themes (Slate the default, Graphite, Umber; Chalk, Mist, Paper), the type scale on the system stacks, spacing, radius, sizes |
-| `system/tokens.css` | the tokens of `tokens.json` as CSS custom properties, the file `components/bundle.css` imports: the six themes' color blocks as `palettes.md` states them, and the type, spacing, radius and size tokens |
-| `system/palettes.md` | the palette rulings, every hex and measured contrast pair, and the six themes in `instrument.css`'s shape |
+| `system/tokens.json` | the unified design's tokens of 2026-12-04: its dark and light colors with Weaver Web's role names as aliases, the fonts, the type scale, spacing, radius, shadow and size (its five non-ASCII sample characters written as JSON escapes) |
+| `system/tokens.css` | the tokens the grammar draws as CSS custom properties, the file `components/bundle.css` imports: the four `@font-face` rules, the dark and light color blocks as `tokens.json` holds them, the role aliases, and the type, spacing, radius and size tokens |
+| `system/palettes.md` | the palette of 2026-12-04, every role's values and every measured contrast pair |
 | `system/stages.md` | the eight stages pane by pane, each with its backing on 2026-11-07 |
 | `system/declare.md` | Declare's two screens (rulings of 2026-11-11): the declaration screen's rules, and what the board will be |
-| `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, DeclareDiagram, ObservePane |
+| `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, ObservePane, Board, LoopPage. A preview opened from the tree draws in the system's fallback faces, since the fonts are served at `/assets/fonts/` |
 
 The working copies are two private artifacts, shared from their own pages:
 

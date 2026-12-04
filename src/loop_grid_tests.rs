@@ -3,6 +3,8 @@
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-an-object-is-selected-by-its-query-member
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
+//! conforms: web-build-holds-the-loops-three-verbs-in-order
+//! conforms: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
@@ -156,6 +158,7 @@ struct BoardAlone {
     board_aria: String,
     place_href: Option<String>,
     page_href: String,
+    parts: crate::surfaces::loop_parts::PartLinks,
 }
 
 /// **An object with no passed test is drawn untested**: its link's class
@@ -188,6 +191,7 @@ fn an_untested_object_is_drawn_untested() {
         board_aria: "a board".into(),
         place_href: None,
         page_href: "/p".into(),
+        parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
     .render()
     .unwrap();
@@ -242,6 +246,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         board_aria: "a board".into(),
         place_href: None,
         page_href: "/p".into(),
+        parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
     .render()
     .unwrap();
@@ -412,11 +417,14 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 }
 
 /// **The page holds no form and no script that saves**: inside its main,
-/// the one form is Apply and reload, today's reload route, and no htmx
-/// write, where Claude Code's switch is off, and where it is on the strip's
-/// five asks stand beside it and nothing else, and on Talk to the agent's
-/// tab with gate-con connected the turn's composer and nothing else; the page's scripts are the site's htmx and the board's module,
-/// neither inline; today's panes are one plain
+/// Build's Apply, today's Install of the saved head, and Reload, today's
+/// reload route, are the forms, with the columns' six (each side column's
+/// open and fold, which keep a layout in the browser's cookie), with no
+/// htmx write, where Claude Code's switch is off, and where it is on the
+/// strip's five asks stand beside them and nothing else, and on Talk to the
+/// agent's tab with gate-con connected the turn's composer and nothing
+/// else; the page's scripts are the site's htmx, the board's module and
+/// the columns' module, none inline; today's panes are one plain
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
 ///
@@ -437,13 +445,25 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
     let actions = members(main, "<form ", "action=\"");
-    // **The drawing form** (act J3, child 1) stands beside Apply and reload
+    // **The drawing form** (act J3, child 1) stands beside Apply and Reload
     // for a person holding operator: it saves a drawn card, never the loop.
     let sketches = format!("/agents/{}/loop/sketches", o.karl);
+    let install = format!("/agents/{}/loop/install", o.karl);
+    // **The columns' six forms** (child 3): each side column's open, on
+    // its rail, and its fold, at its head; they keep a layout in the
+    // browser's cookie and write nothing of the agent's.
+    let columns = "/loop/columns";
     assert_eq!(
         actions,
         [
+            columns,
+            columns,
+            install.as_str(),
             format!("/agents/{}/loop/reload", o.karl).as_str(),
+            columns,
+            columns,
+            columns,
+            columns,
             sketches.as_str()
         ],
         "{main}"
@@ -460,11 +480,12 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         scripts,
         [
             "type=\"module\" src=\"/assets/surfaces/board.js\"",
+            "type=\"module\" src=\"/assets/surfaces/columns.js\"",
             "src=\"/assets/surfaces/htmx.min.js\""
         ],
         "{page}"
     );
-    assert_eq!(page.matches("</script>").count(), 2, "{page}");
+    assert_eq!(page.matches("</script>").count(), 3, "{page}");
     assert!(!page.contains("<script>"), "{page}");
     assert!(
         main.contains(
@@ -492,7 +513,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     );
 
     // **With the switch on**, the strip's asks stand beside Apply and
-    // reload (act J4): every other form, and every htmx post, is one of
+    // Reload (act J4): every other form, and every htmx post, is one of
     // Claude Code's five ask routes, none of which writes the loop.
     let fake = crate::claude_code_tests::Fake::start(|_| String::new()).await;
     let app = o.rig.with_claude_code(crate::claude::client::Client::new(
@@ -512,10 +533,14 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let asks =
         ["send", "run", "read", "test", "missing"].map(|r| format!("/admin/claude-code/{r}"));
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 7, "{main}");
+    assert_eq!(actions.len(), 14, "{main}");
     for action in actions {
         assert!(
-            action == reload || action == sketches || asks.iter().any(|a| a == action),
+            action == columns
+                || action == install
+                || action == reload
+                || action == sketches
+                || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
     }
@@ -549,12 +574,14 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        9,
-        "reload, five asks, Assemble, Test, the save: {main}"
+        16,
+        "six columns' forms, Assemble, Apply, Reload, five asks, Test, the save: {main}"
     );
     for action in &actions {
         assert!(
-            *action == reload
+            *action == columns
+                || *action == install
+                || *action == reload
                 || *action == assemble
                 || *action == objects
                 || *action == test
@@ -584,9 +611,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
 
     // **On Talk to the agent's tab**, with gate-con connected, the turn's
-    // composer stands beside Apply and reload (act J4, child 2): a turn,
+    // composer stands beside Build's three (act J4, child 2): a turn,
     // which writes no loop, and nothing else but Assemble, the object put
-    // above standing on the board, and the drawing form.
+    // above standing on the board, Apply, Reload and the drawing form.
     let mut gate = crate::verbs_tests::dial_gate(&o).await;
     let page = grid(&o, &o.ada_session, "?strip=talk").await;
     let main = main_of(&page);
@@ -594,9 +621,16 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     assert_eq!(
         members(main, "<form ", "action=\""),
         [
+            columns,
+            columns,
+            assemble.as_str(),
+            install.as_str(),
             reload.as_str(),
             turn.as_str(),
-            assemble.as_str(),
+            columns,
+            columns,
+            columns,
+            columns,
             sketches.as_str()
         ],
         "{main}"
@@ -743,12 +777,12 @@ async fn the_board_scripts_one_write_is_a_move() {
     let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
     for guard in [
         "const placeHref = svg.dataset.place;",
-        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object\");",
+        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object:not(.default)\");",
         "if (placeHref) {",
         "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
         "const PLACE_MOST = 8000;",
         "here.replaceWith(document.importNode(picked, true));",
-        "for (const id of [\"tie\", \"strip-tabs\"]) {",
+        "for (const id of [\"tie\", \"strip-tabs\", \"template\"]) {",
         "if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));",
         "    } finally {\n      redraw();\n    }",
         "const ticket = ++latest;",
@@ -813,4 +847,416 @@ async fn the_board_scripts_one_write_is_a_move() {
     ] {
         assert!(module.contains(read), "{read}: {module}");
     }
+}
+
+/// **Each staged part is selected by its query member** (Todd's walk of
+/// 2026-12-04, "when I click on the gate icon nothing is selected"): the
+/// gate, the decoder, state and the trace are each a plain link carrying
+/// `part`, and the panel then holds that part's facts, each beside where it
+/// is read from, a fact Weaver Web cannot know said so (the gate's loop
+/// runner's version). A part named otherwise selects nothing; a part wins
+/// over an object in the same query; the strip's tabs keep the part.
+///
+/// Perturbations: ignore the query's `part`, and no part's panel is shown;
+/// say the runner's version as read, and the gate's panel claims a fact no
+/// door carries.
+#[tokio::test]
+async fn the_staged_parts_are_selected_by_their_query_member() {
+    use crate::surfaces::loop_parts::{
+        CONTRACT_BUILT, GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_FROM, RUNNER_UNKNOWN,
+        TEE_WHOLE, TRACE_HOLDS, TRACE_LIVE, TRACE_STAYS,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let page = grid(&o, &o.bea_session, "").await;
+    for part in ["gate", "decoder", "state", "trace"] {
+        let link = format!(
+            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"the {part}, a staged part: select it for its facts\"><g data-end=\"{part}\">",
+            o.karl
+        );
+        assert!(page.contains(&link), "{link}: {page}");
+    }
+    let panel_of = |page: &str| -> String {
+        page[page.find("id=\"panel\"").expect("the panel")..]
+            .split("</details>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+
+    let page = grid(&o, &o.bea_session, "?part=gate").await;
+    assert!(
+        page.contains(&format!(
+            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, a staged part, selected\">",
+            o.karl
+        )),
+        "{page}"
+    );
+    let panel = panel_of(&page);
+    for mark in [
+        "<summary>gate <span class=\"pill\">staged part</span>",
+        CONTRACT_BUILT,
+        GATE_CROSSES,
+        "<dt>its door</dt>",
+    ] {
+        assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+    assert!(
+        panel.contains(&format!(
+            "<dt>the version the agent's loop runner speaks</dt><dd><span class=\"note read\">{RUNNER_UNKNOWN}</span><span class=\"from\">read from {RUNNER_FROM}</span></dd>"
+        )),
+        "{panel}"
+    );
+    assert!(
+        page.contains(&format!(
+            "href=\"/agents/{}/loop?strip=talk&part=gate#strip\"",
+            o.karl
+        )),
+        "{page}"
+    );
+
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=decoder").await);
+    for mark in [
+        "<summary>decoder <span class=\"pill\">staged part</span>",
+        crate::surfaces::loop_grid::RECORD_NOT_ADMIN,
+        RECORD_FROM,
+        "<dt>what the agent last reported loaded</dt>",
+    ] {
+        assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+    let panel = panel_of(&grid(&o, &o.ada_session, "?part=decoder").await);
+    assert!(
+        panel.contains(crate::surfaces::loop_grid::RECORD_NONE),
+        "{panel}"
+    );
+
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=state").await);
+    for mark in [
+        "<summary>state <span class=\"pill\">staged part</span>",
+        NO_DECLARATION,
+        TEE_WHOLE,
+        crate::surfaces::loop_grid::PROMPT_NOT_YET,
+    ] {
+        assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=trace").await);
+    for mark in [
+        "<summary>trace <span class=\"pill\">staged part</span>".to_owned(),
+        TRACE_HOLDS.to_owned(),
+        TRACE_STAYS.to_owned(),
+        "<dt>the trace door</dt>".to_owned(),
+        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
+    }
+
+    let page = grid(&o, &o.bea_session, "?part=gates").await;
+    assert!(page.contains(PANEL_NONE), "{page}");
+    assert!(!page.contains("staged selected"), "{page}");
+    let page = grid(&o, &o.bea_session, "?object=ob-ffffffffffffffff&part=state").await;
+    assert!(panel_of(&page).contains("<summary>state "), "{page}");
+    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+}
+
+/// **A board with no loop saved draws the default loop** (Spec 6.3, "the
+/// board a new agent opens on shows it"): WeaverAgent's one-line loop as one
+/// object, gate to decoder, dashed, marked as the default and not saved,
+/// selectable by `object=default`, its panel the file's text, its legs as
+/// read, and the panes page's save for a person holding operator. It is a
+/// reading of the file on each request: reading the page writes no object,
+/// drawn card, place or loop. A saved head draws no default; its name,
+/// `on_turn`, is reserved, so no saved object bears it.
+///
+/// Perturbations: draw no default where no loop is saved, and the board
+/// holds no object; draw it whatever the head, and a text head draws it
+/// too.
+#[tokio::test]
+async fn a_board_with_no_loop_saved_draws_the_default_loop() {
+    use crate::surfaces::loop_page::{FIRST_DRAFT, FIRST_DRAFT_SHA256};
+    use crate::surfaces::loop_parts::{DEFAULT_PANEL, DEFAULT_SAID};
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let page = grid(&o, &o.bea_session, "").await;
+    let link = format!(
+        "<a class=\"object default\" href=\"/agents/{}/loop?object=default#board\" aria-label=\"the default loop on_turn, process, from gate to decoder, {DEFAULT_SAID}\"",
+        o.karl
+    );
+    assert!(page.contains(&link), "{link}: {page}");
+    assert!(page.contains(&format!(">{DEFAULT_SAID}</text>")), "{page}");
+    assert!(page.contains("stroke-dasharray=\"4 3\""), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<a class=\"mono\" href=\"/agents/{}/loop?object=default#board\">on_turn</a><span class=\"note read\">process, the default loop</span>",
+            o.karl
+        )),
+        "{page}"
+    );
+
+    let page = grid(&o, &o.bea_session, "?object=default").await;
+    assert!(
+        page.contains("<a class=\"object default selected\""),
+        "{page}"
+    );
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    for mark in [
+        "<summary>on_turn <span class=\"pill\">default loop</span>".to_owned(),
+        format!("sha256 {FIRST_DRAFT_SHA256}"),
+        "<th>leg 1</th><td class=\"mono\">always | decodes | the turn's request alone | decode | as the state election keeps it</td>".to_owned(),
+        "<th>leg 2</th><td class=\"mono\">always | ends the pass with | that decode as its reply | end | as the state election keeps it</td>".to_owned(),
+        DEFAULT_PANEL.to_owned(),
+        format!("<pre class=\"raw\">{FIRST_DRAFT}</pre>"),
+        format!("<a href=\"/agents/{}/loop/panes\">Save it on today's panes</a>", o.karl),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
+    }
+    assert!(
+        page.contains("What on_turn's legs leave in a turn"),
+        "{page}"
+    );
+    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+
+    // Reading it wrote nothing.
+    assert!(s.loop_head(&karl).await.unwrap().is_none());
+    assert!(s.object_heads(&karl).await.unwrap().is_empty());
+    assert!(s.sketch_heads(&karl).await.unwrap().is_empty());
+    assert!(s.places(&karl).await.unwrap().is_empty());
+
+    // A saved head draws none either.
+    let (status, _, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/loop", o.karl),
+        Some("version=0&text=def+on_turn%28board%2C+text%29%3A%0A++++return%0A".into()),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let page = grid(&o, &o.bea_session, "?object=default").await;
+    assert!(!page.contains("object default"), "{page}");
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+}
+
+/// Build's section of the page, from its box to the box's close.
+fn build_of(page: &str) -> &str {
+    let at = page
+        .find("<details class=\"loop-box\" open id=\"build\">")
+        .expect("Build");
+    let end = at + page[at..].find("</details>").expect("its close");
+    &page[at..end]
+}
+
+/// **Build holds the loop's three verbs and nothing else** (the unified
+/// design's LoopWide, 2026-12-04; Todd's walk of 2026-12-04, "the only
+/// thing in there is to reload your agent"): in the left column after the
+/// pieces, Assemble, Apply and Reload, numbered, each a button on a line of
+/// its own, offered or disabled with its reason in one short line and no
+/// other words: Assemble for a person holding operator once an object has
+/// passed its test, its version and the board's order hidden; Apply
+/// posting today's Install of the saved head by the Install pane's own
+/// conditions, its first failing reason beside it; Reload posting today's
+/// reload route. Every reason Build can give holds one line.
+///
+/// Perturbation: offer Apply whatever Install's conditions say, and the
+/// page with no loop saved offers it.
+#[tokio::test]
+async fn build_holds_the_loops_three_verbs_and_nothing_else() {
+    use crate::surfaces::loop_grid::{
+        ASSEMBLE_NO_OBJECT, ASSEMBLE_NONE_PASSED, ASSEMBLE_NOT_OPERATOR, WHY_MOST, short_why,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let karl: AgentId = o.karl.parse().unwrap();
+    let page = grid(&o, &o.ada_session, "").await;
+    let pieces = page.find("id=\"pieces\"").expect("the pieces");
+    let build = build_of(&page);
+    assert!(pieces < page.find(build).unwrap(), "after the pieces");
+    let lines: Vec<&str> = build
+        .split("<li>")
+        .skip(1)
+        .map(|li| li.split("</li>").next().unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3, "{build}");
+    for (line, verb) in lines.iter().zip(["Assemble", "Apply", "Reload"]) {
+        assert_eq!(line.matches("<button").count(), 1, "{line}");
+        assert!(line.contains(&format!(">{verb}</button>")), "{line}");
+        assert!(
+            !line.contains("<p") && !line.contains("<h3") && !line.contains("<textarea"),
+            "{line}"
+        );
+        assert!(line.matches("class=\"why\"").count() <= 1, "{line}");
+    }
+    assert!(
+        build.contains("<ol class=\"loop-steps\">"),
+        "numbered: {build}"
+    );
+    assert!(
+        lines[0].contains(&format!(
+            "<button type=\"button\" class=\"verb\" disabled aria-describedby=\"assemble-why\">Assemble</button><span class=\"why\" id=\"assemble-why\">{ASSEMBLE_NO_OBJECT}</span>"
+        )),
+        "{build}"
+    );
+    let granted = o.rig.store().verbs_on(&o.ada, &karl).await.unwrap();
+    let why = short_why(if granted.contains("install-loop") {
+        crate::surfaces::loop_install::NOTHING_SAVED
+    } else {
+        crate::surfaces::loop_install::INSTALL_NOT_GRANTED
+    });
+    assert!(
+        build.contains(&format!(
+            "<form method=\"post\" action=\"/agents/{}/loop/install\"><input type=\"hidden\" name=\"loop\" value=\"\"><button type=\"submit\" class=\"verb\" disabled aria-describedby=\"install-why\">Apply</button></form><span class=\"why\" id=\"install-why\">{why}</span>",
+            o.karl
+        )),
+        "{build}"
+    );
+    assert!(
+        build.contains(&format!("action=\"/agents/{}/loop/reload\"", o.karl)),
+        "{build}"
+    );
+
+    // **Every reason Build can give holds one line**.
+    use crate::surfaces::{loop_install as i, loop_page as p};
+    for reason in [
+        i::INSTALL_NOT_GRANTED,
+        i::NOTHING_SAVED,
+        i::NOT_CONNECTED,
+        i::NOT_HERE_YET,
+        i::INSTALL_NOT_CEILING,
+        p::RELOAD_NOT_OPERATOR,
+        p::RELOAD_NOT_GRANTED,
+        p::RELOAD_NOT_CONNECTED,
+        p::RELOAD_NOT_CEILING,
+    ] {
+        let short = short_why(reason);
+        assert!(
+            short != reason && short.len() <= WHY_MOST,
+            "{reason}: {short}"
+        );
+    }
+    for short in [
+        ASSEMBLE_NOT_OPERATOR,
+        ASSEMBLE_NO_OBJECT,
+        ASSEMBLE_NONE_PASSED,
+    ] {
+        assert!(short.len() <= WHY_MOST, "{short}");
+    }
+
+    // An object saved, not passed: Assemble disabled, none passed.
+    let s = o.rig.store().clone();
+    object(&s, &o.bea, &karl, "put_open", "turn", false).await;
+    let build_page = grid(&o, &o.ada_session, "").await;
+    assert!(
+        build_of(&build_page).contains(ASSEMBLE_NONE_PASSED),
+        "{build_page}"
+    );
+    // One passed: Assemble's form, its order the passed names alone.
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let page = grid(&o, &o.ada_session, "").await;
+    let build = build_of(&page);
+    assert!(
+        build.contains(&format!(
+            "<form method=\"post\" action=\"/agents/{}/loop/assemble\"><input type=\"hidden\" name=\"version\" value=\"0\"><input type=\"hidden\" name=\"order\" value=\"put_turn\"><button type=\"submit\" class=\"verb primary\">Assemble</button></form>",
+            o.karl
+        )),
+        "{build}"
+    );
+    assert!(!build.contains("assemble-why"), "{build}");
+}
+
+/// **The Loop page draws the columns the browser keeps** (child 3 of the
+/// unified design; Todd's walk of 2026-12-04, "the columns themselves are
+/// supposed to fold"): the page links the columns' stylesheet after the
+/// shared one, so a kept width reaches the grid as a rule and never as a
+/// `style` attribute; the page carries each kept fold as its class; each of
+/// the three side columns, Build, the objects and the panel, has its fold
+/// form at its head and its rail, whose open form goes back to the page as
+/// it was asked, its selection kept, and whose drawer opens it over the
+/// board's edge; and each of the four gaps is a focusable separator naming
+/// the column it resizes. With no cookie the page carries no fold.
+///
+/// Perturbation: draw the page's class without the kept folds, and the
+/// page asked with all three folded draws none.
+#[tokio::test]
+async fn the_loop_page_draws_the_columns_the_browser_keeps() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let page = grid(&o, &o.ada_session, "").await;
+    assert!(
+        page.contains(
+            "<div class=\"loop-page\">\n<div class=\"loop-fit\">\n<div class=\"loop-grid\">"
+        ),
+        "{page}"
+    );
+    let shared = page
+        .find("href=\"/assets/surfaces/instrument.css\"")
+        .unwrap();
+    let kept = page
+        .find("<link rel=\"stylesheet\" href=\"/loop/columns.css\">")
+        .expect("the columns' stylesheet");
+    assert!(shared < kept, "after the shared stylesheet");
+    for (column, word, controls) in [
+        ("left", "Build", "loop-left"),
+        ("objects", "Objects", "loop-objects"),
+        ("panel", "Panel", "loop-panel"),
+        ("claude", "Claude Code", "strip"),
+    ] {
+        assert!(
+            page.contains(&format!(
+                "data-column=\"{column}\" data-word=\"Resize {word}\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Resize {word}\" aria-controls=\"{controls}\" tabindex=\"0\""
+            )),
+            "{column}: {page}"
+        );
+        assert!(
+            page.contains(&format!("id=\"{controls}\"")),
+            "{controls}: {page}"
+        );
+    }
+
+    let query = "?strip=talk&object=default";
+    let back = format!("/agents/{}/loop{query}", o.karl);
+    let all = format!(
+        "{}; {}=fl.fo.fp.l500",
+        o.ada_session,
+        crate::surfaces::columns::COOKIE
+    );
+    let page = grid(&o, &all, query).await;
+    assert!(
+        page.contains("<div class=\"loop-page fold-left fold-objects fold-panel\">"),
+        "{page}"
+    );
+    for (side, name) in [
+        ("left", "Build"),
+        ("objects", "Objects"),
+        ("panel", "Panel"),
+    ] {
+        let rail = format!("<div class=\"loop-rail {side}\">");
+        let at = page
+            .find(&rail)
+            .unwrap_or_else(|| panic!("{side}'s rail: {page}"));
+        let rail = &page[at..at + page[at..].find("</div>").unwrap()];
+        assert!(
+            rail.contains(&format!(
+                "<input type=\"hidden\" name=\"open\" value=\"{side}\"><input type=\"hidden\" name=\"back\" value=\"{back}\">"
+            )) && rail.contains("<label class=\"rail-drawer\"><input type=\"checkbox\"")
+                && rail.contains(&format!("<span class=\"name\">{name}</span>")),
+            "{side}'s rail: {rail}"
+        );
+        assert!(
+            page.contains(&format!(
+                "<input type=\"hidden\" name=\"fold\" value=\"{side}\"><input type=\"hidden\" name=\"back\" value=\"{back}\"><button type=\"submit\">Fold {name}</button>"
+            )),
+            "{side}'s fold: {page}"
+        );
+    }
+    assert!(!page.contains(" style="), "{page}");
+    assert!(
+        !page.contains("drawer-toggle"),
+        "the rails open the drawers: {page}"
+    );
 }

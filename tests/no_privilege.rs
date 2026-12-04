@@ -18,7 +18,12 @@
 //! in templates. **Markdown is prose**, and only its fenced code blocks are
 //! scanned, since a fence is what someone copies to run. `docs/` is prose
 //! end to end and is left out. This file is left out too: its plants and
-//! pattern lists name what it hunts.
+//! pattern lists name what it hunts. **The four served fonts are glyph
+//! data, not text** (the unified design of 2026-12-04 serves them from the
+//! binary): their bytes are compressed and spell words by chance, so each is
+//! skipped, and only at its own path with its own SHA-256 digest, pinned
+//! below. Every other file is read, another `.woff2` included, and a changed
+//! font is read until its new digest is pinned here.
 
 use std::path::{Path, PathBuf};
 
@@ -204,11 +209,47 @@ fn walk(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The served fonts, each path beside the SHA-256 of its bytes.
+const FONTS: [(&str, &str); 4] = [
+    (
+        "assets/fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2",
+        "3fa1fa7e990377c87018d62f356cc42b8db39fd88cee5724431e9f0d63b7f32f",
+    ),
+    (
+        "assets/fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2",
+        "2706b1ee4f452e744ea91f7e4908cbde9c5d35521bf5ffffc71a382a2de89613",
+    ),
+    (
+        "assets/fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2",
+        "7dae0c6c66af1aec82e096186aeb1f0e6fa36ab8061ed65422f2b7daf4dd93f3",
+    ),
+    (
+        "assets/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2",
+        "18b2a1a39a2fa298b0ba5390aca68462669826c90925656f1c1f6796e0e1bbaf",
+    ),
+];
+
+/// One of the served fonts: its path and its digest both pinned in
+/// `FONTS`, so neither a font's name nor its bytes alone skips a file.
+fn is_font(rel: &Path, bytes: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    FONTS
+        .iter()
+        .any(|(path, pinned)| rel == Path::new(path) && digest == *pinned)
+}
+
 /// Every privileged invocation under `root`, as `family: path:line: text`.
 fn privileged_invocations(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for rel in files(root) {
         let bytes = std::fs::read(root.join(&rel)).unwrap();
+        if is_font(&rel, &bytes) {
+            continue;
+        }
         let text = String::from_utf8_lossy(&bytes);
         let markdown = rel.extension().is_some_and(|e| e == "md");
         let mut fenced = false;
@@ -247,8 +288,10 @@ fn the_repository_holds_no_privileged_invocation() {
 
 /// **The scan finds one of each family when it is planted**, in each file
 /// syntax it reads, and nothing in a comment, in Markdown prose, under
-/// `docs/`, or behind a symlinked directory: a watch that cannot fail is
-/// not a test. **No file is excepted**: the program's word is found in the
+/// `docs/`, behind a symlinked directory, or in a served font: a watch that
+/// cannot fail is not a test. A served font is skipped at its own path and
+/// read at any other, and a file named `.woff2` that opens with the
+/// format's signature is read like any other. **No file is excepted**: the program's word is found in the
 /// two files that once held admin-con's invoker, as anywhere else.
 #[test]
 fn a_planted_privileged_invocation_of_each_family_is_found() {
@@ -320,6 +363,28 @@ fn a_planted_privileged_invocation_of_each_family_is_found() {
         "docs/note.rs",
         format!("fn d() {{ {setresuid}(0, 0, 0); }}\n"),
     );
+    write(
+        "assets/fonts/planted.woff2",
+        format!("wOF2\n{escalate} true\n"),
+    );
+    // The served font whose glyph data spells a hunted word: skipped at its
+    // own path, found at another.
+    let (font, _) = FONTS[3];
+    let real = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(font)).unwrap();
+    assert!(
+        String::from_utf8_lossy(&real)
+            .lines()
+            .any(|l| family(l.trim_start()).is_some()),
+        "the served font no longer spells a hunted word; plant another"
+    );
+    // Another pinned path holding bytes that are not its font's is read.
+    let (other, _) = FONTS[0];
+    write(other, format!("wOF2\n{escalate} true\n"));
+    for rel in [font, "assets/moved.woff2"] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &real).unwrap();
+    }
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(
         outside.path().join("hidden.rs"),
@@ -350,6 +415,9 @@ fn a_planted_privileged_invocation_of_each_family_is_found() {
         (PROGRAM, "src/link/sudo_invoker_tests.rs"),
         (CHILD_ID, "src/link/sudo_invoker_tests.rs"),
         (PROGRAM, "src/other/sudo_invoker.rs"),
+        (PROGRAM, "assets/fonts/planted.woff2"),
+        (PROGRAM, "assets/moved.woff2"),
+        (PROGRAM, FONTS[0].0),
     ]
     .iter()
     .map(|(f, p)| ((*f).to_owned(), (*p).to_owned()))

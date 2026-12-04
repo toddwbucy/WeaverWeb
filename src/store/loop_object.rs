@@ -569,6 +569,27 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
             "The Python does not define the object's function as {def} at a line's start."
         ));
     }
+    let made = asks_of(python)?;
+    let named: std::collections::BTreeSet<String> =
+        card.legs.iter().map(|leg| leg.ask.clone()).collect();
+    if let Some(ask) = made.difference(&named).next() {
+        return refused(format!("The Python asks {ask}, which no leg names."));
+    }
+    if let Some(ask) = named.difference(&made).next() {
+        return refused(format!(
+            "A leg names the ask {ask}, which the Python never makes."
+        ));
+    }
+    Ok(())
+}
+
+/// **The asks a Python file makes**, read as [`scan`] reads them: each
+/// `board.ask("...")` of the contract's list, each ask called as the
+/// board's own method, and `board.turn` as `decode` and `end`. Refused as
+/// `scan` refuses: `end` asked through `board.ask`, an ask off the list, or
+/// a first argument that is not one string literal alone. The default
+/// loop's legs on the Loop page are this reading of its file (Spec 6.3).
+pub fn asks_of(python: &str) -> Result<std::collections::BTreeSet<String>, Refused> {
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     // Whitespace between tokens, a backslash's line continuation among it.
     let gap = |s: &str| -> usize {
@@ -648,17 +669,7 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
             made.insert(method);
         }
     }
-    let named: std::collections::BTreeSet<String> =
-        card.legs.iter().map(|leg| leg.ask.clone()).collect();
-    if let Some(ask) = made.difference(&named).next() {
-        return refused(format!("The Python asks {ask}, which no leg names."));
-    }
-    if let Some(ask) = named.difference(&made).next() {
-        return refused(format!(
-            "A leg names the ask {ask}, which the Python never makes."
-        ));
-    }
-    Ok(())
+    Ok(made)
 }
 
 /// **A test as the runner answered it**, to record against a version.

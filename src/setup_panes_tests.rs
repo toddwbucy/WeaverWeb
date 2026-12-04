@@ -97,7 +97,7 @@ async fn the_pairing_pages_report_is_served_waiting_refused_and_read() {
     let waiting = pane(&page, PAIRING_PANE);
     assert_eq!(
         status(waiting),
-        r#"<span class="status hold">waiting</span>"#
+        r#"<span class="status blocked">Blocked</span>"#
     );
     assert!(
         waiting.contains("No report has arrived at the pairing stage. A box brings its report with the pairing; this row was paired before the report crossed with it, and the appliance's setup script sends one with admin-con setup report."),
@@ -467,7 +467,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
     let waiting = pane(&page, DRIVES_PANE);
     assert_eq!(
         status(waiting),
-        r#"<span class="status hold">waiting</span>"#
+        r#"<span class="status blocked">Blocked</span>"#
     );
     assert!(waiting.contains("Waits on the box's report."), "{waiting}");
     assert!(walk(&page).is_empty(), "{:?}", walk(&page));
@@ -476,7 +476,10 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
     *reported.drives.lock().unwrap() = Some(VERSION_1.to_owned());
     let page = read(&rig.app, &uri, &ada).await;
     let still = pane(&page, DRIVES_PANE);
-    assert_eq!(status(still), r#"<span class="status hold">waiting</span>"#);
+    assert_eq!(
+        status(still),
+        r#"<span class="status blocked">Blocked</span>"#
+    );
     assert!(still.contains("<p>No report has arrived.</p>"), "{still}");
 
     *reported.pairing.lock().unwrap() = Some(REFUSED.to_owned());
@@ -666,7 +669,7 @@ async fn the_placement_page_names_a_kept_device_a_later_report_lacks() {
     let waiting = pane(&page, DEVICES_PANE);
     assert_eq!(
         status(waiting),
-        r#"<span class="status hold">waiting</span>"#
+        r#"<span class="status blocked">Blocked</span>"#
     );
     assert!(walk(&page).is_empty(), "{:?}", walk(&page));
 

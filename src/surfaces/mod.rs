@@ -15,6 +15,7 @@ pub mod alerts;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;
+pub mod columns;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -32,6 +33,7 @@ pub mod loop_grid;
 pub mod loop_install;
 pub mod loop_object;
 pub mod loop_page;
+pub mod loop_parts;
 pub mod loop_place;
 pub mod loop_sketch;
 pub mod loop_template;
@@ -43,7 +45,7 @@ pub mod sign_in;
 pub mod theme;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -141,11 +143,15 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .merge(record::routes(policy))
         .route("/sign-out", post(gate::sign_out))
         .route("/theme", post(theme::set))
+        .route("/loop/columns", post(columns::set))
+        .route("/loop/columns.css", get(columns::stylesheet))
+        .route("/assets/surfaces/columns.js", get(columns_module))
         .route("/build-status", post(build_status::set))
         .route("/assets/surfaces/instrument.css", get(stylesheet))
         .route("/assets/surfaces/htmx.min.js", get(htmx))
         .route("/assets/surfaces/trace.js", get(trace_module))
-        .route("/assets/surfaces/board.js", get(board_module));
+        .route("/assets/surfaces/board.js", get(board_module))
+        .route("/assets/fonts/{file}", get(font));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
     script_policy(router)
@@ -242,6 +248,18 @@ async fn board_module() -> impl IntoResponse {
     )
 }
 
+/// **The Loop page's columns module** (Spec 6.3; the unified design's
+/// child 3), one hand-written file vendored into the binary: the gaps'
+/// drag and keys, which resize and fold the side columns and resize the
+/// Claude column, each change posted to `POST /loop/columns`.
+async fn columns_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/columns.js"),
+    )
+}
+
 /// **The vendored htmx, served from the surfaces' own route** (Spec 2.14):
 /// the availability fragments are re-fetched by its `hx-trigger`, no
 /// inline script, under the script policy above.
@@ -251,6 +269,48 @@ async fn htmx() -> impl IntoResponse {
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_bytes!("../../assets/htmx.min.js").as_slice(),
     )
+}
+
+/// **The type's four font files** (the unified design of 2026-12-04):
+/// Atkinson Hyperlegible Next and Mono, each in its Latin and its Latin
+/// Extended range, served from this binary at `/assets/fonts/<file>` and
+/// named by `tokens.css`'s `@font-face` rules, so no page fetches a font
+/// from the web. Their licence, the SIL Open Font License 1.1, stands
+/// beside them in `assets/fonts/`.
+pub(crate) const FONTS: [(&str, &[u8]); 4] = [
+    (
+        "atkinson-hyperlegible-next-latin-wght-normal.woff2",
+        include_bytes!("../../assets/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2"),
+    ),
+    (
+        "atkinson-hyperlegible-next-latin-ext-wght-normal.woff2",
+        include_bytes!("../../assets/fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2"),
+    ),
+    (
+        "atkinson-hyperlegible-mono-latin-wght-normal.woff2",
+        include_bytes!("../../assets/fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2"),
+    ),
+    (
+        "atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2",
+        include_bytes!("../../assets/fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2"),
+    ),
+];
+
+/// **`GET /assets/fonts/{file}`**: one of [`FONTS`] by its exact name, or
+/// 404. A day's cache, since a page reads the same four on every visit.
+async fn font(Path(file): Path<String>) -> Response {
+    match FONTS.iter().find(|(name, _)| *name == file) {
+        Some((_, bytes)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "font/woff2"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// The instrument's stylesheet, served from this binary.
@@ -264,7 +324,8 @@ async fn stylesheet() -> impl IntoResponse {
 
 /// **What every served page carries** (the pane grammar,
 /// `docs/design/system/components/Workspace`): the masthead, the workspace
-/// and the stylesheet. Each test that renders a page asserts it of that page.
+/// and the stylesheet, and nothing the page census refuses ([`census`]).
+/// Each test that renders a page asserts it of that page.
 #[cfg(test)]
 pub(crate) fn assert_framed(page: &str) {
     for mark in [
@@ -274,6 +335,133 @@ pub(crate) fn assert_framed(page: &str) {
     ] {
         assert!(page.contains(mark), "a served page carries {mark}: {page}");
     }
+    let faults = census(page);
+    assert!(
+        faults.is_empty(),
+        "a served page the census refuses:\n{}",
+        faults.join("\n")
+    );
+}
+
+/// **The classes a template names for a test or a script to find a region
+/// by**, which draw nothing of their own. Every other class a page names is
+/// one the stylesheet draws ([`census`]).
+#[cfg(test)]
+pub(crate) const HOOK_CLASSES: [&str; 22] = [
+    "back",
+    "choice",
+    "draw-said",
+    "found",
+    "gate",
+    "header-facts",
+    "legs",
+    "loop",
+    "next",
+    "others",
+    "parts",
+    "refusal",
+    "rule",
+    "saved",
+    "shared-turn",
+    "table",
+    "tabs",
+    "theme",
+    "truth",
+    "warning",
+    "window",
+    "words",
+];
+
+/// The classes the served stylesheet draws: every `.name` in its rules, its
+/// comments and its `url(...)` values left out.
+#[cfg(test)]
+pub(crate) fn stylesheet_classes() -> std::collections::BTreeSet<String> {
+    let mut css = String::new();
+    let mut rest = include_str!("../../assets/surfaces/instrument.css");
+    while let Some(at) = rest.find("/*") {
+        css.push_str(&rest[..at]);
+        rest = rest[at..]
+            .find("*/")
+            .map_or("", |end| &rest[at + end + 2..]);
+    }
+    css.push_str(rest);
+    let mut classes = std::collections::BTreeSet::new();
+    let mut text = css.as_str();
+    let mut kept = String::new();
+    while let Some(at) = text.find("url(") {
+        kept.push_str(&text[..at]);
+        text = text[at..].find(')').map_or("", |end| &text[at + end + 1..]);
+    }
+    kept.push_str(text);
+    let bytes = kept.as_bytes();
+    for (at, _) in kept.match_indices('.') {
+        let name: String = kept[at + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let starts = bytes
+            .get(at + 1)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+        if starts {
+            classes.insert(name);
+        }
+    }
+    classes
+}
+
+/// **The page census** (the unified design of 2026-12-04): what a page or a
+/// template draws in the grammar alone. No `style` attribute and no
+/// `<style>` element, so every value comes from the stylesheet's tokens; and
+/// every class it names is one the stylesheet draws or one of
+/// [`HOOK_CLASSES`], so a page left in a grammar the stylesheet no longer
+/// draws is found. A template's askama tags and comments are read as
+/// nothing. Answers each fault in words, none where it passes.
+#[cfg(test)]
+pub(crate) fn census(text: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('{') {
+        plain.push_str(&rest[..at]);
+        let close = match rest[at..].chars().nth(1) {
+            Some('{') => "}}",
+            Some('%') => "%}",
+            Some('#') => "#}",
+            _ => {
+                plain.push('{');
+                rest = &rest[at + 1..];
+                continue;
+            }
+        };
+        plain.push(' ');
+        rest = rest[at..]
+            .find(close)
+            .map_or("", |end| &rest[at + end + 2..]);
+    }
+    plain.push_str(rest);
+    let mut faults = Vec::new();
+    if plain.contains(" style=") {
+        faults.push("a style attribute".to_owned());
+    }
+    if plain.contains("<style") {
+        faults.push("a style element".to_owned());
+    }
+    let drawn = stylesheet_classes();
+    let mut from = 0;
+    while let Some(at) = plain[from..].find(" class=\"") {
+        let start = from + at + " class=\"".len();
+        let Some(len) = plain[start..].find('"') else {
+            break;
+        };
+        for class in plain[start..start + len].split_whitespace() {
+            if !drawn.contains(class) && !HOOK_CLASSES.contains(&class) {
+                faults.push(format!(
+                    "the class {class}, which the stylesheet does not draw"
+                ));
+            }
+        }
+        from = start + len;
+    }
+    faults
 }
 
 /// **The input types the stylesheet draws** (the operator's walk of
@@ -371,6 +559,392 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    /// The served stylesheet with its comments left out.
+    fn css() -> String {
+        let mut css = String::new();
+        let mut rest = include_str!("../../assets/surfaces/instrument.css");
+        while let Some(at) = rest.find("/*") {
+            css.push_str(&rest[..at]);
+            rest = rest[at..]
+                .find("*/")
+                .map_or("", |end| &rest[at + end + 2..]);
+        }
+        css.push_str(rest);
+        css
+    }
+
+    /// Every declaration of the stylesheet, as its property and its value.
+    fn declarations(css: &str) -> Vec<(String, String)> {
+        css.split(['{', '}', ';'])
+            .filter_map(|d| d.split_once(':'))
+            .filter(|(p, _)| {
+                let p = p.trim();
+                !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+            .map(|(p, v)| (p.trim().to_owned(), v.trim().to_owned()))
+            .collect()
+    }
+
+    /// The body of the first rule whose selector is `selector`, exactly.
+    fn block<'a>(css: &'a str, selector: &str) -> &'a str {
+        let open = format!("{selector} {{");
+        let at = css
+            .find(&open)
+            .unwrap_or_else(|| panic!("no rule {selector}"));
+        let body = &css[at + open.len()..];
+        &body[..body.find('}').expect("the rule closes")]
+    }
+
+    /// The custom properties a block defines, with their values.
+    fn defined(block: &str) -> Vec<(String, String)> {
+        declarations(block)
+            .into_iter()
+            .filter(|(p, _)| p.starts_with("--"))
+            .map(|(p, v)| (p[2..].to_owned(), v))
+            .collect()
+    }
+
+    const DARK: &str = r#":root, :root[data-theme="dark"]"#;
+    const LIGHT_AUTO: &str = ":root:not([data-theme])";
+    const LIGHT: &str = r#":root[data-theme="light"]"#;
+
+    /// **Nothing is set under 14px, and nothing carries letter spacing**
+    /// (the unified design of 2026-12-04: "Nothing is set smaller than
+    /// 14px"; "No letter spacing anywhere"). Every `font-size`, every `font`
+    /// shorthand and every `--type-` token is read for its size in pixels.
+    ///
+    /// Perturbation: set a pane footer's type at 13px, and it fails.
+    #[test]
+    fn nothing_is_set_under_14px_and_nothing_carries_letter_spacing() {
+        let css = css();
+        let mut read = 0;
+        for (property, value) in declarations(&css) {
+            if property != "font-size" && property != "font" && !property.starts_with("--type-") {
+                continue;
+            }
+            let Some(size) = value.split_whitespace().find_map(|t| {
+                let t = t.split('/').next()?;
+                t.strip_suffix("px")?.parse::<f64>().ok()
+            }) else {
+                continue;
+            };
+            read += 1;
+            assert!(size >= 14.0, "{property}: {value} is under the 14px floor");
+        }
+        assert!(read >= 20, "the sizes were read: {read}");
+        assert!(
+            !css.contains("letter-spacing"),
+            "no rule carries letter spacing"
+        );
+    }
+
+    /// **The two themes define the same properties, and every property the
+    /// stylesheet uses is defined**: the dark block, the light block a
+    /// browser preferring light gets, and the light block `data-theme`
+    /// names hold the same names, and every `var(--x)` is one of them or of
+    /// a block that holds under either theme.
+    ///
+    /// Perturbation: drop `--ok-word` from the light block `data-theme`
+    /// names, and it fails.
+    #[test]
+    fn the_themes_define_the_same_properties_and_every_one_used() {
+        let css = css();
+        let names =
+            |b: &str| -> BTreeSet<String> { defined(b).into_iter().map(|(n, _)| n).collect() };
+        let dark = names(block(&css, DARK));
+        assert!(dark.len() > 30, "{dark:?}");
+        assert_eq!(
+            names(block(&css, LIGHT_AUTO)),
+            dark,
+            "the light a browser preferring light gets"
+        );
+        assert_eq!(
+            names(block(&css, LIGHT)),
+            dark,
+            "the light data-theme names"
+        );
+        let all: BTreeSet<String> = defined(&css).into_iter().map(|(n, _)| n).collect();
+        let mut rest = css.as_str();
+        let mut used = 0;
+        while let Some(at) = rest.find("var(--") {
+            let name: String = rest[at + 6..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            assert!(all.contains(&name), "var(--{name}) is defined nowhere");
+            used += 1;
+            rest = &rest[at + 6..];
+        }
+        assert!(used > 100, "{used}");
+    }
+
+    /// The unified design's tokens, read from the record.
+    fn tokens() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../docs/design/system/tokens.json"))
+            .expect("tokens.json parses")
+    }
+
+    /// One token's value under a theme, a color's or a shadow's.
+    fn token(tokens: &serde_json::Value, name: &str, theme: &str) -> Option<String> {
+        ["color", "shadow"].iter().find_map(|kind| {
+            tokens[kind]["tokens"]
+                .as_array()?
+                .iter()
+                .find(|t| t["name"] == name)?["value"][theme]
+                .as_str()
+                .map(str::to_owned)
+        })
+    }
+
+    /// **Each theme's colors are the unified design's**, value for value:
+    /// every property of the dark block and of both light blocks that
+    /// `tokens.json` names holds that token's value for the theme, and each
+    /// role name the stylesheet aliases is the alias `tokens.json` gives it.
+    ///
+    /// Perturbation: change one hex digit of `--surface` in the dark block,
+    /// and it fails.
+    #[test]
+    fn each_themes_colors_are_the_unified_designs() {
+        let css = css();
+        let tokens = tokens();
+        for (selector, theme) in [(DARK, "dark"), (LIGHT_AUTO, "light"), (LIGHT, "light")] {
+            let mut held = 0;
+            for (name, value) in defined(block(&css, selector)) {
+                if let Some(expected) = token(&tokens, &name, theme) {
+                    assert_eq!(value, expected, "--{name} under {selector}");
+                    held += 1;
+                }
+            }
+            assert!(held >= 30, "{selector}: {held}");
+        }
+        let mut aliases = 0;
+        for (name, value) in defined(block(&css, ":root")) {
+            if let Some(target) = value
+                .strip_prefix("var(--")
+                .and_then(|v| v.strip_suffix(')'))
+                && let Some(alias) = token(&tokens, &name, "dark")
+            {
+                assert_eq!(alias, format!("{{{target}}}"), "--{name}");
+                aliases += 1;
+            }
+        }
+        assert_eq!(aliases, 14, "every role name is an alias");
+    }
+
+    /// **Every `url(` the stylesheet names is a font this server serves**,
+    /// and every font it serves is named there and in `tokens.json`: no font
+    /// is fetched from the web. Each answers 200 as `font/woff2` with its
+    /// file's bytes, and any other name 404.
+    ///
+    /// Perturbation: name a font on another host in `tokens.css`, and it
+    /// fails.
+    #[tokio::test]
+    async fn every_url_is_a_font_this_server_serves() {
+        use super::{FONTS, font};
+        use axum::extract::Path;
+        use axum::http::{StatusCode, header};
+        let css = css();
+        let mut named = BTreeSet::new();
+        let mut rest = css.as_str();
+        while let Some(at) = rest.find("url(") {
+            let value = &rest[at + 4..];
+            let value = &value[..value.find(')').expect("the url closes")];
+            let value = value.trim_matches('"');
+            let file = value
+                .strip_prefix("/assets/fonts/")
+                .unwrap_or_else(|| panic!("url({value}) is not a font this server serves"));
+            named.insert(file.to_owned());
+            rest = &rest[at + 4..];
+        }
+        let served: BTreeSet<String> = FONTS.iter().map(|(n, _)| (*n).to_owned()).collect();
+        assert_eq!(named, served);
+        let recorded: BTreeSet<String> = tokens()["type"]["fonts"]
+            .as_array()
+            .expect("the fonts")
+            .iter()
+            .map(|f| {
+                f["file"]
+                    .as_str()
+                    .expect("a file")
+                    .trim_start_matches("fonts/")
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(recorded, served);
+        for (name, bytes) in FONTS {
+            assert!(bytes.starts_with(b"wOF2"), "{name} is a WOFF2 file");
+            let answer = font(Path(name.to_owned())).await;
+            assert_eq!(answer.status(), StatusCode::OK, "{name}");
+            assert_eq!(answer.headers()[header::CONTENT_TYPE], "font/woff2");
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .expect("the body");
+            assert_eq!(&body[..], bytes, "{name}");
+        }
+        for odd in [
+            "Cargo.toml",
+            "../Cargo.toml",
+            "atkinson-hyperlegible-next-latin-wght-normal.ttf",
+            "",
+        ] {
+            assert_eq!(
+                font(Path(odd.to_owned())).await.status(),
+                StatusCode::NOT_FOUND,
+                "{odd}"
+            );
+        }
+    }
+
+    /// A color of `tokens.json`, `#rgb`, `#rrggbb` or `rgba(r, g, b, a)`,
+    /// as its channels and its alpha.
+    fn color(value: &str) -> ([f64; 3], f64) {
+        if let Some(hex) = value.strip_prefix('#') {
+            let hex: String = if hex.len() == 3 {
+                hex.chars().flat_map(|c| [c, c]).collect()
+            } else {
+                hex.to_owned()
+            };
+            let at = |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"));
+            return ([at(0), at(2), at(4)], 1.0);
+        }
+        let inner = value
+            .strip_prefix("rgba(")
+            .and_then(|v| v.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("a color: {value}"));
+        let parts: Vec<f64> = inner
+            .split(',')
+            .map(|p| p.trim().parse().expect("a channel"))
+            .collect();
+        ([parts[0], parts[1], parts[2]], parts[3])
+    }
+
+    /// `over` composited on `under`, which is opaque.
+    fn composite(over: ([f64; 3], f64), under: [f64; 3]) -> [f64; 3] {
+        let (c, a) = over;
+        [0, 1, 2].map(|i| c[i] * a + under[i] * (1.0 - a))
+    }
+
+    /// WCAG's contrast ratio of two opaque colors.
+    fn ratio(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let lum = |c: [f64; 3]| {
+            let l = c.map(|v| {
+                let v = v / 255.0;
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        };
+        let (hi, lo) = {
+            let (x, y) = (lum(a), lum(b));
+            if x > y { (x, y) } else { (y, x) }
+        };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// **Text and every status word stand at 4.5:1 or above, in both
+    /// themes**, computed from `tokens.json`: the three text steps on
+    /// `surface`; each status word (its word role: the status color in dark,
+    /// its text color in light) on `surface` and on its own tint laid over
+    /// `surface`; `blocked` likewise; the primary button's ink pair; and the
+    /// focus ring at 3:1, since it is no text. The six light kind and method
+    /// colors the design keeps for dots and lines are not text here.
+    ///
+    /// Perturbation: draw light's ok word in `ok` rather than `ok-text`, and
+    /// it fails.
+    #[test]
+    fn text_and_every_status_word_stand_at_4_5_to_1_in_both_themes() {
+        let tokens = tokens();
+        for theme in ["dark", "light"] {
+            let get = |name: &str| token(&tokens, name, theme).unwrap_or_else(|| panic!("{name}"));
+            let surface = color(&get("surface")).0;
+            for text in ["text", "text-2", "text-3", "err-text"] {
+                let r = ratio(color(&get(text)).0, surface);
+                assert!(r >= 4.5, "{theme}: {text} on surface is {r:.2}:1");
+            }
+            let words: [(&str, &str); 4] = if theme == "dark" {
+                [
+                    ("ok", "ok-bg"),
+                    ("sev-medium", "warn-bg"),
+                    ("sev-high", "fail-bg"),
+                    ("blocked", "blocked-bg"),
+                ]
+            } else {
+                [
+                    ("ok-text", "ok-bg"),
+                    ("warn-text", "warn-bg"),
+                    ("err-text", "fail-bg"),
+                    ("blocked", "blocked-bg"),
+                ]
+            };
+            for (word, tint) in words {
+                let w = color(&get(word)).0;
+                let on_tint = composite(color(&get(tint)), surface);
+                for (ground, under) in [("surface", surface), (tint, on_tint)] {
+                    let r = ratio(w, under);
+                    assert!(r >= 4.5, "{theme}: {word} on {ground} is {r:.2}:1");
+                }
+            }
+            let r = ratio(color(&get("on-text")).0, color(&get("on")).0);
+            assert!(r >= 4.5, "{theme}: on-text on on is {r:.2}:1");
+            let ring = composite(color(&get("ring")), surface);
+            let r = ratio(ring, surface);
+            assert!(r >= 3.0, "{theme}: the ring on surface is {r:.2}:1");
+        }
+    }
+
+    /// **Every template draws in the grammar alone** (the page census): no
+    /// `style` attribute or element, and every class it names is one the
+    /// stylesheet draws or a named hook; and each hook draws nothing and is
+    /// named by a template, so the list holds no stale name. A page each
+    /// test renders is held to the same census by `assert_framed`.
+    ///
+    /// Perturbation: give a template a class the stylesheet does not draw,
+    /// and it fails.
+    #[test]
+    fn every_template_draws_in_the_grammar_alone() {
+        use super::{HOOK_CLASSES, census, stylesheet_classes};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/surfaces/templates");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .expect("the templates' directory")
+            .map(|entry| entry.expect("a template's entry").path())
+            .filter(|path| path.extension().is_some_and(|x| x == "html"))
+            .collect();
+        paths.sort();
+        assert!(paths.len() >= 50, "{}", paths.len());
+        let mut faults = Vec::new();
+        let mut all = String::new();
+        for path in &paths {
+            let text = std::fs::read_to_string(path).expect("a template");
+            for fault in census(&text) {
+                faults.push(format!(
+                    "{}: {fault}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+            all.push_str(&text);
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+        let drawn = stylesheet_classes();
+        for hook in HOOK_CLASSES {
+            assert!(
+                !drawn.contains(hook),
+                "the hook {hook} is drawn; take it off the list"
+            );
+            assert!(
+                all.contains(&format!("class=\"{hook}"))
+                    || all.contains(&format!(" {hook}\""))
+                    || all.contains(&format!("\"{hook} "))
+                    || all.contains(&format!(" {hook} ")),
+                "no template names the hook {hook}"
+            );
+        }
+    }
+
     /// **The served stylesheet is the design system's, byte for byte**:
     /// `tokens.css`, then `bundle.css` without its import line, and nothing
     /// else, so the copy served cannot drift from the copy that is the
@@ -399,8 +973,8 @@ mod tests {
     /// (the operator's walk of 2026-11-19: inputs with no `type`, and one of
     /// `type="number"`, missed the stylesheet's field rule, so the browser's
     /// white field met Slate's near-white text and nothing typed could be
-    /// read). The stylesheet is the design system's and does not change, so
-    /// the rule is held in the templates. A field is `text` or `password`, the
+    /// read). The stylesheet is the design system's, so the rule is held in
+    /// the templates. A field is `text` or `password`, the
     /// two types the field rules draw on `inset`. Every other input is
     /// `hidden`, `checkbox` or `radio`, which carry no typed text. An input
     /// with no type, or of any other type, fails here.

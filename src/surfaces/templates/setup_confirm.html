@@ -6,7 +6,7 @@
     is drawn from its tuple's row. -#}
 {%- for m in members %}
 <section class="pane">
-  <header><h2>{{ m.title }}</h2><span class="backing built">built</span>{% if m.why.is_none() %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">{{ m.source }}</span></header>
+  <header><h2>{{ m.title }}</h2><span class="backing built">built</span>{% if m.why.is_none() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">{{ m.source }}</span></header>
   <div class="body">
   {%- if let Some(why) = m.why %}
   <p>Not read: {{ why }}.</p>
@@ -31,7 +31,7 @@
 </section>
 {%- endfor %}
 <section class="pane">
-  <header><h2>Confirm</h2><span class="backing built">built</span>{% if unread.is_empty() %}<span class="status ok">ok</span>{% else %}<span class="status hold">hold</span>{% endif %}<span class="source">every member above</span></header>
+  <header><h2>Confirm</h2><span class="backing built">built</span>{% if unread.is_empty() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">every member above</span></header>
   <div class="body">
   {%- if let Some(c) = confirmed %}
   <table>

@@ -113,7 +113,7 @@ mod tests {
     fn build_status_is_read_from_its_cookie_and_anything_else_is_off() {
         assert!(!shown(&HeaderMap::new()));
         assert!(shown(&headers(
-            "__Host-weaver_theme=umber; __Host-weaver_build_status=shown"
+            "__Host-weaver_theme=light; __Host-weaver_build_status=shown"
         )));
         for odd in [
             "__Host-weaver_build_status=Shown",
@@ -130,11 +130,11 @@ mod tests {
     /// with a theme**; off leaves the page as it came.
     #[test]
     fn shown_marks_the_root_and_the_box_and_off_leaves_the_page() {
-        let page = r#"<html lang="en" data-theme="paper"><body><input type="checkbox" name="show" value="on" hx-post="/build-status"></body>"#;
+        let page = r#"<html lang="en" data-theme="light"><body><input type="checkbox" name="show" value="on" hx-post="/build-status"></body>"#;
         assert_eq!(apply(page, false), page);
         let drawn = apply(page, true);
         assert!(
-            drawn.starts_with(r#"<html lang="en" data-build-status="shown" data-theme="paper">"#),
+            drawn.starts_with(r#"<html lang="en" data-build-status="shown" data-theme="light">"#),
             "{drawn}"
         );
         assert!(

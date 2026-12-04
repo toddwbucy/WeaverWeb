@@ -141,6 +141,10 @@ if (svg) {
       moving = null;
       node.removeAttribute("transform");
       held.set(id, { x: now.x, y: now.y, from: { x: now.x, y: now.y } });
+      if (waiting) {
+        waiting = false;
+        redraw();
+      }
     }
     const node = placeHref && !drawing && event.target.closest("svg.flow a.object");
     if (node && held.size === 0) {
@@ -208,9 +212,12 @@ if (svg) {
     if (moving && event.pointerId === moving.id) {
       const { node, at, by } = moving;
       moving = null;
+      const again = waiting;
+      waiting = false;
       if (view.hasPointerCapture(event.pointerId)) view.releasePointerCapture(event.pointerId);
       if (!dragged || event.type === "pointercancel") {
         node.removeAttribute("transform");
+        if (again) redraw();
         return;
       }
       place(node.dataset.name, bounded(at.x + by.x), bounded(at.y + by.y));
@@ -305,14 +312,27 @@ if (svg) {
   // drawing's contents, its origin and its size taken from the page read,
   // the view's pan and zoom kept. Where the read fails, the page is loaded
   // again. **A redraw a selection passed reads again**, at the address the
-  // selection left, so the marks are never an older selection's.
+  // selection left, so the marks are never an older selection's. **Only the
+  // latest redraw lands**: each takes a number, and one a later redraw has
+  // passed installs nothing, so two moves' redraws finishing out of order
+  // never leave the older place standing; the latest retries and reloads.
+  // **A redraw waits for a drag**: one landing while an object is held
+  // would take the held node off the board, so it runs again at the release.
+  let drawn = 0;
+  let waiting = false;
   const redraw = async () => {
+    const mine = ++drawn;
     const seen = landed;
     const here = window.location.pathname + window.location.search;
     try {
       const page = await read(here);
+      if (mine !== drawn) return;
       if (seen !== landed) {
         redraw();
+        return;
+      }
+      if (moving) {
+        waiting = true;
         return;
       }
       const fresh = page.querySelector(".board-view svg.flow");
@@ -325,7 +345,7 @@ if (svg) {
       home.h = size.height;
       draw();
     } catch {
-      window.location.reload();
+      if (mine === drawn) window.location.reload();
     }
   };
 
@@ -333,11 +353,16 @@ if (svg) {
   // values, its answer swapping nothing; then the board redrawn, so it
   // shows the place the server kept, or the old one where it refused.
   // **A move not kept is said** in the bar: a refusal or a failed send,
-  // htmx's two error events, which reach the body its answer targets.
+  // htmx's two error events, raised on the body, the source of a request
+  // sent with none, and counted only where they name the move's address,
+  // so a failure of another request on the page never says a kept move
+  // was lost.
   const NOT_KEPT = ["htmx:responseError", "htmx:sendError"];
   const place = async (name, x, y) => {
     let kept = true;
-    const lost = () => {
+    const lost = (event) => {
+      const info = event.detail && event.detail.pathInfo;
+      if (event.target !== document.body || !info || info.requestPath !== placeHref) return;
       kept = false;
     };
     for (const kind of NOT_KEPT) document.body.addEventListener(kind, lost);

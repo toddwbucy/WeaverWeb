@@ -53,10 +53,11 @@ pub const LEGS_MOST: usize = 64;
 pub const FIELD_MOST: usize = 256;
 
 /// **The loop contract's closed list of asks** on today's seam,
-/// `weaver-loop/2` (`weaver-harness-loop-contract` section 2.2, at
-/// WeaverAgent `7926684e`): a leg names one of these, or the object is not
+/// `weaver-loop/3` (`weaver-harness-loop-contract` section 2.2, at
+/// WeaverAgent `cffb87ef`): a leg names one of these, or the object is not
 /// saved (Spec 6.3). `end` ends the pass; the frame `refuse`, which ends it
-/// too, is no ask, so no leg names it.
+/// too, is no ask, so no leg names it. `write` and `read`, rows 8 and 9,
+/// are version 3's ([`ASKS_VERSION_3`]).
 pub const ASKS: &[&str] = &[
     "seated",
     "first_turn",
@@ -65,8 +66,16 @@ pub const ASKS: &[&str] = &[
     "recall",
     "shape",
     "decode",
+    "write",
+    "read",
     "end",
 ];
+
+/// **The asks version 3 of the loop contract added** (`weaver-loop/3`, at
+/// WeaverAgent `cffb87ef`): a card naming one is written for version 3,
+/// and needs an agent whose loop runner is at that version (the Planner's
+/// answer of 2026-12-04).
+pub const ASKS_VERSION_3: &[&str] = &["write", "read"];
 
 /// **The asks version 1 of the loop contract had and version 2 does not**
 /// (`weaver-loop/1`, at WeaverAgent `e06f1f09`): a card stored before
@@ -312,15 +321,15 @@ impl Card {
     }
 
     /// **The loop contract's version the card was written for**: 1 where a
-    /// leg names an ask of [`ASKS_VERSION_1`], else 2. The assembler takes
-    /// version 2 alone, and the objects pane marks a version 1 card.
+    /// leg names an ask of [`ASKS_VERSION_1`], 3 where one names an ask of
+    /// [`ASKS_VERSION_3`], else 2. The assembler takes versions 2 and 3, and
+    /// the objects pane and the board's panel mark a version 1 or 3 card.
     pub fn contract_version(&self) -> u8 {
-        if self
-            .legs
-            .iter()
-            .any(|leg| ASKS_VERSION_1.contains(&leg.ask.as_str()))
-        {
+        let names = |asks: &[&str]| self.legs.iter().any(|leg| asks.contains(&leg.ask.as_str()));
+        if names(ASKS_VERSION_1) {
             1
+        } else if names(ASKS_VERSION_3) {
+            3
         } else {
             2
         }
@@ -548,7 +557,7 @@ impl NewObject<'_> {
 /// alone, whitespace allowed between the tokens as Python allows it, but
 /// never `end`, which the board's `ask` refuses (the pass ends through
 /// `board.end(`), and `board.turn(` makes two, `decode` and `end`, as
-/// version 2's board does;
+/// the board of versions 2 and 3 does;
 /// a `board.ask(` whose first argument is anything else is refused, since
 /// the scan cannot read it. The scan reads the text as written, comments and
 /// strings included, so it is a check of the checkpoint's and not a parse:
@@ -631,8 +640,8 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
                 }
             }
         } else if method == "turn" {
-            // **The board's `turn` is a decode then an end** (version 2's
-            // `weaver_board.Board.turn`), so it makes both asks.
+            // **The board's `turn` is a decode then an end** (versions 2 and
+            // 3's `weaver_board.Board.turn`), so it makes both asks.
             made.insert("decode".to_owned());
             made.insert("end".to_owned());
         } else if ASKS.contains(&method.as_str()) {
@@ -1040,6 +1049,31 @@ mod tests {
         }
     }
 
+    /// **A card naming `write` or `read` is written for version 3** of the
+    /// loop contract, a card naming a version 1 ask for version 1 whatever
+    /// else it names, and any other for version 2; each of the two is in
+    /// the closed list, so a card naming it is written.
+    ///
+    /// Perturbation: drop version 3's asks from the version's reading, and
+    /// a card naming `read` reads as version 2.
+    #[test]
+    fn a_card_naming_write_or_read_is_version_3() {
+        assert_eq!(turn_card().contract_version(), 2);
+        for ask in ASKS_VERSION_3 {
+            assert!(ASKS.contains(ask), "{ask}");
+            let mut c = turn_card();
+            c.legs[0].ask = (*ask).into();
+            assert!(c.text().is_ok(), "{ask}");
+            assert_eq!(c.contract_version(), 3, "{ask}");
+            c.legs[0].ask = "turn_context".into();
+            c.legs.push(Leg {
+                ask: (*ask).into(),
+                ..c.legs[0].clone()
+            });
+            assert_eq!(c.contract_version(), 1, "{ask}");
+        }
+    }
+
     /// **A card's parts are checked**: an empty field, a control
     /// character, an ask outside the list, no leg, too many legs.
     #[test]
@@ -1055,7 +1089,7 @@ mod tests {
         assert_eq!(
             c.text().unwrap_err().0,
             "Leg 1's ask is not in the loop contract's list: seated, first_turn, fullness, \
-             flush, recall, shape, decode, end."
+             flush, recall, shape, decode, write, read, end."
         );
         let mut c = turn_card();
         c.legs.clear();

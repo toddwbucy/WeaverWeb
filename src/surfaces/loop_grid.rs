@@ -238,7 +238,8 @@ struct Panel {
     sha256: String,
     tested: String,
     python: String,
-    version_1: Option<&'static str>,
+    /// Version 1's or version 3's mark (`loop_page::version_mark`).
+    version_mark: Option<&'static str>,
     /// Whether the head's assembly names it (act J3, child 3).
     assembled: bool,
     /// Its latest version and that version's test, where a later version
@@ -733,7 +734,7 @@ pub(crate) async fn page(
             sha256: o.sha256.clone(),
             tested: tested.to_string(),
             python: o.python.clone(),
-            version_1: (o.card.contract_version() == 1).then_some(super::loop_page::VERSION_1_MARK),
+            version_mark: super::loop_page::version_mark(&o.card),
             assembled,
             newer: (latest.version != o.version).then(|| {
                 format!(

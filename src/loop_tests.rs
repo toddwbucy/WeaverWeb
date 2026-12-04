@@ -95,7 +95,8 @@ pub(crate) async fn saved(s: &Store, person: &str, agent: &AgentId, read: i32, t
 
 /// **The first draft is the default loop, WeaverAgent's one-line loop,
 /// byte for byte**: the fixture's sha256 is the figure measured on
-/// WeaverAgent's `loop-runner/default-wires.py` at `7926684e`, the binary
+/// WeaverAgent's `loop-runner/default-wires.py` at `7926684e` (the same
+/// file at `cffb87ef`), the binary
 /// carries the fixture, and a page with no saved loop draws it as the wire
 /// file, beside the sentence that it is not saved.
 ///

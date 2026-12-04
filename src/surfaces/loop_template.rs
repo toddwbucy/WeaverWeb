@@ -8,12 +8,13 @@
 //! drawn card selected, that item's legs alone.
 //!
 //! **The events are the loop contract's** (`weaver-harness-loop-contract`
-//! sections 2.2 and 3.3, at WeaverAgent `7926684e`), read in this
+//! sections 2.2 and 3.3, at WeaverAgent `cffb87ef`), read in this
 //! repository's words: every pass opens one turn, `turn.started`, and
 //! closes it once, `turn.closed`, every event it authors between them;
 //! each answered ask authors one `loop.ask` after its port's own events,
 //! `flush` its flush or refusal, `recall` its recall, `decode` the decode's
-//! messages, model events and tool rounds; `end` authors no `loop.ask`, the
+//! messages, model events and tool rounds, `write` its `state.write`,
+//! `read` nothing of its own; `end` authors no `loop.ask`, the
 //! turn's close recording it. **A template, not a record**: a leg's
 //! condition says when it runs, and a pass that halts or breaks leaves
 //! less; the record itself is read from the trace.
@@ -21,21 +22,23 @@
 use crate::store::loop_object::Card;
 
 /// **The events one answered ask leaves**, by the contract's table, in
-/// order; none for an ask version 2's seam does not carry.
+/// order; none for an ask version 3's seam does not carry.
 pub fn events_of(ask: &str) -> Option<&'static str> {
     Some(match ask {
         "seated" | "first_turn" | "fullness" | "shape" => "loop.ask",
         "flush" => "flush, or its refusal; then loop.ask",
         "recall" => "recall; then loop.ask",
         "decode" => "the decode's messages and model events, its tool rounds; then loop.ask",
+        "write" => "state.write, the key and the value written; then loop.ask",
+        "read" => "loop.ask",
         "end" => "no loop.ask: the turn's close records it",
         _ => return None,
     })
 }
 
-/// What a leg whose ask version 2 does not carry leaves.
+/// What a leg whose ask version 3 does not carry leaves.
 pub const NOT_ON_THE_SEAM: &str =
-    "nothing on version 2's seam: an ask of version 1 of the loop contract";
+    "nothing on version 3's seam: an ask of version 1 of the loop contract";
 
 /// The template's first row: the pass opens its turn.
 pub const OPENS: &str = "turn.started: the pass opens its turn, before any event it authors";
@@ -139,10 +142,13 @@ mod tests {
         }
     }
 
-    /// **Each of version 2's asks leaves the contract's events**: one
-    /// `loop.ask` for every answered ask, after a flush's, a recall's or a
-    /// decode's own; `end` none, the close recording it; an ask of version
-    /// 1 nothing on the seam.
+    /// **Each of version 3's asks leaves the contract's events**: one
+    /// `loop.ask` for every answered ask, after a flush's, a recall's, a
+    /// decode's or a write's own, a read's alone; `end` none, the close
+    /// recording it; an ask of version 1 nothing on the seam.
+    ///
+    /// Perturbation: give `write` no `state.write`, and the template says a
+    /// write leaves the answered ask alone.
     ///
     /// Perturbation: give `end` a `loop.ask`, and the template says the
     /// close's ask is recorded as an answered one.
@@ -159,6 +165,8 @@ mod tests {
         assert!(events_of("flush").unwrap().starts_with("flush"));
         assert!(events_of("recall").unwrap().starts_with("recall"));
         assert!(events_of("decode").unwrap().contains("model events"));
+        assert!(events_of("write").unwrap().starts_with("state.write"));
+        assert_eq!(events_of("read"), Some("loop.ask"));
         for ask in crate::store::loop_object::ASKS_VERSION_1 {
             assert_eq!(events_of(ask), None, "{ask}");
         }

@@ -40,7 +40,8 @@ fn refused<T>(why: impl Into<String>) -> Result<T, Refused> {
 }
 
 /// **The board's end rule, in one place** (Spec 6.3): on today's seam,
-/// version 2 of the loop contract (`weaver-loop/2`), every pass reaches
+/// version 3 of the loop contract (`weaver-loop/3`), as on version 2's,
+/// every pass reaches
 /// `end` or `refuse`. What a file's text shows of that is that some object
 /// reaches `end`, an object reaching it where one of its legs names that
 /// ask; more than one may, since a decision's branch may end the pass in
@@ -52,7 +53,7 @@ pub fn end_rule(objects: &[(&str, &Card)]) -> Result<(), Refused> {
         Ok(())
     } else {
         refused(
-            "No object reaches end: on today's seam, version 2 of the loop contract, every pass ends with end or refuse, and no object's leg names end.",
+            "No object reaches end: on today's seam, version 3 of the loop contract, every pass ends with end or refuse, and no object's leg names end.",
         )
     }
 }
@@ -116,7 +117,7 @@ pub fn assemble(objects: &[LoopObject]) -> Result<String, Refused> {
         // answer of 2026-12-03), named so, and nothing is migrated.
         if object.card.contract_version() == 1 {
             return refused(format!(
-                "The object {} version {} is written for version 1 of the loop contract: a leg names {}, which version 2 does not have. Save a new version of it for version 2.",
+                "The object {} version {} is written for version 1 of the loop contract: a leg names {}, which versions 2 and 3 do not have. Save a new version of it without that ask.",
                 object.name,
                 object.version,
                 object
@@ -375,7 +376,7 @@ mod tests {
         );
     }
 
-    /// **Every pass reaches end or refuse** on today's seam, version 2 of
+    /// **Every pass reaches end or refuse** on today's seam, version 3 of
     /// the loop contract, in one function: a list where no object reaches
     /// `end` is refused, and one where two may, a branch in each, is
     /// assembled, since the file calls no object once the pass has ended.
@@ -398,7 +399,7 @@ mod tests {
 
     /// **An object written for version 1 of the loop contract is not
     /// assembled** (the Planner's answer of 2026-12-03): refused naming the
-    /// version, the object and the asks version 2 does not have, before any
+    /// version, the object and the asks versions 2 and 3 do not have, before any
     /// other check of it, and nothing is migrated.
     ///
     /// Perturbation: drop the version check, and the stored card is refused
@@ -424,7 +425,7 @@ mod tests {
         let refused = assemble(&[room(), old]).unwrap_err().0;
         assert_eq!(
             refused,
-            "The object put_turn version 1 is written for version 1 of the loop contract: a leg names turn and turn_context, which version 2 does not have. Save a new version of it for version 2."
+            "The object put_turn version 1 is written for version 1 of the loop contract: a leg names turn and turn_context, which versions 2 and 3 do not have. Save a new version of it without that ask."
         );
     }
 

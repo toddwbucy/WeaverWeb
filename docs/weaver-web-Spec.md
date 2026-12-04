@@ -6046,9 +6046,12 @@ update, a delete and a truncate refused by trigger:
   per leg, from 1 to 64, its five members split by tabs in the order condition, verb,
   noun, ask, keeps entry, every line ended by a line feed. Each member and each end is
   1 to 256 bytes with no control character and no space at either end, and each ask is
-  one of the loop contract's closed list on today's seam, version 2 (`weaver-loop/2`,
-  at WeaverAgent `7926684e`, the merge of its pull request 717): `seated`,
-  `first_turn`, `fullness`, `flush`, `recall`, `shape`, `decode` and `end`. The frame
+  one of the loop contract's closed list on today's seam, version 3 (`weaver-loop/3`,
+  at WeaverAgent `cffb87ef`, the merge of its pull request 726): `seated`,
+  `first_turn`, `fullness`, `flush`, `recall`, `shape`, `decode`, `write`, `read` and
+  `end`. **A card naming `write` or `read`**, rows 8 and 9, which version 3 added, is
+  written for version 3; one naming neither, and no ask of version 1, is version 2's,
+  and runs under version 3 unchanged. The frame
   `refuse`, which ends a pass too, is no ask, so no leg names it. The store writes the
   card from its parts and refuses any text it would not write, so a card has one
   spelling; at most 16 KiB. **A card stored under version 1** (`weaver-loop/1`, whose
@@ -6078,7 +6081,7 @@ test <n> bytes`, never a text or a leg's members.
 **A drawn card** (`src/store/loop_sketch.rs`, `src/surfaces/loop_sketch.rs`, migration
 `0049`; act J3, child 1). Drawing an object declares its card first: its flow symbol,
 its two ends and its legs, each leg one ask and one return with a condition, a verb, a
-noun and what it keeps, the asks version 2's list. An object version needs its Python
+noun and what it keeps, the asks version 3's list, which the drawing form names. An object version needs its Python
 and its test, so a card drawn before them is a row of its own, `loop_sketch`, one row
 per version of a name, by its `dr-` identity, append only by trigger, its card in the
 object's own grammar (above), its digest checked by the schema. A decision is drawn and
@@ -6202,7 +6205,7 @@ the object's latest version's test, a pass landing on the board with it selected
 under the objects table: a plain form to `POST /agents/{agent}/loop/assemble` with the
 loop's head version read and the names in the board's order, the assembly's objects in
 calling order and then the objects it does not name, each whose latest version has
-passed its test and whose card is version 2's, the order the operator's to edit; the
+passed its test and whose card is version 2's or version 3's, the order the operator's to edit; the
 names left out for no pass are named under it, and apart from them the names whose
 latest card was written for version 1, which Assemble refuses passed or not. The route takes each name's latest version, as on the panes. The board's
 script replaces the composer's tie and the strip's tab links with the panel on a
@@ -6223,10 +6226,11 @@ drawn card selected it is that item's legs alone, the object's selected version'
 row is a leg's condition and ask, the events the ask leaves and what the leg keeps,
 between the turn's opening, `turn.started`, and its close, `turn.closed`. **The events are
 the loop contract's** (`weaver-harness-loop-contract` sections 2.2 and 3.3, at WeaverAgent
-`7926684e`): `seated`, `first_turn`, `fullness` and `shape` one `loop.ask`; `flush` its
-flush or refusal, then `loop.ask`; `recall` its recall, then `loop.ask`; `decode` the
-decode's messages and model events and its tool rounds, then `loop.ask`; `end` no
-`loop.ask`, the turn's close recording it; an ask of version 1 nothing on version 2's
+`cffb87ef`): `seated`, `first_turn`, `fullness`, `shape` and `read` one `loop.ask`;
+`flush` its flush or refusal, then `loop.ask`; `recall` its recall, then `loop.ask`;
+`decode` the decode's messages and model events and its tool rounds, then `loop.ask`;
+`write` one `state.write`, the key and the value written, then `loop.ask`; `end` no
+`loop.ask`, the turn's close recording it; an ask of version 1 nothing on version 3's
 seam. It says it is a template and not a record: a leg runs where its condition holds,
 and a pass that halts or breaks leaves less. It stands first in the selection's region
 (`#picked`), so the board's script replaces it with the panel. **A mark in a panel's cell
@@ -6284,7 +6288,8 @@ Planner's rider of 2026-12-03), by a static scan of the Python's text: it define
 <name>(board, text):` at a line's start, and the asks it makes, each a call of the
 board's method of that name or of `board.ask` whose first argument is that one string
 literal alone, whitespace allowed between the tokens as Python allows it, and
-`board.turn`, which makes two asks, `decode` and `end`, as version 2's board does, are
+`board.turn`, which makes two asks, `decode` and `end`, as the board of versions 2 and 3
+does, are
 the asks its legs name, none missing and none extra; a `board.ask` whose first argument is
 anything else is refused, since the scan cannot read it, and so is a `board.ask` naming
 `end`, which the board's `ask` refuses (a pass ends through `board.end` or
@@ -6322,12 +6327,17 @@ so holds the version, and the server's config names none. **An object whose curr
 hashes have no passed test is not assembled**, and neither is one whose leg names an ask
 outside the loop contract's closed list. **An object written for version 1 of the loop
 contract is not assembled**: Assemble refuses it, 422, naming the object, its version
-and the asks version 2 does not have, and the objects pane marks it "Written for version
-1 of the loop contract" (the Planner's answer of 2026-12-03). A head assembled before
-version 2 still draws the objects it was assembled from, and the grid's panel of such an
-object carries the same mark in the same words (the Planner's answer of 2026-12-04). A
-new version of it,
-written for version 2, is saved as any object is. That the operator read the test, which Claude
+and the asks versions 2 and 3 do not have, and the objects pane marks it "Written for
+version 1 of the loop contract" (the Planner's answer of 2026-12-03). A head assembled
+before version 2 still draws the objects it was assembled from, and the grid's panel of
+such an object carries the same mark in the same words (the Planner's answer of
+2026-12-04). A new version of it, without that ask, is saved as any object is. **An object
+written for version 3 is assembled**, and the objects pane and the grid's panel mark it
+in the same words: "Written for version 3 of the loop contract: a leg names write or
+read. It needs an agent whose loop runner is at weaver-loop/3; an agent on an older carry
+refuses it at load." Weaver Web cannot see an agent's runner version, since the `hello`
+passes between the agent's runner and its relay, so the mark says what the load will
+check (the Planner's answer of 2026-12-04). That the operator read the test, which Claude
 Code wrote too, is a mark and blocks nothing.
 
 **The assembler** is Weaver Web's, written in Rust. It builds the one loop file in a
@@ -6344,8 +6354,8 @@ fixed template, **the same objects in the same order giving the same bytes**:
   function itself, never with two leading underscores, so two objects cannot collide;
   an object's constants live inside its function; and it never edits an object's own
   text.
-- **One end rule, in one place.** On today's seam, version 2 of the loop contract
-  (`weaver-loop/2`), every pass reaches `end` or `refuse`. What a file's text shows of
+- **One end rule, in one place.** On today's seam, version 3 of the loop contract
+  (`weaver-loop/3`), as on version 2's, every pass reaches `end` or `refuse`. What a file's text shows of
   that is that some object reaches `end`, an object reaching it where one of its legs
   names that ask, so a list where none does is refused. More than one object may reach
   it, since a decision's branch may end the pass in either and the file calls no object
@@ -6419,7 +6429,8 @@ identity in calling order.
 shows the model running, WeaverAgent and a basic loop running, and the gate operating,
 and its state holds only a short, generic system prompt installed at setup. It manages no
 context and keeps nothing else in state, since both are the operator's choices. It is
-the one-line loop, WeaverAgent's `loop-runner/default-wires.py` since its `7926684e`:
+the one-line loop, WeaverAgent's `loop-runner/default-wires.py` since its `7926684e`,
+unchanged at `cffb87ef`:
 one `board.turn` of the turn's text, a decode and the end. Weaver Web's copy of it is the
 first draft below.
 
@@ -6444,7 +6455,8 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    saved for this agent. The text below is the default loop every new agent is laid
    with, WeaverAgent's one-line loop, offered as a first draft; it is not saved until you
    save it." It is the file `tests/fixtures/default-wires.py`, WeaverAgent's
-   `loop-runner/default-wires.py` at `7926684e` byte for byte, pinned by its sha256, and
+   `loop-runner/default-wires.py` at `7926684e` byte for byte, the same file at
+   `cffb87ef`, pinned by its sha256, and
    the binary serves it from that file. **Beside the stored
    digest, one sentence says what a save does not do**: "A saved loop is kept in
    Weaver Web and is not on the appliance until it is installed. An install changes no
@@ -10916,8 +10928,9 @@ a local address, through the same seam that sets the API's base.
 | an object's tests are said with each test's Python and time, the last test said as the pass only where it passed (section 6.3) | perturbation in `src/loop_object_surface_tests.rs`, `an_objects_tests_are_said_with_each_ones_python`: take the last test as the pass where the two share their time, and a failure in the pass's millisecond is said as a pass (measured 2026-12-03) |
 | an object's pass is recorded only against its own files, and a pass is exit 0 (section 6.3) | perturbations in `src/store/loop_object_tests.rs`, `a_test_is_recorded_only_against_its_versions_files`: drop migration `0047`'s insert trigger, and a row naming a test digest not the version's lands; and in `src/loop_object_surface_tests.rs`, `an_objects_pass_is_recorded_only_against_its_own_files`: record the runner's answer without comparing its digests to the version's, and the test of other bytes reaches the insert, answered 500 by the trigger and not 409 (each measured 2026-12-03) |
 | the same objects in the same order assemble the same bytes, the file naming each object version's hash, and an assembled file runs as a wire file that stops calling objects once the pass has ended (section 6.3) | perturbations in `src/store/loop_assembly.rs`, `the_same_objects_in_the_same_order_give_the_same_bytes`: leave the object versions' hashes out of the docstring, and two lists differing only in a keeps entry give the same bytes; `what_the_file_needs_of_each_object_is_checked`: skip the top-level check, and an object holding a constant at its top level assembles; and in `src/wire_test_tests.rs`, `an_assembled_file_runs_as_a_wire_file`, three objects assembled and run by the runner against the pre-push check's stand-in: write `on_turn` without its `board.ended` check, and the object after the turn asks and raises (each measured 2026-12-03) |
-| every pass reaches end or refuse on today's seam, version 2, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `every_pass_reaches_end_or_refuse`: have `end_rule` pass every list, and a list of the room's object alone assembles (measured 2026-12-03) |
+| every pass reaches end or refuse on today's seam, version 3 as version 2, in one function (section 6.3) | perturbation in `src/store/loop_assembly.rs`, `every_pass_reaches_end_or_refuse`: have `end_rule` pass every list, and a list of the room's object alone assembles (measured 2026-12-03) |
 | an object written for version 1 of the loop contract is marked and never assembled, nothing migrated (section 6.3) | perturbations: in `src/store/loop_assembly.rs`, `an_object_written_for_version_1_is_not_assembled`: drop the version check, and the refusal is the list's, the version unnamed; in `src/store/loop_object.rs`, `a_version_1_card_reads_back_and_is_never_written`: take version 1's asks at `Card::check` too, and a new card naming `turn` is saved; in `src/loop_assemble_tests.rs`, `an_object_stored_for_version_1_is_marked_and_not_assembled`: drop the pane's mark, and the page says nothing of the version (each measured 2026-12-03; the pane read at `/loop/panes` since J2, measured again 2026-12-04); in `src/loop_grid_tests.rs`, `a_version_1_object_on_the_board_carries_the_mark_in_its_panel`: draw no mark in the grid's panel, and the version 1 object's panel says nothing of the version |
+| a card naming `write` or `read` is written for version 3, one naming a version 1 ask for version 1, any other for version 2; an object written for version 3 is assembled, and the objects pane and the grid's panel mark it as needing an agent whose loop runner is at `weaver-loop/3` (section 6.3) | perturbations: in `src/store/loop_object.rs`, `a_card_naming_write_or_read_is_version_3`: drop version 3's asks from the version's reading, and a card naming `read` reads as version 2; in `src/loop_assemble_tests.rs`, `an_object_written_for_version_3_is_assembled_and_marked`: the same, and neither the pane nor the panel says what agent it needs; have the assembler take version 2 alone, and the order is refused (each measured 2026-12-04) |
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
 | Claude Code's strip stands on the Loop page's grid only where the switch is on, its five forms posting to Claude Code's own routes for a person holding the admin grant, the switch off said and its reason for any other, a page's load asking nothing, today's panes holding no strip (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the forms whatever the admin grant, and a grant holder without it is offered them; draw them whatever the switch, and the page with the switch off holds them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-04) |
@@ -10940,14 +10953,14 @@ a local address, through the same seam that sets the API's base.
 | a move keeps the name's place, the last appended standing whatever the clock, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the board bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the board stands the name at its first place; read by the time, and a row ahead of the clock stands over a later move; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
 | an operator's move answers 204 to htmx and 303 otherwise, and the board then draws the row at its place with a line from each end it declares that the board draws, and no line where an end names nothing it draws; the script's hooks an operator's alone; the move's refusals in a save's order, a grant refusal one record and a malformed form or a name nothing on the board bears none (section 6.3) | perturbations in `src/loop_place_surface_tests.rs`, `a_move_places_the_item_and_the_board_draws_it_there`: draw a placed row on its fixed row, and its centre is not its place; answer htmx 303, and the script's move is not 204; `the_boards_hooks_for_a_move_are_an_operators_alone`: name the move's address whatever the grant, and the observer's drawing carries it; `a_move_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the move's transaction, with no refusal record; drop the route's check of the name, and the refusal leaves a record. In `src/surfaces/loop_board.rs`, `a_placed_row_is_drawn_at_its_place_with_its_lines`: anchor a row's end at the row itself, and its line does not reach the row it names (each measured 2026-12-04) |
 | a selection ties the strip's send to the selected object's or drawn card's card, which a send carries first in the run's context under its name, and a send with a name and no card, or a card and no name, is refused with no ask; the selected item's panel saves Claude Code's drafts as it with its card and the head's version, landing the object selected and drawn unassembled with its Test, and a passed test brings it into the Assemble form in the board's order; the save and Test stand for a person holding `operator` and the admin grant with the switch on, Assemble for `operator` whatever the switch (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_selection_ties_the_strips_send_to_its_card`: leave the card out of the composer, and the tie carries no card; `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: answer an object's save 303 to the board with nothing selected, and the save does not land on its panel; let Assemble take every head whether its test passed, and the untested object is not left out; `the_drafts_save_test_and_assemble_stand_by_grant`: offer the save whatever the admin grant, and the operator without it is offered a save its asks would refuse; carry the panel's own version rather than the latest's, and the save is stale; run Test on the panel's version, and the later version is never tested from it. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the tie out of what a selection replaces, and its line is missing. In `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
-| the right column draws one turn's trace template first in the selection's region, for every grant holder: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order; draw the template outside `#picked`, and the page holds it outside the region a selection replaces. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask (each measured 2026-12-04) |
+| the right column draws one turn's trace template first in the selection's region, for every grant holder: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order; draw the template outside `#picked`, and the page holds it outside the region a selection replaces. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask; give `write` no `state.write`, and a write reads as leaving the answered ask alone (each measured 2026-12-04) |
 | a placed row's words stand clear of the staged parts' boxes and the board's own words, and a row nobody has moved passes over a row a placed card stands on or a placed card's line crosses, up to four, keeping its own where none is clear; a mark in a panel's cell wraps inside the right column (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `a_placed_rows_words_stand_clear_of_the_parts`: draw a placed row's words at its centre, and its ends cross the decoder's box; `a_free_row_stands_clear_of_a_placed_cards_line`: give each free row its index, and the card's name lies on the placed card's line; where no row is clear, take the last one passed over, and the card runs down the board. In `src/loop_template_tests.rs`, `a_mark_in_a_panels_cell_wraps_inside_the_column`: drop the rule, and the mark keeps every pill's `nowrap` (each measured 2026-12-04) |
 | a row placed near the board's top or left edge stands whole inside the drawing, whose origin moves past it (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `a_row_placed_at_the_edge_is_held_whole_in_the_drawing`: keep the origin at 0, and the row's top and its words stand outside the view box (measured 2026-12-04) |
 | a selection keeps the strip's tab: on Talk to the agent's tab each link selecting an object or a drawn card, on the board and in the table, carries `strip=talk` (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `a_selection_keeps_the_strips_tab`: build the links from the page's address alone, and the Talk tab's links name Claude Code's (measured 2026-12-04) |
 | a later version of an assembled object, selected by its save or its passed test, reads as itself, its own panel, Test and template, the board marking its name's row, the assembly's version (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `a_later_version_selected_reads_as_itself`: find the selection among the board's rows alone, and the page says no object on the board has its identity (measured 2026-12-04) |
 | Assemble's order leaves out a name whose latest card was written for version 1, passed or not, and names it apart (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `assemble_leaves_a_version_1_card_out_and_says_why`: take a passed head whatever its card's version, and the version 1 card stands in the order Assemble refuses (measured 2026-12-04) |
 | a written card's legs hold no bar character, which the forms split a leg's members on, and a stored card reads back whatever it holds (section 6.3) | perturbation in `src/store/loop_object.rs`, `a_written_cards_legs_hold_no_bar`: drop the check, and a keeps entry holding a bar is written (measured 2026-12-04) |
-| the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
+| the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, the same file at `cffb87ef`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |
 | a reload asks `load` only after `unload` exits 0 (section 6.3) | perturbation in `src/loop_tests.rs`, `a_reload_asks_load_only_after_unload_exits_0`, against the real listener and a fake admin-con at the frame level: ask `load` after any answer, and an `unload` refused is followed by a `load` frame; say a step's refusal by its kind alone, and the refused `load` names no member (measured 2026-12-01) |

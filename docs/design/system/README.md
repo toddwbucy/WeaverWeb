@@ -70,9 +70,9 @@ The Loop page is the one surface with a grid of its own (`components/LoopPage`, 
 - a left column of boxes;
 - the board, the only region that pans and zooms (`components/Board`);
 - a bottom strip;
-- a right column.
+- the objects and the panel, two side columns on the right.
 
-A box there is drawn as a pane, its header the pane's header, and it folds to that header. Under 1100px its side columns open as drawers over the board's edge, the one place a region overlaps another. At 760px the page is one column, as every page is.
+A box there is drawn as a pane, its header the pane's header, and it folds to that header. Each side column, the left column, the objects and the panel, folds whole to a 44px rail, and each column resizes by the 16px gap beside it. Where the page is narrower than its wide grid, each side column is its rail and opens as a drawer over the board's edge, the one place a region overlaps another, and the Claude column is the bottom strip. At 760px the page is one column, as every page is.
 
 ## Navigation across the eight stages
 

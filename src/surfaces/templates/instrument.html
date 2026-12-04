@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}weaver-web{% endblock %}</title>
   <link rel="stylesheet" href="/assets/surfaces/instrument.css">
+  {#- A page's own stylesheet after the shared one, where it draws a
+      browser's kept layout (the Loop page's columns). -#}
+  {% block head %}{% endblock %}
   {#- **A refusal is drawn at its own status** (Spec 2.8): a 401 to a
       re-fetched fragment is swapped in, so an ended session's banners go
       and its sign-in notice shows; so are 400, 403, 404, 409 and 503, so

@@ -15,6 +15,7 @@ pub mod alerts;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;
+pub mod columns;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -32,6 +33,7 @@ pub mod loop_grid;
 pub mod loop_install;
 pub mod loop_object;
 pub mod loop_page;
+pub mod loop_parts;
 pub mod loop_place;
 pub mod loop_sketch;
 pub mod loop_template;
@@ -141,6 +143,9 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .merge(record::routes(policy))
         .route("/sign-out", post(gate::sign_out))
         .route("/theme", post(theme::set))
+        .route("/loop/columns", post(columns::set))
+        .route("/loop/columns.css", get(columns::stylesheet))
+        .route("/assets/surfaces/columns.js", get(columns_module))
         .route("/build-status", post(build_status::set))
         .route("/assets/surfaces/instrument.css", get(stylesheet))
         .route("/assets/surfaces/htmx.min.js", get(htmx))
@@ -243,6 +248,18 @@ async fn board_module() -> impl IntoResponse {
     )
 }
 
+/// **The Loop page's columns module** (Spec 6.3; the unified design's
+/// child 3), one hand-written file vendored into the binary: the gaps'
+/// drag and keys, which resize and fold the side columns and resize the
+/// Claude column, each change posted to `POST /loop/columns`.
+async fn columns_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/columns.js"),
+    )
+}
+
 /// **The vendored htmx, served from the surfaces' own route** (Spec 2.14):
 /// the availability fragments are re-fetched by its `hx-trigger`, no
 /// inline script, under the script policy above.
@@ -330,7 +347,7 @@ pub(crate) fn assert_framed(page: &str) {
 /// by**, which draw nothing of their own. Every other class a page names is
 /// one the stylesheet draws ([`census`]).
 #[cfg(test)]
-pub(crate) const HOOK_CLASSES: [&str; 23] = [
+pub(crate) const HOOK_CLASSES: [&str; 22] = [
     "back",
     "choice",
     "draw-said",
@@ -340,7 +357,6 @@ pub(crate) const HOOK_CLASSES: [&str; 23] = [
     "legs",
     "loop",
     "next",
-    "objects",
     "others",
     "parts",
     "refusal",

@@ -5912,24 +5912,86 @@ Install and Read back (the loop's carry, child 4), and so is saving a draft of C
 Code's as a version, the page's From a draft pane where Claude Code's switch is on
 (child 6).
 
-**The page as ratified has five regions**, with only the board panning and zooming:
+**The page has five regions**, with only the board panning and zooming, in the unified
+design's LoopWide pattern (the Planner's drawing of 2026-12-04): build on the left, the
+board in the middle, read and talk on the right.
 
 - **The head** runs across the top: the agent's name, the maintenance mark, the tuple's
-  chips, Run end to end, and Apply and reload, which is an unload and a load until two
-  reloads exist (WeaverAgent #685).
-- **The left column** holds three boxes, each folding to its header, in this order: the
-  deployment record as Confirm locked it, read only; the system prompt's box; and the
-  pieces, the staged parts and the flow symbols to draw with.
+  chips and Run end to end.
+- **The left column** holds four boxes, each folding to its header, in this order: the
+  pieces, the staged parts and the flow symbols to draw with; **Build**, the loop's three
+  verbs in their order, Assemble, Apply and Reload, Reload an unload and a load until two
+  reloads exist (WeaverAgent #685), numbered, a button a line and nothing else, a disabled
+  verb with its reason in one short line (Todd's walk of 2026-12-04: "the only thing in
+  there is to reload your agent"; what each verb does is the operator's documentation,
+  `README.md`); the system prompt's box; and the deployment record as Confirm locked it,
+  read only.
 - **The board** fills the middle. It draws the loop as a frame, the gate the door on its
   edge, and the staged parts and the objects inside it, the decoder one station the loop
   may visit once, several times or not at all. The trace runs along the frame's foot as
   the harness's own work, and what state holds is teed off it. A staged part is drawn
   with double side bars and state as a cylinder; an object is a line with its flow
-  symbol on it.
-- **The bottom strip** has two tabs: Claude Code, which writes each object and its test,
-  and Talk to the agent, the test prompt through the gate.
-- **The right column** holds the per-turn trace template, what one turn will leave on
-  the trace, and under it the panel of whatever is selected.
+  symbol on it. **Under it, one turn's timeline**: what one turn will leave on the trace,
+  between the turn's start and its close.
+- **The objects and the panel** stand on the right as two columns: the objects table
+  (400px by default) and, beside it, the panel of whatever is selected. **The panel keeps
+  the template's width** (Todd's walk of 2026-12-04, "most of the content on the right in
+  unreadable"): its floor and its default are 480px. A staged part's facts are
+  two columns, never three: each label beside its value, where it is read from a caption
+  under the value, the value's column at least 260px in the panel's 480px; in a panel
+  under 420px each label stands over its value.
+- **The Claude column** has two tabs: Claude Code, which writes each object and its
+  test, and Talk to the agent, the test prompt through the gate. On a wide screen it
+  stands at full height and at least 892px, so a line holds 80 characters of the
+  `terminal` type; at the laptop width it is the bottom strip under the board.
+
+**Folding, resizing and the bands** (the unified design's child 3, 2026-12-04;
+`src/surfaces/columns.rs`, `assets/surfaces/columns.js`). **Each side column folds whole**
+(Todd's walk of 2026-12-04, "the columns themselves are supposed to fold"): Build, the
+objects and the panel each fold to a 44px rail its column's height, the word open, a count
+on an ink badge (Build's verbs offered, the board's objects, one where something is
+selected) and the column's name set vertically, by a plain form at its head; the rail's
+own form opens it. The board and the Claude column never fold. **Each column resizes** by
+the 16px gap beside it, the board giving or taking the difference: a gap is a focusable
+separator naming its column, showing nothing at rest and, under the pointer, focused or
+held, a 2px `ring` line its height, a resize cursor and its word mark ("Resize Build").
+The served script `columns.js` drags a gap; dragging a side column more than 48px under
+its floor folds it, and dragging the gap beside a rail outward opens it at its floor; the
+arrows move a focused gap 16px, never folding, and Home or a double-click puts the
+column's default back. **The floors**: Build and the objects 360px, the panel 480px, the
+Claude column 892px, the board 1200px; each column has a ceiling (960, 960, 1200 and
+1600px), and a text column's lines stay under 760px whatever its width. **Kept between
+visits in one cookie** of the browser's own, `__Host-weaver_columns` (`Secure`,
+`HttpOnly`, `SameSite=Strict`, a year, naming no person), holding each kept width and fold:
+the one write, `POST /loop/columns`, takes a width, a fold or an opening of a side column,
+or a reset of one column or all, each held to its bounds and anything else refused 400
+with nothing kept; `columns.js` posts it through htmx (204) and the fold and open forms
+post it with no script (303 back to the Loop page they name, any other address sending
+the browser to the Agents list). **The server draws it**: `GET /loop/columns.css`, never
+cached, answers the kept widths as four custom properties on the layout grid,
+`--loop-left-w`, `--loop-objects-w`, `--loop-panel-w` and `--claude-w`, which the Loop page
+links after the shared stylesheet, so no width enters a `style` attribute; and the page
+draws the kept folds as its own classes. A page with no script keeps the kept widths, the
+fold and open forms, and gaps that stand still. **The bands are measured against the
+page's width and what its folds give back**: a folded objects column gives back 316px
+(its floor less the rail) and a folded panel 436px, so a fold lowers each band by what it
+gave, and each band counts the four gaps:
+
+| Page width and what the folds give back | Build | Objects and panel | Claude |
+|---|---|---|---|
+| 3356px and wider (360 + 1200 + 360 + 480 + 892 + 4 x 16) | as kept, between its floor and its kept width, or its rail | as kept, each between its floor and its kept width, or its rail; the board the rest, never under 1200px | as kept, from 892px, at full height |
+| 3040px to 3355px (44 in Build's place) | its rail by width, opening over the board's edge, not kept | as above | as above |
+| under 3040px, the laptop pattern | its rail and a drawer over the board's edge | each its rail and a drawer over the board's edge | the bottom strip |
+
+So the Claude column stands at full height from 2724px with the objects folded, from
+2604px with the panel folded, and from 2288px with both: at 2560px with all three side
+columns folded the page draws three rails, a 1472px board and the 892px Claude column. A
+drawer covers the board's row alone, so the timeline and the strip stay clear of it. At
+760px the page is one column, as before, the rails and gaps gone. The side columns' tracks
+are each held between the floor and the kept width, so where a window cannot hold every
+kept width the side columns give way toward their floors before the board goes under
+1200px. **No terminal is told of a width**: Claude Code runs as a batch run with piped
+streams, and its answers are HTML that reflows at any width.
 
 With the board, the tab named Build becomes Loop and opens the agent's own loop page, for a person holding a role on the agent; for any other person it opens the build page, since the Loop page would answer them 404. The
 server draws the board as SVG, so it reads with no script; one served script, `board.js`,
@@ -5947,14 +6009,17 @@ stub. On this page an admin reading an agent whose setup is paired sees the setu
 in the rail, the Loop tab marked; anyone else sees the stage's mark alone. **The head**
 names the agent, its maintenance mark (in maintenance where the register row says
 `unloaded`, live where it names another state, and that the state was never read where it
-names none), the tuple's chips, Run end to end drawn disabled with its reason, and Apply
-and reload, a form posting to today's reload route, offered or disabled with its reason
-as today's reload pane is. **The left column** holds the deployment record as Confirm
-locked it, read from the agent's latest confirmed setup, so a `replace box` setup begun
+names none), the tuple's chips, and Run end to end drawn disabled with its reason. **The
+left column** holds the pieces, the three staged parts and the three symbols as swatches;
+**Build**, its three verbs numbered in their order, a button a line, each offered or
+disabled by today's panes' conditions with the reason in one short line of its own
+(`loop_grid::short_why`, at most 36 characters, so it holds one line at Build's floor):
+Assemble (act J3, below) for a person holding `operator`, Apply, a form posting today's
+Install of the saved head (section 7.4) by the Install pane's own conditions, and Reload,
+a form posting to today's reload route by the reload pane's; the system prompt's box, read only, saying the prompt arrives with WeaverAgent's
+act 5; and the deployment record as Confirm locked it, read from the agent's latest confirmed setup, so a `replace box` setup begun
 since and still open hides no record, for a person holding the admin grant, as the setup pages are (who else may
-read it is IAM's, later); the system prompt's box, read only, saying the prompt arrives
-with WeaverAgent's act 5; and the pieces, the three staged parts and the three symbols as
-swatches. **The board** is laid out by the server, a fixed layout computed from the
+read it is IAM's, later). **The board** is laid out by the server, a fixed layout computed from the
 objects alone, so the same objects give the same drawing, a row a person has moved standing
 at its stored place (act J3, below):
 the loop's frame, the gate a staged part across its left edge, the decoder and state
@@ -5970,23 +6035,45 @@ in words and no line, since no connection the card does not declare is drawn (a 
 row's lines to the other parts are act J3's, below). An object
 with no passed test is drawn untested (no assembled object lacks one today, by migration
 `0048`). A head saved as text is drawn as the frame and the staged parts with one line
-saying the loop was saved as text, any saved object drawn below it unassembled, and with
-no loop saved the line says so. **Each object is a link** carrying the query member
-`object` with its `ob-` identity, so it is selected with no script: the right column then
+saying the loop was saved as text, any saved object drawn unassembled in the rows, and
+with no loop saved the line says so and the default loop is drawn (below). **The line
+stands under the trace line**, centred in the frame, whose width holds it, and its box
+meets no part, line's words, the trace line or drawn row (the Planner's browser check of
+2026-12-04, where it started inside the gate's box and ran into the decoder's). **Each
+object is a link** carrying the query member
+`object` with its `ob-` identity, so it is selected with no script: the panel then
 shows its panel, its version, ends, legs, hash, test and Python in `pre.raw`, under the
 objects table (object and symbol, asks, test); an identity on no object of the board
-selects nothing and says so. **The board's script** (`assets/surfaces/board.js`, served
+selects nothing and says so. **Each staged part is a link too** (Todd's walk of
+2026-12-04, "when I click on the gate icon nothing is selected"): the gate, the decoder,
+state and the trace each carry the query member `part`, exactly one of those four words
+(`surfaces::loop_parts`), and the panel then holds the facts Weaver Web
+has of that part, each beside where it is read from, under the page's one grant check:
+the gate's, the loop contract this build writes against (`weaver-loop/3` at WeaverAgent
+`cffb87ef`), what crosses it (the turn in and the reply out, never the loop's asks) and
+its door as the agent page reads it; the decoder's, the deployment record's decoder,
+adapter and scale, context length, turn context and devices for a person holding the
+admin grant (anyone else told so) and the tuple the agent last reported in `show`;
+state's, the store and the election from the declaration saved under the agent's name,
+or that none is saved, that a write's value crosses the tee whole whatever the election,
+and the system prompt unbuilt until WeaverAgent's act 5; the trace's, what it holds,
+that it stays on the appliance and Weaver Web keeps a window of it, the trace door as
+admin-con last reported it, and a link to the live view. **A fact Weaver Web cannot know
+is said so, never guessed**: the version the agent's loop runner speaks passes inside the
+appliance between the runner and its relay, and no door carries it. A part named
+otherwise selects nothing, and a part wins over an object in the same query; the strip's
+tabs keep the part. **The board's script** (`assets/surfaces/board.js`, served
 at `GET /assets/surfaces/board.js` under `script-src 'self'`, no build step) adds what a
 link cannot. Pan and zoom move the drawing's `viewBox`, so the dot grid moves with it,
 and stay inside the board's view: a drag pans, the wheel and a pinch zoom at the pointer
 and never scroll or zoom the page, the bar's buttons zoom out, in and fit, and in the
-focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, or on
-its row in the objects table, reads the page its link names with a GET and takes the
+focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, on a
+staged part, or on an object's row in the objects table, reads the page its link names with a GET and takes the
 panel and the objects' marks from it, so the view keeps its pan and zoom; where that
 read fails, the link is followed as with no script. A drag's release selects nothing.
 The script's one write is a move (act J3, below); it sends no other request. **The page
-writes the loop by Assemble alone** (act J3, below): its other forms are Apply and
-reload, the strip's asks, a turn (act J4, below), the drawing form and a selected object's
+writes the loop by Assemble alone** (act J3, below): its other forms are Apply, which
+lays the saved head on the appliance and writes no loop, Reload, the strip's asks, a turn (act J4, below), the drawing form and a selected object's
 Test and the save of Claude Code's drafts as it (act J3, below), none of which writes the
 loop, and no form posts the loop's text or a draft as the loop. Today's panes, the wire file, the objects with Test and Assemble and save,
 Install, Read back and Reload, stand at `GET /agents/{agent}/loop/panes`, one plain link
@@ -5998,7 +6085,7 @@ past that is cut to the box with `...` and drawn whole in the line's `title` (th
 Planner's render of 2026-12-03, where `m-00001-of-00002.gguf` ran past both edges). The
 per-turn trace template is act J5's, and drawing and moving on the board act J3's (below).
 
-**The system prompt's box** sits between the deployment record and the pieces. The
+**The system prompt's box** sits between Build and the deployment record. The
 operator drops the prompt's plain text in it. It can be changed only while the agent is
 unloaded, and while the agent is loaded the box is locked and says why. Setting up an
 agent is administrative, so the prompt goes in through admin-con and never the gate, by
@@ -6105,14 +6192,14 @@ and its test, so a card drawn before them is a row of its own, `loop_sketch`, on
 per version of a name, by its `dr-` identity, append only by trigger, its card in the
 object's own grammar (above), its digest checked by the schema. A decision is drawn and
 carded as one object whose branch is inside its Python, as every object's is. **The
-board draws a drawn card** in the row after the objects, or below the board's words where
-no assembly made the head, as its symbol with its ends in words, unnumbered, symbol and
+board draws a drawn card** in the row after the objects, or in the first row where no
+assembly made the head, above the board's words, as its symbol with its ends in words, unnumbered, symbol and
 legs dashed and `no code yet` in its hash's place; the objects table lists it with `no
 code yet` for its test. Each is a link carrying the query member `object` with its `dr-`
 identity, and its panel shows its version, ends, legs, its author and time, and that it
 has no code yet. **A drawn card stands until an object of its name is saved**: from then
 the board's read leaves the name out, and the saved object stands in its place,
-unassembled (act J3, child 3). **The drawing form** stands in the right column for
+unassembled (act J3, child 3). **The drawing form** stands in the panel for
 a person holding `operator` alone: with nothing selected, a new card's (its name free,
 version 0); with a drawn card selected, its next version's (its name fixed); with an
 object selected, none. It is a plain form, its legs written one a line as an object's
@@ -6200,7 +6287,9 @@ stands under another's panel.
 
 **A selection ties Claude Code to its object** (act J3, child 3; section 2.16). Where
 the `claude_code` switch is on and for a person holding the admin grant, selecting an
-object or a drawn card ties the strip's composer to it: the composer says so and carries
+object or a drawn card ties the strip's composer to it: the composer says so, the
+selection riding as a chip above its input (Object or Drawn card, and the name) whose
+removal is a plain link to the page with no selection, so it needs no script, and carries
 the name and the card, the object's latest version's or the drawn card's, in the card's
 own grammar. A send carrying them (`object` and `card`, both or neither, the name by an
 object's rule, else 400 with no ask) gives Claude Code the card first in the run's
@@ -6220,23 +6309,25 @@ passed test selects, shows its own panel, tie and template, and the board marks 
 name's row, which stays the assembly's version in calling order. **Test** (`POST
 /agents/{agent}/loop/objects/{object}/test`) stands in the panel as the save does and runs
 the object's latest version's test, a pass landing on the board with it selected.
-**Assemble stands on the board** for a person holding `operator`, whatever the switch,
-under the objects table: a plain form to `POST /agents/{agent}/loop/assemble` with the
-loop's head version read and the names in the board's order, the assembly's objects in
-calling order and then the objects it does not name, each whose latest version has
-passed its test and whose card is version 2's or version 3's, the order the operator's to edit; the
-names left out for no pass are named under it, and apart from them the names whose
-latest card was written for version 1, which Assemble refuses passed or not. The route takes each name's latest version, as on the panes. The board's
-script replaces the composer's tie and the strip's tab links with the panel on a
-selection, so a send is about the object selected. **A selection keeps the strip's
+**Assemble stands in Build** for a person holding `operator`, whatever the switch, the
+first of its three verbs: a plain form to `POST /agents/{agent}/loop/assemble`, its one
+button, with the loop's head version read and the names in the board's order hidden, the
+assembly's objects in calling order and then the objects it does not name, each whose
+latest version has passed its test and whose card is version 2's or version 3's (Todd's
+walk of 2026-12-04 left the order's field and the names left out to the operator's
+documentation; the objects table and each panel say which names are left out and why).
+Where no name is left, Assemble is disabled with its reason. A latest card written for
+version 1 is left out passed or not, since Assemble refuses it. The route takes each name's latest version, as on the panes. The board's
+script replaces the composer's tie, the strip's tab links and the timeline under the board
+with the panel on a selection, so a send is about the object selected. **A selection keeps the strip's
 tab**: on Talk to the agent's tab, each link selecting an item, on the board and in the
 table, carries `strip=talk`, and so does the drawing's read of the page with nothing
 selected. **A written card's legs hold no `|`**, which the forms that show a card's
 legs split them on, so every card written can be saved again from its form as it
 stands; a stored card reads back whatever it holds.
 
-**One turn's trace template** (`src/surfaces/loop_template.rs`; act J5). The right column
-opens with what one turn leaves on the trace as the cards declare it, derived on the
+**One turn's trace template** (`src/surfaces/loop_template.rs`; act J5). The timeline
+under the board holds what one turn leaves on the trace as the cards declare it, derived on the
 server from the cards alone, with no store change and no ask, for every grant holder.
 With nothing selected it is the assembled loop's, each object's legs in calling order,
 each row naming its object; where no assembly made the head it holds no leg and says
@@ -6251,15 +6342,23 @@ the loop contract's** (`weaver-harness-loop-contract` sections 2.2 and 3.3, at W
 `write` one `state.write`, the key and the value written, then `loop.ask`; `end` no
 `loop.ask`, the turn's close recording it; an ask of version 1 nothing on version 3's
 seam. It says it is a template and not a record: a leg runs where its condition holds,
-and a pass that halts or breaks leaves less. It stands first in the selection's region
-(`#picked`), so the board's script replaces it with the panel. **A mark in a panel's cell
-wraps** inside the right column rather than widening the table past it.
+and a pass that halts or breaks leaves less. It is the timeline under the board, the
+region right after the board's, and the board's script replaces it with the panel on a
+selection. **A mark in a panel's cell
+wraps** inside the panel rather than widening the table past it.
 
-**The Loop page's strip** (act J4, children 1 and 2; sections 2.13 and 2.16). The grid's
-bottom strip has two tabs, Claude Code and Talk to the agent, each a plain link to the
+**The Loop page's strip** (act J4, children 1 and 2; sections 2.13 and 2.16), the Claude
+column of the unified design's LoopWide: a column at full height, at least 892px, where
+the wide grid stands, beside the panel, and the bottom strip under the
+timeline at the laptop width (the bands, above). It has two tabs, Claude Code and Talk to the agent, each a plain link to the
 page carrying the query member `strip` (`strip=talk` for Talk to the agent) and the
 selected object, so a tab is chosen with no script; Claude Code's is shown by default.
-**Claude Code's tab**, where the `claude_code` switch is on and for a person holding the
+**Each tab is marked as what it is**: Claude Code's carries "edits the loop" and, under
+its title, its rule, "Edits this loop's files. Changes reach the agent only through
+Assemble, Apply and Reload."; Talk to the agent's carries the gate's symbol and "through
+the gate", and opens with a band, a test turn mark and "A test chat with" the agent
+"itself, through its gate. Nothing here edits the loop. Every turn lands in the trace.",
+and it carries no chip. **Claude Code's tab**, where the `claude_code` switch is on and for a person holding the
 admin grant, holds the composer, Send (a message and the drafts folder's files to read
 with it), and two rows its answers land in: the run (Read the run, by its `cr-`
 identity) and the drafts folder (Read the file, Run its test, Missing primitives). Each
@@ -6452,6 +6551,18 @@ the one-line loop, WeaverAgent's `loop-runner/default-wires.py` since its `79266
 unchanged at `cffb87ef`:
 one `board.turn` of the turn's text, a decode and the end. Weaver Web's copy of it is the
 first draft below.
+
+**With no loop saved, the board draws it** (Todd's walk of
+2026-12-04) as one object, `on_turn`, the file's own function, a process from the gate
+to the decoder, dashed and said "default loop, not saved", a link carrying `object=default`
+like any object's and never moved; its row heads the objects table. It is a reading of
+the file, computed on each request: its legs are one per ask `loop_object::asks_of` reads
+in it (`board.turn` is a decode then an end), in its docstring's words, and no card,
+object row or place is written for it. Its panel holds the file's name, its hash, its
+ends and legs, its text in `pre.raw`, that it is not the agent's until it is saved, and
+for a person holding `operator` a link to today's panes, where its save stands; one
+turn's template is drawn from the same legs. A saved head, as text or assembled, draws no
+default. Its name is reserved (`loop_object::RESERVED`), so no saved object bears it.
 
 **The page as it stands**, which the checkpoint builds on, follows. The checkpoint's
 acts add their panes to it and state them here.
@@ -6878,6 +6989,26 @@ to: web-an-object-is-selected-by-its-query-member
 ```
 
 ```graph
+node: web-a-staged-part-is-selected-by-its-query-member
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-staged-part-is-selected-by-its-query-member
+```
+
+```graph
+node: web-a-board-with-no-loop-saved-draws-the-default-loop
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-board-with-no-loop-saved-draws-the-default-loop
+```
+
+```graph
 node: web-the-loop-page-writes-the-loop-by-assemble-alone
 kind: assertion
 tag: perturbation
@@ -6885,6 +7016,56 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-loop-page-writes-the-loop-by-assemble-alone
+```
+
+```graph
+node: web-build-holds-the-loops-three-verbs-in-order
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-build-holds-the-loops-three-verbs-in-order
+```
+
+```graph
+node: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
+```
+
+```graph
+node: web-the-loop-pages-columns-are-kept-in-one-cookie-the-server-draws
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-pages-columns-are-kept-in-one-cookie-the-server-draws
+```
+
+```graph
+node: web-the-loop-pages-bands-count-the-gaps
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-loop-pages-bands-count-the-gaps
+```
+
+```graph
+node: web-the-boards-words-meet-nothing-it-draws
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-boards-words-meet-nothing-it-draws
 ```
 
 ```graph
@@ -10957,7 +11138,7 @@ a local address, through the same seam that sets the API's base.
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
 | Claude Code's strip stands on the Loop page's grid only where the switch is on, its five forms posting to Claude Code's own routes for a person holding the admin grant, the switch off said and its reason for any other, a page's load asking nothing, today's panes holding no strip (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the forms whatever the admin grant, and a grant holder without it is offered them; draw them whatever the switch, and the page with the switch off holds them; `a_send_from_the_strip_is_the_panels_send`: the strip's send reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-04) |
-| the strip's tabs are plain links carrying the query member `strip`, Talk to the agent's saying gate-con is not connected and holding no form where none is, each keeping the selected object (section 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strips_tabs_are_links_that_keep_the_selected_object`: read no `strip` member, and the page asked for Talk to the agent shows Claude Code's tab (measured 2026-12-04) |
+| the strip's tabs are plain links carrying the query member `strip`, Talk to the agent's saying gate-con is not connected and holding no form where none is, each keeping the selected object, and each marked as what it is: Claude Code's its rule under its title, Talk to the agent's the gate's symbol, "through the gate" and the band saying it edits nothing, which Claude Code's never holds (section 6.3) | perturbations in `src/loop_strip_tests.rs`, `the_strips_tabs_are_links_that_keep_the_selected_object`: read no `strip` member, and the page asked for Talk to the agent shows Claude Code's tab; draw the band on both tabs, and Claude Code's holds it (each measured 2026-12-04) |
 | Talk to the agent's tab holds the turn's composer, posting to the agent's turn route with its answer in the tab's row, only where the person's grants carry `turn` and gate-con is connected, else says why in the agent page's order, the shared-conversation note only where a second enabled person holds `turn`; a turn from it reaches gate-con with its text, answers a fragment for the row, keeps its text out of both its records and saves no loop (sections 2.13 and 6.3) | perturbations in `src/loop_strip_tests.rs`, `the_talk_tab_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the person's grants, and the observer's page holds the form (`the_talk_tabs_reasons_take_the_agent_pages_order` fails too); draw the shared note whatever the holders, and the lone holder's page carries it; target the agent page's `#turn-answer`, and the composer's answer names a row the tab does not hold. `a_turn_from_the_strip_is_the_agents_turn`: the turn frame, the fragment, the two records without the text, the head unchanged (measured 2026-12-04) |
 | every answer of the strip's asks, and every form an answer offers, lands in its own row the strip holds, a draft's Test answering its pass (sections 2.16 and 6.3) | perturbations in `src/loop_strip_tests.rs`, `every_answer_lands_in_a_row_the_strip_holds`: leave a draft's test targeting the panel's old `#test-answer`, and the run's answer names a row the strip does not hold; point Run its test at `#run-answer`, and its row is not the drafts folder's (each measured 2026-12-04) |
 | the decoder's box holds the model's file name under it, widening to it up to its most and cutting past that with the whole in a `title` (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_decoders_box_holds_the_name_under_it`: keep the box at its least width, and `m-00001-of-00002.gguf` runs past the side bars (measured 2026-12-04) |
@@ -10968,20 +11149,27 @@ a local address, through the same seam that sets the API's base.
 | no object is drawn as a line its card does not declare: only an object from the gate to the decoder, or back, is a line between them (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `no_object_is_drawn_as_a_line_its_card_does_not_declare`: draw every object's legs, and the object to the state carries an arrow onto the decoder (measured 2026-12-03) |
 | a head saved as text is drawn as the frame and the staged parts with its line, and no assembled object, a saved object below the line unassembled (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_text_head_draws_the_frame_and_its_line`: draw no line for a head saved as text, and the board says nothing of why it holds no object (measured 2026-12-03) |
 | the query member `object` selects that object of the board and shows its panel, its legs, hash, test and Python; an identity on no object selects nothing (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_selection_by_query_member_shows_its_panel`: ignore the query, and no panel is shown (measured 2026-12-03) |
+| each staged part, the gate, the decoder, state and the trace, is a link carrying the query member `part`, exactly one of the four words, and its panel holds the facts Weaver Web has of it, each label beside its value with where it is read from under the value, two columns and never three, the loop runner's version said as unknown; a part wins over an object, and the strip's tabs keep it (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_staged_parts_are_selected_by_their_query_member`: ignore the query's `part`, and no part's panel is shown; say the loop runner's version as read, and the gate's panel claims a fact no door carries; draw where a fact is read from as a third column, and the facts are not two columns; and `the_query_names_its_part_exactly` in `src/surfaces/loop_parts.rs`: read any word as a part, and `gates` and `Gate` select one (measured 2026-12-04) |
+| a board with no loop saved draws the default loop as one object, gate to decoder, dashed and said not saved, selectable by `object=default`, its legs read from WeaverAgent's file on each request, writing no object, drawn card, place or loop; a saved head draws none (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `a_board_with_no_loop_saved_draws_the_default_loop`: draw no default with no loop saved, and the board holds no object; draw it whatever the head, and a text head draws it too; and `the_default_card_is_read_from_its_file` in `src/surfaces/loop_parts.rs`, which holds the card to the save's own scan (measured 2026-12-04) |
 | a drawn card's version lands at its name's head plus one before any Python, never changed or removed, its digest its card's, its record naming the version and holding none of its text, the save re-checking the `operator` grant inside its write, and a name an object bears left off the board and refused (section 6.3) | perturbations in `src/store/loop_sketch_tests.rs`, `a_drawn_card_lands_at_its_head_and_reads_back`: drop the head check from the insert, and a save naming a version past the head lands; `a_drawn_card_gives_way_to_an_object_of_its_name`: drop the object check from the save, and the card lands under the object's name; `a_drawn_card_is_never_changed_or_removed`: drop migration `0049`'s row trigger, and the update lands; `a_drawn_cards_save_rechecks_the_operator_grant`: a save after the grant's removal lands nothing (each measured 2026-12-04) |
-| an operator's drawn card is saved from the panel's plain form whatever Claude Code's switch, answered 303 to the board with it selected, drawn dashed with no code yet after the objects or below the board's words, listed in the table, its panel showing its card and its next version's form; the drawing form an operator's alone; the save's refusals in an object save's order, a grant refusal one record and a malformed form or a name an object bears none (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `an_operator_draws_a_card_and_the_board_draws_it_dashed`: draw a drawn card as an object, and the board's row is not dashed; leave the drawn cards out of the board's read, and the page draws nothing; `the_drawing_form_stands_for_an_operator_alone`: offer the form whatever the grant, and the observer's page holds it; `a_drawn_card_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record. In `src/surfaces/loop_board.rs`, `a_drawn_card_takes_its_row_after_the_objects`: start the drawn cards at the first row where nothing is assembled, and the card is drawn over the board's words (each measured 2026-12-04) |
-| the Loop page writes the loop by Assemble alone, no form posting the loop's text or a draft as the loop, its other forms Apply and reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the drawing form, which saves a drawn card and never the loop, with an object on the board Assemble for a person holding `operator`, and with the switch on and an object selected its Test and the drafts' save, which write an object, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_writes_the_loop_by_assemble_alone`: draw today's save form on the grid, and the page holds a form that saves the loop's text (measured 2026-12-03, again 2026-12-04); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
+| an operator's drawn card is saved from the panel's plain form whatever Claude Code's switch, answered 303 to the board with it selected, drawn dashed with no code yet after the objects, above the board's words, listed in the table, its panel showing its card and its next version's form; the drawing form an operator's alone; the save's refusals in an object save's order, a grant refusal one record and a malformed form or a name an object bears none (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `an_operator_draws_a_card_and_the_board_draws_it_dashed`: draw a drawn card as an object, and the board's row is not dashed; leave the drawn cards out of the board's read, and the page draws nothing; `the_drawing_form_stands_for_an_operator_alone`: offer the form whatever the grant, and the observer's page holds it; `a_drawn_card_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record. In `src/surfaces/loop_board.rs`, `a_drawn_card_takes_its_row_after_the_objects`: draw the board's words in the first row between the parts, as before, and the card meets them (each measured 2026-12-04) |
+| the board's words, where no assembly made the head, stand under the trace line and inside the frame, and each line's box meets neither staged part's box, the state's, a line's words, the trace line nor a drawn card's symbol or words, by the layout's own coordinates (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_boards_words_meet_nothing_it_draws`: draw the words in the first row between the parts, as before, and the first line's box meets the decoder's (measured 2026-12-04) |
+| the Loop page writes the loop by Assemble alone, no form posting the loop's text or a draft as the loop, its other forms Build's Apply, which lays the saved head on the appliance, and Reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the drawing form, which saves a drawn card and never the loop, with an object on the board Assemble for a person holding `operator`, and with the switch on and an object selected its Test and the drafts' save, which write an object, beside the columns' six forms (each side column's fold and open), which keep a layout in the browser's cookie, its scripts the site's htmx, the board's module and the columns' module, none inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_writes_the_loop_by_assemble_alone`: draw today's save form on the grid, and the page holds a form that saves the loop's text (measured 2026-12-03, again 2026-12-04); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
+| Build, in the left column after the pieces, holds the loop's three verbs and nothing else, Assemble, Apply and Reload, numbered, each a button on a line of its own, offered or disabled with its reason in one short line: Assemble for a person holding `operator` once an object has passed its test, its version and the board's order hidden; Apply posting today's Install of the saved head by the Install pane's own conditions, its first failing reason beside it; Reload posting today's reload route; every reason Build gives at most 36 characters (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `build_holds_the_loops_three_verbs_and_nothing_else`: offer Apply whatever Install's conditions say, and the page with no loop saved offers it; give Build today's panes' reasons in full, and a reason is longer than one line (each measured 2026-12-04) |
+| the Loop page draws the columns the browser keeps: it links `/loop/columns.css` after the shared stylesheet, so a kept width reaches the grid as a rule and never a `style` attribute; the page carries each kept fold as its class; each of the three side columns, Build, the objects and the panel, has its fold form at its head and its rail with its open form, both going back to the page as it was asked, and its drawer; each of the four gaps is a focusable separator naming the column it resizes; and `columns.js` has one write, htmx posting to `POST /loop/columns`, no other channel and nothing stored in the browser, a drag under a floor folding only a column that folds, the arrows moving a gap a step, Home and a double-click resetting it (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_loop_page_draws_the_columns_the_browser_keeps`: draw the page's class without the kept folds, and the page asked with all three folded draws none; in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: let the Claude column fold, and its line is missing (each measured 2026-12-04) |
+| the Loop page's columns are kept in one cookie, `__Host-weaver_columns`, read member by member, four widths and three folds, each width held to its column's floor and ceiling; its one write applies a width, a fold or an opening of a side column, or a reset, and refuses any other, 400 with nothing kept, answering htmx 204 and a form 303 to the Loop page it names and to the Agents list for any other address; `GET /loop/columns.css` draws the kept widths as four custom properties (section 6.3) | perturbations in `src/surfaces/columns.rs`, `the_cookie_is_read_within_each_columns_bounds`: read a width as given, and `l10` draws a left column of 10px; `a_write_applies_one_change_and_refuses_any_other`: take any word as a fold, and `fold=claude` folds a column; `a_form_goes_back_to_a_loop_page_alone`: keep any address, and `//elsewhere` is kept (each measured 2026-12-04) |
+| the Loop page's bands are measured against the page's width and what its folds give back (a folded objects column its floor less the rail, a folded panel the same), and count the four 16px gaps: the wide grid from 3040px (Build's rail, the board's floor, the objects', the panel's and the Claude column's), Build standing from 3356px, the stylesheet's queries naming exactly those widths, its floors this tree's, and `columns.js` holding the same floors and ceilings, the board's floor and the 16px step (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_bands_count_the_gaps_and_the_floors_are_one_set`: start the wide grid at 2980px, as before the objects and the panel stood apart, and the stylesheet names no band at 3040px (measured 2026-12-04) |
 | the board's script is served under `script-src 'self'`, its one read a GET of a page, its one write a move posted through `htmx.ajax` to the address the drawing names, clamped to the board and followed by the board's redraw from a read; every hook it reads stands on the page (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: send the selection as a POST, and the module writes twice (measured 2026-12-03, again 2026-12-04); drop the move's guard on the drawing's address, and its line is missing (measured 2026-12-04) |
 | the board's script lands only the latest selection, takes the panel and the drawing form together, moves an object only where the drawing names the move's address, and a click with a modifier, another button or already taken keeps the browser's own way; a second touch while an object is held makes a pinch with no move sent, a redraw a selection passed reads again, only the latest redraw lands and one waits for a drag's release, moves are sent one at a time, a second drag starts from the place a move sent, and a move not kept is said from its own request's errors alone, only the latest drawing's fill lands, a drawing's read keeps the strip's tab, and a redraw takes the drawing's origin (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`, since no script runtime runs in the suite; perturbation: drop any guard, and its line is missing (measured 2026-12-03, the move's and the review's of 2026-12-04) |
 | a move keeps the name's place, the last appended standing whatever the clock, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the board bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the board stands the name at its first place; read by the time, and a row ahead of the clock stands over a later move; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
 | an operator's move answers 204 to htmx and 303 otherwise, and the board then draws the row at its place with a line from each end it declares that the board draws, and no line where an end names nothing it draws; the script's hooks an operator's alone; the move's refusals in a save's order, a grant refusal one record and a malformed form or a name nothing on the board bears none (section 6.3) | perturbations in `src/loop_place_surface_tests.rs`, `a_move_places_the_item_and_the_board_draws_it_there`: draw a placed row on its fixed row, and its centre is not its place; answer htmx 303, and the script's move is not 204; `the_boards_hooks_for_a_move_are_an_operators_alone`: name the move's address whatever the grant, and the observer's drawing carries it; `a_move_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the move's transaction, with no refusal record; drop the route's check of the name, and the refusal leaves a record. In `src/surfaces/loop_board.rs`, `a_placed_row_is_drawn_at_its_place_with_its_lines`: anchor a row's end at the row itself, and its line does not reach the row it names (each measured 2026-12-04) |
-| a selection ties the strip's send to the selected object's or drawn card's card, which a send carries first in the run's context under its name, and a send with a name and no card, or a card and no name, is refused with no ask; the selected item's panel saves Claude Code's drafts as it with its card and the head's version, landing the object selected and drawn unassembled with its Test, and a passed test brings it into the Assemble form in the board's order; the save and Test stand for a person holding `operator` and the admin grant with the switch on, Assemble for `operator` whatever the switch (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_selection_ties_the_strips_send_to_its_card`: leave the card out of the composer, and the tie carries no card; `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: answer an object's save 303 to the board with nothing selected, and the save does not land on its panel; let Assemble take every head whether its test passed, and the untested object is not left out; `the_drafts_save_test_and_assemble_stand_by_grant`: offer the save whatever the admin grant, and the operator without it is offered a save its asks would refuse; carry the panel's own version rather than the latest's, and the save is stale; run Test on the panel's version, and the later version is never tested from it. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the tie out of what a selection replaces, and its line is missing. In `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
-| the right column draws one turn's trace template first in the selection's region, for every grant holder: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order; draw the template outside `#picked`, and the page holds it outside the region a selection replaces. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask; give `write` no `state.write`, and a write reads as leaving the answered ask alone (each measured 2026-12-04) |
+| a selection ties the strip's send to the selected object's or drawn card's card, riding as a chip above the composer whose removal is a plain link to the page with no selection, Talk to the agent's tab carrying none, which a send carries first in the run's context under its name, and a send with a name and no card, or a card and no name, is refused with no ask; the selected item's panel saves Claude Code's drafts as it with its card and the head's version, landing the object selected and drawn unassembled with its Test, and a passed test brings it into the Assemble form in the board's order; the save and Test stand for a person holding `operator` and the admin grant with the switch on, Assemble for `operator` whatever the switch (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_selection_ties_the_strips_send_to_its_card`: leave the card out of the composer, and the tie carries no card; point the chip's removal at the page's own anchor, and it keeps the selection; `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: answer an object's save 303 to the board with nothing selected, and the save does not land on its panel; let Assemble take every head whether its test passed, and the untested object is not left out; `the_drafts_save_test_and_assemble_stand_by_grant`: offer the save whatever the admin grant, and the operator without it is offered a save its asks would refuse; carry the panel's own version rather than the latest's, and the save is stale; run Test on the panel's version, and the later version is never tested from it. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the tie out of what a selection replaces, and its line is missing. In `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
+| the timeline under the board, the region right after the board's, draws one turn's trace template for every grant holder, and a selection through the board's script takes it: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the timeline out of what a selection replaces, and its line is missing. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask; give `write` no `state.write`, and a write reads as leaving the answered ask alone (each measured 2026-12-04) |
 | a placed row's words stand clear of the staged parts' boxes and the board's own words, and a row nobody has moved passes over a row a placed card stands on or a placed card's line crosses, up to four, keeping its own where none is clear; a mark in a panel's cell wraps inside the right column (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `a_placed_rows_words_stand_clear_of_the_parts`: draw a placed row's words at its centre, and its ends cross the decoder's box; `a_free_row_stands_clear_of_a_placed_cards_line`: give each free row its index, and the card's name lies on the placed card's line; where no row is clear, take the last one passed over, and the card runs down the board. In `src/loop_template_tests.rs`, `a_mark_in_a_panels_cell_wraps_inside_the_column`: drop the rule, and the mark keeps every pill's `nowrap` (each measured 2026-12-04) |
 | a row placed near the board's top or left edge stands whole inside the drawing, whose origin moves past it (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `a_row_placed_at_the_edge_is_held_whole_in_the_drawing`: keep the origin at 0, and the row's top and its words stand outside the view box (measured 2026-12-04) |
 | a selection keeps the strip's tab: on Talk to the agent's tab each link selecting an object or a drawn card, on the board and in the table, carries `strip=talk` (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `a_selection_keeps_the_strips_tab`: build the links from the page's address alone, and the Talk tab's links name Claude Code's (measured 2026-12-04) |
 | a later version of an assembled object, selected by its save or its passed test, reads as itself, its own panel, Test and template, the board marking its name's row, the assembly's version (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `a_later_version_selected_reads_as_itself`: find the selection among the board's rows alone, and the page says no object on the board has its identity (measured 2026-12-04) |
-| Assemble's order leaves out a name whose latest card was written for version 1, passed or not, and names it apart (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `assemble_leaves_a_version_1_card_out_and_says_why`: take a passed head whatever its card's version, and the version 1 card stands in the order Assemble refuses (measured 2026-12-04) |
+| Assemble's order leaves out a name whose latest card was written for version 1, passed or not, its panel saying why (section 6.3) | perturbation in `src/loop_tie_tests.rs`, `assemble_leaves_a_version_1_card_out_of_its_order`: take a passed head whatever its card's version, and the version 1 card stands in the order Assemble refuses (measured 2026-12-04) |
 | a written card's legs hold no bar character, which the forms split a leg's members on, and a stored card reads back whatever it holds (section 6.3) | perturbation in `src/store/loop_object.rs`, `a_written_cards_legs_hold_no_bar`: drop the check, and a keeps entry holding a bar is written (measured 2026-12-04) |
 | the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, the same file at `cffb87ef`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |

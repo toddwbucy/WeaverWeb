@@ -1,8 +1,8 @@
 //! conforms: web-the-turns-trace-template-is-the-cards-reading
 //!
 //! **One turn's trace template on the Loop page** (Spec 6.3; act J5): the
-//! right column draws, first in `#picked`, what one turn leaves on the
-//! trace as the cards declare it: the assembled loop's objects' legs in
+//! timeline under the board (the unified design's LoopWide) draws what one
+//! turn leaves on the trace as the cards declare it: the assembled loop's objects' legs in
 //! calling order with nothing selected, the selected object's or drawn
 //! card's legs alone, and why it holds none where no loop is assembled.
 //! Run against a fresh store; no Claude Code is reached.
@@ -35,22 +35,26 @@ async fn page(o: &Operated, session: &str, query: &str) -> String {
     decoded(&page)
 }
 
-/// The template's box on `page`: from its opening to its close, after
-/// `#picked` opens and before the panel.
+/// The timeline on `page`: from its opening to its close, the next region
+/// after the board's and before the Claude column.
 fn template(page: &str) -> &str {
-    let open = "<div id=\"picked\">";
-    let picked = page.find(open).expect("#picked") + open.len();
-    let at = page.find("id=\"template\"").expect("the template's box");
-    let start = page[..at].rfind("<details").expect("its details");
+    let open = "<section class=\"loop-timeline\" id=\"template\"";
+    let at = page.find(open).expect("the timeline");
+    let board = page
+        .find("<section class=\"board\" id=\"board\"")
+        .expect("the board");
+    let strip = page.find("id=\"strip\"").expect("the Claude column");
     assert!(
-        picked <= start && page[picked..start].trim().is_empty(),
-        "the template stands first in #picked: {}",
-        &page[picked.min(start)..at]
+        board < at && at < strip,
+        "under the board, before the Claude column"
     );
-    let end = at + page[at..].find("</details>").unwrap();
-    if let Some(panel) = page.find("id=\"panel\"") {
-        assert!(end < panel, "above the panel");
-    }
+    let board_end = board + page[board..].find("</section>").unwrap();
+    assert!(
+        page[board_end + "</section>".len()..at].trim().is_empty(),
+        "the region right after the board's: {}",
+        &page[board_end..at]
+    );
+    let end = at + page[at..].find("</section>").unwrap();
     &page[at..end]
 }
 
@@ -81,7 +85,7 @@ fn rows(template: &str) -> Vec<String> {
         .collect()
 }
 
-/// **The right column draws one turn's trace template**: with no loop
+/// **The timeline under the board draws one turn's trace template**: with no loop
 /// assembled, its opening and close and why it reads no leg; once the loop
 /// is assembled, each object's legs in calling order, each with the events
 /// the loop contract has its ask leave and what it keeps; with an object
@@ -89,10 +93,10 @@ fn rows(template: &str) -> Vec<String> {
 /// person who reads the page reads it, an observer too.
 ///
 /// Perturbations: draw the assembly's objects by name, and the rows are not
-/// in calling order; leave the template out of `#picked`, and a selection
-/// through the board's script leaves the last one standing.
+/// in calling order. That a selection through the board's script takes
+/// the timeline is pinned in `loop_grid_tests`.
 #[tokio::test]
-async fn the_right_column_draws_one_turns_trace_template() {
+async fn the_timeline_under_the_board_draws_one_turns_trace_template() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
@@ -112,7 +116,7 @@ async fn the_right_column_draws_one_turns_trace_template() {
 
     let unassembled = page(&o, &o.ada_session, "").await;
     let t = template(&unassembled);
-    assert!(t.contains(">One turn <"), "{t}");
+    assert!(t.contains("<h2>One turn</h2>"), "{t}");
     assert!(t.contains(NOT_ASSEMBLED) && t.contains(A_TEMPLATE), "{t}");
     assert_eq!(rows(t), [OPENS, CLOSES]);
 

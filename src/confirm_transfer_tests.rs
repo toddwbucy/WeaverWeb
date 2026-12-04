@@ -1023,10 +1023,10 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
         .expect("confirmed");
     let href = format!("/agents/{agent}/loop");
 
-    let directories = read(&app, &format!("/setup/{setup}/directories"), &ada).await;
+    let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(
-        directories.contains(&format!("<a class=\"step\" href=\"{href}\">Loop</a>")),
-        "{directories}"
+        models.contains(&format!("<a class=\"step\" href=\"{href}\">Loop</a>")),
+        "{models}"
     );
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -1037,7 +1037,7 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
     );
     assert!(
         page.contains(&format!(
-            "<a class=\"step\" href=\"/setup/{setup}/directories\">Directories</a>"
+            "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"
         )),
         "{page}"
     );

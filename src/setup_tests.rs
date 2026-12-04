@@ -855,7 +855,7 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     // the current one marked, each served, and none of them Pairing.
     let models = &walked[0].1;
     let rail = between(models, r#"<nav class="rail""#, "</nav>").unwrap();
-    let order: Vec<usize> = ["Models", "Adapter", "Placement", "Confirm", "Build"]
+    let order: Vec<usize> = ["Models", "Adapter", "Placement", "Confirm", "Loop"]
         .iter()
         .map(|t| {
             rail.find(&format!("\">{t}</a>"))

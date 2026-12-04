@@ -1,4 +1,4 @@
-The board is the Loop page's middle region, where the operator sees the loop as objects drawn between what was declared. It is redrawn from DeclareDiagram for the design of 2026-12-02 by act J1. This component is its frame and its vocabulary. Drawing, selecting and moving on it are the script's, `board.js`, which is act J2. No served page uses it yet.
+The board is the Loop page's middle region, where the operator sees the loop as objects drawn between what was declared. It is redrawn from DeclareDiagram for the design of 2026-12-02 by act J1. This component is its frame and its vocabulary. Act J2 draws it on the served Loop page, read only: the server draws the board, and the script `board.js` pans, zooms and selects. Drawing and moving objects are act J3.
 
 **The frame.** `.board` holds a bar and a view.
 
@@ -20,6 +20,10 @@ The board is the Loop page's middle region, where the operator sees the loop as 
   - The object is one piece of Python with one test and one hash. It is selected as one: legs, symbol and arrow together.
   - A wide transparent stroke (`.hit`) lets the pointer take the line, and not only the symbol.
 - **A decision's if** stays in the object's own Python (the ruling of 2026-12-02). The diamond marks an object whose Python branches, and nothing on the board skips a later object.
+- **The loop's frame** (`.loop-frame`, act J2) is the loop itself, drawn round its parts and objects with its name, `the loop`, in `label` at its top left. The gate is a staged part across the frame's left edge, the door: every agent has one. The decoder and state sit inside the frame.
+- **The trace** (`.trace`) is a line along the frame's foot, named `trace: every event, in order` in `id` and `dim`: the harness writes every event there, and what state holds is teed off it.
+- **The harness's own work** (`.harness`) is a thin dotted line, never an object: the stored prompt brought to the front at load, from state to the decoder, and state teed off the trace. Each carries its words in `id` and `dim`.
+- **An object on a served board is a link** (`a.object`), its address the page's own with the object named in a query member, so a click selects it with no script and the page answers with that object's panel. The link carries the object's class, so hover, selected, focus and untested read as on a `g`.
 - **The folded library box** (`.library`, `.library-inner`) has a double border all round. It is a static style only, since library loops are not in January.
 
 The states, each told by more than hue:

@@ -1,0 +1,503 @@
+//! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
+//! conforms: web-an-untested-object-is-drawn-untested
+//! conforms: web-a-text-head-draws-the-frame-and-its-line
+//!
+//! **The board, laid out by the server** (Spec 6.3, act J2): the loop as
+//! a frame, the gate a staged part across its left edge, the decoder and
+//! state inside, the trace along its foot, the harness's own work as thin
+//! lines, and the objects of the assembly that made the saved head, one row
+//! each in calling order. The layout is fixed and computed here from the
+//! objects alone, so the same objects give the same drawing; stored
+//! positions are act J3's. Nothing here is markup: the board is numbers and
+//! words, which the page's template draws in the Board's vocabulary
+//! (`docs/design/system/components/Board`) and escapes as it draws them.
+
+use crate::store::loop_object::Symbol;
+
+/// One object's row: the space for its line, its words above and under it.
+pub const ROW: i32 = 88;
+/// The gate's width: a staged part across the frame's left edge.
+const GATE_W: i32 = 120;
+/// The decoder's width.
+const PART_W: i32 = 160;
+/// The narrowest line between the gate and the decoder, so a board's line
+/// of words fits where it has no object.
+const LINE_LEAST: i32 = 400;
+/// The widest an end's words widen the line.
+const LINE_MOST: i32 = 1200;
+/// Each leg's least length either side of the symbol.
+const LEG: i32 = 80;
+/// The width one character of the `id` type takes, near enough to lay out
+/// by: 11.7px of a monospace face.
+const CHAR_W: f64 = 7.1;
+/// The frame's top, and the top of the first row's band.
+const FRAME_TOP: i32 = 24;
+const ROWS_TOP: i32 = 72;
+
+/// **What made the saved head**, which says what the board draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    /// An assembly made it: its objects are drawn.
+    Assembled,
+    /// It was saved as text: the frame, the staged parts and one line.
+    Text,
+    /// No loop is saved for the agent.
+    Unsaved,
+}
+
+/// **An object as the board takes it**: an object version of the head's
+/// assembly, with whether a test passed against its own files.
+#[derive(Debug, Clone)]
+pub struct Placed<'a> {
+    pub object_id: &'a str,
+    pub name: &'a str,
+    pub symbol: Symbol,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub sha256: &'a str,
+    pub passed: bool,
+}
+
+/// **A symbol in words**, as the board and the panels say it.
+pub fn symbol_said(symbol: Symbol) -> &'static str {
+    match symbol {
+        Symbol::Process => "process",
+        Symbol::Decision => "decision",
+        Symbol::InOut => "in or out",
+    }
+}
+
+/// A rectangle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// **A staged part**: a box with a bar inside each side, its name and a
+/// line under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub at: Rect,
+    pub bar_left: i32,
+    pub bar_right: i32,
+    pub cx: i32,
+    pub label_y: i32,
+    pub sub_y: i32,
+    pub name: &'static str,
+    pub sub: String,
+}
+
+/// **State**, a cylinder: its body and its rim as paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cylinder {
+    pub body: String,
+    pub rim: String,
+    pub cx: i32,
+    pub label_y: i32,
+}
+
+/// **A line with its words**: the trace, or one of the harness's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub d: String,
+    pub words: &'static str,
+    pub x: i32,
+    pub y: i32,
+    pub anchor: &'static str,
+}
+
+/// A line of the board's words where it draws no object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub x: i32,
+    pub y: i32,
+    pub text: &'static str,
+}
+
+/// **An object drawn**: one line from end to end with its symbol on it,
+/// a link that selects it, and its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    pub href: String,
+    /// `object`, with `untested` and `selected` where they hold.
+    pub class: String,
+    pub aria: String,
+    pub hit: String,
+    /// **Whether its line is drawn between the gate and the decoder**: only
+    /// where its ends are those two, one each way. An object whose end
+    /// names another part, the state among them, is drawn as its symbol and
+    /// its ends said in words, with no line, since the board places no part
+    /// but the gate and the decoder on its rows yet and draws no connection
+    /// the card does not declare (the review of 2026-12-03).
+    pub spans: bool,
+    pub leg_in: String,
+    pub leg_out: String,
+    /// The arrow's marker: `arrow`, or `arrow-selected`.
+    pub marker: &'static str,
+    pub points: String,
+    pub cx: i32,
+    pub name: String,
+    pub name_y: i32,
+    pub ends: String,
+    pub ends_y: i32,
+    pub hash: String,
+    pub hash_y: i32,
+    pub untested: bool,
+    pub untested_y: i32,
+}
+
+/// **The board laid out**: the drawing's size, the frame, the parts, the
+/// harness's lines, the trace, and the objects or the line in their place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Board {
+    pub width: i32,
+    pub height: i32,
+    pub frame: Rect,
+    pub frame_label_x: i32,
+    pub frame_label_y: i32,
+    pub gate: Part,
+    pub decoder: Part,
+    pub state: Cylinder,
+    pub prompt: Line,
+    pub teed: Line,
+    pub trace: Line,
+    pub objects: Vec<Drawn>,
+    pub words: Vec<Words>,
+}
+
+/// What the board says where the head was saved as text.
+pub const SAVED_AS_TEXT: [&str; 2] = [
+    "The loop was saved as text.",
+    "Its objects appear once it is assembled.",
+];
+/// What it says where no loop is saved.
+pub const NONE_SAVED: [&str; 2] = [
+    "No loop is saved for this agent.",
+    "Its objects appear once a loop is assembled.",
+];
+
+/// The width `text` takes in the `id` type, rounded up.
+fn width_of(text: &str) -> i32 {
+    (text.chars().count() as f64 * CHAR_W).ceil() as i32
+}
+
+/// The words above an object's line: its place in the calling order and
+/// its ends.
+fn ends_said(n: usize, from: &str, to: &str) -> String {
+    format!("{n}. {from} to {to}")
+}
+
+/// **The board for these objects**, in calling order. `decoder` is the
+/// line under the decoder's name; `selected` the `ob-` identity of the
+/// selected object, if any; `page` the page's own address, each object's
+/// link that address with the object named.
+pub fn lay_out(
+    objects: &[Placed<'_>],
+    made: Made,
+    decoder: &str,
+    selected: Option<&str>,
+    page: &str,
+) -> Board {
+    let drawn: &[Placed<'_>] = if made == Made::Assembled {
+        objects
+    } else {
+        &[]
+    };
+    let symbol_w = drawn
+        .iter()
+        .map(|o| width_of(o.name) + 24)
+        .max()
+        .unwrap_or(0)
+        .max(72);
+    let ends_w = drawn
+        .iter()
+        .enumerate()
+        .map(|(i, o)| width_of(&ends_said(i + 1, o.from, o.to)) + 16)
+        .max()
+        .unwrap_or(0)
+        .min(LINE_MOST);
+    let line_w = (symbol_w + 2 * LEG).max(ends_w).max(LINE_LEAST);
+    let x0 = GATE_W;
+    let x1 = x0 + line_w;
+    let rows = drawn.len().max(1) as i32;
+    let rows_h = rows * ROW;
+    let parts_y = ROWS_TOP + 8;
+    let parts_h = rows_h - 16;
+    let frame_x = GATE_W / 2;
+    let frame_right = x1 + PART_W + 40;
+    let part = |x: i32, w: i32, name: &'static str, sub: String| Part {
+        at: Rect {
+            x,
+            y: parts_y,
+            w,
+            h: parts_h,
+        },
+        bar_left: x + 10,
+        bar_right: x + w - 10,
+        cx: x + w / 2,
+        label_y: parts_y + parts_h / 2 - 4,
+        sub_y: parts_y + parts_h / 2 + 14,
+        name,
+        sub,
+    };
+    let gate = part(0, GATE_W, "gate", "the door".to_owned());
+    let decoder = part(x1, PART_W, "decoder", decoder.to_owned());
+    let cx = decoder.cx;
+    let parts_bottom = parts_y + parts_h;
+    let state_top = ROWS_TOP + rows_h + 40;
+    let state_bottom = state_top + 56;
+    let state = Cylinder {
+        body: format!(
+            "M{} {state_top} v44 a50 12 0 0 0 100 0 v-44 a50 12 0 0 0 -100 0 z",
+            cx - 50
+        ),
+        rim: format!("M{} {state_top} a50 12 0 0 0 100 0", cx - 50),
+        cx,
+        label_y: state_top + 30,
+    };
+    let trace_y = state_bottom + 44;
+    let prompt = Line {
+        d: format!("M{cx} {} V{parts_bottom}", state_top - 12),
+        words: "at load: the stored prompt to the front",
+        x: cx - 8,
+        y: (state_top - 12 + parts_bottom) / 2 + 4,
+        anchor: "end",
+    };
+    let teed = Line {
+        d: format!("M{cx} {trace_y} V{state_bottom}"),
+        words: "teed in",
+        x: cx + 8,
+        y: (trace_y + state_bottom) / 2 + 4,
+        anchor: "start",
+    };
+    let trace = Line {
+        d: format!("M{} {trace_y} H{}", frame_x + 16, frame_right - 16),
+        words: "trace: every event, in order",
+        x: frame_x + 16,
+        y: trace_y - 8,
+        anchor: "start",
+    };
+    let hw = symbol_w / 2;
+    let mid = x0 + line_w / 2;
+    let objects = drawn
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let y = ROWS_TOP + i as i32 * ROW + ROW / 2;
+            let is_selected = selected == Some(o.object_id);
+            // The line runs toward its `to`: from the decoder's side to the
+            // gate's where it goes to the gate, else from the gate's side.
+            let leftward = o.to == "gate";
+            let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
+            let (start, end) = if leftward { (x1, x0) } else { (x0, x1) };
+            let (near, far) = if leftward {
+                (mid + hw, mid - hw)
+            } else {
+                (mid - hw, mid + hw)
+            };
+            let points = match o.symbol {
+                Symbol::Process => format!(
+                    "{},{} {},{} {},{} {},{}",
+                    mid - hw,
+                    y - 12,
+                    mid + hw,
+                    y - 12,
+                    mid + hw,
+                    y + 12,
+                    mid - hw,
+                    y + 12
+                ),
+                Symbol::Decision => format!(
+                    "{mid},{} {},{y} {mid},{} {},{y}",
+                    y - 14,
+                    mid + hw,
+                    y + 14,
+                    mid - hw
+                ),
+                Symbol::InOut => format!(
+                    "{},{} {},{} {},{} {},{}",
+                    mid - hw + 8,
+                    y - 12,
+                    mid + hw,
+                    y - 12,
+                    mid + hw - 8,
+                    y + 12,
+                    mid - hw,
+                    y + 12
+                ),
+            };
+            let mut class = "object".to_owned();
+            if !o.passed {
+                class.push_str(" untested");
+            }
+            if is_selected {
+                class.push_str(" selected");
+            }
+            let mut aria = format!(
+                "object {}, {}, {}, from {} to {}",
+                i + 1,
+                o.name,
+                symbol_said(o.symbol),
+                o.from,
+                o.to
+            );
+            if !o.passed {
+                aria.push_str(", its test not passed");
+            }
+            if is_selected {
+                aria.push_str(", selected");
+            }
+            Drawn {
+                href: format!("{page}?object={}#board", o.object_id),
+                class,
+                aria,
+                hit: if spans {
+                    format!("M{start} {y} H{end}")
+                } else {
+                    format!("M{} {y} H{}", mid - hw, mid + hw)
+                },
+                spans,
+                leg_in: format!("M{start} {y} H{near}"),
+                leg_out: format!("M{far} {y} H{end}"),
+                marker: if is_selected {
+                    "arrow-selected"
+                } else {
+                    "arrow"
+                },
+                points,
+                cx: mid,
+                name: o.name.to_owned(),
+                name_y: y + 4,
+                ends: ends_said(i + 1, o.from, o.to),
+                ends_y: y - 20,
+                hash: format!("sha256 {}", o.sha256.get(..12).unwrap_or(o.sha256)),
+                hash_y: y + 28,
+                untested: !o.passed,
+                untested_y: y + 42,
+            }
+        })
+        .collect();
+    let said = match made {
+        Made::Assembled => None,
+        Made::Text => Some(SAVED_AS_TEXT),
+        Made::Unsaved => Some(NONE_SAVED),
+    };
+    let words = said
+        .map(|lines| {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, text)| Words {
+                    x: mid,
+                    y: ROWS_TOP + ROW / 2 - 6 + i as i32 * 18,
+                    text,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let frame_bottom = trace_y + 24;
+    Board {
+        width: frame_right + 24,
+        height: frame_bottom + 24,
+        frame: Rect {
+            x: frame_x,
+            y: FRAME_TOP,
+            w: frame_right - frame_x,
+            h: frame_bottom - FRAME_TOP,
+        },
+        frame_label_x: frame_x + 16,
+        frame_label_y: FRAME_TOP + 22,
+        gate,
+        decoder,
+        state,
+        prompt,
+        teed,
+        trace,
+        objects,
+        words,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placed<'a>(id: &'a str, name: &'a str, to: &'a str, passed: bool) -> Placed<'a> {
+        Placed {
+            object_id: id,
+            name,
+            symbol: Symbol::Process,
+            // From the decoder where it goes to the gate, else from the gate.
+            from: if to == "gate" { "decoder" } else { "gate" },
+            to,
+            sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+            passed,
+        }
+    }
+
+    /// **The same objects give the same drawing**, each object a row in
+    /// calling order, and an object toward the gate drawn toward it.
+    #[test]
+    fn the_same_objects_give_the_same_drawing() {
+        let objects = [
+            placed("ob-0000000000000001", "seat", "decoder", true),
+            placed("ob-0000000000000002", "reply", "gate", true),
+        ];
+        let page = "/agents/ag-0000000000000001/loop";
+        let one = lay_out(&objects, Made::Assembled, "a model", None, page);
+        let two = lay_out(&objects, Made::Assembled, "a model", None, page);
+        assert_eq!(one, two);
+        assert_eq!(
+            one.objects
+                .iter()
+                .map(|o| o.name.as_str())
+                .collect::<Vec<_>>(),
+            ["seat", "reply"]
+        );
+        assert!(one.objects[0].ends_y < one.objects[1].ends_y);
+        assert!(one.objects[0].hit.starts_with("M120 "));
+        assert!(one.objects[1].hit.ends_with(" H120"));
+        assert_eq!(
+            one.objects[0].href,
+            "/agents/ag-0000000000000001/loop?object=ob-0000000000000001#board"
+        );
+        assert!(one.words.is_empty());
+    }
+
+    /// **An object with no passed test is drawn untested**: its class
+    /// dashes its legs and its words say so.
+    #[test]
+    fn an_object_with_no_passed_test_is_drawn_untested() {
+        let objects = [
+            placed("ob-0000000000000001", "seat", "decoder", true),
+            placed("ob-0000000000000002", "reply", "gate", false),
+        ];
+        let board = lay_out(&objects, Made::Assembled, "a model", None, "/p");
+        assert_eq!(board.objects[0].class, "object");
+        assert!(!board.objects[0].untested);
+        assert_eq!(board.objects[1].class, "object untested");
+        assert!(board.objects[1].untested);
+        assert!(board.objects[1].aria.ends_with("its test not passed"));
+    }
+
+    /// **A head saved as text draws the frame, the parts and its line**,
+    /// and no object, whatever objects the agent has.
+    #[test]
+    fn a_text_head_draws_no_object_and_its_line() {
+        let objects = [placed("ob-0000000000000001", "seat", "decoder", true)];
+        let board = lay_out(&objects, Made::Text, "a model", None, "/p");
+        assert!(board.objects.is_empty());
+        assert_eq!(
+            board.words.iter().map(|w| w.text).collect::<Vec<_>>(),
+            SAVED_AS_TEXT
+        );
+        let none = lay_out(&[], Made::Unsaved, "a model", None, "/p");
+        assert_eq!(
+            none.words.iter().map(|w| w.text).collect::<Vec<_>>(),
+            NONE_SAVED
+        );
+    }
+}

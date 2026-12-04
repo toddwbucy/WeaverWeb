@@ -310,7 +310,7 @@ async fn the_draft_pane_is_drawn_where_the_switch_is_on() {
     let Some(o) = rigged(true).await else {
         return;
     };
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
     let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!page.contains("from-a-draft"), "{page}");

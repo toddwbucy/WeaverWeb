@@ -216,6 +216,34 @@ impl Store {
         .await?)
     }
 
+    /// **The setup paired to `agent`**, the latest begun, or `None`: the
+    /// Loop page's rail, which shows the setup as it stands now (Spec 6.3).
+    pub async fn setup_of_agent(&self, agent: &str) -> anyhow::Result<Option<Setup>> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{SELECT} WHERE s.agent_id = $1 ORDER BY s.begun_at DESC, s.setup_id DESC LIMIT 1"
+        )))
+        .bind(agent)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(setup_of))
+    }
+
+    /// **The confirmed setup paired to `agent`**, the latest begun, or
+    /// `None`: the Loop page's deployment record (Spec 6.3). A `replace
+    /// box` pairs an open setup to an agent whose confirmed one still
+    /// stands, so the record is read from the confirmed one, never from
+    /// whichever setup was begun last.
+    pub async fn confirmed_setup_of_agent(&self, agent: &str) -> anyhow::Result<Option<Setup>> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{SELECT} WHERE s.agent_id = $1 AND s.state = 'confirmed' \
+             ORDER BY s.begun_at DESC, s.setup_id DESC LIMIT 1"
+        )))
+        .bind(agent)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(setup_of))
+    }
+
     /// The setup `setup_id` names, or `None`.
     pub async fn setup(&self, setup_id: &str) -> anyhow::Result<Option<Setup>> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(

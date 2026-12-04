@@ -52,10 +52,10 @@
 {% if o.spans %}<path class="leg" d="{{ o.leg_in }}"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/><path class="leg" d="{{ o.leg_out }}" marker-end="url(#{{ o.marker }})"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/>{% endif %}
 <polygon class="symbol" points="{{ o.points }}"{% if o.sketch %} stroke-dasharray="4 3"{% endif %}/>
 <text class="id" x="{{ o.cx }}" y="{{ o.name_y }}" text-anchor="middle">{{ o.name }}</text>
-<text class="id dim" x="{{ o.cx }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>
-<text class="id dim" x="{{ o.cx }}" y="{{ o.hash_y }}" text-anchor="middle">{{ o.hash }}</text>
+<text class="id dim" x="{{ o.ends_x }}" y="{{ o.ends_y }}" text-anchor="middle">{{ o.ends }}</text>
+<text class="id dim" x="{{ o.hash_x }}" y="{{ o.hash_y }}" text-anchor="middle">{{ o.hash }}</text>
 {%- if o.untested %}
-<text class="id hold" x="{{ o.cx }}" y="{{ o.untested_y }}" text-anchor="middle">test not passed</text>
+<text class="id hold" x="{{ o.untested_x }}" y="{{ o.untested_y }}" text-anchor="middle">test not passed</text>
 {%- endif %}
 </a>
 {%- endfor %}

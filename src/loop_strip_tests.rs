@@ -221,12 +221,15 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
 
 /// **Every answer lands in a row the strip holds**: each of the five asks,
 /// posted as the strip posts it, answers a fragment whose every chained
-/// form (Read the run, Read, Run its test, Read again) targets a row on the
-/// Loop page, the run's or the drafts folder's.
+/// form targets its own row on the Loop page: Read the run, Read again and
+/// Stop (a running run's) the run's, Read and Run its test the drafts
+/// folder's. The run names
+/// its draft, `board`, and that draft's Test answers that it passed.
 ///
-/// Perturbation: leave a fragment's test target as the panel's old
+/// Perturbations: leave a fragment's test target as the panel's old
 /// `#test-answer`, and the run's answer names a row the strip does not
-/// hold.
+/// hold; point Run its test at `#run-answer`, and its row is not the
+/// drafts folder's (the review of 2026-12-04).
 #[tokio::test]
 async fn every_answer_lands_in_a_row_the_strip_holds() {
     let Some(o) = rigged().await else {
@@ -247,7 +250,7 @@ async fn every_answer_lands_in_a_row_the_strip_holds() {
         ),
         ("run", vec![("run", "cr-0123456789abcdef")]),
         ("read", vec![("path", "board.py")]),
-        ("test", vec![("draft", "board.py")]),
+        ("test", vec![("draft", "board")]),
         ("missing", vec![]),
     ] {
         let (status, answer) = post_form(
@@ -264,12 +267,64 @@ async fn every_answer_lands_in_a_row_the_strip_holds() {
                 page.contains(&format!("id=\"{target}\"")),
                 "{route}'s answer targets #{target}, which the strip does not hold: {answer}"
             );
-            named.push(target);
+        }
+        let forms = chained(&answer);
+        for (label, target) in &forms {
+            let row = match label.as_str() {
+                "Read the run" | "Read again" | "Stop" => "run-answer",
+                "Read" | "Run its test" => "read-answer",
+                other => panic!("{route}'s answer holds an unexpected form {other}: {answer}"),
+            };
+            assert_eq!(target, row, "{route}'s {label}: {answer}");
+        }
+        named.extend(
+            forms
+                .into_iter()
+                .map(|(label, _)| format!("{route}: {label}")),
+        );
+        match route {
+            "run" => assert!(
+                answer.contains("name=\"draft\" value=\"board\""),
+                "the run names its draft: {answer}"
+            ),
+            "test" => assert!(
+                answer.contains("passed") && answer.contains("42 ms"),
+                "the draft's test passed: {answer}"
+            ),
+            _ => {}
         }
     }
-    for target in ["run-answer", "read-answer"] {
-        assert!(named.iter().any(|n| n == target), "{named:?}");
+    for expected in [
+        "send: Read the run",
+        "run: Read again",
+        "run: Read",
+        "run: Run its test",
+    ] {
+        assert!(named.iter().any(|n| n == expected), "{expected}: {named:?}");
     }
+}
+
+/// Each chained form of an answer: its button's words and its `hx-target`
+/// row, `#` taken off.
+fn chained(answer: &str) -> Vec<(String, String)> {
+    answer
+        .split("<form ")
+        .skip(1)
+        .map(|form| {
+            let form = &form[..form.find("</form>").expect("the form's close")];
+            let target = form
+                .split("hx-target=\"#")
+                .nth(1)
+                .and_then(|t| t.split('"').next())
+                .expect("a chained form's target");
+            let label = form
+                .rsplit("</button>")
+                .nth(1)
+                .and_then(|b| b.rsplit('>').next())
+                .expect("a chained form's button");
+            (label.to_owned(), target.to_owned())
+        })
+        .collect()
 }
 
 /// **A send from the strip is the panel's send**: the strip's form posts to

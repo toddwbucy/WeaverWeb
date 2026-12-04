@@ -189,54 +189,60 @@ pub async fn place(
         Ok(false) => return (StatusCode::UNPROCESSABLE_ENTITY, NOT_ON_BOARD).into_response(),
         Err(e) => return fault(e),
     }
-    let first = match store
-        .place_first(&session.person_id, &place_id, &form.name, form.x, form.y)
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e.context("the first record could not be written")),
-    };
-    let placed = store
-        .place(
-            session.session_id,
-            &session.person_id,
-            &id,
-            &place_id,
-            &form.name,
-            form.x,
-            form.y,
-            &first,
-        )
-        .await;
-    let unknown = crate::store::commit::outcome_unknown(&placed);
-    match placed {
-        Ok(Placed::Done) if headers.get("hx-request").is_some_and(|v| v == "true") => {
-            StatusCode::NO_CONTENT.into_response()
-        }
-        Ok(Placed::Done) => (
-            StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("/agents/{agent}/loop#board"))],
-        )
-            .into_response(),
-        Ok(Placed::AuthorityGone) => {
-            let _ = store.audit_outcome(&first, false).await;
-            (
-                StatusCode::FORBIDDEN,
-                "your session or your operator grant ended before the move",
+    let htmx = headers.get("hx-request").is_some_and(|v| v == "true");
+    // **From its first record to its outcome in a task the request cannot
+    // cut, bounded until its COMMIT is sent** (Spec 2.13), as the loop's
+    // save runs (the review of 2026-12-04): a closed tab leaves no first
+    // record without its outcome.
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .place_first(&session.person_id, &place_id, &form.name, form.x, form.y)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let placed = store
+            .place(
+                session.session_id,
+                &session.person_id,
+                &id,
+                &place_id,
+                &form.name,
+                form.x,
+                form.y,
+                &first,
             )
-                .into_response()
-        }
-        Ok(Placed::NotOnBoard) => {
-            let _ = store.audit_outcome(&first, false).await;
-            (StatusCode::UNPROCESSABLE_ENTITY, NOT_ON_BOARD).into_response()
-        }
-        Err(e) => {
-            if !unknown {
+            .await;
+        let unknown = crate::store::commit::outcome_unknown(&placed);
+        match placed {
+            Ok(Placed::Done) if htmx => StatusCode::NO_CONTENT.into_response(),
+            Ok(Placed::Done) => (
+                StatusCode::SEE_OTHER,
+                [(header::LOCATION, format!("/agents/{agent}/loop#board"))],
+            )
+                .into_response(),
+            Ok(Placed::AuthorityGone) => {
                 let _ = store.audit_outcome(&first, false).await;
+                (
+                    StatusCode::FORBIDDEN,
+                    "your session or your operator grant ended before the move",
+                )
+                    .into_response()
             }
-            fault(e)
+            Ok(Placed::NotOnBoard) => {
+                let _ = store.audit_outcome(&first, false).await;
+                (StatusCode::UNPROCESSABLE_ENTITY, NOT_ON_BOARD).into_response()
+            }
+            Err(e) => {
+                if !unknown {
+                    let _ = store.audit_outcome(&first, false).await;
+                }
+                fault(e)
+            }
         }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]

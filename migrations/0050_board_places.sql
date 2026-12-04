@@ -7,6 +7,11 @@
 -- fixed one. One row per move, written by `src/store/loop_place.rs` alone
 -- and never changed or removed; the board reads each name's latest row.
 --
+-- **The latest is the last appended**: each row takes the next `seq` of
+-- the table's identity, and the board reads the highest of a name's rows,
+-- so a step of the clock back between two moves never brings an earlier
+-- one back; `placed_at` is the record's time alone.
+--
 -- **A place is keyed by the name**, not a version: an object's versions,
 -- and the drawn card an object of its name follows, stand where the name
 -- was placed. Its coordinates are the centre of the item's symbol in the
@@ -31,10 +36,11 @@ CREATE TABLE loop_place (
   x INTEGER NOT NULL CHECK (x IS NOT NULL AND x BETWEEN 0 AND 8000),
   y INTEGER NOT NULL CHECK (y IS NOT NULL AND y BETWEEN 0 AND 8000),
   placed_by TEXT NOT NULL REFERENCES person (person_id),
-  placed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+  placed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  seq BIGINT GENERATED ALWAYS AS IDENTITY
 );
 
-CREATE INDEX loop_place_latest ON loop_place (agent_id, name, placed_at DESC, place_id DESC);
+CREATE INDEX loop_place_latest ON loop_place (agent_id, name, seq DESC);
 
 -- **A move is never changed or removed**: an update, a delete and a
 -- truncate are refused, the last by a statement trigger, which no row

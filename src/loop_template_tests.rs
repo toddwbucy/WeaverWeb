@@ -114,8 +114,7 @@ async fn the_right_column_draws_one_turns_trace_template() {
     let t = template(&unassembled);
     assert!(t.contains(">One turn <"), "{t}");
     assert!(t.contains(NOT_ASSEMBLED) && t.contains(A_TEMPLATE), "{t}");
-    assert_eq!(rows(t)[0], OPENS);
-    assert_eq!(rows(t)[1], CLOSES);
+    assert_eq!(rows(t), [OPENS, CLOSES]);
 
     let (status, _, body) = send_as(
         &o.rig.app,
@@ -166,10 +165,12 @@ async fn the_right_column_draws_one_turns_trace_template() {
     let t = template(&drawn);
     assert!(t.contains("What keep_note's legs leave in a turn"), "{t}");
     assert_eq!(
-        rows(t)[1..3],
+        rows(t),
         [
+            OPENS.to_owned(),
             "always: fullness / loop.ask / none".to_owned(),
             "if full: flush / flush, or its refusal; then loop.ask / the kept turns".to_owned(),
+            CLOSES.to_owned(),
         ]
     );
 }

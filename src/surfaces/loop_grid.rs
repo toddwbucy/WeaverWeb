@@ -59,7 +59,8 @@ use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
-    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, symbol_said,
+    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, select_href,
+    symbol_said,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_template;
@@ -285,6 +286,8 @@ struct AssembleView {
     version: i32,
     order: String,
     left_out: String,
+    /// The names whose latest card is version 1's, which Assemble refuses.
+    version_1: String,
 }
 
 /// **The strip's tie to the selection** (act J3, child 3): the selected
@@ -583,6 +586,15 @@ pub(crate) async fn page(
     let reload = reload_view(operator, &granted, &row);
     let page_href = format!("/agents/{agent}/loop");
     let selected = selected_of(query.as_deref());
+    // **A selection keeps the strip's tab** (the review of 2026-12-04): a
+    // link selecting an item, on the board and in the table, carries
+    // `strip=talk` where Talk to the agent's tab is the one shown, so the
+    // page it names shows the same tab.
+    let pick_href = if tab_of(query.as_deref()) == Some("talk") {
+        format!("{page_href}?strip=talk")
+    } else {
+        page_href.clone()
+    };
     // **The board's objects** (act J3, child 3): the assembly's in calling
     // order, then each object it does not name at its head, by name, so a
     // drawn card's object stands on the board once saved.
@@ -597,6 +609,30 @@ pub(crate) async fn page(
         )
         .collect();
     let head_of = |name: &str| heads.iter().find(|(h, _, _)| h.name == name);
+    // **The selected object** (the review of 2026-12-04): one the board
+    // draws, or the head of a name the assembly names at an older version,
+    // which a save or a passed test selects. That one reads as itself, its
+    // own panel, tie and template, and the board marks its name's row,
+    // which stays the assembly's version in calling order.
+    let picked: Option<(&LoopObject, bool, &str, bool)> = selected.and_then(|sel| {
+        shown
+            .iter()
+            .find(|(o, _, _, _)| o.object_id == sel)
+            .copied()
+            .or_else(|| {
+                heads
+                    .iter()
+                    .find(|(h, _, _)| h.object_id == sel)
+                    .map(|(h, passed, tested)| (h, *passed, tested.as_str(), false))
+            })
+    });
+    let marked = match picked {
+        Some((o, _, _, _)) => shown
+            .iter()
+            .find(|(s, _, _, _)| s.name == o.name)
+            .map(|(s, _, _, _)| s.object_id.as_str()),
+        None => selected,
+    };
     let on = seams.cfg.claude_code;
     let drafts = on && admin && operator;
     let save_said = (on && !drafts).then_some(SAVE_DRAFT_NEEDS);
@@ -629,7 +665,7 @@ pub(crate) async fn page(
         .collect();
     let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
     let board = lay_out(
-        &placed, &sketched, &spots, made, &decoder, selected, &page_href,
+        &placed, &sketched, &spots, made, &decoder, marked, &pick_href,
     );
     let rows = shown
         .iter()
@@ -642,7 +678,7 @@ pub(crate) async fn page(
             }
             ObjectRow {
                 name: o.name.clone(),
-                href: format!("{page_href}?object={}#board", o.object_id),
+                href: select_href(&pick_href, &o.object_id),
                 symbol: symbol_said(o.card.symbol),
                 asks: asks.join(", "),
                 test: if *passed { "passed" } else { "not passed" },
@@ -659,7 +695,7 @@ pub(crate) async fn page(
             }
             ObjectRow {
                 name: k.name.clone(),
-                href: format!("{page_href}?object={}#board", k.sketch_id),
+                href: select_href(&pick_href, &k.sketch_id),
                 symbol: symbol_said(k.card.symbol),
                 asks: asks.join(", "),
                 test: NO_CODE_YET,
@@ -668,53 +704,48 @@ pub(crate) async fn page(
             }
         }))
         .collect();
-    let panel = selected.and_then(|sel| {
-        shown
-            .iter()
-            .find(|(o, _, _, _)| o.object_id == sel)
-            .map(|(o, _, tested, assembled)| {
-                // The latest version, which a save reads and a test runs.
-                let (latest, _, latest_tested) = head_of(&o.name)
-                    .map(|(h, p, t)| (h, *p, t.as_str()))
-                    .unwrap_or((o, false, tested));
-                (o, tested, *assembled, latest, latest_tested)
-            })
-            .map(|(o, tested, assembled, latest, latest_tested)| Panel {
-                name: o.name.clone(),
-                symbol: symbol_said(o.card.symbol),
-                object_id: o.object_id.clone(),
-                version: o.version,
-                from: o.card.from.clone(),
-                to: o.card.to.clone(),
-                legs: o
-                    .card
-                    .legs
-                    .iter()
-                    .map(|l| {
-                        format!(
-                            "{} | {} | {} | {} | {}",
-                            l.when, l.verb, l.noun, l.ask, l.keeps
-                        )
-                    })
-                    .collect(),
-                sha256: o.sha256.clone(),
-                tested: tested.to_string(),
-                python: o.python.clone(),
-                version_1: (o.card.contract_version() == 1)
-                    .then_some(super::loop_page::VERSION_1_MARK),
-                assembled,
-                newer: (latest.version != o.version).then(|| {
+    let panel = picked
+        .map(|(o, _, tested, assembled)| {
+            // The latest version, which a save reads and a test runs.
+            let (latest, _, latest_tested) = head_of(&o.name)
+                .map(|(h, p, t)| (h, *p, t.as_str()))
+                .unwrap_or((o, false, tested));
+            (o, tested, assembled, latest, latest_tested)
+        })
+        .map(|(o, tested, assembled, latest, latest_tested)| Panel {
+            name: o.name.clone(),
+            symbol: symbol_said(o.card.symbol),
+            object_id: o.object_id.clone(),
+            version: o.version,
+            from: o.card.from.clone(),
+            to: o.card.to.clone(),
+            legs: o
+                .card
+                .legs
+                .iter()
+                .map(|l| {
                     format!(
-                        "Version {}, saved since the loop was assembled, is its latest: {}",
-                        latest.version, latest_tested
+                        "{} | {} | {} | {} | {}",
+                        l.when, l.verb, l.noun, l.ask, l.keeps
                     )
-                }),
-                test_href: drafts
-                    .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
-                save: drafts.then(|| SaveDraft::of(&o.name, &latest.card, latest.version)),
-                save_said,
-            })
-    });
+                })
+                .collect(),
+            sha256: o.sha256.clone(),
+            tested: tested.to_string(),
+            python: o.python.clone(),
+            version_1: (o.card.contract_version() == 1).then_some(super::loop_page::VERSION_1_MARK),
+            assembled,
+            newer: (latest.version != o.version).then(|| {
+                format!(
+                    "Version {}, saved since the loop was assembled, is its latest: {}",
+                    latest.version, latest_tested
+                )
+            }),
+            test_href: drafts
+                .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
+            save: drafts.then(|| SaveDraft::of(&o.name, &latest.card, latest.version)),
+            save_said,
+        });
     let sketch = selected.and_then(|sel| sketches.iter().find(|k| k.sketch_id == sel));
     let sketch_panel = sketch.map(|k| SketchPanel {
         name: k.name.clone(),
@@ -730,8 +761,8 @@ pub(crate) async fn page(
     });
     // **The strip's tie**: the selected object's latest card, or the drawn
     // card's.
-    let tie = selected.and_then(|sel| {
-        let (name, card) = match shown.iter().find(|(o, _, _, _)| o.object_id == sel) {
+    let tie = selected.and_then(|_| {
+        let (name, card) = match picked {
             Some((o, _, _, _)) => {
                 let latest = head_of(&o.name).map(|(h, _, _)| h).unwrap_or(o);
                 (&o.name, &latest.card)
@@ -747,11 +778,16 @@ pub(crate) async fn page(
         })
     });
     // **Assemble**, a person holding `operator`'s alone: the board's order,
-    // each name whose latest version passed; the rest named as left out.
+    // each name whose latest version passed and whose card is version 2's;
+    // the rest named as left out, a version 1 card apart, since Assemble
+    // refuses it passed or not (the review of 2026-12-04).
     let assemble = (operator && !shown.is_empty()).then(|| {
-        let (mut order, mut left_out) = (Vec::new(), Vec::new());
+        let (mut order, mut left_out, mut version_1) = (Vec::new(), Vec::new(), Vec::new());
         for (o, _, _, _) in &shown {
             match head_of(&o.name) {
+                Some((h, _, _)) if h.card.contract_version() == 1 => {
+                    version_1.push(o.name.as_str())
+                }
                 Some((_, true, _)) => order.push(o.name.as_str()),
                 _ => left_out.push(o.name.as_str()),
             }
@@ -760,14 +796,12 @@ pub(crate) async fn page(
             version: head.as_ref().map_or(0, |h| h.version),
             order: order.join("\n"),
             left_out: left_out.join(", "),
+            version_1: version_1.join(", "),
         }
     });
     // **One turn's trace template** (act J5): the selected object's or
     // drawn card's legs, else the assembled loop's in calling order.
-    let template = match (
-        selected.and_then(|sel| shown.iter().find(|(o, _, _, _)| o.object_id == sel)),
-        sketch,
-    ) {
+    let template = match (picked, sketch) {
         (Some((o, _, _, _)), _) => loop_template::of_item(&o.name, &o.card),
         (None, Some(k)) => loop_template::of_item(&k.name, &k.card),
         (None, None) => {

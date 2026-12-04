@@ -81,11 +81,12 @@ impl Store {
         .await?)
     }
 
-    /// **Each name's latest place** on the agent's board, by name.
+    /// **Each name's latest place** on the agent's board, by name: its last
+    /// row appended, by the table's own order, never by the clock.
     pub async fn places(&self, agent: &AgentId) -> anyhow::Result<Vec<Place>> {
         let rows = sqlx::query(
             "SELECT DISTINCT ON (name) name, x, y FROM loop_place WHERE agent_id = $1 \
-             ORDER BY name, placed_at DESC, place_id DESC",
+             ORDER BY name, seq DESC",
         )
         .bind(agent.as_str())
         .fetch_all(&self.pool)

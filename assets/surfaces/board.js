@@ -128,12 +128,20 @@ if (svg) {
   };
 
   // **A press on an object, for an operator, moves it** rather than
-  // panning: `moving` holds the object, where the press began and the
-  // centre it began from.
+  // panning: `moving` holds the object, where the press began, where its
+  // pointer is now and the centre it began from.
   let moving = null;
 
   view.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    // **A second touch while an object is held makes a pinch**: the object
+    // goes back to its place, no move is sent, and both pointers zoom.
+    if (moving && event.pointerId !== moving.id) {
+      const { node, id, now } = moving;
+      moving = null;
+      node.removeAttribute("transform");
+      held.set(id, { x: now.x, y: now.y, from: { x: now.x, y: now.y } });
+    }
     const node = placeHref && !drawing && event.target.closest("svg.flow a.object");
     if (node && held.size === 0) {
       moving = {
@@ -143,6 +151,7 @@ if (svg) {
         at: { x: Number(node.dataset.x), y: Number(node.dataset.y) },
         by: { x: 0, y: 0 },
         press: { x: event.clientX, y: event.clientY },
+        now: { x: event.clientX, y: event.clientY },
       };
       dragged = false;
       return;
@@ -157,6 +166,7 @@ if (svg) {
 
   view.addEventListener("pointermove", (event) => {
     if (moving && event.pointerId === moving.id) {
+      moving.now = { x: event.clientX, y: event.clientY };
       if (!dragged && Math.hypot(event.clientX - moving.press.x, event.clientY - moving.press.y) < STILL) return;
       if (!dragged) {
         dragged = true;
@@ -274,6 +284,8 @@ if (svg) {
   // read a later click has passed changes nothing, neither the panel, the
   // marks and the address, nor, where it fails, the page.
   let latest = 0;
+  // Each selection that lands, counted, so a redraw it passed reads again.
+  let landed = 0;
   const select = async (href) => {
     const ticket = ++latest;
     try {
@@ -281,6 +293,7 @@ if (svg) {
       if (ticket !== latest) return;
       take(page);
       history.replaceState(null, "", href);
+      landed += 1;
       return true;
     } catch {
       if (ticket === latest) window.location.assign(href);
@@ -289,16 +302,25 @@ if (svg) {
   };
 
   // **The board redrawn from the page's own address**, after a move: the
-  // drawing's contents and its size taken from the page read, the view's
-  // pan and zoom kept. Where the read fails, the page is loaded again.
+  // drawing's contents, its origin and its size taken from the page read,
+  // the view's pan and zoom kept. Where the read fails, the page is loaded
+  // again. **A redraw a selection passed reads again**, at the address the
+  // selection left, so the marks are never an older selection's.
   const redraw = async () => {
+    const seen = landed;
     const here = window.location.pathname + window.location.search;
     try {
       const page = await read(here);
+      if (seen !== landed) {
+        redraw();
+        return;
+      }
       const fresh = page.querySelector(".board-view svg.flow");
       if (!fresh) throw new Error("no board");
       svg.replaceChildren(...[...fresh.childNodes].map((n) => document.importNode(n, true)));
       const size = fresh.viewBox.baseVal;
+      home.x = size.x;
+      home.y = size.y;
       home.w = size.width;
       home.h = size.height;
       draw();
@@ -310,12 +332,24 @@ if (svg) {
   // **A move sent**: the name and its place, through htmx as a form's
   // values, its answer swapping nothing; then the board redrawn, so it
   // shows the place the server kept, or the old one where it refused.
+  // **A move not kept is said** in the bar: a refusal or a failed send,
+  // htmx's two error events, which reach the body its answer targets.
+  const NOT_KEPT = ["htmx:responseError", "htmx:sendError"];
   const place = async (name, x, y) => {
+    let kept = true;
+    const lost = () => {
+      kept = false;
+    };
+    for (const kind of NOT_KEPT) document.body.addEventListener(kind, lost);
     try {
       await window.htmx.ajax("POST", placeHref, { values: { name, x, y }, swap: "none" });
+    } catch {
+      kept = false;
     } finally {
       redraw();
     }
+    for (const kind of NOT_KEPT) document.body.removeEventListener(kind, lost);
+    if (!kept) say(`The move of ${name} was not saved: the board shows the place the server kept.`);
   };
 
   // An object on the board, or its row in the objects table. A drag's
@@ -354,14 +388,25 @@ if (svg) {
   });
 
   // **The drawing form of a new card, filled**: where something is
-  // selected, the page's own address with no selection is read first, so
-  // the panel holds the form for a new card. The symbol and the two ends
-  // are set, and the name is focused; the save is the form's own.
+  // selected, the page's own address with no selection, the strip's tab
+  // kept, is read first, so the panel holds the form for a new card. The
+  // symbol and the two ends are set, and the name is focused; the save is
+  // the form's own. **Only the latest drawing's fill lands**: each takes a
+  // number, and a new pick or Escape passes it, so a fill still waiting
+  // for its read changes neither the form nor the focus.
+  let filling = 0;
+  let pending = false;
   const fill = async (symbol, from, to) => {
+    const mine = ++filling;
     let form = document.querySelector("#draw form[data-new]");
     if (!form) {
-      const plain = window.location.pathname;
-      if (!(await select(plain))) return;
+      const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
+      const plain = window.location.pathname + (talk ? "?strip=talk" : "");
+      pending = true;
+      const taken = await select(plain);
+      if (mine !== filling) return;
+      pending = false;
+      if (!taken) return;
       form = document.querySelector("#draw form[data-new]");
     }
     if (!form) {
@@ -391,6 +436,8 @@ if (svg) {
 
   // **A flow symbol picked in Pieces** starts a drawing; Escape stops it.
   const pick = (piece) => {
+    filling += 1;
+    pending = false;
     drawing = { symbol: piece.dataset.draw, said: piece.textContent.trim(), from: null };
     say(`Drawing ${drawing.said}: click its from end on the board, a part or an object. Escape stops.`);
   };
@@ -405,8 +452,10 @@ if (svg) {
       });
     }
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && drawing) {
+      if (event.key === "Escape" && (drawing || pending)) {
         drawing = null;
+        filling += 1;
+        pending = false;
         say("");
       }
     });

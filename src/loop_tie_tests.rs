@@ -25,7 +25,7 @@ use crate::store::loop_object::{Card, Symbol};
 use crate::store::loop_sketch_tests::draw;
 use crate::store::{AgentId, Store};
 use crate::surfaces::claude_code_pages::card_text_name;
-use crate::surfaces::loop_grid::SAVE_DRAFT_NEEDS;
+use crate::surfaces::loop_grid::{PANEL_NOT_ON_BOARD, SAVE_DRAFT_NEEDS};
 use crate::verbs_tests::{Operated, operated};
 
 /// The rig: ada holding admin and operator on karl, bea operator alone.
@@ -117,7 +117,7 @@ fn object_in(location: &str) -> String {
 /// **A selection ties the strip's send to its card**: with a drawn card
 /// selected, the composer carries its name and its card's text, and a
 /// send from it gives Claude Code the card first in the run's context,
-/// under its name; with nothing selected the composer carries no tie, and a
+/// under its name, the person's own context after it; with nothing selected the composer carries no tie, and a
 /// person without the admin grant has no composer to carry one.
 ///
 /// Perturbation: leave the card out of the composer, and the tie carries
@@ -148,7 +148,7 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     );
 
     let body = format!(
-        "message=Write+its+Python+and+test.&context=&object=put_turn&card={}",
+        "message=Write+its+Python+and+test.&context=notes.md&object=put_turn&card={}",
         url_encoded(&text)
     );
     let (status, _, answer) = send_as(
@@ -168,6 +168,10 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
         card_text_name("put_turn")
     );
     assert_eq!(asked["context"][0]["text"]["text"], text.as_str());
+    // The person's own context stays, after the card (the review of
+    // 2026-12-04).
+    assert_eq!(asked["context"][1]["file"], "notes.md");
+    assert_eq!(asked["context"].as_array().unwrap().len(), 2);
 
     let page = grid(&app, &o, &o.bea_session, &format!("?object={sketch}")).await;
     assert!(!page.contains("name=\"object\""), "{page}");
@@ -333,6 +337,125 @@ async fn the_drafts_save_test_and_assemble_stand_by_grant() {
     assert!(!page.contains(&format!("action=\"{objects}\"")), "{page}");
     assert!(!page.contains("/test\""), "{page}");
     assert!(!page.contains(&assemble), "{page}");
+}
+
+/// **A later version selected reads as itself** (the review of
+/// 2026-12-04): a save or a passed test of a later version of an assembled
+/// object selects that version, and the page shows its own panel, Test and
+/// template, the board marking its name's row, which stays the assembly's
+/// version in calling order.
+///
+/// Perturbation: find the selection among the board's rows alone, and the
+/// later version's page says no object on the board has its identity.
+#[tokio::test]
+async fn a_later_version_selected_reads_as_itself() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let first = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    assembled(&s, &o, "put_turn").await;
+    let later = later_version(&s, &o, &karl, &first).await;
+    let fake = serving().await;
+    let on = switched_on(&o, &fake);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+
+    let page = grid(&on, &o, &o.ada_session, &format!("?object={later}")).await;
+    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+    assert!(
+        page.contains("What put_turn's legs leave in a turn"),
+        "its own template: {page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "action=\"/agents/{}/loop/objects/{later}/test\"",
+            o.karl
+        )),
+        "its own Test: {page}"
+    );
+    assert_eq!(field(&page, &objects, "version"), "2");
+    assert!(
+        !page.contains("saved since the loop was assembled"),
+        "it is the latest: {page}"
+    );
+    assert!(
+        page.contains("aria-label=\"object 1, put_turn, process, from gate to decoder, selected\""),
+        "the board marks its name's row, the assembly's: {page}"
+    );
+    assert!(
+        page.contains(&format!("?object={}#board", first.object_id)),
+        "the row stays the assembly's version: {page}"
+    );
+}
+
+/// **Assemble leaves a version 1 card out of its order, and says why**
+/// (the review of 2026-12-04): a name whose latest card was written for
+/// version 1 of the loop contract is not in the order, passed or not, since
+/// Assemble refuses it, and is named apart from the names not passed.
+///
+/// Perturbation: take a passed head whatever its card's version, and the
+/// version 1 card stands in the order Assemble refuses.
+#[tokio::test]
+async fn assemble_leaves_a_version_1_card_out_and_says_why() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    crate::store::loop_assembly_tests::object_for_version_1(&s, &o.bea, &karl, "old_turn").await;
+    let page = grid(&o.rig.app, &o, &o.bea_session, "").await;
+    let assemble = format!("action=\"/agents/{}/loop/assemble\"", o.karl);
+    let at = page.find(&assemble).expect("the Assemble form");
+    let form = &page[at..at + page[at..].find("</form>").unwrap()];
+    assert!(form.contains(">put_turn</textarea>"), "{form}");
+    assert!(
+        form.contains("Left out, their latest card written for version 1 of the loop contract, which Assemble refuses passed or not: old_turn."),
+        "{form}"
+    );
+    assert!(!form.contains("not passed: old_turn"), "{form}");
+}
+
+/// **A selection keeps the strip's tab** (the review of 2026-12-04): on
+/// Talk to the agent's tab, each link selecting an object or a drawn card,
+/// on the board and in the table, carries `strip=talk`, so the page it
+/// names shows the same tab; on Claude Code's tab, none does.
+///
+/// Perturbation: build the links from the page's address alone, and the
+/// Talk tab's links name Claude Code's.
+#[tokio::test]
+async fn a_selection_keeps_the_strips_tab() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let (sketch, _, _) = draw(
+        &s,
+        &o.bea,
+        &karl,
+        0,
+        "keep_note",
+        &crate::store::loop_sketch_tests::card("none"),
+    )
+    .await;
+    let page_href = format!("/agents/{}/loop", o.karl);
+    let talk = grid(&o.rig.app, &o, &o.ada_session, "?strip=talk").await;
+    let plain = grid(&o.rig.app, &o, &o.ada_session, "").await;
+    for id in [&put.object_id, &sketch] {
+        let kept = format!("href=\"{page_href}?strip=talk&object={id}#board\"");
+        assert_eq!(
+            talk.matches(&kept).count(),
+            2,
+            "the board's and the table's: {talk}"
+        );
+        let bare = format!("href=\"{page_href}?object={id}#board\"");
+        assert!(!talk.contains(&bare), "{bare}: {talk}");
+        assert_eq!(plain.matches(&bare).count(), 2, "{plain}");
+    }
+    assert!(!plain.contains("strip=talk&object="), "{plain}");
 }
 
 /// The loop assembled from `order` as the panes' form would.

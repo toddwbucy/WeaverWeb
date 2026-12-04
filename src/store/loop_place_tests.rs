@@ -39,10 +39,14 @@ async fn move_to(
 /// **A move is kept and the latest stands**: each name's latest place is
 /// read, by name; a move of a name no object or drawn card bears is
 /// refused, its first record failed; the audit names the name and the
-/// place, its outcome `ok`.
+/// place, its outcome `ok`. **The latest is the last appended, not the
+/// latest time** (the review of 2026-12-04): a row whose time stands ahead
+/// of a later move's, as a step of the clock back leaves it, gives way to
+/// that move.
 ///
-/// Perturbation: read the earliest move, and the board stands the name at
-/// its first place.
+/// Perturbations: read the earliest move, and the board stands the name at
+/// its first place; read by the time, and the row ahead of the clock
+/// stands over the later move.
 #[tokio::test]
 async fn a_move_is_kept_and_the_latest_stands() {
     let Some(o) = operated(&["show"]).await else {
@@ -105,6 +109,24 @@ async fn a_move_is_kept_and_the_latest_stands() {
             .unwrap();
     assert_eq!(outcome.as_deref(), Some("failed"));
     assert_eq!(s.places(&karl).await.unwrap().len(), 2);
+
+    sqlx::query(
+        "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by, placed_at) \
+         VALUES ($1, $2, 'put_turn', 1, 1, $3, clock_timestamp() + interval '1 day')",
+    )
+    .bind(s.mint_key("bp").await.unwrap())
+    .bind(karl.as_str())
+    .bind(&o.bea)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        move_to(&s, &o.bea, &karl, "put_turn", 500, 600).await.1,
+        Placed::Done
+    );
+    let put = s.places(&karl).await.unwrap();
+    let put = put.iter().find(|p| p.name == "put_turn").unwrap();
+    assert_eq!((put.x, put.y), (500, 600), "the last appended stands");
 }
 
 /// **A move is never changed or removed, and its place is bounded**: an

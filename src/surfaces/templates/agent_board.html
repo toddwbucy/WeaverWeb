@@ -190,6 +190,9 @@
       {%- if !a.left_out.is_empty() %}
       <p class="note read">Left out, their latest version not passed: {{ a.left_out }}.</p>
       {%- endif %}
+      {%- if !a.version_1.is_empty() %}
+      <p class="note read">Left out, their latest card written for version 1 of the loop contract, which Assemble refuses passed or not: {{ a.version_1 }}.</p>
+      {%- endif %}
       <div class="row"><button type="submit" class="verb primary">Assemble and save</button></div>
     </form>
     {%- endif %}

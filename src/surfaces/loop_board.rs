@@ -202,6 +202,11 @@ pub struct Drawn {
 /// harness's lines, the trace, and the objects or the line in their place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
+    /// **The drawing's origin**, 0 or less: a row placed near the top or
+    /// the left edge reaches past it, its symbol and words held whole (the
+    /// review of 2026-12-04). The view box runs from it to the size below.
+    pub min_x: i32,
+    pub min_y: i32,
     pub width: i32,
     pub height: i32,
     pub frame: Rect,
@@ -474,10 +479,19 @@ struct Row<'a> {
     at: usize,
 }
 
+/// **A selection's link**: `page`, the page's own address with any query
+/// member a selection keeps (the strip's tab), with the `object` member
+/// naming `id` and the board's anchor.
+pub fn select_href(page: &str, id: &str) -> String {
+    let join = if page.contains('?') { '&' } else { '?' };
+    format!("{page}{join}object={id}#board")
+}
+
 /// **The board for these objects**, in calling order, then these drawn
 /// cards. `decoder` is the line under the decoder's name; `selected` the
 /// `ob-` or `dr-` identity of the selected object or card, if any; `page`
-/// the page's own address, each one's link that address with it named. The
+/// the page's own address with any member a selection keeps, each one's
+/// link that address with it named ([`select_href`]). The
 /// drawn cards take the rows after the objects, or after the board's words
 /// where no assembly made the head. `places` are the stored places, each a
 /// name and its symbol's centre (act J3, child 2): a placed row is drawn
@@ -837,7 +851,7 @@ pub fn lay_out(
             };
             let untested_at = under.get(1).copied().unwrap_or((mid, y + 42));
             Drawn {
-                href: format!("{page}?object={}#board", o.id),
+                href: select_href(page, o.id),
                 class,
                 aria,
                 hit,
@@ -882,7 +896,31 @@ pub fn lay_out(
         .iter()
         .map(|o| (o.cy + 42).max(o.hash_y).max(o.untested_y) + 24)
         .fold(frame_bottom + 24, i32::max);
+    // **And its least extents**, past the origin where a row is placed near
+    // the top or the left edge: its symbol's half width and height, and its
+    // words, each with the margin the far edges take.
+    let min_x = objects
+        .iter()
+        .map(|o| {
+            (o.cx - hw)
+                .min(o.ends_x - width_of(&o.ends) / 2)
+                .min(o.hash_x - width_of(&o.hash) / 2)
+                - 24
+        })
+        .fold(0, i32::min);
+    let min_y = objects
+        .iter()
+        .map(|o| {
+            (o.cy - 14)
+                .min(o.ends_y - 10)
+                .min(o.hash_y - 10)
+                .min(o.untested_y - 10)
+                - 24
+        })
+        .fold(0, i32::min);
     Board {
+        min_x,
+        min_y,
         width,
         height,
         frame: Rect {
@@ -907,6 +945,74 @@ pub fn lay_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A row placed at the board's edge is held whole in the drawing**
+    /// (the review of 2026-12-04): a row moved to the top or the left edge
+    /// reaches past the origin, and the drawing's origin moves past it, its
+    /// symbol and words with their margin; a board with no row placed keeps
+    /// its origin at 0.
+    ///
+    /// Perturbation: keep the origin at 0, and the row's top and its words
+    /// stand outside the view box.
+    #[test]
+    fn a_row_placed_at_the_edge_is_held_whole_in_the_drawing() {
+        let objects = vec![Placed {
+            object_id: "ob-1",
+            name: "put_turn",
+            symbol: Symbol::Process,
+            from: "gate",
+            to: "decoder",
+            sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+            passed: false,
+            assembled: true,
+        }];
+        let unplaced = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
+        assert_eq!(
+            (unplaced.min_x, unplaced.min_y),
+            (0, 0),
+            "no row past the origin"
+        );
+        let board = lay_out(
+            &objects,
+            &[],
+            &[("put_turn", 0, 0)],
+            Made::Assembled,
+            "a model",
+            None,
+            "/p",
+        );
+        let put = &board.objects[0];
+        let hw = (width_of("put_turn") + 24) / 2;
+        assert!(
+            board.min_x <= put.cx - hw - 24,
+            "{} {}",
+            board.min_x,
+            put.cx
+        );
+        assert!(board.min_x <= put.ends_x - width_of(&put.ends) / 2);
+        assert!(
+            board.min_y <= put.cy - 14 - 24,
+            "its symbol's top: {}",
+            board.min_y
+        );
+        assert!(
+            board.min_y <= put.ends_y - 10,
+            "its ends' words: {}",
+            board.min_y
+        );
+        assert!(board.width > 0 && board.height > 0);
+    }
+
+    /// **A selection's link keeps the members it is given**: the page's own
+    /// address gains `object`, and one carrying the strip's tab keeps it.
+    #[test]
+    fn a_selections_link_keeps_the_strips_tab() {
+        assert_eq!(select_href("/p", "ob-1"), "/p?object=ob-1#board");
+        assert_eq!(
+            select_href("/p?strip=talk", "dr-1"),
+            "/p?strip=talk&object=dr-1#board"
+        );
+    }
 
     /// **A placed row is drawn at its place, with a line from each end the
     /// board draws** (act J3, child 2): its symbol centred on the stored

@@ -566,6 +566,21 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         let text = format!("/agents/{}/{whole}", o.karl);
         assert!(!actions.contains(&text.as_str()), "{text}: {main}");
     }
+    // Its htmx posts too (the review of 2026-12-04): a form may keep an
+    // allowed `action` while its `hx-post` names another route.
+    for posted in members(main, "<form ", "hx-post=\"") {
+        assert!(
+            posted.is_empty()
+                || posted == assemble
+                || posted == objects
+                || posted == test
+                || asks.iter().any(|a| a == posted),
+            "{posted}: {main}"
+        );
+    }
+    for write in ["hx-put", "hx-patch", "hx-delete"] {
+        assert!(!main.contains(write), "{write}: {main}");
+    }
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
 
     // **On Talk to the agent's tab**, with gate-con connected, the turn's
@@ -627,7 +642,9 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 ///
 /// Perturbations: send the selection as a POST, and the module writes
 /// twice; send a move where the drawing names no address, and the guard is
-/// missing.
+/// missing; drop any guard of the review of 2026-12-04 (the pinch over a
+/// held object, the redraw a selection passed, the move not kept, the
+/// latest fill, the tab kept, the origin), and its line is missing.
 #[tokio::test]
 async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
@@ -666,8 +683,8 @@ async fn the_board_scripts_one_write_is_a_move() {
     );
     assert_eq!(
         module.matches("htmx").count(),
-        3,
-        "the comment, the note and the call: {module}"
+        6,
+        "the comment, the two notes, the two error events and the call: {module}"
     );
     for write in [
         "method",
@@ -736,6 +753,23 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (ticket !== latest) return;",
         "if (ticket === latest) window.location.assign(href);",
         click_guard,
+        // **The review of 2026-12-04**: a second touch while an object is
+        // held makes a pinch, the object back and no move sent; a redraw a
+        // selection passed reads again; a move not kept is said; only the
+        // latest drawing's fill lands, Escape passing a fill in flight; a
+        // drawing's read keeps the strip's tab; a redraw takes the
+        // drawing's origin.
+        "if (moving && event.pointerId !== moving.id) {",
+        "held.set(id, { x: now.x, y: now.y, from: { x: now.x, y: now.y } });",
+        "landed += 1;",
+        "if (seen !== landed) {",
+        "const NOT_KEPT = [\"htmx:responseError\", \"htmx:sendError\"];",
+        "if (!kept) say(",
+        "if (mine !== filling) return;",
+        "if (event.key === \"Escape\" && (drawing || pending)) {",
+        "const plain = window.location.pathname + (talk ? \"?strip=talk\" : \"\");",
+        "home.x = size.x;",
+        "home.y = size.y;",
     ] {
         assert!(module.contains(guard), "{guard}: {module}");
     }

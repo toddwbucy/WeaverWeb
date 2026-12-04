@@ -206,41 +206,48 @@ pub async fn save(
         Ok(true) => return (StatusCode::UNPROCESSABLE_ENTITY, NAME_IS_AN_OBJECT).into_response(),
         Err(e) => return fault(e),
     }
-    let first = match store
-        .sketch_save_first(&session.person_id, &sketch_id, &form.name, &form.card)
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e.context("the first record could not be written")),
-    };
-    let saved = store
-        .save_sketch(
-            session.session_id,
-            &session.person_id,
-            &id,
-            form.version,
-            &sketch_id,
-            &form.name,
-            &form.card,
-            &first,
-        )
-        .await;
-    match saved {
-        Ok(SketchSaved::Saved(Saved::Done { .. })) => (
-            StatusCode::SEE_OTHER,
-            [(
-                header::LOCATION,
-                format!("/agents/{agent}/loop?object={sketch_id}#board"),
-            )],
-        )
-            .into_response(),
-        Ok(SketchSaved::NameIsAnObject) => {
-            let _ = store.audit_outcome(&first, false).await;
-            (StatusCode::UNPROCESSABLE_ENTITY, NAME_IS_AN_OBJECT).into_response()
+    // **From its first record to its outcome in a task the request cannot
+    // cut, bounded until its COMMIT is sent** (Spec 2.13), as the loop's
+    // save runs (the review of 2026-12-04): a closed tab leaves no first
+    // record without its outcome.
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .sketch_save_first(&session.person_id, &sketch_id, &form.name, &form.card)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let saved = store
+            .save_sketch(
+                session.session_id,
+                &session.person_id,
+                &id,
+                form.version,
+                &sketch_id,
+                &form.name,
+                &form.card,
+                &first,
+            )
+            .await;
+        match saved {
+            Ok(SketchSaved::Saved(Saved::Done { .. })) => (
+                StatusCode::SEE_OTHER,
+                [(
+                    header::LOCATION,
+                    format!("/agents/{agent}/loop?object={sketch_id}#board"),
+                )],
+            )
+                .into_response(),
+            Ok(SketchSaved::NameIsAnObject) => {
+                let _ = store.audit_outcome(&first, false).await;
+                (StatusCode::UNPROCESSABLE_ENTITY, NAME_IS_AN_OBJECT).into_response()
+            }
+            Ok(SketchSaved::Saved(other)) => landed_answer(&store, &agent, &first, Ok(other)).await,
+            Err(e) => landed_answer(&store, &agent, &first, Err(e)).await,
         }
-        Ok(SketchSaved::Saved(other)) => landed_answer(&store, &agent, &first, Ok(other)).await,
-        Err(e) => landed_answer(&store, &agent, &first, Err(e)).await,
-    }
+    })
+    .await
 }
 
 #[cfg(test)]

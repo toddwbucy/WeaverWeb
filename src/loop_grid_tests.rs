@@ -645,8 +645,8 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// missing; drop any guard of the review of 2026-12-04 (the pinch over a
 /// held object, the redraw a selection passed, the move not kept, the
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
-/// errors, the redraw waiting for a drag, the moves sent in turn), and its
-/// line is missing.
+/// errors, the redraw waiting for a drag, the moves sent in turn, the place
+/// a second drag starts from), and its line is missing.
 #[tokio::test]
 async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
@@ -784,6 +784,11 @@ async fn the_board_scripts_one_write_is_a_move() {
         // one's errors are its own.
         "const turn = moves.then(() => send(name, x, y));",
         "moves = turn.catch(() => {});",
+        // Its fourth pass: a moved object stands where it was sent, so a
+        // second drag before the redraw starts from the place shown.
+        "at: { x: Number(node.dataset.x) + base.x, y: Number(node.dataset.y) + base.y },",
+        "node.dataset.dx = String(sent.x - Number(node.dataset.x));",
+        "node.dataset.dy = String(sent.y - Number(node.dataset.y));",
     ] {
         assert!(module.contains(guard), "{guard}: {module}");
     }

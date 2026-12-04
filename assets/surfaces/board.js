@@ -139,7 +139,7 @@ if (svg) {
     if (moving && event.pointerId !== moving.id) {
       const { node, id, now } = moving;
       moving = null;
-      node.removeAttribute("transform");
+      standAt(node, shiftOf(node));
       held.set(id, { x: now.x, y: now.y, from: { x: now.x, y: now.y } });
       if (waiting) {
         waiting = false;
@@ -148,11 +148,13 @@ if (svg) {
     }
     const node = placeHref && !drawing && event.target.closest("svg.flow a.object");
     if (node && held.size === 0) {
+      const base = shiftOf(node);
       moving = {
         node,
         id: event.pointerId,
         from: inDrawing(event.clientX, event.clientY),
-        at: { x: Number(node.dataset.x), y: Number(node.dataset.y) },
+        at: { x: Number(node.dataset.x) + base.x, y: Number(node.dataset.y) + base.y },
+        base,
         by: { x: 0, y: 0 },
         press: { x: event.clientX, y: event.clientY },
         now: { x: event.clientX, y: event.clientY },
@@ -178,7 +180,7 @@ if (svg) {
       }
       const now = inDrawing(event.clientX, event.clientY);
       moving.by = { x: now.x - moving.from.x, y: now.y - moving.from.y };
-      moving.node.setAttribute("transform", `translate(${moving.by.x} ${moving.by.y})`);
+      standAt(moving.node, { x: moving.base.x + moving.by.x, y: moving.base.y + moving.by.y });
       return;
     }
     const p = held.get(event.pointerId);
@@ -208,19 +210,33 @@ if (svg) {
   // A coordinate of a place, whole and on the board.
   const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));
 
+  // **A moved object stands where it was sent** until a redraw draws it
+  // anew: its shift from the drawn place is kept on the node, so a second
+  // drag before the redraw starts from the place shown and sends that
+  // place plus its own way, never the drawn place plus it.
+  const shiftOf = (node) => ({ x: Number(node.dataset.dx || 0), y: Number(node.dataset.dy || 0) });
+  const standAt = (node, shift) => {
+    if (shift.x || shift.y) node.setAttribute("transform", `translate(${shift.x} ${shift.y})`);
+    else node.removeAttribute("transform");
+  };
+
   const release = (event) => {
     if (moving && event.pointerId === moving.id) {
-      const { node, at, by } = moving;
+      const { node, at, base, by } = moving;
       moving = null;
       const again = waiting;
       waiting = false;
       if (view.hasPointerCapture(event.pointerId)) view.releasePointerCapture(event.pointerId);
       if (!dragged || event.type === "pointercancel") {
-        node.removeAttribute("transform");
+        standAt(node, base);
         if (again) redraw();
         return;
       }
-      place(node.dataset.name, bounded(at.x + by.x), bounded(at.y + by.y));
+      const sent = { x: bounded(at.x + by.x), y: bounded(at.y + by.y) };
+      node.dataset.dx = String(sent.x - Number(node.dataset.x));
+      node.dataset.dy = String(sent.y - Number(node.dataset.y));
+      standAt(node, shiftOf(node));
+      place(node.dataset.name, sent.x, sent.y);
       return;
     }
     if (!held.delete(event.pointerId)) return;

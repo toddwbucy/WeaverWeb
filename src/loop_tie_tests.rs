@@ -143,8 +143,30 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     );
     assert_eq!(field(&page, "/admin/claude-code/send", "card"), text);
     assert!(
-        page.contains("About put_turn: its card goes with the message."),
+        page.contains(
+            "<span class=\"kind\">Drawn card</span> <span class=\"mono\">put_turn</span>"
+        ) && page.contains("About put_turn: its card goes with the message."),
         "{page}"
+    );
+    // The chip's removal is a plain link to the page with no selection;
+    // Talk to the agent's tab carries no chip.
+    assert!(
+        page.contains(&format!(
+            "<a href=\"/agents/{}/loop#strip\" aria-label=\"Remove put_turn: its card no longer goes with the message\">x</a>",
+            o.karl
+        )),
+        "{page}"
+    );
+    let talk = grid(
+        &app,
+        &o,
+        &o.ada_session,
+        &format!("?strip=talk&object={sketch}"),
+    )
+    .await;
+    assert!(
+        !talk.contains("class=\"chip\"") && !talk.contains("name=\"object\""),
+        "{talk}"
     );
 
     let body = format!(

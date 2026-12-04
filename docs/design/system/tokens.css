@@ -206,5 +206,8 @@
   --loop-left-w-narrow: 288px;
   --loop-right-w-narrow: 320px;
   --loop-strip-h: 260px;
+  --loop-timeline-h: 240px;
+  --loop-side-w-wide: 360px;
+  --claude-w: 892px;
   --ease: cubic-bezier(.16, 1, .3, 1);
 }

@@ -206,6 +206,9 @@
   --loop-left-w-narrow: 288px;
   --loop-right-w-narrow: 320px;
   --loop-strip-h: 260px;
+  --loop-timeline-h: 240px;
+  --loop-side-w-wide: 360px;
+  --claude-w: 892px;
   --ease: cubic-bezier(.16, 1, .3, 1);
 }
 /* Weaver-Web pane grammar under the unified design of 2026-12-04. Every value is a token from
@@ -341,8 +344,8 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-page { container: loop / inline-size; }
 .loop-grid { position: relative; display: grid; height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h)); min-height: 560px;
   grid-template-columns: var(--loop-left-w) minmax(0, 1fr) var(--loop-right-w);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "head head head" "left board right" "left strip right"; }
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "head head head" "left board right" "left timeline right" "left strip right"; }
 .loop-grid > * { min-width: 0; min-height: 0; }
 .loop-head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -387,19 +390,58 @@ label { font: var(--type-label); color: var(--dim); }
   border-radius: var(--radius-sm); background: var(--bg); font: var(--type-pill); color: var(--fg); text-align: center; }
 .loop-piece svg { display: block; width: 56px; height: 32px; }
 
-/* The bottom strip: Claude Code and Talk to the agent, two tabs over one log and one composer. */
-.loop-strip { grid-area: strip; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: var(--loop-strip-h);
+/* Build: the loop's three verbs in their order, each numbered, its words, its form or its reason. */
+.loop-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); counter-reset: step; }
+.loop-steps > li { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line-soft); counter-increment: step; }
+.loop-steps > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.loop-steps h3 { margin: 0; display: flex; align-items: center; gap: var(--space-2); font: var(--type-pane-title); color: var(--fg); }
+.loop-steps h3::before { content: counter(step); display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-pill);
+  background: var(--inset); border: 1px solid var(--line); color: var(--fg); font: var(--type-pill); }
+.loop-steps p, .loop-steps form { margin: 0; }
+
+/* One turn's timeline, under the board: the turn's legs between its opening and its close. */
+.loop-timeline { grid-area: timeline; display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: var(--loop-timeline-h);
   background: var(--panel); border-top: 1px solid var(--line); }
-.strip-tabs { display: flex; gap: var(--space-5); padding: 0 var(--space-3); border-bottom: 1px solid var(--line-soft); background: var(--inset); font: var(--type-nav); }
-.strip-tabs a { color: var(--dim); text-decoration: none; padding: var(--space-2) 0; border-bottom: 2px solid transparent; }
-.strip-tabs a.here { color: var(--fg); border-bottom-color: var(--accent); }
-.strip-tabs .source { margin-left: auto; align-self: center; color: var(--dim); font: var(--type-caption); }
-.strip-log { margin: 0; padding: var(--space-2) var(--space-3); list-style: none; overflow-y: auto; display: grid; align-content: start; gap: var(--space-2); font: var(--type-cell); }
+.loop-timeline > header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--inset);
+  border-bottom: 1px solid var(--line-soft); }
+.loop-timeline h2 { margin: 0; font: var(--type-pane-title); }
+.loop-timeline > .body { overflow: auto; display: grid; align-content: start; gap: var(--space-2); }
+.loop-timeline table { font: var(--type-cell); }
+.loop-timeline th, .loop-timeline td { padding: var(--space-1) var(--space-3); }
+.loop-timeline .note { margin: 0; padding: 0 var(--space-3) var(--space-2); }
+
+/* The Claude column: Claude Code and Talk to the agent, two tabs over one log and one composer.
+   The bottom strip under the board on a narrower page; a column at full height on a wide one. */
+.loop-strip { grid-area: strip; display: flex; flex-direction: column; height: var(--loop-strip-h); min-width: 0;
+  background: var(--panel); border-top: 1px solid var(--line); }
+.strip-tabs { display: flex; gap: var(--space-1); padding: var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--line); background: var(--inset); font: var(--type-nav); }
+.strip-tabs a { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--dim); text-decoration: none;
+  border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; margin-bottom: -1px; }
+.strip-tabs a.here { color: var(--fg); background: var(--panel); border-color: var(--line); font-weight: 600; }
+.strip-tabs .gate-mark { width: 26px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.strip-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--line-soft); }
+.strip-head h2 { margin: 0; font: var(--type-pane-title); }
+.strip-head .source { color: var(--dim); font: var(--type-caption); }
+.strip-head .note { flex-basis: 100%; margin: 0; }
+.strip-band { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; padding: var(--space-2) var(--space-4);
+  background: var(--inset); border-bottom: 1px solid var(--line); }
+.strip-log { flex: 1; min-height: 0; margin: 0; padding: var(--space-2) var(--space-3); list-style: none; overflow-y: auto; display: grid; align-content: start; gap: var(--space-2); font: var(--type-cell); }
 .strip-log li { display: grid; grid-template-columns: 9em 1fr; gap: var(--space-3); }
 .strip-log li > b { font: var(--type-label); color: var(--dim); }
 .strip-log pre { margin: 0; font: var(--type-id); white-space: pre-wrap; overflow-wrap: anywhere; }
-.strip-compose { display: flex; gap: var(--space-2); align-items: end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); }
-.strip-compose textarea { flex: 1; min-height: 2lh; resize: vertical; }
+.strip-compose { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); }
+.strip-compose textarea { flex: 1 1 12em; min-height: 2lh; resize: vertical; }
+/* The selection rides as a chip above the input; its removal is a plain link to the page with no
+   selection, so it needs no script. Talk to the agent carries none. */
+.strip-compose .tie { flex-basis: 100%; }
+.strip-compose .tie:not(:has(*)) { display: none; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+.chip { display: inline-flex; align-items: center; gap: var(--space-2); height: 34px; padding: 0 var(--space-1) 0 var(--space-3); border-radius: var(--radius-pill);
+  background: var(--accent-soft); border: 1px solid var(--accent); color: var(--fg); font: var(--type-cell); white-space: nowrap; }
+.chip .kind { color: var(--dim); }
+.chip a { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-pill); color: var(--fg); text-decoration: none; }
+.chip a:hover { background: var(--inset); }
 
 /* ---- the board: the region that pans and zooms, and the flow vocabulary drawn in it ---- */
 /* Its bar holds the view's own controls, and nothing floats over the drawing. Pan and zoom
@@ -466,6 +508,17 @@ svg.flow .loop-frame { fill: none; stroke: var(--fg); stroke-width: 2; }
 svg.flow .trace { fill: none; stroke: var(--dim); stroke-width: 2; }
 svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dasharray: 1 3; }
 
+/* ---- the Loop page on a wide screen (LoopWide): build on the left, the board in the middle, read
+   and talk on the right, the Claude column at full height and 892px, so a line holds 80
+   characters. The width goes to more columns, never to longer lines. ---- */
+@container loop (min-width: 2860px) {
+  .loop-grid { grid-template-columns: var(--loop-side-w-wide) minmax(0, 1fr) var(--loop-side-w-wide) var(--claude-w);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "head head head head" "left board right claude" "left timeline right claude"; }
+  .loop-strip { grid-area: claude; height: auto; border-top: 0; border-left: 1px solid var(--line); }
+  .loop-strip .strip-log pre { font: var(--type-terminal); }
+}
+
 /* ---- the Loop page's collapse: narrow side columns, then drawers, then one column ---- */
 @container loop (max-width: 1399px) {
   .loop-grid { grid-template-columns: var(--loop-left-w-narrow) minmax(0, 1fr) var(--loop-right-w-narrow); }
@@ -477,7 +530,7 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
 .drawer-toggle { display: none; }
 .drawer-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 @container loop (max-width: 1099px) {
-  .loop-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "board" "strip"; }
+  .loop-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "board" "timeline" "strip"; }
   .drawer-toggle { display: inline-flex; align-items: center; height: var(--control-h); padding: 0 var(--space-4); border: 1px solid var(--line);
     border-radius: var(--radius-pill); background: var(--inset); color: var(--fg); cursor: pointer; font: var(--type-control); }
   .drawer-toggle:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
@@ -491,8 +544,8 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
 /* One column at 760px, as every served page: the head, the left column's boxes, the board
    at a fixed height, the strip, the right column; the page scrolls and the drawers are blocks. */
 @container loop (max-width: 760px) {
-  .loop-grid { height: auto; min-height: 0; grid-template-areas: "head" "left" "board" "strip" "right";
-    grid-template-rows: auto auto minmax(360px, 60vh) auto auto; }
+  .loop-grid { height: auto; min-height: 0; grid-template-areas: "head" "left" "board" "timeline" "strip" "right";
+    grid-template-rows: auto auto minmax(360px, 60vh) auto auto auto; }
   .loop-grid .loop-left, .loop-grid .loop-right { display: grid; width: auto; justify-self: stretch; overflow-y: visible; border-left: 0; border-right: 0; }
   .loop-grid .loop-left { grid-area: left; }
   .loop-grid .loop-right { grid-area: right; }

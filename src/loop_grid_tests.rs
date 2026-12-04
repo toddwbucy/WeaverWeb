@@ -3,6 +3,7 @@
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-an-object-is-selected-by-its-query-member
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
+//! conforms: web-build-holds-the-loops-three-verbs-in-order
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
@@ -415,10 +416,11 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 }
 
 /// **The page holds no form and no script that saves**: inside its main,
-/// the one form is Apply and reload, today's reload route, and no htmx
-/// write, where Claude Code's switch is off, and where it is on the strip's
-/// five asks stand beside it and nothing else, and on Talk to the agent's
-/// tab with gate-con connected the turn's composer and nothing else; the page's scripts are the site's htmx and the board's module,
+/// Build's Apply, today's Install of the saved head, and Reload, today's
+/// reload route, are the forms, with no htmx write, where Claude Code's
+/// switch is off, and where it is on the strip's five asks stand beside
+/// them and nothing else, and on Talk to the agent's tab with gate-con
+/// connected the turn's composer and nothing else; the page's scripts are the site's htmx and the board's module,
 /// neither inline; today's panes are one plain
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
@@ -440,12 +442,14 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
     let actions = members(main, "<form ", "action=\"");
-    // **The drawing form** (act J3, child 1) stands beside Apply and reload
+    // **The drawing form** (act J3, child 1) stands beside Apply and Reload
     // for a person holding operator: it saves a drawn card, never the loop.
     let sketches = format!("/agents/{}/loop/sketches", o.karl);
+    let install = format!("/agents/{}/loop/install", o.karl);
     assert_eq!(
         actions,
         [
+            install.as_str(),
             format!("/agents/{}/loop/reload", o.karl).as_str(),
             sketches.as_str()
         ],
@@ -495,7 +499,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     );
 
     // **With the switch on**, the strip's asks stand beside Apply and
-    // reload (act J4): every other form, and every htmx post, is one of
+    // Reload (act J4): every other form, and every htmx post, is one of
     // Claude Code's five ask routes, none of which writes the loop.
     let fake = crate::claude_code_tests::Fake::start(|_| String::new()).await;
     let app = o.rig.with_claude_code(crate::claude::client::Client::new(
@@ -515,10 +519,13 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let asks =
         ["send", "run", "read", "test", "missing"].map(|r| format!("/admin/claude-code/{r}"));
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 7, "{main}");
+    assert_eq!(actions.len(), 8, "{main}");
     for action in actions {
         assert!(
-            action == reload || action == sketches || asks.iter().any(|a| a == action),
+            action == install
+                || action == reload
+                || action == sketches
+                || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
     }
@@ -552,12 +559,13 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        9,
-        "reload, five asks, Assemble, Test, the save: {main}"
+        10,
+        "Assemble, Apply, Reload, five asks, Test, the save: {main}"
     );
     for action in &actions {
         assert!(
-            *action == reload
+            *action == install
+                || *action == reload
                 || *action == assemble
                 || *action == objects
                 || *action == test
@@ -587,9 +595,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
 
     // **On Talk to the agent's tab**, with gate-con connected, the turn's
-    // composer stands beside Apply and reload (act J4, child 2): a turn,
+    // composer stands beside Build's three (act J4, child 2): a turn,
     // which writes no loop, and nothing else but Assemble, the object put
-    // above standing on the board, and the drawing form.
+    // above standing on the board, Apply, Reload and the drawing form.
     let mut gate = crate::verbs_tests::dial_gate(&o).await;
     let page = grid(&o, &o.ada_session, "?strip=talk").await;
     let main = main_of(&page);
@@ -597,9 +605,10 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     assert_eq!(
         members(main, "<form ", "action=\""),
         [
+            assemble.as_str(),
+            install.as_str(),
             reload.as_str(),
             turn.as_str(),
-            assemble.as_str(),
             sketches.as_str()
         ],
         "{main}"
@@ -751,7 +760,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
         "const PLACE_MOST = 8000;",
         "here.replaceWith(document.importNode(picked, true));",
-        "for (const id of [\"tie\", \"strip-tabs\"]) {",
+        "for (const id of [\"tie\", \"strip-tabs\", \"template\"]) {",
         "if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));",
         "    } finally {\n      redraw();\n    }",
         "const ticket = ++latest;",
@@ -1008,4 +1017,77 @@ async fn a_board_with_no_loop_saved_draws_the_default_loop() {
     let page = grid(&o, &o.bea_session, "?object=default").await;
     assert!(!page.contains("object default"), "{page}");
     assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+}
+
+/// Build's section of the page, from its box to the box's close.
+fn build_of(page: &str) -> &str {
+    let at = page
+        .find("<details class=\"loop-box\" open id=\"build\">")
+        .expect("Build");
+    let end = at + page[at..].find("</details>").expect("its close");
+    &page[at..end]
+}
+
+/// **Build holds the loop's three verbs in their order** (the unified
+/// design's LoopWide, 2026-12-04): in the left column after the pieces,
+/// Assemble, Apply and Reload, each numbered and each offered or disabled
+/// with its reason as on today's panes: Assemble for a person holding
+/// operator once an object is saved, else why not; Apply posting today's
+/// Install of the saved head by the Install pane's own conditions, its
+/// first failing reason beside it; Reload posting today's reload route.
+///
+/// Perturbation: offer Apply whatever Install's conditions say, and the
+/// page with no loop saved offers it.
+#[tokio::test]
+async fn build_holds_the_loops_three_verbs_in_order() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let karl: AgentId = o.karl.parse().unwrap();
+    let page = grid(&o, &o.ada_session, "").await;
+    let pieces = page.find("id=\"pieces\"").expect("the pieces");
+    let build = build_of(&page);
+    assert!(pieces < page.find(build).unwrap(), "after the pieces");
+    let steps: Vec<&str> = build
+        .split("<li><h3>")
+        .skip(1)
+        .map(|li| li.split("</h3>").next().unwrap())
+        .collect();
+    assert_eq!(steps, ["Assemble", "Apply", "Reload"], "{build}");
+    assert!(
+        build.contains(crate::surfaces::loop_grid::ASSEMBLE_NO_OBJECT),
+        "{build}"
+    );
+    let granted = o.rig.store().verbs_on(&o.ada, &karl).await.unwrap();
+    let why = if granted.contains("install-loop") {
+        crate::surfaces::loop_install::NOTHING_SAVED
+    } else {
+        crate::surfaces::loop_install::INSTALL_NOT_GRANTED
+    };
+    assert!(
+        build.contains(&format!(
+            "<form method=\"post\" action=\"/agents/{}/loop/install\"><input type=\"hidden\" name=\"loop\" value=\"\"><button type=\"submit\" class=\"verb\" disabled aria-describedby=\"install-why\">Apply</button></form>",
+            o.karl
+        )) && build.contains(&format!("<p class=\"note read\" id=\"install-why\">{why}</p>")),
+        "{build}"
+    );
+    assert!(
+        build.contains(&format!("action=\"/agents/{}/loop/reload\"", o.karl)),
+        "{build}"
+    );
+
+    // An object saved: Assemble's form stands first, before Apply's.
+    let s = o.rig.store().clone();
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let page = grid(&o, &o.ada_session, "").await;
+    let build = build_of(&page);
+    let assemble = build
+        .find(&format!("action=\"/agents/{}/loop/assemble\"", o.karl))
+        .expect("Assemble's form");
+    let apply = build.find("<h3>Apply</h3>").unwrap();
+    assert!(assemble < apply, "{build}");
+    assert!(
+        !build.contains(crate::surfaces::loop_grid::ASSEMBLE_NO_OBJECT),
+        "{build}"
+    );
 }

@@ -278,14 +278,15 @@ if (svg) {
 
   // **The selection taken from a page read**: the panel and the drawing
   // form together, so a drawn card's next version never stands under
-  // another's panel; the strip's tie and its tabs' links, so a send is
-  // about the object selected (act J3, child 3); and each object's marks.
+  // another's panel; the Claude column's chip and its tabs' links, so a
+  // send is about the object selected (act J3, child 3); the timeline under
+  // the board, the selection's turn; and each object's marks.
   const take = (page) => {
     const picked = page.getElementById("picked");
     const here = document.getElementById("picked");
     if (!picked || !here) throw new Error("no selection");
     here.replaceWith(document.importNode(picked, true));
-    for (const id of ["tie", "strip-tabs"]) {
+    for (const id of ["tie", "strip-tabs", "template"]) {
       const fresh = page.getElementById(id);
       const stale = document.getElementById(id);
       if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));

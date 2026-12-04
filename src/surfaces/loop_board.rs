@@ -165,6 +165,9 @@ pub struct Drawn {
     pub marker: &'static str,
     pub points: String,
     pub cx: i32,
+    /// The symbol's centre's height: with `cx`, the place a move starts
+    /// from.
+    pub cy: i32,
     pub name: String,
     pub name_y: i32,
     pub ends: String,
@@ -254,10 +257,14 @@ struct Row<'a> {
 /// `ob-` or `dr-` identity of the selected object or card, if any; `page`
 /// the page's own address, each one's link that address with it named. The
 /// drawn cards take the rows after the objects, or after the board's words
-/// where no assembly made the head.
+/// where no assembly made the head. `places` are the stored places, each a
+/// name and its symbol's centre (act J3, child 2): a placed row is drawn
+/// there, with a line from each end it declares that the board draws, a
+/// staged part, the trace or another row, to its symbol and on.
 pub fn lay_out(
     objects: &[Placed<'_>],
     sketches: &[Sketched<'_>],
+    places: &[(&str, i32, i32)],
     made: Made,
     decoder: &str,
     selected: Option<&str>,
@@ -380,21 +387,95 @@ pub fn lay_out(
     };
     let hw = symbol_w / 2;
     let mid = x0 + line_w / 2;
+    // **Each row's centre**: its stored place where it has one (act J3,
+    // child 2), else its fixed row's on the line between the parts.
+    let centre = |o: &Row<'_>| -> (i32, i32, bool) {
+        match places.iter().find(|(name, _, _)| *name == o.name) {
+            Some((_, x, y)) => (*x, *y, true),
+            None => (mid, ROWS_TOP + o.at as i32 * ROW + ROW / 2, false),
+        }
+    };
+    let parts_mid = parts_y + parts_h / 2;
+    // **Where an end meets the board**: a staged part's facing side, the
+    // state's rim, the trace under the symbol, or another row's centre; an
+    // end the board does not draw has none.
+    let anchor = |end: &str, own: &str, at: (i32, i32)| -> Option<(i32, i32)> {
+        match end {
+            "gate" => Some((x0, parts_mid)),
+            "decoder" => Some((x1, parts_mid)),
+            "state" => Some((cx, state_top)),
+            "trace" => Some((at.0, trace_y)),
+            name if name != own => rows_of.iter().find(|r| r.name == name).map(|r| {
+                let (x, y, _) = centre(r);
+                (x, y)
+            }),
+            _ => None,
+        }
+    };
+    // **The point of a symbol's edge facing `toward`**: its side, or its top
+    // or foot where the point stands within its width.
+    let edge = |at: (i32, i32), toward: (i32, i32)| -> (i32, i32) {
+        let (x, y) = at;
+        if (toward.0 - x).abs() <= hw {
+            if toward.1 < y {
+                (x, y - 12)
+            } else {
+                (x, y + 12)
+            }
+        } else if toward.0 < x {
+            (x - hw, y)
+        } else {
+            (x + hw, y)
+        }
+    };
     let objects = rows_of
         .iter()
         .map(|o| {
             let sketch = o.sha256.is_none();
-            let y = ROWS_TOP + o.at as i32 * ROW + ROW / 2;
+            let (mid, y, placed) = centre(o);
             let is_selected = selected == Some(o.id);
-            // The line runs toward its `to`: from the decoder's side to the
-            // gate's where it goes to the gate, else from the gate's side.
-            let leftward = o.to == "gate";
-            let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
-            let (start, end) = if leftward { (x1, x0) } else { (x0, x1) };
-            let (near, far) = if leftward {
-                (mid + hw, mid - hw)
+            // **Its legs**: placed, a line from each end it declares that the
+            // board draws, to its symbol and on; unplaced, the line between
+            // the gate and the decoder alone, toward its `to`, as before.
+            let (spans, leg_in, leg_out, hit) = if placed {
+                let from = anchor(o.from, o.name, (mid, y));
+                let to = anchor(o.to, o.name, (mid, y));
+                match (from, to) {
+                    (Some(a), Some(b)) => {
+                        let (p, q) = (edge((mid, y), a), edge((mid, y), b));
+                        (
+                            true,
+                            format!("M{} {} L{} {}", a.0, a.1, p.0, p.1),
+                            format!("M{} {} L{} {}", q.0, q.1, b.0, b.1),
+                            format!("M{} {y} H{}", mid - hw, mid + hw),
+                        )
+                    }
+                    _ => (
+                        false,
+                        String::new(),
+                        String::new(),
+                        format!("M{} {y} H{}", mid - hw, mid + hw),
+                    ),
+                }
             } else {
-                (mid - hw, mid + hw)
+                let leftward = o.to == "gate";
+                let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
+                let (start, end) = if leftward { (x1, x0) } else { (x0, x1) };
+                let (near, far) = if leftward {
+                    (mid + hw, mid - hw)
+                } else {
+                    (mid - hw, mid + hw)
+                };
+                (
+                    spans,
+                    format!("M{start} {y} H{near}"),
+                    format!("M{far} {y} H{end}"),
+                    if spans {
+                        format!("M{start} {y} H{end}")
+                    } else {
+                        format!("M{} {y} H{}", mid - hw, mid + hw)
+                    },
+                )
             };
             let points = match o.symbol {
                 Symbol::Process => format!(
@@ -462,14 +543,10 @@ pub fn lay_out(
                 href: format!("{page}?object={}#board", o.id),
                 class,
                 aria,
-                hit: if spans {
-                    format!("M{start} {y} H{end}")
-                } else {
-                    format!("M{} {y} H{}", mid - hw, mid + hw)
-                },
+                hit,
                 spans,
-                leg_in: format!("M{start} {y} H{near}"),
-                leg_out: format!("M{far} {y} H{end}"),
+                leg_in,
+                leg_out,
                 marker: if is_selected {
                     "arrow-selected"
                 } else {
@@ -477,6 +554,7 @@ pub fn lay_out(
                 },
                 points,
                 cx: mid,
+                cy: y,
                 name: o.name.to_owned(),
                 name_y: y + 4,
                 ends: o.ends.clone(),
@@ -491,7 +569,7 @@ pub fn lay_out(
                 sketch,
             }
         })
-        .collect();
+        .collect::<Vec<Drawn>>();
     let said = match made {
         Made::Assembled => None,
         Made::Text => Some(SAVED_AS_TEXT),
@@ -511,9 +589,18 @@ pub fn lay_out(
         })
         .unwrap_or_default();
     let frame_bottom = trace_y + 24;
+    // **The drawing holds every placed row**, its words above and under it.
+    let width = objects
+        .iter()
+        .map(|o| o.cx + hw + 24)
+        .fold(frame_right + 24, i32::max);
+    let height = objects
+        .iter()
+        .map(|o| o.untested_y + 24)
+        .fold(frame_bottom + 24, i32::max);
     Board {
-        width: frame_right + 24,
-        height: frame_bottom + 24,
+        width,
+        height,
         frame: Rect {
             x: frame_x,
             y: FRAME_TOP,
@@ -537,6 +624,71 @@ pub fn lay_out(
 mod tests {
     use super::*;
 
+    /// **A placed row is drawn at its place, with a line from each end the
+    /// board draws** (act J3, child 2): its symbol centred on the stored
+    /// point; from the gate's side to its symbol's facing side and on to
+    /// another row's centre where its `to` names that row; with no line
+    /// where an end names nothing the board draws; and the drawing grows to
+    /// hold a place past the frame.
+    ///
+    /// Perturbations: keep a placed row on its fixed row, and its centre is
+    /// not its place; anchor a row's end at the row itself, and the line does
+    /// not reach the row it names.
+    #[test]
+    fn a_placed_row_is_drawn_at_its_place_with_its_lines() {
+        let objects = vec![
+            Placed {
+                object_id: "ob-1",
+                name: "put_turn",
+                symbol: Symbol::Process,
+                from: "gate",
+                to: "check_room",
+                sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+                passed: true,
+            },
+            Placed {
+                object_id: "ob-2",
+                name: "check_room",
+                symbol: Symbol::Decision,
+                from: "put_turn",
+                to: "elsewhere",
+                sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+                passed: true,
+            },
+        ];
+        let places = [("put_turn", 300, 120), ("check_room", 2600, 900)];
+        let board = lay_out(
+            &objects,
+            &[],
+            &places,
+            Made::Assembled,
+            "a model",
+            None,
+            "/p",
+        );
+        let (put, room) = (&board.objects[0], &board.objects[1]);
+        assert_eq!((put.cx, put.cy), (300, 120));
+        assert_eq!((room.cx, room.cy), (2600, 900));
+        assert!(put.spans, "both its ends are drawn");
+        assert!(
+            put.leg_in.starts_with(&format!("M{GATE_W} ")),
+            "from the gate's side: {}",
+            put.leg_in
+        );
+        assert!(
+            put.leg_out.ends_with(" L2600 900"),
+            "to the other row's centre: {}",
+            put.leg_out
+        );
+        assert!(!room.spans, "an end the board does not draw: no line");
+        assert!(board.width >= 2600 + 24 && board.height >= 900 + 24);
+        assert!(
+            put.points.contains(",108"),
+            "its symbol about its centre: {}",
+            put.points
+        );
+    }
+
     /// **A drawn card takes the row after the objects**, or the row below
     /// the board's words where no assembly made the head, never over them:
     /// dashed, with no code yet in its hash's place, no number, its ends in
@@ -557,6 +709,7 @@ mod tests {
         let board = lay_out(
             &objects,
             &sketches,
+            &[],
             Made::Assembled,
             "a model",
             Some("dr-1"),
@@ -577,7 +730,7 @@ mod tests {
         );
 
         for made in [Made::Unsaved, Made::Text] {
-            let board = lay_out(&[], &sketches, made, "a model", None, "/p");
+            let board = lay_out(&[], &sketches, &[], made, "a model", None, "/p");
             assert_eq!(board.objects.len(), 1);
             let last_words = board.words.last().expect("the board's words").y;
             assert!(
@@ -632,18 +785,35 @@ mod tests {
             "cut-00003-of-00003.gguf",
             "granite-3.3-8b-instruct-Q4_K_M-00001-of-00002.gguf",
         ] {
-            let board = lay_out(&[], &[], Made::Unsaved, name, None, "/agents/ag-1/loop");
+            let board = lay_out(
+                &[],
+                &[],
+                &[],
+                Made::Unsaved,
+                name,
+                None,
+                "/agents/ag-1/loop",
+            );
             holds(&board);
             assert_eq!(board.decoder.sub, name);
             assert_eq!(board.decoder.whole, None);
         }
         let long = format!("{}.gguf", "a".repeat(120));
-        let board = lay_out(&[], &[], Made::Unsaved, &long, None, "/agents/ag-1/loop");
+        let board = lay_out(
+            &[],
+            &[],
+            &[],
+            Made::Unsaved,
+            &long,
+            None,
+            "/agents/ag-1/loop",
+        );
         holds(&board);
         assert_eq!(board.decoder.at.w, PART_MOST);
         assert!(board.decoder.sub.ends_with(CUT), "{}", board.decoder.sub);
         assert_eq!(board.decoder.whole.as_deref(), Some(long.as_str()));
         let short = lay_out(
+            &[],
             &[],
             &[],
             Made::Unsaved,
@@ -666,8 +836,8 @@ mod tests {
             placed("ob-0000000000000002", "reply", "gate", true),
         ];
         let page = "/agents/ag-0000000000000001/loop";
-        let one = lay_out(&objects, &[], Made::Assembled, "a model", None, page);
-        let two = lay_out(&objects, &[], Made::Assembled, "a model", None, page);
+        let one = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, page);
+        let two = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, page);
         assert_eq!(one, two);
         assert_eq!(
             one.objects
@@ -694,7 +864,7 @@ mod tests {
             placed("ob-0000000000000001", "seat", "decoder", true),
             placed("ob-0000000000000002", "reply", "gate", false),
         ];
-        let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
+        let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
         assert_eq!(board.objects[0].class, "object");
         assert!(!board.objects[0].untested);
         assert_eq!(board.objects[1].class, "object untested");
@@ -707,13 +877,13 @@ mod tests {
     #[test]
     fn a_text_head_draws_no_object_and_its_line() {
         let objects = [placed("ob-0000000000000001", "seat", "decoder", true)];
-        let board = lay_out(&objects, &[], Made::Text, "a model", None, "/p");
+        let board = lay_out(&objects, &[], &[], Made::Text, "a model", None, "/p");
         assert!(board.objects.is_empty());
         assert_eq!(
             board.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             SAVED_AS_TEXT
         );
-        let none = lay_out(&[], &[], Made::Unsaved, "a model", None, "/p");
+        let none = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
         assert_eq!(
             none.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             NONE_SAVED

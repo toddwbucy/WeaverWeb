@@ -5937,7 +5937,8 @@ since and still open hides no record, for a person holding the admin grant, as t
 read it is IAM's, later); the system prompt's box, read only, saying the prompt arrives
 with WeaverAgent's act 5; and the pieces, the three staged parts and the three symbols as
 swatches. **The board** is laid out by the server, a fixed layout computed from the
-objects alone, so the same objects give the same drawing (stored positions are act J3's):
+objects alone, so the same objects give the same drawing, a row a person has moved standing
+at its stored place (act J3, below):
 the loop's frame, the gate a staged part across its left edge, the decoder and state
 inside, the stored prompt brought to the front at load and state teed off the trace as
 the harness's thin lines, the trace along the frame's foot, and **the objects of the
@@ -5945,8 +5946,8 @@ assembly that made the saved head, one row each in calling order**, each with it
 its line toward its end, its name, its ends and the first twelve of its hash. **Only an
 object from the gate to the decoder, or back, is drawn as a line between them**; one
 whose end names another part, the state among them, is drawn as its symbol with its ends
-in words and no line, since no connection the card does not declare is drawn (lines to
-the other parts come with stored positions, act J3). An object
+in words and no line, since no connection the card does not declare is drawn (a moved
+row's lines to the other parts are act J3's, below). An object
 with no passed test is drawn untested (no assembled object lacks one today, by migration
 `0048`). A head saved as text is drawn as the frame and the staged parts with one line
 saying the loop was saved as text and its objects appear once it is assembled, and with
@@ -5963,7 +5964,7 @@ focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object
 its row in the objects table, reads the page its link names with a GET and takes the
 panel and the objects' marks from it, so the view keeps its pan and zoom; where that
 read fails, the link is followed as with no script. A drag's release selects nothing.
-The script sends no other request and writes nothing. **Nothing on the page saves the
+The script's one write is a move (act J3, below); it sends no other request. **Nothing on the page saves the
 loop**: its forms are Apply and reload, the strip's asks, a turn (act J4, below) and the
 drawing form (act J3, below), none of which writes it. Today's panes, the wire file, the objects with Test and Assemble and save,
 Install, Read back and Reload, stand at `GET /agents/{agent}/loop/panes`, one plain link
@@ -5972,7 +5973,7 @@ answers with the Loop page. **The decoder's box holds the name under it**: it wi
 160 to 400 units to hold the model's file name whole between its side bars, and a name
 past that is cut to the box with `...` and drawn whole in the line's `title` (the
 Planner's render of 2026-12-03, where `m-00001-of-00002.gguf` ran past both edges). The
-per-turn trace template (act J5) and drawing on the board (act J3) are not in this act.
+per-turn trace template is act J5's, and drawing and moving on the board act J3's (below).
 
 **The system prompt's box** sits between the deployment record and the pieces. The
 operator drops the prompt's plain text in it. It can be changed only while the agent is
@@ -6103,6 +6104,46 @@ inserts the version at that name's head plus one only where the head is the vers
 (stale 409, authority gone 403). It answers 303 to the board with the new version
 selected. The record's target kind is `sketch`, naming the version, and its action is
 `drawn card <name> sha256 <card digest>, <n> bytes`, never the card's text.
+
+**A move on the board** (`src/store/loop_place.rs`, `src/surfaces/loop_place.rs`,
+migration `0050`; act J3, child 2). A person holding `operator` may move an object or a
+drawn card to a place of their own, and the server's layout then takes that place over
+its fixed row. **A place is keyed by the name**, not a version, so an object's versions
+and the object that follows a drawn card of its name stand where the name was placed. It
+is the centre of the item's symbol in the board's units, each coordinate a whole number
+from 0 to 8000. One row per move, `loop_place`, by its `bp-` identity, append only by
+trigger; the board reads each name's latest. **A placed row is drawn at its place, with a
+line from each end it declares that the board draws**: a staged part's facing side (the
+gate's right edge, the decoder's left, both at the parts' middle), the state's rim, the
+trace under the symbol, or another row's centre, to the symbol's edge facing it and on;
+where either end names nothing the board draws, the row is its symbol with its ends in
+words and no line, as before. The drawing grows to hold a place past the frame. A row
+nobody has moved keeps its fixed row and its line between the gate and the decoder.
+**The move's route**, `POST /agents/{agent}/loop/place`, stands whatever Claude Code's
+switch and takes a save's order: the agent's identity and the form parsed (`name`, `x`
+and `y`, each once; the name by an object's rule, each coordinate a whole number of
+digits from 0 to 8000), with no record (400); the session; the grant before the agent is
+resolved, none answering as an unknown agent (404) and one without `operator` 403, each
+one refusal record; the agent resolved (404); a name no object or drawn card of the
+agent bears refused, 422 with no record; then the first record and one transaction under
+the identity exclusion held shared that re-checks the session and the `operator` grant
+(403) and the name (422, the outcome failed), inserts the move and commits its `ok`
+outcome with it. A move has no version to be stale against: the latest stands. It
+answers 204 to htmx, whose script redraws the board itself, and 303 to the board to any
+other client. The record's target kind is `place`, naming the move's row, and its action
+is `board place <name> at <x>,<y>`. **The board's script, for an operator**: the drawing
+carries `data-place`, the move's address, and `data-page`, the page's own, for a person
+holding `operator` alone, and every page marks each end the board draws (`data-end`) and
+each row's name and centre. Where the drawing names the move's address, a drag of an
+object or a drawn card moves it, and its release sends the new centre, clamped to the
+board, through `htmx.ajax`, then reads the page's own address with a GET and takes the
+drawing from it, so the lines and a refusal's old place are the server's. Picking a flow
+symbol in the pieces (each a button for an operator alone), then clicking a from end and
+a to end on the board, a part or a row, fills the drawing form of a new card, reading the
+page with nothing selected first where something is; the save is the form's own plain
+post, so with no script the form alone makes a card. Escape stops a drawing. A selection
+takes the panel and the drawing form together, so a drawn card's next version never
+stands under another's panel.
 
 **The Loop page's strip** (act J4, children 1 and 2; sections 2.13 and 2.16). The grid's
 bottom strip has two tabs, Claude Code and Talk to the agent, each a plain link to the
@@ -6727,13 +6768,23 @@ to: web-the-loop-page-in-its-grid-saves-nothing
 ```
 
 ```graph
-node: web-the-board-script-reads-and-never-writes
+node: web-the-board-scripts-one-write-is-a-move
 kind: assertion
 tag: perturbation
 
 edge: asserts
 from: weaver-web
-to: web-the-board-script-reads-and-never-writes
+to: web-the-board-scripts-one-write-is-a-move
+```
+
+```graph
+node: web-a-move-on-the-board-is-a-place-the-layout-takes
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-move-on-the-board-is-a-place-the-layout-takes
 ```
 
 ## 7. The seams
@@ -10756,8 +10807,10 @@ a local address, through the same seam that sets the API's base.
 | a drawn card's version lands at its name's head plus one before any Python, never changed or removed, its digest its card's, its record naming the version and holding none of its text, the save re-checking the `operator` grant inside its write, and a name an object bears left off the board and refused (section 6.3) | perturbations in `src/store/loop_sketch_tests.rs`, `a_drawn_card_lands_at_its_head_and_reads_back`: drop the head check from the insert, and a save naming a version past the head lands; `a_drawn_card_gives_way_to_an_object_of_its_name`: drop the object check from the save, and the card lands under the object's name; `a_drawn_card_is_never_changed_or_removed`: drop migration `0049`'s row trigger, and the update lands; `a_drawn_cards_save_rechecks_the_operator_grant`: a save after the grant's removal lands nothing (each measured 2026-12-04) |
 | an operator's drawn card is saved from the panel's plain form whatever Claude Code's switch, answered 303 to the board with it selected, drawn dashed with no code yet after the objects or below the board's words, listed in the table, its panel showing its card and its next version's form; the drawing form an operator's alone; the save's refusals in an object save's order, a grant refusal one record and a malformed form or a name an object bears none (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `an_operator_draws_a_card_and_the_board_draws_it_dashed`: draw a drawn card as an object, and the board's row is not dashed; leave the drawn cards out of the board's read, and the page draws nothing; `the_drawing_form_stands_for_an_operator_alone`: offer the form whatever the grant, and the observer's page holds it; `a_drawn_card_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record. In `src/surfaces/loop_board.rs`, `a_drawn_card_takes_its_row_after_the_objects`: start the drawn cards at the first row where nothing is assembled, and the card is drawn over the board's words (each measured 2026-12-04) |
 | the Loop page in its grid holds no form and no script that saves, its one form Apply and reload, and where Claude Code's switch is on the strip's five asks beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the drawing form, which saves a drawn card and never the loop, its scripts the site's htmx and the board's module, neither inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_in_its_grid_saves_nothing`: draw today's save form on the grid, and the page holds a form that saves (measured 2026-12-03); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
-| the board's script is served under `script-src 'self'`, its one request a GET of the page an object's link names, and it writes nothing; every hook it reads stands on the page (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`: send the selection as a POST, and the module writes (measured 2026-12-03) |
-| the board's script lands only the latest selection, and a click with a modifier, another button or already taken keeps the browser's own way (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_script_reads_and_never_writes`, since no script runtime runs in the suite; perturbation: drop either guard, and its line is missing (measured 2026-12-03) |
+| the board's script is served under `script-src 'self'`, its one read a GET of a page, its one write a move posted through `htmx.ajax` to the address the drawing names, clamped to the board and followed by the board's redraw from a read; every hook it reads stands on the page (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: send the selection as a POST, and the module writes twice (measured 2026-12-03, again 2026-12-04); drop the move's guard on the drawing's address, and its line is missing (measured 2026-12-04) |
+| the board's script lands only the latest selection, takes the panel and the drawing form together, moves an object only where the drawing names the move's address, and a click with a modifier, another button or already taken keeps the browser's own way (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`, since no script runtime runs in the suite; perturbation: drop any guard, and its line is missing (measured 2026-12-03, the move's 2026-12-04) |
+| a move keeps the name's place, the latest standing, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the board bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the board stands the name at its first place; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
+| an operator's move answers 204 to htmx and 303 otherwise, and the board then draws the row at its place with a line from each end it declares that the board draws, and no line where an end names nothing it draws; the script's hooks an operator's alone; the move's refusals in a save's order, a grant refusal one record and a malformed form or a name nothing on the board bears none (section 6.3) | perturbations in `src/loop_place_surface_tests.rs`, `a_move_places_the_item_and_the_board_draws_it_there`: draw a placed row on its fixed row, and its centre is not its place; answer htmx 303, and the script's move is not 204; `the_boards_hooks_for_a_move_are_an_operators_alone`: name the move's address whatever the grant, and the observer's drawing carries it; `a_move_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the move's transaction, with no refusal record; drop the route's check of the name, and the refusal leaves a record. In `src/surfaces/loop_board.rs`, `a_placed_row_is_drawn_at_its_place_with_its_lines`: anchor a row's end at the row itself, and its line does not reach the row it names (each measured 2026-12-04) |
 | the first draft is the default loop, WeaverAgent's one-line loop at `7926684e`, byte for byte (section 6.3) | the pin `the_first_draft_is_the_default_one_line_loop` in `src/loop_tests.rs`, the fixture's sha256 checked first, perturbation: one byte of the fixture changed |
 | the loop page says a saved loop is not on the appliance, beside the stored digest (section 6.3) | perturbation in `src/loop_tests.rs`: drop the sentence, and the page's test fails |
 | which loop ran is the `composer` wherever the tuple is written with a load, a live load event's or a `show` answer's `load`, never a replayed or older event's, and a `show` at rest leaves it, and its date is a live load event's always and a `show`'s only where it changes the member (sections 2.12, 6.3) | perturbation in `src/link/tests.rs`, `which_loop_ran_is_the_composer_where_the_tuple_is_written`, against the real listener and a fake admin-con at the frame level: write the member from a replayed event, and a backfill moves it; write it with no `file` check, and a `composer` holding `file` and no digest reads as compiled; write it on a cleared tuple, and a `show` at rest clears it; `the_loop_that_rans_date_moves_with_a_load_event_or_a_change`: drop the change condition, and a `show` naming the same loop moves the date |

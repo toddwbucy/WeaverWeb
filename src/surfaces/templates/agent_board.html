@@ -69,16 +69,17 @@
       </div>
       <label>flow symbols</label>
       <div class="loop-pieces">
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="process" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="decision" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
       </div>
     </div>
   </details>
 </aside>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
-    <span>drag to pan, wheel or pinch to zoom</span>
+    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag an object to move it, or pick a flow symbol in Pieces and click its two ends to draw one{% endif %}</span>
+    <span class="draw-said" aria-live="polite"></span>
     <span class="right"><button type="button" data-zoom="out">zoom out</button><span class="zoom">100%</span><button type="button" data-zoom="in">zoom in</button><button type="button" data-zoom="fit">fit</button></span>
   </div>
   <div class="board-view" tabindex="0" aria-label="The board's drawing">
@@ -154,6 +155,9 @@
       </tbody></table></div>
     {%- endif %}
   </details>
+  {#- **The selection**: the panel and the drawing form, which a selection
+      through the board's script replaces together. -#}
+  <div id="picked">
   {%- if let Some(p) = panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>
@@ -197,7 +201,7 @@
   {%- if let Some(d) = draw %}
   <details class="loop-box" open id="draw">
     <summary>{% if d.fixed %}Its next version{% else %}Draw an object{% endif %} <span class="backing built">built</span></summary>
-    <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field body">
+    <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field body"{% if !d.fixed %} data-new{% endif %}>
       <p class="note read">{{ draw_said }}</p>
       {%- if d.fixed %}
       <input type="hidden" name="name" value="{{ d.name }}">
@@ -218,6 +222,7 @@
     </form>
   </details>
   {%- endif %}
+  </div>
 </aside>
 </div>
 </div>

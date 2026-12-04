@@ -100,7 +100,7 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
     .iter()
     .map(|(n, ob)| {
         let mark = format!(
-            "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\">",
+            "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\"",
             o.karl, ob.object_id, ob.name
         );
         page.find(&mark)
@@ -142,6 +142,8 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
 struct BoardAlone {
     board: Board,
     board_aria: String,
+    place_href: Option<String>,
+    page_href: String,
 }
 
 /// **An object with no passed test is drawn untested**: its link's class
@@ -167,10 +169,12 @@ fn an_untested_object_is_drawn_untested() {
         placed("ob-0000000000000001", "fullness", false),
         placed("ob-0000000000000002", "recall", true),
     ];
-    let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
+    let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
     let drawn = BoardAlone {
         board,
         board_aria: "a board".into(),
+        place_href: None,
+        page_href: "/p".into(),
     }
     .render()
     .unwrap();
@@ -214,7 +218,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         placed("ob-0000000000000002", "keep_note", "decoder", "state"),
         placed("ob-0000000000000003", "reply", "decoder", "gate"),
     ];
-    let board = lay_out(&objects, &[], Made::Assembled, "a model", None, "/p");
+    let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
     assert_eq!(
         board.objects.iter().map(|o| o.spans).collect::<Vec<_>>(),
         [true, false, true]
@@ -222,6 +226,8 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     let drawn = BoardAlone {
         board,
         board_aria: "a board".into(),
+        place_href: None,
+        page_href: "/p".into(),
     }
     .render()
     .unwrap();
@@ -535,19 +541,25 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
         .collect()
 }
 
-/// **The board's module pans, zooms and selects, and writes nothing**: it is
-/// served as a script under `script-src 'self'`, its one request is a GET
-/// of the page an object's link names, sent with no method, body or form,
-/// and nothing in it stores, posts or submits; it moves the drawing's
-/// viewBox; a selection a later click has passed changes nothing, and a
-/// click with a modifier, another button or already taken keeps the
-/// browser's own way; and every hook it reads stands on the page: the view,
-/// the bar's three buttons, the zoom's readout, the panel and the objects
-/// table.
+/// **The board's module pans, zooms and selects, and its one write is a
+/// move** (act J3, child 2): it is served as a script under `script-src
+/// 'self'`; its one read is a GET of a page, sent with no method, body or
+/// form; its one write is the move, `htmx.ajax` posting the name and place
+/// to the address the drawing names for an operator alone, clamped to the
+/// board, then the board redrawn from a read; nothing in it stores, submits
+/// or opens another channel; it moves the drawing's viewBox; a selection a
+/// later click has passed changes nothing, a selection takes the panel and
+/// the drawing form together, and a click with a modifier, another button
+/// or already taken keeps the browser's own way; and every hook it reads
+/// stands on the page: the view, the bar's three buttons, the zoom's
+/// readout, the selection, the objects table, and for an operator the
+/// move's address, the pieces to draw and the drawing's status line.
 ///
-/// Perturbation: send the selection as a POST, and the module writes.
+/// Perturbations: send the selection as a POST, and the module writes
+/// twice; send a move where the drawing names no address, and the guard is
+/// missing.
 #[tokio::test]
-async fn the_board_script_reads_and_never_writes() {
+async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
         return;
     };
@@ -575,10 +587,21 @@ async fn the_board_script_reads_and_never_writes() {
         module.contains("fetch(href, { credentials: \"same-origin\" })"),
         "{module}"
     );
+    assert_eq!(module.matches("POST").count(), 1, "{module}");
+    assert!(
+        module.contains(
+            "await window.htmx.ajax(\"POST\", placeHref, { values: { name, x, y }, swap: \"none\" });"
+        ),
+        "{module}"
+    );
+    assert_eq!(
+        module.matches("htmx").count(),
+        3,
+        "the comment, the note and the call: {module}"
+    );
     for write in [
         "method",
         "body:",
-        "POST",
         "PUT",
         "PATCH",
         "DELETE",
@@ -591,7 +614,6 @@ async fn the_board_script_reads_and_never_writes() {
         "indexedDB",
         "cookie",
         "hx-",
-        "htmx",
         "WebSocket",
         "EventSource",
     ] {
@@ -612,11 +634,17 @@ async fn the_board_script_reads_and_never_writes() {
         "data-zoom=\"fit\"",
         "<span class=\"zoom\">",
         "id=\"panel\"",
+        "id=\"picked\"",
         "id=\"object-table\"",
         "<a class=\"object",
+        "data-place=\"",
+        "data-draw=\"process\"",
+        "class=\"draw-said\"",
+        "<form method=\"post\" action=\"",
     ] {
         assert!(main.contains(hook), "{hook}: {main}");
     }
+    assert!(main.contains(" data-new>"), "the new card's form: {main}");
     // **Only the latest selection lands, and a modified click keeps the
     // browser's way** (the review of 2026-12-03): no runtime runs the
     // module here, so its guards are read as written. Perturbation: drop
@@ -625,6 +653,13 @@ async fn the_board_script_reads_and_never_writes() {
     // names some of the same modifiers.
     let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
     for guard in [
+        "const placeHref = svg.dataset.place;",
+        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object\");",
+        "if (placeHref) {",
+        "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
+        "const PLACE_MOST = 8000;",
+        "here.replaceWith(document.importNode(picked, true));",
+        "    } finally {\n      redraw();\n    }",
         "const ticket = ++latest;",
         "if (ticket !== latest) return;",
         "if (ticket === latest) window.location.assign(href);",
@@ -632,19 +667,24 @@ async fn the_board_script_reads_and_never_writes() {
     ] {
         assert!(module.contains(guard), "{guard}: {module}");
     }
-    let take = module.find(click_guard).unwrap();
-    let cancel = module.rfind("event.preventDefault();").unwrap();
-    assert!(
-        take < cancel,
-        "the guard stands before the link is cancelled"
+    // The click's guard ends with the link's cancel, so it stands before it.
+    assert_eq!(
+        crate::store::loop_place::PLACE_MOST,
+        8000,
+        "the script's bound is the store's"
     );
     for read in [
         "\".board-view\"",
         "\".board-bar .zoom\"",
         "\".board-bar button[data-zoom]\"",
-        "getElementById(\"panel\")",
+        "getElementById(\"picked\")",
         "#object-table a[href]",
         "svg.flow a.object",
+        "\".board-bar .draw-said\"",
+        "\"#pieces [data-draw]\"",
+        "\"#draw form[data-new]\"",
+        "svg.flow [data-end]",
+        "\".board-view svg.flow\"",
     ] {
         assert!(module.contains(read), "{read}: {module}");
     }

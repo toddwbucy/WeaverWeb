@@ -251,6 +251,12 @@ struct GridPage {
     draw: Option<DrawForm>,
     draw_said: &'static str,
     sketch_no_code: &'static str,
+    /// **The script's hooks on the board**, a person holding `operator`'s
+    /// alone: where a move is sent, and the page's own address, from which
+    /// the script re-reads the board after a move. Presentation alone: the
+    /// move checks the grant again.
+    place_href: Option<String>,
+    page_href: String,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
     /// What an end may name: the staged parts, the objects and the cards.
@@ -461,9 +467,10 @@ pub(crate) async fn page(
             (None, None) => Made::Unsaved,
         };
         let sketches = store.sketch_heads(&id).await?;
-        Ok::<_, anyhow::Error>((head, made, objects, setup, confirmed, sketches))
+        let places = store.places(&id).await?;
+        Ok::<_, anyhow::Error>((head, made, objects, setup, confirmed, sketches, places))
     };
-    let (head, made, objects, setup, confirmed, sketches) = match read.await {
+    let (head, made, objects, setup, confirmed, sketches, places) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -497,7 +504,10 @@ pub(crate) async fn page(
             to: &k.card.to,
         })
         .collect();
-    let board = lay_out(&placed, &sketched, made, &decoder, selected, &page_href);
+    let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
+    let board = lay_out(
+        &placed, &sketched, &spots, made, &decoder, selected, &page_href,
+    );
     let rows = objects
         .iter()
         .map(|(o, passed, _)| {
@@ -666,6 +676,8 @@ pub(crate) async fn page(
         draw,
         draw_said: DRAW_SAID,
         sketch_no_code: SKETCH_NO_CODE,
+        place_href: operator.then(|| format!("{page_href}/place")),
+        page_href: page_href.clone(),
         symbols: &SYMBOLS,
         asks: ASKS.join(", "),
         ends,

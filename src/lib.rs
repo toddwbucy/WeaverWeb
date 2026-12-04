@@ -68,6 +68,8 @@ mod loop_install_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod loop_place_surface_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod loop_sketch_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_strip_tests;

@@ -74,6 +74,8 @@ mod loop_sketch_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_strip_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod loop_template_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod loop_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_tie_tests;

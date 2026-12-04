@@ -197,6 +197,26 @@
   {#- **The selection**: the panel and the drawing form, which a selection
       through the board's script replaces together. -#}
   <div id="picked">
+  {#- **One turn's trace template** (Spec 6.3, act J5): the selected item's
+      legs, else the assembled loop's, between the turn's opening and its
+      close, derived from the cards. -#}
+  <details class="loop-box" open id="template">
+    <summary>{{ template.heading }} <span class="backing built">built</span></summary>
+    <div class="body flush"><table>
+      <thead><tr>{% if template.whole %}<th>object</th>{% endif %}<th>leg</th><th>on the trace</th><th>keeps</th></tr></thead>
+      <tbody>
+        <tr><td colspan="{% if template.whole %}4{% else %}3{% endif %}" class="mono">{{ template_opens }}</td></tr>
+        {%- for step in template.steps %}
+        <tr>{% if template.whole %}<td class="mono">{% if let Some(o) = step.object %}{{ o }}{% endif %}</td>{% endif %}<td class="mono">{{ step.when }}: {{ step.ask }}</td><td>{{ step.events }}</td><td class="mono">{{ step.keeps }}</td></tr>
+        {%- endfor %}
+        <tr><td colspan="{% if template.whole %}4{% else %}3{% endif %}" class="mono">{{ template_closes }}</td></tr>
+      </tbody></table>
+    {%- if let Some(said) = template.said %}
+    <p class="note read body">{{ said }}</p>
+    {%- endif %}
+    <p class="note read body">{{ template_said }}</p>
+    </div>
+  </details>
   {%- if let Some(p) = panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>

@@ -1,6 +1,8 @@
 //! conforms: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-an-object-is-selected-by-its-query-member
+//! conforms: web-build-holds-the-loops-three-verbs-in-order
+//! conforms: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2; the design system's
 //! `LoopPage` and `Board`): `GET /agents/{agent}/loop`, for every person
@@ -9,17 +11,21 @@
 //! exactly as an unknown agent). Reads are not audited.
 //!
 //! - **The head**: the agent's name, the maintenance mark from the register
-//!   row's load state, the tuple's chips, Run end to end drawn disabled
-//!   with its reason, and Apply and reload, today's reload route, offered or
-//!   disabled with its reason as today's reload pane is.
-//! - **The left column**: the deployment record as Confirm locked it, for a
-//!   person holding the admin grant, as the setup pages are; the system
-//!   prompt's box, read only until WeaverAgent's act 5; the pieces.
+//!   row's load state, the tuple's chips, and Run end to end drawn disabled
+//!   with its reason.
+//! - **The left column** (the unified design's LoopWide, 2026-12-04): the
+//!   pieces; Build, the loop's three verbs in their order, Assemble for a
+//!   person holding `operator` in the board's order, Apply (today's Install
+//!   of the saved head, `loop_install`) and Reload (today's reload route),
+//!   each offered or disabled with its reason as on today's panes; the
+//!   system prompt's box, read only until WeaverAgent's act 5; and the
+//!   deployment record as Confirm locked it, for a person holding the admin
+//!   grant, as the setup pages are.
 //! - **The board**, laid out by `surfaces::loop_board` and drawn by the
 //!   server as SVG: the objects of the assembly that made the saved head,
 //!   in calling order, then each saved object it does not name (act J3,
 //!   child 3), each a link that selects it.
-//! - **The right column**: the objects table, and the panel of the object
+//! - **The objects and the panel**: the objects table, and the panel of the object
 //!   the query member `object` names, where it is one of the board's, or of
 //!   the staged part the member `part` names, its facts beside where each
 //!   is read from (`surfaces::loop_parts`); with no loop saved, the default
@@ -32,11 +38,16 @@
 //!   `loop_sketch::SKETCHES_PATH`. Where the switch is on, for a person
 //!   holding `operator` and the admin grant, a selected item's panel saves
 //!   Claude Code's drafts as it with its card, and an object's runs its
-//!   latest version's Test (act J3, child 3); under the table, Assemble
-//!   stands for a person holding `operator`, in the board's order.
-//! - **The bottom strip** (act J4): two tabs, Claude Code and Talk to the
-//!   agent, each a link carrying the query member `strip`, so a tab is
-//!   chosen with no script. Claude Code's tab, where the switch is on and
+//!   latest version's Test (act J3, child 3).
+//! - **One turn's timeline** under the board (act J5): the selected item's
+//!   legs, else the assembled loop's, between the turn's opening and close.
+//! - **The Claude column** (act J4; LoopWide), at full height on a wide
+//!   screen and the bottom strip on a narrower one: two tabs, Claude Code
+//!   and Talk to the agent, each a link carrying the query member `strip`,
+//!   so a tab is chosen with no script. Claude Code's tab says its rule
+//!   under its title and carries the selection as a chip whose removal is
+//!   a plain link; Talk to the agent's is marked apart, the gate's symbol
+//!   and "through the gate" on its tab and a band saying it edits nothing. Claude Code's tab, where the switch is on and
 //!   for a person holding the admin grant, holds the composer and the two
 //!   rows its answers land in, each form posting to Claude Code's own
 //!   routes (`claude_code_pages`) through the one ask core, the composer
@@ -48,10 +59,11 @@
 //!   the tab's row; else why not.
 //!
 //! **Assemble alone writes the loop here**: the page's other forms are
-//! Apply and reload, the strip's asks, a turn, the drawing form, and an
-//! object's Test and the drafts' save, none of which writes the loop; no
-//! form posts the loop's text. Today's panes, where the wire file, Install
-//! and Read back stand, are one plain link away at `loop_page::PANES_PATH`.
+//! Apply, which lays the saved head on the appliance, Reload, the strip's
+//! asks, a turn, the drawing form, and an object's Test and the drafts'
+//! save, none of which writes the loop; no form posts the loop's text.
+//! Today's panes, where the wire file and Read back stand, are one plain
+//! link away at `loop_page::PANES_PATH`.
 
 use askama::Template;
 use axum::http::HeaderMap;
@@ -70,7 +82,7 @@ use crate::surfaces::loop_parts::{
     self, DEFAULT_ID, DEFAULT_NAME, DEFAULT_SAID, DefaultPanel, PartLinks, PartPanel, part_of,
 };
 use crate::surfaces::loop_template;
-use crate::surfaces::reading::{Seams, fault, not_found, readable, when};
+use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, when};
 use crate::surfaces::setup::{RailStep, loop_rail};
 
 /// Why Run end to end is drawn disabled.
@@ -139,8 +151,41 @@ pub const SKETCH_NO_CODE: &str = "No code yet: this card was drawn before any Py
 pub const SAVE_DRAFT_NEEDS: &str = "Saving Claude Code's drafts as this object is for a person holding operator on the agent and the admin grant.";
 /// What a draft's save says, above its one field.
 pub const SAVE_DRAFT_SAID: &str = "Saves the drafts folder's pair, name.py and test_name.py, as this object's next version with the card shown here. Naming the run that wrote them records the prompt it ran under.";
-/// **What the Assemble form says** (act J3, child 3).
-pub const ASSEMBLE_SAID: &str = "Assemble builds one wire file from each named object's latest version, in this order, and saves it as the loop's next version. It starts as the board's order, the assembly's objects in calling order and then the objects it does not name, each whose latest version has passed its test.";
+/// **Build's reasons** (Todd's walk of 2026-12-04): a disabled verb keeps
+/// its reason in one short line, and what the verb does is the operator's
+/// documentation, `README.md`. Assemble not offered: no `operator`.
+pub const ASSEMBLE_NOT_OPERATOR: &str = "Needs operator on this agent.";
+/// Assemble not offered: no object stands on the board.
+pub const ASSEMBLE_NO_OBJECT: &str = "No object is saved yet.";
+/// Assemble not offered: no object's latest version has passed its test
+/// with a card Assemble takes.
+pub const ASSEMBLE_NONE_PASSED: &str = "No object has passed its test.";
+/// The longest a reason in Build may be, so it holds one line in the left
+/// column at its floor.
+pub const WHY_MOST: usize = 36;
+
+/// **A verb's reason as Build says it**: the short line for each reason
+/// today's panes give in full, which the page's Apply and Reload share.
+pub fn short_why(reason: &'static str) -> &'static str {
+    use super::loop_install as install;
+    use super::loop_page as page;
+    match reason {
+        r if r == install::INSTALL_NOT_GRANTED => "Your grants lack install-loop.",
+        r if r == install::NOTHING_SAVED => "No version is saved yet.",
+        r if r == install::NOT_CONNECTED || r == page::RELOAD_NOT_CONNECTED => {
+            "admin-con is not connected."
+        }
+        r if r == install::NOT_HERE_YET => "Not here yet on this agent.",
+        r if r == install::INSTALL_NOT_CEILING => "The ceiling lacks install-loop.",
+        r if r == page::RELOAD_NOT_OPERATOR => ASSEMBLE_NOT_OPERATOR,
+        r if r == page::RELOAD_NOT_GRANTED => "Your grants lack unload and load.",
+        r if r == page::RELOAD_NOT_CEILING => "The ceiling lacks unload and load.",
+        r => r,
+    }
+}
+/// **The Claude Code tab's rule** (the unified design's LoopWide).
+pub const CLAUDE_RULES: &str =
+    "Edits this loop's files. Changes reach the agent only through Assemble, Apply and Reload.";
 /// **The flow symbols the form offers**: each card word and its words.
 const SYMBOLS: [(&str, &str); 3] = [
     ("process", "process"),
@@ -286,15 +331,12 @@ impl SaveDraft {
     }
 }
 
-/// **The Assemble form on the board** (act J3, child 3): the loop's head
-/// version read, the names in the board's order whose latest version
-/// passed, one a line, and the names left out for no pass.
+/// **Build's Assemble** (act J3, child 3; Todd's walk of 2026-12-04): the
+/// loop's head version read and the names in the board's order whose
+/// latest version passed, space-separated, both hidden: the button alone.
 struct AssembleView {
     version: i32,
     order: String,
-    left_out: String,
-    /// The names whose latest card is version 1's, which Assemble refuses.
-    version_1: String,
 }
 
 /// **The strip's tie to the selection** (act J3, child 3): the selected
@@ -303,6 +345,11 @@ struct AssembleView {
 struct Tie {
     name: String,
     card: String,
+    /// The chip's word: an object, or a drawn card.
+    kind: &'static str,
+    /// The chip's removal: the page's address with no selection, so it
+    /// needs no script.
+    clear: String,
 }
 
 #[derive(Template)]
@@ -345,7 +392,26 @@ struct GridPage {
     template_said: &'static str,
     save_draft_said: &'static str,
     assemble: Option<AssembleView>,
-    assemble_said: &'static str,
+    /// Why each of Build's verbs is not offered, in one short line.
+    assemble_why: &'static str,
+    install_why: &'static str,
+    reload_why: &'static str,
+    /// **Apply** (the unified design's Build pane): today's Install, the
+    /// saved head laid on the appliance, offered or disabled with its
+    /// reason as today's Install pane is.
+    install: super::loop_install::AskView,
+    install_loop: String,
+    /// The Claude Code tab's rule, under its title.
+    claude_rules: &'static str,
+    /// **The columns as this browser keeps them** (child 3): the folds'
+    /// classes on the grid, the page a fold or open form goes back to, and
+    /// each rail's count, Build's verbs offered and the board's objects.
+    columns_class: String,
+    back: String,
+    left_count: usize,
+    objects_count: usize,
+    /// The panel's rail's count: one where something is selected.
+    panel_count: usize,
     /// **The script's hooks on the board**, a person holding `operator`'s
     /// alone: where a move is sent, and the page's own address, from which
     /// the script re-reads the board after a move. Presentation alone: the
@@ -603,6 +669,14 @@ pub(crate) async fn page(
     };
     let operator = roles.iter().any(|r| r == "operator");
     let reload = reload_view(operator, &granted, &row);
+    // **Apply**, today's Install by the same conditions, of the saved head.
+    let (install, _) = super::loop_install::views(
+        &granted,
+        head.is_some(),
+        seams.asker.takes_loops(&id),
+        &live_ceiling(&row),
+    );
+    let install_loop = head.as_ref().map(|h| h.loop_id.clone()).unwrap_or_default();
     let page_href = format!("/agents/{agent}/loop");
     // **A staged part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.
@@ -725,7 +799,7 @@ pub(crate) async fn page(
         test_class: "",
         loose: false,
     });
-    let rows = default_row
+    let rows: Vec<ObjectRow> = default_row
         .into_iter()
         .chain(shown.iter().map(|(o, passed, _, assembled)| {
             let mut asks: Vec<&str> = Vec::new();
@@ -833,29 +907,35 @@ pub(crate) async fn page(
         Some(Tie {
             name: name.clone(),
             card: card.text().ok()?,
+            kind: if picked.is_some() {
+                "Object"
+            } else {
+                "Drawn card"
+            },
+            clear: format!("{page_href}#strip"),
         })
     });
     // **Assemble**, a person holding `operator`'s alone: the board's order,
-    // each name whose latest version passed and whose card is version 2's;
-    // the rest named as left out, a version 1 card apart, since Assemble
-    // refuses it passed or not (the review of 2026-12-04).
-    let assemble = (operator && !shown.is_empty()).then(|| {
-        let (mut order, mut left_out, mut version_1) = (Vec::new(), Vec::new(), Vec::new());
-        for (o, _, _, _) in &shown {
-            match head_of(&o.name) {
-                Some((h, _, _)) if h.card.contract_version() == 1 => {
-                    version_1.push(o.name.as_str())
-                }
-                Some((_, true, _)) => order.push(o.name.as_str()),
-                _ => left_out.push(o.name.as_str()),
-            }
-        }
-        AssembleView {
-            version: head.as_ref().map_or(0, |h| h.version),
-            order: order.join("\n"),
-            left_out: left_out.join(", "),
-            version_1: version_1.join(", "),
-        }
+    // each name whose latest version passed and whose card is not version
+    // 1's, which Assemble refuses passed or not (the review of 2026-12-04).
+    // The objects table and each panel say which are left out and why.
+    let order: Vec<&str> = shown
+        .iter()
+        .filter(|(o, _, _, _)| {
+            matches!(head_of(&o.name), Some((h, true, _)) if h.card.contract_version() != 1)
+        })
+        .map(|(o, _, _, _)| o.name.as_str())
+        .collect();
+    let assemble_why = if !operator {
+        ASSEMBLE_NOT_OPERATOR
+    } else if shown.is_empty() {
+        ASSEMBLE_NO_OBJECT
+    } else {
+        ASSEMBLE_NONE_PASSED
+    };
+    let assemble = (operator && !order.is_empty()).then(|| AssembleView {
+        version: head.as_ref().map_or(0, |h| h.version),
+        order: order.join(" "),
     });
     // **One turn's trace template** (act J5): the selected object's or
     // drawn card's legs, else the assembled loop's in calling order.
@@ -958,6 +1038,17 @@ pub(crate) async fn page(
         shared,
         wait: seams.asker.silence().as_secs(),
     };
+    let (install_why, reload_why) = (short_why(install.reason), short_why(reload.reason));
+    let left_count = usize::from(assemble.is_some())
+        + usize::from(install.offered)
+        + usize::from(reload.offered);
+    let objects_count = rows.len();
+    let panel_count = usize::from(
+        part_panel.is_some()
+            || panel.is_some()
+            || sketch_panel.is_some()
+            || default_panel.is_some(),
+    );
     let page = GridPage {
         here: "agents",
         who: session.name,
@@ -996,8 +1087,21 @@ pub(crate) async fn page(
         template_closes: loop_template::CLOSES,
         template_said: loop_template::A_TEMPLATE,
         save_draft_said: SAVE_DRAFT_SAID,
+        assemble_why,
+        install_why,
+        reload_why,
         assemble,
-        assemble_said: ASSEMBLE_SAID,
+        left_count,
+        objects_count,
+        panel_count,
+        install,
+        install_loop,
+        claude_rules: CLAUDE_RULES,
+        columns_class: super::columns::kept(&headers).classes(),
+        back: match query.as_deref() {
+            Some(q) => super::columns::back_to(Some(&format!("{page_href}?{q}"))),
+            None => page_href.clone(),
+        },
         draw,
         draw_said: DRAW_SAID,
         sketch_no_code: SKETCH_NO_CODE,

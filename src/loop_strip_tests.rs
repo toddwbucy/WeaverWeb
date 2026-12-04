@@ -158,13 +158,23 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
     assert!(tester.seen().is_empty(), "a page's load asks nothing");
 }
 
+/// What the Talk tab's band says after the agent's name.
+const TALK_BAND: &str = "Nothing here edits the loop. Every turn lands in the trace.";
+
+/// The gate's symbol on Talk to the agent's tab (the unified design's
+/// LoopWide), the staged part's double side bars.
+const GATE_MARK: &str = "<svg class=\"gate-mark\" viewBox=\"0 0 26 18\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"24\" height=\"16\"/><path d=\"M5 1v16M21 1v16\"/></svg>";
+
 /// **The strip's tabs are links**: Claude Code's is shown by default, the
 /// query member `strip=talk` shows Talk to the agent's, which with no
 /// gate-con connected says so and holds no form, and each tab's link keeps
-/// the selected object.
+/// the selected object. Claude Code's says its rule under its title; Talk
+/// to the agent's is marked apart, the gate's symbol and "through the
+/// gate" on its tab and a band saying it edits nothing.
 ///
-/// Perturbation: read no `strip` member, and the page asked for Talk to the
-/// agent shows Claude Code's tab.
+/// Perturbations: read no `strip` member, and the page asked for Talk to
+/// the agent shows Claude Code's tab; draw the band on both tabs, and
+/// Claude Code's holds it.
 #[tokio::test]
 async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     let Some(o) = rigged().await else {
@@ -179,9 +189,14 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     let page = decoded(&page);
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{k}/loop#strip\" class=\"here\" aria-current=\"page\">Claude Code</a><a href=\"/agents/{k}/loop?strip=talk#strip\">Talk to the agent</a>",
+            "<a href=\"/agents/{k}/loop#strip\" class=\"here\" aria-current=\"page\">Claude Code <span class=\"pill\">edits the loop</span></a><a href=\"/agents/{k}/loop?strip=talk#strip\">{GATE_MARK}Talk to the agent <span class=\"pill\">through the gate</span></a>",
             k = o.karl
         )),
+        "{page}"
+    );
+    // Claude Code's tab says its rule under its title, and no band.
+    assert!(
+        page.contains(crate::surfaces::loop_grid::CLAUDE_RULES) && !page.contains(TALK_BAND),
         "{page}"
     );
 
@@ -189,13 +204,22 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     let page = decoded(&page);
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{k}/loop?strip=talk#strip\" class=\"here\" aria-current=\"page\">Talk to the agent</a>",
+            "<a href=\"/agents/{k}/loop?strip=talk#strip\" class=\"here\" aria-current=\"page\">{GATE_MARK}Talk to the agent <span class=\"pill\">through the gate</span></a>",
             k = o.karl
         )),
         "{page}"
     );
     assert!(page.contains(TALK_NOT_CONNECTED), "{page}");
     assert!(!holds_a_form(&page) && !page.contains("/turn\""), "{page}");
+    // Talk to the agent's is marked apart: the band saying it edits
+    // nothing, and not Claude Code's rule.
+    assert!(
+        page.contains(
+            "<p class=\"strip-band\"><span class=\"status hold\">test turn</span> A test chat with "
+        ) && page.contains(&format!("itself, through its gate. {TALK_BAND}"))
+            && !page.contains(crate::surfaces::loop_grid::CLAUDE_RULES),
+        "{page}"
+    );
 
     let object = "ob-0000000000000001";
     let (_, _, page) = send_as(

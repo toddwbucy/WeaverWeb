@@ -208,6 +208,8 @@
   --loop-strip-h: 260px;
   --loop-timeline-h: 240px;
   --loop-side-w-wide: 360px;
+  --loop-objects-w: 400px;
+  --loop-panel-w: 480px;
   --claude-w: 892px;
   --ease: cubic-bezier(.16, 1, .3, 1);
 }

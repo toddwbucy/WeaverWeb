@@ -255,22 +255,22 @@
   </details>
   {#- **The selection**: the panel and the drawing form, which a selection
       through the board's script replaces together. -#}
-  <div id="picked">
-  {#- **A staged part's panel** (Todd's walk of 2026-12-04): each fact
-      Weaver Web holds of the part beside where it is read from, and a fact
-      it cannot know said so. -#}
+  <div id="picked" class="loop-picked">
+  {#- **A staged part's panel** (Todd's walks of 2026-12-04): each fact
+      Weaver Web holds of the part, its label beside its value and where it
+      is read from under the value, so no cell is squeezed to a few
+      characters a line; in a narrow panel each label stands over its
+      value. A fact it cannot know is said so. -#}
   {%- if let Some(pp) = part_panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ pp.name }} <span class="pill">staged part</span> <span class="backing built">built</span></summary>
-    <div class="body flush"><table>
-      <thead><tr><th>fact</th><th>value</th><th>read from</th></tr></thead>
-      <tbody>
+    <div class="body"><dl class="facts">
       {%- for f in pp.facts %}
-      <tr><th>{{ f.what }}</th><td>{% if f.known %}{{ f.value }}{% else %}<span class="note read">{{ f.value }}</span>{% endif %}</td><td><span class="note read">{{ f.from }}</span></td></tr>
+      <dt>{{ f.what }}</dt><dd>{% if f.known %}<span>{{ f.value }}</span>{% else %}<span class="note read">{{ f.value }}</span>{% endif %}<span class="from">read from {{ f.from }}</span></dd>
       {%- endfor %}
-      </tbody></table>
+    </dl>
     {%- if let Some((href, words)) = pp.link %}
-    <p class="body"><a href="{{ href }}">{{ words }}</a></p>
+    <p><a href="{{ href }}">{{ words }}</a></p>
     {%- endif %}
     </div>
   </details>

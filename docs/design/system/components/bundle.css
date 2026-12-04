@@ -187,6 +187,19 @@ label { font: var(--type-label); color: var(--dim); }
   background: var(--inset); border: 1px solid var(--line); color: var(--fg); font: var(--type-pill); }
 .loop-steps p, .loop-steps form { margin: 0; }
 
+/* The selection's panel is a container, so its facts take its own width. A fact is its label
+   beside its value, where it is read from a caption under the value: two columns, never three,
+   the value's at least 260px in the panel's 480px. Under 420px each label stands over its value. */
+.loop-picked { container: panel / inline-size; }
+.facts { display: grid; grid-template-columns: minmax(7em, 12em) minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 0; font: var(--type-cell); }
+.facts dt { font: var(--type-label); color: var(--dim); overflow-wrap: break-word; }
+.facts dd { margin: 0; display: grid; gap: var(--space-1); overflow-wrap: break-word; }
+.facts .from { font: var(--type-caption); color: var(--dim); }
+@container panel (max-width: 419px) {
+  .facts { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); }
+  .facts dd { padding-bottom: var(--space-2); border-bottom: 1px solid var(--line-soft); }
+}
+
 /* One turn's timeline, under the board: the turn's legs between its opening and its close. */
 .loop-timeline { grid-area: timeline; display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: var(--loop-timeline-h);
   background: var(--panel); border-top: 1px solid var(--line); }
@@ -298,13 +311,23 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
 
 /* ---- the Loop page on a wide screen (LoopWide): build on the left, the board in the middle, read
    and talk on the right, the Claude column at full height and 892px, so a line holds 80
-   characters. The width goes to more columns, never to longer lines. ---- */
-@container loop (min-width: 2860px) {
-  .loop-grid { grid-template-columns: var(--loop-side-w-wide) minmax(0, 1fr) var(--loop-side-w-wide) var(--claude-w);
+   characters. The width goes to more columns, never to longer lines. From 2932px (360 + 1200 +
+   480 + 892: the left column, the board's floor, the panel's width and the Claude column) the
+   right column is the panel's 480px, the objects over the selection; from 3332px the objects
+   take a column of their own, 400px, beside the panel's, as the template draws them. ---- */
+@container loop (min-width: 2932px) {
+  .loop-grid { grid-template-columns: var(--loop-side-w-wide) minmax(0, 1fr) var(--loop-panel-w) var(--claude-w);
     grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas: "head head head head" "left board right claude" "left timeline right claude"; }
   .loop-strip { grid-area: claude; height: auto; border-top: 0; border-left: 1px solid var(--line); }
   .loop-strip .strip-log pre { font: var(--type-terminal); }
+}
+@container loop (min-width: 3332px) {
+  .loop-grid { grid-template-columns: var(--loop-side-w-wide) minmax(0, 1fr) var(--loop-objects-w) var(--loop-panel-w) var(--claude-w);
+    grid-template-areas: "head head head head head" "left board right right claude" "left timeline right right claude"; }
+  .loop-right { grid-template-columns: var(--loop-objects-w) var(--loop-panel-w); grid-template-rows: minmax(0, 1fr); align-content: stretch; overflow: hidden; }
+  .loop-right > * { min-height: 0; overflow-y: auto; }
+  .loop-right > .loop-picked { border-left: 1px solid var(--line); }
 }
 
 /* ---- the Loop page's collapse: narrow side columns, then drawers, then one column ---- */

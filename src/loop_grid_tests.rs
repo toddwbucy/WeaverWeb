@@ -876,13 +876,13 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         "<summary>gate <span class=\"pill\">staged part</span>",
         CONTRACT_BUILT,
         GATE_CROSSES,
-        "<th>its door</th>",
+        "<dt>its door</dt>",
     ] {
         assert!(panel.contains(mark), "{mark}: {panel}");
     }
     assert!(
         panel.contains(&format!(
-            "<th>the version the agent's loop runner speaks</th><td><span class=\"note read\">{RUNNER_UNKNOWN}</span></td><td><span class=\"note read\">{RUNNER_FROM}</span></td>"
+            "<dt>the version the agent's loop runner speaks</dt><dd><span class=\"note read\">{RUNNER_UNKNOWN}</span><span class=\"from\">read from {RUNNER_FROM}</span></dd>"
         )),
         "{panel}"
     );
@@ -899,7 +899,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         "<summary>decoder <span class=\"pill\">staged part</span>",
         crate::surfaces::loop_grid::RECORD_NOT_ADMIN,
         RECORD_FROM,
-        "<th>what the agent last reported loaded</th>",
+        "<dt>what the agent last reported loaded</dt>",
     ] {
         assert!(panel.contains(mark), "{mark}: {panel}");
     }
@@ -924,7 +924,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         "<summary>trace <span class=\"pill\">staged part</span>".to_owned(),
         TRACE_HOLDS.to_owned(),
         TRACE_STAYS.to_owned(),
-        "<th>the trace door</th>".to_owned(),
+        "<dt>the trace door</dt>".to_owned(),
         format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
     ] {
         assert!(panel.contains(&mark), "{mark}: {panel}");

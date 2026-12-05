@@ -42,6 +42,7 @@ pub mod listener;
 pub mod pair_client;
 pub mod pair_code;
 pub mod pairing;
+pub mod prompt_box;
 pub mod register;
 pub mod relay;
 #[cfg(feature = "enrollment")]
@@ -76,11 +77,17 @@ mod loop_asks_tests;
 #[cfg(test)]
 mod pairing_tests;
 #[cfg(test)]
+mod prompt_asks_tests;
+#[cfg(test)]
 mod run_end_tests;
 #[cfg(test)]
 mod server_asks_tests;
 #[cfg(test)]
 mod service_invoker_tests;
+#[cfg(test)]
+mod service_prompt_tests;
+#[cfg(test)]
+mod service_transcript_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

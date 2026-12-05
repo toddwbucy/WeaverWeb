@@ -1,24 +1,30 @@
 //! conforms: web-the-service-socket-bounds-every-line
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
+//! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
-//! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent
-//! `d18e1ec2`: the connector asks the service which lines are granted, to
-//! run a verb, to install the agent's loop or read it back, for the trace
-//! from a position, and for the admin log's lines, and invokes nothing
-//! itself.
+//! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
+//! commit `b3ab595b`, the merge of `toddwbucy/WeaverAgent#733`: the
+//! connector asks the service which lines are granted, to run a verb, to
+//! install the agent's loop or read it back, to install the agent's system
+//! prompt or read it back, for the save points and to name one for the next
+//! load, for the trace from a position, and for the admin log's lines, and
+//! invokes nothing itself.
 //!
-//! **Each connection opens at a version the caller names**: version 3, which
-//! adds `gate_request` and `gate_adopt` (the contract's section 8.11);
-//! version 2, which adds `install_loop` and `loop` (section 8.9); or version
-//! 1, the eight verbs alone, for a service that speaks no later one (Spec
-//! 7.4). The connection keeps the version it opened at.
+//! **Each connection opens at a version the caller names**: version 4,
+//! which adds `install_prompt`, `prompt`, `save_points` and `restore_named`
+//! (the contract's section 8.12); version 3, which adds `gate_request` and
+//! `gate_adopt` (section 8.11); version 2, which adds `install_loop` and
+//! `loop` (section 8.9); or version 1, the eight verbs alone, for a service
+//! that speaks no later one (Spec 7.4). The connection keeps the version it
+//! opened at.
 //!
-//! **A loop's bytes travel raw beside their line** (section 8.9): an
-//! `install_loop` line naming `length` and `sha256`, then exactly `length`
-//! bytes, written within `BYTES_WAIT`; a `loop` answer's header, then
-//! exactly the bytes it names, read within `BYTES_WAIT` and no more.
+//! **A loop's and a prompt's bytes travel raw beside their line** (sections
+//! 8.9 and 8.12): an `install_loop` or `install_prompt` line naming `length`
+//! and `sha256`, then exactly `length` bytes, written within `BYTES_WAIT`; a
+//! `loop` or `prompt` answer's header, then exactly the bytes it names, read
+//! within `BYTES_WAIT` and no more.
 //!
 //! **The framing is the contract's** (its section 8.2): every message is one
 //! JSON object on one line ending in a newline, externally tagged, its one
@@ -48,9 +54,17 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 3,
-/// gate-con's enrollment (section 8.11) beside the loop.
-pub const VERSION: u64 = 3;
+/// **The contract version this connector opens at** (section 8.2): 4, the
+/// prompt and a previous state (section 8.12) beside gate-con's enrollment
+/// and the loop.
+pub const VERSION: u64 = 4;
+
+/// **The version that carries the prompt and the save points** (section
+/// 8.12).
+pub const PROMPT_VERSION: u64 = 4;
+
+/// **The version that carries gate-con's enrollment** (section 8.11).
+pub const GATE_VERSION: u64 = 3;
 
 /// **The version that carries the loop in and out** (section 8.9).
 pub const LOOP_VERSION: u64 = 2;
@@ -66,6 +80,74 @@ pub const GATE_ANSWER_BOUND: usize = 65_536;
 /// **The longest wire file a loop's frame carries**, 256 KiB, the root
 /// program's bound (section 8.9).
 pub const LOOP_BOUND: usize = 262_144;
+
+/// **The longest prompt an `install_prompt` or a `prompt` answer carries**,
+/// 32,768 bytes as the agent carries it (`carried_length`), on the
+/// Planner's rulings of 2026-12-05: the agent carries the prompt as a JSON
+/// string in one 64 KiB envelope, so a prompt near 262,144 bytes could never
+/// be seated. Section 8.12's text at WeaverAgent's commit `b3ab595b` still
+/// says 262,144; WeaverAgent's follow-up act (its issue 743) writes the rule
+/// into it, and this pin is checked again then.
+///
+/// admin-con checks a prompt's raw bytes against this number. A prompt's raw
+/// length never passes its carried length, so that check refuses nothing the
+/// rule admits; the rule itself is the server's, before it sends
+/// (`check_prompt`), and the agent judges it again.
+pub const PROMPT_BOUND: usize = 32_768;
+
+/// **Why a prompt is not sent** (Spec 7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptUnfit {
+    /// The prompt is empty.
+    Empty,
+    /// The prompt holds a control character other than tab, line feed and
+    /// carriage return: Unicode's `Cc`, U+0000 to U+001F and U+007F to
+    /// U+009F. The agent refuses it as `encoding`.
+    ControlCharacter,
+    /// The prompt's carried length passes `PROMPT_BOUND`.
+    PastBound {
+        /// The carried length, in bytes.
+        carried: usize,
+    },
+}
+
+/// **A prompt's length as the agent carries it** (Spec 7.5): the bytes of
+/// its JSON string form, the quotes excluded. A quote, a backslash, a tab, a
+/// line feed and a carriage return count two bytes each, and every other
+/// character its UTF-8 bytes. A browser's line break, a carriage return and
+/// a line feed, counts four. Any other control character (`Cc`, U+0000 to
+/// U+001F and U+007F to U+009F) is refused, never counted.
+pub fn carried_length(text: &str) -> Result<usize, PromptUnfit> {
+    let mut carried = 0usize;
+    for c in text.chars() {
+        carried += match c {
+            '"' | '\\' | '\t' | '\n' | '\r' => 2,
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' => {
+                return Err(PromptUnfit::ControlCharacter);
+            }
+            c => c.len_utf8(),
+        };
+    }
+    Ok(carried)
+}
+
+/// **A prompt the server may send** (Spec 7.5): not empty, no control
+/// character but tab, line feed and carriage return, and a carried length
+/// of at most `PROMPT_BOUND`. Answers the carried length.
+pub fn check_prompt(text: &str) -> Result<usize, PromptUnfit> {
+    if text.is_empty() {
+        return Err(PromptUnfit::Empty);
+    }
+    let carried = carried_length(text)?;
+    if carried > PROMPT_BOUND {
+        return Err(PromptUnfit::PastBound { carried });
+    }
+    Ok(carried)
+}
+
+/// **The longest save point a `restore_named` names**, a published name or
+/// a 64-hex digest, 255 bytes (section 8.12).
+pub const SAVE_POINT_BOUND: usize = 255;
 
 /// **How long a loop's bytes take on the socket**: the service refuses an
 /// install whose bytes have not all arrived within 10 seconds of its line
@@ -163,16 +245,25 @@ pub const LOOP_LINES: [&str; 2] = ["install-loop", "read-loop"];
 /// answer lists them after the ten.
 pub const GATE_LINES: [&str; 2] = ["gate-request", "gate-adopt"];
 
+/// **The three lines version 4 adds** (section 8.12), in the order a grants
+/// answer lists them after the twelve. `restore_named` is asked by
+/// `restore`, which stands among the eight.
+pub const PROMPT_LINES: [&str; 3] = ["seed", "read-prompt", "list-save-points"];
+
 /// **The lines a grants answer may name at `version`**: the eight, at 2 the
-/// two of the loop after them, and at 3 the two of gate-con's enrollment
-/// after those (section 8.3).
+/// two of the loop after them, at 3 the two of gate-con's enrollment after
+/// those, and at 4 the three of the prompt and the save points after those
+/// (section 8.3).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
     if version >= LOOP_VERSION {
         lines.extend(LOOP_LINES);
     }
-    if version >= VERSION {
+    if version >= GATE_VERSION {
         lines.extend(GATE_LINES);
+    }
+    if version >= PROMPT_VERSION {
+        lines.extend(PROMPT_LINES);
     }
     lines
 }
@@ -272,6 +363,31 @@ pub enum Ask {
         sha256: String,
         principal: Principal,
     },
+    /// **The agent's system prompt in** (section 8.12), at version 4: the
+    /// line, then exactly `length` raw bytes, the prompt's UTF-8 text, whose
+    /// digest is `sha256`. A verb ask by `seed`.
+    InstallPrompt {
+        length: u64,
+        sha256: String,
+        principal: Principal,
+    },
+    /// **The prompt the next load seats, read back** (section 8.12), at
+    /// version 4. A read by `read-prompt`.
+    Prompt {
+        principal: Principal,
+    },
+    /// **The save points a load can restore** (section 8.12), at version 4.
+    /// A read by `list-save-points`, answered by `ran`.
+    SavePoints {
+        principal: Principal,
+    },
+    /// **The save point the next load restores, named** (section 8.12), at
+    /// version 4: a published name or a 64-hex digest. A verb ask by
+    /// `restore`.
+    RestoreNamed {
+        save_point: String,
+        principal: Principal,
+    },
 }
 
 /// The empty object a `loop` answer names where none is laid.
@@ -303,6 +419,125 @@ pub struct LoopHeader {
 pub enum LoopAnswer {
     None(LoopNone),
     Laid(LoopHeader),
+}
+
+/// `{"none":{}}`: no prompt is held by the save point the next load
+/// restores, or no save point stands (section 8.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptNone {
+    pub none: Empty,
+}
+
+/// A prompt held whose copy is not kept: its digest and its save point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unkept {
+    pub sha256: String,
+    pub save_point: String,
+}
+
+/// `{"unkept":{...}}`: the save point holds a prompt entered before
+/// version 4, whose copy is not kept, so no bytes follow (section 8.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptUnkept {
+    pub unkept: Unkept,
+}
+
+/// A save point whose manifest line names no prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unknown {
+    pub save_point: String,
+}
+
+/// `{"unknown":{...}}`: the save point's manifest line carries no `prompt`
+/// member, so its prompt is unknown to admin though its state may hold one
+/// the next load seats (section 8.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptUnknown {
+    pub unknown: Unknown,
+}
+
+/// **A `prompt` answer's header** (section 8.12): the bytes that follow,
+/// their digest, and the published save point that holds them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptHeader {
+    pub length: u64,
+    pub sha256: String,
+    pub save_point: String,
+}
+
+/// **The final line of a `prompt` read that the root program answered**
+/// (section 8.12): the prompt's header (its bytes follow), none, a prompt
+/// whose copy is not kept, or a save point naming no prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PromptAnswer {
+    None(PromptNone),
+    Unkept(PromptUnkept),
+    Unknown(PromptUnknown),
+    Kept(PromptHeader),
+}
+
+/// **A save point's name as the contract carries one**: 1 to
+/// `SAVE_POINT_BOUND` bytes, with no control character, so it stands on one
+/// line of the root program's input and of a page.
+pub fn is_save_point(text: &str) -> bool {
+    (1..=SAVE_POINT_BOUND).contains(&text.len()) && !text.chars().any(char::is_control)
+}
+
+impl PromptHeader {
+    /// **A header that frames bytes** (section 8.12): a `length` from 1 to
+    /// `PROMPT_BOUND`, a `sha256` of the contract's shape, and a save point
+    /// of its shape.
+    pub fn judge(&self) -> Result<usize, String> {
+        let length = usize::try_from(self.length).unwrap_or(usize::MAX);
+        if !(1..=PROMPT_BOUND).contains(&length) {
+            return Err(format!(
+                "the header's length {} is outside 1 to {PROMPT_BOUND}",
+                self.length
+            ));
+        }
+        if !is_sha256(&self.sha256) {
+            return Err("the header's sha256 is not 64 lowercase hex characters".to_owned());
+        }
+        if !is_save_point(&self.save_point) {
+            return Err("the header's save_point is not a save point's name".to_owned());
+        }
+        Ok(length)
+    }
+}
+
+impl PromptAnswer {
+    /// **An answer that carries no bytes, judged** (section 8.12): an
+    /// `unkept` names a digest of the contract's shape and a save point, and
+    /// an `unknown` a save point. A header is judged by
+    /// [`PromptHeader::judge`].
+    pub fn judge_bare(&self) -> Result<(), String> {
+        match self {
+            PromptAnswer::Unkept(PromptUnkept { unkept }) => {
+                if !is_sha256(&unkept.sha256) {
+                    return Err("its unkept sha256 is not 64 lowercase hex characters".to_owned());
+                }
+                if !is_save_point(&unkept.save_point) {
+                    return Err("its unkept save_point is not a save point's name".to_owned());
+                }
+                Ok(())
+            }
+            PromptAnswer::Unknown(PromptUnknown { unknown }) => {
+                if is_save_point(&unknown.save_point) {
+                    Ok(())
+                } else {
+                    Err("its unknown save_point is not a save point's name".to_owned())
+                }
+            }
+            PromptAnswer::None(_) | PromptAnswer::Kept(_) => Ok(()),
+        }
+    }
 }
 
 /// **A digest of the contract's shape**: 64 lowercase hex characters.
@@ -420,6 +655,7 @@ pub enum ControlLine {
     Fault(Fault),
     Run(RunAnswer),
     Loop(LoopAnswer),
+    Prompt(PromptAnswer),
     Refused(Refused),
 }
 
@@ -502,7 +738,7 @@ impl LogEvent {
 /// **A log line's one shape**: exactly one of the four bodies, `line` an
 /// object and `text` a string each with its flag, `oversized` and
 /// `discontinuity` alone.
-fn log_line(bytes: &[u8]) -> Result<LogLine, String> {
+pub(crate) fn log_line(bytes: &[u8]) -> Result<LogLine, String> {
     let raw: LogLineRaw =
         serde_json::from_slice(bytes).map_err(|e| format!("a log line does not parse: {e}"))?;
     let body = match raw {
@@ -824,8 +1060,8 @@ impl Connection {
         }
     }
 
-    /// **Exactly `length` raw bytes after a `loop` header, and no more**
-    /// (section 8.9), within `BYTES_WAIT`. A connection that ends short of
+    /// **Exactly `length` raw bytes after a `loop` or `prompt` header, and
+    /// no more** (sections 8.9 and 8.12), within `BYTES_WAIT`. A connection that ends short of
     /// the count is `Truncated`; one that has sent a byte past it by the time
     /// the count is complete, or whose bytes are late, is `Malformed`. The
     /// service sends the header and its bytes together, so a byte past the

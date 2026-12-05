@@ -90,6 +90,8 @@ pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]
 mod passkeys_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod prompt_box_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_adapter_tests;

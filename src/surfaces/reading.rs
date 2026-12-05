@@ -512,13 +512,6 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
     }
 }
 
-/// **The WeaverAgent commit admin's `[restore]` rule was read at**, for the
-/// agent page's statement of it (`weaver-admin-Spec` section 4, "The
-/// inventory"; Spec 2.13). A test holds it to the build's pin,
-/// [`crate::declaration::render::CORPUS_COMMIT`], so the pin does not move
-/// until the rule is reread at the new commit and the statement restated.
-pub const RESTORE_RULE_READ_AT: &str = "5ec7ecf8fe9cb37a45e2d65298a02fc395aa4291";
-
 #[derive(Template)]
 #[template(path = "agent_page.html")]
 struct AgentPage {
@@ -591,9 +584,6 @@ struct RunView {
     warned: bool,
     /// The commit admin's state table was read at, which that line names.
     state_table_at: &'static str,
-    /// The commit admin's `[restore]` rule was read at, which the page's
-    /// statement of it names.
-    restore_rule_at: &'static str,
 }
 
 /// **The verbs admin-con's live connection declares it may run**: the
@@ -735,7 +725,6 @@ impl RunView {
             warned: verbs.iter().any(|v| v.warning.is_some()),
             verbs,
             state_table_at: super::admin_table::STATE_TABLE_READ_AT,
-            restore_rule_at: RESTORE_RULE_READ_AT,
         }
     }
 }
@@ -1209,12 +1198,14 @@ enum Asking {
 }
 
 /// **A lifecycle verb**: the roles' vocabulary without `turn`, which is a
-/// turn's and not a verb's, and without the loop's two lines, which are
-/// asked by frames of their own carrying the wire file or reading it back
-/// (Spec 7.4), never by the page's plain forms.
+/// turn's and not a verb's, without the loop's two lines, which are asked
+/// by frames of their own carrying the wire file or reading it back (Spec
+/// 7.4), and without the prompt's three lines, which the Loop page alone
+/// asks (Spec 7.5); never by the page's plain forms.
 fn lifecycle(verb: &str) -> bool {
     verb != "turn"
         && !crate::store::identity::LOOP_LINES.contains(&verb)
+        && !crate::store::identity::PROMPT_LINES.contains(&verb)
         && VOCABULARY.contains(&verb)
 }
 

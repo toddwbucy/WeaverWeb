@@ -217,10 +217,11 @@ async fn a_verb_not_offered_is_disabled_with_why_and_never_absent() {
     let (_, _, page) = send_as(&rig.app, "GET", &format!("/agents/{karl}"), None, &session).await;
     // The loop's two lines are asked by frames of their own and are never
     // among the page's verbs (`verbs_tests`, the plain forms' test).
-    for verb in crate::store::identity::VOCABULARY
-        .into_iter()
-        .filter(|v| *v != "turn" && !crate::store::identity::LOOP_LINES.contains(v))
-    {
+    for verb in crate::store::identity::VOCABULARY.into_iter().filter(|v| {
+        *v != "turn"
+            && !crate::store::identity::LOOP_LINES.contains(v)
+            && !crate::store::identity::PROMPT_LINES.contains(v)
+    }) {
         assert!(
             page.contains(&format!(">{verb}</button>")),
             "{verb} is on the page: {page}"
@@ -245,47 +246,28 @@ async fn a_verb_not_offered_is_disabled_with_why_and_never_absent() {
     );
 }
 
-/// **The agent page states admin's `[restore]` rule with its source**
-/// (Spec 2.13): beside `load` and `restore`, the rule as `weaver-admin-Spec`
-/// section 4 states it, the refusal it gives and its two remedies, naming
-/// the commit it was read at, offered verbs or none.
+/// **The agent page names where a save point is chosen** (Spec 2.13,
+/// 7.5): at the operator contract's version 4 the declaration's
+/// `[restore]` retires, and the run section says the save point is named
+/// on the Loop page, linking it, where it restated admin's `[restore]`
+/// rule. Perturbation: restore the old statement, and its words are found.
 #[tokio::test]
-async fn the_agent_page_states_admins_restore_rule_with_its_source() {
+async fn the_agent_page_names_the_loop_page_for_a_save_point() {
     let Some((rig, _, karl, _, _, session)) = granted().await else {
         return;
     };
     let (status, _, page) =
         send_as(&rig.app, "GET", &format!("/agents/{karl}"), None, &session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    for words in [
-        "a declared <code>[restore]</code> loads only while the save point it names is the manifest's latest",
-        "Any save point or unload publishes past it",
-        "(<code>config_invalid</code>, naming <code>restore</code>)",
-        "until <code>restore</code> runs again or the key is removed on the box",
-        "Restated from <code>weaver-admin-Spec</code> section 4 at WeaverAgent",
-    ] {
-        assert!(page.contains(words), "{words}: {page}");
-    }
     assert!(
         page.contains(&format!(
-            "<span class=\"mono\">{}</span>",
-            crate::surfaces::reading::RESTORE_RULE_READ_AT
+            "the save point the next load restores is named on <a href=\"/agents/{karl}/loop\">the Loop page</a>, under the system prompt, and the declaration's <code>[restore]</code> retires."
         )),
-        "the commit it was read at: {page}"
+        "{page}"
     );
-}
-
-/// **The `[restore]` rule was read at the build's pin** (Spec 2.13, the
-/// Planner's ruling of 2026-11-12): moving `CORPUS_COMMIT` fails here until
-/// `weaver-admin-Spec` section 4's rule is reread at the new commit, the
-/// agent page's statement restated, and the constant moved with it.
-#[test]
-fn the_restore_rule_was_read_at_the_builds_pin() {
-    assert_eq!(
-        crate::surfaces::reading::RESTORE_RULE_READ_AT,
-        crate::declaration::render::CORPUS_COMMIT,
-        "the pin moved: reread weaver-admin-Spec section 4's [restore] rule at the new \
-         commit, restate it on the agent page, then move RESTORE_RULE_READ_AT"
+    assert!(
+        !page.contains("loads only while the save point it names is the manifest's latest"),
+        "{page}"
     );
 }
 

@@ -41,6 +41,12 @@ pub mod capability {
     /// contract's version 3 (its section 8.11), so a connector whose service
     /// speaks an earlier one is never sent either.
     pub const GATE: &str = "gate";
+    /// **The connector takes the `install_prompt`, `read_prompt` and
+    /// `restore_named` frames, and `list-save-points` in a `verb` frame**
+    /// (Spec 7.4, 8), stated only where its service opened at the operator
+    /// contract's version 4 (its section 8.12), so a connector whose service
+    /// speaks an earlier one is never sent any of them.
+    pub const PROMPT: &str = "prompt";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
@@ -92,6 +98,34 @@ pub struct LaidLoop {
     pub sha256: String,
     pub laid: String,
     pub bytes: WireBytes,
+}
+
+/// **The prompt a `read_prompt` found** (Spec 7.4): its digest, the
+/// published save point that holds it, and its bytes, the prompt's UTF-8
+/// text as the service carried it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeptPrompt {
+    pub sha256: String,
+    pub save_point: String,
+    pub bytes: WireBytes,
+}
+
+/// **A prompt held whose copy is not kept** (Spec 7.4): entered before the
+/// operator contract's version 4, named by its digest and its save point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnkeptPrompt {
+    pub sha256: String,
+    pub save_point: String,
+}
+
+/// **A save point whose manifest line names no prompt** (Spec 7.4): the
+/// agent's state may hold one the next load seats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnknownPrompt {
+    pub save_point: String,
 }
 
 /// **Why an admin hello offers no transfer** (Spec 8.3), one word each:
@@ -446,6 +480,26 @@ pub enum FromClient {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<VerbFault>,
     },
+    /// **A `read_prompt`'s answer** (Spec 7.4): exactly one of the prompt
+    /// kept, `none`, a prompt whose copy is not kept, a save point naming no
+    /// prompt, admin's refusal as an outcome, or the typed reason it was not
+    /// read. An `install_prompt` and a `restore_named` are answered by
+    /// `verb` frames, being verb asks by `seed` and `restore`.
+    Prompt {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<Box<KeptPrompt>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        none: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unkept: Option<Box<UnkeptPrompt>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unknown: Option<Box<UnknownPrompt>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<VerbOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<VerbFault>,
+    },
     /// **The trace door's state changed on the live connection** (Spec
     /// 7.2, 2.12), dated by admin-con. **An opening is an admission of the
     /// trace**: it carries the boundary admin-con took, events until the
@@ -696,6 +750,34 @@ pub enum ToClient {
         principal: Principal,
         sha256: String,
         bytes: WireBytes,
+    },
+    /// **The agent's system prompt, to install** (Spec 7.4): sent only to
+    /// an admin-con that stated `prompt` and whose ceiling carries `seed`.
+    /// The bytes are the prompt's UTF-8 text in base64, at most 32,768
+    /// decoded (`admin_service::PROMPT_BOUND`), which admin-con checks against `sha256` before it writes
+    /// one to the service; answered by a `verb` frame.
+    InstallPrompt {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
+    },
+    /// **The prompt the next load seats, read back** (Spec 7.4), under the
+    /// same conditions with `read-prompt`; answered by a `prompt` frame.
+    ReadPrompt {
+        id: u64,
+        principal: Principal,
+    },
+    /// **The save point the next load restores, named** (Spec 7.4), under
+    /// the same conditions with `restore`: a published name or a 64-hex
+    /// digest, 1 to 255 bytes with no control character; answered by a
+    /// `verb` frame. The save points themselves are listed by
+    /// `list-save-points`, asked in a `verb` frame since it carries nothing
+    /// beside its line.
+    RestoreNamed {
+        id: u64,
+        principal: Principal,
+        save_point: String,
     },
     /// The position the server has landed through.
     Ack {
@@ -1044,6 +1126,70 @@ mod shape {
             serde_json::from_str::<FromClient>(older).unwrap(),
             FromClient::Hello {
                 capabilities: None,
+                ..
+            }
+        ));
+    }
+}
+
+#[cfg(test)]
+mod prompt_shape {
+    use super::*;
+
+    /// **The prompt's frames are spelled under the `svc` tag** (Spec 8;
+    /// the operator contract's section 8.12 carried over the link): three
+    /// asks to admin-con and one answer back, a `none` answer carrying
+    /// `none: true` and every member it does not hold left out.
+    #[test]
+    fn the_prompts_frames_are_spelled_under_the_svc_tag() {
+        let line = |frame: &ToClient| serde_json::to_string(frame).unwrap();
+        let install = ToClient::InstallPrompt {
+            id: 1,
+            principal: Principal::Server,
+            sha256: "ab".repeat(32),
+            bytes: WireBytes::of(b"hi"),
+        };
+        let said = line(&install);
+        assert!(
+            said.starts_with("{\"svc\":\"install_prompt\",\"id\":1,"),
+            "{said}"
+        );
+        assert!(matches!(
+            serde_json::from_str::<ToClient>(&said).unwrap(),
+            ToClient::InstallPrompt { id: 1, .. }
+        ));
+        assert_eq!(
+            line(&ToClient::ReadPrompt {
+                id: 2,
+                principal: Principal::Server
+            }),
+            "{\"svc\":\"read_prompt\",\"id\":2,\"principal\":{\"kind\":\"server\"}}"
+        );
+        assert_eq!(
+            line(&ToClient::RestoreNamed {
+                id: 3,
+                principal: Principal::Server,
+                save_point: "0001-a.save-point".into(),
+            }),
+            "{\"svc\":\"restore_named\",\"id\":3,\"principal\":{\"kind\":\"server\"},\"save_point\":\"0001-a.save-point\"}"
+        );
+        let none = FromClient::Prompt {
+            id: 2,
+            kept: None,
+            none: true,
+            unkept: None,
+            unknown: None,
+            outcome: None,
+            error: None,
+        };
+        let said = serde_json::to_string(&none).unwrap();
+        assert_eq!(said, "{\"svc\":\"prompt\",\"id\":2,\"none\":true}");
+        assert!(matches!(
+            serde_json::from_str::<FromClient>(&said).unwrap(),
+            FromClient::Prompt {
+                id: 2,
+                none: true,
+                kept: None,
                 ..
             }
         ));

@@ -47,6 +47,7 @@ pub mod loop_text;
 mod loop_text_tests;
 pub mod model_pull;
 pub mod plan;
+pub mod prompt_record;
 pub mod read;
 pub mod setup;
 pub mod setup_ask;

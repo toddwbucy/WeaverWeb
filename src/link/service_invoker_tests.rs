@@ -862,8 +862,8 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![3, 2]);
-    assert!(invoker.speaks_loop() && !invoker.speaks_gate());
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![4, 2]);
+    assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
         .unwrap()
@@ -897,19 +897,58 @@ const TWELVE: [&str; 12] = [
 ];
 
 /// **A version 3 service is opened at 3 and grants the twelve lines**, the
-/// ten and then `gate-request` and `gate-adopt`; one connection, asked at 3
-/// alone; it speaks the loop and the enrollment.
+/// ten and then `gate-request` and `gate-adopt`, though its grants name the
+/// fifteen; asked at 4 and opened at 3; it speaks the loop and the
+/// enrollment and not the prompt.
 ///
 /// Perturbation: let `admin_service::lines` stop at the ten, and the two
 /// lines of the enrollment are left out.
 #[tokio::test]
 async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
-    let fake = FakeService::start(&TWELVE, "idle");
+    let fake = FakeService::start(&FIFTEEN, "idle");
+    fake.with(|s| s.speaks = 3);
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![3]);
-    assert!(invoker.speaks_loop() && invoker.speaks_gate());
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![4, 3]);
+    assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+}
+
+/// The fifteen lines a version 4 service may grant, in the grants' order.
+const FIFTEEN: [&str; 15] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+    "gate-request",
+    "gate-adopt",
+    "seed",
+    "read-prompt",
+    "list-save-points",
+];
+
+/// **A version 4 service is opened at 4 and grants the fifteen lines**,
+/// the twelve and then `seed`, `read-prompt` and `list-save-points` (the
+/// contract's section 8.12); one connection, asked at 4 alone; it speaks
+/// the loop, the enrollment and the prompt.
+///
+/// Perturbation: let `admin_service::lines` stop at the twelve, and the
+/// three lines of the prompt are left out.
+#[tokio::test]
+async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
+    let fake = FakeService::start(&FIFTEEN, "idle");
+    let (invoker, entries) = invoker(&fake, SOON);
+    assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
+    assert_eq!(invoker.version(), Some(4));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![4]);
+    assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
 
@@ -941,12 +980,12 @@ async fn an_adopts_bytes_are_checked_before_a_byte_is_sent() {
 }
 
 /// **A version 1 service is served at version 1** (Spec 7.4): it refuses
-/// the opening at 3 `version_unknown` naming the versions it speaks;
+/// the opening at 4 `version_unknown` naming the versions it speaks;
 /// admin-con opens at 1, grants the eight though the answer names more,
 /// runs a verb, and asks no loop, which it refuses with nothing sent. While
 /// the service holds that `instance` every opening is at 1 alone; once it
 /// restarts speaking 2, the next opening meets the new `instance` at 1,
-/// asks 3 again, and is opened at 2.
+/// asks 4 again, and is opened at 2.
 ///
 /// Perturbations (each measured 2026-12-01): take the `version_unknown`
 /// refusal as it stands, with no fall back, and the grants fail; keep
@@ -958,11 +997,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![3, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![4, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![3, 1, 1],
+        vec![4, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -982,7 +1021,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 3, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 4, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before

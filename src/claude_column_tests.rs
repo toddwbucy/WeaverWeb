@@ -20,8 +20,8 @@ use crate::host;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::surfaces::claude_conversation::{
-    APP, DEVELOPMENT, MODE, NO_TURN_YET, NOT_ADMITTED, READ_ONLY, SEND_AGAIN, SESSION_LOST,
-    SESSION_LOST_NEXT, SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT,
+    APP, DEVELOPMENT, MEMORY, MEMORY_SAID, MODE, NO_TURN_YET, NOT_ADMITTED, READ_ONLY, SEND_AGAIN,
+    SESSION_LOST, SESSION_LOST_NEXT, SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT,
 };
 use crate::verbs_tests::{Operated, operated};
 
@@ -470,6 +470,89 @@ async fn the_column_says_the_mode_in_use_plainly() {
         refused.contains("not read") && refused.contains("403"),
         "{refused}"
     );
+    assert_eq!(asked(&claude), before);
+}
+
+/// **Claude Code's memory is shown read only, in two views** (Spec 2.16):
+/// the Loop page loads the agent's memory beside the column and IAM's
+/// Claude Code page the shared memory, each one `memory` ask through the
+/// ask core, recorded; each file is named with its size and digest, its
+/// text escaped, a file not read said as such, and the digest a turn's
+/// record takes stated whole. A person holding no admin grant is refused
+/// before weaver-claude is asked, and an agent not of its shape is 400.
+///
+/// Perturbations (measured 2026-12-05): draw the shared memory in the
+/// agent's view, and the agent's file is missing; escape nothing, and the
+/// text is markup; drop the Loop page's hook, and the page loads no view;
+/// drop IAM's, and its page loads none.
+#[tokio::test]
+async fn claudes_memory_is_shown_read_only_in_two_views() {
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged(&turns).await else {
+        return;
+    };
+    let uri = format!("/agents/{}/loop", o.karl);
+    let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK);
+    let hook = format!("hx-post=\"{MEMORY}/{}\" hx-trigger=\"load\"", o.karl);
+    assert!(page.contains(&hook), "{page}");
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    let (status, _, iam) = send_as(&app, "GET", "/admin/claude-code", None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{iam}");
+    assert!(
+        iam.contains(&format!("hx-post=\"{MEMORY}\" hx-trigger=\"load\"")),
+        "{iam}"
+    );
+
+    let (status, agent) = post_form(
+        &app,
+        &format!("{MEMORY}/{}", o.karl),
+        &[],
+        &o.ada_session,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    let said = decoded(&agent);
+    assert!(said.contains(MEMORY_SAID), "{agent}");
+    assert!(said.contains("MEMORY.md"), "{agent}");
+    assert!(said.contains("<b>kept</b> for karl"), "{agent}");
+    assert!(!agent.contains("<b>kept"), "{agent}");
+    assert!(said.contains(&"d".repeat(64)), "{agent}");
+    assert!(said.contains("Not a regular file"), "{agent}");
+    assert!(!said.contains("Shared"), "{agent}");
+    let seen = claude.seen();
+    let last: serde_json::Value = serde_json::from_str(seen.last().unwrap()).unwrap();
+    assert_eq!(last["ask"], "memory");
+    assert_eq!(last["agent"], o.karl.as_str());
+
+    let (status, shared) = post_form(&app, MEMORY, &[], &o.ada_session, true).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    let said = decoded(&shared);
+    assert!(
+        said.contains("CLAUDE.md") && said.contains("Shared"),
+        "{shared}"
+    );
+    assert!(said.contains(&"e".repeat(64)), "{shared}");
+    assert!(!said.contains("MEMORY.md"), "{shared}");
+    let records: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit WHERE action = 'claude-code memory' AND answers IS NULL",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(records, 2);
+
+    let before = asked(&claude);
+    let (status, refused) = post_form(&app, MEMORY, &[], &o.bea_session, true).await;
+    assert_eq!(status, StatusCode::OK, "{refused}");
+    assert!(
+        refused.contains("not read") && refused.contains("403"),
+        "{refused}"
+    );
+    let (status, _) = post_form(&app, &format!("{MEMORY}/karl"), &[], &o.ada_session, true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(asked(&claude), before);
 }
 

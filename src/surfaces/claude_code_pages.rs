@@ -583,6 +583,13 @@ impl Shown {
                 output,
             }),
             Answer::Refused { word, message } => Shown::Refused { word, message },
+            // **The memory is drawn by its own views** (`claude_memory`),
+            // never through a panel form.
+            Answer::Memory { .. } => Shown::Refused {
+                word: "other".to_owned(),
+                message: "weaver-claude answered with its memory, which this form does not draw"
+                    .to_owned(),
+            },
         }
     }
 }

@@ -63,6 +63,13 @@ pub enum Ask {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
     },
+    /// **Claude Code's memory, read** (Spec 2.16): its user-level memory,
+    /// and with `agent` its memory of that agent's folder, each file read
+    /// only.
+    Memory {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
     /// A run ended.
     Stop { run: String },
     /// The credential replaced, of the kind named.
@@ -83,6 +90,7 @@ impl Ask {
             Ask::Run { .. } => "run",
             Ask::Read { .. } => "read",
             Ask::Missing { .. } => "missing",
+            Ask::Memory { .. } => "memory",
             Ask::Stop { .. } => "stop",
             Ask::CredentialSet { .. } => "credential_set",
             Ask::CredentialCheck => "credential_check",
@@ -182,6 +190,19 @@ pub enum TestState {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    /// **Claude Code's memory** (Spec 2.16): its user-level memory, the
+    /// files of its memory of the agent's folder named, and the two
+    /// digests a run's provenance takes, none where a memory stands not.
+    Memory {
+        shared: Option<MemoryFile>,
+        #[serde(default)]
+        agent: Vec<MemoryFile>,
+        shared_sha256: Option<String>,
+        agent_sha256: Option<String>,
+        /// Whether files or text past the answer's bounds were left out.
+        #[serde(default)]
+        cut: bool,
+    },
     Sent {
         run: String,
         /// **What the run knew** (Spec 2.16, 6.3): its mode, the digests of
@@ -284,6 +305,17 @@ pub struct Provenance {
     pub agent_memory_sha256: Option<String>,
     #[serde(default)]
     pub sources: Vec<SourceCommit>,
+}
+
+/// **One file of Claude Code's memory**: its name, its size, its SHA-256
+/// where it is a regular file, and its text where it is one of at most
+/// 64 KiB in UTF-8 with no NUL and the answer had room for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFile {
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: Option<String>,
+    pub text: Option<String>,
 }
 
 /// **A source copy's commit**, none where its `COMMIT` did not read as one.

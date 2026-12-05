@@ -164,7 +164,7 @@ pub const NO_DECLARATION: &str = "No declaration is saved under this name, so We
 pub const DECLARATION_UNREAD: &str =
     "The declaration saved under this name could not be read just now.";
 /// Where the system prompt's status is read from.
-pub const PROMPT_FROM: &str = "WeaverAgent's act 5, not built yet";
+pub const PROMPT_FROM: &str = "admin's read-prompt, the operator contract's version 4";
 
 /// What the trace holds.
 pub const TRACE_HOLDS: &str = "every event, in order: turns, asks and writes among them";

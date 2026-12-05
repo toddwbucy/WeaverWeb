@@ -18,7 +18,8 @@
 //!   person holding `operator` in the board's order, Apply (today's Install
 //!   of the saved head, `loop_install`) and Reload (today's reload route),
 //!   each offered or disabled with its reason as on today's panes; the
-//!   system prompt's box, read only until WeaverAgent's act 5; and the
+//!   system prompt's box and the save points (`surfaces::prompt_box`),
+//!   loaded through htmx from their own address; and the
 //!   deployment record as Confirm locked it, for a person holding the admin
 //!   grant, as the setup pages are.
 //! - **The board**, laid out by `surfaces::loop_board` and drawn by the
@@ -87,8 +88,11 @@ use crate::surfaces::setup::{RailStep, loop_rail};
 
 /// Why Run end to end is drawn disabled.
 pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.";
-/// What the system prompt's box says until its act.
-pub const PROMPT_NOT_YET: &str = "The system prompt arrives with WeaverAgent's act 5, installed through admin-con while the agent is unloaded. Until then this box is read only and holds nothing.";
+/// **The system prompt box's link** (Spec 6.3, 7.5), where htmx has not
+/// loaded the box in its place.
+pub const PROMPT_LINK: &str = "Read the system prompt and the save points";
+/// **The system prompt as State's panel says it**: read in the box.
+pub const PROMPT_IN_THE_BOX: &str = "read in Build's System prompt box, from the agent";
 /// Why Claude Code's tab holds no form for a person without the admin grant.
 pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding the admin grant.";
 /// What Claude Code's tab says where the switch is off.
@@ -979,7 +983,7 @@ pub(crate) async fn page(
             if let Err(e) = &named {
                 tracing::error!(agent = %id.as_str(), "the state panel could not read the declaration saved under the name: {e:#}");
             }
-            Some(loop_parts::state_panel(&named, PROMPT_NOT_YET))
+            Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX))
         }
         Some(_) => Some(loop_parts::trace_panel(&row)),
         None => None,
@@ -1066,7 +1070,7 @@ pub(crate) async fn page(
         run_why: RUN_NOT_YET,
         record,
         record_said,
-        prompt_said: PROMPT_NOT_YET,
+        prompt_said: PROMPT_LINK,
         board,
         board_aria,
         strip: Strip::of(

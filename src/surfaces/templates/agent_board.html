@@ -103,11 +103,11 @@
     </div>
   </details>
   <details class="loop-box" open id="system-prompt">
-    <summary>System prompt <span class="backing unbuilt">unbuilt</span></summary>
-    <div class="body">
-      <div class="loop-drop"><label for="prompt-text">The system prompt's text</label><textarea id="prompt-text" rows="4" readonly></textarea></div>
-      <p class="note read">{{ prompt_said }}</p>
-    </div>
+    <summary>System prompt <span class="backing built">built</span></summary>
+    {#- **The box and the save points** (Spec 6.3, 7.5), loaded through htmx
+        from their own address, each read asked there; with no script, the
+        link draws them on a page of their own. -#}
+    <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/loop/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/loop/prompt">{{ prompt_said }}</a></p></div>
   </details>
   <details class="loop-box" open id="deployment-record">
     <summary>Deployment record <span class="backing built">built</span></summary>

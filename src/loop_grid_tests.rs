@@ -948,7 +948,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         "<summary>state <span class=\"pill\">staged part</span>",
         NO_DECLARATION,
         TEE_WHOLE,
-        crate::surfaces::loop_grid::PROMPT_NOT_YET,
+        crate::surfaces::loop_grid::PROMPT_IN_THE_BOX,
     ] {
         assert!(panel.contains(mark), "{mark}: {panel}");
     }

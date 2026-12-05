@@ -217,10 +217,11 @@ async fn a_verb_not_offered_is_disabled_with_why_and_never_absent() {
     let (_, _, page) = send_as(&rig.app, "GET", &format!("/agents/{karl}"), None, &session).await;
     // The loop's two lines are asked by frames of their own and are never
     // among the page's verbs (`verbs_tests`, the plain forms' test).
-    for verb in crate::store::identity::VOCABULARY
-        .into_iter()
-        .filter(|v| *v != "turn" && !crate::store::identity::LOOP_LINES.contains(v))
-    {
+    for verb in crate::store::identity::VOCABULARY.into_iter().filter(|v| {
+        *v != "turn"
+            && !crate::store::identity::LOOP_LINES.contains(v)
+            && !crate::store::identity::PROMPT_LINES.contains(v)
+    }) {
         assert!(
             page.contains(&format!(">{verb}</button>")),
             "{verb} is on the page: {page}"

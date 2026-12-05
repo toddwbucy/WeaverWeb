@@ -26,9 +26,10 @@ use unicode_normalization::UnicodeNormalization;
 pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 
 /// **A role's verbs are drawn from this vocabulary alone**: the verbs a box
-/// rule may grant (Spec 7.2), `turn`, and the loop's two lines at the
-/// operator contract's version 2 (Spec 7.4; migration `0041`).
-pub const VOCABULARY: [&str; 11] = [
+/// rule may grant (Spec 7.2), `turn`, the loop's two lines at the operator
+/// contract's version 2 (Spec 7.4; migration `0041`), and the prompt's
+/// three lines at its version 4 (Spec 7.5; migration `0051`).
+pub const VOCABULARY: [&str; 14] = [
     "show",
     "validate",
     "load",
@@ -40,7 +41,18 @@ pub const VOCABULARY: [&str; 11] = [
     "turn",
     "install-loop",
     "read-loop",
+    "seed",
+    "read-prompt",
+    "list-save-points",
 ];
+
+/// **The prompt's three lines** (Spec 7.5): in the vocabulary and the
+/// roles, and asked only from the Loop page, `seed` and `read-prompt` by
+/// frames of their own carrying the prompt or reading it back, and
+/// `list-save-points` in a `verb` frame whose answer is read as a listing;
+/// never among the agent page's plain lifecycle forms. A named restore runs
+/// the `restore` line, a lifecycle verb already.
+pub const PROMPT_LINES: [&str; 3] = ["seed", "read-prompt", "list-save-points"];
 
 /// **The loop's two lines** (Spec 7.4): in the vocabulary and the roles,
 /// and asked by frames of their own carrying the wire file or reading it

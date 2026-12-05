@@ -2245,7 +2245,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   (`0041`) adds `read-loop` to `observer` and both `install-loop` and
   `read-loop` to `operator` on the same rule, mirroring the box's role
   split, where an operator's rule adds its lines to an observer's as
-  `operator` already carries `show`, each an authored row whose
+  `operator` already carries `show`; and at its version 4 (section 7.5)
+  migration `0051` adds `read-prompt` and `list-save-points` to `observer`
+  and those two and `seed` to `operator` on the same rule, the contract's
+  grants for the prompt, where an observer's rule never grants `seed`; each
+  an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
   how (persons, enrollment, passkeys, disabling, grants) and the what (the
@@ -7279,7 +7283,9 @@ names `show`, and an operator's adds `validate`, `load`, `unload`, `stop`,
 `save-point`, `restore` and `force-unload`. At the contract's version 2
 (section 7.4) an observer's also names `read-loop` and an operator's
 `install-loop`, the role split of `weaver-admin-Spec` section 2 at
-WeaverAgent `c247b5bc`, #680's merge. **The agent's page offers each
+WeaverAgent `c247b5bc`, #680's merge. At its version 4 (section 7.5) an
+observer's also names `read-prompt` and `list-save-points`, and an
+operator's `seed`. **The agent's page offers each
 lifecycle verb that both the person's grants on the agent and the
 connection's ceiling carry**, `save-point`, `restore` and `force-unload`
 among them; the prompt of section 2.14 asks `save-point` then `unload`, or
@@ -8270,8 +8276,8 @@ section 8.12, **at WeaverAgent's `main`, the merge of its act 5 stack (pull requ
 commit `b3ab595b7e1c445d325235ee1e786933ae2cf873`**. This section was built against that stack's tree `9b94a603`
 before the merge, on the Planner's ruling of 2026-12-05. At the merge the contract and the
 service's transcript are each the same file as at that tree. The prompt box carries version 4 in three children
-(`docs/project/brief-2026-12-05-the-prompt-box.md`); what follows is admin-con's half,
-child 1.
+(`docs/project/brief-2026-12-05-the-prompt-box.md`): admin-con's half (child 1), the
+server's (child 2), and the Loop page's (child 3).
 
 **The prompt's bound is 32,768 bytes as the agent carries it**, on the Planner's rulings of
 2026-12-05 (`admin_service::PROMPT_BOUND`). The agent carries the prompt as a JSON string in
@@ -8358,10 +8364,49 @@ the transcript alone, sends exactly the transcript's lines. The fake service
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
-**Not carried yet:** the listener's four asks, their records and the role vocabulary
-(child 2), and the Loop page's box and list (child 3). Until child 2 the server sends
-none of the three frames, and its listener refuses a `prompt` frame as of the wrong
-plane.
+**The server asks them** (`Listener::install_prompt_for_person`,
+`read_prompt_for_person`, `save_points_for_person` and `restore_named_for_person`, over
+`link::prompt_box`), each through the held ask a person's verb takes (section 2.13):
+admitted, the session and the grants checked under the shared hold, the connection's
+ceiling and capability checked, the first record committed before the frame, and the
+outcome written when the answer lands.
+- **The line a grant must carry, and the ceiling, is the act's own**: `seed`,
+  `read-prompt`, `list-save-points`, and `restore` for a named restore, the line it runs.
+- **Only of a connection that stated `prompt`.** One that did not is asked none of the
+  four though its ceiling names their lines, and the ask is refused as outside the ceiling,
+  one record naming "admin-con did not state the prompt capability". A named restore is
+  among the four; a plain `restore` from the agent page is not, and still goes as a verb.
+  `Listener::takes_prompts` says which an agent's connection is, for the Loop page.
+- **What is checked before any record.** A prompt by `admin_service::check_prompt`
+  (`PromptInstall::new`), and a save point by its shape (`SaveName::new`); one that fails
+  is never asked.
+- **The records beside the first** (migration `0051`), written after the first record and
+  before the frame, append-only as the audit is. A seed's names the prompt's SHA-256 and
+  its length in bytes, **never its text**, on the Planner's ruling of 2026-12-05: the agent
+  keeps the prompt, and the Loop page reads it back from the agent. A named restore's
+  names the save point asked for, since its first record's action is `restore`, as a plain
+  restore's is. One that cannot be written sends nothing.
+- **The reads are audited as `show` is**: what they found is `ok`, admin's refusal and a
+  fault as a verb's answer.
+- **Every answer is checked at the door** against what was sent and the contract's shape.
+  A `prompt_seeded` names the digest and length sent and a save point; a `restore_named`
+  names a save point; a listing's lines each name a save point's name, a digest, a rising
+  ordinal, `taken` as UTC to the second, `how` as `published` or `named`, `prompt` as a
+  digest or null, and `loadable` as true or a reason; a `prompt` frame carries exactly one
+  member, and a kept prompt's bytes are UTF-8 of their own digest within the prompt's
+  bound, naming a save point. An answer outside these is the peer's protocol violation,
+  refused as malformed, its first left with no outcome, as section 7.4's are.
+- **No record, log line or `Debug` carries the prompt's text**: `PromptInstall` and the
+  read's `PromptBack` name its size alone.
+
+**The role vocabulary** (section 2.13, migration `0051`) admits the three new lines. The
+seeded roles carry them where an admin has not written them since, as the contract's
+grants are split: `operator` all three, `observer` `read-prompt` and `list-save-points`,
+never `seed`. A role an admin wrote is left as it stands. The three lines are never among
+the agent page's plain lifecycle forms (`reading::lifecycle`), which refuse a post naming
+one as not a lifecycle verb.
+
+**Not carried yet:** the Loop page's box and list (child 3).
 
 ```graph
 node: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
@@ -8381,6 +8426,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-service-transcript-is-its-pin
+```
+
+```graph
+node: web-a-persons-prompt-asks-go-through-the-held-ask
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-persons-prompt-asks-go-through-the-held-ask
 ```
 
 ## 8. Placement and the link
@@ -11253,6 +11308,7 @@ a local address, through the same seam that sets the API's base.
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
 | the service's transcript is WeaverAgent's byte for byte at commit `b3ab595b`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, and admin-con's invoker sends exactly the transcript's lines (section 7.5) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_version_4_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05). The Planner compares the figure against WeaverAgent's tree at each push word |
+| a person's seed, read of the prompt, listing of the save points and named restore each go through the held ask, only where the person's grants, the connection's ceiling and its `prompt` capability carry the act's line, a plain `restore` needing no `prompt`; each has its first record before its frame and its outcome at its answer, a seed its digest and length beside the first and never its text, a named restore its save point; every answer is checked at the door against what was sent and section 8.12's shapes; the role vocabulary admits the three lines and the seeded roles carry them as the contract's grants split, an edited role left; the agent page's plain forms never offer or take them (section 7.5, 2.13) | perturbations in `src/link/prompt_asks_tests.rs`: `a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `prompt` capability's check in `connection_check`, and the seed is sent; let a named restore need no `prompt`, and it is sent; let a seed's grant be `read-prompt`'s, and the observer's seed is sent; `a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone`: write no record beside a seed's first, and the record is missing; `a_named_restore_reaches_admin_con_and_its_record_names_the_save_point`: write no record beside a named restore's first, and the record is missing; `an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door`: take a seed's answer unchecked, drop the kept prompt's digest check at the door, or drop the ordinals' order, and each such answer is taken; `a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines`: audit a read's refusal as what it found, and it is recorded `ok`; `the_two_records_hold_their_shapes_and_are_append_only`: drop the save point's control character check from migration `0051`, and a save point holding U+0085 is written; `what_the_server_asks_and_reads_is_judged_when_it_is_made`: print the kept text in `PromptBack`'s `Debug`, and the marker is found; in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left`: drop the observer's statement, give the observer `seed`, drop the observer's containment, or drop the operator's cover, and each is named; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the prompt's lines, and `seed` is offered (each measured 2026-12-05) |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |

@@ -45,9 +45,11 @@ use crate::deadline::hold::{self, Point};
 use crate::deadline::{self, Passed};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
-    FromClient, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal, Refusal,
-    SetupAsk, ToClient, TurnFault, VerbFault, VerbOutcome, WireBytes, capability, no_transfer,
+    FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal,
+    Refusal, SetupAsk, ToClient, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome,
+    WireBytes, capability, no_transfer,
 };
+use crate::link::prompt_box::{PromptBack, PromptInstall, SaveName, SavePoints, SavePointsBack};
 use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
     TupleWrite,
@@ -526,6 +528,11 @@ struct LiveConnection {
     /// **Whether this connection takes gate-con's enrollment frames** (Spec
     /// 7.4, 8): its hello stated [`capability::GATE`], as `loops` is held.
     gates: bool,
+    /// **Whether this connection takes the prompt's frames and the save
+    /// points** (Spec 7.5, 8): its hello stated [`capability::PROMPT`], as
+    /// `loops` is held. A named restore needs it too, though its line,
+    /// `restore`, is a lifecycle verb's.
+    prompts: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -588,6 +595,13 @@ enum Expect {
     /// `gate_adopted`, naming the connection's agent and its identity and
     /// a digest.
     GateAdopted,
+    /// `prompt_seeded`, naming the digest and the length sent and a save
+    /// point.
+    Seeded(String, usize),
+    /// `save_points`, its lines of the contract's shape.
+    SavePoints,
+    /// `restore_named`, naming a save point.
+    RestoredNamed,
 }
 
 /// The connection's map from an ask's id to its record.
@@ -870,6 +884,17 @@ pub enum Act {
     GateRequest,
     /// **The console's answer adopted into gate-con's config** (Spec 7.4).
     GateAdopt(GateAnswer),
+    /// **The agent's system prompt, installed** (Spec 7.5), by `seed`.
+    InstallPrompt(PromptInstall),
+    /// **The prompt the next load seats, read back** (Spec 7.5), by
+    /// `read-prompt`.
+    ReadPrompt,
+    /// **The save points a load can restore, listed** (Spec 7.5), by
+    /// `list-save-points`, in a `verb` frame.
+    SavePoints,
+    /// **The save point the next load restores, named** (Spec 7.5), by
+    /// `restore`.
+    RestoreNamed(SaveName),
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1011,7 +1036,11 @@ impl Act {
             | Act::InstallLoop(_)
             | Act::ReadLoop
             | Act::GateRequest
-            | Act::GateAdopt(_) => Plane::Admin,
+            | Act::GateAdopt(_)
+            | Act::InstallPrompt(_)
+            | Act::ReadPrompt
+            | Act::SavePoints
+            | Act::RestoreNamed(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1025,19 +1054,43 @@ impl Act {
             }
             Act::GateRequest => Expect::GateRequest,
             Act::GateAdopt(_) => Expect::GateAdopted,
+            Act::InstallPrompt(install) => {
+                Expect::Seeded(install.sha256.clone(), install.bytes.len())
+            }
+            Act::SavePoints => Expect::SavePoints,
+            Act::RestoreNamed(_) => Expect::RestoredNamed,
             _ => Expect::Nothing,
         }
     }
 
-    /// **An install's record beside its first**: the version, the digest
-    /// and the size (Spec 7.4, 2.13).
-    fn install_record(&self) -> Option<(String, String, usize)> {
+    /// **Whether the act is one of version 4's** (Spec 7.5, 8), asked only
+    /// of a connection that stated `prompt`: a named restore among them,
+    /// though its line is `restore`'s.
+    fn needs_prompt(&self) -> bool {
+        matches!(
+            self,
+            Act::InstallPrompt(_) | Act::ReadPrompt | Act::SavePoints | Act::RestoreNamed(_)
+        )
+    }
+
+    /// **The record beside the act's first**, where it carries what the
+    /// first does not (Spec 7.4, 7.5, 2.13): an install's version, digest
+    /// and size; a seed's digest and length, never its text; a named
+    /// restore's save point.
+    fn beside(&self) -> Option<Beside> {
         match self {
-            Act::InstallLoop(install) => Some((
-                install.loop_id.clone(),
-                install.sha256.clone(),
-                install.bytes.len(),
-            )),
+            Act::InstallLoop(install) => Some(Beside::Loop {
+                loop_id: install.loop_id.clone(),
+                sha256: install.sha256.clone(),
+                bytes: install.bytes.len(),
+            }),
+            Act::InstallPrompt(install) => Some(Beside::Prompt {
+                sha256: install.sha256.clone(),
+                bytes: install.bytes.len(),
+            }),
+            Act::RestoreNamed(name) => Some(Beside::Restore {
+                save_point: name.as_str().to_owned(),
+            }),
             _ => None,
         }
     }
@@ -1053,6 +1106,10 @@ impl Act {
             Act::ReadLoop => "read-loop",
             Act::GateRequest => "gate-request",
             Act::GateAdopt(_) => "gate-adopt",
+            Act::InstallPrompt(_) => "seed",
+            Act::ReadPrompt => "read-prompt",
+            Act::SavePoints => "list-save-points",
+            Act::RestoreNamed(_) => "restore",
         }
     }
 
@@ -1116,8 +1173,55 @@ impl Act {
                 sha256,
                 bytes: WireBytes::of(&bytes),
             },
+            Act::InstallPrompt(PromptInstall { sha256, bytes }) => ToClient::InstallPrompt {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                bytes: WireBytes::of(&bytes),
+            },
+            Act::ReadPrompt => ToClient::ReadPrompt {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+            },
+            // **The listing rides a `verb` frame** (Spec 7.5): it carries
+            // nothing beside its line.
+            Act::SavePoints => ToClient::Verb {
+                id,
+                verb: "list-save-points".to_owned(),
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+            },
+            Act::RestoreNamed(name) => ToClient::RestoreNamed {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                save_point: name.as_str().to_owned(),
+            },
         }
     }
+}
+
+/// **A record beside an act's first** (Spec 7.4, 7.5, 2.13), written after
+/// the first and before the frame.
+enum Beside {
+    Loop {
+        loop_id: String,
+        sha256: String,
+        bytes: usize,
+    },
+    Prompt {
+        sha256: String,
+        bytes: usize,
+    },
+    Restore {
+        save_point: String,
+    },
 }
 
 /// **Who asks a verb through the server** (Spec 2.13): the session that
@@ -1182,6 +1286,69 @@ impl Enqueued {
             Ok(FromClient::Loop { error: Some(e), .. }) => Err(VerbError::Fault(e)),
             Ok(_) => Err(VerbError::NotConnected),
             Err(_) => Err(VerbError::Unanswered),
+        }
+    }
+
+    /// **What a read of the prompt found**, or why there is none (Spec
+    /// 7.5): the frame was checked at the door, the digest and UTF-8
+    /// included, so the text decodes here as it did there.
+    pub async fn prompt_read(self) -> Result<PromptBack, VerbError> {
+        match self.reply.await {
+            Ok(FromClient::Prompt {
+                kept: Some(kept), ..
+            }) => {
+                let KeptPrompt {
+                    sha256,
+                    save_point,
+                    bytes,
+                } = *kept;
+                match bytes.decode().map(String::from_utf8) {
+                    Ok(Ok(text)) => Ok(PromptBack::Kept {
+                        sha256,
+                        save_point,
+                        text,
+                    }),
+                    Ok(Err(_)) => Err(VerbError::Server("the kept prompt is not UTF-8".into())),
+                    Err(why) => Err(VerbError::Server(why.to_owned())),
+                }
+            }
+            Ok(FromClient::Prompt { none: true, .. }) => Ok(PromptBack::None),
+            Ok(FromClient::Prompt {
+                unkept: Some(unkept),
+                ..
+            }) => Ok(PromptBack::Unkept {
+                sha256: unkept.sha256,
+                save_point: unkept.save_point,
+            }),
+            Ok(FromClient::Prompt {
+                unknown: Some(unknown),
+                ..
+            }) => Ok(PromptBack::Unknown {
+                save_point: unknown.save_point,
+            }),
+            Ok(FromClient::Prompt {
+                outcome: Some(o), ..
+            }) => Ok(PromptBack::Refused(o)),
+            Ok(FromClient::Prompt { error: Some(e), .. }) => Err(VerbError::Fault(e)),
+            Ok(_) => Err(VerbError::NotConnected),
+            Err(_) => Err(VerbError::Unanswered),
+        }
+    }
+
+    /// **What a listing of the save points found**, or why there is none
+    /// (Spec 7.5): at exit 0 the lines, judged at the door and read again
+    /// here; admin's refusal at exit 1.
+    pub async fn save_points(self) -> Result<SavePointsBack, VerbError> {
+        let outcome = self.answer().await?;
+        if outcome.exit_code != Some(0) {
+            return Ok(SavePointsBack::Refused(outcome));
+        }
+        match outcome.answer.as_ref().map(SavePoints::of) {
+            Some(Ok(listed)) => Ok(SavePointsBack::Listed(listed)),
+            Some(Err(why)) => Err(VerbError::Server(why.to_owned())),
+            None => Err(VerbError::Server(
+                "the listing carries no answer object".into(),
+            )),
         }
     }
 
@@ -2233,6 +2400,19 @@ impl Listener {
             .map(|c| c.gates)
     }
 
+    /// **Whether the agent's admin connection takes the prompt's frames and
+    /// the save points** (Spec 7.5, 8): its hello stated
+    /// [`capability::PROMPT`], which admin-con states only where its service
+    /// opened at the operator contract's version 4. `None` where no admitted
+    /// admin connection stands; the Loop page reads `false` as the service
+    /// at an older version.
+    pub fn takes_prompts(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.prompts)
+    }
+
     /// **Whether the agent's admin connection's ceiling carries every line
     /// named** (Spec 8): `None` where no admitted admin connection stands.
     pub fn ceiling_carries(&self, agent: &AgentId, lines: &[&str]) -> Option<bool> {
@@ -2936,6 +3116,71 @@ impl Listener {
             .await
     }
 
+    /// **A person's install of the agent's system prompt** (Spec 7.5, 2.13),
+    /// admitted, asked through the same held ask as a verb, and admin's
+    /// answer awaited without a bound: `seed` must be in the person's grants
+    /// on the agent and in the connection's ceiling, and the connection must
+    /// have stated `prompt`. Beside its first record stands the prompt's
+    /// digest and length, never its text.
+    pub async fn install_prompt_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        install: PromptInstall,
+    ) -> Result<VerbOutcome, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::InstallPrompt(install))
+            .await?
+            .answer()
+            .await
+    }
+
+    /// **A person's read of the prompt** (Spec 7.5, 2.13), on the same terms
+    /// with `read-prompt`, its answer awaited without a bound.
+    pub async fn read_prompt_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+    ) -> Result<PromptBack, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::ReadPrompt)
+            .await?
+            .prompt_read()
+            .await
+    }
+
+    /// **A person's listing of the save points** (Spec 7.5, 2.13), on the
+    /// same terms with `list-save-points`, its answer awaited without a
+    /// bound.
+    pub async fn save_points_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+    ) -> Result<SavePointsBack, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::SavePoints)
+            .await?
+            .save_points()
+            .await
+    }
+
+    /// **A person's naming of the save point the next load restores** (Spec
+    /// 7.5, 2.13), on the same terms with `restore`, the connection having
+    /// stated `prompt`; beside its first record stands the save point named.
+    /// admin's answer is awaited without a bound.
+    pub async fn restore_named_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        name: SaveName,
+    ) -> Result<VerbOutcome, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::RestoreNamed(name))
+            .await?
+            .answer()
+            .await
+    }
+
     /// **A person's turn** (Spec 7.1, 2.13), admitted, placed through the
     /// same held ask as a verb, and its close awaited without a bound. **No
     /// deadline on the close**: the gate serializes turns and a queued turn
@@ -3267,7 +3512,8 @@ impl Inner {
         let line = act.line().to_owned();
         let verb = line.as_str();
         let expects = act.expects();
-        let install = act.install_record();
+        let beside = act.beside();
+        let needs_prompt = act.needs_prompt();
         let reserved = self.reserve(agent, plane).await;
         // **One deadline from the place to the commit** (6b1's rule: nothing
         // waits unboundedly on the store), an instant read at each await.
@@ -3339,7 +3585,14 @@ impl Inner {
                     person: &asker.person_id,
                     at,
                 };
-                match self.connection_check(agent, plane, &reserved, act.ceilinged(), claimant) {
+                match self.connection_check(
+                    agent,
+                    plane,
+                    &reserved,
+                    act.ceilinged(),
+                    needs_prompt,
+                    claimant,
+                ) {
                     Ok(claimed) => {
                         claim = claimed;
                         None
@@ -3397,32 +3650,52 @@ impl Inner {
             // which answers the first `failed` where it landed.
             Err(_) => return Err(stalled("the first record")),
         };
-        // **An install's record beside its first, before its frame** (Spec
-        // 7.4, 2.13): the version, the digest and the size, never the text.
-        // One that cannot be written sends nothing, the guard answering the
-        // first `failed`.
-        if let (Some((loop_id, sha256, bytes)), Some(first)) = (&install, &unsent.first) {
-            let recorded = deadline::before(
-                self.store.record_loop_install(
-                    first,
-                    agent,
-                    &asker.person_id,
+        // **The record beside the first, before the frame** (Spec 7.4, 7.5,
+        // 2.13): an install's version, digest and size, a seed's digest and
+        // length, a named restore's save point; never a wire file's or a
+        // prompt's text. One that cannot be written sends nothing, the guard
+        // answering the first `failed`.
+        if let (Some(beside), Some(first)) = (&beside, &unsent.first) {
+            let person = asker.person_id.as_str();
+            let recorded = match beside {
+                Beside::Loop {
                     loop_id,
                     sha256,
-                    *bytes,
-                ),
-                deadline,
-            )
-            .await;
+                    bytes,
+                } => {
+                    deadline::before(
+                        self.store
+                            .record_loop_install(first, agent, person, loop_id, sha256, *bytes),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::Prompt { sha256, bytes } => {
+                    deadline::before(
+                        self.store
+                            .record_prompt_install(first, agent, person, sha256, *bytes),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::Restore { save_point } => {
+                    deadline::before(
+                        self.store
+                            .record_restore_named(first, agent, person, save_point),
+                        deadline,
+                    )
+                    .await
+                }
+            };
             match recorded {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     tracing::error!(
-                        "{agent}: the record of a person's install-loop could not be written, nothing asked: {e:#}"
+                        "{agent}: the record beside a person's {verb} could not be written, nothing asked: {e:#}"
                     );
                     return Err(VerbError::Audit);
                 }
-                Err(Passed) => return Err(stalled("the install's record")),
+                Err(Passed) => return Err(stalled("the record beside the first")),
             }
         }
         #[cfg(test)]
@@ -3557,6 +3830,7 @@ impl Inner {
         plane: Plane,
         reserved: &Slot,
         ceilinged: Option<&str>,
+        needs_prompt: bool,
         claimant: Claimant<'_>,
     ) -> Result<Option<Claim>, (VerbError, Cow<'static, str>)> {
         let not_connected = || {
@@ -3620,6 +3894,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the gate capability".into(),
+            ));
+        }
+        // **Version 4's asks only of a connection that stated `prompt`**
+        // (Spec 7.5, 8), on the same ground: a named restore among them,
+        // which a plain `restore` is not.
+        if needs_prompt && !conn.prompts {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the prompt capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -4442,6 +4728,129 @@ impl LoopAnswer {
     }
 }
 
+/// **A read of the prompt's answer, classified once at the door** (Spec
+/// 7.5): the prompt kept, its bytes checked against its digest as UTF-8
+/// text within the prompt's bound; none; a prompt whose copy is not kept; a
+/// save point naming no prompt; or admin's refusal or a fault, classified
+/// as a verb's answer is.
+enum PromptAnswer {
+    Kept(Box<KeptPrompt>),
+    None,
+    Unkept(Box<UnkeptPrompt>),
+    Unknown(Box<UnknownPrompt>),
+    Verb(Answer),
+}
+
+impl PromptAnswer {
+    /// **The door for a `prompt` frame**: exactly one of the six members; a
+    /// kept prompt whose bytes decode to 1 to `PROMPT_BOUND` bytes of UTF-8
+    /// whose digest is their own, naming a save point; an unkept one naming
+    /// a digest and a save point; an unknown one naming a save point; and an
+    /// outcome that is admin's refusal (exit 1) naming `read-prompt` and the
+    /// connection's agent. **The server checks the digest again** against
+    /// what admin-con carried, as admin-con checked it against the service.
+    #[allow(clippy::too_many_arguments)]
+    fn of(
+        kept: Option<Box<KeptPrompt>>,
+        none: bool,
+        unkept: Option<Box<UnkeptPrompt>>,
+        unknown: Option<Box<UnknownPrompt>>,
+        outcome: Option<VerbOutcome>,
+        error: Option<VerbFault>,
+        agent: &str,
+    ) -> Result<Self, &'static str> {
+        use crate::link::admin_service::{PROMPT_BOUND, is_save_point, is_sha256, sha256_hex};
+        match (kept, none, unkept, unknown, outcome, error) {
+            (Some(kept), false, None, None, None, None) => {
+                let bytes = kept.bytes.decode()?;
+                if !(1..=PROMPT_BOUND).contains(&bytes.len()) {
+                    return Err("its kept prompt is outside 1 to the prompt's bound");
+                }
+                if sha256_hex(&bytes) != kept.sha256 {
+                    return Err("its kept prompt's bytes are not the digest it names");
+                }
+                if std::str::from_utf8(&bytes).is_err() {
+                    return Err("its kept prompt is not UTF-8");
+                }
+                if !is_save_point(&kept.save_point) {
+                    return Err("its kept prompt names no save point");
+                }
+                Ok(PromptAnswer::Kept(kept))
+            }
+            (None, true, None, None, None, None) => Ok(PromptAnswer::None),
+            (None, false, Some(unkept), None, None, None) => {
+                if is_sha256(&unkept.sha256) && is_save_point(&unkept.save_point) {
+                    Ok(PromptAnswer::Unkept(unkept))
+                } else {
+                    Err("its unkept prompt names no digest and save point")
+                }
+            }
+            (None, false, None, Some(unknown), None, None) => {
+                if is_save_point(&unknown.save_point) {
+                    Ok(PromptAnswer::Unknown(unknown))
+                } else {
+                    Err("its unknown prompt names no save point")
+                }
+            }
+            (None, false, None, None, outcome, error) => {
+                let answer = Answer::of(outcome, error, "read-prompt", agent)?;
+                if let Answer::Outcome(outcome) = &answer
+                    && outcome.exit_code != Some(1)
+                {
+                    return Err(
+                        "its outcome is not admin's refusal, the one outcome a read carries",
+                    );
+                }
+                Ok(PromptAnswer::Verb(answer))
+            }
+            _ => Err(
+                "it carries more than one of a prompt, none, unkept, unknown, an outcome and a fault",
+            ),
+        }
+    }
+
+    /// **The read's outcome record, as `show`'s** (Spec 7.5, 2.13): what it
+    /// found is `ok`; admin's refusal and a fault as a verb's answer.
+    fn audited(&self) -> Option<bool> {
+        match self {
+            PromptAnswer::Verb(answer) => answer.audited(),
+            _ => Some(true),
+        }
+    }
+
+    /// What the read raises: nothing for what it found, and for admin's
+    /// refusal or a fault what a verb's would (Spec 2.14).
+    fn raised(&self) -> Option<Raised> {
+        match self {
+            PromptAnswer::Verb(answer) => answer.raised("read-prompt"),
+            _ => None,
+        }
+    }
+
+    /// The asker's answer, the one classification as a frame.
+    fn into_frame(self, id: u64) -> FromClient {
+        let mut frame = (None, false, None, None, None, None);
+        match self {
+            PromptAnswer::Kept(kept) => frame.0 = Some(kept),
+            PromptAnswer::None => frame.1 = true,
+            PromptAnswer::Unkept(unkept) => frame.2 = Some(unkept),
+            PromptAnswer::Unknown(unknown) => frame.3 = Some(unknown),
+            PromptAnswer::Verb(Answer::Outcome(outcome)) => frame.4 = Some(outcome),
+            PromptAnswer::Verb(Answer::Fault(fault)) => frame.5 = Some(fault),
+        }
+        let (kept, none, unkept, unknown, outcome, error) = frame;
+        FromClient::Prompt {
+            id,
+            kept,
+            none,
+            unkept,
+            unknown,
+            outcome,
+            error,
+        }
+    }
+}
+
 impl Answer {
     /// **The door**: a verb frame checked against the contract and the ask
     /// it answers, the verb asked and the connection's agent, or why it is
@@ -4535,6 +4944,32 @@ impl Answer {
                     Err(
                         "its gate_adopted does not name the connection's agent, its identity and a digest",
                     )
+                }
+            }
+            Expect::Seeded(sha256, size) => {
+                let seeded = text("kind") == Some("prompt_seeded")
+                    && text("sha256") == Some(sha256.as_str())
+                    && named("bytes").and_then(|b| b.as_u64()) == Some(*size as u64)
+                    && text("save_point").is_some_and(crate::link::admin_service::is_save_point);
+                if seeded {
+                    Ok(())
+                } else {
+                    Err(
+                        "its prompt_seeded does not name the digest and length sent and a save point",
+                    )
+                }
+            }
+            Expect::SavePoints => match answer {
+                Some(answer) => SavePoints::of(answer).map(|_| ()),
+                None => Err("its outcome carries no answer object"),
+            },
+            Expect::RestoredNamed => {
+                let named_one = text("kind") == Some("restore_named")
+                    && text("save_point").is_some_and(crate::link::admin_service::is_save_point);
+                if named_one {
+                    Ok(())
+                } else {
+                    Err("its restore_named names no save point")
                 }
             }
         }
@@ -6376,6 +6811,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::GATE));
+    // **The prompt's frames go only to an admin-con that states `prompt`**
+    // (Spec 7.5, 8).
+    let prompts = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::PROMPT));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -6441,6 +6882,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         close_shows,
                         loops,
                         gates,
+                        prompts,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,
@@ -6920,6 +7362,82 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             &agent.agent_id,
                             plane,
                             "read-loop",
+                            asked.first,
+                            asked.principal,
+                            raised,
+                        ));
+                    }
+                    resolve(&pending, id, answer.into_frame(id));
+                }
+                (
+                    Plane::Admin,
+                    FromClient::Prompt {
+                        id,
+                        kept,
+                        none,
+                        unkept,
+                        unknown,
+                        outcome,
+                        error,
+                    },
+                ) => {
+                    // **A read of the prompt's answer is checked once, here
+                    // at the door** (Spec 7.5), as a read of the loop's is:
+                    // an answer to no read of the prompt, or of another
+                    // shape, or whose bytes are not their digest, is the
+                    // peer's protocol violation, refused as malformed, its
+                    // first left with no outcome and its ask in flight.
+                    let asked = asks.lock().unwrap().remove(&id);
+                    let checked = match asked {
+                        None => Err("it answers no ask"),
+                        Some(asked) if asked.verb != "read-prompt" => {
+                            asks.lock().unwrap().insert(id, asked);
+                            Err("it answers an ask that is not a read of the prompt")
+                        }
+                        Some(asked) => match PromptAnswer::of(
+                            kept,
+                            none,
+                            unkept,
+                            unknown,
+                            outcome,
+                            error,
+                            &agent.name,
+                        ) {
+                            Ok(answer) => Ok((asked, answer)),
+                            Err(why) => {
+                                asks.lock().unwrap().insert(id, asked);
+                                Err(why)
+                            }
+                        },
+                    };
+                    let (asked, answer) = match checked {
+                        Ok(checked) => checked,
+                        Err(why) => {
+                            tracing::warn!(
+                                "link from {peer}: {} (admin) answered read {id} of the prompt outside the contract's shape ({why}), refused",
+                                agent.agent_id
+                            );
+                            send(
+                                &tx,
+                                ToClient::Refusal {
+                                    reason: Refusal::Malformed,
+                                },
+                            )
+                            .await;
+                            reason = "refused as malformed";
+                            break;
+                        }
+                    };
+                    // **Audited as `show` is** (Spec 7.5). A read lands
+                    // nothing.
+                    if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
+                        inner.record_outcome(&agent.agent_id, first, ok).await;
+                    }
+                    if let Some(raised) = answer.raised() {
+                        inner.alerts.raise(failure_of(
+                            &agent.agent_id,
+                            plane,
+                            "read-prompt",
                             asked.first,
                             asked.principal,
                             raised,

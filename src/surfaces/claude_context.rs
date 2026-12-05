@@ -1,8 +1,8 @@
 //! **This agent's facts, as each turn carries them to Claude Code** (Spec
 //! 2.16; the Planner's note of 2026-12-05 on the operator's ruling that Claude Code
 //! be told what the application is, what the agent is and where it fits).
-//! The briefing, a constant of `weaver-claude` (`src/claude/briefing.md`),
-//! says what never changes; this note says what this agent is today, from
+//! The app prompt (`src/claude/app-prompt.md`, given on the run's command
+//! line) says what never changes; this note says what this agent is today, from
 //! the store alone: its name, its confirmed deployment record (decoder,
 //! adapter, context length), what it last reported loaded and its load
 //! state, its state declaration, its saved loop and what it was assembled

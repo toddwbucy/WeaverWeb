@@ -1445,20 +1445,29 @@ async fn run(
             Act::RestoreNamed { save_point } => {
                 // **Judged as `restore` judges a save point** (section
                 // 8.12): listed, and loadable, by name or by digest.
-                let named = s.save_points["lines"].as_array().is_some_and(|lines| {
-                    lines.iter().any(|line| {
-                        (line["name"] == save_point.as_str()
-                            || line["sha256"] == save_point.as_str())
-                            && line["loadable"] == true
-                    })
+                let named = s.save_points["lines"].as_array().and_then(|lines| {
+                    lines
+                        .iter()
+                        .find(|line| {
+                            (line["name"] == save_point.as_str()
+                                || line["sha256"] == save_point.as_str())
+                                && line["loadable"] == true
+                        })
+                        .cloned()
                 });
-                let (exit_code, answer) = if named {
-                    (
+                // **`RestoreNamed` as WeaverAgent's `wire.rs` writes it at
+                // `b3ab595b`**: the line's published `name` and its digest as
+                // `save_point`, whichever form was asked.
+                let (exit_code, answer) = match named {
+                    Some(line) => (
                         0,
-                        serde_json::json!({"kind": "restore_named", "save_point": save_point}),
-                    )
-                } else {
-                    (1, serde_json::json!({"kind": "restore_unnamed"}))
+                        serde_json::json!({
+                            "kind": "restore_named",
+                            "save_point": line["sha256"],
+                            "name": line["name"],
+                        }),
+                    ),
+                    None => (1, serde_json::json!({"kind": "restore_unnamed"})),
                 };
                 Final::Ran(Ran {
                     run: run.clone(),

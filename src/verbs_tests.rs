@@ -64,6 +64,17 @@ pub(crate) async fn operated_saying(ceiling: &[&str], capabilities: &[&str]) -> 
     operated_on(ceiling, Duration::from_secs(60), Some(stated)).await
 }
 
+/// As [`operated_saying`], the listener's silence bound `silence`.
+pub(crate) async fn operated_saying_with(
+    ceiling: &[&str],
+    capabilities: &[&str],
+    silence: Duration,
+) -> Option<Operated> {
+    let mut stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
+    stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
+    operated_on(ceiling, silence, Some(stated)).await
+}
+
 async fn operated_on(
     ceiling: &[&str],
     silence: Duration,

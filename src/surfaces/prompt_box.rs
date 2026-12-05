@@ -213,16 +213,54 @@ fn short(sha256: &str) -> &str {
 }
 
 /// **The one-field form, parsed with no record**: `field`, once, and
-/// nothing else, its value decoded.
+/// nothing else, its value decoded strictly ([`strict`]).
 fn one_field(body: &[u8], field: &str) -> Option<String> {
     let mut found = None;
-    for (key, value) in url::form_urlencoded::parse(body) {
-        if key != field || found.is_some() {
+    for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
+        let (key, value) = match pair.iter().position(|b| *b == b'=') {
+            Some(at) => (&pair[..at], &pair[at + 1..]),
+            None => (pair, &b""[..]),
+        };
+        if strict(key)? != field || found.is_some() {
             return None;
         }
-        found = Some(value.into_owned());
+        found = Some(strict(value)?);
     }
     found
+}
+
+/// **A form member decoded strictly**: `+` a space and `%XX` its byte, as
+/// a browser encodes them, a `%` not before two hex digits kept, and the
+/// bytes then UTF-8 or nothing. A lossy decoder would turn bytes that are
+/// not UTF-8 into U+FFFD and install what was never typed; a U+FFFD sent
+/// as its own three bytes is taken.
+fn strict(raw: &[u8]) -> Option<String> {
+    let hex = |b: u8| char::from(b).to_digit(16);
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        match raw[at] {
+            b'+' => {
+                out.push(b' ');
+                at += 1;
+            }
+            b'%' if at + 2 < raw.len() => match (hex(raw[at + 1]), hex(raw[at + 2])) {
+                (Some(high), Some(low)) => {
+                    out.push((high * 16 + low) as u8);
+                    at += 3;
+                }
+                _ => {
+                    out.push(b'%');
+                    at += 1;
+                }
+            },
+            b => {
+                out.push(b);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// **The prompt's form**: one field, `prompt`, once. A browser's textarea
@@ -294,7 +332,7 @@ struct Page {
 }
 
 /// What a read of the box or the list came to.
-enum Read<T> {
+pub(crate) enum Read<T> {
     /// Not offered, and why.
     NotOffered(&'static str),
     Got(T),
@@ -309,6 +347,28 @@ fn shed<T>(offered: bool, why: Option<&'static str>) -> Read<T> {
         Read::Refused(VerbError::Shed)
     } else {
         Read::NotOffered(why.unwrap_or_default())
+    }
+}
+
+/// **A read not offered keeps its reason on every path**; an offered
+/// one is drawn as it ended, refused where its task ended without a
+/// word, and pending where the wait passed first.
+pub(crate) async fn waited<T>(
+    offered: bool,
+    why: Option<&'static str>,
+    deadline: tokio::time::Instant,
+    rx: tokio::sync::oneshot::Receiver<Result<T, VerbError>>,
+) -> Read<T> {
+    if !offered {
+        return Read::NotOffered(why.unwrap_or_default());
+    }
+    match tokio::time::timeout_at(deadline, rx).await {
+        Ok(Ok(Ok(back))) => Read::Got(back),
+        Ok(Ok(Err(refused))) => Read::Refused(refused),
+        Ok(Err(_)) => Read::Refused(VerbError::Server(
+            "the read's task ended without its answer".to_owned(),
+        )),
+        Err(_) => Read::Pending,
     }
 }
 
@@ -337,9 +397,17 @@ async fn read_both(
         );
     };
     let (listener, asker, id) = (listener.clone(), asker.clone(), id.clone());
-    let silence = listener.silence();
-    let task = tokio::spawn(async move {
+    let deadline = tokio::time::Instant::now() + listener.silence();
+    // **Each read is published as it ends**, so one that ended is drawn
+    // though the other is still waited for; the asks go on in a task the
+    // request cannot cut, their audit's work with them.
+    let (prompt_tx, prompt_rx) = tokio::sync::oneshot::channel();
+    let (list_tx, list_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
         let mut admission = Some(admission);
+        // **The prompt's answer is waited for in a task of its own** as
+        // soon as its ask is placed, so the listing's ask never holds a
+        // prompt read that has ended.
         let prompt = if read_offered {
             let (back, asked) = listener
                 .ask_under(
@@ -350,7 +418,13 @@ async fn read_both(
                 )
                 .await;
             admission = back;
-            Some(asked)
+            Some(tokio::spawn(async move {
+                let read = match asked {
+                    Ok(asked) => asked.prompt_read().await,
+                    Err(refused) => Err(refused),
+                };
+                let _ = prompt_tx.send(read);
+            }))
         } else {
             None
         };
@@ -367,41 +441,21 @@ async fn read_both(
         } else {
             None
         };
-        let prompt = async {
-            match prompt {
-                Some(Ok(asked)) => Some(asked.prompt_read().await),
-                Some(Err(refused)) => Some(Err(refused)),
-                None => None,
-            }
-        };
-        let list = async {
-            match list {
-                Some(Ok(asked)) => Some(asked.save_points().await),
-                Some(Err(refused)) => Some(Err(refused)),
-                None => None,
-            }
-        };
-        tokio::join!(prompt, list)
+        if let Some(asked) = list {
+            let read = match asked {
+                Ok(asked) => asked.save_points().await,
+                Err(refused) => Err(refused),
+            };
+            let _ = list_tx.send(read);
+        }
+        if let Some(prompt) = prompt {
+            let _ = prompt.await;
+        }
     });
-    match tokio::time::timeout(silence, task).await {
-        Ok(Ok((prompt, list))) => (
-            match prompt {
-                Some(Ok(back)) => Read::Got(back),
-                Some(Err(refused)) => Read::Refused(refused),
-                None => Read::NotOffered(offers.read.unwrap_or_default()),
-            },
-            match list {
-                Some(Ok(back)) => Read::Got(back),
-                Some(Err(refused)) => Read::Refused(refused),
-                None => Read::NotOffered(offers.list.unwrap_or_default()),
-            },
-        ),
-        Ok(Err(e)) => (
-            Read::Refused(VerbError::Server(format!("the read's task ended: {e}"))),
-            Read::Refused(VerbError::Server(format!("the read's task ended: {e}"))),
-        ),
-        Err(_) => (Read::Pending, Read::Pending),
-    }
+    tokio::join!(
+        waited(read_offered, offers.read, deadline, prompt_rx),
+        waited(list_offered, offers.list, deadline, list_rx),
+    )
 }
 
 /// **The box and the list drawn from the two reads**, `typed` the text a
@@ -547,6 +601,13 @@ async fn answered(
             super::Chrome::of(store, person).await,
         ) {
             (Ok(admin), Ok(chrome)) => (admin, chrome),
+            // **A write's outcome is never lost to the page's chrome**: a
+            // write that ran is said in the box alone where the chrome
+            // cannot be read.
+            (Err(e), _) | (_, Err(e)) if b.outcome.is_some() => {
+                tracing::error!("the prompt box's page chrome could not be read: {e:#}");
+                return finished(status, Fragment { b }.render());
+            }
             (Err(e), _) | (_, Err(e)) => return fault(e),
         };
         Page {
@@ -558,6 +619,11 @@ async fn answered(
         }
         .render()
     };
+    finished(status, html)
+}
+
+/// The box's HTML at its status, never kept by a cache.
+fn finished(status: StatusCode, html: Result<String, askama::Error>) -> Response {
     match html {
         Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
         Err(e) => fault(e),
@@ -568,11 +634,26 @@ async fn answered(
 /// read as every reading page is, no grant answered exactly as an unknown
 /// agent; each read asked where it is offered.
 pub async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
-    let (session, id, _) = match readable(&store, &seams.policy, &headers, &agent).await {
+    box_read(&store, seams, &headers, &agent, StatusCode::OK, None, None).await
+}
+
+/// **The box read for a reader**, at `status`, `typed` kept in the box and
+/// `outcome` above it: a person without a grant meets the unknown agent,
+/// and nothing is recorded but the reads.
+async fn box_read(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    status: StatusCode,
+    typed: Option<String>,
+    outcome: Option<String>,
+) -> Response {
+    let (session, id, _) = match readable(store, &seams.policy, headers, agent).await {
         Ok(read) => read,
         Err(answer) => return answer,
     };
-    let offers = match offers_of(&store, &seams.asker, &session.person_id, &id).await {
+    let offers = match offers_of(store, &seams.asker, &session.person_id, &id).await {
         Ok(Some(offers)) => offers,
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
@@ -587,16 +668,8 @@ pub async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String
         None
     };
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
-    let b = drawn(&agent, &offers, prompt, list, None, None);
-    answered(
-        &store,
-        &headers,
-        StatusCode::OK,
-        &session.person_id,
-        session.name,
-        b,
-    )
-    .await
+    let b = drawn(agent, &offers, prompt, list, typed, outcome);
+    answered(store, headers, status, &session.person_id, session.name, b).await
 }
 
 /// The writer of an install or a restore: the agent, the asker and its name.
@@ -627,7 +700,17 @@ async fn redrawn(
     let offers = match offers_of(store, &seams.asker, &asker.person_id, &id).await {
         Ok(Some(offers)) => offers,
         Ok(None) => return not_found(),
-        Err(e) => return fault(e),
+        // **The write's outcome stands though the box cannot be read
+        // again**: it is said with the failure, and nothing of the box.
+        Err(e) => {
+            tracing::error!("{agent}: the prompt box could not be read again after a write: {e:#}");
+            return (
+                status,
+                [(header::CACHE_CONTROL, "no-store")],
+                format!("{outcome} The box could not be read again: {e:#}"),
+            )
+                .into_response();
+        }
     };
     let admission = seams.asker.admit_ask(&asker.person_id);
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
@@ -720,6 +803,24 @@ pub async fn install(
         Ok(text) => text,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
+    // **The text is checked before any record** (Spec 6.3, 7.5): one that
+    // fails is drawn back in the box for a reader, and a person without a
+    // grant meets the unknown agent, neither written.
+    let install = match PromptInstall::new(&text) {
+        Ok(install) => install,
+        Err(unfit) => {
+            return box_read(
+                &store,
+                seams,
+                &headers,
+                &agent,
+                StatusCode::BAD_REQUEST,
+                Some(text),
+                Some(unfit_said(&unfit).to_owned()),
+            )
+            .await;
+        }
+    };
     let Admitted {
         id,
         asker,
@@ -728,27 +829,6 @@ pub async fn install(
     } = match admitted(&store, seams, &headers, &agent, SEED_ACTION).await {
         Ok(a) => a,
         Err(answer) => return answer,
-    };
-    let install = match PromptInstall::new(&text) {
-        Ok(install) => install,
-        Err(unfit) => {
-            drop(admission);
-            return redrawn(
-                &store,
-                seams,
-                &headers,
-                StatusCode::BAD_REQUEST,
-                Writer {
-                    id,
-                    asker,
-                    name,
-                    agent,
-                },
-                Some(text),
-                unfit_said(&unfit).to_owned(),
-            )
-            .await;
-        }
     };
     let (sha256, size) = (install.sha256().to_owned(), install.size());
     let (listener, task_asker, task_id) = (seams.asker.clone(), asker.clone(), id.clone());
@@ -840,7 +920,9 @@ pub async fn restore(
         |outcome| {
             format!(
                 "Named: the next load restores {}.",
-                member(outcome, "save_point")
+                // admin's `RestoreNamed` carries the published name as
+                // `name`, its digest as `save_point`.
+                member(outcome, "name")
             )
         },
         |outcome| format!("admin's refusal, in its words: {}", in_its_words(outcome)),

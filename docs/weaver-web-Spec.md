@@ -6108,6 +6108,12 @@ prompt's text.
   installed. The next load seats none."; a prompt held whose text is not kept, with its digest
   and save point, which a new prompt replaces; a save point that does not say. A refusal or a
   fault of the read is one line in admin's words.
+- **The box reads on every load, a choice** (the Planner's ruling of 2026-12-05): the box's
+  truth is the agent's answer, and a Read button would add a step for the operator, so each
+  view of the box asks two audited reads, `read-prompt` and `list-save-points`, each its
+  first record and its outcome. If the audit grows too fast for that, the way out is a Read
+  button, as the loop's Read back is (section 7.4), with the box drawn empty until it is
+  pressed.
 - **Install prompt** (`POST /agents/{agent}/loop/prompt`, one field `prompt`, once) checks the
   text by `admin_service::check_prompt` before any record, so a prompt the rule refuses is
   never asked; the Planner's sentences of 2026-12-05 say why: "At most 32,768 bytes." beside
@@ -6123,7 +6129,9 @@ prompt's text.
   shows its reason in the radio's place and cannot be picked.**
 - **Restore this save point** (`POST /agents/{agent}/loop/restore`, one field `save_point`,
   once, of a save point's shape) asks the person's `restore_named`, and the list reads again.
-  The agent page keeps its lifecycle verbs, plain `restore` among them.
+  admin makes the save point named the latest under the next ordinal (the operator contract's
+  section 8.12), so the list read again marks it, its last line, as what the next load
+  restores. The agent page keeps its lifecycle verbs, plain `restore` among them.
 - **Each verb is offered or disabled with the first condition that fails**, in one short line
   of at most 36 characters, as Build's are: a grant carrying its line, admin-con connected, its
   service at version 4 (the `prompt` capability), the ceiling carrying the line, and, for
@@ -8383,11 +8391,15 @@ section is checked again then.
   sent. A `verb` frame naming `seed` or `read-prompt` is answered `not_started`, since
   each is asked by its own frame.
 - **On a `prompt` answer, admin-con reads exactly the bytes its header names, and no
-  more**, each line within 11 seconds (`ANSWER_WAIT`), and checks them against the
-  header's digest before anything goes to the server. A short count, bytes past it, a
+  more**, each line within 11 seconds (`ANSWER_WAIT`), a header's length within the read's
+  bound of 262,144 bytes (`PROMPT_READ_BOUND`), and checks them against the header's digest
+  before anything goes to the server. A short count, bytes past it, a
   digest that differs, a header that frames nothing or names no save point, and a bare
   answer of another shape are admin-con's `fault`, with its entry, and none of it goes
   on.
+- **A listing is a read, as the prompt's is**: each of its lines within the same 11 seconds,
+  so a service that stops answering one is left, the read is `unknown`, and admin-con's
+  invocation slot is freed.
 - **No log line carries the prompt's text.** The install's line names its digest.
 
 **The service's transcript is carried and pinned.** `tests/fixtures/service-transcript.ndjson`
@@ -8428,12 +8440,22 @@ outcome written when the answer lands.
   fault as a verb's answer.
 - **Every answer is checked at the door** against what was sent and the contract's shape.
   A `prompt_seeded` names the digest and length sent and a save point; a `restore_named`
-  names a save point; a listing's lines each name a save point's name, a digest, a rising
+  names the save point asked, its `name` (the published name) or its `save_point` (the
+  digest) equal to the value asked, since admin's `RestoreNamed` names the line asked by both
+  whichever form was asked (WeaverAgent's `crates/weaver-types/src/wire.rs` at `b3ab595b`); a listing's lines each name a save point's name, a digest, a rising
   ordinal, `taken` as UTC to the second, `how` as `published` or `named`, `prompt` as a
-  digest or null, and `loadable` as true or a reason; a `prompt` frame carries exactly one
-  member, and a kept prompt's bytes are UTF-8 of their own digest within the prompt's
-  bound, naming a save point. An answer outside these is the peer's protocol violation,
-  refused as malformed, its first left with no outcome, as section 7.4's are.
+  digest or null, and `loadable` as true or a non-empty reason, with no bound of its own but
+  the answer object's; a `prompt` frame carries exactly one
+  member, and a kept prompt's bytes are UTF-8 of their own digest within the read's
+  bound, 262,144 bytes (`PROMPT_READ_BOUND`, not the install's 32,768: a build of
+  WeaverAgent at `b3ab595b` keeps copies up to it, and WeaverAgent's #744 reads them within
+  it), naming a save point. An answer outside these is the peer's protocol violation,
+  refused as malformed, its first left with no outcome, as section 7.4's are. A read of the
+  loop or of the prompt is answered by its own frame alone, and a `verb` frame answering one
+  is refused so.
+- **`seed`, `read-prompt` and `list-save-points` go only as their own acts**, which check the
+  capability and the answer's shape: asked as a plain verb, each is refused before any record
+  or frame. A plain `restore` stays a verb.
 - **No record, log line or `Debug` carries the prompt's text**: `PromptInstall` and the
   read's `PromptBack` name its size alone.
 

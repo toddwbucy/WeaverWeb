@@ -361,6 +361,52 @@ async fn the_prompts_bound_is_32768_bytes() {
     assert_eq!(fake.with(|s| s.prompts.clone()), vec![most]);
 }
 
+/// **A read's bound is 262,144 bytes, not the install's** (the Planner's
+/// ruling of 2026-12-05; WeaverAgent's #744 reads kept copies within its
+/// `PROMPT_READ_BOUND` of the same number): a kept prompt past what this
+/// server installs is read back whole, and a header past the read's bound
+/// frames nothing.
+///
+/// Perturbation (measured 2026-12-05): judge a read's header by the
+/// install's bound, and the 40,000 bytes kept are a fault.
+#[tokio::test]
+async fn a_reads_bound_is_262144_bytes() {
+    assert_eq!(admin_service::PROMPT_READ_BOUND, 262_144);
+    let fake = FakeService::start(&FIFTEEN, "unloaded");
+    let (invoker, entries) = invoker(&fake);
+    let bytes = vec![b'k'; 40_000];
+    let sha = admin_service::sha256_hex(&bytes);
+    let held = sha.clone();
+    let kept_bytes = bytes.clone();
+    fake.with(|s| {
+        s.prompt = FakePrompt::Kept {
+            bytes: kept_bytes,
+            sha256: held,
+            save_point: "0004-a.save-point".into(),
+        }
+    });
+    match read(&invoker).await.unwrap() {
+        PromptRead::Kept {
+            sha256,
+            bytes: kept,
+            ..
+        } => {
+            assert_eq!(sha256, sha);
+            assert_eq!(kept, bytes);
+        }
+        other => panic!("not kept: {other:?}"),
+    }
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+    let header = |length: u64| admin_service::PromptHeader {
+        length,
+        sha256: sha.clone(),
+        save_point: "0004-a.save-point".into(),
+    };
+    assert!(header(262_144).judge().is_ok());
+    assert!(header(262_145).judge().is_err());
+    assert!(header(0).judge().is_err());
+}
+
 /// **A prompt's carried length is its JSON string form** (Spec 7.5; the
 /// Planner's ruling of 2026-12-05, which WeaverAgent's follow-up to its
 /// issue 743 writes into section 8.12): the quotes excluded, a quote, a
@@ -461,10 +507,12 @@ async fn a_seeds_refusals_are_carried() {
 /// **The save points are a read as `show` is** (the contract's section
 /// 8.12): answered by `ran` carrying the listing the service holds, started
 /// beside a load that stands, never `busy`; and a listing whose connection
-/// drops is `unknown` at once, since a read is never listed as standing.
+/// drops is `unknown` at once, since a read is never listed as standing;
+/// one the service stops answering is `unknown` within the line wait.
 ///
-/// Perturbation (measured 2026-12-05): answer a dropped listing by the
-/// `run` poll, as a verb's, and it is not `unknown` at once.
+/// Perturbations (measured 2026-12-05): answer a dropped listing by the
+/// `run` poll, as a verb's, and it is not `unknown` at once; read a
+/// listing's lines with no wait, and the silent one never ends.
 #[tokio::test]
 async fn the_save_points_are_a_read_as_show_is() {
     let fake = FakeService::start(&FIFTEEN, "unloaded");
@@ -510,6 +558,26 @@ async fn the_save_points_are_a_read_as_show_is() {
         started.elapsed()
     );
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+
+    // **A listing is a read, each line within `line_wait`**: a service
+    // that stops answering one is left, and the read is unknown within the
+    // wait, so admin-con's invocation slot is freed.
+    let mut quick = invoker.clone();
+    quick.line_wait = Duration::from_millis(200);
+    let mut silent = Script::of(Some("list-save-points"), Act::SavePoints);
+    silent.delay = Duration::from_secs(5);
+    fake.script(silent);
+    let started = tokio::time::Instant::now();
+    let fault = tokio::time::timeout(SOON, quick.save_points(AGENT, &person()))
+        .await
+        .expect("the listing ended within the line wait")
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::UNKNOWN, "{fault:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// **A save point is named for the next load** (the contract's section

@@ -175,7 +175,7 @@ pub enum Said {
 
 /// `text` cut to at most `bound` bytes at a character's edge, marked where
 /// cut.
-fn cut(text: &str, bound: usize) -> String {
+pub fn cut(text: &str, bound: usize) -> String {
     if text.len() <= bound {
         return text.to_owned();
     }
@@ -308,6 +308,53 @@ pub struct FileLine {
     pub size: String,
 }
 
+/// **A test after the turn**, as its box draws it (child 5d).
+#[derive(Debug, Clone)]
+pub struct TestLine {
+    pub draft: String,
+    pub word: &'static str,
+    pub hue: &'static str,
+    /// The exit and the time, or a refusal's words.
+    pub said: String,
+    pub output: String,
+    /// Where the output shown is its tail: every byte it wrote.
+    pub cut: Option<String>,
+}
+
+/// **How long an ended turn's box waits for its tests**, re-reading
+/// itself: well past the runner's bound for each of a few pairs, so a
+/// server stopped before its tests ran leaves no page re-reading for ever.
+pub const TESTS_AWAITED: chrono::Duration = chrono::Duration::minutes(15);
+
+fn test_line(test: crate::store::claude_conversation::TestRow) -> TestLine {
+    let (word, hue) = match test.state.as_str() {
+        "passed" => ("passed", "ok"),
+        "failed" => ("failed", "fail"),
+        "cut" => ("cut at its bound", "fail"),
+        "refused" => ("not tested", "fail"),
+        _ => ("not tested", "warn"),
+    };
+    let said = match (test.state.as_str(), test.exit) {
+        ("refused" | "unanswered", _) => test.said,
+        (_, Some(exit)) => format!("exit {exit}, {} ms", test.millis),
+        (_, None) => format!("{} ms", test.millis),
+    };
+    TestLine {
+        cut: (test.output_bytes > test.output.len() as i64).then(|| {
+            format!(
+                "the last {} of the {} it wrote",
+                bytes(test.output.len() as u64),
+                bytes(u64::try_from(test.output_bytes).unwrap_or(0))
+            )
+        }),
+        draft: test.draft,
+        word,
+        hue,
+        said,
+        output: test.output,
+    }
+}
+
 /// **One turn's box.**
 #[derive(Debug, Clone, Template)]
 #[template(path = "claude_turn.html")]
@@ -320,14 +367,27 @@ pub struct TurnBox {
     pub chip: Option<String>,
     pub when: String,
     pub said: Vec<Said>,
-    /// Whether the turn runs, so the box re-reads itself.
+    /// Whether the turn runs, offering Stop.
     pub running: bool,
+    /// Whether the box re-reads itself: while the turn runs, and after its
+    /// end while a draft pair it wrote awaits its test.
+    pub polls: bool,
+    pub tests: Vec<TestLine>,
+    /// What the box says while draft pairs await their test.
+    pub awaited: Option<String>,
     pub every: &'static str,
     /// The end's word and hue, where it has ended.
     pub end: Option<(&'static str, &'static str)>,
     /// Where weaver-claude let events go: how many.
     pub dropped: Option<i64>,
     pub files: Vec<FileLine>,
+    /// Whether the run wrote the missing-primitives report at the agent's
+    /// folder's root (child 5d), which the box offers to read.
+    pub missing: bool,
+    /// Whether the box is the answer to the conversation's first turn
+    /// posted, which deletes the column's line saying no turn has run, out
+    /// of band (the Planner's browser check of 2026-12-05).
+    pub clears_empty: bool,
     /// Whether the reader may stop the run and read its files: the admin
     /// grant.
     pub writes: bool,
@@ -356,18 +416,40 @@ fn file_line(w: Written) -> FileLine {
 
 impl TurnBox {
     pub fn of(agent: &str, turn: TurnView, writes: bool) -> TurnBox {
-        let (end, dropped, files) = match turn.end {
-            Some(end) => (
-                Some(end_of(&end.state)),
-                Some(end.dropped).filter(|n| *n > 0),
-                end.files.into_iter().map(file_line).collect(),
-            ),
-            None => (None, None, Vec::new()),
+        let tested = turn.tests.len();
+        let (end, dropped, files, awaited) = match turn.end {
+            Some(end) => {
+                let pairs = crate::claude::follow::pairs(&end.files).len();
+                let awaited = if end.at > chrono::Utc::now() - TESTS_AWAITED {
+                    pairs.saturating_sub(tested)
+                } else {
+                    0
+                };
+                (
+                    Some(end_of(&end.state)),
+                    Some(end.dropped).filter(|n| *n > 0),
+                    end.files.into_iter().map(file_line).collect(),
+                    awaited,
+                )
+            }
+            None => (None, None, Vec::new(), 0),
         };
+        let missing = files
+            .iter()
+            .any(|f: &FileLine| f.path == crate::claude::run::MISSING_FILE);
         TurnBox {
             agent_id: agent.to_owned(),
             said: said_of(&turn.events),
             running: end.is_none(),
+            polls: end.is_none() || awaited > 0,
+            tests: turn.tests.into_iter().map(test_line).collect(),
+            missing,
+            clears_empty: false,
+            awaited: match awaited {
+                0 => None,
+                1 => Some("Testing 1 draft pair with weaver-wire-test.".to_owned()),
+                n => Some(format!("Testing {n} draft pairs with weaver-wire-test.")),
+            },
             every: EVERY,
             end,
             dropped,
@@ -520,12 +602,13 @@ async fn turn_box(
         )
             .into_response();
     }
-    drawn(&store, &session.person_id, &id, &turn).await
+    drawn(&store, &session.person_id, &id, &turn, false).await
 }
 
 /// The turn's box as the person reads it, or 404 where it is not theirs to
-/// read.
-async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str) -> Response {
+/// read; `posted` where it answers the turn's post, so the conversation's
+/// first turn clears the column's empty line.
+async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted: bool) -> Response {
     let (view, writes) = match (
         store.claude_turn_view(person, agent, turn).await,
         store.is_admin(person).await,
@@ -536,7 +619,10 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str) -> Resp
     let Some(view) = view else {
         return (StatusCode::NOT_FOUND, super::reading::NO_SUCH_AGENT).into_response();
     };
-    match TurnBox::of(agent.as_str(), view, writes).render() {
+    let first = view.sequence == 1;
+    let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
+    turn_box.clears_empty = posted && first;
+    match turn_box.render() {
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }
@@ -614,7 +700,8 @@ async fn post_turn(
                         };
                         match store.claude_turn_of_ask(&ask_id).await {
                             Ok(Some(turn)) => {
-                                let answer = drawn(&store, &session.person_id, &id, &turn).await;
+                                let answer =
+                                    drawn(&store, &session.person_id, &id, &turn, true).await;
                                 if !answer.status().is_success() {
                                     return answer;
                                 }
@@ -764,6 +851,81 @@ mod tests {
         assert!(result.starts_with("line 1\n"), "{result}");
         assert!(result.ends_with("line 12\n... 8 more lines"), "{result}");
         assert_eq!(said[3], Said::Error("the bound was met".into()));
+    }
+
+    fn ended_turn(files: &[&str], at: chrono::DateTime<chrono::Utc>, tested: bool) -> TurnView {
+        TurnView {
+            turn_id: "ct-0000000000000001".into(),
+            sequence: 1,
+            ordinal: 1,
+            writer: "ada".into(),
+            message: "Draft it.".into(),
+            chip: None,
+            run_id: "cr-0000000000000001".into(),
+            started_at: at,
+            end: Some(crate::store::claude_conversation::Ended {
+                state: "done".into(),
+                events: 0,
+                dropped: 0,
+                at,
+                files: files
+                    .iter()
+                    .map(|path| Written {
+                        path: (*path).into(),
+                        size: 1,
+                        sha256: None,
+                    })
+                    .collect(),
+            }),
+            events: Vec::new(),
+            tests: if tested {
+                vec![crate::store::claude_conversation::TestRow {
+                    draft: "put_turn".into(),
+                    state: "passed".into(),
+                    exit: Some(0),
+                    millis: 42,
+                    output: String::new(),
+                    output_bytes: 0,
+                    said: String::new(),
+                }]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// **An ended turn's box re-reads itself while a draft pair it wrote
+    /// awaits its test** (child 5d), and stops once the test is written or
+    /// the wait has passed; a turn that wrote no pair stops at its end. A
+    /// pair is a `<name>.py` at the folder's root with its `test_<name>.py`,
+    /// under a name the runner takes.
+    ///
+    /// Perturbation (measured 2026-12-05): re-read only while the turn
+    /// runs, and the box awaiting its test does not re-read.
+    #[test]
+    fn an_ended_box_re_reads_while_its_test_is_awaited() {
+        let now = chrono::Utc::now();
+        let pair = ["put_turn.py", "test_put_turn.py"];
+        let awaiting = TurnBox::of("ag-0000000000000001", ended_turn(&pair, now, false), true);
+        assert!(awaiting.polls && !awaiting.running);
+        assert_eq!(
+            awaiting.awaited.as_deref(),
+            Some("Testing 1 draft pair with weaver-wire-test.")
+        );
+        assert!(!TurnBox::of("ag-0000000000000001", ended_turn(&pair, now, true), true).polls);
+        let old = now - TESTS_AWAITED - chrono::Duration::minutes(1);
+        assert!(!TurnBox::of("ag-0000000000000001", ended_turn(&pair, old, false), true).polls);
+        for files in [
+            &["put_turn.py"][..],
+            &["test_put_turn.py"],
+            &["sub/put_turn.py", "sub/test_put_turn.py"],
+            &["fake_harness.py", "test_fake_harness.py"],
+        ] {
+            assert!(
+                !TurnBox::of("ag-0000000000000001", ended_turn(files, now, false), true).polls,
+                "{files:?}"
+            );
+        }
     }
 
     /// **An input or a result past its bound is cut at a character's

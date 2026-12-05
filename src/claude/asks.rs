@@ -122,11 +122,16 @@ pub struct Primitive {
 }
 
 /// **`weaver-wire-test`'s one ask** (Spec 2.16): a draft's test run, the
-/// draft named by its name alone.
+/// draft named by its name alone, in the agent's folder where the ask names
+/// an agent (act of 2026-12-05, child 5d), else at the drafts folder's root.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TestAsk {
-    Test { draft: String },
+    Test {
+        draft: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
 }
 
 /// **An ask the console sends** (Spec 2.16): one of `weaver-claude`'s, or

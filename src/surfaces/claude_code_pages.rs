@@ -133,10 +133,7 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/admin/claude-code/missing",
-            post(bare!(
-                || ConsoleAsk::Claude(Ask::Missing { agent: None }),
-                Which::Panel
-            )),
+            post(posted!(MissingForm, Which::Panel)),
         )
         .route(
             "/admin/claude-code/credential/set",
@@ -327,15 +324,36 @@ impl Asked for ReadForm {
     }
 }
 
+/// The missing-primitives report's form: the agent whose folder holds it,
+/// from a turn that wrote it; absent, the drafts folder itself.
+#[derive(Deserialize)]
+struct MissingForm {
+    #[serde(default)]
+    agent: String,
+}
+
+impl Asked for MissingForm {
+    fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        Ok(ConsoleAsk::Claude(Ask::Missing {
+            agent: Some(self.agent).filter(|agent| !agent.is_empty()),
+        }))
+    }
+}
+
 #[derive(Deserialize)]
 struct TestForm {
     draft: String,
+    /// The agent whose folder the draft is in, from a turn's run; absent,
+    /// the drafts folder itself.
+    #[serde(default)]
+    agent: String,
 }
 
 impl Asked for TestForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
         Ok(ConsoleAsk::Test(TestAsk::Test {
             draft: self.draft.trim().to_owned(),
+            agent: Some(self.agent).filter(|agent| !agent.is_empty()),
         }))
     }
 }

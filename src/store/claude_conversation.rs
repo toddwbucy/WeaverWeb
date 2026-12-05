@@ -51,6 +51,8 @@ pub struct TurnRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTurn {
     pub turn_id: String,
+    /// The agent whose conversation the turn is of, by its `ag-` identity.
+    pub agent: String,
     pub run_id: String,
     pub follow_record: String,
     pub events: u64,
@@ -107,6 +109,41 @@ pub struct TurnView {
     pub end: Option<Ended>,
     /// The events, in weaver-claude's order: its count, `type` and body.
     pub events: Vec<(i64, String, serde_json::Value)>,
+    /// The tests after the turn, by draft (child 5d).
+    pub tests: Vec<TestRow>,
+}
+
+/// **The action of the test after a turn** in the audit, the server its
+/// principal and the turn its target.
+pub const TEST_ACTION: &str = "claude-code test";
+/// The most of a test's output its row keeps, its tail.
+pub const TEST_OUTPUT_KEPT: usize = 64 << 10;
+
+/// **A test after a turn**, as weaver-wire-test answered it or why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestRow {
+    pub draft: String,
+    /// `passed`, `failed`, `cut`, `refused` or `unanswered`.
+    pub state: String,
+    pub exit: Option<i32>,
+    pub millis: i64,
+    /// The output's tail, at most [`TEST_OUTPUT_KEPT`].
+    pub output: String,
+    pub output_bytes: i64,
+    /// A refusal's word and message, or why the runner was not reached.
+    pub said: String,
+}
+
+/// `text`'s tail of at most `bound` bytes, starting at a character's edge.
+pub fn tail(text: &str, bound: usize) -> &str {
+    if text.len() <= bound {
+        return text;
+    }
+    let mut from = text.len() - bound;
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
 }
 
 /// **A turn's end as a reader sees it**: the state, the events copied and
@@ -350,9 +387,11 @@ impl Store {
     /// start takes up.
     pub async fn claude_open_turns(&self) -> anyhow::Result<Vec<OpenTurn>> {
         let rows = sqlx::query(
-            "SELECT t.turn_id, t.run_id, t.follow_record::text AS follow_record, \
+            "SELECT t.turn_id, c.agent_id::text AS agent, t.run_id, \
+             t.follow_record::text AS follow_record, \
              (SELECT count(*) FROM claude_event e WHERE e.turn_id = t.turn_id) AS events \
              FROM claude_turn t \
+             JOIN claude_conversation c ON c.conversation_id = t.conversation_id \
              WHERE NOT EXISTS (SELECT 1 FROM claude_turn_end x WHERE x.turn_id = t.turn_id) \
              ORDER BY t.started_at, t.turn_id",
         )
@@ -362,6 +401,7 @@ impl Store {
             .into_iter()
             .map(|row| OpenTurn {
                 turn_id: row.get("turn_id"),
+                agent: row.get("agent"),
                 run_id: row.get("run_id"),
                 follow_record: row.get("follow_record"),
                 events: u64::try_from(row.get::<i64, _>("events")).unwrap_or(0),
@@ -459,6 +499,7 @@ impl Store {
                 started_at: row.get("started_at"),
                 end,
                 events: Vec::new(),
+                tests: Vec::new(),
             });
         }
         turns.reverse();
@@ -475,6 +516,11 @@ impl Store {
             if let Some(view) = turns.iter_mut().find(|t| t.turn_id == turn) {
                 view.events
                     .push((row.get("sequence"), row.get("kind"), row.get("body")));
+            }
+        }
+        for (turn, test) in self.tests_of(&ids).await? {
+            if let Some(view) = turns.iter_mut().find(|t| t.turn_id == turn) {
+                view.tests.push(test);
             }
         }
         Ok((turns, earlier))
@@ -517,5 +563,106 @@ impl Store {
                 .fetch_optional(&self.pool)
                 .await?,
         )
+    }
+}
+
+impl Store {
+    /// The tests after the turns `ids` names, each with its turn, by draft.
+    async fn tests_of(&self, ids: &[String]) -> anyhow::Result<Vec<(String, TestRow)>> {
+        let rows = sqlx::query(
+            "SELECT turn_id, draft, state, exit, millis, output, output_bytes, said \
+             FROM claude_turn_test WHERE turn_id = ANY($1) ORDER BY turn_id, draft",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.get("turn_id"),
+                    TestRow {
+                        draft: row.get("draft"),
+                        state: row.get("state"),
+                        exit: row.get("exit"),
+                        millis: row.get("millis"),
+                        output: row.get("output"),
+                        output_bytes: row.get("output_bytes"),
+                        said: row.get("said"),
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// **The first record of the test after a turn**, committed before the
+    /// test is asked: the server its principal, the turn its target.
+    pub async fn claude_test_first(&self, turn: &str) -> anyhow::Result<String> {
+        self.audit_first(Principal::Server, Target::Turn(turn), TEST_ACTION)
+            .await
+    }
+
+    /// **The test after a turn, written with its outcome**: `ok` where the
+    /// runner answered the test, `failed` where it refused or was not
+    /// reached. Answers whether this write landed it; a second write of the
+    /// same draft lands nothing.
+    pub async fn claude_test_end(
+        &self,
+        turn: &str,
+        first: &str,
+        test: &TestRow,
+    ) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let landed = sqlx::query(
+            "INSERT INTO claude_turn_test (turn_id, draft, record, state, exit, millis, output, \
+             output_bytes, said) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             ON CONFLICT (turn_id, draft) DO NOTHING",
+        )
+        .bind(turn)
+        .bind(&test.draft)
+        .bind(first)
+        .bind(&test.state)
+        .bind(test.exit)
+        .bind(test.millis.max(0))
+        .bind(tail(&test.output, TEST_OUTPUT_KEPT))
+        .bind(test.output_bytes.max(0))
+        .bind(crate::surfaces::claude_conversation::cut(&test.said, 4000))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !landed {
+            tx.rollback().await?;
+            Store::audit_outcome(self, first, false).await?;
+            return Ok(false);
+        }
+        if matches!(test.state.as_str(), "passed" | "failed" | "cut") {
+            commit_with_outcome(tx, TEST_ACTION, self, first).await?;
+        } else {
+            Store::audit_failed_in(&mut tx, first).await?;
+            tx.commit().await?;
+        }
+        Ok(true)
+    }
+
+    /// **The tests after the conversation's latest turn**, which the next
+    /// turn carries in its context.
+    pub async fn claude_last_tests(&self, conversation: &str) -> anyhow::Result<Vec<TestRow>> {
+        let Some(turn): Option<String> = sqlx::query_scalar(
+            "SELECT turn_id FROM claude_turn WHERE conversation_id = $1 \
+             ORDER BY sequence DESC LIMIT 1",
+        )
+        .bind(conversation)
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .tests_of(&[turn])
+            .await?
+            .into_iter()
+            .map(|(_, test)| test)
+            .collect())
     }
 }

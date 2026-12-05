@@ -39,6 +39,8 @@ pub(crate) struct Turns {
     runs: Arc<Mutex<Runs>>,
     /// The mode `credential_status` answers.
     pub(crate) tools: Arc<Mutex<&'static str>>,
+    /// The files an ended run lists.
+    pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +57,7 @@ impl Turns {
             refuse_continued: Arc::new(Mutex::new(false)),
             runs: Arc::new(Mutex::new(Runs::Kept)),
             tools: Arc::new(Mutex::new("contained")),
+            files: Arc::new(Mutex::new(vec!["put_turn.py"])),
         }
     }
 
@@ -96,9 +99,14 @@ impl Turns {
                 json!({"run": {
                     "run": run, "state": state, "exit": if state == "done" { Some(0) } else { None },
                     "files": if state == "done" {
-                        json!([{"path": "put_turn.py", "size": 120, "sha256": "ab"}])
+                        self.files
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .map(|path| json!({"path": path, "size": 120, "sha256": "ab"}))
+                            .collect::<Vec<_>>()
                     } else {
-                        json!([])
+                        Vec::new()
                     },
                     "events": events, "events_next": next, "events_dropped": 1,
                 }})

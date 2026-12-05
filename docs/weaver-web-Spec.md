@@ -3591,7 +3591,7 @@ line was not written whole as not sent. Every bound is a constant with its entry
 | `missing` | `weaver-claude` | nothing, or `agent` | the missing-primitives report the last run wrote in the folder, read against its shape | 256 KiB |
 | `stop` | `weaver-claude` | a run's identity | the run ended | 10 s, then its process group is killed |
 | `credential_set`, `credential_check`, `credential_clear`, `credential_status` | `weaver-claude` | the kind and, for `credential_set` alone, the value | the status below, never the value | value 8 KiB, check 30 s |
-| `test` | `weaver-wire-test` | a draft's name: a lower-case letter, then lower-case letters, digits and `_`, at most 64, neither `test_` first nor a fixture's module (`bad_name`) | `tested`: the draft, its end (`passed`, `failed`, `cut`), its exit, its time in milliseconds, its output's tail, standard output and error together, the count of every byte it wrote, the Python version the runner checked (`python`, major and minor) and the SHA-256 of the wire and of the test it ran (`wire_sha256`, `test_sha256`), each absent from a runner built before them, what an object's pass is recorded against (section 6.3); refused `wrong_python` where the Python is not the version the config names, `no_isolation` where the test cannot be held apart (section 8.4), and `failed` where it cannot start for another reason | 120 s, 256 KiB of output kept, one test at a time (a second is `busy`); a draft file 1 MiB, read as `read` reads one; **the answer's line at most 1,573,888 bytes** (`ANSWER_BOUND`): JSON escapes a control byte to six, as `\u0001`, so the kept output answers in at most six times its bytes, and 1 KiB holds the rest, so a client reads the answer within that and not within 256 KiB |
+| `test` | `weaver-wire-test` | a draft's name: a lower-case letter, then lower-case letters, digits and `_`, at most 64, neither `test_` first nor a fixture's module (`bad_name`); and `agent`, optional, the agent whose folder in the drafts folder holds the draft, by its `ag-` identity (act of 2026-12-05, child 5d), refused `malformed` not of its shape, `not_found` where that folder is missing and `a_link` where a link stands in its place; absent, the drafts folder's root | `tested`: the draft, its end (`passed`, `failed`, `cut`), its exit, its time in milliseconds, its output's tail, standard output and error together, the count of every byte it wrote, the Python version the runner checked (`python`, major and minor) and the SHA-256 of the wire and of the test it ran (`wire_sha256`, `test_sha256`), each absent from a runner built before them, what an object's pass is recorded against (section 6.3); refused `wrong_python` where the Python is not the version the config names, `no_isolation` where the test cannot be held apart (section 8.4), and `failed` where it cannot start for another reason | 120 s, 256 KiB of output kept, one test at a time (a second is `busy`); a draft file 1 MiB, read as `read` reads one; **the answer's line at most 1,573,888 bytes** (`ANSWER_BOUND`): JSON escapes a control byte to six, as `\u0001`, so the kept output answers in at most six times its bytes, and 1 KiB holds the rest, so a client reads the answer within that and not within 256 KiB |
 
 A run asks Claude Code once, `claude -p`, in the drafts folder or the agent's folder in
 it. **Contained**, the mode a release ships in, its tools are limited to reading and
@@ -3666,7 +3666,25 @@ append-only by trigger: a turn's end is a row of its own written once, and a los
 is a new session's row. **Reading the conversation takes a grant on the agent**, any role,
 as every read of an agent does (section 2.13): a person holding none, a disabled person and
 an agent not in the register are answered alike, so nothing says a conversation exists. A
-read carries the latest 64 turns, with each turn's writer, message, end and events.
+read carries the latest 64 turns, with each turn's writer, message, end and events, and the
+files the run's last answer listed, which the end keeps.
+
+**The test after a turn** (act of 2026-12-05, child 5d; the brief's section 3). Once a turn's
+end is written, each draft pair its run wrote, a `<name>.py` at the agent's folder's root
+with its `test_<name>.py`, under a name the runner takes, is tested by `weaver-wire-test` in
+the agent's folder (`test` naming the agent), in both modes. **Each test is the server's own
+audited act**, the server its principal, the turn its target and `claude-code test` its
+action: its first record committed before the runner is asked, and its result written with
+the act's outcome in one transaction (`claude_turn_test`, append-only): `ok` for a test the
+runner answered, `passed`, `failed` or `cut`, its exit, its time and its output's tail of at
+most 64 KiB beside the count of every byte it wrote; `failed` for one it refused, its word
+and message kept, or one it never answered. A runner busy with another test, or not reached,
+is asked again after a wait that doubles from two seconds up to 10, six asks at most; then
+the test is written `unanswered`. **The next turn carries the result**: a send that is a
+turn appends, after the person's own context, one named text per test after the
+conversation's latest turn, "the test of `<name>` after the last turn", its end and the tail
+of its output, at most 8 KiB. A server stopped between a turn's end and its tests runs none
+of them, and the turn's box stops waiting for them 15 minutes after the end.
 
 **The credential is one, of one named kind** (the operator, 2026-11-30: "pasted on the
 page, and stored only in Claude Code's own folder"). Claude Code reads an API key from
@@ -3773,8 +3791,9 @@ grant, a person without one refused 403:
   is UTF-8 with no NUL. A stop's answer reads the run, its state and the files it wrote,
   each with its size and SHA-256, and offers Read again, Read and, for a file that is
   `<name>.py` at the folder's root under a name the runner takes, Run its test, its
-  output's tail and how much of what it wrote that is. The `missing` route stands and no
-  page offers it a form (act of 2026-12-05, child 5d, gives it its place).
+  output's tail and how much of what it wrote that is. Where a turn's run wrote the
+  missing-primitives report at the agent's folder's root, its box offers Missing
+  primitives, which posts `missing` naming the agent (act of 2026-12-05, child 5d).
 - **The credential**, `GET /admin/claude-code/credential`: its status, a form to set it
   (its kind and its value, posted once), and in the status its check and its clear. A
   token's check is the button "Check by one turn", which says it spends one turn of the
@@ -6291,7 +6310,9 @@ re-checks the session and the `operator` grant and inserts the version at that o
 head plus one only where the head is the version the person read (0 for a new name),
 otherwise stale, its outcome committed with it. The record's target kind is `object`,
 naming the version, and its action is `object save <name> sha256 <hash> python <n> bytes
-test <n> bytes`, never a text or a leg's members.
+test <n> bytes`, never a text or a leg's members. Its Python and its test are read by
+`read` from the agent's folder, where the agent's conversation writes (act of 2026-12-05,
+child 5d).
 
 **A drawn card** (`src/store/loop_sketch.rs`, `src/surfaces/loop_sketch.rs`, migration
 `0049`; act J3, child 1). Drawing an object declares its card first: its flow symbol,
@@ -6475,11 +6496,14 @@ composer. **Each turn is one box**: its writer, the message and the chip of the 
 rode with, its start, then Claude's reply as the store holds it, the assistant's text and
 each tool call folded under it (its name, its input in short, at most 160 bytes, and the
 first 12 lines of its result, at most 2 KiB), an error ending in Claude Code's words, and
-at the turn's end its state and the files the run wrote, each offering Read to an admin.
+at the turn's end its state and the files the run wrote, each offering Read to an admin,
+then the test of each draft pair among them (section 2.16; child 5d), its end and its exit
+and time or why it was not tested, its output folded; while a pair awaits its test the
+ended box says so and keeps re-reading itself, for at most 15 minutes after the end.
 **A running turn's box re-reads itself every second** through htmx, `GET
 /agents/{agent}/claude/turns/{turn}`, the session read without refreshing its last use and
-the grant checked at each read; the box an ended turn answers carries no trigger, so the
-re-reading stops at the end, with no script and no socket. A running turn offers an admin
+the grant checked at each read; the box an ended turn answers carries no trigger once no
+pair awaits its test, so the re-reading stops, with no script and no socket. A running turn offers an admin
 Stop. A folded call opened on a running turn closes at its next re-read, since the box is
 replaced whole. **A session after the first is said where it begins**: "Claude Code lost
 its memory of the turns above and began a new session here. The transcript above stands.",
@@ -6489,7 +6513,8 @@ latest 64 turns are drawn, with a line where earlier ones are kept. **The compos
 with it, and the selection's tie, the ask core's `send` naming the agent, recorded as every
 ask is; through htmx its answer is the new turn's box, appended to the log, with the
 composer's message field replaced out of band, empty, so a sent message is not sent again
-by accident; a refusal is drawn in its place, "not sent" and its status, and a lost
+by accident, and the conversation's first turn's answer deleting, out of band, the line
+saying no message has been sent (the Planner's browser check of 2026-12-05); a refusal is drawn in its place, "not sent" and its status, and a lost
 session's says the next message begins a new session. Without htmx the post answers the
 Loop page again. **The development line**: for an admin, the column's load posts `POST
 /admin/claude-code/mode` through htmx, one `credential_status` ask, and draws "Development
@@ -6553,8 +6578,9 @@ its outcome answered as a loop's save's, stale 409 and authority gone 403, a sav
 **An object's test** (`POST /agents/{agent}/loop/objects/{object}/test`, mounted beside
 it) takes the same grant before the version is resolved (an unknown version 404), its
 refusal's action `object test`, then
-asks `weaver-wire-test` to test the draft of the object's name, which runs the drafts
-folder's two files as they stand. **A test is recorded only against the version's own
+asks `weaver-wire-test` to test the draft of the object's name in the agent's folder
+(`test` naming the agent, act of 2026-12-05, child 5d), which runs its two files as they
+stand. **A test is recorded only against the version's own
 files** (migration `0047`, `loop_object_test`, append only): its row names the version,
 the `test` ask that ran it, the runner's end, exit and time, the Python version the
 runner checked, and the digests of the two files it ran, written only where those
@@ -11522,7 +11548,8 @@ a local address, through the same seam that sets the API's base.
 | an assembled version's record names its file's sha256 and every object version in order, each with a passed test against its own files, landing with the version or not at all (section 6.3) | `src/store/loop_assembly_tests.rs`, `an_assembled_file_is_saved_with_its_record`: the head holds the file, the record's digest is the head's and its objects the list given. Perturbation in `an_object_never_passed_is_not_assembled`: drop the passed test's join from migration `0048`'s trigger, and the file of an object never passed saves (measured 2026-12-03) |
 | a loop is assembled on the page from the heads named, in their order, each with a passed test, by a person holding `operator`, and the page names the object versions that made the saved head and the loop that ran (section 6.3) | perturbations in `src/loop_assemble_tests.rs`, `an_operator_assembles_the_heads_named_and_the_page_names_them`: assemble the heads in name order, and the head is not the file of the order given; say nothing of the loop that ran's assembly, and the page names the objects once. `a_head_with_no_pass_is_not_assembled`: drop the route's check of each head's pass, and the save reaches `0048`'s trigger, answered 500, not 422. `assembling_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the save's transaction, with no refusal record (each measured 2026-12-03) |
 | Claude Code's strip stands on the Loop page's grid only where the switch is on, holding the composer posting a turn for a person holding the admin grant and the conversation read only for any other grant holder, the switch off said with no form, a page's load asking nothing, today's panes holding no strip (sections 2.16 and 6.3) | perturbation in `src/loop_strip_tests.rs`, `the_strip_stands_for_an_admin_where_the_switch_is_on`: draw the composer for every grant holder, and a holder without the admin grant is offered it; `a_send_from_the_strip_is_the_panels_send`: a send to the panel's route reaches the service as `send` with its message, one first record and its outcome (measured 2026-12-05) |
-| the Claude column is the agent's conversation drawn from the store: a turn posted from it is its box, re-reading itself every second while it runs and carrying no trigger once it ends, with its writer, message, chip, reply, end and files, the composer's field emptied out of band; a page's load asks nothing; every grant holder reads it and the admin grant alone writes it, a person holding no grant answered as for an unknown agent; a lost session is said where it happened; the development line says the mode weaver-claude answers (sections 2.16 and 6.3) | perturbations in `src/claude_column_tests.rs`, against a fake weaver-claude: `a_turn_from_the_column_is_its_box_re_read_until_its_end`: re-read an ended turn's box too, and the ended box carries the trigger; derive no chip, and the box names no object; empty no composer, and the answer holds no field out of band; keep no files at the end, and the ended box lists none; `every_grant_holder_reads_and_the_admin_grant_writes`: give the composer to every grant holder, and bea's page holds it; `a_lost_session_is_said_where_it_happened`: say no notice between sessions, and the page after the loss holds none; `the_development_line_says_the_mode_weaver_claude_answers`: draw nothing whatever the mode, and development draws no line; and in `src/surfaces/claude_conversation.rs`, `a_turns_events_are_drawn_as_its_reply`: place a result by its order and not its call's identity, and the second call takes the first's result; show every line of a result, and the long one is not cut (each measured 2026-12-05) |
+| the Claude column is the agent's conversation drawn from the store: a turn posted from it is its box, re-reading itself every second while it runs and carrying no trigger once it ends, with its writer, message, chip, reply, end and files, the composer's field emptied out of band; a page's load asks nothing; every grant holder reads it and the admin grant alone writes it, a person holding no grant answered as for an unknown agent; a lost session is said where it happened; the development line says the mode weaver-claude answers (sections 2.16 and 6.3) | perturbations in `src/claude_column_tests.rs`, against a fake weaver-claude: `a_turn_from_the_column_is_its_box_re_read_until_its_end`: re-read an ended turn's box too, and the ended box carries the trigger; derive no chip, and the box names no object; empty no composer, and the answer holds no field out of band; keep no files at the end, and the ended box lists none; clear the empty line at no turn, and the first turn's answer leaves it; `every_grant_holder_reads_and_the_admin_grant_writes`: give the composer to every grant holder, and bea's page holds it; `a_lost_session_is_said_where_it_happened`: say no notice between sessions, and the page after the loss holds none; `the_development_line_says_the_mode_weaver_claude_answers`: draw nothing whatever the mode, and development draws no line; and in `src/surfaces/claude_conversation.rs`, `a_turns_events_are_drawn_as_its_reply`: place a result by its order and not its call's identity, and the second call takes the first's result; show every line of a result, and the long one is not cut (each measured 2026-12-05) |
+| the test after a turn: each draft pair a turn's run wrote is tested by `weaver-wire-test` in the agent's folder once the turn has ended, the server's own audited act with its `ok` outcome where the runner answered and `failed` where it refused, its result drawn in the turn's box, which re-reads itself while a pair awaits its test, and carried as a named text in the next turn's context; a run that wrote the missing-primitives report has it offered; an object's save and test read the agent's folder (sections 2.16 and 6.3) | perturbations in `src/claude_column_tests.rs`, against fake services: `a_turn_that_wrote_a_draft_pair_is_tested_and_the_next_turn_carries_it`: test no pair, and no test is written; name no agent in the test, and the runner is asked at the drafts folder's root; carry no test into the next turn, and its context holds none; offer no Missing primitives, and the box of a run that wrote the report holds none; `a_test_the_runner_refuses_is_said_and_its_act_failed`: write a refused test's outcome `ok`, and its act is not failed; in `src/surfaces/claude_conversation.rs`, `an_ended_box_re_reads_while_its_test_is_awaited`: re-read only while the turn runs, and the box awaiting its test does not re-read; in `src/loop_tie_tests.rs`, `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: name no agent in the object's test, and its ask names none (each measured 2026-12-05) |
 | the strip's tabs are plain links carrying the query member `strip`, Talk to the agent's saying gate-con is not connected and holding no form where none is, each keeping the selected object, and each marked as what it is: Claude Code's its rule under its title, Talk to the agent's the gate's symbol, "through the gate" and the band saying it edits nothing, which Claude Code's never holds (section 6.3) | perturbations in `src/loop_strip_tests.rs`, `the_strips_tabs_are_links_that_keep_the_selected_object`: read no `strip` member, and the page asked for Talk to the agent shows Claude Code's tab; draw the band on both tabs, and Claude Code's holds it (each measured 2026-12-04) |
 | Talk to the agent's tab holds the turn's composer, posting to the agent's turn route with its answer in the tab's row, only where the person's grants carry `turn` and gate-con is connected, else says why in the agent page's order, the shared-conversation note only where a second enabled person holds `turn`; a turn from it reaches gate-con with its text, answers a fragment for the row, keeps its text out of both its records and saves no loop (sections 2.13 and 6.3) | perturbations in `src/loop_strip_tests.rs`, `the_talk_tab_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the person's grants, and the observer's page holds the form (`the_talk_tabs_reasons_take_the_agent_pages_order` fails too); draw the shared note whatever the holders, and the lone holder's page carries it; target the agent page's `#turn-answer`, and the composer's answer names a row the tab does not hold. `a_turn_from_the_strip_is_the_agents_turn`: the turn frame, the fragment, the two records without the text, the head unchanged (measured 2026-12-04) |
 | every answer of the strip's asks, and every form an answer offers, lands in its own row the strip holds, a draft's Test answering its pass (sections 2.16 and 6.3) | perturbations in `src/loop_strip_tests.rs`, `every_answer_lands_in_a_row_the_strip_holds`: leave a draft's test targeting the panel's old `#test-answer`, and the run's answer names a row the strip does not hold; point Run its test at `#run-answer`, and its row is not the drafts folder's (each measured 2026-12-04) |

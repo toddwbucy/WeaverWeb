@@ -716,6 +716,60 @@ async fn a_turn_carries_the_agents_facts() {
     }
 }
 
+/// **The agent's facts take the room the person's context leaves**: where
+/// it leaves less than their floor they are left out and the send goes as
+/// the person wrote it; where it leaves a little more they are cut to it,
+/// saying so; and the context sent is within the run's bound either way.
+///
+/// Perturbation (measured 2026-12-05): give the facts their whole bound
+/// whatever the room, and the context sent passes the run's.
+#[tokio::test]
+async fn the_agents_facts_take_the_room_the_persons_context_leaves() {
+    use crate::claude::asks::Context;
+    use crate::claude::run::CONTEXT_BOUND;
+    use crate::surfaces::claude_code::carried;
+    use crate::surfaces::claude_context::{AGENT_FLOOR, AGENT_TEXT};
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let store = o.rig.store();
+    for (n, left) in [(0usize, 10usize), (1, AGENT_TEXT.len() + AGENT_FLOOR + 44)] {
+        let text = "x".repeat(CONTEXT_BOUND - 1 - left);
+        let ask = serde_json::json!({
+            "ask": "send", "message": "m", "agent": o.karl,
+            "context": [{"text": {"name": "n", "text": text}}],
+        });
+        let (status, _, answer) =
+            crate::claude_code_tests::ask(&app, &ask.to_string(), &o.ada_session).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let sends: Vec<serde_json::Value> = claude
+            .seen()
+            .into_iter()
+            .filter(|line| line.contains("\"send\""))
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect();
+        let context: Vec<Context> = serde_json::from_value(sends[n]["context"].clone()).unwrap();
+        assert!(carried(&context) <= CONTEXT_BOUND, "{}", carried(&context));
+        let facts = context.iter().find_map(|c| match c {
+            Context::Text { name, text } if name == AGENT_TEXT => Some(text.clone()),
+            _ => None,
+        });
+        match n {
+            0 => assert_eq!(facts, None, "no room, no facts"),
+            _ => {
+                let facts = facts.expect("facts in the room left");
+                assert!(facts.len() <= AGENT_FLOOR + 44, "{}", facts.len());
+                assert!(
+                    facts.ends_with("(The note is cut here, for room.)\n"),
+                    "{facts}"
+                );
+            }
+        }
+        crate::claude_conversation_tests::ended(store, n as i64 + 1).await;
+    }
+}
+
 /// **A send waits for the last turn's end**: while the last turn has none,
 /// its run in flight or its end not yet written, a send is refused before
 /// any record or ask, saying why and when sending opens; once its end is

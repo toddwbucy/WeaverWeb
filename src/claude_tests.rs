@@ -365,7 +365,8 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
 ///
 /// Perturbations (measured 2026-12-05): lay nothing, and the copies are not
 /// there; write a copy only where it is missing, and the changed stand-in
-/// stands at the run.
+/// stands at the run; leave a matching copy's mode, and the writable copy
+/// stays writable.
 #[tokio::test]
 async fn the_reference_folder_is_laid_before_every_run_and_never_a_draft() {
     use crate::claude::fixtures::{HARNESS, HARNESS_NAME, REFERENCE, REFERENCE_DIR};
@@ -396,6 +397,30 @@ async fn the_reference_folder_is_laid_before_every_run_and_never_a_draft() {
         std::fs::read(reference.join(HARNESS_NAME)).unwrap(),
         HARNESS
     );
+    // **A copy that holds its bytes but was made writable is read-only
+    // again** before the next run, and no staging copy is left.
+    std::fs::set_permissions(
+        reference.join(HARNESS_NAME),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    let mode = std::fs::metadata(reference.join(HARNESS_NAME))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o444);
+    let mut names: Vec<_> = std::fs::read_dir(&reference)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    let mut pinned: Vec<_> = REFERENCE.iter().map(|(n, _, _)| (*n).to_owned()).collect();
+    pinned.sort();
+    assert_eq!(names, pinned, "the folder holds the copies alone");
     std::fs::remove_dir_all(&reference).unwrap();
     let outside = rig.state.join("elsewhere");
     std::fs::create_dir(&outside).unwrap();

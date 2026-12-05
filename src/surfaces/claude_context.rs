@@ -29,13 +29,26 @@ pub const NO_RECORD: &str = "No deployment record is confirmed for this agent ye
 /// What the note says where no loop is saved.
 pub const NO_LOOP: &str = "No loop is saved: the agent runs the default loop, which decodes the turn's text and ends the pass with that reply.";
 
+/// **The least room the note is carried in**: where the person's own
+/// context leaves less, the note is left out, and the send goes as the
+/// person wrote it.
+pub const AGENT_FLOOR: usize = 256;
+
 /// **The note for the agent `id`**, `selected` the object the person's
-/// selection names, if any.
+/// selection names, if any, within `room`: the bytes the run's context
+/// bound leaves beside the person's own context, as the send's bound counts
+/// them (`claude_code::carried`). None where the room is under
+/// [`AGENT_FLOOR`] beside the note's name.
 pub async fn agent_context(
     store: &Store,
     id: &AgentId,
     selected: Option<&str>,
-) -> anyhow::Result<Context> {
+    room: usize,
+) -> anyhow::Result<Option<Context>> {
+    let bound = room.saturating_sub(AGENT_TEXT.len()).min(AGENT_BOUND);
+    if bound < AGENT_FLOOR {
+        return Ok(None);
+    }
     let Some(row) = store.agent(id).await? else {
         anyhow::bail!("the agent a turn names is not in the register");
     };
@@ -136,6 +149,10 @@ pub async fn agent_context(
             heads.len()
         );
         for h in &heads {
+            // **The note stops at its bound**: no object past it is read.
+            if text.len() > bound {
+                break;
+            }
             let (last, passed) = store.object_tested(&h.object_id).await?;
             let _ = writeln!(
                 text,
@@ -170,20 +187,20 @@ pub async fn agent_context(
         }
         None => text.push_str("Selected on the Loop page: nothing.\n"),
     }
-    Ok(Context::Text {
+    Ok(Some(Context::Text {
         name: AGENT_TEXT.to_owned(),
-        text: bounded(text),
-    })
+        text: bounded(text, bound),
+    }))
 }
 
-/// The note within [`AGENT_BOUND`], cut at a character's boundary with a
+/// **The note within `bound`** bytes, cut at a character's boundary with a
 /// line saying so.
-pub fn bounded(mut text: String) -> String {
-    const CUT: &str = "\n(The note is cut here, at 32 KiB.)\n";
-    if text.len() <= AGENT_BOUND {
+pub fn bounded(mut text: String, bound: usize) -> String {
+    const CUT: &str = "\n(The note is cut here, for room.)\n";
+    if text.len() <= bound {
         return text;
     }
-    let mut at = AGENT_BOUND - CUT.len();
+    let mut at = bound.saturating_sub(CUT.len());
     while !text.is_char_boundary(at) {
         at -= 1;
     }

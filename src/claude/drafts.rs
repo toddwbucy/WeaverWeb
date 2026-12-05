@@ -249,32 +249,48 @@ pub(crate) fn lay_reference(drafts: &Path, held: Option<&Dir>) -> Result<(), Ref
         .walk(Path::new(REFERENCE_DIR), Make::Yes)
         .map_err(|e| failed(&e))?
         .ok_or_else(|| failed(&"it was not made"))?;
+    use std::os::unix::fs::PermissionsExt;
+    let read_only = || std::fs::Permissions::from_mode(0o444);
     for (name, bytes, _) in REFERENCE {
-        let stands = at
-            .open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0)
-            .ok()
-            .and_then(|file| {
-                let mut found = Vec::new();
-                file.take(bytes.len() as u64 + 1)
-                    .read_to_end(&mut found)
-                    .ok()
-                    .map(|_| found)
-            });
-        if stands.as_deref() == Some(bytes) {
-            continue;
+        // **A copy that holds its bytes stands, read-only**: its mode is
+        // set again where it was widened, on the descriptor opened without
+        // following a link.
+        if let Ok(file) = at.open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+            let mut found = Vec::new();
+            let read = (&file).take(bytes.len() as u64 + 1).read_to_end(&mut found);
+            if read.is_ok() && found == *bytes {
+                let mode = file
+                    .metadata()
+                    .map_err(|e| failed(&e))?
+                    .permissions()
+                    .mode();
+                if mode & 0o7777 != 0o444 {
+                    file.set_permissions(read_only()).map_err(|e| failed(&e))?;
+                }
+                continue;
+            }
         }
-        let laying = format!(".{name}.laying");
-        let _ = at.unlink(&laying);
+        // **Each laying is its own**: a staging name drawn for this call
+        // alone, so two sends laying at once never write through each
+        // other's, and a failure removes only its own. The mode is set on
+        // the descriptor, which no umask narrows.
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|e| failed(&e))?;
+        let laying = format!(".{name}.laying.{}", hex(&nonce));
         let mut file = at
             .open(
                 &laying,
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-                0o444,
+                0o400,
             )
             .map_err(|e| failed(&e))?;
-        std::io::Write::write_all(&mut file, bytes).map_err(|e| failed(&e))?;
+        let written = std::io::Write::write_all(&mut file, bytes)
+            .and_then(|()| file.set_permissions(read_only()));
         drop(file);
-        at.rename(&laying, name).map_err(|e| failed(&e))?;
+        if let Err(e) = written.and_then(|()| at.rename(&laying, name)) {
+            let _ = at.unlink(&laying);
+            return Err(failed(&e));
+        }
     }
     Ok(())
 }

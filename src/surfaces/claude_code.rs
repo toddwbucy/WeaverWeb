@@ -530,12 +530,16 @@ async fn turn_of(
     // **The agent's facts ride with every turn**, after the person's own
     // context and before the tests, filled from the store (Spec 2.16):
     // the app prompt says what never changes, this what the agent is now.
+    // They take the room the person's context leaves, cut to it, and are
+    // left out where it is under their floor.
     let selected = super::claude_code_pages::chip_of(context);
-    context.push(
-        super::claude_context::agent_context(store, &id, selected.as_deref())
-            .await
-            .map_err(fault)?,
-    );
+    let room = run::CONTEXT_BOUND.saturating_sub(carried(context));
+    if let Some(facts) = super::claude_context::agent_context(store, &id, selected.as_deref(), room)
+        .await
+        .map_err(fault)?
+    {
+        context.push(facts);
+    }
     carry(context, tests.iter().map(test_context).collect());
     Ok(Some((
         id,

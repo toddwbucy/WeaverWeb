@@ -2,6 +2,7 @@
 //! conforms: web-ceiling-is-what-the-services-grants-name
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
+//! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -40,15 +41,18 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 3, and the fall back below it** (Spec 7.4, 8.2): every control
-//! connection opens at version 3. A service that speaks an earlier one
+//! **Version 4, and the fall back below it** (Spec 7.4, 8.2): every control
+//! connection opens at version 4. A service that speaks an earlier one
 //! alone refuses `version_unknown` naming the versions it speaks; admin-con
-//! then opens at the highest of them below 3, and keeps opening at it for
+//! then opens at the highest of them below 4, and keeps opening at it for
 //! as long as the service holds the same `instance`, the start it opened
 //! under. A connection whose `instance` is another is a restarted service,
-//! which may speak 3, so the next opening asks 3 again. At 3 the grants name
-//! twelve lines, the ten and `gate-request` and `gate-adopt`; at 2 the ten,
-//! the eight and `install-loop` and `read-loop`; at 1 the eight.
+//! which may speak 4, so the next opening asks 4 again. At 4 the grants name
+//! fifteen lines, the twelve and `seed`, `read-prompt` and
+//! `list-save-points`; at 3 the twelve, the ten and `gate-request` and
+//! `gate-adopt`; at 2 the ten, the eight and `install-loop` and `read-loop`;
+//! at 1 the eight. **An ask a connection's version does not carry is never
+//! sent**: it is `not_started`, naming the version, with nothing written.
 //!
 //! **Gate-con's enrollment** (`gate_request`, `gate_adopt`; the contract's
 //! section 8.11) is two verb asks in everything, `gate_adopt` carrying the
@@ -61,11 +65,21 @@
 //! read back** (`loop`) is a read as `show` is: never standing, so a drop is
 //! `unknown`, and its bytes are read exactly to the header's count and
 //! checked against the header's digest before anything goes to the server.
+//!
+//! **The prompt and a previous state** (the contract's section 8.12) follow
+//! the loop's two: `install_prompt` is a verb ask by `seed` in everything,
+//! its bytes checked against the digest the server named before a byte is
+//! written; `prompt` is a read as `loop` is, answered by the prompt and its
+//! bytes, `none`, `unkept` or `unknown`; `save_points` is a read as `show`
+//! is, answered by `ran`, so it takes no baseline and a drop is `unknown`;
+//! and `restore_named` is a verb ask by `restore` in everything, its save
+//! point checked against the contract's shape before it is sent.
 
 use crate::link::admin_con::Invoker;
 use crate::link::admin_service::{
-    self, ANSWER_WAIT, Ask, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND, LOOP_BOUND,
-    LOOP_VERSION, LineError, LoopAnswer, Opened, Purpose, Refused, RunAnswer, VERSION, word,
+    self, ANSWER_WAIT, Ask, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND, GATE_VERSION,
+    LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, Opened, PROMPT_BOUND, PROMPT_VERSION,
+    PromptAnswer, Purpose, Refused, RunAnswer, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -189,6 +203,34 @@ pub enum LoopRead {
     Refused(VerbOutcome),
 }
 
+/// **The prompt read back** (Spec 7.4; the contract's section 8.12): the
+/// prompt the next load seats, with its digest, its save point and its
+/// bytes; none; a prompt whose copy is not kept, named by its digest and
+/// save point; a save point naming no prompt; or the root program's
+/// refusal.
+#[derive(Debug, Clone)]
+pub enum PromptRead {
+    Kept {
+        sha256: String,
+        save_point: String,
+        bytes: Vec<u8>,
+    },
+    None,
+    Unkept {
+        sha256: String,
+        save_point: String,
+    },
+    Unknown {
+        save_point: String,
+    },
+    Refused(VerbOutcome),
+}
+
+/// **The lines that are reads as `show` is** (sections 8.4 and 8.12):
+/// started beside any run, never listed as standing nor kept as ended, so
+/// such an ask takes no baseline and a drop of it is `unknown`.
+const READS: [&str; 2] = ["show", "list-save-points"];
+
 /// The service's invoker for one agent.
 #[derive(Clone)]
 pub struct ServiceInvoker {
@@ -221,6 +263,16 @@ enum Sent<'a> {
         bytes: &'a [u8],
         principal: &'a Principal,
     },
+    InstallPrompt {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
+    SavePoints(&'a Principal),
+    RestoreNamed {
+        save_point: &'a str,
+        principal: &'a Principal,
+    },
 }
 
 impl Sent<'_> {
@@ -230,7 +282,11 @@ impl Sent<'_> {
             Sent::Verb(_) => None,
             Sent::InstallLoop { .. } => Some((LOOP_VERSION, "no loop")),
             Sent::GateRequest(_) | Sent::GateAdopt { .. } => {
-                Some((VERSION, "no gate-con enrollment"))
+                Some((GATE_VERSION, "no gate-con enrollment"))
+            }
+            Sent::InstallPrompt { .. } => Some((PROMPT_VERSION, "no prompt")),
+            Sent::SavePoints(_) | Sent::RestoreNamed { .. } => {
+                Some((PROMPT_VERSION, "no save points by name"))
             }
         }
     }
@@ -491,7 +547,7 @@ impl ServiceInvoker {
         }
         // **The baseline**, on the verb's own connection, before its ask:
         // nothing is asked yet, so any failure here is `not_started`.
-        let baseline = if verb == "show" {
+        let baseline = if READS.contains(&verb) {
             Baseline::default()
         } else {
             let read = match conn.ask(&Ask::Run {}).await {
@@ -532,6 +588,10 @@ impl ServiceInvoker {
             instance: conn.instance.clone(),
             baseline,
         };
+        // **A listing is a read**, as the prompt's is: each of its lines
+        // within `line_wait`, so a service that stops answering one is left
+        // and admin-con's invocation slot is freed (contract section 8.12).
+        let reading = matches!(sent, Sent::SavePoints(_));
         let asked = match sent {
             Sent::Verb(principal) => {
                 conn.ask(&Ask::Verb {
@@ -570,6 +630,34 @@ impl ServiceInvoker {
                 };
                 conn.ask_with_bytes(&ask, bytes).await
             }
+            Sent::InstallPrompt {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::InstallPrompt {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::SavePoints(principal) => {
+                conn.ask(&Ask::SavePoints {
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::RestoreNamed {
+                save_point,
+                principal,
+            } => {
+                conn.ask(&Ask::RestoreNamed {
+                    save_point: save_point.to_owned(),
+                    principal: principal.clone(),
+                })
+                .await
+            }
         };
         if asked.is_err() {
             // Whether the ask reached the service is not known here; its
@@ -577,7 +665,14 @@ impl ServiceInvoker {
             return Err(dropped);
         }
         loop {
-            let line = conn.next_control().await;
+            let line = if reading {
+                match tokio::time::timeout(self.line_wait, conn.next_control()).await {
+                    Ok(line) => line,
+                    Err(_) => return Err(dropped),
+                }
+            } else {
+                conn.next_control().await
+            };
             match line {
                 Ok(Some(ControlLine::Started { run })) if dropped.run.is_none() => {
                     dropped.run = Some(run);
@@ -988,6 +1083,272 @@ impl ServiceInvoker {
     }
 }
 
+impl ServiceInvoker {
+    /// **The agent's system prompt in** (Spec 7.4; the contract's section
+    /// 8.12): `bytes`, whose digest the server named as `sha256`, to the
+    /// service's `install_prompt`. Checked first, before a byte is written:
+    /// a length outside 1 to `PROMPT_BOUND`, or bytes whose digest is not
+    /// `sha256`, is `not_started` with nothing sent. Then it is a verb ask by
+    /// `seed` in everything. The root program judges the text; the prompt's
+    /// text goes to the service and to no log line.
+    pub async fn install_prompt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "seed";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        if !(1..=PROMPT_BOUND).contains(&bytes.len()) {
+            return refuse(format!(
+                "a prompt of {} bytes is outside 1 to {PROMPT_BOUND}; {VERB} was not asked and did not run",
+                bytes.len()
+            ));
+        }
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the prompt's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        tracing::info!(
+            "{agent}: asking the service {VERB}, {} bytes of sha256 {sha256}, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::InstallPrompt {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **The save points** (Spec 7.4; the contract's section 8.12): the
+    /// service's `save_points`, a read as `show` is, answered by `ran`
+    /// carrying the root program's object. A drop is `unknown`, since a read
+    /// is never listed as standing.
+    pub async fn save_points(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "list-save-points";
+        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
+        match self
+            .ask_verb(agent, VERB, Sent::SavePoints(principal))
+            .await
+        {
+            Ok(done) => done,
+            Err(_) => Err(VerbFault {
+                kind: VerbFault::UNKNOWN.into(),
+                message: format!(
+                    "{VERB}'s connection dropped, or sent no line within {:?}, with the read outstanding; a read is never listed as standing, so what it read is unknown",
+                    self.line_wait
+                ),
+            }),
+        }
+    }
+
+    /// **The save point the next load restores, named** (Spec 7.4; the
+    /// contract's section 8.12): the service's `restore_named`. The name is
+    /// checked first against a save point's shape (1 to 255 bytes, no
+    /// control character), or it is `not_started` with nothing sent. Then
+    /// it is a verb ask by `restore` in everything.
+    pub async fn restore_named(
+        &self,
+        agent: &str,
+        save_point: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "restore";
+        if !admin_service::is_save_point(save_point) {
+            return Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message: format!(
+                    "the save point named is not 1 to {} bytes with no control character; {VERB} was not asked and did not run",
+                    admin_service::SAVE_POINT_BOUND
+                ),
+            });
+        }
+        tracing::info!(
+            "{agent}: asking the service {VERB} of the save point {save_point:?}, for {principal:?}"
+        );
+        let sent = Sent::RestoreNamed {
+            save_point,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **The prompt read back** (Spec 7.4; the contract's section 8.12):
+    /// the service's `prompt`, a read as `loop` is. A header's bytes are
+    /// read exactly to its count and checked against its digest: a short
+    /// count, a byte past it, a digest that differs, or an answer outside
+    /// the contract's shapes is admin-con's `fault`, and nothing of it goes
+    /// on. `none`, `unkept` and `unknown` carry no bytes. A refusal before
+    /// its start is as a verb's; a drop is `unknown`.
+    pub async fn read_prompt(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<PromptRead, VerbFault> {
+        const VERB: &str = "read-prompt";
+        let fault = |kind: &str, message: String| VerbFault {
+            kind: kind.into(),
+            message,
+        };
+        let unknown = |why: String| {
+            Err(fault(
+                VerbFault::UNKNOWN,
+                format!("{why}; a read is never listed as standing, so what it read is unknown"),
+            ))
+        };
+        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
+        let mut conn = match self.control().await {
+            Ok(Opened::Open(conn)) => conn,
+            Ok(Opened::Refused(refusal)) => return Err(self.refused_before_start(VERB, &refusal)),
+            Err(admin_service::OpenError::Late) => {
+                return Err(fault(
+                    VerbFault::NOT_STARTED,
+                    format!(
+                        "the service's socket answered no opening within {ANSWER_WAIT:?}; {VERB} did not run"
+                    ),
+                ));
+            }
+            Err(e) => {
+                let message =
+                    format!("the service's socket did not open ({e}); {VERB} did not run");
+                self.entry("service_unreachable", message.clone());
+                return Err(fault(VerbFault::NOT_STARTED, message));
+            }
+        };
+        if conn.version < PROMPT_VERSION {
+            return Err(fault(
+                VerbFault::NOT_STARTED,
+                format!(
+                    "the service speaks version {}, which carries no prompt; {VERB} did not run",
+                    conn.version
+                ),
+            ));
+        }
+        let ask = Ask::Prompt {
+            principal: principal.clone(),
+        };
+        if conn.ask(&ask).await.is_err() {
+            return unknown(format!("{VERB}'s ask was not written whole"));
+        }
+        let mine = |why: String| {
+            let message = format!(
+                "the service's prompt answer {why}; nothing of it was carried (admin-con's fault)"
+            );
+            self.entry("service_malformed", message.clone());
+            Err(fault(VerbFault::FAULT, message))
+        };
+        let mut started = false;
+        loop {
+            // **Each line of a read within `line_wait`**, as the loop's.
+            let line = match tokio::time::timeout(self.line_wait, conn.next_control()).await {
+                Ok(line) => line,
+                Err(_) => {
+                    return unknown(format!(
+                        "the service sent no line of {VERB} within {:?}, and its connection was closed",
+                        self.line_wait
+                    ));
+                }
+            };
+            match line {
+                Ok(Some(ControlLine::Started { .. })) if !started => started = true,
+                Ok(Some(ControlLine::Prompt(PromptAnswer::Kept(header)))) => {
+                    let length = match header.judge() {
+                        Ok(length) => length,
+                        Err(why) => return mine(format!("frames nothing: {why}")),
+                    };
+                    let bytes = match conn.read_bytes(length).await {
+                        Ok(bytes) => bytes,
+                        Err(LineError::Truncated) => {
+                            return mine(format!(
+                                "ended short of the {length} bytes its header names"
+                            ));
+                        }
+                        Err(e) => return mine(format!("carried {e}")),
+                    };
+                    let digest = admin_service::sha256_hex(&bytes);
+                    if digest != header.sha256 {
+                        return mine(format!(
+                            "carried bytes of sha256 {digest}, not the {} its header names",
+                            header.sha256
+                        ));
+                    }
+                    return Ok(PromptRead::Kept {
+                        sha256: header.sha256,
+                        save_point: header.save_point,
+                        bytes,
+                    });
+                }
+                Ok(Some(ControlLine::Prompt(bare))) => {
+                    if let Err(why) = bare.judge_bare() {
+                        return mine(why);
+                    }
+                    return Ok(match bare {
+                        PromptAnswer::None(_) => PromptRead::None,
+                        PromptAnswer::Unkept(u) => PromptRead::Unkept {
+                            sha256: u.unkept.sha256,
+                            save_point: u.unkept.save_point,
+                        },
+                        PromptAnswer::Unknown(u) => PromptRead::Unknown {
+                            save_point: u.unknown.save_point,
+                        },
+                        PromptAnswer::Kept(_) => unreachable!("matched above"),
+                    });
+                }
+                Ok(Some(ControlLine::Ran(ran))) => {
+                    return self.ended(agent, Final::Ran(ran)).map(PromptRead::Refused);
+                }
+                Ok(Some(ControlLine::Fault(f))) => {
+                    return Err(fault(
+                        VerbFault::FAULT,
+                        format!("{VERB} ended with no answer to read: {}", f.detail),
+                    ));
+                }
+                Ok(Some(ControlLine::Refused(refusal)))
+                    if !started && VERB_WORDS.contains(&refusal.word.as_str()) =>
+                {
+                    return Err(self.refused_before_start(VERB, &refusal));
+                }
+                Ok(Some(other)) => {
+                    let message = format!(
+                        "the service sent {other:?} on {VERB}'s connection, not a line of a read"
+                    );
+                    self.entry("service_malformed", message.clone());
+                    return unknown(message);
+                }
+                Ok(None) | Err(LineError::Io(_) | LineError::Truncated) => {
+                    return unknown(format!(
+                        "{VERB}'s connection dropped with the read outstanding"
+                    ));
+                }
+                Err(e) => {
+                    let message = format!("{VERB}'s connection carried {e}");
+                    self.entry("service_malformed", message.clone());
+                    return unknown(message);
+                }
+            }
+        }
+    }
+}
+
 impl Invoker for ServiceInvoker {
     fn attach(&self, entries: &Entries) {
         let _ = self.entries.set(entries.clone());
@@ -1003,7 +1364,48 @@ impl Invoker for ServiceInvoker {
     /// **`gate` is stated where the grants' connection opened at version 3**
     /// (Spec 7.4, the contract's section 8.11), read as `loop` is.
     fn speaks_gate(&self) -> bool {
-        self.version().is_some_and(|v| v >= VERSION)
+        self.version().is_some_and(|v| v >= GATE_VERSION)
+    }
+
+    /// **`prompt` is stated where the grants' connection opened at version
+    /// 4** (Spec 7.4, the contract's section 8.12), read as `loop` is.
+    fn speaks_prompt(&self) -> bool {
+        self.version().is_some_and(|v| v >= PROMPT_VERSION)
+    }
+
+    async fn install_prompt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::install_prompt(self, agent, sha256, bytes, principal).await
+    }
+
+    async fn read_prompt(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<PromptRead, VerbFault> {
+        ServiceInvoker::read_prompt(self, agent, principal).await
+    }
+
+    async fn save_points(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::save_points(self, agent, principal).await
+    }
+
+    async fn restore_named(
+        &self,
+        agent: &str,
+        save_point: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::restore_named(self, agent, save_point, principal).await
     }
 
     async fn gate_request(

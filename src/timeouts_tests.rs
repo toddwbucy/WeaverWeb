@@ -160,15 +160,20 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/relay.rs", "dial", Socket), // the request within a second of the service's open
     ("src/link/relay.rs", "dial", Socket),
     ("src/link/service_invoker.rs", "ask_verb", Socket), // the baseline's run answer
+    ("src/link/service_invoker.rs", "ask_verb", Socket), // each line of a listing, within line_wait
     ("src/link/service_invoker.rs", "poll_once", Socket), // a `run` poll's answer, read
     ("src/link/service_invoker.rs", "read_loop", Socket), // each line of a read, within line_wait
+    ("src/link/service_invoker.rs", "read_prompt", Socket), // each line of a prompt's read, within line_wait
     ("src/link/setup_pull.rs", "fetch", Socket), // a transfer's read, within the stall bound
     ("src/listen.rs", "bounded", Socket),
     ("src/passkeys.rs", "from_config", NotTokio), // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),   // the decision, 202 pending
     ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
     ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
-    ("src/surfaces/loop_page.rs", "reload", Join), // the reload, 202 pending
+    ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
+    ("src/surfaces/prompt_box.rs", "install", Join), // the seed, 202 pending
+    ("src/surfaces/prompt_box.rs", "restore", Join), // the named restore, 202 pending
+    ("src/surfaces/loop_page.rs", "reload", Join),  // the reload, 202 pending
     ("src/surfaces/reading.rs", "verb_shown", Join), // a verb's answer, 202
     ("src/surfaces/reading.rs", "turn_shown", Join), // a turn's answer, 202
 ];

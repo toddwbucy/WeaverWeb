@@ -265,14 +265,14 @@ pub fn gate_said(gate: &Gate) -> String {
 
 /// The steps both asks share, up to the ask: the identity, the session,
 /// the admission, and any grant on the agent, with its refusal record.
-struct Admitted {
-    id: AgentId,
-    asker: Asker,
-    name: String,
-    admission: crate::link::listener::Admission,
+pub(super) struct Admitted {
+    pub(super) id: AgentId,
+    pub(super) asker: Asker,
+    pub(super) name: String,
+    pub(super) admission: crate::link::listener::Admission,
 }
 
-async fn admitted(
+pub(super) async fn admitted(
     store: &Store,
     seams: &Seams,
     headers: &HeaderMap,
@@ -323,7 +323,7 @@ async fn admitted(
 
 /// A refusal before anything was asked, at its own status: no grant as an
 /// unknown agent, and a server's refusal a fault.
-fn refused_answer(refused: &VerbError) -> Option<Response> {
+pub(super) fn refused_answer(refused: &VerbError) -> Option<Response> {
     match refusal_status(refused) {
         StatusCode::NOT_FOUND => Some((StatusCode::NOT_FOUND, NO_SUCH_AGENT).into_response()),
         StatusCode::INTERNAL_SERVER_ERROR => Some(fault(anyhow::anyhow!(

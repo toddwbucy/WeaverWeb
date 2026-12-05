@@ -3,7 +3,7 @@
 //! store-bound ones each run on a database of their own (`fresh_store`),
 //! and every statement that would change a row is rolled back.
 
-use super::identity::{LOOP_LINES, bearer, name_key};
+use super::identity::{LOOP_LINES, PROMPT_LINES, bearer, name_key};
 use super::read::tests::fresh_store;
 
 /// **A name's canonical form folds case, width and composition** (design
@@ -228,7 +228,7 @@ async fn the_admin_role_is_fixed_by_the_store() {
 /// **Migration 0016 widens the seeded `operator` role and no other**
 /// (WeaverAgent's A3.2, the operator's ruling of 2026-10-08): on a fresh
 /// store `operator` carries the three save-point verbs, 0041's two lines
-/// beside them; the migration run again over an `operator` an admin
+/// and 0051's three beside them; the migration run again over an `operator` an admin
 /// narrowed leaves it as it stands, and over 0015's seed written in
 /// another order widens it. The observer is put back to 0015's seed
 /// first, since the vocabulary 0016 states holds no loop line.
@@ -252,8 +252,9 @@ async fn the_seeded_operator_gains_the_save_point_verbs_and_an_edited_one_is_lef
     let s = &fresh.store;
     let operator = s.role("operator").await.unwrap().unwrap();
     assert_eq!(operator.verbs[..9], WIDENED);
-    assert_eq!(operator.verbs[9..], LOOP_LINES);
-    assert_eq!(operator.version, 3);
+    assert_eq!(operator.verbs[9..11], LOOP_LINES);
+    assert_eq!(operator.verbs[11..], PROMPT_LINES);
+    assert_eq!(operator.version, 4);
     sqlx::query("UPDATE role SET verbs = '{show}' WHERE name = 'observer'")
         .execute(&s.pool)
         .await
@@ -272,7 +273,7 @@ async fn the_seeded_operator_gains_the_save_point_verbs_and_an_edited_one_is_lef
         ["show", "turn"],
         "an operator role an admin narrowed was left as it stands"
     );
-    assert_eq!(operator.version, 4);
+    assert_eq!(operator.version, 5);
 
     sqlx::query(
         "UPDATE role SET verbs = '{turn,stop,unload,load,validate,show}', version = version + 1 WHERE name = 'operator'",
@@ -283,16 +284,16 @@ async fn the_seeded_operator_gains_the_save_point_verbs_and_an_edited_one_is_lef
     sqlx::raw_sql(MIGRATION).execute(&s.pool).await.unwrap();
     let operator = s.role("operator").await.unwrap().unwrap();
     assert_eq!(operator.verbs, WIDENED);
-    assert_eq!(operator.version, 6);
+    assert_eq!(operator.version, 7);
 }
 
 /// **Migration 0041 gives the seeded roles the loop's lines and leaves an
 /// edited role as it stands** (Spec 2.13 and 7.4; `weaver-admin-operator-
 /// contract` section 8.9 at WeaverAgent `d18e1ec2`, and the box's role
 /// split, where an operator's rule adds its lines to an observer's): on a
-/// fresh store `observer` carries `show` and `read-loop` at version 2,
-/// `operator` 0016's nine and both lines at version 3, and `admin` is
-/// untouched; its role statements run again over roles an admin wrote
+/// fresh store `observer` carries `show` and `read-loop`, `operator`
+/// 0016's nine and both lines, each with 0051's lines after them and its
+/// version one past 0041's, and `admin` is untouched; its role statements run again over roles an admin wrote
 /// leave them as they stand, and over the seeds written in another order
 /// widen them, each version moving with its verbs. Perturbations: drop
 /// the observer's statement, and a fresh observer carries `show` alone;
@@ -309,11 +310,11 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
     };
     let s = &fresh.store;
     let observer = s.role("observer").await.unwrap().unwrap();
-    assert_eq!(observer.verbs, ["show", "read-loop"]);
-    assert_eq!(observer.version, 2);
+    assert_eq!(observer.verbs[..2], ["show", "read-loop"]);
+    assert_eq!(observer.version, 3);
     let operator = s.role("operator").await.unwrap().unwrap();
     assert_eq!(
-        operator.verbs,
+        operator.verbs[..11],
         [
             "show",
             "validate",
@@ -328,7 +329,7 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
             "read-loop"
         ]
     );
-    assert_eq!(operator.version, 3);
+    assert_eq!(operator.version, 4);
     let admin = s.role("admin").await.unwrap().unwrap();
     assert!(
         admin
@@ -362,13 +363,13 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
         ["show", "validate"],
         "an edited observer is left"
     );
-    assert_eq!(observer.version, 3);
+    assert_eq!(observer.version, 4);
     assert!(
         !operator.verbs.iter().any(|v| v == "install-loop"),
         "an operator an admin narrowed is left: {:?}",
         operator.verbs
     );
-    assert_eq!(operator.version, 4);
+    assert_eq!(operator.version, 5);
 
     sqlx::query("UPDATE role SET verbs = '{show}', version = version + 1 WHERE name = 'observer'")
         .execute(&s.pool)
@@ -387,7 +388,110 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
         s.role("operator").await.unwrap().unwrap(),
     );
     assert_eq!(observer.verbs, ["show", "read-loop"]);
-    assert_eq!(observer.version, 5);
+    assert_eq!(observer.version, 6);
     assert_eq!(operator.verbs[9..], LOOP_LINES);
-    assert_eq!(operator.version, 6);
+    assert_eq!(operator.version, 7);
+}
+
+/// **Migration 0051 gives the seeded roles the prompt's lines and leaves an
+/// edited role as it stands** (Spec 2.13 and 7.5;
+/// `weaver-admin-operator-contract` section 8.12 at WeaverAgent
+/// `b3ab595b`, where an operator's rule grants all three new lines and an
+/// observer's the two reads and never `seed`): on a fresh store `observer`
+/// carries 0041's two and `read-prompt` and `list-save-points` at version 3,
+/// `operator` 0041's eleven and the three at version 4, and `admin` none of
+/// them; its role statements run again over roles an admin wrote leave them
+/// as they stand, and over 0041's seeds written in another order widen
+/// them, each version moving with its verbs.
+///
+/// Perturbations (each measured 2026-12-05): drop the observer's statement,
+/// and a fresh observer carries no prompt line; give the observer `seed`,
+/// and the fresh observer's verbs are named; drop either set comparison,
+/// and an edited role is widened.
+#[tokio::test]
+async fn the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left() {
+    // The role statements alone: the migration's tables stand once.
+    let roles = include_str!("../../migrations/0051_the_prompts_lines.sql")
+        .split("-- **What a seed's first record")
+        .next()
+        .unwrap();
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let observer = s.role("observer").await.unwrap().unwrap();
+    assert_eq!(
+        observer.verbs,
+        ["show", "read-loop", "read-prompt", "list-save-points"]
+    );
+    assert_eq!(observer.version, 3);
+    let operator = s.role("operator").await.unwrap().unwrap();
+    assert_eq!(operator.verbs.len(), 14);
+    assert_eq!(operator.verbs[9..11], LOOP_LINES);
+    assert_eq!(operator.verbs[11..], PROMPT_LINES);
+    assert_eq!(operator.version, 4);
+    let admin = s.role("admin").await.unwrap().unwrap();
+    assert!(
+        admin
+            .verbs
+            .iter()
+            .all(|v| !PROMPT_LINES.contains(&v.as_str())),
+        "{:?}",
+        admin.verbs
+    );
+
+    sqlx::query(
+        "UPDATE role SET verbs = '{show,read-loop,read-prompt}', version = version + 1          WHERE name = 'observer'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE role SET verbs = '{show,validate,load,unload,stop,save-point,restore,force-unload,turn,read-loop}',          version = version + 1 WHERE name = 'operator'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(roles).execute(&s.pool).await.unwrap();
+    let (observer, operator) = (
+        s.role("observer").await.unwrap().unwrap(),
+        s.role("operator").await.unwrap().unwrap(),
+    );
+    assert_eq!(
+        observer.verbs,
+        ["show", "read-loop", "read-prompt"],
+        "an edited observer is left"
+    );
+    assert_eq!(observer.version, 4);
+    assert!(
+        !operator.verbs.iter().any(|v| v == "seed"),
+        "an operator an admin narrowed is left: {:?}",
+        operator.verbs
+    );
+    assert_eq!(operator.version, 5);
+
+    sqlx::query(
+        "UPDATE role SET verbs = '{read-loop,show}', version = version + 1 WHERE name = 'observer'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE role SET verbs = '{read-loop,install-loop,turn,force-unload,restore,save-point,stop,unload,load,validate,show}',          version = version + 1 WHERE name = 'operator'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(roles).execute(&s.pool).await.unwrap();
+    let (observer, operator) = (
+        s.role("observer").await.unwrap().unwrap(),
+        s.role("operator").await.unwrap().unwrap(),
+    );
+    assert_eq!(
+        observer.verbs,
+        ["show", "read-loop", "read-prompt", "list-save-points"]
+    );
+    assert_eq!(observer.version, 6);
+    assert_eq!(operator.verbs[11..], PROMPT_LINES);
+    assert_eq!(operator.version, 7);
 }

@@ -6108,6 +6108,12 @@ prompt's text.
   installed. The next load seats none."; a prompt held whose text is not kept, with its digest
   and save point, which a new prompt replaces; a save point that does not say. A refusal or a
   fault of the read is one line in admin's words.
+- **The box reads on every load, a choice** (the Planner's ruling of 2026-12-05): the box's
+  truth is the agent's answer, and a Read button would add a step for the operator, so each
+  view of the box asks two audited reads, `read-prompt` and `list-save-points`, each its
+  first record and its outcome. If the audit grows too fast for that, the way out is a Read
+  button, as the loop's Read back is (section 7.4), with the box drawn empty until it is
+  pressed.
 - **Install prompt** (`POST /agents/{agent}/loop/prompt`, one field `prompt`, once) checks the
   text by `admin_service::check_prompt` before any record, so a prompt the rule refuses is
   never asked; the Planner's sentences of 2026-12-05 say why: "At most 32,768 bytes." beside

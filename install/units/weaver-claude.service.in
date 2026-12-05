@@ -21,6 +21,12 @@
 # weaver-claude's read alone. Where the drafts folder already holds drafts,
 # the install gives each file and folder the group and the group's read, and
 # each folder the setgid bit.
+#
+# The project's source copies, @SOURCE_COPIES@, are read-only to the unit
+# whatever else the system allows, so a command of Claude Code's never
+# writes one; the install names each copy, `-` before it where it may be
+# absent, and nothing where it keeps none. The addresses allowed never
+# change with Claude Code's settings.
 [Unit]
 Description=WeaverWeb weaver-claude, Claude Code beside the console
 Wants=network-online.target
@@ -39,6 +45,7 @@ RestartSec=5
 
 ProtectSystem=strict
 ReadWritePaths=@DRAFTS@ @CLAUDE_STATE@ @CLAUDE_SOCKET_DIR@
+ReadOnlyPaths=@SOURCE_COPIES@
 ProtectHome=yes
 TemporaryFileSystem=@HIDDEN_STATE@
 InaccessiblePaths=@SERVER_PRIVATE@

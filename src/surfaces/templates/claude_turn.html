@@ -19,6 +19,9 @@
     {%- endif %}
     <pre>{{ message }}</pre>
     <p class="note read">{{ when }}</p>
+    {%- if !provenance.is_empty() %}
+    <p class="note read">{{ provenance }}</p>
+    {%- endif %}
   </div>
   <b>Claude Code</b>
   <div>

@@ -35,7 +35,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 
-use crate::claude::asks::{Answer, Ask, ConsoleAsk, Context, TestAsk};
+use crate::claude::asks::{Answer, Ask, ConsoleAsk, Context, ProvenanceAnswer, TestAsk};
 use crate::claude::client::Client;
 use crate::claude::credential::Kind;
 use crate::claude::{run, service, tester};
@@ -93,6 +93,7 @@ pub fn mark_mounted() {
 
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
+        .merge(super::app_prompt::routes(seams.clone()))
         .merge(super::claude_conversation::routes(seams.clone()))
         .merge(super::loop_draft::routes(seams.clone()))
         .merge(super::loop_object::routes(seams.clone()))
@@ -207,6 +208,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
         }
         ConsoleAsk::Claude(
             Ask::Missing { .. }
+            | Ask::Memory { .. }
             | Ask::CredentialCheck
             | Ask::CredentialClear
             | Ask::CredentialStatus,
@@ -285,11 +287,19 @@ pub(crate) async fn asked_then(
     // **The session is the server's** (Spec 2.16): a send names none of
     // its own; a turn's is the agent's conversation's, filled in below.
     if let ConsoleAsk::Claude(Ask::Send {
-        session, continues, ..
+        session,
+        continues,
+        app_prompt,
+        mode,
+        ..
     }) = &mut ask
     {
         *session = None;
         *continues = false;
+        // **The app prompt and the mode are the store's**, filled below: a
+        // post names neither of its own.
+        *app_prompt = None;
+        *mode = crate::claude::config::Mode::App;
     }
     // The line the service reads is at most its request bound, newline
     // included.
@@ -326,10 +336,45 @@ pub(crate) async fn asked_then(
         // latest session, begun or continued, before any record. An agent
         // not in the register is answered as unknown.
         let mut ask = ask;
-        let turn = match turn_of(&store, &mut ask).await {
-            Ok(turn) => turn,
-            Err(answer) => return answer,
+        // **Every send carries the mode in use at its start and that mode's
+        // app prompt in use then** (Spec 2.16), the console's switch,
+        // whatever a post named, both read in one statement, so a switch or
+        // an edit while the send waits never pairs one mode with another
+        // moment's text. Read for a send alone: no other ask, `stop` among
+        // them, waits for or fails on it.
+        let start = match &ask {
+            ConsoleAsk::Claude(Ask::Send { .. }) => match store.claude_send_start().await {
+                Ok(start) => Some(start),
+                Err(e) => return fault(e),
+            },
+            _ => None,
         };
+        let mut turn = match &start {
+            Some((mode, _)) => match turn_of(&store, &mut ask, *mode).await {
+                Ok(turn) => turn,
+                Err(answer) => return answer,
+            },
+            None => None,
+        };
+        // **Every send carries its mode's app prompt in use at its start**
+        // (Spec 2.16): its text in the ask, never on the command line, and
+        // its digest on the turn where the send is one. Measured with the
+        // line below, so a text at its bound still fits the service's.
+        if let (
+            Some((mode, in_use)),
+            ConsoleAsk::Claude(Ask::Send {
+                app_prompt,
+                mode: sent,
+                ..
+            }),
+        ) = (start, &mut ask)
+        {
+            if let Some((_, turn)) = &mut turn {
+                turn.app_prompt_sha256 = Some(in_use.sha256);
+            }
+            *app_prompt = Some(in_use.text);
+            *sent = mode;
+        }
         if let Some(bytes) = serde_json::to_vec(&ask)
             .ok()
             .map(|line| line.len() + 1)
@@ -391,7 +436,7 @@ pub(crate) async fn asked_then(
             // **A run not of its shape is no readable answer**: the service
             // may have started a run, so, as for an ask sent and given no
             // readable answer, no outcome is written.
-            Answer::Sent { run } if !is_run_id(run) => {
+            Answer::Sent { run, .. } if !is_run_id(run) => {
                 tracing::error!(
                     %action,
                     "Claude Code's service answered a send with a run not of its shape, its outcome unknown and {first} left with none"
@@ -402,16 +447,35 @@ pub(crate) async fn asked_then(
                 )
                     .into_response();
             }
-            Answer::Sent { run } => Some(run.as_str()),
+            Answer::Sent { run, .. } => Some(run.as_str()),
             _ => None,
         };
+        // **What the run knew lands on its turn** (Spec 2.16, migrations
+        // `0055` and `0058`), where it decodes, is of its shape and is of
+        // the mode the turn was sent in; otherwise the turn records none and
+        // says it was not readable, and the run stands.
+        if let (Answer::Sent { provenance, .. }, Some((_, turn))) = (&answer, &mut turn) {
+            (turn.provenance, turn.provenance_unreadable) = match provenance {
+                Some(ProvenanceAnswer::Read(p)) if p.checked() && p.mode == turn.mode => {
+                    (Some(p.clone()), false)
+                }
+                Some(_) => {
+                    tracing::warn!(
+                        %action,
+                        "weaver-claude's provenance was not readable, not of its shape or not of its mode, so the turn records none"
+                    );
+                    (None, true)
+                }
+                None => (None, false),
+            };
+        }
         if let Answer::Refused { word, .. } = &answer {
             failed(&store, &first).await;
             // **A session Claude Code lost**: the conversation's next one
             // is opened, so the next turn begins it; the transcript stands.
             if let (Some((agent, turn)), "session_lost") = (&turn, word.as_str())
                 && let Err(e) = store
-                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal)
+                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal, turn.mode)
                     .await
             {
                 // **No next session is promised that was not opened**: the
@@ -478,11 +542,14 @@ pub(crate) async fn asked_then(
 
 /// **The turn a send naming an agent is**, its conversation opened at its
 /// first, and the send given the conversation's latest session: begun
-/// where no turn has run in it, continued where one has. `None` for any
-/// other ask; an agent not in the register answers 404.
+/// where no turn has run in it, continued where one has in `mode`, and the
+/// next begun where the latest ran in the other mode (Spec 2.16), so a run
+/// never carries the other mode's context. `None` for any other ask; an
+/// agent not in the register answers 404.
 async fn turn_of(
     store: &Store,
     ask: &mut ConsoleAsk,
+    mode: crate::claude::config::Mode,
 ) -> Result<Option<(AgentId, TurnRow)>, Response> {
     let ConsoleAsk::Claude(Ask::Send {
         agent: Some(agent),
@@ -505,6 +572,18 @@ async fn turn_of(
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
     };
+    // **A send resumes the latest session only in that session's mode**
+    // (Spec 2.16): where the session is of another mode, or of none known,
+    // a fresh one is drawn here and opened in the commit of the turn that
+    // runs in it, so a send the service refuses opens none; the transcript
+    // stands.
+    let (ordinal, opens) = match conversation.mode {
+        Some(recorded) if recorded == mode => (conversation.ordinal, None),
+        _ => (
+            conversation.ordinal + 1,
+            Some(crate::store::claude_conversation::draw_session()),
+        ),
+    };
     // **A turn waits for the last turn's tests**: one sent while a draft
     // pair the last turn wrote awaits its test would run without its
     // result and could rewrite the files before they are tested.
@@ -518,8 +597,16 @@ async fn turn_of(
     if let Some(awaited) = awaited {
         return Err((StatusCode::CONFLICT, tests_running(&awaited)).into_response());
     }
-    *session = Some(conversation.session.clone());
-    *continues = conversation.continues;
+    match &opens {
+        Some(fresh) => {
+            *session = Some(fresh.clone());
+            *continues = false;
+        }
+        None => {
+            session.clone_from(&conversation.session);
+            *continues = conversation.continues;
+        }
+    }
     // **The tests after the last turn ride with this one** (child 5d), each
     // a named text after the person's own context, within the room the
     // person's context leaves in the run's bound, the last cut to its tail.
@@ -546,8 +633,13 @@ async fn turn_of(
         TurnRow {
             turn_id: draw_turn_id(),
             conversation_id: conversation.conversation_id,
-            ordinal: conversation.ordinal,
+            ordinal,
             chip: super::claude_code_pages::chip_of(context),
+            app_prompt_sha256: None,
+            mode,
+            opens,
+            provenance: None,
+            provenance_unreadable: false,
         },
     )))
 }

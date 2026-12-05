@@ -148,6 +148,10 @@ pub enum Target<'a> {
     /// A move on the Loop page's board, by its row's own identity (`bp-`),
     /// for the move (Spec 6.3, migration `0050`).
     Place(&'a str),
+    /// A turn of an agent's conversation with Claude Code, by its own
+    /// identity (`ct-`), for the server's follow of it (Spec 2.16,
+    /// migration `0052`).
+    Turn(&'a str),
 }
 
 impl Target<'_> {
@@ -170,6 +174,7 @@ impl Target<'_> {
             Target::Object(_) => "object",
             Target::Sketch(_) => "sketch",
             Target::Place(_) => "place",
+            Target::Turn(_) => "turn",
         }
     }
 
@@ -190,7 +195,8 @@ impl Target<'_> {
             | Target::Loop(id)
             | Target::Object(id)
             | Target::Sketch(id)
-            | Target::Place(id) => Some(id),
+            | Target::Place(id)
+            | Target::Turn(id) => Some(id),
         }
     }
 }
@@ -444,6 +450,27 @@ impl Store {
         let id: String = sqlx::query_scalar(OUTCOME)
             .bind(first)
             .bind("ok")
+            .fetch_optional(&mut *conn)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("{first} is not a first record"))?;
+        Ok(id)
+    }
+
+    /// **A `failed` outcome, inside the act's own transaction**, under the
+    /// record's outcome lock as [`crate::store::commit`] takes it: for an act
+    /// whose end is itself a failure, written with the row that says so.
+    pub async fn audit_failed_in(
+        conn: &mut sqlx::PgConnection,
+        first: &str,
+    ) -> anyhow::Result<String> {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+            .bind(crate::store::commit::OUTCOME_LOCK_CLASS)
+            .bind(first)
+            .execute(&mut *conn)
+            .await?;
+        let id: String = sqlx::query_scalar(OUTCOME)
+            .bind(first)
+            .bind("failed")
             .fetch_optional(&mut *conn)
             .await?
             .ok_or_else(|| anyhow::anyhow!("{first} is not a first record"))?;

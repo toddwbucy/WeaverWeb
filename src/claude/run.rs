@@ -11,6 +11,7 @@
 //! number is held while any member stands, so it names no other group.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,8 +22,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, watch};
 
-use super::asks::{Answer, Context, Primitive, Refusal, RunState, Written};
-use super::config::ClaudeConfig;
+use super::asks::{Answer, Context, Credential, Primitive, Refusal, RunState, Written};
+use super::config::{ClaudeConfig, Tools};
 use super::credential::{self, Checked, Kind, Outcome, Secret, Status, Store, Stored};
 use super::drafts;
 
@@ -46,6 +47,21 @@ pub const RUNS_KEPT: usize = 16;
 pub const MISSING_FILE: &str = "missing.json";
 /// Claude Code's own config folder, in the state folder.
 pub const CONFIG_DIR: &str = "claude-config";
+/// **Where Claude Code keeps its sessions** in its config folder: one
+/// folder per working folder, each session a `<uuid>.jsonl` file in it.
+/// Claude Code's own layout, read to say a session is gone before a
+/// `--resume` that would fail.
+pub const SESSIONS_DIR: &str = "projects";
+/// The longest event line kept; a longer one is read and let go.
+pub const EVENT_LINE_BOUND: usize = 256 << 10;
+/// The events a run keeps, by count and by bytes.
+pub const EVENTS_KEPT: usize = 4096;
+pub const EVENTS_KEPT_BYTES: usize = 4 << 20;
+/// The most of a run's events one `run` answers, in bytes, past the first.
+pub const EVENTS_ANSWERED: usize = 1 << 20;
+/// How long the stream's read is given past the run's end, before it is
+/// let go: a process outside the group holding the pipe never holds it.
+pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 
 /// The run's fixed prompt; the message and its context follow on standard
 /// input. It names the loop contract's version the drafts are written for,
@@ -60,34 +76,94 @@ pub const RUN_PROMPT: &str = "The task and its context are on standard input. Wo
 /// stands ([`drafts::planted`]).
 pub const PLANTED: &[&str] = &[".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
 
-/// **A run's command after the program, a constant**: print mode; safe
-/// mode, which loads no hook, MCP server, memory file, skill or plugin and
-/// leaves the credential and the built-in tools as they are; the user's
-/// settings alone, never the working folder's; no MCP configuration but
-/// one named here, and none is; the built-in tools restricted to reading
-/// and writing files; writes pre-approved under the working folder alone,
-/// and denied to its settings, MCP and memory files; every MCP tool and
-/// every other call denied; JSON out. Nothing of an ask enters it. Not
+/// **The denials both modes carry**: every MCP tool, WebFetch, and every
+/// write to the working folder's settings, MCP and memory files.
+pub const DENIED: &str = "mcp__*,WebFetch,Edit(./.claude/**),Write(./.claude/**),\
+     Edit(./.mcp.json),Write(./.mcp.json),Edit(./CLAUDE.md),Write(./CLAUDE.md),\
+     Edit(./CLAUDE.local.md),Write(./CLAUDE.local.md)";
+
+/// Contained: the built-in tools restricted to reading and writing files,
+/// writes pre-approved under the working folder alone.
+pub const CONTAINED_TOOLS: &str = "Read,Edit,Write";
+pub const CONTAINED_ALLOWED: &str = "Edit(./**),Write(./**)";
+/// Development: Claude Code's built-in tools, and the calls pre-approved on
+/// an explicit list, since `dontAsk` denies every call not on it: commands,
+/// reading and search, the task list, and writes under the working folder.
+/// WebFetch is on neither list, and denied in both.
+pub const DEVELOPMENT_TOOLS: &str = "default";
+pub const DEVELOPMENT_ALLOWED: &str =
+    "Bash,Read,Glob,Grep,WebSearch,TodoWrite,Edit(./**),Write(./**)";
+
+/// **The session's argument**: a new session begun under the identity the
+/// server minted, or one Claude Code holds resumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session<'a> {
+    Begin(&'a str),
+    Resume(&'a str),
+}
+
+/// **A run's command after the program** (Spec 8.4): print mode with the
+/// fixed prompt; safe mode, which loads no hook, MCP server, memory file,
+/// skill or plugin and leaves the credential and the built-in tools as
+/// they are; the user's settings alone, never the working folder's; no MCP
+/// configuration but one named here, and none is; the mode's two tool
+/// arguments; [`DENIED`]; every other call denied; the stream of events out;
+/// and the session's argument. Nothing of an ask enters it but the
+/// session's identity, and only once [`is_session`] holds of it. Not
 /// `--bare`, which reads no long-lived token.
-pub const RUN_ARGS: &[&str] = &[
-    "-p",
-    RUN_PROMPT,
-    "--safe-mode",
-    "--setting-sources",
-    "user",
-    "--strict-mcp-config",
-    "--tools",
-    "Read,Edit,Write",
-    "--allowedTools",
-    "Edit(./**),Write(./**)",
-    "--disallowedTools",
-    "mcp__*,Edit(./.claude/**),Write(./.claude/**),Edit(./.mcp.json),Write(./.mcp.json),\
-     Edit(./CLAUDE.md),Write(./CLAUDE.md),Edit(./CLAUDE.local.md),Write(./CLAUDE.local.md)",
-    "--permission-mode",
-    "dontAsk",
-    "--output-format",
-    "json",
-];
+pub fn run_args(tools: Tools, session: Option<Session<'_>>) -> Vec<String> {
+    let (tools, allowed) = match tools {
+        Tools::Contained => (CONTAINED_TOOLS, CONTAINED_ALLOWED),
+        Tools::Development => (DEVELOPMENT_TOOLS, DEVELOPMENT_ALLOWED),
+    };
+    let mut args: Vec<String> = [
+        "-p",
+        RUN_PROMPT,
+        "--safe-mode",
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
+        "--tools",
+        tools,
+        "--allowedTools",
+        allowed,
+        "--disallowedTools",
+        DENIED,
+        "--permission-mode",
+        "dontAsk",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    .iter()
+    .map(|a| (*a).to_owned())
+    .collect();
+    match session {
+        Some(Session::Begin(id)) => args.extend(["--session-id".to_owned(), id.to_owned()]),
+        Some(Session::Resume(id)) => args.extend(["--resume".to_owned(), id.to_owned()]),
+        None => {}
+    }
+    args
+}
+
+/// **Whether `id` is a session's identity**: a UUID in its hyphenated
+/// lowercase form, and nothing else, since it enters the command line.
+pub fn is_session(id: &str) -> bool {
+    uuid::Uuid::try_parse(id).is_ok_and(|u| u.hyphenated().to_string() == id)
+}
+
+/// **Whether Claude Code holds the session `id`**: its file stands, a
+/// regular file, in one of the sessions' folders of its config folder.
+fn session_stands(state: &Path, id: &str) -> bool {
+    let Ok(folders) = std::fs::read_dir(state.join(CONFIG_DIR).join(SESSIONS_DIR)) else {
+        return false;
+    };
+    let name = format!("{id}.jsonl");
+    folders.flatten().take(4096).any(|folder| {
+        folder.file_type().is_ok_and(|t| t.is_dir())
+            && std::fs::symlink_metadata(folder.path().join(&name)).is_ok_and(|m| m.is_file())
+    })
+}
 
 /// The token's check: one turn with no tool, under the run's safe mode and
 /// settings, which spends one turn of the subscription. With no tool to
@@ -143,6 +219,34 @@ struct Record {
     state: RunState,
     exit: Option<i32>,
     files: Vec<Written>,
+    events: Arc<Mutex<Events>>,
+}
+
+/// **A run's events**, each with its length, as the stream wrote them, and
+/// the count let go.
+#[derive(Debug, Default)]
+struct Events {
+    kept: Vec<(serde_json::Value, usize)>,
+    bytes: usize,
+    dropped: u64,
+}
+
+impl Events {
+    /// One line of the stream: kept where it is a JSON object within the
+    /// run's bounds, otherwise counted; an empty line is neither.
+    fn line(&mut self, line: &[u8]) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return;
+        }
+        let fits = self.kept.len() < EVENTS_KEPT && self.bytes + line.len() <= EVENTS_KEPT_BYTES;
+        match serde_json::from_slice::<serde_json::Value>(line) {
+            Ok(event) if event.is_object() && fits => {
+                self.bytes += line.len();
+                self.kept.push((event, line.len()));
+            }
+            _ => self.dropped += 1,
+        }
+    }
 }
 
 /// The run in flight.
@@ -253,25 +357,60 @@ impl Runner {
         Ok(body)
     }
 
+    /// **The folder an ask works in**: the drafts folder, or the agent's
+    /// folder in it, made where `make` holds; refused `not_found` where it
+    /// is missing and not made.
+    fn folder(&self, agent: Option<&str>, make: bool) -> Result<PathBuf, Refusal> {
+        let Some(agent) = agent else {
+            return Ok(self.cfg.drafts.clone());
+        };
+        drafts::agent_folder(&self.cfg.drafts, agent, make)?
+            .ok_or_else(|| Refusal::new("not_found", "no drafts folder stands for that agent"))
+    }
+
     /// **`send`**: a run begun, its identity answered at once. Refused
     /// `busy` while one runs, `not_set` with no credential, `too_large`
-    /// past a bound.
-    pub fn send(self: &Arc<Self>, message: &str, context: &[Context]) -> Result<String, Refusal> {
-        let body = self.body(message, context)?;
-        if let Some(name) = drafts::planted(&self.cfg.drafts, PLANTED)? {
-            return Err(Refusal::new(
-                "planted",
-                format!(
-                    "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
-                ),
-            ));
+    /// past a bound, `planted` while a file Claude Code would read stands,
+    /// `malformed` for a session not of its shape, and `session_lost` for a
+    /// session named as continuing that Claude Code no longer holds.
+    pub fn send(self: &Arc<Self>, turn: Turn<'_>) -> Result<String, Refusal> {
+        let body = self.body(turn.message, turn.context)?;
+        let folder = self.folder(turn.agent, true)?;
+        for at in [&self.cfg.drafts, &folder] {
+            if let Some(name) = drafts::planted(at, PLANTED)? {
+                return Err(Refusal::new(
+                    "planted",
+                    format!(
+                        "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
+                    ),
+                ));
+            }
         }
+        let session = match turn.session {
+            None => None,
+            Some(id) if !is_session(id) => {
+                return Err(Refusal::new(
+                    "malformed",
+                    "a session is named by a UUID in its hyphenated lowercase form",
+                ));
+            }
+            Some(id) if session_stands(&self.cfg.state, id) => Some(Session::Resume(id)),
+            Some(_) if turn.continues => {
+                return Err(Refusal::new(
+                    "session_lost",
+                    "Claude Code no longer holds the session, so the earlier turns are not in its memory",
+                ));
+            }
+            Some(id) => Some(Session::Begin(id)),
+        };
+        let args = run_args(self.cfg.tools, session);
         let stored = self.stored()?;
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).map_err(|e| Refusal::new("failed", e.to_string()))?;
         let id = format!("cr-{}", drafts::hex(&nonce));
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ended_tx, ended_rx) = watch::channel(false);
+        let events = Arc::new(Mutex::new(Events::default()));
         {
             let mut inner = self.inner();
             if inner.current.is_some() {
@@ -290,6 +429,7 @@ impl Runner {
                 state: RunState::Running,
                 exit: None,
                 files: Vec::new(),
+                events: Arc::clone(&events),
             });
             while inner.runs.len() > RUNS_KEPT {
                 inner.runs.pop_front();
@@ -299,7 +439,18 @@ impl Runner {
         let runner = Arc::clone(self);
         let run = id.clone();
         tokio::spawn(async move {
-            let (state, exit, files) = runner.drive(stored, body, stop_rx).await;
+            let (state, exit, files) = runner
+                .drive(
+                    stored,
+                    body,
+                    stop_rx,
+                    Ran {
+                        folder,
+                        args,
+                        events,
+                    },
+                )
+                .await;
             {
                 let mut inner = runner.inner();
                 if let Some(record) = inner.runs.iter_mut().find(|r| r.id == run) {
@@ -321,17 +472,24 @@ impl Runner {
         stored: Stored,
         body: Vec<u8>,
         stop: oneshot::Receiver<()>,
+        ran: Ran,
     ) -> (RunState, Option<i32>, Vec<Written>) {
-        let root = self.cfg.drafts.clone();
+        let Ran {
+            folder,
+            args,
+            events,
+        } = ran;
+        let root = folder.clone();
         let before = tokio::task::spawn_blocking(move || drafts::listing(&root))
             .await
             .unwrap_or_default();
         let mut child = match spawn(
             &self.cfg,
+            &folder,
             stored.kind,
             &stored.value,
-            RUN_ARGS,
-            [Stdio::piped(), Stdio::null(), Stdio::null()],
+            &args,
+            [Stdio::piped(), Stdio::piped(), Stdio::null()],
         ) {
             Ok(child) => child,
             Err(e) => {
@@ -347,7 +505,20 @@ impl Runner {
                 let _ = stdin.shutdown().await;
             });
         }
+        let mut reading = child
+            .stdout
+            .take()
+            .map(|out| tokio::spawn(read_events(out, events)));
         let end = self.ended(&mut child, Some(stop), self.bounds.run).await;
+        // **The stream read to its end**, which the group's end brings;
+        // a process that left the group and holds the pipe is let go.
+        if let Some(reading) = reading.as_mut()
+            && tokio::time::timeout(OUTPUT_DRAIN, &mut *reading)
+                .await
+                .is_err()
+        {
+            reading.abort();
+        }
         let (state, exit) = match end {
             End::Exited(Some(0)) => (RunState::Done, Some(0)),
             End::Exited(code) => (RunState::Failed, code),
@@ -355,8 +526,7 @@ impl Runner {
             End::Stopped => (RunState::Stopped, None),
             End::Lost => (RunState::Failed, None),
         };
-        let root = self.cfg.drafts.clone();
-        let files = tokio::task::spawn_blocking(move || drafts::written(&root, &before))
+        let files = tokio::task::spawn_blocking(move || drafts::written(&folder, &before))
             .await
             .unwrap_or_default();
         (state, exit, files)
@@ -397,15 +567,16 @@ impl Runner {
         end_group(child, group, self.bounds.stop_grace).await;
     }
 
-    /// **`run`**: a kept run's state and what it wrote.
-    pub fn record(&self, id: &str) -> Result<Answer, Refusal> {
+    /// **`run`**: a kept run's state, what it wrote, and its events after
+    /// the first `since`.
+    pub fn record(&self, id: &str, since: u64) -> Result<Answer, Refusal> {
         let inner = self.inner();
         let record = inner
             .runs
             .iter()
             .find(|r| r.id == id)
             .ok_or_else(|| Refusal::new("unknown_run", "no run of that identity is kept"))?;
-        Ok(answer_of(record))
+        Ok(answer_of(record, since))
     }
 
     /// **`stop`**: the run in flight ended, answered once it has; a run
@@ -436,7 +607,7 @@ impl Runner {
                 () = tokio::time::sleep(self.bounds.stop_grace + Duration::from_secs(5)) => {}
             }
         }
-        self.record(id)
+        self.record(id, 0)
     }
 
     /// The run in flight, stopped, for the service's own end.
@@ -447,9 +618,10 @@ impl Runner {
         }
     }
 
-    /// **`read`**: one file of the drafts folder.
-    pub async fn read(&self, path: String) -> Result<Answer, Refusal> {
-        let root = self.cfg.drafts.clone();
+    /// **`read`**: one file of the drafts folder, or of the agent's
+    /// folder in it.
+    pub async fn read(&self, path: String, agent: Option<&str>) -> Result<Answer, Refusal> {
+        let root = self.folder(agent, false)?;
         let rel = path.clone();
         let bytes = tokio::task::spawn_blocking(move || drafts::read(&root, &rel, READ_BOUND))
             .await
@@ -464,13 +636,13 @@ impl Runner {
     /// **`missing`**: the report the last run wrote, read against its shape
     /// (Spec 2.16): `not_written` where none stands, `unreadable` where it is
     /// not of its shape, never an empty list for either.
-    pub async fn missing(&self) -> Result<Answer, Refusal> {
+    pub async fn missing(&self, agent: Option<&str>) -> Result<Answer, Refusal> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Report {
             missing: Vec<Primitive>,
         }
-        let root = self.cfg.drafts.clone();
+        let root = self.folder(agent, false)?;
         let read =
             tokio::task::spawn_blocking(move || drafts::read(&root, MISSING_FILE, MISSING_BOUND))
                 .await
@@ -532,7 +704,15 @@ impl Runner {
 
     /// **`credential_status`**.
     pub fn status(&self) -> Answer {
-        Answer::Credential(self.store.status_at(Utc::now()))
+        self.credential(self.store.status_at(Utc::now()))
+    }
+
+    /// The credential's answer: `status` and the service's tools mode.
+    fn credential(&self, status: Status) -> Answer {
+        Answer::Credential(Credential {
+            status,
+            tools: self.cfg.tools,
+        })
     }
 
     /// **`credential_check`** (Spec 2.16): a key by a token count, a token
@@ -542,7 +722,7 @@ impl Runner {
         let _held = self.credential.lock().await;
         let stored = match self.stored() {
             Ok(stored) => stored,
-            Err(r) if r.word == "not_set" => return Ok(Answer::Credential(Status::NotSet)),
+            Err(r) if r.word == "not_set" => return Ok(self.credential(Status::NotSet)),
             Err(r) => return Err(r),
         };
         let outcome = match stored.kind {
@@ -586,6 +766,7 @@ impl Runner {
     async fn one_turn(&self, stored: &Stored) -> Outcome {
         let mut child = match spawn(
             &self.cfg,
+            &self.cfg.drafts,
             stored.kind,
             &stored.value,
             CHECK_ARGS,
@@ -625,15 +806,109 @@ impl Runner {
     }
 }
 
-/// A run's answer.
-fn answer_of(record: &Record) -> Answer {
+/// **A run's answer**, its events after the first `since`: at most
+/// [`EVENTS_ANSWERED`] bytes of them past the first, so an answer stays
+/// within the client's line.
+fn answer_of(record: &Record, since: u64) -> Answer {
+    let events = record.events.lock().unwrap_or_else(|e| e.into_inner());
+    let from = usize::try_from(since)
+        .unwrap_or(usize::MAX)
+        .min(events.kept.len());
+    let mut answered = Vec::new();
+    let mut used = 0usize;
+    for (event, len) in &events.kept[from..] {
+        if !answered.is_empty() && used + len > EVENTS_ANSWERED {
+            break;
+        }
+        used += len;
+        answered.push(event.clone());
+    }
     Answer::Run {
         run: record.id.clone(),
         state: record.state,
         exit: record.exit,
         files: record.files.clone(),
         prompt_sha256: Some(super::fixtures::sha256(RUN_PROMPT.as_bytes())),
+        events_next: (from + answered.len()) as u64,
+        events: answered,
+        events_dropped: events.dropped,
     }
+}
+
+/// **A turn as `send` asks it.**
+#[derive(Debug, Clone, Copy)]
+pub struct Turn<'a> {
+    pub message: &'a str,
+    pub context: &'a [Context],
+    pub agent: Option<&'a str>,
+    pub session: Option<&'a str>,
+    pub continues: bool,
+}
+
+/// What a run is given beside its credential and body: its folder, its
+/// command and where its events are kept.
+struct Ran {
+    folder: PathBuf,
+    args: Vec<String>,
+    events: Arc<Mutex<Events>>,
+}
+
+/// **Claude Code's stream read**, one event a line, each line at most
+/// [`EVENT_LINE_BOUND`] bytes: a longer one is read to its newline and
+/// counted as let go, so the child never blocks on a full pipe.
+async fn read_events(mut out: impl tokio::io::AsyncRead + Unpin, events: Arc<Mutex<Events>>) {
+    let mut buf = vec![0u8; 64 << 10];
+    let mut line = Vec::new();
+    let mut over = false;
+    let take = |line: &[u8], over: bool| {
+        let mut events = events.lock().unwrap_or_else(|e| e.into_inner());
+        if over {
+            events.dropped += 1;
+        } else {
+            events.line(line);
+        }
+    };
+    loop {
+        let n = match out.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let mut rest = &buf[..n];
+        while let Some(at) = rest.iter().position(|b| *b == b'\n') {
+            let over_now = over || line.len() + at > EVENT_LINE_BOUND;
+            if !over_now {
+                line.extend_from_slice(&rest[..at]);
+            }
+            take(&line, over_now);
+            line.clear();
+            over = false;
+            rest = &rest[at + 1..];
+        }
+        if !over && line.len() + rest.len() > EVENT_LINE_BOUND {
+            over = true;
+            line.clear();
+        } else if !over {
+            line.extend_from_slice(rest);
+        }
+    }
+    if over || !line.is_empty() {
+        take(&line, over);
+    }
+}
+
+/// **The events a stream yields**, kept and let go, read as a run's are:
+/// the tests' way to the reader with reads of their own choosing.
+#[cfg(test)]
+pub(crate) async fn events_read(
+    out: impl tokio::io::AsyncRead + Unpin,
+) -> (Vec<serde_json::Value>, u64) {
+    let events = Arc::new(Mutex::new(Events::default()));
+    read_events(out, events.clone()).await;
+    let events = events.lock().unwrap_or_else(|e| e.into_inner());
+    (
+        events.kept.iter().map(|(event, _)| event.clone()).collect(),
+        events.dropped,
+    )
 }
 
 /// At most [`OUTPUT_KEPT`] bytes of a stream kept, the rest read and let go,
@@ -696,15 +971,16 @@ fn group_stands(group: libc::pid_t) -> bool {
     sent == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// **Claude Code spawned**: `args` after the program, in the drafts folder,
+/// **Claude Code spawned**: `args` after the program, in `folder`,
 /// the environment cleared and built from the config and the one credential,
 /// in a process group of its own, its standard input, output and error as
 /// given.
 fn spawn(
     cfg: &ClaudeConfig,
+    folder: &Path,
     kind: Kind,
     value: &Secret,
-    args: &[&str],
+    args: &[impl AsRef<std::ffi::OsStr>],
     [stdin, out, err]: [Stdio; 3],
 ) -> std::io::Result<Child> {
     #[cfg(test)]
@@ -721,7 +997,7 @@ fn spawn(
     }
     Command::new(&cfg.claude)
         .args(args)
-        .current_dir(&cfg.drafts)
+        .current_dir(folder)
         .env_clear()
         .env("PATH", &cfg.path)
         .env("HOME", &cfg.state)

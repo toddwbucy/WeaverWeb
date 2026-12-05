@@ -73,7 +73,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/claude/client.rs", "ask", Socket), // the ask's line, the connection dropped past it
     ("src/claude/client.rs", "ask", Socket), // the answer's line, the connection dropped past it
     ("src/claude/credential.rs", "check_key", Reads), // the API key's token count, which writes nothing
-    ("src/claude/service.rs", "read_ask", Socket),    // an ask's line, the connection ended past it
+    ("src/claude/run.rs", "drive", Reads), // the stream's read past the run's end, dropped at the bound
+    ("src/claude/service.rs", "read_ask", Socket), // an ask's line, the connection ended past it
     ("src/claude/service.rs", "write_answer", Socket), // an answer's line, the connection ended past it
     ("src/claude/tester.rs", "run", Reads), // the output's read past the test's end, dropped at the bound
     ("src/claude/tester.rs", "python_version", Reads), // the Python's version, the child killed past it

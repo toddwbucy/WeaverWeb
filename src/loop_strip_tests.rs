@@ -2,13 +2,14 @@
 //!
 //! **Claude Code's strip on the Loop page** (Spec 2.16 and 6.3; act J4):
 //! the grid's bottom strip, two tabs that are plain links carrying the
-//! query member `strip`. Claude Code's tab, where the switch is on and for
-//! a person holding the admin grant, holds the composer and two rows, the
-//! run and the drafts folder, its five forms posting to Claude Code's own
-//! routes; with the switch off it says so, and for any other person it
-//! says why, with no form. A page's load asks nothing, every answer lands
-//! in a row the strip holds, and a send from the strip is the panel's
-//! send, recorded. Today's panes hold no strip. Talk to the agent's tab
+//! query member `strip`. Claude Code's tab, where the switch is on, is the
+//! agent's conversation (child 5c, `claude_column_tests`): for a person
+//! holding the admin grant the composer and the two rows its turns' Stop
+//! and Read answer in, for any other grant holder the conversation read
+//! only; with the switch off it says so, with no form. A page's load asks
+//! nothing, every answer of Claude Code's own routes lands in a row the
+//! strip holds, and a send to the panel's route is recorded. Today's panes
+//! hold no strip. Talk to the agent's tab
 //! (act J4, child 2) holds the turn's composer where the person's grants
 //! carry `turn` and gate-con is connected, else why not; a turn from it is
 //! the reading surface's turn, its answer drawn in the tab's row and its
@@ -25,9 +26,9 @@ use crate::host;
 use crate::link::frames::FromClient;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::surfaces::claude_conversation::READ_ONLY;
 use crate::surfaces::loop_grid::{
-    STRIP_NOT_ADMIN, STRIP_OFF, TALK_NO_GATE, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED,
-    talk_said,
+    STRIP_OFF, TALK_NO_GATE, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED, talk_said,
 };
 use crate::verbs_tests::{
     Operated, SAID, assert_fragment, close, dial_gate, operated, place_hx, take_turn, wait_records,
@@ -52,30 +53,9 @@ async fn fakes() -> (Fake, Fake) {
     )
 }
 
-/// The strip's five forms: the route each posts to, and the row its answer
-/// lands in.
-const FORMS: [(&str, &str); 5] = [
-    ("send", "run-answer"),
-    ("run", "run-answer"),
-    ("read", "read-answer"),
-    ("test", "read-answer"),
-    ("missing", "read-answer"),
-];
-
 /// Whether the page holds a form posting to one of Claude Code's routes.
 fn holds_a_form(page: &str) -> bool {
     page.contains("action=\"/admin/claude-code/")
-}
-
-/// The opening tag of the form posting to `route`.
-fn form_tag<'p>(page: &'p str, route: &str) -> &'p str {
-    let from = page
-        .find(&format!(
-            "<form method=\"post\" action=\"/admin/claude-code/{route}\""
-        ))
-        .unwrap_or_else(|| panic!("a form posting {route}: {page}"));
-    let to = from + page[from..].find('>').expect("the tag's end");
-    &page[from..to]
 }
 
 /// Every `hx-target` an answer names.
@@ -87,15 +67,14 @@ fn targets(answer: &str) -> Vec<String> {
         .collect()
 }
 
-/// **The strip's Claude Code tab stands for an admin where the switch is
+/// **The strip's Claude Code tab is the conversation where the switch is
 /// on**: off, it says the switch is off and holds no form; on, ada's page
-/// holds the five forms, each posting to Claude Code's own route with its
-/// answer drawn in the strip's row for it, and both rows; bea, who holds no
-/// admin grant, reads the strip's reason and no form; a page's load asks
-/// nothing; today's panes hold no strip.
+/// holds the composer posting a turn and both answer rows; bea, who holds
+/// no admin grant, reads the conversation with the read-only line and no
+/// form; a page's load asks nothing; today's panes hold no strip.
 ///
-/// Perturbation: draw the forms whatever the admin grant, and bea's page
-/// holds them; draw them whatever the switch, and the page off holds them.
+/// Perturbation (measured 2026-12-05): draw the composer for every grant
+/// holder, and bea's page holds it.
 #[tokio::test]
 async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
     let Some(o) = rigged().await else {
@@ -110,7 +89,10 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
         "{page}"
     );
     assert!(page.contains(STRIP_OFF), "{page}");
-    assert!(!holds_a_form(&page), "{page}");
+    assert!(
+        !holds_a_form(&page) && !page.contains("/claude/turn\""),
+        "{page}"
+    );
 
     let (claude, tester) = fakes().await;
     let app = o
@@ -119,17 +101,12 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
-    for (route, target) in FORMS {
-        let tag = form_tag(&page, route);
-        assert!(
-            tag.contains(&format!("hx-post=\"/admin/claude-code/{route}\"")),
-            "{tag}"
-        );
-        assert!(tag.contains(&format!("hx-target=\"#{target}\"")), "{tag}");
-    }
     assert!(
-        form_tag(&page, "send").contains("class=\"strip-compose\""),
-        "the send is the composer"
+        page.contains(&format!(
+            "<form method=\"post\" action=\"/agents/{}/claude/turn\" class=\"strip-compose\"",
+            o.karl
+        )),
+        "the composer posts a turn: {page}"
     );
     for target in ["run-answer", "read-answer"] {
         assert!(
@@ -137,14 +114,17 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
             "{page}"
         );
     }
-    assert!(!page.contains(STRIP_NOT_ADMIN), "{page}");
+    assert!(!page.contains(READ_ONLY), "{page}");
     assert!(!page.contains(STRIP_OFF), "{page}");
 
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
-    assert!(page.contains(STRIP_NOT_ADMIN), "{page}");
-    assert!(!holds_a_form(&page), "{page}");
+    assert!(page.contains(READ_ONLY), "{page}");
+    assert!(
+        !holds_a_form(&page) && !page.contains("/claude/turn\""),
+        "{page}"
+    );
 
     let panes = format!("/agents/{}/loop/panes", o.karl);
     let (status, _, page) = send_as(&app, "GET", &panes, None, &o.ada_session).await;
@@ -243,8 +223,9 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     assert!(claude.seen().is_empty() && tester.seen().is_empty());
 }
 
-/// **Every answer lands in a row the strip holds**: each of the five asks,
-/// posted as the strip posts it, answers a fragment whose every chained
+/// **Every answer lands in a row the strip holds**: each of Claude Code's
+/// own routes, posted as the panel and a turn's Stop and Read post them,
+/// answers a fragment whose every chained
 /// form targets its own row on the Loop page: Read the run, Read again and
 /// Stop (a running run's) the run's, Read and Run its test the drafts
 /// folder's. The run names
@@ -351,10 +332,9 @@ fn chained(answer: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// **A send from the strip is the panel's send**: the strip's form posts to
-/// the panel's route, the service is asked `send` with the message, and the
-/// ask is one row and one first record with its outcome, as the panel's
-/// asks are.
+/// **A send to the panel's route is recorded**: the service is asked
+/// `send` with the message, and the ask is one row and one first record
+/// with its outcome, as every ask is.
 #[tokio::test]
 async fn a_send_from_the_strip_is_the_panels_send() {
     let Some(o) = rigged().await else {

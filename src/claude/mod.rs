@@ -35,6 +35,7 @@ pub mod config;
 pub mod credential;
 pub mod drafts;
 pub mod fixtures;
+pub mod follow;
 pub mod run;
 pub mod service;
 pub mod tester;

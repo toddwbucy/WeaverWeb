@@ -10,7 +10,7 @@ use std::ffi::{CStr, CString};
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -150,6 +150,34 @@ pub fn read(root: &Path, rel: &str, bound: u64) -> Result<Vec<u8>, Refusal> {
         ));
     }
     Ok(bytes)
+}
+
+/// **The agent's folder in the drafts folder** (Spec 2.16): the folder
+/// named by the agent's `ag-` identity, walked from the drafts folder's own
+/// descriptor without following a link, and made, as the umask makes it,
+/// where `make` holds and it is missing. `None` where it is missing and not
+/// made; refused `malformed` for a name not of an agent's shape and
+/// `a_link` where a link or something other than a folder stands there.
+pub fn agent_folder(root: &Path, agent: &str, make: bool) -> Result<Option<PathBuf>, Refusal> {
+    if !crate::store::identity::is_agent_id(agent) {
+        return Err(Refusal::new(
+            "malformed",
+            "an agent is named by its ag- identity",
+        ));
+    }
+    let make = if make { Make::Yes } else { Make::No };
+    match root_dir(root)?.walk(Path::new(agent), make) {
+        Ok(Some(_)) => Ok(Some(root.join(agent))),
+        Ok(None) => Ok(None),
+        Err(e) if e.downcast_ref::<NotADirectory>().is_some() => Err(Refusal::new(
+            "a_link",
+            "the agent's folder is a link or not a folder, and is not followed",
+        )),
+        Err(e) => Err(Refusal::new(
+            "unreadable",
+            format!("the agent's folder could not be walked: {e}"),
+        )),
+    }
 }
 
 /// **A file's fingerprint**: what a write changes.

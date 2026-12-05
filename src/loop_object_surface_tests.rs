@@ -78,6 +78,9 @@ pub(crate) fn written(files: &[(&str, &str)], prompt: bool) -> Answer {
             })
             .collect(),
         prompt_sha256: prompt.then(|| PROMPT.to_owned()),
+        events: Vec::new(),
+        events_next: 0,
+        events_dropped: 0,
     }
 }
 

@@ -318,6 +318,12 @@ if (svg) {
       if (ticket !== latest) return;
       take(page);
       history.replaceState(null, "", href);
+      // **The column forms go back to the address the page now shows**, so
+      // a fold or an opening after a selection keeps the selection.
+      const back = window.location.pathname + window.location.search;
+      for (const input of document.querySelectorAll('form[action="/loop/columns"] input[name="back"]')) {
+        input.value = back;
+      }
       landed += 1;
       return true;
     } catch {

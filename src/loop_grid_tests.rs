@@ -711,6 +711,18 @@ async fn the_board_scripts_one_write_is_a_move() {
         "{module}"
     );
     assert_eq!(module.matches("POST").count(), 1, "{module}");
+    // **A landed selection moves the column forms' way back with the
+    // address** (#339's review, 2026-12-05), so a fold keeps the selection.
+    let landed = &module[module
+        .find("history.replaceState(null, \"\", href);")
+        .expect("the address")..];
+    let landed = &landed[..landed.find("landed += 1;").expect("the count")];
+    assert!(
+        landed.contains(
+            "document.querySelectorAll('form[action=\"/loop/columns\"] input[name=\"back\"]')"
+        ) && landed.contains("input.value = back;"),
+        "{landed}"
+    );
     assert!(
         module.contains(
             "await window.htmx.ajax(\"POST\", placeHref, { values: { name, x, y }, swap: \"none\" });"

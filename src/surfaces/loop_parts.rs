@@ -132,6 +132,23 @@ pub const DOOR_FROM: &str = "the register's gate plane and the listener's last f
 pub const RECORD_FROM: &str = "the confirmed setup's deployment record, as Confirm locked it";
 /// Where the loaded tuple is read from.
 pub const LOADED_FROM: &str = "the register row's tuple, from the agent's last show";
+/// Where the decoder's panel says the tuple came from where the trace's
+/// `load` event set it.
+pub const LOADED_FROM_EVENT: &str = "the register row's tuple, from the trace's load event";
+/// Where the decoder's panel says the tuple came from where the row names
+/// a source this build does not know.
+pub const LOADED_FROM_UNNAMED: &str = "the register row's tuple, from an unnamed source";
+
+/// **The tuple's source in words**, as the row records it (migration
+/// `0012`): its `show`, its trace's `load` event, or a source unnamed.
+fn loaded_from(source: Option<&str>) -> &'static str {
+    use crate::declaration::reported::Source;
+    match source.and_then(Source::of) {
+        Some(Source::Show) => LOADED_FROM,
+        Some(Source::Event) => LOADED_FROM_EVENT,
+        None => LOADED_FROM_UNNAMED,
+    }
+}
 /// What the decoder's panel says where no show has reported a tuple.
 pub const LOADED_NONE: &str = "not reported: no show has answered with the agent's tuple";
 
@@ -218,14 +235,17 @@ pub fn decoder_panel(
         });
     }
     facts.push(match (&row.tuple, row.tuple_at) {
-        (Some(tuple), at) => fact(
-            "what the agent last reported loaded",
-            tuple.to_string(),
-            match at {
-                Some(at) => format!("{LOADED_FROM}, {}", when(at)),
-                None => LOADED_FROM.to_owned(),
-            },
-        ),
+        (Some(tuple), at) => {
+            let from = loaded_from(row.tuple_source.as_deref());
+            fact(
+                "what the agent last reported loaded",
+                tuple.to_string(),
+                match at {
+                    Some(at) => format!("{from}, {}", when(at)),
+                    None => from.to_owned(),
+                },
+            )
+        }
         (None, _) => Fact {
             what: "what the agent last reported loaded",
             value: LOADED_NONE.to_owned(),
@@ -438,6 +458,21 @@ pub fn default_panel(agent: &str, card: &Card, operator: bool) -> DefaultPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The decoder's panel names the tuple's own source** (#339's review,
+    /// 2026-12-05): a tuple set by `show` is said to be from the agent's
+    /// last show, one set by the trace's `load` event from that event, and
+    /// one of a source this build does not know from an unnamed source.
+    ///
+    /// Perturbation (measured 2026-12-05): say every tuple is from the last
+    /// show, and the event's row is red.
+    #[test]
+    fn the_decoders_panel_names_the_tuples_own_source() {
+        assert_eq!(loaded_from(Some("show")), LOADED_FROM);
+        assert_eq!(loaded_from(Some("event")), LOADED_FROM_EVENT);
+        assert_eq!(loaded_from(Some("later")), LOADED_FROM_UNNAMED);
+        assert_eq!(loaded_from(None), LOADED_FROM_UNNAMED);
+    }
 
     /// **A part is named by its query member, exactly**: one of the four
     /// words, else none.

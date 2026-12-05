@@ -73,6 +73,7 @@ if (page && grid && board) {
     gap.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
+      cancelKeep();
       held = {
         id: event.pointerId,
         x: event.clientX,
@@ -117,9 +118,23 @@ if (page && grid && board) {
     gap.addEventListener("pointerup", release);
     gap.addEventListener("pointercancel", release);
 
+    // **A key's change waits to be kept**; a reset or a drag after it
+    // supersedes it, so its write never lands after theirs.
+    let keepTimer = null;
+    const cancelKeep = () => {
+      clearTimeout(keepTimer);
+      keepTimer = null;
+    };
+
     // **The default back**: a double-click, or Home with the gap focused.
+    // The default is the page root's own value, drawn on the grid, since a
+    // width this browser kept is the saved stylesheet's on the grid and
+    // stands until the next page.
     const reset = () => {
-      grid.style.removeProperty(column.prop);
+      cancelKeep();
+      const fallback = getComputedStyle(document.documentElement).getPropertyValue(column.prop).trim();
+      if (fallback) grid.style.setProperty(column.prop, fallback);
+      else grid.style.removeProperty(column.prop);
       gap.setAttribute("aria-valuenow", String(widthOf(column)));
       keep({ reset: name });
     };
@@ -130,7 +145,6 @@ if (page && grid && board) {
 
     // **The keys**: the arrows move the gap one step, within the bounds and
     // never folding; outward from a rail they open the column.
-    let keepTimer = null;
     gap.addEventListener("keydown", (event) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === "Home") {
@@ -143,6 +157,7 @@ if (page && grid && board) {
       const moved = (event.key === "ArrowRight" ? STEP : -STEP) * column.grows;
       if (column.folds && folded(name)) {
         if (moved > 0) {
+          cancelKeep();
           open(gap, name, column);
           keep({ open: name, [name]: String(column.floor) });
         }

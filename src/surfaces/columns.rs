@@ -572,6 +572,111 @@ mod tests {
         assert_eq!(placed, 6, "the side columns placed in their own tracks");
     }
 
+    /// **A folded column's open control fills its rail** (#339's review,
+    /// 2026-12-05): the rail's button takes `height: auto`, so the global
+    /// button height does not hold it short inside the row-direction form
+    /// that shows it, and its name, count and padding stand inside it.
+    ///
+    /// Perturbation (measured 2026-12-05): drop `height: auto` from the
+    /// rail's rule, and the button keeps the global height.
+    #[test]
+    fn a_folded_columns_open_control_fills_its_rail() {
+        let css = include_str!("../../docs/design/system/components/bundle.css");
+        let heights: Vec<String> = rules(css)
+            .into_iter()
+            .filter(|(_, selector, _)| {
+                selector
+                    .split(',')
+                    .any(|one| one.trim() == ".loop-rail button")
+            })
+            .filter_map(|(_, _, decls)| {
+                decls
+                    .into_iter()
+                    .rev()
+                    .find(|(k, _)| k == "height")
+                    .map(|(_, v)| v)
+            })
+            .collect();
+        assert_eq!(
+            heights.last().map(String::as_str),
+            Some("auto"),
+            "{heights:?}"
+        );
+    }
+
+    /// **The page's floor keeps the board's row** (the review of
+    /// 2026-12-05: at 1366 x 700 the grid stood at its old 560px floor,
+    /// the head, a timeline at its 240px cap and the 260px strip left the
+    /// board's row 6px, and the drawers opened over it no taller). In the
+    /// laptop pattern the floor is the head, the board's row at its least,
+    /// the timeline's cap and the strip; in the wide band, where the strip
+    /// is a column, the head, the board's row and the timeline. With the
+    /// head at its least, the board's row keeps 240px at the floor.
+    ///
+    /// Perturbation (measured 2026-12-05): put back `min-height: 560px`,
+    /// and the board's row at the floor is 4px with the head at its least.
+    #[test]
+    fn the_pages_floor_keeps_the_boards_row() {
+        let css = include_str!("../../docs/design/system/components/bundle.css");
+        let all = rules(css);
+        let decl = |context: &str, key: &str| -> Vec<String> {
+            all.iter()
+                .filter(|(c, s, _)| c == context && s.trim() == ".loop-grid")
+                .filter_map(|(_, _, d)| {
+                    d.iter()
+                        .rev()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.clone())
+                })
+                .collect()
+        };
+        let px = |name: &str| -> u32 {
+            decl("", name)
+                .last()
+                .unwrap_or_else(|| panic!("{name}"))
+                .strip_suffix("px")
+                .expect("px")
+                .parse()
+                .expect("a px")
+        };
+        let (head, row) = (px("--head-least"), px("--board-row-least"));
+        let (timeline, strip) = (token("--loop-timeline-h"), token("--loop-strip-h"));
+        let floor = |v: &str| -> u32 {
+            if let Some(n) = v.strip_suffix("px").and_then(|n| n.parse().ok()) {
+                return n;
+            }
+            v.strip_prefix("calc(")
+                .and_then(|v| v.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("{v}"))
+                .split(" + ")
+                .map(|term| match term {
+                    "var(--head-least)" => head,
+                    "var(--board-row-least)" => row,
+                    "var(--loop-timeline-h)" => timeline,
+                    "var(--loop-strip-h)" => strip,
+                    other => panic!("{other}"),
+                })
+                .sum()
+        };
+        let laptop = floor(decl("", "min-height").last().expect("the laptop floor"));
+        assert!(row >= 240, "{row}");
+        assert_eq!(
+            laptop - head - timeline - strip,
+            row,
+            "the board's row at the laptop floor"
+        );
+        let wide = floor(
+            decl("@container fit (min-width: 3040px)", "min-height")
+                .last()
+                .expect("the wide floor"),
+        );
+        assert_eq!(
+            wide - head - timeline,
+            row,
+            "the board's row at the wide floor"
+        );
+    }
+
     /// A length token's px from `tokens.css`.
     fn token(name: &str) -> u32 {
         let tokens = include_str!("../../docs/design/system/tokens.css");
@@ -701,6 +806,24 @@ mod tests {
         ] {
             assert!(script.contains(line), "{line}");
         }
+        // **A reset draws the page root's default and supersedes a key's
+        // pending write** (#339's review, 2026-12-05), and a drag supersedes
+        // it too, so a reset is never undone by a write still waiting.
+        let reset = &script[script.find("const reset = () => {").expect("reset")..];
+        let reset = &reset[..reset.find("};").expect("its end")];
+        for line in [
+            "cancelKeep();",
+            "getComputedStyle(document.documentElement).getPropertyValue(column.prop).trim();",
+            "grid.style.setProperty(column.prop, fallback);",
+            "keep({ reset: name });",
+        ] {
+            assert!(reset.contains(line), "reset: {line}");
+        }
+        assert!(reset.find("cancelKeep();") < reset.find("keep({ reset: name });"));
+        let down = &script[script
+            .find("gap.addEventListener(\"pointerdown\"")
+            .expect("down")..];
+        assert!(down[..down.find("held = {").expect("held")].contains("cancelKeep();"));
     }
 
     /// **The write answers as its caller asks**: htmx 204 with the cookie,

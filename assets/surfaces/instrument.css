@@ -357,9 +357,14 @@ label { font: var(--type-label); color: var(--dim); }
 /* Nine tracks: Build, its gap, the board, the objects' gap, the objects, the panel's gap, the
    panel, the Claude column's gap and the Claude column. By default, the laptop pattern, each
    side column is its rail, the gaps and the Claude column take nothing, and the Claude column
-   is the strip under the board; the bands below widen what the page holds. */
+   is the strip under the board; the bands below widen what the page holds. The page's floor
+   holds the head, the board's row at its least, a full timeline and the strip, so a populated
+   timeline never takes the board's row, nor the drawers opened over it; below the floor the
+   page scrolls (the review of 2026-12-05: at 1366 x 700 the board's row stood 6px). */
 .loop-grid { position: relative; display: grid; width: calc(100% - var(--given-objects) - var(--given-panel));
-  height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h)); min-height: 560px;
+  --head-least: 56px; --board-row-least: 240px;
+  height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h));
+  min-height: calc(var(--head-least) + var(--board-row-least) + var(--loop-timeline-h) + var(--loop-strip-h));
   --track-left: var(--rail-w); --track-objects: var(--rail-w); --track-panel: var(--rail-w);
   --gap-track: 0px; --board-least: 0px; --claude-track: 0px;
   grid-template-columns: var(--track-left) var(--gap-track) minmax(var(--board-least), 1fr) var(--gap-track) var(--track-objects)
@@ -399,7 +404,7 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-rail.objects { grid-area: objects; }
 .loop-rail.panel { grid-area: panel; }
 .loop-rail .rail-open { display: none; flex: 1; margin: 0; }
-.loop-rail button, .loop-rail label { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: var(--rail-w);
+.loop-rail button, .loop-rail label { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: var(--rail-w); height: auto;
   padding: var(--space-3) 0; border: 1px solid var(--line); border-radius: 22px; background: var(--panel); color: var(--fg); cursor: pointer; font: inherit; }
 .loop-rail button:hover, .loop-rail label:hover { background: var(--inset); }
 .loop-rail label:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -603,7 +608,7 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
 @container fit (min-width: 3040px) {
   .loop-grid { --gap-track: var(--gap-w); --board-least: var(--board-floor); --claude-track: minmax(var(--claude-floor), var(--claude-w));
     --track-objects: minmax(var(--loop-objects-floor), var(--loop-objects-w)); --track-panel: minmax(var(--loop-panel-floor), var(--loop-panel-w));
-    grid-template-rows: auto minmax(0, 1fr) auto; }
+    grid-template-rows: auto minmax(0, 1fr) auto; min-height: calc(var(--head-least) + var(--board-row-least) + var(--loop-timeline-h)); }
   .loop-gap { display: block; }
   .loop-strip { grid-area: claude; height: auto; border-top: 0; border-left: 1px solid var(--line); }
   .loop-strip .strip-log pre { font: var(--type-terminal); }

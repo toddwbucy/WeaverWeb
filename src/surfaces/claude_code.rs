@@ -515,8 +515,8 @@ async fn turn_of(
         )
         .await
         .map_err(fault)?;
-    if awaited > 0 {
-        return Err(bad(StatusCode::CONFLICT, TESTS_RUNNING));
+    if let Some((awaited, until)) = awaited {
+        return Err((StatusCode::CONFLICT, tests_running(awaited, until)).into_response());
     }
     *session = Some(conversation.session.clone());
     *continues = conversation.continues;
@@ -542,8 +542,23 @@ async fn turn_of(
 /// **A session lost whose next could not be opened**: the send refused.
 pub const NEXT_NOT_OPENED: &str = "Claude Code no longer holds this conversation's session, and the next one could not be opened. The message was not sent; send it again.";
 
-/// **A turn refused while the last turn's tests are awaited.**
-pub const TESTS_RUNNING: &str = "The last turn's drafts are still being tested. Send again once their results are drawn above, so they ride with the message.";
+/// **A turn refused while the last turn's tests are awaited**: why, and
+/// when sending opens again (the Planner's condition of 2026-12-05), so a
+/// test that hangs is never a send closed without a reason.
+pub const TESTS_RUNNING: &str = "A test of the last turn is still running";
+
+/// The 409's words: how many tests are awaited and when sending opens.
+pub fn tests_running(awaited: usize, until: chrono::DateTime<chrono::Utc>) -> String {
+    let tests = if awaited == 1 {
+        "1 draft awaits its test".to_owned()
+    } else {
+        format!("{awaited} drafts await their tests")
+    };
+    format!(
+        "{TESTS_RUNNING} ({tests}). Sending opens again once its results are drawn above, so they ride with the message, and at the latest at {}, 15 minutes after that turn ended.",
+        until.format("%H:%M:%S UTC")
+    )
+}
 
 /// **The tests a turn carries, within the room left**: each appended to
 /// `context` where it fits in the run's bound beside what is there, the

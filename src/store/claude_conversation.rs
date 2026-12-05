@@ -743,14 +743,15 @@ impl Store {
         .unwrap_or(false))
     }
 
-    /// **How many of the latest turn's draft pairs await their test**:
-    /// those its end lists with no test written, while its end is within
-    /// `within` of now; none where the latest turn has no end yet.
+    /// **How many of the latest turn's draft pairs await their test**, and
+    /// when the wait ends at the latest: those its end lists with no test
+    /// written, while its end is within `within` of now; `None` where none
+    /// awaits or the latest turn has no end yet.
     pub async fn claude_tests_awaited(
         &self,
         conversation: &str,
         within: chrono::Duration,
-    ) -> anyhow::Result<usize> {
+    ) -> anyhow::Result<Option<(usize, chrono::DateTime<chrono::Utc>)>> {
         let latest: Option<(
             String,
             Option<serde_json::Value>,
@@ -764,10 +765,10 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         let Some((turn, Some(files), Some(at))) = latest else {
-            return Ok(0);
+            return Ok(None);
         };
         if at <= chrono::Utc::now() - within {
-            return Ok(0);
+            return Ok(None);
         }
         let files: Vec<Written> = serde_json::from_value(files)?;
         let tested: i64 =
@@ -775,9 +776,10 @@ impl Store {
                 .bind(&turn)
                 .fetch_one(&self.pool)
                 .await?;
-        Ok(crate::claude::follow::pairs(&files)
+        let awaited = crate::claude::follow::pairs(&files)
             .len()
-            .saturating_sub(usize::try_from(tested).unwrap_or(usize::MAX)))
+            .saturating_sub(usize::try_from(tested).unwrap_or(usize::MAX));
+        Ok((awaited > 0).then_some((awaited, at + within)))
     }
 
     /// **The tests after the conversation's latest turn**, which the next

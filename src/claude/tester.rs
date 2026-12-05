@@ -240,12 +240,10 @@ impl Tester {
         named(draft)?;
         let root = match agent {
             None => self.cfg.drafts.clone(),
-            Some(agent) => {
-                drafts::agent_folder(&self.cfg.drafts, agent, false)?.ok_or_else(|| {
-                    Refusal::new("not_found", "no drafts folder stands for that agent")
-                })?
-            }
+            Some(agent) => drafts::agent_folder(&self.cfg.drafts, agent, false)?
+                .ok_or_else(|| Refusal::new("not_found", drafts::NOT_IN_AGENT_FOLDER))?,
         };
+        let scoped = agent.is_some().then_some("");
         let Ok(_one) = self.one.try_lock() else {
             return Err(Refusal::new(
                 "busy",
@@ -274,7 +272,8 @@ impl Tester {
             ))
         })
         .await
-        .map_err(|e| Refusal::new("failed", e.to_string()))??;
+        .map_err(|e| Refusal::new("failed", e.to_string()))?
+        .map_err(|r| drafts::in_agent_folder(r, scoped))?;
         let folder = made(&self.cfg.scratch)
             .map_err(|e| Refusal::new("failed", format!("the test's folder: {e}")))?;
         let laid = lay(

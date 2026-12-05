@@ -693,11 +693,14 @@ impl Runner {
     /// **`read`**: one file of the drafts folder, or of the agent's
     /// folder in it.
     pub async fn read(&self, path: String, agent: Option<&str>) -> Result<Answer, Refusal> {
-        let root = self.folder(agent, false)?;
+        let root = self
+            .folder(agent, false)
+            .map_err(|r| drafts::in_agent_folder(r, agent))?;
         let rel = path.clone();
         let bytes = tokio::task::spawn_blocking(move || drafts::read(&root, &rel, READ_BOUND))
             .await
-            .map_err(|e| Refusal::new("failed", e.to_string()))??;
+            .map_err(|e| Refusal::new("failed", e.to_string()))?
+            .map_err(|r| drafts::in_agent_folder(r, agent))?;
         Ok(Answer::File {
             path,
             size: bytes.len() as u64,

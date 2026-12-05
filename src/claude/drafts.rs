@@ -152,6 +152,21 @@ pub fn read(root: &Path, rel: &str, bound: u64) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
+/// **A draft not found in an agent's folder** (the Planner's ruling of
+/// 2026-12-05): one folder per agent, no fallback to the root, and the
+/// refusal says where older drafts stand and how a pair is written again.
+pub const NOT_IN_AGENT_FOLDER: &str = "no such draft stands in the agent's folder. Drafts written before 2026-12-05 stand at the drafts folder's root, and asking Claude Code in the agent's Loop page column writes the pair again";
+
+/// A refusal of a read in an agent's folder: `not_found` said as
+/// [`NOT_IN_AGENT_FOLDER`], any other as it is.
+pub fn in_agent_folder(refusal: Refusal, agent: Option<&str>) -> Refusal {
+    if agent.is_some() && refusal.word == "not_found" {
+        Refusal::new("not_found", NOT_IN_AGENT_FOLDER)
+    } else {
+        refusal
+    }
+}
+
 /// **The agent's folder in the drafts folder** (Spec 2.16): the folder
 /// named by the agent's `ag-` identity, walked from the drafts folder's own
 /// descriptor without following a link, and made, as the umask makes it,

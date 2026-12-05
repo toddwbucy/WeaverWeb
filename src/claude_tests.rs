@@ -1615,6 +1615,10 @@ async fn the_agents_folder_is_its_own_and_never_a_link() {
         .ask(serde_json::json!({"ask": "read", "path": "wire.py", "agent": AGENT}))
         .await;
     assert_eq!(refused(&unmade), "not_found", "a read makes no folder");
+    assert!(
+        matches!(&unmade, Answer::Refused { message, .. } if message == crate::claude::drafts::NOT_IN_AGENT_FOLDER),
+        "{unmade:?}"
+    );
     assert!(!rig.drafts.join(AGENT).exists());
 
     let run = rig

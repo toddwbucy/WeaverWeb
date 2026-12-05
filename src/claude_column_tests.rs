@@ -685,11 +685,17 @@ async fn a_send_waits_for_the_last_turns_tests() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let refused = decoded(&refused);
-    assert!(
-        refused.contains("<span class=\"status fail\">not sent</span> 409")
-            && refused.contains(crate::surfaces::claude_code::TESTS_RUNNING),
-        "{refused}"
-    );
+    // The refusal says why and when sending opens again.
+    for words in [
+        "<span class=\"status fail\">not sent</span> 409",
+        crate::surfaces::claude_code::TESTS_RUNNING,
+        "(1 draft awaits its test)",
+        "Sending opens again once its results are drawn above",
+        "15 minutes after that turn ended.",
+    ] {
+        assert!(refused.contains(words), "{words}: {refused}");
+    }
+    assert!(refused.contains(" UTC, 15 minutes"), "{refused}");
     let sends = || {
         claude
             .seen()

@@ -907,6 +907,27 @@ async fn a_draft_name_out_of_shape_or_a_missing_or_linked_file_is_refused() {
     }
     std::fs::write(rig.drafts.join("lone.py"), WIRE).unwrap();
     assert_eq!(refused(&rig.test("lone").await), "not_found");
+    // **A draft not in the agent's folder** is refused saying where older
+    // drafts stand, whether its folder is missing or holds no such pair,
+    // and a pair at the root is never tested in its place.
+    std::fs::write(rig.drafts.join("rooted.py"), WIRE).unwrap();
+    std::fs::write(rig.drafts.join("test_rooted.py"), WIRE).unwrap();
+    for made in [false, true] {
+        if made {
+            std::fs::create_dir(rig.drafts.join("ag-0123456789abcdef")).unwrap();
+        }
+        let answer = rig
+            .ask(
+                &serde_json::json!({"ask": "test", "draft": "rooted", "agent": "ag-0123456789abcdef"})
+                    .to_string(),
+            )
+            .await;
+        assert!(
+            matches!(&answer, Answer::Refused { word, message }
+                if word == "not_found" && message == crate::claude::drafts::NOT_IN_AGENT_FOLDER),
+            "{made}: {answer:?}"
+        );
+    }
     std::fs::write(rig.root.join("outside.py"), "print('outside')\n").unwrap();
     std::fs::write(rig.drafts.join("linked.py"), WIRE).unwrap();
     std::os::unix::fs::symlink(

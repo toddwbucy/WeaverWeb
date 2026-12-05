@@ -645,14 +645,16 @@ async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point()
 /// **An answer outside the contract or what was sent is refused at the
 /// door** (Spec 7.5): a `prompt_seeded` naming another digest, a kept
 /// prompt whose bytes are not the digest it names, a listing whose ordinals
-/// do not rise, and a `restore_named` naming no save point are each the
-/// peer's protocol violation, refused as malformed, the connection closed
-/// and the ask's first record left without an outcome.
+/// do not rise, a `restore_named` naming no save point, and a read of the
+/// prompt answered by a `verb` frame are each the peer's protocol
+/// violation, refused as malformed, the connection closed and the ask's
+/// first record left without an outcome.
 ///
 /// Perturbations (each measured 2026-12-05): take a seed's answer without
 /// checking it names what was sent, and the first is answered; drop the
 /// kept prompt's digest check at the door, and the second is; drop the
-/// ordinals' order, and the third is.
+/// ordinals' order, and the third is; take a verb frame as a read's
+/// answer, and the fifth is.
 #[tokio::test]
 async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door() {
     let Some(lab) = Lab::open().await else { return };
@@ -661,7 +663,7 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
     let mut misordered = listing(&other);
     misordered["lines"][1]["ordinal"] = json!(1);
 
-    for (name, case) in [("karl", 0), ("otto", 1), ("ada", 2), ("bea", 3)] {
+    for (name, case) in [("karl", 0), ("otto", 1), ("ada", 2), ("bea", 3), ("cid", 4)] {
         let agent = lab.register(name).await;
         let mut fake = admitted(&lab, &agent, &FIFTEEN, true).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
@@ -672,7 +674,7 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
                     .install_prompt_for_person(&person_, &id_, PromptInstall::new(text).unwrap())
                     .await
                     .map(|_| ()),
-                1 => listener
+                1 | 4 => listener
                     .read_prompt_for_person(&person_, &id_)
                     .await
                     .map(|_| ()),
@@ -719,6 +721,21 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
                     error: None,
                 }
             }
+            // **A read of the prompt answered by a verb frame**: a read is
+            // answered by its own frame alone.
+            4 => {
+                let id = next_id(&mut fake, "read").await;
+                FromClient::Verb {
+                    id,
+                    outcome: Some(ran(
+                        &agent.name,
+                        "read-prompt",
+                        0,
+                        json!({"kind": "no_prompt"}),
+                    )),
+                    error: None,
+                }
+            }
             _ => {
                 let id = next_id(&mut fake, "restore").await;
                 FromClient::Verb {
@@ -744,6 +761,33 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
             "case {case}: the first alone: {recorded:?}"
         );
     }
+}
+
+/// **`seed`, `read-prompt` and `list-save-points` go only as their own
+/// acts** (Spec 7.5): asked as a plain verb, each is refused before any
+/// record or frame, so none skips the capability or the answer's check; a
+/// plain `restore` still goes as a verb.
+///
+/// Perturbation (measured 2026-12-05): drop the refusal of a typed line
+/// as a plain verb, and the seed is not refused.
+#[tokio::test]
+async fn the_prompt_lines_are_never_asked_as_plain_verbs() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut fake = admitted(&lab, &karl, &FIFTEEN, true).await;
+    let person = person_as(&lab.store, &karl.id, Some("operator")).await;
+    for line in ["seed", "read-prompt", "list-save-points"] {
+        let refused =
+            tokio::time::timeout(SOON, lab.listener.verb_for_person(&person, &karl.id, line))
+                .await
+                .expect("answered at once");
+        assert!(
+            matches!(&refused, Err(VerbError::Server(why)) if why.contains("its own act")),
+            "{line}: {refused:?}"
+        );
+    }
+    nothing_sent(&mut fake).await;
+    assert!(records(&lab, &karl.id).await.is_empty(), "no record");
 }
 
 /// **A read of the prompt answers its four shapes, and the listing its
@@ -945,7 +989,8 @@ async fn the_two_records_hold_their_shapes_and_are_append_only() {
 /// nor a read's `Debug` carries the prompt's text.
 ///
 /// Perturbation (measured 2026-12-05): print the kept text in
-/// `PromptBack`'s `Debug`, and the marker is found.
+/// `PromptBack`'s `Debug`, and the marker is found; bound a reason a line
+/// is not loadable to 4096 bytes, and the long reason is refused.
 #[test]
 fn what_the_server_asks_and_reads_is_judged_when_it_is_made() {
     assert_eq!(PromptInstall::new("").unwrap_err(), PromptUnfit::Empty);
@@ -1006,4 +1051,9 @@ fn what_the_server_asks_and_reads_is_judged_when_it_is_made() {
     ] {
         assert!(spoil(path, value.clone()).is_err(), "{path:?} = {value}");
     }
+    // **A reason has no bound of its own** (contract section 8.12): the
+    // answer object's 64 KiB is the one bound, so a long reason is listed.
+    let long = "r".repeat(8192);
+    let listed = spoil(&["lines", "0", "loadable"], json!(long)).unwrap();
+    assert_eq!(listed.lines[0].loadable.as_ref().err(), Some(&long));
 }

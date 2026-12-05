@@ -1063,6 +1063,14 @@ impl Act {
         }
     }
 
+    /// **Whether the act is a generic verb naming a line version 4 asks by
+    /// its own act** (Spec 7.5): `seed`, `read-prompt` and
+    /// `list-save-points` go only as their typed acts, which check the
+    /// capability and the answer's shape. A plain `restore` stays a verb.
+    fn is_typed_line_as_verb(&self) -> bool {
+        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points"))
+    }
+
     /// **Whether the act is one of version 4's** (Spec 7.5, 8), asked only
     /// of a connection that stated `prompt`: a named restore among them,
     /// though its line is `restore`'s.
@@ -3499,6 +3507,12 @@ impl Inner {
         act: Act,
         authorized: &mut bool,
     ) -> Result<Enqueued, VerbError> {
+        if act.is_typed_line_as_verb() {
+            return Err(VerbError::Server(format!(
+                "{} is asked by its own act, never as a plain verb",
+                act.line()
+            )));
+        }
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         // **When the server took the ask**, which a held second ask and the
         // page past its wait name.
@@ -7459,10 +7473,18 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // **A refused answer leaves its ask in flight** (Spec
                     // 2.14): the entry goes back, so the teardown's drain
                     // raises the act's unknown, the server's own `show`
-                    // excepted, like any act left in flight.
+                    // excepted, like any act left in flight. **A read of
+                    // the loop or of the prompt is answered by its own
+                    // frame alone**, never a verb frame (Spec 7.4, 7.5).
                     let asked = asks.lock().unwrap().remove(&id);
                     let checked = match asked {
                         None => Err("it answers no ask"),
+                        Some(asked)
+                            if matches!(asked.verb.as_str(), "read-loop" | "read-prompt") =>
+                        {
+                            asks.lock().unwrap().insert(id, asked);
+                            Err("it answers a read of the loop or the prompt with a verb frame")
+                        }
                         Some(asked) => match Answer::of(outcome, error, &asked.verb, &agent.name)
                             .and_then(|answer| {
                                 answer

@@ -156,10 +156,6 @@ pub struct SavePoints {
     pub cut: bool,
 }
 
-/// The longest reason a line says it is not loadable: the root program's
-/// object stays within 64 KiB (contract section 8.12).
-const REASON_BOUND: usize = 4096;
-
 impl SavePoints {
     /// **A listing's answer object, judged** (contract section 8.12): kind
     /// `save_points`; `lines` an array of objects, each a save point's name,
@@ -215,11 +211,7 @@ impl SavePoints {
             };
             let loadable = match line.get("loadable") {
                 Some(serde_json::Value::Bool(true)) => Ok(()),
-                Some(serde_json::Value::String(why))
-                    if !why.is_empty() && why.len() <= REASON_BOUND =>
-                {
-                    Err(why.clone())
-                }
+                Some(serde_json::Value::String(why)) if !why.is_empty() => Err(why.clone()),
                 _ => return Err("a line's loadable is neither true nor a reason"),
             };
             read.push(SavePoint {

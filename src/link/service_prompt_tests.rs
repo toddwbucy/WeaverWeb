@@ -461,10 +461,12 @@ async fn a_seeds_refusals_are_carried() {
 /// **The save points are a read as `show` is** (the contract's section
 /// 8.12): answered by `ran` carrying the listing the service holds, started
 /// beside a load that stands, never `busy`; and a listing whose connection
-/// drops is `unknown` at once, since a read is never listed as standing.
+/// drops is `unknown` at once, since a read is never listed as standing;
+/// one the service stops answering is `unknown` within the line wait.
 ///
-/// Perturbation (measured 2026-12-05): answer a dropped listing by the
-/// `run` poll, as a verb's, and it is not `unknown` at once.
+/// Perturbations (measured 2026-12-05): answer a dropped listing by the
+/// `run` poll, as a verb's, and it is not `unknown` at once; read a
+/// listing's lines with no wait, and the silent one never ends.
 #[tokio::test]
 async fn the_save_points_are_a_read_as_show_is() {
     let fake = FakeService::start(&FIFTEEN, "unloaded");
@@ -510,6 +512,26 @@ async fn the_save_points_are_a_read_as_show_is() {
         started.elapsed()
     );
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+
+    // **A listing is a read, each line within `line_wait`**: a service
+    // that stops answering one is left, and the read is unknown within the
+    // wait, so admin-con's invocation slot is freed.
+    let mut quick = invoker.clone();
+    quick.line_wait = Duration::from_millis(200);
+    let mut silent = Script::of(Some("list-save-points"), Act::SavePoints);
+    silent.delay = Duration::from_secs(5);
+    fake.script(silent);
+    let started = tokio::time::Instant::now();
+    let fault = tokio::time::timeout(SOON, quick.save_points(AGENT, &person()))
+        .await
+        .expect("the listing ended within the line wait")
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::UNKNOWN, "{fault:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// **A save point is named for the next load** (the contract's section

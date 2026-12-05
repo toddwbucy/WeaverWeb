@@ -588,6 +588,10 @@ impl ServiceInvoker {
             instance: conn.instance.clone(),
             baseline,
         };
+        // **A listing is a read**, as the prompt's is: each of its lines
+        // within `line_wait`, so a service that stops answering one is left
+        // and admin-con's invocation slot is freed (contract section 8.12).
+        let reading = matches!(sent, Sent::SavePoints(_));
         let asked = match sent {
             Sent::Verb(principal) => {
                 conn.ask(&Ask::Verb {
@@ -661,7 +665,14 @@ impl ServiceInvoker {
             return Err(dropped);
         }
         loop {
-            let line = conn.next_control().await;
+            let line = if reading {
+                match tokio::time::timeout(self.line_wait, conn.next_control()).await {
+                    Ok(line) => line,
+                    Err(_) => return Err(dropped),
+                }
+            } else {
+                conn.next_control().await
+            };
             match line {
                 Ok(Some(ControlLine::Started { run })) if dropped.run.is_none() => {
                     dropped.run = Some(run);
@@ -1140,7 +1151,8 @@ impl ServiceInvoker {
             Err(_) => Err(VerbFault {
                 kind: VerbFault::UNKNOWN.into(),
                 message: format!(
-                    "{VERB}'s connection dropped with the read outstanding; a read is never listed as standing, so what it read is unknown"
+                    "{VERB}'s connection dropped, or sent no line within {:?}, with the read outstanding; a read is never listed as standing, so what it read is unknown",
+                    self.line_wait
                 ),
             }),
         }

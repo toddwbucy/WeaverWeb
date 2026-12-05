@@ -27,9 +27,10 @@ use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::surfaces::prompt_box::{
     BEFORE_FOUR, BESIDE_THE_BOX, CUT, HOLDS_CONTROL, KEPT, NEXT_LOAD, NONE_INSTALLED,
-    NOT_THE_PROMPT_FORM, NOT_THE_RESTORE_FORM, PAST_BOUND, TOO_LARGE_TO_CARRY, why,
+    NOT_THE_PROMPT_FORM, NOT_THE_RESTORE_FORM, PAST_BOUND, READ_PENDING, SEED_ACTION,
+    TOO_LARGE_TO_CARRY, parse_prompt, parse_restore, why,
 };
-use crate::verbs_tests::{Operated, operated_saying};
+use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
 /// The lines of a version 4 ceiling these pages ask, beside `show`.
 const CEILING: [&str; 5] = ["show", "seed", "read-prompt", "list-save-points", "restore"];
@@ -57,6 +58,19 @@ fn listing(prompt: Option<&str>) -> serde_json::Value {
         ],
         "cut": true
     })
+}
+
+/// **The listing after `OLDER` is named** (contract section 8.12): the
+/// root program makes it the latest under the next ordinal, marked as
+/// named, so it is the last line, the one the next load restores.
+fn listing_after_restore() -> serde_json::Value {
+    let mut after = listing(None);
+    after["lines"].as_array_mut().unwrap().push(json!(
+        {"name": OLDER, "sha256": "a".repeat(64), "ordinal": 4,
+         "taken": "2026-12-05T06:00:00Z", "how": "named", "prompt": null,
+         "loadable": true}
+    ));
+    after
 }
 
 fn outcome(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
@@ -489,7 +503,8 @@ async fn install_prompt_seeds_the_text_written_and_a_refusal_keeps_it() {
 /// shape is refused before any ask.
 ///
 /// Perturbation: take any save point at the form, and the empty name is
-/// asked rather than refused.
+/// asked rather than refused; mark a row other than the last (measured
+/// 2026-12-05), and the save point named is not the one marked.
 #[tokio::test]
 async fn restore_names_a_loadable_save_point() {
     let Some(mut o) = rigged().await else {
@@ -529,7 +544,7 @@ async fn restore_names_a_loadable_save_point() {
             error: None,
         })
         .await;
-    answer_reads(&mut o, Answer::None, listing(None)).await;
+    answer_reads(&mut o, Answer::None, listing_after_restore()).await;
     let (status, _, page) = page.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = decoded(&page);
@@ -537,6 +552,13 @@ async fn restore_names_a_loadable_save_point() {
         page.contains(&format!("Named: the next load restores {OLDER}.")),
         "{page}"
     );
+    // **The list read again marks the save point named**, the last line,
+    // and the banner and the mark agree.
+    let marked = format!("<span class=\"pill\">{NEXT_LOAD}</span>");
+    assert_eq!(page.matches(&marked).count(), 1, "{page}");
+    let at = page.find(&marked).unwrap();
+    let row = &page[page[..at].rfind("<tr>").unwrap()..at];
+    assert!(row.contains(OLDER) && !row.contains(LATEST), "{row}");
     let karl: AgentId = o.karl.parse().unwrap();
     let rows = o.rig.store().restores_named(&karl).await.unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -641,4 +663,163 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     assert_eq!(page.matches(BEFORE_FOUR).count(), 2, "{page}");
     assert_eq!(page.matches(why::BEFORE_FOUR).count(), 2, "{page}");
     nothing_asked(&mut older.admin_con).await;
+}
+
+/// **The forms are decoded strictly** (the review of 2026-12-05): bytes
+/// that are not UTF-8 are refused, never turned into U+FFFD and installed;
+/// a U+FFFD sent as its own bytes is taken, `+` is a space, and a `%` not
+/// before two hex digits is kept.
+///
+/// Perturbation (measured 2026-12-05): decode the bytes lossily, and
+/// `a%FFb` is taken.
+#[test]
+fn the_forms_are_decoded_strictly() {
+    assert!(parse_prompt(b"prompt=a%FFb").is_err());
+    assert!(parse_prompt(b"prompt=%C3").is_err());
+    assert!(parse_restore(b"save_point=a%FFb").is_err());
+    assert_eq!(parse_prompt(b"prompt=%EF%BF%BD").unwrap(), "\u{fffd}");
+    assert_eq!(parse_prompt(b"prompt=a+b%0D%0Ac").unwrap(), "a b\r\nc");
+    assert_eq!(parse_prompt(b"prompt=100%25+%zz%").unwrap(), "100% %zz%");
+    assert_eq!(parse_prompt(b"prompt=caf%C3%A9").unwrap(), "caf\u{e9}");
+    assert!(parse_prompt(b"prompt=a&prompt=b").is_err());
+    assert!(parse_prompt(b"prom%FFpt=a").is_err());
+}
+
+/// **The text is checked before any record** (Spec 6.3, 7.5): a person
+/// with no grant on the agent who posts text the rule refuses meets the
+/// unknown agent and leaves no record; the same person's text of the
+/// rule's shape is refused as the no-grant refusal, one record.
+///
+/// Perturbation (measured 2026-12-05): let the text past its check, and
+/// the empty prompt leaves a refusal record.
+#[tokio::test]
+async fn the_prompts_text_is_checked_before_any_record() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let (pool, karl_id) = (o.rig.store().pool.clone(), o.karl.clone());
+    let refusals = || {
+        let (pool, karl_id) = (pool.clone(), karl_id.clone());
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM audit WHERE action = $1 AND target_id = $2",
+            )
+            .bind(SEED_ACTION)
+            .bind(karl_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let path = format!("/agents/{}/loop/prompt", o.karl);
+    for refused in ["prompt=", "prompt=a%01b"] {
+        let (status, _, _) = send_as(
+            &o.rig.app,
+            "POST",
+            &path,
+            Some(refused.into()),
+            &o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    }
+    assert_eq!(refusals().await, 0, "no record of text the rule refuses");
+    let (status, _, _) = send_as(
+        &o.rig.app,
+        "POST",
+        &path,
+        Some("prompt=fine".into()),
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        refusals().await,
+        1,
+        "the no-grant refusal of text of its shape"
+    );
+}
+
+/// **A read that ended is drawn though the other is still waited for**
+/// (the review of 2026-12-05): the prompt's read answered and the listing
+/// not, the page at its wait draws the prompt's text and says the list
+/// pending.
+///
+/// Perturbation (measured 2026-12-05): drop the prompt's publication,
+/// and the box is drawn without its text.
+#[tokio::test]
+async fn a_read_that_ended_is_drawn_though_the_other_is_waited_for() {
+    let Some(mut o) = operated_saying_with(
+        &CEILING,
+        &[capability::PROMPT],
+        std::time::Duration::from_secs(4),
+    )
+    .await
+    else {
+        return;
+    };
+    set_state(&o, "unloaded").await;
+    let session = o.bea_session.clone();
+    let page = asked(&o, "GET", "prompt", None, &session);
+    match next(&mut o.admin_con).await {
+        ToClient::ReadPrompt { id, .. } => {
+            o.admin_con
+                .send(prompt_frame(id, &Answer::Kept(HELD)))
+                .await
+        }
+        other => panic!("expected the prompt's read, got {other:?}"),
+    }
+    match next(&mut o.admin_con).await {
+        ToClient::Verb { verb, .. } if verb == "list-save-points" => {}
+        other => panic!("expected the listing, got {other:?}"),
+    }
+    let (status, _, page) = page.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = decoded(&page);
+    assert!(page.contains(&format!("\n{HELD}</textarea>")), "{page}");
+    assert_eq!(page.matches(READ_PENDING).count(), 1, "{page}");
+}
+
+/// **A read never started keeps its reason** (the review of 2026-12-05):
+/// whether the other read ended, its task ended without a word or the wait
+/// passed, a read not offered is said as not offered, for its reason; an
+/// offered read is drawn as it ended, refused where its task ended without
+/// it, and pending past the wait.
+///
+/// Perturbation (measured 2026-12-05): wait on a read not offered as on
+/// one offered, and it is said refused or pending.
+#[tokio::test]
+async fn a_read_never_started_keeps_its_reason() {
+    use crate::link::listener::VerbError;
+    use crate::surfaces::prompt_box::{Read, waited};
+    let soon = || tokio::time::Instant::now() + std::time::Duration::from_millis(100);
+    for ended in [true, false] {
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), VerbError>>();
+        if ended {
+            drop(tx);
+        } else {
+            std::mem::forget(tx);
+        }
+        let read = waited(false, Some(why::LIST_NOT_GRANTED), soon(), rx).await;
+        assert!(
+            matches!(read, Read::NotOffered(why) if why == why::LIST_NOT_GRANTED),
+            "ended {ended}"
+        );
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), VerbError>>();
+    drop(tx);
+    assert!(matches!(
+        waited(true, None, soon(), rx).await,
+        Read::Refused(VerbError::Server(_))
+    ));
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), VerbError>>();
+    let pending = waited(true, None, soon(), rx).await;
+    drop(tx);
+    assert!(matches!(pending, Read::Pending));
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), VerbError>>();
+    tx.send(Ok(())).unwrap();
+    assert!(matches!(
+        waited(true, None, soon(), rx).await,
+        Read::Got(())
+    ));
 }

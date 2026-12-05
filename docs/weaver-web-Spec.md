@@ -6129,7 +6129,9 @@ prompt's text.
   shows its reason in the radio's place and cannot be picked.**
 - **Restore this save point** (`POST /agents/{agent}/loop/restore`, one field `save_point`,
   once, of a save point's shape) asks the person's `restore_named`, and the list reads again.
-  The agent page keeps its lifecycle verbs, plain `restore` among them.
+  admin makes the save point named the latest under the next ordinal (the operator contract's
+  section 8.12), so the list read again marks it, its last line, as what the next load
+  restores. The agent page keeps its lifecycle verbs, plain `restore` among them.
 - **Each verb is offered or disabled with the first condition that fails**, in one short line
   of at most 36 characters, as Build's are: a grant carrying its line, admin-con connected, its
   service at version 4 (the `prompt` capability), the ceiling carrying the line, and, for
@@ -8394,6 +8396,9 @@ section is checked again then.
   digest that differs, a header that frames nothing or names no save point, and a bare
   answer of another shape are admin-con's `fault`, with its entry, and none of it goes
   on.
+- **A listing is a read, as the prompt's is**: each of its lines within the same 11 seconds,
+  so a service that stops answering one is left, the read is `unknown`, and admin-con's
+  invocation slot is freed.
 - **No log line carries the prompt's text.** The install's line names its digest.
 
 **The service's transcript is carried and pinned.** `tests/fixtures/service-transcript.ndjson`
@@ -8436,10 +8441,16 @@ outcome written when the answer lands.
   A `prompt_seeded` names the digest and length sent and a save point; a `restore_named`
   names a save point; a listing's lines each name a save point's name, a digest, a rising
   ordinal, `taken` as UTC to the second, `how` as `published` or `named`, `prompt` as a
-  digest or null, and `loadable` as true or a reason; a `prompt` frame carries exactly one
+  digest or null, and `loadable` as true or a non-empty reason, with no bound of its own but
+  the answer object's; a `prompt` frame carries exactly one
   member, and a kept prompt's bytes are UTF-8 of their own digest within the prompt's
   bound, naming a save point. An answer outside these is the peer's protocol violation,
-  refused as malformed, its first left with no outcome, as section 7.4's are.
+  refused as malformed, its first left with no outcome, as section 7.4's are. A read of the
+  loop or of the prompt is answered by its own frame alone, and a `verb` frame answering one
+  is refused so.
+- **`seed`, `read-prompt` and `list-save-points` go only as their own acts**, which check the
+  capability and the answer's shape: asked as a plain verb, each is refused before any record
+  or frame. A plain `restore` stays a verb.
 - **No record, log line or `Debug` carries the prompt's text**: `PromptInstall` and the
   read's `PromptBack` name its size alone.
 

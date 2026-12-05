@@ -147,13 +147,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             if message.len() > run::MESSAGE_BOUND {
                 return Err((StatusCode::PAYLOAD_TOO_LARGE, "a message is at most 64 KiB"));
             }
-            let carried: usize = context
-                .iter()
-                .map(|c| match c {
-                    Context::File(path) => path.len(),
-                    Context::Text { name, text } => name.len() + text.len(),
-                })
-                .sum();
+            let carried = carried(context);
             if carried > run::CONTEXT_BOUND {
                 return Err((
                     StatusCode::PAYLOAD_TOO_LARGE,
@@ -420,9 +414,12 @@ pub(crate) async fn asked_then(
                     .claude_session_lost(agent, &turn.conversation_id, turn.ordinal)
                     .await
             {
+                // **No next session is promised that was not opened**: the
+                // send was refused, and the next send meets the loss again.
                 tracing::error!(
                     "the next session of {agent}'s conversation was not opened: {e:#}"
                 );
+                return (StatusCode::SERVICE_UNAVAILABLE, NEXT_NOT_OPENED).into_response();
             }
         } else if let Err(e) = store
             .claude_ask_answered(
@@ -508,15 +505,29 @@ async fn turn_of(
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
     };
+    // **A turn waits for the last turn's tests**: one sent while a draft
+    // pair the last turn wrote awaits its test would run without its
+    // result and could rewrite the files before they are tested.
+    let awaited = store
+        .claude_tests_awaited(
+            &conversation.conversation_id,
+            super::claude_conversation::TESTS_AWAITED,
+        )
+        .await
+        .map_err(fault)?;
+    if awaited > 0 {
+        return Err(bad(StatusCode::CONFLICT, TESTS_RUNNING));
+    }
     *session = Some(conversation.session.clone());
     *continues = conversation.continues;
     // **The tests after the last turn ride with this one** (child 5d), each
-    // a named text after the person's own context.
+    // a named text after the person's own context, within the room the
+    // person's context leaves in the run's bound, the last cut to its tail.
     let tests = store
         .claude_last_tests(&conversation.conversation_id)
         .await
         .map_err(fault)?;
-    context.extend(tests.iter().map(test_context));
+    carry(context, tests.iter().map(test_context).collect());
     Ok(Some((
         id,
         TurnRow {
@@ -526,6 +537,50 @@ async fn turn_of(
             chip: super::claude_code_pages::chip_of(context),
         },
     )))
+}
+
+/// **A session lost whose next could not be opened**: the send refused.
+pub const NEXT_NOT_OPENED: &str = "Claude Code no longer holds this conversation's session, and the next one could not be opened. The message was not sent; send it again.";
+
+/// **A turn refused while the last turn's tests are awaited.**
+pub const TESTS_RUNNING: &str = "The last turn's drafts are still being tested. Send again once their results are drawn above, so they ride with the message.";
+
+/// **The tests a turn carries, within the room left**: each appended to
+/// `context` where it fits in the run's bound beside what is there, the
+/// first that does not cut to its tail where 64 bytes of it fit, and none
+/// after it.
+pub fn carry(context: &mut Vec<Context>, tests: Vec<Context>) {
+    let mut room = run::CONTEXT_BOUND.saturating_sub(carried(context));
+    for test in tests {
+        let Context::Text { name, text } = test else {
+            continue;
+        };
+        let need = name.len() + text.len();
+        if need <= room {
+            room -= need;
+            context.push(Context::Text { name, text });
+        } else {
+            if room >= name.len() + 64 {
+                let text =
+                    crate::store::claude_conversation::tail(&text, room - name.len()).to_owned();
+                context.push(Context::Text { name, text });
+            }
+            break;
+        }
+    }
+}
+
+/// **The context's bytes as the send's bound counts them**: a text by its
+/// name and its text, a file by its path (its bytes are the service's to
+/// count).
+pub fn carried(context: &[Context]) -> usize {
+    context
+        .iter()
+        .map(|c| match c {
+            Context::File(path) => path.len(),
+            Context::Text { name, text } => name.len() + text.len(),
+        })
+        .sum()
 }
 
 /// The most of a test's output a next turn carries, its tail.

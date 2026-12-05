@@ -388,6 +388,11 @@ pub struct TurnBox {
     /// posted, which deletes the column's line saying no turn has run, out
     /// of band (the Planner's browser check of 2026-12-05).
     pub clears_empty: bool,
+    /// Whether the box answers the post of a turn that began a new session
+    /// after a loss, which draws the session's notice before it and deletes
+    /// the one saying the next message begins it, out of band.
+    pub begins_session: bool,
+    pub session_began: &'static str,
     /// Whether the reader may stop the run and read its files: the admin
     /// grant.
     pub writes: bool,
@@ -445,6 +450,8 @@ impl TurnBox {
             tests: turn.tests.into_iter().map(test_line).collect(),
             missing,
             clears_empty: false,
+            begins_session: false,
+            session_began: SESSION_LOST,
             awaited: match awaited {
                 0 => None,
                 1 => Some("Testing 1 draft pair with weaver-wire-test.".to_owned()),
@@ -478,6 +485,9 @@ pub struct ConversationView {
 pub enum Entry {
     Turn(String),
     Notice(&'static str),
+    /// The notice that the next message begins a new session, which the
+    /// turn beginning it deletes, out of band.
+    Next(&'static str),
 }
 
 impl ConversationView {
@@ -503,7 +513,7 @@ impl ConversationView {
         if let (Some(last), Some(latest)) = (last, latest)
             && latest > last
         {
-            entries.push(Entry::Notice(SESSION_LOST_NEXT));
+            entries.push(Entry::Next(SESSION_LOST_NEXT));
         }
         Ok(ConversationView {
             entries,
@@ -620,8 +630,17 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
         return (StatusCode::NOT_FOUND, super::reading::NO_SUCH_AGENT).into_response();
     };
     let first = view.sequence == 1;
+    let begins = if posted && !first {
+        match store.claude_turn_begins_session(turn).await {
+            Ok(begins) => begins,
+            Err(e) => return fault(e),
+        }
+    } else {
+        false
+    };
     let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
     turn_box.clears_empty = posted && first;
+    turn_box.begins_session = begins;
     match turn_box.render() {
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
@@ -646,8 +665,20 @@ pub(super) struct TurnForm {
 #[derive(Template)]
 #[template(path = "claude_turn_refused.html")]
 struct Refused {
+    /// `not sent`, `not confirmed` or `sent`.
+    label: &'static str,
+    hue: &'static str,
     words: String,
 }
+
+/// **A sent turn the server could not draw**: it stands, and a reload
+/// shows it.
+pub const SENT_NOT_DRAWN: &str =
+    "The message was sent, and its turn could not be drawn here. Reload the page to see it.";
+/// **What an answer of unknown outcome adds**, so a message is not sent
+/// twice.
+pub const RELOAD_FIRST: &str =
+    "Reload the page to see whether its turn stands before sending it again.";
 
 /// **What a lost session's refusal says**: the next session is open, so
 /// sending again begins it.
@@ -716,8 +747,12 @@ async fn post_turn(
                                     Err(e) => fault(anyhow::Error::from(e)),
                                 }
                             }
-                            Ok(None) => fault(anyhow::anyhow!("a turn's send has no turn")),
-                            Err(e) => fault(e),
+                            // **A sent turn not drawn is said to be sent**,
+                            // the composer emptied, never "not sent".
+                            Ok(None) => {
+                                sent_not_drawn(anyhow::anyhow!("a turn's send has no turn"))
+                            }
+                            Err(e) => sent_not_drawn(e),
                         }
                     }
                     Answer::Refused { word, .. } if word == "session_lost" => {
@@ -752,7 +787,35 @@ async fn post_turn(
         Ok(words) => String::from_utf8_lossy(&words).into_owned(),
         Err(_) => "the answer could not be read".to_owned(),
     };
+    // **An answer of unknown outcome is never "not sent"**: past the ask,
+    // the service may have acted.
+    if status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE {
+        return drawn_as(
+            "not confirmed",
+            "warn",
+            format!("{} {words} {RELOAD_FIRST}", status.as_u16()),
+        );
+    }
     refused(true, status, words)
+}
+
+/// A sent turn the server could not draw: said to be sent, the composer
+/// emptied out of band, the fault logged.
+fn sent_not_drawn(e: anyhow::Error) -> Response {
+    tracing::error!("a sent turn could not be drawn: {e:#}");
+    let fragment = Refused {
+        label: "sent",
+        hue: "ok",
+        words: SENT_NOT_DRAWN.to_owned(),
+    };
+    match fragment.render() {
+        Ok(html) => {
+            let mut answer = Html(format!("{html}{}", Composer::field(true))).into_response();
+            answer.extensions_mut().insert(Drawn);
+            answer
+        }
+        Err(e) => fault(e),
+    }
 }
 
 /// The mark of a refusal already drawn, on the answer's extensions alone.
@@ -770,7 +833,12 @@ fn refused(htmx: bool, status: StatusCode, words: String) -> Response {
     } else {
         format!("{} {}", status.as_u16(), words)
     };
-    match (Refused { words }).render() {
+    drawn_as("not sent", "fail", words)
+}
+
+/// A fragment in the next turn's place, labelled, marked drawn.
+fn drawn_as(label: &'static str, hue: &'static str, words: String) -> Response {
+    match (Refused { label, hue, words }).render() {
         Ok(html) => {
             let mut answer = Html(html).into_response();
             answer.extensions_mut().insert(Drawn);

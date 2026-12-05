@@ -171,7 +171,12 @@ async fn draft(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     }
-    let ask = ConsoleAsk::Claude(Ask::Read { path, agent: None });
+    // **The draft is read from the agent's folder**, where the agent's
+    // conversation writes (child 5d).
+    let ask = ConsoleAsk::Claude(Ask::Read {
+        path,
+        agent: Some(id.as_str().to_owned()),
+    });
     let saving = store.clone();
     asked_then(
         store,

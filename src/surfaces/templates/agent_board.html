@@ -221,12 +221,14 @@
     {{ html|safe }}
     {%- when Entry::Notice with (words) %}
     <li><b>new session</b><span class="note read">{{ words }}</span></li>
+    {%- when Entry::Next with (words) %}
+    <li id="session-next"><b>new session</b><span class="note read">{{ words }}</span></li>
     {%- endmatch %}
     {%- endfor %}
   </ol>
   {%- if strip.writes %}
   <div id="run-answer"></div><div id="read-answer"></div>
-  <form method="post" action="/agents/{{ agent_id }}/claude/turn" class="strip-compose" hx-post="/agents/{{ agent_id }}/claude/turn" hx-target="#conversation" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button">
+  <form method="post" action="/agents/{{ agent_id }}/claude/turn" class="strip-compose" hx-post="/agents/{{ agent_id }}/claude/turn" hx-target="#conversation" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button, #composer-message">
     {#- **The tie to the selection** (act J3, child 3): the selected
         object's or drawn card's name and card, sent with the message; the
         board's script replaces it with the selection. -#}

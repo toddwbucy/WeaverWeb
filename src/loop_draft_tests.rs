@@ -98,8 +98,9 @@ async fn reads(o: &Operated) -> Vec<(String, Option<String>)> {
 /// size and the `read` ask whose row names the path, and its outcome is
 /// `ok`; the text enters no audit record.
 ///
-/// Perturbation: write the save's record with a form save's action, and
-/// the record names no ask.
+/// Perturbations: write the save's record with a form save's action, and
+/// the record names no ask; read the draft at the drafts folder's root
+/// (measured 2026-12-05), and its read names no agent.
 #[tokio::test]
 async fn a_draft_is_saved_as_the_next_version_its_record_naming_the_read() {
     let Some(o) = rigged(true).await else {
@@ -114,7 +115,11 @@ async fn a_draft_is_saved_as_the_next_version_its_record_naming_the_read() {
     let seen = claude.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     let asked: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
-    assert_eq!(asked, serde_json::json!({"ask": "read", "path": PATH}));
+    // The draft is read from the agent's folder (child 5d).
+    assert_eq!(
+        asked,
+        serde_json::json!({"ask": "read", "path": PATH, "agent": o.karl.as_str()})
+    );
 
     let karl: AgentId = o.karl.parse().unwrap();
     let head = o

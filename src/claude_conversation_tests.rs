@@ -41,6 +41,10 @@ pub(crate) struct Turns {
     pub(crate) tools: Arc<Mutex<&'static str>>,
     /// The files an ended run lists.
     pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
+    /// While set, a run past its first event answers running, with none.
+    pub(crate) hold: Arc<Mutex<bool>>,
+    /// Each run ask's run and `since`, in order.
+    pub(crate) asked: Arc<Mutex<Vec<(String, u64)>>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -58,6 +62,8 @@ impl Turns {
             runs: Arc::new(Mutex::new(Runs::Kept)),
             tools: Arc::new(Mutex::new("contained")),
             files: Arc::new(Mutex::new(vec!["put_turn.py"])),
+            hold: Arc::new(Mutex::new(false)),
+            asked: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -75,6 +81,7 @@ impl Turns {
             "run" => {
                 let run = ask["run"].as_str().unwrap();
                 let since = ask["since"].as_u64().unwrap_or(0);
+                self.asked.lock().unwrap().push((run.to_owned(), since));
                 match *self.runs.lock().unwrap() {
                     Runs::Unknown => {
                         return json!({"refused": {"word": "unknown_run", "message": "none"}})
@@ -92,6 +99,7 @@ impl Turns {
                 // second while two are still to be read.
                 let (state, events): (&str, Vec<_>) = match since {
                     0 => ("running", all[..1].to_vec()),
+                    _ if *self.hold.lock().unwrap() => ("running", Vec::new()),
                     1 | 2 => ("done", all[since as usize..since as usize + 1].to_vec()),
                     _ => ("done", Vec::new()),
                 };
@@ -118,6 +126,19 @@ impl Turns {
             .to_string(),
             _ => json!({"missing": {"missing": []}}).to_string(),
         }
+    }
+}
+
+/// A test after a turn that passed, as the follow writes one.
+fn passed_row(draft: &str) -> crate::store::claude_conversation::TestRow {
+    crate::store::claude_conversation::TestRow {
+        draft: draft.to_owned(),
+        state: "passed".to_owned(),
+        exit: Some(0),
+        millis: 12,
+        output: "1 passed\n".to_owned(),
+        output_bytes: 9,
+        said: String::new(),
     }
 }
 
@@ -278,7 +299,12 @@ async fn a_send_naming_an_agent_is_a_turn_and_its_events_are_copied() {
     .fetch_all(&rig.store().pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 2, "the loose send is no turn");
+    assert_eq!(rows.len(), 2);
+    let turns_written: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(turns_written, 2, "the loose send is no turn");
     for (at, (turn, sequence, state, events, dropped)) in rows.iter().enumerate() {
         assert_eq!(*sequence, at as i32 + 1);
         assert_eq!((state.as_str(), *events, *dropped), ("done", 3, 1));
@@ -375,7 +401,8 @@ async fn a_run_weaver_claude_lost_ends_its_turn_lost() {
 ///
 /// Perturbations (measured 2026-12-05): list ended turns as open too, and
 /// the ended turn is taken up; copy an event without its conflict clause,
-/// and the event read again is refused.
+/// and the event read again is refused; take up a turn from 0, and no run
+/// is asked from 1.
 #[tokio::test]
 async fn a_turn_with_no_end_is_taken_up_and_ended_once() {
     let turns = Turns::new();
@@ -410,13 +437,32 @@ async fn a_turn_with_no_end_is_taken_up_and_ended_once() {
         .await
         .expect("an event read again is taken");
     assert_eq!(rig.store().claude_open_turns().await.unwrap()[0].events, 1);
-    *turns.runs.lock().unwrap() = Runs::Kept;
+    // **The follow taken up reads from the stored count**: the send's own
+    // follow, given no event, still asks from 0, so a run asked from 1 is
+    // the one taken up, read before any run is answered.
     let client = Client::new(rig.claude.socket.clone(), rig.wire_test.socket.clone());
     let taken =
         crate::claude::follow::resume(rig.store(), &client, crate::claude::follow::FOLLOW_EVERY)
             .await
             .unwrap();
     assert_eq!(taken, 1, "the ended turn is not taken up");
+    let run = open[0].run_id.clone();
+    let mut waited = 0;
+    while !turns.asked.lock().unwrap().contains(&(run.clone(), 1)) {
+        assert!(waited < 200, "the follow taken up never asked from 1");
+        waited += 1;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        !turns
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(r, since)| *r == run && *since > 1),
+        "nothing is read past the stored count before the run is answered"
+    );
+    *turns.runs.lock().unwrap() = Runs::Kept;
     ended(rig.store(), 2).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let (ends, events): (i64, i64) = sqlx::query_as(
@@ -537,12 +583,25 @@ async fn the_conversations_tables_are_append_only() {
     let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
     assert_eq!(status, StatusCode::OK);
     ended(rig.store(), 1).await;
+    // A test after the turn, written as the follow writes one.
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    let first = rig.store().claude_test_first(&turn_id).await.unwrap();
+    assert!(
+        rig.store()
+            .claude_test_end(&turn_id, &first, &passed_row("put_turn"))
+            .await
+            .unwrap()
+    );
     for table in [
         "claude_conversation",
         "claude_session",
         "claude_turn",
         "claude_event",
         "claude_turn_end",
+        "claude_turn_test",
     ] {
         for statement in [
             format!("DELETE FROM {table}"),
@@ -556,10 +615,112 @@ async fn the_conversations_tables_are_append_only() {
             assert!(refused.contains("append-only"), "{statement}: {refused}");
         }
     }
-    let refused = sqlx::query("UPDATE claude_session SET ordinal = 9")
-        .execute(&rig.store().pool)
+    for statement in [
+        "UPDATE claude_session SET ordinal = 9",
+        "UPDATE claude_turn_test SET state = 'failed'",
+    ] {
+        let refused = sqlx::query(statement)
+            .execute(&rig.store().pool)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("append-only"), "{statement}: {refused}");
+    }
+}
+
+/// **The store holds what PostgreSQL would refuse, never stalling on it**:
+/// a NUL in an event's strings and keys, and in a test's output and words,
+/// held as U+FFFD; an event whose text as `jsonb` writes it passes the
+/// store's bound held as a stand-in naming its kind and size; a turn's
+/// files kept within their bound as `jsonb` writes them.
+///
+/// Perturbations (measured 2026-12-05): bind the event as read, and the
+/// NUL refuses its batch; hold every event as read, and the long one
+/// refuses its batch; keep 512 files whatever their length, and their text
+/// passes the bound; bind a test's output as answered, and its NUL refuses
+/// the write.
+#[tokio::test]
+async fn the_store_holds_what_postgres_would_refuse() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&rig.store().pool)
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(refused.contains("append-only"), "{refused}");
+        .unwrap();
+    rig.store()
+        .claude_events(
+            &turn_id,
+            3,
+            &[
+                json!({"type": "assistant", "text": "a\u{0}b", "k\u{0}": 1}),
+                json!({"type": "result", "n": vec![1e100; 6000]}),
+            ],
+        )
+        .await
+        .expect("both are held");
+    let held: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, body::text FROM claude_event WHERE turn_id = $1 AND sequence >= 3 \
+         ORDER BY sequence",
+    )
+    .bind(&turn_id)
+    .fetch_all(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(held.len(), 2);
+    assert!(
+        held[0].1.contains("a\u{fffd}b") && held[0].1.contains("k\u{fffd}"),
+        "{}",
+        held[0].1
+    );
+    let stand_in: serde_json::Value = serde_json::from_str(&held[1].1).unwrap();
+    assert_eq!(held[1].0, "result");
+    assert_eq!(
+        stand_in["type"],
+        crate::store::claude_conversation::TOO_LARGE
+    );
+    assert_eq!(stand_in["kind"], "result");
+    assert!(stand_in["bytes"].as_i64().unwrap() > crate::store::claude_conversation::EVENT_STORED);
+
+    let files: Vec<crate::claude::asks::Written> = (0..4096)
+        .map(|n| crate::claude::asks::Written {
+            path: format!("{}{n}.py", "a/".repeat(200)),
+            size: 1,
+            sha256: Some("0".repeat(64)),
+        })
+        .collect();
+    let kept = crate::store::claude_conversation::end_files(&files);
+    assert!(!kept.is_empty() && kept.len() < crate::store::claude_conversation::END_FILES);
+    let text: i64 = sqlx::query_scalar("SELECT octet_length($1::jsonb::text)::bigint")
+        .bind(serde_json::to_value(kept).unwrap())
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    assert!(text <= 262_144, "{text}");
+
+    let first = rig.store().claude_test_first(&turn_id).await.unwrap();
+    let mut test = passed_row("put_turn");
+    test.output = "ok\u{0}\n".to_owned();
+    test.said = "w\u{0}".to_owned();
+    assert!(
+        rig.store()
+            .claude_test_end(&turn_id, &first, &test)
+            .await
+            .unwrap()
+    );
+    let (output, said): (String, String) =
+        sqlx::query_as("SELECT output, said FROM claude_turn_test WHERE turn_id = $1")
+            .bind(&turn_id)
+            .fetch_one(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (output.as_str(), said.as_str()),
+        ("ok\u{fffd}\n", "w\u{fffd}")
+    );
 }

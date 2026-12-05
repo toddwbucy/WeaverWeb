@@ -26,6 +26,7 @@ use super::asks::{Answer, Context, Credential, Primitive, Refusal, RunState, Wri
 use super::config::{ClaudeConfig, Tools};
 use super::credential::{self, Checked, Kind, Outcome, Secret, Status, Store, Stored};
 use super::drafts;
+use crate::link::dir_at::Dir;
 
 /// The largest message a `send` carries.
 pub const MESSAGE_BOUND: usize = 64 << 10;
@@ -59,6 +60,14 @@ pub const EVENTS_KEPT: usize = 4096;
 pub const EVENTS_KEPT_BYTES: usize = 4 << 20;
 /// The most of a run's events one `run` answers, in bytes, past the first.
 pub const EVENTS_ANSWERED: usize = 1 << 20;
+/// **The most of a run's files an answer carries**, their JSON's bytes:
+/// the first files within it, so every answer of a run, its events, its
+/// files and the rest, stays within the client's line.
+pub const FILES_ANSWERED: usize = 192 << 10;
+const _: () = assert!(
+    EVENTS_ANSWERED + EVENT_LINE_BOUND + FILES_ANSWERED + (64 << 10)
+        < super::client::ANSWER_LINE_BOUND
+);
 /// How long the stream's read is given past the run's end, before it is
 /// let go: a process outside the group holding the pipe never holds it.
 pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -152,17 +161,45 @@ pub fn is_session(id: &str) -> bool {
     uuid::Uuid::try_parse(id).is_ok_and(|u| u.hyphenated().to_string() == id)
 }
 
+/// The most sessions' folders a search for a session walks.
+pub const SESSION_FOLDERS: usize = 4096;
+
 /// **Whether Claude Code holds the session `id`**: its file stands, a
-/// regular file, in one of the sessions' folders of its config folder.
-fn session_stands(state: &Path, id: &str) -> bool {
-    let Ok(folders) = std::fs::read_dir(state.join(CONFIG_DIR).join(SESSIONS_DIR)) else {
-        return false;
+/// regular file, in one of the sessions' folders of its config folder;
+/// none where that folder is missing. Refused `unreadable` where the
+/// search cannot say the file is absent: the folder not listed, or more
+/// than [`SESSION_FOLDERS`] in it, so `session_lost` is only ever said of
+/// a session searched for in every folder.
+fn session_stands(state: &Path, id: &str) -> Result<bool, Refusal> {
+    let unreadable = |e: std::io::Error| {
+        Refusal::new(
+            "unreadable",
+            format!("Claude Code's sessions could not be listed: {e}"),
+        )
+    };
+    let folders = match std::fs::read_dir(state.join(CONFIG_DIR).join(SESSIONS_DIR)) {
+        Ok(folders) => folders,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(unreadable(e)),
     };
     let name = format!("{id}.jsonl");
-    folders.flatten().take(4096).any(|folder| {
-        folder.file_type().is_ok_and(|t| t.is_dir())
+    for (walked, folder) in folders.enumerate() {
+        if walked == SESSION_FOLDERS {
+            return Err(Refusal::new(
+                "unreadable",
+                format!(
+                    "Claude Code keeps more than {SESSION_FOLDERS} sessions' folders, so whether it holds the session is not known"
+                ),
+            ));
+        }
+        let folder = folder.map_err(unreadable)?;
+        if folder.file_type().is_ok_and(|t| t.is_dir())
             && std::fs::symlink_metadata(folder.path().join(&name)).is_ok_and(|m| m.is_file())
-    })
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The token's check: one turn with no tool, under the run's safe mode and
@@ -238,13 +275,25 @@ impl Events {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
-        let fits = self.kept.len() < EVENTS_KEPT && self.bytes + line.len() <= EVENTS_KEPT_BYTES;
-        match serde_json::from_slice::<serde_json::Value>(line) {
-            Ok(event) if event.is_object() && fits => {
-                self.bytes += line.len();
-                self.kept.push((event, line.len()));
+        // **An event is measured as it is answered**, written again from
+        // its value, which may be longer than its line (`1e15` is written
+        // `1000000000000000.0`), so the bounds hold of the answer.
+        let event = serde_json::from_slice::<serde_json::Value>(line)
+            .ok()
+            .filter(serde_json::Value::is_object)
+            .and_then(|event| {
+                let len = serde_json::to_vec(&event).ok()?.len();
+                (len <= EVENT_LINE_BOUND
+                    && self.kept.len() < EVENTS_KEPT
+                    && self.bytes + len <= EVENTS_KEPT_BYTES)
+                    .then_some((event, len))
+            });
+        match event {
+            Some((event, len)) => {
+                self.bytes += len;
+                self.kept.push((event, len));
             }
-            _ => self.dropped += 1,
+            None => self.dropped += 1,
         }
     }
 }
@@ -361,11 +410,22 @@ impl Runner {
     /// folder in it, made where `make` holds; refused `not_found` where it
     /// is missing and not made.
     fn folder(&self, agent: Option<&str>, make: bool) -> Result<PathBuf, Refusal> {
+        Ok(self.folder_dir(agent, make)?.0)
+    }
+
+    /// The folder an ask works in, as [`Self::folder`], with the directory
+    /// the agent's folder was checked on, which a run starts in.
+    fn folder_dir(
+        &self,
+        agent: Option<&str>,
+        make: bool,
+    ) -> Result<(PathBuf, Option<Dir>), Refusal> {
         let Some(agent) = agent else {
-            return Ok(self.cfg.drafts.clone());
+            return Ok((self.cfg.drafts.clone(), None));
         };
-        drafts::agent_folder(&self.cfg.drafts, agent, make)?
-            .ok_or_else(|| Refusal::new("not_found", "no drafts folder stands for that agent"))
+        let (path, dir) = drafts::agent_dir(&self.cfg.drafts, agent, make)?
+            .ok_or_else(|| Refusal::new("not_found", "no drafts folder stands for that agent"))?;
+        Ok((path, Some(dir)))
     }
 
     /// **`send`**: a run begun, its identity answered at once. Refused
@@ -374,8 +434,16 @@ impl Runner {
     /// `malformed` for a session not of its shape, and `session_lost` for a
     /// session named as continuing that Claude Code no longer holds.
     pub fn send(self: &Arc<Self>, turn: Turn<'_>) -> Result<String, Refusal> {
+        // **A run in flight is said first**: its session's file may not
+        // stand yet, which no later check reads as a session lost.
+        if self.inner().current.is_some() {
+            return Err(Refusal::new(
+                "busy",
+                "a run is in flight, and one runs at a time",
+            ));
+        }
         let body = self.body(turn.message, turn.context)?;
-        let folder = self.folder(turn.agent, true)?;
+        let (folder, dir) = self.folder_dir(turn.agent, true)?;
         for at in [&self.cfg.drafts, &folder] {
             if let Some(name) = drafts::planted(at, PLANTED)? {
                 return Err(Refusal::new(
@@ -394,14 +462,16 @@ impl Runner {
                     "a session is named by a UUID in its hyphenated lowercase form",
                 ));
             }
-            Some(id) if session_stands(&self.cfg.state, id) => Some(Session::Resume(id)),
-            Some(_) if turn.continues => {
-                return Err(Refusal::new(
-                    "session_lost",
-                    "Claude Code no longer holds the session, so the earlier turns are not in its memory",
-                ));
-            }
-            Some(id) => Some(Session::Begin(id)),
+            Some(id) => match (session_stands(&self.cfg.state, id)?, turn.continues) {
+                (true, _) => Some(Session::Resume(id)),
+                (false, true) => {
+                    return Err(Refusal::new(
+                        "session_lost",
+                        "Claude Code no longer holds the session, so the earlier turns are not in its memory",
+                    ));
+                }
+                (false, false) => Some(Session::Begin(id)),
+            },
         };
         let args = run_args(self.cfg.tools, session);
         let stored = self.stored()?;
@@ -446,6 +516,7 @@ impl Runner {
                     stop_rx,
                     Ran {
                         folder,
+                        dir,
                         args,
                         events,
                     },
@@ -456,7 +527,7 @@ impl Runner {
                 if let Some(record) = inner.runs.iter_mut().find(|r| r.id == run) {
                     record.state = state;
                     record.exit = exit;
-                    record.files = files;
+                    record.files = answered_files(files);
                 }
                 inner.current = None;
             }
@@ -476,6 +547,7 @@ impl Runner {
     ) -> (RunState, Option<i32>, Vec<Written>) {
         let Ran {
             folder,
+            dir,
             args,
             events,
         } = ran;
@@ -485,7 +557,7 @@ impl Runner {
             .unwrap_or_default();
         let mut child = match spawn(
             &self.cfg,
-            &folder,
+            (&folder, dir.as_ref()),
             stored.kind,
             &stored.value,
             &args,
@@ -766,7 +838,7 @@ impl Runner {
     async fn one_turn(&self, stored: &Stored) -> Outcome {
         let mut child = match spawn(
             &self.cfg,
-            &self.cfg.drafts,
+            (&self.cfg.drafts, None),
             stored.kind,
             &stored.value,
             CHECK_ARGS,
@@ -803,6 +875,44 @@ impl Runner {
             }
             End::Cut | End::Stopped | End::Lost => Outcome::Unreachable,
         }
+    }
+}
+
+/// **The files a run's answers carry**: the first of `files` whose JSON,
+/// with a comma each, is within [`FILES_ANSWERED`].
+pub fn answered_files(mut files: Vec<Written>) -> Vec<Written> {
+    let mut used = 2usize;
+    let kept = files
+        .iter()
+        .take_while(|file| {
+            used += serde_json::to_vec(file).map_or(usize::MAX / 2, |json| json.len()) + 1;
+            used <= FILES_ANSWERED
+        })
+        .count();
+    files.truncate(kept);
+    files
+}
+
+/// **A command run in `folder`**, or in `dir`, the directory a check held,
+/// by `fchdir` in the child between its fork and its exec.
+fn in_folder(command: &mut std::process::Command, folder: &Path, dir: Option<&Dir>) {
+    use std::os::unix::process::CommandExt;
+    let Some(dir) = dir else {
+        command.current_dir(folder);
+        return;
+    };
+    let fd = dir.raw_fd();
+    // SAFETY: the closure runs in the child between its fork and its exec,
+    // and calls only `fchdir`, which is async-signal-safe, on a descriptor
+    // the child inherited open (it closes at the exec), allocating nothing.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fchdir(fd) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
 }
 
@@ -849,6 +959,8 @@ pub struct Turn<'a> {
 /// command and where its events are kept.
 struct Ran {
     folder: PathBuf,
+    /// The agent's folder as its check held it, which the run starts in.
+    dir: Option<Dir>,
     args: Vec<String>,
     events: Arc<Mutex<Events>>,
 }
@@ -971,13 +1083,15 @@ fn group_stands(group: libc::pid_t) -> bool {
     sent == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// **Claude Code spawned**: `args` after the program, in `folder`,
-/// the environment cleared and built from the config and the one credential,
-/// in a process group of its own, its standard input, output and error as
-/// given.
+/// **Claude Code spawned**: `args` after the program, in `folder`, or in
+/// the directory its check held where one is given (`fchdir` between the
+/// fork and the exec, so a folder that took the name since is never the
+/// one), the environment cleared and built from the config and the one
+/// credential, in a process group of its own, its standard input, output
+/// and error as given.
 fn spawn(
     cfg: &ClaudeConfig,
-    folder: &Path,
+    (folder, dir): (&Path, Option<&Dir>),
     kind: Kind,
     value: &Secret,
     args: &[impl AsRef<std::ffi::OsStr>],
@@ -995,9 +1109,10 @@ fn spawn(
             return Err(e);
         }
     }
-    Command::new(&cfg.claude)
+    let mut command = Command::new(&cfg.claude);
+    in_folder(command.as_std_mut(), folder, dir);
+    command
         .args(args)
-        .current_dir(folder)
         .env_clear()
         .env("PATH", &cfg.path)
         .env("HOME", &cfg.state)
@@ -1027,4 +1142,62 @@ fn stand_in_only(cfg: &ClaudeConfig) -> std::io::Result<()> {
         return Err(refuse());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A run starts in the folder its check held**: the agent's folder
+    /// moved aside and another made under its name after the check, the
+    /// child's folder is still the checked one.
+    #[test]
+    fn a_run_starts_in_the_folder_its_check_held() {
+        let base = crate::test_dir::tempdir().unwrap();
+        let (path, dir) = drafts::agent_dir(base.path(), "ag-0123456789abcdef", true)
+            .unwrap()
+            .unwrap();
+        std::fs::rename(&path, base.path().join("moved")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "pwd -P"]);
+        in_folder(&mut command, &path, Some(&dir));
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let checked = std::fs::canonicalize(base.path().join("moved")).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            checked.to_str().unwrap()
+        );
+    }
+
+    /// **A run's files are answered within their bound**, the first of
+    /// them, and every one where they fit.
+    #[test]
+    fn a_runs_files_are_answered_within_their_bound() {
+        let file = |n: usize| Written {
+            path: format!("{}/{n}.py", "deep/".repeat(40)),
+            size: 1,
+            sha256: Some("0".repeat(64)),
+        };
+        let many: Vec<Written> = (0..4096).map(file).collect();
+        let kept = answered_files(many.clone());
+        assert!(!kept.is_empty() && kept.len() < many.len());
+        assert_eq!(kept[..], many[..kept.len()]);
+        assert!(serde_json::to_vec(&kept).unwrap().len() <= FILES_ANSWERED);
+        let few: Vec<Written> = (0..8).map(file).collect();
+        assert_eq!(answered_files(few.clone()), few);
+    }
+
+    /// **An event is measured as it is answered**, written from its value:
+    /// a line whose numbers are written longer is kept by that length.
+    #[test]
+    fn an_event_is_measured_as_it_is_answered() {
+        let mut events = Events::default();
+        let line = format!("{{\"n\":[{}1e15]}}", "1e15,".repeat(99));
+        events.line(line.as_bytes());
+        let (event, len) = &events.kept[0];
+        assert_eq!(*len, serde_json::to_vec(event).unwrap().len());
+        assert!(*len > line.len(), "{len} against {}", line.len());
+    }
 }

@@ -159,6 +159,17 @@ pub fn read(root: &Path, rel: &str, bound: u64) -> Result<Vec<u8>, Refusal> {
 /// made; refused `malformed` for a name not of an agent's shape and
 /// `a_link` where a link or something other than a folder stands there.
 pub fn agent_folder(root: &Path, agent: &str, make: bool) -> Result<Option<PathBuf>, Refusal> {
+    Ok(agent_dir(root, agent, make)?.map(|(path, _)| path))
+}
+
+/// **The agent's folder and the directory it was checked on**, as
+/// [`agent_folder`] walks it, so a run is started in the directory the
+/// check held and never in another that took its name since.
+pub(crate) fn agent_dir(
+    root: &Path,
+    agent: &str,
+    make: bool,
+) -> Result<Option<(PathBuf, Dir)>, Refusal> {
     if !crate::store::identity::is_agent_id(agent) {
         return Err(Refusal::new(
             "malformed",
@@ -167,7 +178,7 @@ pub fn agent_folder(root: &Path, agent: &str, make: bool) -> Result<Option<PathB
     }
     let make = if make { Make::Yes } else { Make::No };
     match root_dir(root)?.walk(Path::new(agent), make) {
-        Ok(Some(_)) => Ok(Some(root.join(agent))),
+        Ok(Some(dir)) => Ok(Some((root.join(agent), dir))),
         Ok(None) => Ok(None),
         Err(e) if e.downcast_ref::<NotADirectory>().is_some() => Err(Refusal::new(
             "a_link",

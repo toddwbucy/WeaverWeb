@@ -27,8 +27,8 @@
     <td class="mono">{{ file.path }}</td>
     <td>{{ file.size }}</td>
     <td class="mono">{% if file.sha256.is_empty() %}past the listing's bound{% else %}{{ file.sha256 }}{% endif %}</td>
-    <td><span class="row"><form method="post" action="/admin/claude-code/read" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="path" value="{{ file.path }}"><button type="submit" class="verb">Read</button></form>
-    {%- if let Some(draft) = file.draft %}<form method="post" action="/admin/claude-code/test" hx-post="/admin/claude-code/test" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="draft" value="{{ draft }}"><button type="submit" class="verb">Run its test</button></form>{% endif %}</span></td>
+    <td><span class="row"><form method="post" action="/admin/claude-code/read" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="path" value="{{ file.path }}">{% if let Some(agent) = run.agent %}<input type="hidden" name="agent" value="{{ agent }}">{% endif %}<button type="submit" class="verb">Read</button></form>
+    {%- if let Some(draft) = file.draft %}<form method="post" action="/admin/claude-code/test" hx-post="/admin/claude-code/test" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="draft" value="{{ draft }}">{% if let Some(agent) = run.agent %}<input type="hidden" name="agent" value="{{ agent }}">{% endif %}<button type="submit" class="verb">Run its test</button></form>{% endif %}</span></td>
   </tr>
   {%- endfor %}
   </tbody>

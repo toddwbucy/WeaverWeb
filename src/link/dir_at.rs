@@ -207,6 +207,13 @@ fn checked(ret: libc::c_int) -> io::Result<libc::c_int> {
 }
 
 impl Dir {
+    /// The descriptor the directory is open on, for a child's `fchdir`
+    /// between its fork and its exec.
+    pub(crate) fn raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.0.as_raw_fd()
+    }
+
     /// The directory `file` is open on, its descriptor duplicated.
     pub(crate) fn of(file: &std::fs::File) -> io::Result<Dir> {
         Ok(Dir(file.try_clone()?.into()))

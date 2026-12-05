@@ -685,8 +685,9 @@ pub(crate) async fn page(
     };
     let operator = roles.iter().any(|r| r == "operator");
     // **The agent's conversation with Claude Code** (child 5c), from the
-    // store alone: a page's load asks weaver-claude nothing.
-    let conversation = if seams.cfg.claude_code {
+    // store alone: a page's load asks weaver-claude nothing, and a page
+    // showing Talk reads none of it.
+    let conversation = if seams.cfg.claude_code && tab_of(query.as_deref()) != Some("talk") {
         match store.claude_transcript(&session.person_id, &id).await {
             Ok(Some(transcript)) => match ConversationView::of(&agent, transcript, admin) {
                 Ok(view) => view,

@@ -8,6 +8,9 @@
     stops. Its
     forms' answers land under the log, outside the box, since a re-read
     replaces the box whole. No inline script. -#}
+{%- if begins_session %}<li><b>new session</b><span class="note read">{{ session_began }}</span></li>
+<li id="session-next" hx-swap-oob="delete"></li>
+{% endif -%}
 <li id="turn-{{ turn_id }}"{% if polls %} hx-get="/agents/{{ agent_id }}/claude/turns/{{ turn_id }}" hx-trigger="{{ every }}" hx-swap="outerHTML"{% endif %}>
   <b>{{ writer }}</b>
   <div>
@@ -59,7 +62,7 @@
     <p class="note read">{{ said }}</p>
     {%- endif %}
     {%- when None %}
-    <p class="row"><span class="status warn">running</span>{% if writes %} <form method="post" action="/admin/claude-code/stop" hx-post="/admin/claude-code/stop" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run_id }}"><button type="submit" class="verb">Stop</button></form>{% endif %}</p>
+    <p class="row"><span class="status warn">running</span>{% if writes %} <form method="post" action="/admin/claude-code/stop" hx-post="/admin/claude-code/stop" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run_id }}"><input type="hidden" name="agent" value="{{ agent_id }}"><button type="submit" class="verb">Stop</button></form>{% endif %}</p>
     {%- endmatch %}
   </div>
 </li>

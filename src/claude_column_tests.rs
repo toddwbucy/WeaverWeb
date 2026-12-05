@@ -119,7 +119,15 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
         page.contains("<li id=\"conversation-empty\"><b>Claude Code</b>"),
         "{page}"
     );
+    // The message's field is locked while its send is in flight, so no
+    // edit made meanwhile is emptied with it.
+    assert!(
+        page.contains("hx-disabled-elt=\"find button, #composer-message\""),
+        "{page}"
+    );
 
+    // The run held past its first event, so the answer draws it running.
+    *turns.hold.lock().unwrap() = true;
     let (status, answer) = post_turn(
         &app,
         &o.karl,
@@ -142,6 +150,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
         )),
         "{running}"
     );
+    *turns.hold.lock().unwrap() = false;
     assert!(answer.contains("<pre>Draft put_turn.</pre>"), "{answer}");
     assert!(
         answer.contains("<span class=\"kind\">about</span> <span class=\"mono\">put_turn</span>"),
@@ -319,8 +328,12 @@ async fn every_grant_holder_reads_and_the_admin_grant_writes() {
 /// the next message begins a new session, and once it has run the notice
 /// stands between the turns before and after the loss.
 ///
-/// Perturbation (measured 2026-12-05): say no notice between sessions, and
-/// the page after the loss holds none.
+/// The turn beginning the new session is appended with the notice, and
+/// the one saying the next message begins it is deleted, out of band.
+///
+/// Perturbations (measured 2026-12-05): say no notice between sessions, and
+/// the page after the loss holds none; begin no session in an appended
+/// turn's answer, and it carries no notice.
 #[tokio::test]
 async fn a_lost_session_is_said_where_it_happened() {
     let turns = Turns::new();
@@ -350,16 +363,34 @@ async fn a_lost_session_is_said_where_it_happened() {
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     assert!(page.contains(SESSION_LOST_NEXT), "{page}");
+    assert!(
+        page.contains("<li id=\"session-next\"><b>new session</b>"),
+        "{page}"
+    );
 
     *turns.refuse_continued.lock().unwrap() = false;
-    let (_, third) = post_turn(
+    let (_, answer) = post_turn(
         &app,
         &o.karl,
         &[("message", "Two, again."), ("context", "")],
         &o.ada_session,
     )
     .await;
-    let third = turn_of(&third);
+    // **The turn beginning the new session is appended with its notice**,
+    // and the one saying the next message begins it deleted, out of band.
+    let answer = decoded(&answer);
+    let third = turn_of(&answer);
+    let (notice, turn_at) = (
+        answer.find(SESSION_LOST).expect("the notice"),
+        answer
+            .find(&format!("id=\"turn-{third}\""))
+            .expect("the turn"),
+    );
+    assert!(notice < turn_at, "{answer}");
+    assert!(
+        answer.contains("<li id=\"session-next\" hx-swap-oob=\"delete\"></li>"),
+        "{answer}"
+    );
     ended(o.rig.store(), 2).await;
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
@@ -372,6 +403,19 @@ async fn a_lost_session_is_said_where_it_happened() {
             .expect("the third"),
     );
     assert!(a < notice && notice < b, "{page}");
+    // A turn later in the same session is appended alone.
+    let (_, fourth) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Three."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    let fourth = decoded(&fourth);
+    assert!(
+        !fourth.contains(SESSION_LOST) && !fourth.contains("session-next"),
+        "{fourth}"
+    );
 }
 
 /// **The development line says the mode weaver-claude answers**: the
@@ -603,4 +647,209 @@ async fn a_test_the_runner_refuses_is_said_and_its_act_failed() {
         ended_box.contains("<span class=\"status fail\">not tested</span> the test of <span class=\"mono\">put_turn</span>: not_found: no drafts folder stands for that agent"),
         "{ended_box}"
     );
+}
+
+/// weaver-wire-test busy with another test, every time it is asked.
+fn busy(_: &str) -> String {
+    serde_json::json!({"refused": {"word": "busy", "message": "a test is running"}}).to_string()
+}
+
+/// **A send waits for the last turn's tests**: while a draft pair the last
+/// turn wrote awaits its test, a send is refused before any record or
+/// ask, drawn as not sent; once the test is written, the next send carries
+/// it.
+///
+/// Perturbation (measured 2026-12-05): refuse no send while tests are
+/// awaited, and the second send reaches weaver-claude.
+#[tokio::test]
+async fn a_send_waits_for_the_last_turns_tests() {
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec!["put_turn.py", "test_put_turn.py"];
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let (_, _) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    ended(o.rig.store(), 1).await;
+    let (status, refused) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Too soon."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let refused = decoded(&refused);
+    assert!(
+        refused.contains("<span class=\"status fail\">not sent</span> 409")
+            && refused.contains(crate::surfaces::claude_code::TESTS_RUNNING),
+        "{refused}"
+    );
+    let sends = || {
+        claude
+            .seen()
+            .iter()
+            .filter(|line| line.contains("\"send\""))
+            .count()
+    };
+    assert_eq!(sends(), 1, "the refused send reached weaver-claude");
+    tested(o.rig.store(), 1).await;
+    let (_, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Now."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    turn_of(&answer);
+    assert_eq!(sends(), 2);
+}
+
+/// The rig over a fake weaver-claude answering every ask with `answer`.
+async fn rigged_with(answer: fn(&str) -> String) -> Option<(Operated, axum::Router, Fake)> {
+    let o = operated(&["show"]).await?;
+    let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let claude = Fake::start(answer).await;
+    let tester = Fake::start(tested_answers).await;
+    let app = o
+        .rig
+        .with_claude_code(Client::new(claude.socket.clone(), tester.socket.clone()));
+    Some((o, app, claude))
+}
+
+/// weaver-claude answering a stop with the stopped run and its file.
+fn stopping(line: &str) -> String {
+    let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+    match ask["ask"].as_str() {
+        Some("stop") => serde_json::json!({"run": {
+            "run": "cr-00000000000000aa", "state": "stopped", "exit": null,
+            "files": [{"path": "wire.py", "size": 3, "sha256": "ab"}],
+            "events": [], "events_next": 0, "events_dropped": 0,
+        }})
+        .to_string(),
+        _ => serde_json::json!({"missing": {"missing": []}}).to_string(),
+    }
+}
+
+/// **A turn's Stop keeps its agent's folder**: the stopped run's file
+/// forms carry the agent, and a turn's file is read by the path its
+/// listing named, untrimmed; a path typed into the panel is trimmed.
+///
+/// Perturbations (measured 2026-12-05): carry no agent from Stop's form,
+/// and the Read form its answer draws names none; trim every read's path,
+/// and the turn's file is asked trimmed.
+#[tokio::test]
+async fn a_turns_stop_keeps_its_agents_folder() {
+    let Some((o, app, claude)) = rigged_with(stopping).await else {
+        return;
+    };
+    let (status, answer) = post_form(
+        &app,
+        "/admin/claude-code/stop",
+        &[("run", "cr-00000000000000aa"), ("agent", &o.karl)],
+        &o.ada_session,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let carried = format!(
+        "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
+        o.karl
+    );
+    for action in ["/admin/claude-code/read", "/admin/claude-code/test"] {
+        let at = answer
+            .find(&format!("action=\"{action}\""))
+            .unwrap_or_else(|| panic!("{action}: {answer}"));
+        let form = &answer[at..at + answer[at..].find("</form>").unwrap()];
+        assert!(form.contains(&carried), "{form}");
+    }
+    for (fields, path) in [
+        (
+            vec![("path", " wire.py"), ("agent", o.karl.as_str())],
+            " wire.py",
+        ),
+        (vec![("path", " wire.py")], "wire.py"),
+    ] {
+        let (status, _) = post_form(
+            &app,
+            "/admin/claude-code/read",
+            &fields,
+            &o.ada_session,
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let asked: serde_json::Value = serde_json::from_str(claude.seen().last().unwrap()).unwrap();
+        assert_eq!(asked["path"], path, "{asked}");
+    }
+}
+
+/// weaver-claude answering a send with a line that is no answer.
+fn garbled(_: &str) -> String {
+    "not an answer".to_owned()
+}
+
+/// **An answer of unknown outcome is never said "not sent"**: a send the
+/// service took and answered with no readable answer is drawn as not
+/// confirmed, saying to reload before sending again.
+///
+/// Perturbation (measured 2026-12-05): label every refusal "not sent", and
+/// the unknown outcome is said not sent.
+#[tokio::test]
+async fn an_answer_of_unknown_outcome_is_not_said_not_sent() {
+    let Some((o, app, _claude)) = rigged_with(garbled).await else {
+        return;
+    };
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Hello."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let answer = decoded(&answer);
+    assert!(
+        answer.contains("<span class=\"status warn\">not confirmed</span>")
+            && answer.contains(crate::surfaces::claude_conversation::RELOAD_FIRST),
+        "{answer}"
+    );
+    assert!(!answer.contains("not sent"), "{answer}");
+}
+
+/// **A turn carries the tests within the room its context leaves**: the
+/// person's context near the run's bound, the tests are cut to its tail
+/// and the send stays within the bound.
+///
+/// Perturbation (measured 2026-12-05): append every test whole, and the
+/// context passes the bound.
+#[test]
+fn a_turn_carries_the_tests_within_the_room_left() {
+    use crate::claude::asks::Context;
+    use crate::claude::run::CONTEXT_BOUND;
+    use crate::surfaces::claude_code::{carried, carry};
+    let text = |name: &str, n: usize| Context::Text {
+        name: name.to_owned(),
+        text: "x".repeat(n),
+    };
+    let mut roomy = vec![text("mine", 10)];
+    carry(&mut roomy, vec![text("a", 100), text("b", 100)]);
+    assert_eq!(roomy.len(), 3);
+    let mut full = vec![text("mine", CONTEXT_BOUND - 4 - 1000)];
+    carry(
+        &mut full,
+        vec![text("the test of a", 8000), text("the test of b", 8000)],
+    );
+    assert_eq!(full.len(), 2, "the second is not carried");
+    assert!(carried(&full) <= CONTEXT_BOUND, "{}", carried(&full));
+    let Context::Text { text, .. } = &full[1] else {
+        panic!("a text");
+    };
+    assert!(!text.is_empty() && text.len() < 8000);
 }

@@ -157,9 +157,28 @@ pub struct Ended {
     pub files: Vec<Written>,
 }
 
-/// The most of a turn's files its end keeps, the store's bound of 256 KiB
-/// on their text held well within.
+/// The most of a turn's files its end keeps.
 pub const END_FILES: usize = 512;
+/// **The most of their text the end's files take**: the store holds 256
+/// KiB of it as `jsonb` writes it, which spaces each member and each
+/// entry, so the first files are kept within this less 16 bytes each.
+pub const END_FILES_BYTES: usize = 256 << 10;
+
+/// **The files a turn's end keeps**: the first of them, at most
+/// [`END_FILES`], whose JSON with 16 bytes each for `jsonb`'s spacing is
+/// within [`END_FILES_BYTES`].
+pub fn end_files(files: &[Written]) -> &[Written] {
+    let mut used = 2usize;
+    let kept = files
+        .iter()
+        .take(END_FILES)
+        .take_while(|file| {
+            used += serde_json::to_vec(file).map_or(usize::MAX / 2, |json| json.len()) + 16;
+            used <= END_FILES_BYTES
+        })
+        .count();
+    &files[..kept]
+}
 
 fn drawn(prefix: &str) -> String {
     let mut bytes = [0u8; 8];
@@ -177,6 +196,57 @@ pub fn draw_turn_id() -> String {
 fn draw_session() -> String {
     uuid::Uuid::new_v4().hyphenated().to_string()
 }
+
+/// **An event as the store holds it**: every NUL in its strings and its
+/// keys replaced by U+FFFD, since PostgreSQL's `jsonb` holds none, as
+/// the alerts' reasons are (`store::alerts`).
+fn without_nul(value: &serde_json::Value) -> std::borrow::Cow<'_, serde_json::Value> {
+    use serde_json::Value;
+    fn clean(value: &Value) -> Value {
+        match value {
+            Value::String(s) => Value::String(s.replace('\0', "\u{fffd}")),
+            Value::Array(items) => Value::Array(items.iter().map(clean).collect()),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(k, v)| (k.replace('\0', "\u{fffd}"), clean(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    fn holds(value: &Value) -> bool {
+        match value {
+            Value::String(s) => s.contains('\0'),
+            Value::Array(items) => items.iter().any(holds),
+            Value::Object(map) => map.iter().any(|(k, v)| k.contains('\0') || holds(v)),
+            _ => false,
+        }
+    }
+    if holds(value) {
+        std::borrow::Cow::Owned(clean(value))
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    }
+}
+
+/// **A text as the store holds it**, its NULs replaced by U+FFFD.
+fn text_without_nul(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\0') {
+        std::borrow::Cow::Owned(text.replace('\0', "\u{fffd}"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// The most of an event's text as `jsonb` writes it that the store holds
+/// (migration `0052`); a longer one is held as [`TOO_LARGE`] naming its
+/// size.
+pub const EVENT_STORED: i64 = 512 << 10;
+/// **The kind of an event held in another's place**, whose text as
+/// `jsonb` writes it passed [`EVENT_STORED`]: a number weaver-claude
+/// measured short may be written long (`1e100` as a hundred and one
+/// digits).
+pub const TOO_LARGE: &str = "weaver_too_large";
 
 /// The event's `type` as its kind, or empty where it names none of at most
 /// 64 bytes.
@@ -324,14 +394,24 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         for (at, event) in events.iter().enumerate() {
             let sequence = i64::try_from(since + at as u64)?;
+            let event = without_nul(event);
+            // **An event too long as the store writes it** is held as a
+            // stand-in naming its kind and size, so the follow moves past
+            // it rather than meeting the store's bound at every read.
             sqlx::query(
-                "INSERT INTO claude_event (turn_id, sequence, kind, body) VALUES ($1, $2, $3, $4) \
+                "INSERT INTO claude_event (turn_id, sequence, kind, body) \
+                 SELECT $1, $2, $3, CASE WHEN octet_length(b::text) <= $5 THEN b \
+                   ELSE jsonb_build_object('type', $6::text, 'kind', $3::text, \
+                                           'bytes', octet_length(b::text)) END \
+                 FROM (SELECT $4::jsonb AS b) AS e \
                  ON CONFLICT (turn_id, sequence) DO NOTHING",
             )
             .bind(turn)
             .bind(sequence)
-            .bind(kind_of(event))
-            .bind(event)
+            .bind(kind_of(&event))
+            .bind(event.as_ref())
+            .bind(EVENT_STORED)
+            .bind(TOO_LARGE)
             .execute(&mut *tx)
             .await?;
         }
@@ -350,7 +430,7 @@ impl Store {
         dropped: u64,
         files: &[Written],
     ) -> anyhow::Result<bool> {
-        let files = serde_json::to_value(&files[..files.len().min(END_FILES)])?;
+        let files = serde_json::to_value(end_files(files))?;
         let mut tx = self.pool.begin().await?;
         let events: i64 =
             sqlx::query_scalar("SELECT count(*) FROM claude_event WHERE turn_id = $1")
@@ -624,9 +704,12 @@ impl Store {
         .bind(&test.state)
         .bind(test.exit)
         .bind(test.millis.max(0))
-        .bind(tail(&test.output, TEST_OUTPUT_KEPT))
+        .bind(tail(&text_without_nul(&test.output), TEST_OUTPUT_KEPT))
         .bind(test.output_bytes.max(0))
-        .bind(crate::surfaces::claude_conversation::cut(&test.said, 4000))
+        .bind(crate::surfaces::claude_conversation::cut(
+            &text_without_nul(&test.said),
+            4000,
+        ))
         .execute(&mut *tx)
         .await?
         .rows_affected()
@@ -643,6 +726,58 @@ impl Store {
             tx.commit().await?;
         }
         Ok(true)
+    }
+
+    /// **Whether a turn began a new session after a loss**: a later turn
+    /// than the conversation's first, the first of its session.
+    pub async fn claude_turn_begins_session(&self, turn: &str) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.sequence > 1 AND NOT EXISTS (SELECT 1 FROM claude_turn p \
+               WHERE p.conversation_id = t.conversation_id \
+                 AND p.session_ordinal = t.session_ordinal AND p.sequence < t.sequence) \
+             FROM claude_turn t WHERE t.turn_id = $1",
+        )
+        .bind(turn)
+        .fetch_optional(&self.pool)
+        .await?
+        .unwrap_or(false))
+    }
+
+    /// **How many of the latest turn's draft pairs await their test**:
+    /// those its end lists with no test written, while its end is within
+    /// `within` of now; none where the latest turn has no end yet.
+    pub async fn claude_tests_awaited(
+        &self,
+        conversation: &str,
+        within: chrono::Duration,
+    ) -> anyhow::Result<usize> {
+        let latest: Option<(
+            String,
+            Option<serde_json::Value>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        )> = sqlx::query_as(
+            "SELECT t.turn_id, x.files, x.ended_at FROM claude_turn t \
+             LEFT JOIN claude_turn_end x ON x.turn_id = t.turn_id \
+             WHERE t.conversation_id = $1 ORDER BY t.sequence DESC LIMIT 1",
+        )
+        .bind(conversation)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((turn, Some(files), Some(at))) = latest else {
+            return Ok(0);
+        };
+        if at <= chrono::Utc::now() - within {
+            return Ok(0);
+        }
+        let files: Vec<Written> = serde_json::from_value(files)?;
+        let tested: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM claude_turn_test WHERE turn_id = $1")
+                .bind(&turn)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(crate::claude::follow::pairs(&files)
+            .len()
+            .saturating_sub(usize::try_from(tested).unwrap_or(usize::MAX)))
     }
 
     /// **The tests after the conversation's latest turn**, which the next

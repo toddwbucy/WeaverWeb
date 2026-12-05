@@ -86,9 +86,11 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
                 let seams = seams.clone();
                 async move {
                     let answer = match form {
-                        Ok(Form(form)) => match form.ask() {
-                            Ok(ask) => post_ask(store, &seams, headers, ask, $back).await,
-                            Err(why) => (StatusCode::BAD_REQUEST, why).into_response(),
+                        Ok(Form(form)) => match (form.scope(), form.ask()) {
+                            (scope, Ok(ask)) => {
+                                post_ask(store, &seams, headers, ask, $back, scope).await
+                            }
+                            (_, Err(why)) => (StatusCode::BAD_REQUEST, why).into_response(),
                         },
                         // The rejection's words could name what was posted,
                         // a credential among it, so they are not carried.
@@ -104,7 +106,7 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
             let seams = seams.clone();
             move |State(store): State<Store>, headers: HeaderMap| {
                 let seams = seams.clone();
-                async move { no_store(post_ask(store, &seams, headers, $ask, $back).await) }
+                async move { no_store(post_ask(store, &seams, headers, $ask, $back, None).await) }
             }
         }};
     }
@@ -191,6 +193,11 @@ impl Which {
 
 /// A form's post, made an ask.
 trait Asked {
+    /// The agent whose folder a run's files are of, where the form names
+    /// one, so the file forms its answer draws stay in that folder.
+    fn scope(&self) -> Option<String> {
+        None
+    }
     fn ask(self) -> Result<ConsoleAsk, &'static str>;
 }
 
@@ -296,10 +303,21 @@ impl Asked for RunForm {
 #[derive(Deserialize)]
 struct StopForm {
     run: String,
+    /// The agent whose turn's run it is, from a turn's box; absent, the
+    /// panel's.
+    #[serde(default)]
+    agent: String,
 }
 
 impl Asked for StopForm {
+    fn scope(&self) -> Option<String> {
+        Some(self.agent.clone()).filter(|agent| crate::store::identity::is_agent_id(agent))
+    }
+
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        if !self.agent.is_empty() && !crate::store::identity::is_agent_id(&self.agent) {
+            return Err("an agent is ag- and sixteen lowercase hex");
+        }
         Ok(ConsoleAsk::Claude(Ask::Stop {
             run: self.run.trim().to_owned(),
         }))
@@ -317,9 +335,16 @@ struct ReadForm {
 
 impl Asked for ReadForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        // **A turn's file is read by its own path**, as the listing named
+        // it; a path typed into the panel is trimmed.
+        let agent = Some(self.agent).filter(|agent| !agent.is_empty());
         Ok(ConsoleAsk::Claude(Ask::Read {
-            path: self.path.trim().to_owned(),
-            agent: Some(self.agent).filter(|agent| !agent.is_empty()),
+            path: if agent.is_some() {
+                self.path
+            } else {
+                self.path.trim().to_owned()
+            },
+            agent,
         }))
     }
 }
@@ -414,6 +439,9 @@ struct RunView {
     running: bool,
     exit: Option<i32>,
     files: Vec<FileRow>,
+    /// The agent whose folder the files are in, where the run is a turn's;
+    /// its file forms carry it.
+    agent: Option<String>,
 }
 
 #[derive(Clone)]
@@ -495,6 +523,7 @@ impl Shown {
                 running: state == RunState::Running,
                 exit,
                 files: files.into_iter().map(file_row).collect(),
+                agent: None,
             }),
             Answer::File { path, size, bytes } => {
                 let text = base64::engine::general_purpose::STANDARD
@@ -670,11 +699,16 @@ async fn post_ask<A: IntoAsk>(
     headers: HeaderMap,
     ask: A,
     back: Which,
+    scope: Option<String>,
 ) -> Response {
     let htmx = super::reading::in_place(&headers);
     let mut answer = asked(store.clone(), seams, &headers, ask.into_ask(), |answer| {
         let mut drawn = StatusCode::OK.into_response();
-        drawn.extensions_mut().insert(Shown::of(answer));
+        let mut shown = Shown::of(answer);
+        if let Shown::Run(run) = &mut shown {
+            run.agent = scope;
+        }
+        drawn.extensions_mut().insert(shown);
         drawn
     })
     .await;

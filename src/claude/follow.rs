@@ -264,7 +264,10 @@ async fn test_after(store: &Store, client: &Client, turn: &OpenTurn, draft: &str
             format!("weaver-wire-test was asked {TEST_TRIES} times and did not test it: {why}"),
         )
     });
-    for _ in 0..TEST_TRIES {
+    // **A result is written again until the store takes it**, never
+    // dropped and never run again: the turn has its end, so no start takes
+    // the test up.
+    loop {
         match store.claude_test_end(&turn.turn_id, &first, &row).await {
             Ok(_) => return,
             Err(e) => {

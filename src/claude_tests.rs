@@ -436,6 +436,15 @@ async fn a_second_send_is_busy_and_a_stop_ends_the_whole_group() {
         .ask(serde_json::json!({"ask": "send", "message": "m"}))
         .await;
     assert_eq!(refused(&second), "busy");
+    // A send continuing a session whose file is not written yet is said
+    // busy, never a session lost.
+    let continuing = rig
+        .ask(serde_json::json!({
+            "ask": "send", "message": "m", "agent": AGENT,
+            "session": SESSION, "continues": true,
+        }))
+        .await;
+    assert_eq!(refused(&continuing), "busy");
     let pid = sleeping(&rig).await;
     let stopped = rig
         .ask(serde_json::json!({"ask": "stop", "run": run}))
@@ -1507,7 +1516,9 @@ async fn a_runs_events_are_answered_a_mebibyte_at_a_time() {
 
 /// **The next turn resumes the session Claude Code holds**; a session named
 /// as continuing that Claude Code no longer holds is refused `session_lost`
-/// and nothing runs, and one named as new is begun under its identity.
+/// and nothing runs, and one named as new is begun under its identity. A
+/// search past the folders it walks is refused `unreadable`, never
+/// `session_lost`.
 #[tokio::test]
 async fn the_next_turn_resumes_and_a_lost_session_is_refused() {
     let rig = Rig::new("stream", 0, short(), None).await;
@@ -1544,6 +1555,16 @@ async fn the_next_turn_resumes_and_a_lost_session_is_refused() {
     let begun = rig.sent(turn(false)).await;
     rig.ended(&begun).await;
     assert_eq!(after(&rig.args(), "--session-id"), SESSION);
+
+    // **A search that cannot say the session is absent says so**: past
+    // the folders it walks, never `session_lost`.
+    std::fs::remove_file(&kept).unwrap();
+    let sessions = rig.state.join(run::CONFIG_DIR).join(run::SESSIONS_DIR);
+    for n in 0..run::SESSION_FOLDERS {
+        std::fs::create_dir(sessions.join(format!("-p{n}"))).unwrap();
+    }
+    let unknown = rig.ask(turn(true)).await;
+    assert_eq!(refused(&unknown), "unreadable");
 }
 
 /// **A session's identity is the one value of an ask on the command line**,

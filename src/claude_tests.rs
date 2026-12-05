@@ -2003,7 +2003,7 @@ path = "/p"
 /// a commit, and the copy whose `COMMIT` is not one names it.
 #[tokio::test]
 async fn a_development_run_reads_the_sources_and_its_answer_says_what_it_knew() {
-    use crate::claude::asks::{Provenance, SourceCommit};
+    use crate::claude::asks::{Provenance, ProvenanceAnswer, SourceCommit};
     use crate::claude::config::Source;
     use crate::claude::fixtures::sha256;
     let copies = crate::test_dir::tempdir().unwrap();
@@ -2055,9 +2055,12 @@ async fn a_development_run_reads_the_sources_and_its_answer_says_what_it_knew() 
         panic!("not sent: {answer:?}");
     };
     rig.ended(&run).await;
+    let Some(ProvenanceAnswer::Read(provenance)) = provenance else {
+        panic!("not read: {provenance:?}");
+    };
     assert_eq!(
         provenance,
-        Some(Provenance {
+        Provenance {
             mode: Mode::Development,
             shared_memory_sha256: Some(sha256(b"Shared.\n")),
             agent_memory_sha256: Some(sha256(manifest.as_bytes())),
@@ -2071,9 +2074,9 @@ async fn a_development_run_reads_the_sources_and_its_answer_says_what_it_knew() 
                     commit: None,
                 },
             ],
-        })
+        }
     );
-    assert!(provenance.unwrap().checked());
+    assert!(provenance.checked());
     let d = rig.args();
     let denied = after(&d, "--disallowedTools");
     for path in [&agent, &web] {
@@ -2098,12 +2101,12 @@ async fn a_development_run_reads_the_sources_and_its_answer_says_what_it_knew() 
         assert!(!a.iter().any(|x| x == "--add-dir"), "{a:?}");
         assert_eq!(
             provenance,
-            Some(Provenance {
+            Some(ProvenanceAnswer::Read(Provenance {
                 mode: Mode::App,
                 shared_memory_sha256: None,
                 agent_memory_sha256: None,
                 sources: Vec::new(),
-            })
+            }))
         );
     } else {
         panic!("not sent: {answer:?}");

@@ -35,7 +35,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 
-use crate::claude::asks::{Answer, Ask, ConsoleAsk, Context, TestAsk};
+use crate::claude::asks::{Answer, Ask, ConsoleAsk, Context, ProvenanceAnswer, TestAsk};
 use crate::claude::client::Client;
 use crate::claude::credential::Kind;
 use crate::claude::{run, service, tester};
@@ -336,10 +336,13 @@ pub(crate) async fn asked_then(
         // latest session, begun or continued, before any record. An agent
         // not in the register is answered as unknown.
         let mut ask = ask;
-        // **Every send carries the mode in use at its start** (Spec 2.16),
-        // the console's switch, whatever a post named.
-        let mode = match store.claude_mode_in_use().await {
-            Ok(in_use) => in_use.mode,
+        // **Every send carries the mode in use at its start and that mode's
+        // app prompt in use then** (Spec 2.16), the console's switch,
+        // whatever a post named, both read in one statement, so a switch or
+        // an edit while the send waits never pairs one mode with another
+        // moment's text.
+        let (mode, in_use) = match store.claude_send_start().await {
+            Ok(start) => start,
             Err(e) => return fault(e),
         };
         let mut turn = match turn_of(&store, &mut ask, mode).await {
@@ -356,10 +359,6 @@ pub(crate) async fn asked_then(
             ..
         }) = &mut ask
         {
-            let in_use = match store.app_prompt_in_use(mode).await {
-                Ok(in_use) => in_use,
-                Err(e) => return fault(e),
-            };
             if let Some((_, turn)) = &mut turn {
                 turn.app_prompt_sha256 = Some(in_use.sha256);
             }
@@ -441,20 +440,23 @@ pub(crate) async fn asked_then(
             Answer::Sent { run, .. } => Some(run.as_str()),
             _ => None,
         };
-        // **What the run knew lands on its turn** (Spec 2.16, migration
-        // `0055`), where it is of its shape and of the mode the turn was
-        // sent in; otherwise the turn records none, and the run stands.
+        // **What the run knew lands on its turn** (Spec 2.16, migrations
+        // `0055` and `0058`), where it decodes, is of its shape and is of
+        // the mode the turn was sent in; otherwise the turn records none and
+        // says it was not readable, and the run stands.
         if let (Answer::Sent { provenance, .. }, Some((_, turn))) = (&answer, &mut turn) {
-            turn.provenance = match provenance {
-                Some(p) if p.checked() && p.mode == turn.mode => Some(p.clone()),
+            (turn.provenance, turn.provenance_unreadable) = match provenance {
+                Some(ProvenanceAnswer::Read(p)) if p.checked() && p.mode == turn.mode => {
+                    (Some(p.clone()), false)
+                }
                 Some(_) => {
                     tracing::warn!(
                         %action,
-                        "weaver-claude's provenance was not of its shape or its mode, so the turn records none"
+                        "weaver-claude's provenance was not readable, not of its shape or not of its mode, so the turn records none"
                     );
-                    None
+                    (None, true)
                 }
-                None => None,
+                None => (None, false),
             };
         }
         if let Answer::Refused { word, .. } = &answer {
@@ -555,7 +557,7 @@ async fn turn_of(
             "an agent is ag- and sixteen lowercase hex",
         ));
     };
-    let conversation = match store.claude_conversation(&id, mode).await {
+    let conversation = match store.claude_conversation(&id).await {
         Ok(Some(conversation)) => conversation,
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
@@ -591,7 +593,7 @@ async fn turn_of(
             *continues = false;
         }
         None => {
-            *session = Some(conversation.session.clone());
+            session.clone_from(&conversation.session);
             *continues = conversation.continues;
         }
     }
@@ -627,6 +629,7 @@ async fn turn_of(
             mode,
             opens,
             provenance: None,
+            provenance_unreadable: false,
         },
     )))
 }

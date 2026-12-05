@@ -1187,14 +1187,12 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
 }
 
 /// **First turns in two modes never share a session** (Spec 2.16): the
-/// conversation's first send, in development, opens the first session with
-/// its mode; while it runs an admin switches to app, and a send in app reads
-/// that session, of the other mode though no turn ran in it yet, and opens
-/// its own.
+/// conversation's first send, in development, draws a fresh session; while
+/// it runs an admin switches to app, and a send in app, finding no session
+/// open yet, draws its own; each opens at its turn's commit, of its mode.
 ///
-/// Perturbation (measured 2026-12-05): resume a session of the other mode
-/// where no turn has run in it, and the app turn runs in the development
-/// session.
+/// Perturbation (measured 2026-12-05): give every send that opens a session
+/// one fixed session, and the two first turns share it.
 #[tokio::test]
 async fn first_turns_in_two_modes_never_share_a_session() {
     let turns = Turns::new();
@@ -1237,26 +1235,33 @@ async fn first_turns_in_two_modes_never_share_a_session() {
     );
     sent.sort();
     assert_eq!(recorded(store).await, sent);
-    assert_eq!(
-        session_modes(store).await,
-        [
-            (1, Some("development".to_owned())),
-            (2, Some("app".to_owned()))
-        ]
-    );
+    let modes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT a.message, s.mode FROM claude_turn t \
+         JOIN claude_ask a ON a.ask_id = t.ask_id \
+         JOIN claude_session s ON s.conversation_id = t.conversation_id \
+         AND s.ordinal = t.session_ordinal ORDER BY a.message",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    let want =
+        [("App.", "app"), ("Dev.", "development")].map(|(m, s)| (m.to_owned(), s.to_owned()));
+    assert_eq!(modes, want, "each session is of its own turn's mode");
 }
 
-/// **A session whose send's answer was lost keeps its mode** (Spec 2.16):
-/// the conversation's first send, in development, opens the first session,
-/// and weaver-claude's answer never comes, so no turn runs in it; after a
-/// switch to app the next send opens its own, since the session is of the
-/// other mode, never resuming one whose file Claude Code may have written.
+/// **A session whose send's answer was lost is never resumed** (Spec
+/// 2.16): the conversation's first send, in development, is given a fresh
+/// session, and weaver-claude's answer never comes, so no turn commits and
+/// no session is stored; after a switch to app the next send opens its own,
+/// never resuming one whose file Claude Code may have written.
 ///
-/// Perturbation (measured 2026-12-05): open the conversation's first session
-/// as app whatever the send's mode, and the app send resumes the session
-/// the development send was given.
+/// Two guards hold it: no session is stored before its turn commits, and a
+/// stored session keeps its mode. Perturbation (measured 2026-12-05): open
+/// the first session with the conversation in the mode in use and resume
+/// a session where no turn ran whatever its mode, and the app send resumes
+/// the session the development send was given; either guard alone holds.
 #[tokio::test]
-async fn a_session_whose_answer_was_lost_keeps_its_mode() {
+async fn a_session_whose_answer_was_lost_is_never_resumed() {
     let turns = Turns::new();
     *turns.modes.lock().unwrap() = vec!["app", "development"];
     let Some((o, app, held, _tester)) = rigged_held(&turns).await else {
@@ -1299,13 +1304,58 @@ async fn a_session_whose_answer_was_lost_keeps_its_mode() {
         "begun, not continued"
     );
     assert_eq!(recorded(store).await, [sent[1].clone()]);
+    assert_eq!(session_modes(store).await, [(1, Some("app".to_owned()))]);
+}
+
+/// **A refused first send opens no session** (Spec 2.16): the
+/// conversation's first send, in development against a config admitting
+/// app alone, is refused `mode_not_admitted`; the conversation stands with
+/// no session, and after a switch to app the first turn opens the first
+/// session, of app, with no notice of a switch.
+///
+/// Perturbation (measured 2026-12-05): open the conversation's first session
+/// with the conversation, as app, and the refused send leaves a session.
+#[tokio::test]
+async fn a_refused_first_send_opens_no_session() {
+    let turns = Turns::new();
+    let Some((o, app, held, _tester)) = rigged_held(&turns).await else {
+        return;
+    };
+    let store = o.rig.store();
+    switched(&app, &o.ada_session, "development", "0").await;
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Refused."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert!(
+        decoded(&answer).contains("mode_not_admitted"),
+        "{status} {answer}"
+    );
     assert_eq!(
         session_modes(store).await,
-        [
-            (1, Some("development".to_owned())),
-            (2, Some("app".to_owned()))
-        ]
+        [],
+        "the refused send opened none"
     );
+    switched(&app, &o.ada_session, "app", "1").await;
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "App."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let answer = decoded(&answer);
+    for notice in [SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT, SESSION_LOST] {
+        assert!(!answer.contains(notice), "{notice}: {answer}");
+    }
+    ended(store, 1).await;
+    let sent = held.sends();
+    assert_eq!(recorded(store).await, [sent[1].clone()]);
+    assert_eq!(session_modes(store).await, [(1, Some("app".to_owned()))]);
 }
 
 /// **A lost session's next and a turn's opening never wait on each other
@@ -1313,7 +1363,8 @@ async fn a_session_whose_answer_was_lost_keeps_its_mode() {
 /// to open its session while a lost session's recovery runs; the recovery
 /// waits for the lock before any session's row, so the turn's session opens
 /// at the next ordinal and commits, and the recovery, finding the lost
-/// session no longer the latest, opens none.
+/// session no longer the latest, opens none. The turn opens only once the
+/// recovery is seen waiting on a lock, within ten seconds.
 ///
 /// Perturbation (measured 2026-12-05): insert the lost session's next
 /// without the conversation's lock, and the two deadlock, one of them
@@ -1327,19 +1378,38 @@ async fn a_lost_sessions_next_and_a_turns_opening_never_deadlock() {
     };
     let store = o.rig.store().clone();
     let agent: crate::store::AgentId = o.karl.parse().unwrap();
-    let conversation = store
-        .claude_conversation(&agent, Mode::App)
-        .await
-        .unwrap()
-        .unwrap();
+    let conversation = store.claude_conversation(&agent).await.unwrap().unwrap();
     let id = conversation.conversation_id.clone();
+    let mut first = store.pool.begin().await.unwrap();
+    open_session_in(&mut first, &id, &draw_session(), Mode::App)
+        .await
+        .unwrap();
+    first.commit().await.unwrap();
     let mut turn = store.pool.begin().await.unwrap();
     lock_conversation(&mut turn, &id).await.unwrap();
     let recovery = tokio::spawn({
         let (store, agent, id) = (store.clone(), agent.clone(), id.clone());
         async move { store.claude_session_lost(&agent, &id, 1, Mode::App).await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // The recovery's request is seen waiting on a lock while the turn holds
+    // the conversation's, or the test fails: a recovery that never reached
+    // the store would test no order.
+    let mut waiting = false;
+    for _ in 0..500 {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+             AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        if n > 0 {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(waiting, "the recovery never waited on the turn's lock");
     let opened = open_session_in(&mut turn, &id, &draw_session(), Mode::Development).await;
     let committed = match opened {
         Ok(ordinal) => turn
@@ -1661,11 +1731,13 @@ async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
 /// lands on the turn's row, the memory's digests and the source copies'
 /// commits beside the mode and the app prompt's digest, and the turn's box
 /// says them, each cut to twelve characters; a provenance not of its shape
-/// or of another mode than the turn's lands nothing, and the turn stands.
+/// or of another mode than the turn's, or one that does not decode at all,
+/// lands nothing, and the turn stands, saying it was not readable.
 ///
 /// Perturbations (measured 2026-12-05): land the provenance unchecked, and
 /// the malformed one fails the turn's write; draw no line, and the box
-/// says nothing of what the run knew.
+/// says nothing of what the run knew; decode the provenance strictly, and
+/// the send answered with a number is not confirmed and writes no turn.
 #[tokio::test]
 async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
     use crate::claude::run::DEVELOPMENT_APP_PROMPT;
@@ -1736,14 +1808,17 @@ async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
     assert!(decoded(&answer).contains(&line), "{answer}");
     ended(store, 1).await;
 
-    // Not of its shape, then of the other mode: the turn stands, recording
-    // none, each its own new turn.
+    // Not of its shape, of the other mode, then not decoding at all (a
+    // number, a mode no service has): the turn stands, recording none and
+    // saying so, each its own new turn, the run followed to its end.
     for (written, provenance) in [
         (
             2,
             serde_json::json!({"mode": "development", "shared_memory_sha256": "short", "sources": []}),
         ),
         (3, serde_json::json!({"mode": "app", "sources": []})),
+        (4, serde_json::json!(5)),
+        (5, serde_json::json!({"mode": "other", "sources": []})),
     ] {
         *turns.provenance.lock().unwrap() = Some(provenance);
         let (status, answer) = post_turn(
@@ -1767,6 +1842,17 @@ async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
         .await
         .unwrap();
         assert_eq!(row, (None, None));
+        let unreadable: bool = sqlx::query_scalar(
+            "SELECT provenance_unreadable FROM claude_turn ORDER BY sequence DESC LIMIT 1",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert!(unreadable, "the turn says its provenance was not readable");
+        assert!(
+            decoded(&answer).contains(crate::surfaces::claude_conversation::PROVENANCE_UNREADABLE),
+            "{answer}"
+        );
         ended(store, written).await;
     }
 }

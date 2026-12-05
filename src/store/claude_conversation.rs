@@ -32,14 +32,16 @@ pub const TRANSCRIPT_TURNS: i64 = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
     pub conversation_id: String,
+    /// The latest session's ordinal, 0 where none is open yet.
     pub ordinal: i32,
-    pub session: String,
+    /// The latest session, none where none is open yet.
+    pub session: Option<String>,
     /// Whether a turn has run in the latest session.
     pub continues: bool,
     /// **The latest session's mode**, recorded on the session when it was
     /// opened (migration `0057`), or none where it is not known (a session
-    /// before `0057` in which no turn ran): a send resumes the session only
-    /// in its mode, and otherwise opens the next.
+    /// before `0057` in which no turn ran) or none is open: a send resumes
+    /// the session only in its mode, and otherwise opens the next.
     pub mode: Option<Mode>,
 }
 
@@ -66,6 +68,10 @@ pub struct TurnRow {
     /// **What the run knew** (migration `0055`), as weaver-claude took it
     /// at the send, filled from its answer; none where it named none.
     pub provenance: Option<crate::claude::asks::Provenance>,
+    /// **Whether weaver-claude named a provenance that was not readable**
+    /// (migration `0058`): not decoded, not of its shape or not of the
+    /// turn's mode, so the turn records none and says so.
+    pub provenance_unreadable: bool,
 }
 
 /// **A turn with no end**, which a follow takes up: its run, its follow's
@@ -131,6 +137,9 @@ pub struct TurnView {
     pub shared_memory_sha256: Option<String>,
     pub agent_memory_sha256: Option<String>,
     pub source_commits: Option<Vec<crate::claude::asks::SourceCommit>>,
+    /// Whether weaver-claude named a provenance the turn could not read
+    /// (migration `0058`).
+    pub provenance_unreadable: bool,
     pub writer: String,
     pub message: String,
     pub chip: Option<String>,
@@ -247,10 +256,9 @@ pub fn draw_turn_id() -> String {
 }
 
 /// **The conversation's row lock, the first step of every session's
-/// opening** (Spec 2.16): the turn's commit, the lost session's next and
-/// the conversation's first (which holds its row as it inserts it) each
-/// take the conversation's row before any session's, so no two wait on
-/// each other in a cycle. Answers the latest session's ordinal.
+/// opening** (Spec 2.16): the turn's commit and the lost session's next
+/// each take the conversation's row before any session's, so no two wait
+/// on each other in a cycle. Answers the latest session's ordinal.
 pub(crate) async fn lock_conversation(
     conn: &mut sqlx::PgConnection,
     conversation: &str,
@@ -358,14 +366,14 @@ fn kind_of(event: &serde_json::Value) -> &str {
 
 impl Store {
     /// **The agent's conversation and its latest session**, the
-    /// conversation and its first session, of `mode`, opened in one
-    /// transaction at its first use. Two first uses at once open one: the
-    /// second waits on the agent's unique row and reads the first's. `None`
-    /// where the agent is not in the register.
+    /// conversation opened at its first use with no session: its first is
+    /// opened by the commit of the first turn that runs in it
+    /// ([`TurnRow::opens`]), so a first send refused opens none. Two first
+    /// uses at once open one: the second waits on the agent's unique row and
+    /// reads the first's. `None` where the agent is not in the register.
     pub async fn claude_conversation(
         &self,
         agent: &AgentId,
-        mode: Mode,
     ) -> anyhow::Result<Option<Conversation>> {
         let known: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent WHERE agent_id = $1)")
@@ -375,27 +383,14 @@ impl Store {
         if !known {
             return Ok(None);
         }
-        let mut tx = self.pool.begin().await?;
-        let opened: Option<String> = sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO claude_conversation (conversation_id, agent_id) VALUES ($1, $2) \
-             ON CONFLICT (agent_id) DO NOTHING RETURNING conversation_id",
+             ON CONFLICT (agent_id) DO NOTHING",
         )
         .bind(drawn("cv"))
         .bind(agent.as_str())
-        .fetch_optional(&mut *tx)
+        .execute(&self.pool)
         .await?;
-        if let Some(conversation) = opened {
-            sqlx::query(
-                "INSERT INTO claude_session (conversation_id, ordinal, session_id, mode) \
-                 VALUES ($1, 1, $2::uuid, $3)",
-            )
-            .bind(&conversation)
-            .bind(draw_session())
-            .bind(mode.word())
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
         self.latest_session(agent).await
     }
 
@@ -406,16 +401,18 @@ impl Store {
              EXISTS (SELECT 1 FROM claude_turn t \
               WHERE t.conversation_id = s.conversation_id AND t.session_ordinal = s.ordinal) \
               AS continues \
-             FROM claude_conversation c JOIN claude_session s \
-               ON s.conversation_id = c.conversation_id \
-             WHERE c.agent_id = $1 ORDER BY s.ordinal DESC LIMIT 1",
+             FROM claude_conversation c LEFT JOIN LATERAL \
+               (SELECT * FROM claude_session \
+                 WHERE claude_session.conversation_id = c.conversation_id \
+                 ORDER BY ordinal DESC LIMIT 1) s ON true \
+             WHERE c.agent_id = $1",
         )
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|row| Conversation {
             conversation_id: row.get("conversation_id"),
-            ordinal: row.get("ordinal"),
+            ordinal: row.get::<Option<i32>, _>("ordinal").unwrap_or(0),
             session: row.get("session"),
             continues: row.get("continues"),
             mode: row
@@ -478,9 +475,9 @@ impl Store {
         sqlx::query(
             "INSERT INTO claude_turn (turn_id, conversation_id, sequence, session_ordinal, \
              ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256, mode, \
-             shared_memory_sha256, agent_memory_sha256, source_commits) \
+             shared_memory_sha256, agent_memory_sha256, source_commits, provenance_unreadable) \
              SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, \
-             $11, $12, $13 \
+             $11, $12, $13, $14 \
              FROM claude_turn WHERE conversation_id = $2",
         )
         .bind(&turn.turn_id)
@@ -510,6 +507,7 @@ impl Store {
                 .map(|p| serde_json::to_value(&p.sources))
                 .transpose()?,
         )
+        .bind(turn.provenance_unreadable)
         .execute(&mut *conn)
         .await?;
         Ok(follow)
@@ -675,7 +673,8 @@ impl Store {
     ) -> anyhow::Result<(Vec<TurnView>, bool)> {
         let rows = sqlx::query(
             "SELECT t.turn_id, t.sequence, t.session_ordinal, t.mode, t.app_prompt_sha256, \
-             t.shared_memory_sha256, t.agent_memory_sha256, t.source_commits, p.name AS writer, \
+             t.shared_memory_sha256, t.agent_memory_sha256, t.source_commits, \
+             t.provenance_unreadable, p.name AS writer, \
              a.message, \
              t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files \
              FROM claude_turn t \
@@ -717,6 +716,7 @@ impl Store {
                 source_commits: row
                     .get::<Option<serde_json::Value>, _>("source_commits")
                     .and_then(|v| serde_json::from_value(v).ok()),
+                provenance_unreadable: row.get("provenance_unreadable"),
                 writer: row.get("writer"),
                 message: row.get::<Option<String>, _>("message").unwrap_or_default(),
                 chip: row.get("chip"),

@@ -98,6 +98,21 @@ pub fn in_use_of(mode: Mode, newest: Option<&Version>) -> InUse {
     }
 }
 
+/// The app prompt in use in `mode` from its newest row's version, text and
+/// digest, or its shipped text where that row is `shipped` or none stands.
+fn in_use_row(mode: Mode, newest: Option<(i64, Option<String>, Option<String>)>) -> InUse {
+    match newest {
+        None => shipped(mode, 0),
+        Some((version, Some(text), Some(sha256))) => InUse {
+            version,
+            text,
+            sha256,
+            shipped: false,
+        },
+        Some((version, _, _)) => shipped(mode, version),
+    }
+}
+
 impl Store {
     /// **The app prompt in use in `mode`**: its newest row's text, or its
     /// shipped text where that row is `shipped` or no row stands.
@@ -109,24 +124,35 @@ impl Store {
         .bind(mode.word())
         .fetch_optional(&self.pool)
         .await?;
-        Ok(match row {
-            None => shipped(mode, 0),
-            Some(row) => {
-                let version: i64 = row.get("version");
-                match (
-                    row.get::<Option<String>, _>("text"),
-                    row.get::<Option<String>, _>("sha256"),
-                ) {
-                    (Some(text), Some(sha256)) => InUse {
-                        version,
-                        text,
-                        sha256,
-                        shipped: false,
-                    },
-                    _ => shipped(mode, version),
-                }
-            }
-        })
+        Ok(in_use_row(
+            mode,
+            row.map(|row| (row.get("version"), row.get("text"), row.get("sha256"))),
+        ))
+    }
+
+    /// **A send's start** (Spec 2.16): the mode in use (the newest
+    /// switch's, app where none stands) and that mode's app prompt in use,
+    /// read in one statement and so in one snapshot of the store.
+    pub async fn claude_send_start(&self) -> anyhow::Result<(Mode, InUse)> {
+        let row = sqlx::query(
+            "WITH m AS (SELECT COALESCE((SELECT mode FROM claude_mode \
+                ORDER BY version DESC LIMIT 1), 'app') AS mode) \
+             SELECT m.mode, p.version, p.text, p.sha256 FROM m LEFT JOIN LATERAL \
+               (SELECT version, text, sha256 FROM claude_app_prompt \
+                 WHERE claude_app_prompt.mode = m.mode ORDER BY version DESC LIMIT 1) p ON true",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        let mode = Mode::of(row.get::<String, _>("mode").as_str())
+            .ok_or_else(|| anyhow::anyhow!("a mode the store holds is not known"))?;
+        let version: Option<i64> = row.get("version");
+        Ok((
+            mode,
+            in_use_row(
+                mode,
+                version.map(|version| (version, row.get("text"), row.get("sha256"))),
+            ),
+        ))
     }
 
     /// **The versions written in `mode`**, newest first, at most

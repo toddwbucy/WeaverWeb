@@ -685,6 +685,10 @@ fn short(digest: &str) -> &str {
     digest.get(..12).unwrap_or(digest)
 }
 
+/// **Where weaver-claude named what the run knew in a form not readable**:
+/// the turn records none of it and says so in its line.
+pub const PROVENANCE_UNREADABLE: &str = "what the run knew was not readable";
+
 /// **What a turn's run knew, in one line** (Spec 2.16, 6.3): the mode, the
 /// app prompt's digest, and in development the memory's digests and each
 /// source copy's commit, each cut to twelve characters, the record holding
@@ -697,7 +701,9 @@ pub fn provenance_line(turn: &TurnView) -> String {
         format!("{} mode", turn.mode.word()),
         format!("app prompt {}", short(app)),
     ];
-    if turn.mode == Mode::Development {
+    if turn.provenance_unreadable {
+        parts.push(PROVENANCE_UNREADABLE.to_owned());
+    } else if turn.mode == Mode::Development {
         let memory = |d: &Option<String>| d.as_deref().map(short).unwrap_or("none").to_owned();
         parts.push(format!(
             "shared memory {}",
@@ -1276,6 +1282,7 @@ mod tests {
             shared_memory_sha256: None,
             agent_memory_sha256: None,
             source_commits: None,
+            provenance_unreadable: false,
             writer: "ada".into(),
             message: "Draft it.".into(),
             chip: None,

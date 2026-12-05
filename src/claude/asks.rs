@@ -207,9 +207,11 @@ pub enum Answer {
         run: String,
         /// **What the run knew** (Spec 2.16, 6.3): its mode, the digests of
         /// Claude Code's memory and the source copies' commits, taken at
-        /// the send. Absent from a service built before it.
+        /// the send. Absent from a service built before it; a value that
+        /// does not decode is read as [`ProvenanceAnswer::Unreadable`], so
+        /// a run that started never loses its answer for want of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        provenance: Option<Provenance>,
+        provenance: Option<ProvenanceAnswer>,
     },
     Run {
         run: String,
@@ -305,6 +307,16 @@ pub struct Provenance {
     pub agent_memory_sha256: Option<String>,
     #[serde(default)]
     pub sources: Vec<SourceCommit>,
+}
+
+/// **A send's provenance as answered**: read where it decodes, and
+/// otherwise kept as the value that came, which the turn records as none
+/// and says was not readable (Spec 2.16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ProvenanceAnswer {
+    Read(Provenance),
+    Unreadable(serde_json::Value),
 }
 
 /// **One file of Claude Code's memory**: its name, its size, its SHA-256

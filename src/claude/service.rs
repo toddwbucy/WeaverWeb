@@ -67,7 +67,7 @@ impl Service {
                 })
                 .map(|(run, provenance)| Answer::Sent {
                     run,
-                    provenance: Some(provenance),
+                    provenance: Some(crate::claude::asks::ProvenanceAnswer::Read(provenance)),
                 }),
             Ask::Run { run, since } => self.runner.record(&run, since),
             Ask::Read { path, agent } => self.runner.read(path, agent.as_deref()).await,

@@ -426,7 +426,7 @@ pub(crate) async fn asked_then(
             // **A run not of its shape is no readable answer**: the service
             // may have started a run, so, as for an ask sent and given no
             // readable answer, no outcome is written.
-            Answer::Sent { run } if !is_run_id(run) => {
+            Answer::Sent { run, .. } if !is_run_id(run) => {
                 tracing::error!(
                     %action,
                     "Claude Code's service answered a send with a run not of its shape, its outcome unknown and {first} left with none"
@@ -437,9 +437,25 @@ pub(crate) async fn asked_then(
                 )
                     .into_response();
             }
-            Answer::Sent { run } => Some(run.as_str()),
+            Answer::Sent { run, .. } => Some(run.as_str()),
             _ => None,
         };
+        // **What the run knew lands on its turn** (Spec 2.16, migration
+        // `0055`), where it is of its shape and of the mode the turn was
+        // sent in; otherwise the turn records none, and the run stands.
+        if let (Answer::Sent { provenance, .. }, Some((_, turn))) = (&answer, &mut turn) {
+            turn.provenance = match provenance {
+                Some(p) if p.checked() && p.mode == turn.mode => Some(p.clone()),
+                Some(_) => {
+                    tracing::warn!(
+                        %action,
+                        "weaver-claude's provenance was not of its shape or its mode, so the turn records none"
+                    );
+                    None
+                }
+                None => None,
+            };
+        }
         if let Answer::Refused { word, .. } = &answer {
             failed(&store, &first).await;
             // **A session Claude Code lost**: the conversation's next one
@@ -601,6 +617,7 @@ async fn turn_of(
             chip: super::claude_code_pages::chip_of(context),
             app_prompt_sha256: None,
             mode,
+            provenance: None,
         },
     )))
 }

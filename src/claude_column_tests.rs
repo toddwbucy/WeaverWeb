@@ -1019,6 +1019,117 @@ async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
     assert!(turn(3) < at(SWITCHED_TO_APP) && at(SWITCHED_TO_APP) < turn(4));
 }
 
+/// **A turn records what its run knew and draws it in one line** (Spec
+/// 2.16, 6.3; migration `0055`): weaver-claude's provenance at the send
+/// lands on the turn's row, the memory's digests and the source copies'
+/// commits beside the mode and the app prompt's digest, and the turn's box
+/// says them, each cut to twelve characters; a provenance not of its shape
+/// or of another mode than the turn's lands nothing, and the turn stands.
+///
+/// Perturbations (measured 2026-12-05): land the provenance unchecked, and
+/// the malformed one fails the turn's write; draw no line, and the box
+/// says nothing of what the run knew.
+#[tokio::test]
+async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
+    use crate::claude::run::DEVELOPMENT_APP_PROMPT;
+    let turns = Turns::new();
+    let Some((o, app, _claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        crate::surfaces::app_prompt::SWITCH,
+        &[("mode", "development"), ("read", "0")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let shared = "a".repeat(64);
+    let agent = "b".repeat(64);
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    *turns.provenance.lock().unwrap() = Some(serde_json::json!({
+        "mode": "development",
+        "shared_memory_sha256": shared,
+        "agent_memory_sha256": agent,
+        "sources": [
+            {"name": "WeaverAgent", "commit": commit},
+            {"name": "WeaverWeb", "commit": null}
+        ]
+    }));
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "One."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let row: (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<serde_json::Value>,
+    ) = sqlx::query_as(
+        "SELECT mode, shared_memory_sha256, agent_memory_sha256, source_commits \
+             FROM claude_turn ORDER BY sequence DESC LIMIT 1",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            Some("development".to_owned()),
+            Some(shared.clone()),
+            Some(agent.clone()),
+            Some(serde_json::json!([
+                {"name": "WeaverAgent", "commit": commit},
+                {"name": "WeaverWeb", "commit": null}
+            ]))
+        )
+    );
+    let line = format!(
+        "development mode, app prompt {}, shared memory aaaaaaaaaaaa, agent memory bbbbbbbbbbbb, WeaverAgent 0123456789ab, WeaverWeb no commit read",
+        &crate::claude::fixtures::sha256(DEVELOPMENT_APP_PROMPT.as_bytes())[..12]
+    );
+    assert!(decoded(&answer).contains(&line), "{answer}");
+    ended(store, 1).await;
+
+    // Not of its shape, then of the other mode: the turn stands, recording
+    // none.
+    for provenance in [
+        serde_json::json!({"mode": "development", "shared_memory_sha256": "short", "sources": []}),
+        serde_json::json!({"mode": "app", "sources": []}),
+    ] {
+        *turns.provenance.lock().unwrap() = Some(provenance);
+        let (status, answer) = post_turn(
+            &app,
+            &o.karl,
+            &[("message", "Again."), ("context", "")],
+            &o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let row: (Option<String>, Option<serde_json::Value>) = sqlx::query_as(
+            "SELECT shared_memory_sha256, source_commits FROM claude_turn \
+             ORDER BY sequence DESC LIMIT 1",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(row, (None, None));
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        ended(store, n).await;
+    }
+}
+
 /// **A send waits for the last turn's end**: while the last turn has none,
 /// its run in flight or its end not yet written, a send is refused before
 /// any record or ask, saying why and when sending opens; once its end is

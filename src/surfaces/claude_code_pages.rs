@@ -512,7 +512,7 @@ fn file_row(w: Written) -> FileRow {
 impl Shown {
     fn of(answer: Answer) -> Shown {
         match answer {
-            Answer::Sent { run } => Shown::Sent(run),
+            Answer::Sent { run, .. } => Shown::Sent(run),
             Answer::Run {
                 run,
                 state,

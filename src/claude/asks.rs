@@ -184,6 +184,11 @@ pub enum TestState {
 pub enum Answer {
     Sent {
         run: String,
+        /// **What the run knew** (Spec 2.16, 6.3): its mode, the digests of
+        /// Claude Code's memory and the source copies' commits, taken at
+        /// the send. Absent from a service built before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provenance: Option<Provenance>,
     },
     Run {
         run: String,
@@ -262,6 +267,59 @@ pub struct Credential {
 
 fn app_only() -> Vec<Mode> {
     vec![Mode::App]
+}
+
+/// **What a run knew, taken at its send** (Spec 2.16, 6.3): the mode it ran
+/// in; the SHA-256 of Claude Code's user-level memory and of its memory of
+/// the agent's folder, a manifest of that folder's files, each where it
+/// stands and its mode loads it (development alone); and each source
+/// copy's name with the commit its `COMMIT` names, where it reads as one,
+/// in development alone. The app prompt's digest is the console's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provenance {
+    pub mode: Mode,
+    #[serde(default)]
+    pub shared_memory_sha256: Option<String>,
+    #[serde(default)]
+    pub agent_memory_sha256: Option<String>,
+    #[serde(default)]
+    pub sources: Vec<SourceCommit>,
+}
+
+/// **A source copy's commit**, none where its `COMMIT` did not read as one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCommit {
+    pub name: String,
+    pub commit: Option<String>,
+}
+
+/// Whether `text` is a SHA-256 in lowercase hex.
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `text` is a commit's name: 40 or 64 lowercase hex.
+pub fn is_commit(text: &str) -> bool {
+    (text.len() == 40 || text.len() == 64)
+        && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Provenance {
+    /// **Whether the provenance is of its shape**, as the store's checks
+    /// hold it: each digest a SHA-256, each source named once by a
+    /// source's name with a commit's name or none, at most
+    /// [`super::config::SOURCES_BOUND`].
+    pub fn checked(&self) -> bool {
+        let digest = |d: &Option<String>| d.as_deref().is_none_or(is_sha256);
+        digest(&self.shared_memory_sha256)
+            && digest(&self.agent_memory_sha256)
+            && self.sources.len() <= super::config::SOURCES_BOUND
+            && self.sources.iter().enumerate().all(|(n, s)| {
+                super::config::is_source_name(&s.name)
+                    && s.commit.as_deref().is_none_or(is_commit)
+                    && !self.sources[..n].iter().any(|t| t.name == s.name)
+            })
+    }
 }
 
 /// **A refusal**: its word, one of a fixed set, and a message naming no

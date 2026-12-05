@@ -65,7 +65,10 @@ impl Service {
                     app_prompt: app_prompt.as_deref(),
                     mode,
                 })
-                .map(|run| Answer::Sent { run }),
+                .map(|(run, provenance)| Answer::Sent {
+                    run,
+                    provenance: Some(provenance),
+                }),
             Ask::Run { run, since } => self.runner.record(&run, since),
             Ask::Read { path, agent } => self.runner.read(path, agent.as_deref()).await,
             Ask::Missing { agent } => self.runner.missing(agent.as_deref()).await,

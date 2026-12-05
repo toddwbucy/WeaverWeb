@@ -388,6 +388,9 @@ pub struct TurnBox {
     pub message: String,
     pub chip: Option<String>,
     pub when: String,
+    /// **What the run knew, in one line** (Spec 2.16, 6.3), or empty
+    /// where nothing was recorded.
+    pub provenance: String,
     pub said: Vec<Said>,
     /// Whether the turn runs, offering Stop.
     pub running: bool,
@@ -420,6 +423,48 @@ pub struct TurnBox {
     pub writes: bool,
 }
 
+/// A digest as the line shows it: its first twelve characters.
+fn short(digest: &str) -> &str {
+    digest.get(..12).unwrap_or(digest)
+}
+
+/// **What a turn's run knew, in one line** (Spec 2.16, 6.3): the mode, the
+/// app prompt's digest, and in development the memory's digests and each
+/// source copy's commit, each cut to twelve characters, the record holding
+/// them whole; empty for a turn recorded before any of it.
+pub fn provenance_line(turn: &TurnView) -> String {
+    let Some(app) = &turn.app_prompt_sha256 else {
+        return String::new();
+    };
+    let mut parts = vec![
+        format!("{} mode", turn.mode.word()),
+        format!("app prompt {}", short(app)),
+    ];
+    if turn.mode == Mode::Development {
+        let memory = |d: &Option<String>| d.as_deref().map(short).unwrap_or("none").to_owned();
+        parts.push(format!(
+            "shared memory {}",
+            memory(&turn.shared_memory_sha256)
+        ));
+        parts.push(format!(
+            "agent memory {}",
+            memory(&turn.agent_memory_sha256)
+        ));
+        for source in turn.source_commits.iter().flatten() {
+            parts.push(format!(
+                "{} {}",
+                source.name,
+                source
+                    .commit
+                    .as_deref()
+                    .map(short)
+                    .unwrap_or("no commit read")
+            ));
+        }
+    }
+    parts.join(", ")
+}
+
 /// The end's words and hue for a state the store keeps.
 fn end_of(state: &str) -> (&'static str, &'static str) {
     match state {
@@ -443,6 +488,7 @@ fn file_line(w: Written) -> FileLine {
 
 impl TurnBox {
     pub fn of(agent: &str, turn: TurnView, writes: bool) -> TurnBox {
+        let provenance = provenance_line(&turn);
         let tested = turn.tests.len();
         let (end, dropped, files, awaited) = match turn.end {
             Some(end) => {
@@ -489,6 +535,7 @@ impl TurnBox {
             message: turn.message,
             chip: turn.chip,
             when: turn.started_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+            provenance,
             writes,
         }
     }
@@ -968,6 +1015,10 @@ mod tests {
             sequence: 1,
             ordinal: 1,
             mode: Mode::App,
+            app_prompt_sha256: None,
+            shared_memory_sha256: None,
+            agent_memory_sha256: None,
+            source_commits: None,
             writer: "ada".into(),
             message: "Draft it.".into(),
             chip: None,

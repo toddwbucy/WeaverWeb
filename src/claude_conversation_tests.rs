@@ -37,9 +37,10 @@ pub(crate) struct Turns {
     next_run: Arc<AtomicU64>,
     pub(crate) refuse_continued: Arc<Mutex<bool>>,
     runs: Arc<Mutex<Runs>>,
-    /// The mode `credential_status` answers.
     /// The modes the fake service's config admits.
     pub(crate) modes: Arc<Mutex<Vec<&'static str>>>,
+    /// The provenance a send's answer carries, where set.
+    pub(crate) provenance: Arc<Mutex<Option<serde_json::Value>>>,
     /// The files an ended run lists.
     pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
     /// While set, a run past its first event answers running, with none.
@@ -62,6 +63,7 @@ impl Turns {
             refuse_continued: Arc::new(Mutex::new(false)),
             runs: Arc::new(Mutex::new(Runs::Kept)),
             modes: Arc::new(Mutex::new(vec!["app"])),
+            provenance: Arc::new(Mutex::new(None)),
             files: Arc::new(Mutex::new(vec!["put_turn.py"])),
             hold: Arc::new(Mutex::new(false)),
             asked: Arc::new(Mutex::new(Vec::new())),
@@ -77,7 +79,12 @@ impl Turns {
                         .to_string();
                 }
                 let run = format!("cr-{:016x}", self.next_run.fetch_add(1, Ordering::SeqCst));
-                json!({"sent": {"run": run}}).to_string()
+                match self.provenance.lock().unwrap().clone() {
+                    Some(provenance) => {
+                        json!({"sent": {"run": run, "provenance": provenance}}).to_string()
+                    }
+                    None => json!({"sent": {"run": run}}).to_string(),
+                }
             }
             "run" => {
                 let run = ask["run"].as_str().unwrap();

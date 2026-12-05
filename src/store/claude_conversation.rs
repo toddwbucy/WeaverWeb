@@ -416,16 +416,55 @@ impl Store {
             .bind(&turn.conversation_id)
             .execute(&mut *conn)
             .await?;
+        // **The session a switch's first turn opens, reconciled under the
+        // lock** (Spec 2.16): two sends after one switch both draw the next
+        // ordinal before either commits, each with its own session, and
+        // both may run where the first run ends before the second send
+        // reaches weaver-claude. The first commit opens its session at the
+        // ordinal; a later one finding another session there opens its own
+        // at the conversation's next ordinal, so every turn records the
+        // session it ran in and a later send never resumes one that lacks
+        // it.
+        let mut ordinal = turn.ordinal;
         if let Some(session) = &turn.opens {
-            sqlx::query(
-                "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
-                 VALUES ($1, $2, $3::uuid) ON CONFLICT (conversation_id, ordinal) DO NOTHING",
+            let stored: Option<String> = sqlx::query_scalar(
+                "SELECT session_id::text FROM claude_session \
+                 WHERE conversation_id = $1 AND ordinal = $2",
             )
             .bind(&turn.conversation_id)
-            .bind(turn.ordinal)
-            .bind(session)
-            .execute(&mut *conn)
+            .bind(ordinal)
+            .fetch_optional(&mut *conn)
             .await?;
+            // A lost session's next is opened without this lock, so the
+            // next ordinal is taken again where one landed meanwhile.
+            let mut tries = 0;
+            while stored.as_deref() != Some(session.as_str()) {
+                if stored.is_some() || tries > 0 {
+                    ordinal = sqlx::query_scalar(
+                        "SELECT MAX(ordinal) + 1 FROM claude_session WHERE conversation_id = $1",
+                    )
+                    .bind(&turn.conversation_id)
+                    .fetch_one(&mut *conn)
+                    .await?;
+                }
+                let opened = sqlx::query(
+                    "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
+                     VALUES ($1, $2, $3::uuid) ON CONFLICT (conversation_id, ordinal) DO NOTHING",
+                )
+                .bind(&turn.conversation_id)
+                .bind(ordinal)
+                .bind(session)
+                .execute(&mut *conn)
+                .await?;
+                tries += 1;
+                if opened.rows_affected() == 1 {
+                    break;
+                }
+                anyhow::ensure!(
+                    tries < 4,
+                    "the session a switch's turn opens found no free ordinal"
+                );
+            }
         }
         let follow = Store::audit_first_in(
             &mut *conn,
@@ -444,7 +483,7 @@ impl Store {
         )
         .bind(&turn.turn_id)
         .bind(&turn.conversation_id)
-        .bind(turn.ordinal)
+        .bind(ordinal)
         .bind(ask_id)
         .bind(run)
         .bind(person)

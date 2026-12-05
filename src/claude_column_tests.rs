@@ -986,6 +986,123 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
     );
 }
 
+/// **Two sends after one switch each record the session they ran in**
+/// (Spec 2.16): both draw the next session before either commits, each its
+/// own, and both run; the first commit opens its session at the next
+/// ordinal and the second, finding another there, opens its own at the
+/// ordinal after, so no turn records a session it did not run in.
+///
+/// Perturbation (measured 2026-12-05): keep the first session at a
+/// conflict, and the second turn records a session it did not run in.
+#[tokio::test]
+async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
+    use crate::surfaces::app_prompt::SWITCH;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let turns = Turns::new();
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    // weaver-claude as a fake that, once `hold` is set, answers no send
+    // until two have arrived, so both turns drew their session first.
+    let dir = crate::test_dir::socket_dir().unwrap();
+    let socket = dir.path().join(crate::test_dir::SOCKET);
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let hold = Arc::new(AtomicBool::new(false));
+    let both = Arc::new(tokio::sync::Barrier::new(2));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    tokio::spawn({
+        let (turns, hold, both, seen) = (turns.clone(), hold.clone(), both.clone(), seen.clone());
+        async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (turns, hold, both, seen) =
+                    (turns.clone(), hold.clone(), both.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let (read, mut write) = stream.into_split();
+                    let mut line = String::new();
+                    if BufReader::new(read).read_line(&mut line).await.is_err() {
+                        return;
+                    }
+                    let line = line.trim_end().to_owned();
+                    if line.contains("\"send\"") {
+                        seen.lock().unwrap().push(line.clone());
+                        if hold.load(Ordering::SeqCst) {
+                            both.wait().await;
+                        }
+                    }
+                    let mut answered = turns.answer(&line).into_bytes();
+                    answered.push(b'\n');
+                    let _ = write.write_all(&answered).await;
+                });
+            }
+        }
+    });
+    let tester = Fake::start(busy).await;
+    let app = o
+        .rig
+        .with_claude_code(Client::new(socket.clone(), tester.socket.clone()));
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    let turn = |message: &'static str| {
+        let app = app.clone();
+        let (karl, session) = (o.karl.clone(), o.ada_session.clone());
+        async move {
+            post_turn(
+                &app,
+                &karl,
+                &[("message", message), ("context", "")],
+                &session,
+            )
+            .await
+        }
+    };
+    let (status, answer) = turn("One.").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    ended(store, 1).await;
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        SWITCH,
+        &[("mode", "development"), ("read", "0")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    hold.store(true, Ordering::SeqCst);
+    let ((s2, a2), (s3, a3)) = tokio::join!(turn("Two."), turn("Three."));
+    assert_eq!((s2, s3), (StatusCode::OK, StatusCode::OK), "{a2} {a3}");
+    ended(store, 3).await;
+
+    let sent: Vec<String> = seen.lock().unwrap()[1..]
+        .iter()
+        .map(|line| {
+            let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+            ask["session"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_ne!(sent[0], sent[1], "each send drew a session of its own");
+    let recorded: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT t.session_ordinal, s.session_id::text FROM claude_turn t \
+         JOIN claude_session s ON s.conversation_id = t.conversation_id \
+         AND s.ordinal = t.session_ordinal \
+         WHERE t.sequence > 1 ORDER BY t.session_ordinal",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert_ne!(recorded[0].0, recorded[1].0, "{recorded:?}");
+    let mut ran: Vec<&str> = recorded.iter().map(|(_, s)| s.as_str()).collect();
+    let mut drawn: Vec<&str> = sent.iter().map(String::as_str).collect();
+    ran.sort();
+    drawn.sort();
+    assert_eq!(ran, drawn, "each turn records the session it ran in");
+}
+
 /// **A send's mode and app prompt are the store's, whatever the ask named**
 /// (Spec 2.16): a send posted as JSON to the ask core, where `mode` and
 /// `app_prompt` are members of its vocabulary, naming development and a

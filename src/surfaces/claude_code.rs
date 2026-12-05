@@ -40,9 +40,11 @@ use crate::claude::client::Client;
 use crate::claude::credential::Kind;
 use crate::claude::{run, service, tester};
 use crate::config::ServerConfig;
+use crate::store::AgentId;
 use crate::store::Store;
 use crate::store::audit::Target;
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
+use crate::store::claude_conversation::{OpenTurn, TurnRow, draw_turn_id};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
 use crate::surfaces::gate::{Policy, Session};
 
@@ -127,8 +129,20 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
     };
     match ask {
         ConsoleAsk::Claude(Ask::Send {
-            message, context, ..
+            message,
+            context,
+            agent,
+            ..
         }) => {
+            if agent
+                .as_deref()
+                .is_some_and(|agent| !crate::store::identity::is_agent_id(agent))
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "an agent is ag- and sixteen lowercase hex",
+                ));
+            }
             if message.len() > run::MESSAGE_BOUND {
                 return Err((StatusCode::PAYLOAD_TOO_LARGE, "a message is at most 64 KiB"));
             }
@@ -259,10 +273,20 @@ pub(crate) async fn asked_then(
     + Send
     + 'static,
 ) -> Response {
+    let mut ask = ask;
     let mut row = match row_of(&ask) {
         Ok(row) => row,
         Err((status, why)) => return bad(status, why),
     };
+    // **The session is the server's** (Spec 2.16): a send names none of
+    // its own; a turn's is the agent's conversation's, filled in below.
+    if let ConsoleAsk::Claude(Ask::Send {
+        session, continues, ..
+    }) = &mut ask
+    {
+        *session = None;
+        *continues = false;
+    }
     // The line the service reads is at most its request bound, newline
     // included.
     let line = serde_json::to_vec(&ask).map(|line| line.len() + 1);
@@ -293,6 +317,27 @@ pub(crate) async fn asked_then(
     };
     let client = seams.client.clone();
     step_four(&seams.policy, async move {
+        // **A send naming an agent is a turn of its conversation**: the
+        // conversation opened at its first turn, the send carrying its
+        // latest session, begun or continued, before any record. An agent
+        // not in the register is answered as unknown.
+        let mut ask = ask;
+        let turn = match turn_of(&store, &mut ask).await {
+            Ok(turn) => turn,
+            Err(answer) => return answer,
+        };
+        if let Some(bytes) = serde_json::to_vec(&ask)
+            .ok()
+            .map(|line| line.len() + 1)
+            .filter(|bytes| *bytes <= service::REQUEST_BOUND)
+        {
+            row.line_bytes = i32::try_from(bytes).unwrap_or(i32::MAX);
+        } else {
+            return bad(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "an ask's line is at most 2 MiB",
+            );
+        }
         let first = match first_of(&store, &session, Target::Ask(&ask_id), &action).await {
             Ok(first) => first,
             Err(answer) => return answer,
@@ -356,11 +401,44 @@ pub(crate) async fn asked_then(
             Answer::Sent { run } => Some(run.as_str()),
             _ => None,
         };
-        if matches!(answer, Answer::Refused { .. }) {
+        if let Answer::Refused { word, .. } = &answer {
             failed(&store, &first).await;
+            // **A session Claude Code lost**: the conversation's next one
+            // is opened, so the next turn begins it; the transcript stands.
+            if let (Some((agent, turn)), "session_lost") = (&turn, word.as_str())
+                && let Err(e) = store
+                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal)
+                    .await
+            {
+                tracing::error!(
+                    "the next session of {agent}'s conversation was not opened: {e:#}"
+                );
+            }
         } else if let Err(e) = store
-            .claude_ask_answered(&first, &ask_id, &session.person_id, run)
+            .claude_ask_answered(
+                &first,
+                &ask_id,
+                &session.person_id,
+                run,
+                turn.as_ref().map(|(_, turn)| turn),
+            )
             .await
+            .map(|follow| {
+                // **The server follows the turn** to its run's end.
+                if let (Some(follow), Some(run), Some((_, turn))) = (follow, run, &turn) {
+                    crate::claude::follow::spawn(
+                        store.clone(),
+                        client.clone(),
+                        OpenTurn {
+                            turn_id: turn.turn_id.clone(),
+                            run_id: run.to_owned(),
+                            follow_record: follow,
+                            events: 0,
+                        },
+                        crate::claude::follow::FOLLOW_EVERY,
+                    );
+                }
+            })
         {
             // **An ask the service answered is never `failed`**: it acted,
             // a run started or a credential set among its acts, so where
@@ -388,6 +466,47 @@ pub(crate) async fn asked_then(
         then(session, ask_id, answer).await
     })
     .await
+}
+
+/// **The turn a send naming an agent is**, its conversation opened at its
+/// first, and the send given the conversation's latest session: begun
+/// where no turn has run in it, continued where one has. `None` for any
+/// other ask; an agent not in the register answers 404.
+async fn turn_of(
+    store: &Store,
+    ask: &mut ConsoleAsk,
+) -> Result<Option<(AgentId, TurnRow)>, Response> {
+    let ConsoleAsk::Claude(Ask::Send {
+        agent: Some(agent),
+        session,
+        continues,
+        ..
+    }) = ask
+    else {
+        return Ok(None);
+    };
+    let Ok(id) = agent.parse::<AgentId>() else {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            "an agent is ag- and sixteen lowercase hex",
+        ));
+    };
+    let conversation = match store.claude_conversation(&id).await {
+        Ok(Some(conversation)) => conversation,
+        Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
+        Err(e) => return Err(fault(e)),
+    };
+    *session = Some(conversation.session.clone());
+    *continues = conversation.continues;
+    Ok(Some((
+        id,
+        TurnRow {
+            turn_id: draw_turn_id(),
+            conversation_id: conversation.conversation_id,
+            ordinal: conversation.ordinal,
+            chip: None,
+        },
+    )))
 }
 
 /// The ask's `failed` outcome, its failure to be written logged.

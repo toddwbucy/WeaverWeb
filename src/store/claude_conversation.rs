@@ -1,0 +1,445 @@
+//! **An agent's conversation with Claude Code at the store** (Spec 2.16,
+//! migration `0052`): one conversation per agent, opened at its first turn;
+//! its sessions, the latest the one a turn resumes; its turns, each a
+//! `send` weaver-claude acknowledged with a run; each turn's events as the
+//! server's follow copied them (`claude::follow`); and each turn's end,
+//! written once with the follow's outcome. Every table is append-only.
+//!
+//! **The session is the server's**: its UUID is drawn here, from the
+//! operating system's random source, and never taken from an ask. **Reading
+//! the conversation takes a grant on the agent**, any role, as every read of
+//! an agent does (`store::access`): a person holding none reads nothing,
+//! not even that a conversation exists.
+
+use sqlx::Row;
+
+use crate::store::audit::{Principal, Target};
+use crate::store::commit::commit_with_outcome;
+use crate::store::{AgentId, Store};
+
+/// **The follow's action** in the audit, the server its principal and the
+/// turn its target.
+pub const FOLLOW_ACTION: &str = "claude-code follow";
+
+/// The most turns a transcript read carries, the latest of them.
+pub const TRANSCRIPT_TURNS: i64 = 64;
+
+/// **An agent's conversation as a turn takes it**: its identity, its
+/// latest session's ordinal and UUID, and whether a turn has run in that
+/// session, so the next one continues it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub conversation_id: String,
+    pub ordinal: i32,
+    pub session: String,
+    pub continues: bool,
+}
+
+/// **The turn a send's commit writes**: drawn before the send, so the
+/// conversation and the session it ran in are the ones its ask named.
+#[derive(Debug, Clone)]
+pub struct TurnRow {
+    pub turn_id: String,
+    pub conversation_id: String,
+    pub ordinal: i32,
+    pub chip: Option<String>,
+}
+
+/// **A turn with no end**, which a follow takes up: its run, its follow's
+/// first record and the count of its events copied so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTurn {
+    pub turn_id: String,
+    pub run_id: String,
+    pub follow_record: String,
+    pub events: u64,
+}
+
+/// **How a turn ended**: the run's last state as weaver-claude answered
+/// it, or lost where weaver-claude no longer holds the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnd {
+    Done,
+    Failed,
+    Cut,
+    Stopped,
+    Lost,
+}
+
+impl TurnEnd {
+    pub fn word(self) -> &'static str {
+        match self {
+            TurnEnd::Done => "done",
+            TurnEnd::Failed => "failed",
+            TurnEnd::Cut => "cut",
+            TurnEnd::Stopped => "stopped",
+            TurnEnd::Lost => "lost",
+        }
+    }
+}
+
+/// **A conversation as a grant holder reads it.**
+#[derive(Debug, Clone)]
+pub struct Transcript {
+    pub conversation_id: String,
+    /// Each session by its ordinal, with its opening: a session after the
+    /// first says Claude Code's memory of the turns before it was lost.
+    pub sessions: Vec<(i32, chrono::DateTime<chrono::Utc>)>,
+    /// The latest [`TRANSCRIPT_TURNS`] turns, oldest first.
+    pub turns: Vec<TurnView>,
+    /// Whether turns before the first carried were left out.
+    pub earlier: bool,
+}
+
+/// **One turn as the transcript carries it.**
+#[derive(Debug, Clone)]
+pub struct TurnView {
+    pub turn_id: String,
+    pub sequence: i32,
+    pub ordinal: i32,
+    pub writer: String,
+    pub message: String,
+    pub chip: Option<String>,
+    pub run_id: String,
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    /// The end's state, events copied and events let go, and when.
+    pub end: Option<(String, i64, i64, chrono::DateTime<chrono::Utc>)>,
+    /// The events, in weaver-claude's order: its count, `type` and body.
+    pub events: Vec<(i64, String, serde_json::Value)>,
+}
+
+fn drawn(prefix: &str) -> String {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).expect("the operating system's random source answers");
+    format!("{prefix}-{}", crate::store::identity::hex(&bytes))
+}
+
+/// A fresh turn's identity, `ct-` and sixteen hex digits.
+pub fn draw_turn_id() -> String {
+    drawn("ct")
+}
+
+/// **A fresh session's UUID**, from the operating system's random source,
+/// in its hyphenated lowercase form, the one weaver-claude takes.
+fn draw_session() -> String {
+    uuid::Uuid::new_v4().hyphenated().to_string()
+}
+
+/// The event's `type` as its kind, or empty where it names none of at most
+/// 64 bytes.
+fn kind_of(event: &serde_json::Value) -> &str {
+    match event.get("type").and_then(|t| t.as_str()) {
+        Some(kind) if kind.len() <= 64 => kind,
+        _ => "",
+    }
+}
+
+impl Store {
+    /// **The agent's conversation and its latest session**, the
+    /// conversation and its first session opened in one transaction at its
+    /// first use. Two first uses at once open one: the second waits on the
+    /// agent's unique row and reads the first's. `None` where the agent is
+    /// not in the register.
+    pub async fn claude_conversation(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Option<Conversation>> {
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent WHERE agent_id = $1)")
+                .bind(agent.as_str())
+                .fetch_one(&self.pool)
+                .await?;
+        if !known {
+            return Ok(None);
+        }
+        let mut tx = self.pool.begin().await?;
+        let opened: Option<String> = sqlx::query_scalar(
+            "INSERT INTO claude_conversation (conversation_id, agent_id) VALUES ($1, $2) \
+             ON CONFLICT (agent_id) DO NOTHING RETURNING conversation_id",
+        )
+        .bind(drawn("cv"))
+        .bind(agent.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(conversation) = opened {
+            sqlx::query(
+                "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
+                 VALUES ($1, 1, $2::uuid)",
+            )
+            .bind(&conversation)
+            .bind(draw_session())
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        self.latest_session(agent).await
+    }
+
+    /// The agent's conversation and its latest session, as it stands.
+    async fn latest_session(&self, agent: &AgentId) -> anyhow::Result<Option<Conversation>> {
+        let row = sqlx::query(
+            "SELECT c.conversation_id, s.ordinal, s.session_id::text AS session, \
+             EXISTS (SELECT 1 FROM claude_turn t WHERE t.conversation_id = s.conversation_id \
+                     AND t.session_ordinal = s.ordinal) AS continues \
+             FROM claude_conversation c JOIN claude_session s \
+               ON s.conversation_id = c.conversation_id \
+             WHERE c.agent_id = $1 ORDER BY s.ordinal DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| Conversation {
+            conversation_id: row.get("conversation_id"),
+            ordinal: row.get("ordinal"),
+            session: row.get("session"),
+            continues: row.get("continues"),
+        }))
+    }
+
+    /// **A session Claude Code lost** (weaver-claude answered
+    /// `session_lost`): the next session opened after `ordinal`, where it is
+    /// still the latest, so two turns that both met the loss open one. The
+    /// conversation and its turns stand.
+    pub async fn claude_session_lost(
+        &self,
+        agent: &AgentId,
+        conversation: &str,
+        ordinal: i32,
+    ) -> anyhow::Result<Option<Conversation>> {
+        sqlx::query(
+            "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
+             VALUES ($1, $2, $3::uuid) ON CONFLICT (conversation_id, ordinal) DO NOTHING",
+        )
+        .bind(conversation)
+        .bind(ordinal + 1)
+        .bind(draw_session())
+        .execute(&self.pool)
+        .await?;
+        self.latest_session(agent).await
+    }
+
+    /// **A turn, in the send's commit** (`store::claude`): its sequence the
+    /// conversation's next, drawn under the conversation's row lock; the
+    /// follow's first record, the server its principal; then the turn.
+    /// Answers the follow's first record.
+    pub(crate) async fn claude_turn_in(
+        conn: &mut sqlx::PgConnection,
+        turn: &TurnRow,
+        ask_id: &str,
+        run: &str,
+        person: &str,
+    ) -> anyhow::Result<String> {
+        sqlx::query("SELECT 1 FROM claude_conversation WHERE conversation_id = $1 FOR UPDATE")
+            .bind(&turn.conversation_id)
+            .execute(&mut *conn)
+            .await?;
+        let follow = Store::audit_first_in(
+            &mut *conn,
+            Principal::Server,
+            Target::Turn(&turn.turn_id),
+            FOLLOW_ACTION,
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO claude_turn (turn_id, conversation_id, sequence, session_ordinal, \
+             ask_id, run_id, person_id, chip, follow_record) \
+             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8 \
+             FROM claude_turn WHERE conversation_id = $2",
+        )
+        .bind(&turn.turn_id)
+        .bind(&turn.conversation_id)
+        .bind(turn.ordinal)
+        .bind(ask_id)
+        .bind(run)
+        .bind(person)
+        .bind(&turn.chip)
+        .bind(&follow)
+        .execute(&mut *conn)
+        .await?;
+        Ok(follow)
+    }
+
+    /// **A turn's events, as the follow read them**, the first under
+    /// weaver-claude's count `since`: one transaction, each event landing
+    /// once however often it is read.
+    pub async fn claude_events(
+        &self,
+        turn: &str,
+        since: u64,
+        events: &[serde_json::Value],
+    ) -> anyhow::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        for (at, event) in events.iter().enumerate() {
+            let sequence = i64::try_from(since + at as u64)?;
+            sqlx::query(
+                "INSERT INTO claude_event (turn_id, sequence, kind, body) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (turn_id, sequence) DO NOTHING",
+            )
+            .bind(turn)
+            .bind(sequence)
+            .bind(kind_of(event))
+            .bind(event)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// **A turn's end and the follow's outcome, together**: `ok` where the
+    /// run's end was read, `failed` where the run was lost. A turn already
+    /// ended is left as it is, and nothing more is written. Answers whether
+    /// this call ended it.
+    pub async fn claude_turn_end(
+        &self,
+        open: &OpenTurn,
+        end: TurnEnd,
+        dropped: u64,
+    ) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let events: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM claude_event WHERE turn_id = $1")
+                .bind(&open.turn_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let ended = sqlx::query(
+            "INSERT INTO claude_turn_end (turn_id, state, events, dropped) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT (turn_id) DO NOTHING",
+        )
+        .bind(&open.turn_id)
+        .bind(end.word())
+        .bind(events)
+        .bind(i64::try_from(dropped).unwrap_or(i64::MAX))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !ended {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        if end == TurnEnd::Lost {
+            Store::audit_failed_in(&mut tx, &open.follow_record).await?;
+            tx.commit().await?;
+        } else {
+            commit_with_outcome(tx, "claude-code follow", self, &open.follow_record).await?;
+        }
+        Ok(true)
+    }
+
+    /// **Every turn with no end**, oldest first, for the follows a server's
+    /// start takes up.
+    pub async fn claude_open_turns(&self) -> anyhow::Result<Vec<OpenTurn>> {
+        let rows = sqlx::query(
+            "SELECT t.turn_id, t.run_id, t.follow_record::text AS follow_record, \
+             (SELECT count(*) FROM claude_event e WHERE e.turn_id = t.turn_id) AS events \
+             FROM claude_turn t \
+             WHERE NOT EXISTS (SELECT 1 FROM claude_turn_end x WHERE x.turn_id = t.turn_id) \
+             ORDER BY t.started_at, t.turn_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| OpenTurn {
+                turn_id: row.get("turn_id"),
+                run_id: row.get("run_id"),
+                follow_record: row.get("follow_record"),
+                events: u64::try_from(row.get::<i64, _>("events")).unwrap_or(0),
+            })
+            .collect())
+    }
+
+    /// **The agent's conversation, for a person holding a live grant on
+    /// it**, any role: `None` for a person holding none, a disabled person,
+    /// or an agent not in the register, the same answer for each, so
+    /// nothing says a conversation exists. `Some(None)` where the person
+    /// may read and no turn has opened one.
+    pub async fn claude_transcript(
+        &self,
+        person: &str,
+        agent: &AgentId,
+    ) -> anyhow::Result<Option<Option<Transcript>>> {
+        if self.roles_on(person, agent).await?.is_empty() {
+            return Ok(None);
+        }
+        let Some(conversation): Option<String> = sqlx::query_scalar(
+            "SELECT conversation_id FROM claude_conversation WHERE agent_id = $1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok(Some(None));
+        };
+        let sessions = sqlx::query(
+            "SELECT ordinal, opened_at FROM claude_session WHERE conversation_id = $1 \
+             ORDER BY ordinal",
+        )
+        .bind(&conversation)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|row| (row.get("ordinal"), row.get("opened_at")))
+        .collect();
+        let rows = sqlx::query(
+            "SELECT t.turn_id, t.sequence, t.session_ordinal, p.name AS writer, a.message, \
+             t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at \
+             FROM claude_turn t \
+             JOIN person p ON p.person_id = t.person_id \
+             JOIN claude_ask a ON a.ask_id = t.ask_id \
+             LEFT JOIN claude_turn_end x ON x.turn_id = t.turn_id \
+             WHERE t.conversation_id = $1 ORDER BY t.sequence DESC LIMIT $2",
+        )
+        .bind(&conversation)
+        .bind(TRANSCRIPT_TURNS + 1)
+        .fetch_all(&self.pool)
+        .await?;
+        let earlier = rows.len() as i64 > TRANSCRIPT_TURNS;
+        let mut turns: Vec<TurnView> = rows
+            .into_iter()
+            .take(TRANSCRIPT_TURNS as usize)
+            .map(|row| TurnView {
+                turn_id: row.get("turn_id"),
+                sequence: row.get("sequence"),
+                ordinal: row.get("session_ordinal"),
+                writer: row.get("writer"),
+                message: row.get::<Option<String>, _>("message").unwrap_or_default(),
+                chip: row.get("chip"),
+                run_id: row.get("run_id"),
+                started_at: row.get("started_at"),
+                end: row.get::<Option<String>, _>("state").map(|state| {
+                    (
+                        state,
+                        row.get("events"),
+                        row.get("dropped"),
+                        row.get("ended_at"),
+                    )
+                }),
+                events: Vec::new(),
+            })
+            .collect();
+        turns.reverse();
+        let ids: Vec<String> = turns.iter().map(|t| t.turn_id.clone()).collect();
+        let events = sqlx::query(
+            "SELECT turn_id, sequence, kind, body FROM claude_event \
+             WHERE turn_id = ANY($1) ORDER BY turn_id, sequence",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        for row in events {
+            let turn: String = row.get("turn_id");
+            if let Some(view) = turns.iter_mut().find(|t| t.turn_id == turn) {
+                view.events
+                    .push((row.get("sequence"), row.get("kind"), row.get("body")));
+            }
+        }
+        Ok(Some(Some(Transcript {
+            conversation_id: conversation,
+            sessions,
+            turns,
+            earlier,
+        })))
+    }
+}

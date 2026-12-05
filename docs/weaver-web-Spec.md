@@ -3632,6 +3632,42 @@ is a list of objects each holding `primitive` and `why`, both strings; a file of
 other shape is answered as unreadable, never as an empty list. This is this document's
 election of 2026-11-30, and the Loop act may widen it.
 
+**The conversation is the agent's, kept** (the Planner's rulings of 2026-12-04; migration
+`0052`, `src/store/claude_conversation.rs`, `src/claude/follow.rs`). An agent has one
+conversation, not one per person, opened at its first turn. **A `send` naming an agent is a
+turn of it**: the server takes the agent's conversation, opening it and its first session in
+one transaction where none stands, and gives the send that conversation's latest session,
+begun where no turn has run in it and continued where one has. **The session is the
+server's**: its UUID is drawn from the operating system's random source and stored with the
+conversation, and a session or a `continues` an ask carries is overwritten before any
+record. An agent not of its shape is refused 400, and one not in the register is answered
+404, each before any record. Where `weaver-claude` refuses the send `session_lost`, the
+server opens the conversation's next session, so the next turn begins it, and the turns
+before it stand. **A turn is written with the send's `ok` outcome**, in the transaction
+that writes its run: its place in the conversation, the session it ran in, the send and
+the run, its writer and the first record of the server's follow. The message is the send's
+own row's.
+
+**The server follows each turn to its run's end.** It reads the run's events by `run` after
+the count it has copied, every second while the run runs and at once while the run answers
+more, and copies each event into the store under `weaver-claude`'s count, so an event read
+twice lands once and the transcript outlives `weaver-claude`'s memory of the run. Once the
+run has ended and answered no more events, the turn's end (the run's last state, the events
+copied and the count `weaver-claude` let go) and the follow's outcome are written in one
+transaction. **A run `weaver-claude` no longer holds**, since it restarted, is answered
+`unknown_run`, and the turn ends `lost`. While `weaver-claude` cannot be reached, the follow
+reads again after a wait that doubles up to 10 seconds. **A server's start takes up every
+turn with no end**, from the count of its events already copied. **The follow is one
+audited act**, the server its principal and the turn (`ct-`) its target: its first record
+commits with the turn and its outcome with the turn's end, `ok` where the run's end was read
+and `failed` where the run was lost. Its reads are the act's own and are not recorded one by
+one, so a person's asks stay one record each. Every table of the conversation is
+append-only by trigger: a turn's end is a row of its own written once, and a lost session
+is a new session's row. **Reading the conversation takes a grant on the agent**, any role,
+as every read of an agent does (section 2.13): a person holding none, a disabled person and
+an agent not in the register are answered alike, so nothing says a conversation exists. A
+read carries the latest 64 turns, with each turn's writer, message, end and events.
+
 **The credential is one, of one named kind** (the operator, 2026-11-30: "pasted on the
 page, and stored only in Claude Code's own folder"). Claude Code reads an API key from
 `ANTHROPIC_API_KEY` and a long-lived token from `CLAUDE_CODE_OAUTH_TOKEN`, and where both
@@ -3676,7 +3712,8 @@ months, plus a button that spends one turn to check it"):
    message text itself, bounded at 64 KiB**, since the operator asked that what is sent to
    Claude Code be recorded. A turn's text enters no record (section 2.13); a message to
    Claude Code is the console's own act, spending the console's credential, so it does.
-   The credential's value enters no record.
+   The credential's value enters no record. The server's follow of a turn is one act of
+   its own, its first record with the turn and its outcome with the turn's end.
 4. **Each socket admits the server alone**, by the peer's uid at every accept.
 5. **The spend is bounded:** one run at a time, 15 minutes each, and the switch.
 
@@ -3747,8 +3784,9 @@ grant, a person without one refused 403:
 path (`/admin/claude-code/send`, `run`, `stop`, `read`, `test`, `missing`, and
 `credential/set`, `check`, `clear`, `status`), taken through the ask's core and so
 recorded as every ask is. The credential's status is the page's own post at its load,
-which its htmx makes, and a button without it, so each reading is one record. **A run is
-read when asked and never polled**, so its readings are as many as the admin's clicks.
+which its htmx makes, and a button without it, so each reading is one record. **A run a
+person reads is read when asked**, so its readings are as many as the admin's clicks; a
+turn's run is followed by the server, as above, and never read by a page.
 **Each answer is drawn where it was asked**, the strip's row for it on the Loop page or the
 credential's pane: through htmx a fragment at 200, a refusal
 before the ask or a failure to have the service's answer naming its status in the
@@ -11404,6 +11442,7 @@ a local address, through the same seam that sets the API's base.
 | the stand-in keeps a wire's writes for its whole run, so a later pass reads back the newest value written under a key; a write answered `false` keeps nothing, and a read's given answer is sent as it is (sections 2.16 and 8.4) | perturbation in `src/wire_test_tests.rs`, `a_wire_that_writes_reads_it_back_in_a_later_pass`: clear the stand-in's state between passes, and the later pass finds nothing (measured 2026-12-04) |
 | with `claude_code` off, every page of section 2.16 answers 404 and no socket is opened | perturbation in `src/claude_code_tests.rs`, `with_the_switch_off_every_path_answers_404_and_no_socket_is_opened`: a config naming both sockets with the switch off mounts nothing, an admin's `send` and `test` and a `GET` each answer 404, neither fake service is dialed and nothing is recorded; the same config with the switch on answers the `send`; read the switch as on, and the 404s fail. `the_switch_is_off_by_default_and_on_names_both_sockets`: a switch on without either socket, or with one relative, is refused at load (each measured 2026-11-30) |
 | every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | perturbations in `src/claude_code_tests.rs`: `each_ask_is_one_first_record_and_its_outcome`, a `send`, a status and a `test` each one first record and its `ok` outcome, the run kept naming its ask, the `test` reaching the tester alone, a refused `stop` `failed`, an unreachable socket `failed`, an ask sent and answered with no readable line left with no outcome, and three bodies not of the vocabulary refused with no record; write no outcome at a refusal, write `failed` at an unknown outcome, keep no run, or ask the test of `weaver-claude`, and it fails. `a_run_acknowledged_and_unrecorded_is_never_failed`: a `send` answered with a run already kept is answered 500 naming the run, its first record standing with no outcome; write `failed` for an answered ask whose record fails, as for an ask not sent, and it fails. `a_run_not_of_its_shape_is_an_unknown_outcome`: a `send` answered with a run not of its shape is answered 502 saying it is unknown, with no outcome; write `failed` for it, and it fails (each measured 2026-12-01). `an_ask_without_the_admin_grant_is_refused_with_one_record`: three asks from a person without the grant, each one refusal record and no socket dialed. `a_grant_gone_after_the_gate_is_refused_and_dials_nothing`: the grant removed while the ask is held after the gate, the ask refused in its transaction with its first record's `failed` outcome, no row and no dial; drop the re-check, and the ask is sent. `a_message_is_recorded_whole_and_one_past_its_bound_is_refused`: a 64 KiB message is its row's whole, one byte more is 413 with no record; drop the bound, or cut the message in the row, and it fails. `no_record_carries_the_credentials_value`: a `credential_set` reaches the service with its value, and no row of `audit`, `claude_ask` or `claude_run` holds it, the row its size; record the value, and it fails. `the_client_reads_an_answer_at_the_testers_bound` and `an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable`: a `tested` answer whose kept output is every byte escaped to six is read whole, and a line past 4 MiB is refused, never cut; read the line unbounded, and the second fails; a line bound under `ANSWER_BOUND` does not compile, by a constant assertion in `src/claude/client.rs` (each measured 2026-11-30) |
+| a send naming an agent is a turn of its one conversation, the session the server's, begun and then continued, and a lost session opens the next; the server follows each turn, copies each event once and writes the turn's end with the follow's outcome, `lost` and `failed` where weaver-claude no longer holds the run; a server's start takes up every turn with no end; a grant holder alone reads the conversation; its tables are append-only (section 2.16) | perturbations in `src/claude_conversation_tests.rs`, against a fake weaver-claude: `a_send_naming_an_agent_is_a_turn_and_its_events_are_copied`: fill in no session, and the first send carries none; keep a send's own session, and a send naming no agent carries it; continue every send, and the first continues; write the end at the run's end with events still to be read, and two are missing; `a_lost_session_opens_the_next_and_the_next_turn_begins_it`: open no session at the loss, and the next send continues the lost one; `a_run_weaver_claude_lost_ends_its_turn_lost`: read `unknown_run` as another answer, and the turn never ends; write a lost turn's follow `ok`, and its outcome is not `failed`; `a_turn_with_no_end_is_taken_up_and_ended_once`: list ended turns as open, and the ended turn is taken up; copy an event without its conflict clause, and the event read again is refused; `a_grant_holder_reads_the_conversation_and_nobody_else_learns_it_exists`: skip the grant check, and a person holding none reads it; `the_conversations_tables_are_append_only`: drop the events' row trigger, and their delete is taken (each measured 2026-12-05) |
 | the two pages of section 2.16 stand for an admin where the switch is on, the bar naming them, and their load asks nothing | perturbations in `src/claude_code_tests.rs`, `the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load`: off, both pages answer 404; on, a person without the admin grant is refused 403, an admin reads both with the bar naming Claude Code, every pane's form posts its ask, the credential's status is the page's own post at load, and neither fake service is dialed nor anything recorded; serve a person without the grant, ask the status at the page's load, or name the pages nowhere in the bar, and it fails (each measured 2026-11-30) |
 | each ask posted from a page is drawn in the pane that asked, a failure naming its status at 200, and a bare post drawn as the answer's page | perturbations in `src/claude_code_tests.rs`: `the_panels_flow_runs_end_to_end_against_the_fake_services`, send with its context one path a line, the run and its files with a test offered for the draft alone, a file as text escaped, a test's output tail, the missing report, each one first record and its `ok` outcome, and a bare post drawn as a page; offer a test for every `.py`, or draw a bare post as a fragment, and it fails. `a_refusal_is_drawn_in_the_pane_that_asked`: a message past its bound drawn in the pane naming 413, the bare post's 413 its words, the service's refusal drawn with its word, a post not of its form refused 400 with nothing sent; draw the failure at its own status, and it fails (each measured 2026-11-30) |
 | a token's check is "Check by one turn", saying it spends one turn of the subscription, a key's says "accepted" and not "works", and the value enters no page | perturbation in `src/claude_code_tests.rs`, `the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value`: a token eleven months old drawn with its warning and "Check by one turn"; a key set and drawn with "Check" and the "accepted, not works" note; the value in the fake's line alone, in no answer, row or audit record; label the token's button "Check", and it fails (measured 2026-11-30) |

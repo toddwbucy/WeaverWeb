@@ -231,9 +231,21 @@ impl Tester {
         })
     }
 
-    /// **`test`**: the draft's test run, or the refusal that says why not.
-    pub async fn test(&self, draft: &str) -> Result<Answer, Refusal> {
+    /// **`test`**: the draft's test run, or the refusal that says why not:
+    /// the draft at the drafts folder's root, or in the agent's folder
+    /// where `agent` names one, refused `not_found` where that folder is
+    /// missing, `malformed` for a name not of an agent's shape and `a_link`
+    /// where a link stands in its place.
+    pub async fn test(&self, draft: &str, agent: Option<&str>) -> Result<Answer, Refusal> {
         named(draft)?;
+        let root = match agent {
+            None => self.cfg.drafts.clone(),
+            Some(agent) => {
+                drafts::agent_folder(&self.cfg.drafts, agent, false)?.ok_or_else(|| {
+                    Refusal::new("not_found", "no drafts folder stands for that agent")
+                })?
+            }
+        };
         let Ok(_one) = self.one.try_lock() else {
             return Err(Refusal::new(
                 "busy",
@@ -254,7 +266,7 @@ impl Tester {
         }
         let wire = format!("{draft}.py");
         let test = format!("test_{draft}.py");
-        let (root, w, t) = (self.cfg.drafts.clone(), wire.clone(), test.clone());
+        let (w, t) = (wire.clone(), test.clone());
         let (wire_bytes, test_bytes) = tokio::task::spawn_blocking(move || {
             Ok::<_, Refusal>((
                 drafts::read(&root, &w, DRAFT_BOUND)?,
@@ -788,9 +800,12 @@ async fn connection(mut stream: UnixStream, tester: Arc<Tester>, slots: Arc<Sema
         return;
     };
     let answer = match read_ask::<TestAsk>(&mut stream, REQUEST_BOUND).await {
-        Ok(TestAsk::Test { draft }) => {
+        Ok(TestAsk::Test { draft, agent }) => {
             tracing::info!(ask = "test", "an ask");
-            tester.test(&draft).await.unwrap_or_else(Answer::from)
+            tester
+                .test(&draft, agent.as_deref())
+                .await
+                .unwrap_or_else(Answer::from)
         }
         Err(refusal) => refusal.into(),
     };

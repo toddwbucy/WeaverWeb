@@ -515,6 +515,9 @@ label { font: var(--type-label); color: var(--dim); }
 .strip-log li { display: grid; grid-template-columns: 9em 1fr; gap: var(--space-3); }
 .strip-log li > b { font: var(--type-label); color: var(--dim); }
 .strip-log pre { margin: 0; font: var(--type-id); white-space: pre-wrap; overflow-wrap: anywhere; }
+.strip-log .tool-call > summary { cursor: pointer; overflow-wrap: anywhere; }
+.strip-log .turn-files { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
+.strip-log .turn-files li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .strip-compose { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); }
 .strip-compose textarea { flex: 1 1 12em; min-height: 2lh; resize: vertical; }
 /* The selection rides as a chip above the input; its removal is a plain link to the page with no

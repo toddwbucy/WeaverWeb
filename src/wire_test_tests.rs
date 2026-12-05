@@ -689,7 +689,7 @@ async fn a_test_dropped_mid_run_leaves_no_folder_and_nothing_running() {
         .await
         .unwrap();
     tokio::select! {
-        answer = tester.test("wire") => panic!("the test ended: {answer:?}"),
+        answer = tester.test("wire", None) => panic!("the test ended: {answer:?}"),
         () = tokio::time::sleep(Duration::from_millis(1500)) => {}
     }
     assert!(beats.exists(), "the test never ran");

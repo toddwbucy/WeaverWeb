@@ -168,10 +168,10 @@
     its input; Talk to the agent's is marked apart, the gate's symbol and
     "through the gate" on its tab and a band saying it edits nothing, and
     carries no chip.
-    Claude Code's tab, where the switch is on and for an admin, posts each
-    ask to Claude Code's own routes through htmx, its answer drawn in the
-    log's row for it (the run, or the drafts folder), or as the answer's
-    page without htmx. Talk to the agent's tab, where the person's grants
+    Claude Code's tab, where the switch is on, is the agent's conversation
+    with Claude Code, read by every grant holder and written by a person
+    holding the admin grant, each message a turn posted through htmx and
+    its box appended to the log (`surfaces::claude_conversation`). Talk to the agent's tab, where the person's grants
     carry turn and gate-con is connected, places a turn through the
     reading surface's own route, its answer drawn in the tab's row as the
     agent page draws it, its text in no record. A page's load asks
@@ -200,23 +200,33 @@
   </form>
   {%- endif %}
   {%- else %}
-  <header class="strip-head"><h2>Claude Code</h2><span class="source">weaver-claude and weaver-wire-test</span><p class="note read">{{ claude_rules }}</p></header>
+  <header class="strip-head"><h2>Claude Code</h2><span class="source">weaver-claude and weaver-wire-test</span><p class="note read">{{ claude_rules }}</p>{% if strip.writes %}<div id="claude-mode" hx-post="{{ strip.mode }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}</header>
   {%- if let Some(said) = strip.said %}
   <ol class="strip-log"><li><b>Claude Code</b><span class="note read">{{ said }}</span></li></ol>
   {%- else %}
-  <ol class="strip-log">
-    <li><b>the run</b><div>
-      <form method="post" action="/admin/claude-code/run" class="row" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="text" name="run" class="mono" spellcheck="false" autocomplete="off" maxlength="64" placeholder="cr-" required aria-label="A run"><button type="submit" class="verb">Read the run</button></form>
-      <div id="run-answer"></div>
-    </div></li>
-    <li><b>the drafts folder</b><div>
-      <form method="post" action="/admin/claude-code/read" class="row" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="text" name="path" class="mono" spellcheck="false" autocomplete="off" maxlength="4096" required aria-label="A file of the drafts folder"><button type="submit" class="verb">Read the file</button></form>
-      <form method="post" action="/admin/claude-code/test" class="row" hx-post="/admin/claude-code/test" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="text" name="draft" class="mono" spellcheck="false" autocomplete="off" maxlength="64" required aria-label="A draft, name.py"><button type="submit" class="verb">Run its test</button></form>
-      <form method="post" action="/admin/claude-code/missing" class="row" hx-post="/admin/claude-code/missing" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><button type="submit" class="verb">Missing primitives</button></form>
-      <div id="read-answer"></div>
-    </div></li>
+  {#- **The conversation** (act of 2026-12-05, child 5c): the agent's
+      one conversation with Claude Code, drawn from the store, each turn
+      its box (`claude_turn.html`), a running one re-reading itself. A
+      posted turn's box is appended here. -#}
+  <ol class="strip-log" id="conversation" aria-live="polite">
+    {%- if strip.conversation.earlier %}
+    <li><b>earlier</b><span class="note read">{{ strip.earlier_said }}</span></li>
+    {%- endif %}
+    {%- if strip.conversation.entries.is_empty() %}
+    <li id="conversation-empty"><b>Claude Code</b><span class="note read">{{ strip.no_turn }}</span></li>
+    {%- endif %}
+    {%- for entry in strip.conversation.entries %}
+    {%- match entry %}
+    {%- when Entry::Turn with (html) %}
+    {{ html|safe }}
+    {%- when Entry::Notice with (words) %}
+    <li><b>new session</b><span class="note read">{{ words }}</span></li>
+    {%- endmatch %}
+    {%- endfor %}
   </ol>
-  <form method="post" action="/admin/claude-code/send" class="strip-compose" hx-post="/admin/claude-code/send" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+  {%- if strip.writes %}
+  <div id="run-answer"></div><div id="read-answer"></div>
+  <form method="post" action="/agents/{{ agent_id }}/claude/turn" class="strip-compose" hx-post="/agents/{{ agent_id }}/claude/turn" hx-target="#conversation" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button">
     {#- **The tie to the selection** (act J3, child 3): the selected
         object's or drawn card's name and card, sent with the message; the
         board's script replaces it with the selection. -#}
@@ -227,10 +237,13 @@
     <input type="hidden" name="card" value="{{ t.card }}">
     {%- endif %}
     </div>
-    <textarea name="message" rows="2" maxlength="{{ strip.message_bound }}" required aria-label="To Claude Code"></textarea>
+    {{ strip.composer|safe }}
     <textarea name="context" rows="2" spellcheck="false" aria-label="Files of the drafts folder to read with it, one path a line" placeholder="files to read with it, one a line"></textarea>
     <button type="submit" class="verb primary">Send</button>
   </form>
+  {%- else %}
+  <p class="strip-band">{{ strip.read_only }}</p>
+  {%- endif %}
   {%- endif %}
   {%- endif %}
 </section>

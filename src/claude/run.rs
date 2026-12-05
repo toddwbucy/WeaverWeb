@@ -123,16 +123,30 @@ pub fn prompt_sha256(app_prompt: &str) -> String {
     super::fixtures::sha256(&fixed)
 }
 
+/// **The app prompts' folder stands as a folder of its own**, never a link
+/// to another: a development run may write the state folder, and a link
+/// put there would carry the sweep's removals and the prompts' files into
+/// whatever folder it names.
+fn prompts_folder(dir: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(std::io::Error::other(
+            "the app prompts' folder is a link or not a folder, and is not followed",
+        ));
+    }
+    Ok(())
+}
+
 /// **An app prompt's file for the run `id`**, written new (never over a
 /// file or through a link), readable by this service's user alone. The
-/// folder is made where it is missing.
+/// folder is made where it is missing, and refused where it is a link.
 fn write_app_prompt(state: &Path, id: &str, text: &str) -> std::io::Result<PathBuf> {
     use std::io::Write as _;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = state.join(APP_PROMPTS_DIR);
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => prompts_folder(&dir)?,
         Err(e) => return Err(e),
     }
     let path = dir.join(format!("{id}.md"));
@@ -148,13 +162,16 @@ fn write_app_prompt(state: &Path, id: &str, text: &str) -> std::io::Result<PathB
 }
 
 /// **The app prompts' files a run left**, removed: at the service's start,
-/// where a run was cut by the service's own end. The count removed.
+/// where a run was cut by the service's own end. The count removed. A
+/// folder that is a link is refused, and nothing it names is removed.
 pub fn sweep_app_prompts(state: &Path) -> std::io::Result<usize> {
-    let entries = match std::fs::read_dir(state.join(APP_PROMPTS_DIR)) {
-        Ok(entries) => entries,
+    let dir = state.join(APP_PROMPTS_DIR);
+    match prompts_folder(&dir) {
+        Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
-    };
+    }
+    let entries = std::fs::read_dir(&dir)?;
     let mut removed = 0;
     for entry in entries {
         let entry = entry?;

@@ -80,6 +80,24 @@ fn shipped(mode: Mode, version: i64) -> InUse {
     }
 }
 
+/// **The text in use, from the newest version** as [`Store::app_prompt_versions`]
+/// read it: its text where it holds one, or the shipped text where none
+/// stands or the newest holds none, as [`Store::app_prompt_in_use`] reads it.
+pub fn in_use_of(mode: Mode, newest: Option<&Version>) -> InUse {
+    match newest {
+        None => shipped(mode, 0),
+        Some(v) => match (&v.text, &v.sha256) {
+            (Some(text), Some(sha256)) => InUse {
+                version: v.version,
+                text: text.clone(),
+                sha256: sha256.clone(),
+                shipped: false,
+            },
+            _ => shipped(mode, v.version),
+        },
+    }
+}
+
 impl Store {
     /// **The app prompt in use in `mode`**: its newest row's text, or its
     /// shipped text where that row is `shipped` or no row stands.
@@ -112,7 +130,8 @@ impl Store {
     }
 
     /// **The versions written in `mode`**, newest first, at most
-    /// [`VERSIONS_LISTED`].
+    /// [`VERSIONS_LISTED`]. The newest is the one in use ([`in_use_of`]),
+    /// so a page that draws both reads them once.
     pub async fn app_prompt_versions(&self, mode: Mode) -> anyhow::Result<Vec<Version>> {
         let rows = sqlx::query(
             "SELECT version, source, text, sha256, bytes, restored_from, person_id, saved_at \

@@ -1108,7 +1108,9 @@ async fn app_prompt_audited(store: &Store) -> (i64, i64, i64) {
 ///
 /// Perturbations (measured 2026-12-05): skip the version check, and the
 /// stale save lands; keep the text the browser sent, and the stored text
-/// holds its carriage returns.
+/// holds its carriage returns; draw the text in use apart from the
+/// versions' read (the shipped text always), and the saved text is not in
+/// the field.
 #[tokio::test]
 async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     use crate::claude::run::{APP_PROMPT, APP_PROMPT_BOUND};

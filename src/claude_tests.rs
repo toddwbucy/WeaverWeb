@@ -381,11 +381,13 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
 /// **A run is given the app prompt the console sent, in a file of its
 /// own**: the text whole in the file the line names, the run's digest
 /// taken over it, nothing of it on the line, the file gone with the run; an
-/// app prompt past its bound or empty refused before any program runs; and
-/// the files a cut run left swept at the service's start.
+/// app prompt past its bound or empty refused before any program runs; the
+/// files a cut run left swept at the service's start; and a link where the
+/// folder stands never followed, by the sweep or a send.
 ///
-/// Perturbation (measured 2026-12-05): give every run the shipped text, and
-/// the file holds it, not the text sent.
+/// Perturbations (measured 2026-12-05): give every run the shipped text, and
+/// the file holds it, not the text sent; follow a link where the folder
+/// stands, and the sweep removes the file it names.
 #[tokio::test]
 async fn a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own() {
     let rig = Rig::new("write", 0, short(), None).await;
@@ -429,6 +431,28 @@ async fn a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own() {
     std::fs::write(folder.join("cr-0000000000000000.md"), "left").unwrap();
     assert_eq!(run::sweep_app_prompts(&rig.state).unwrap(), 1);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+
+    // **A link where the folder stands is never followed**: the sweep
+    // removes nothing it names, and a send is refused before any program
+    // runs, writing nothing there.
+    let elsewhere = rig.state.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("kept.md"), "kept").unwrap();
+    std::fs::remove_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+    assert!(run::sweep_app_prompts(&rig.state).is_err());
+    let refused = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m", "app_prompt": "linked"}))
+        .await;
+    assert!(
+        matches!(&refused, Answer::Refused { word, .. } if word == "failed"),
+        "{refused:?}"
+    );
+    let names: Vec<_> = std::fs::read_dir(&elsewhere)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["kept.md"]);
 }
 
 /// **The reference folder is laid before every run and never a draft**:
@@ -2091,8 +2115,12 @@ async fn a_development_run_reads_the_sources_and_its_answer_says_what_it_knew() 
 /// absolute path holding no `.` or `..`, neither within the drafts or state
 /// folder nor holding one, at most eight; an unknown member refused.
 ///
-/// Perturbation (measured 2026-12-05): drop the check that a copy stands
-/// apart from the writable folders, and a copy within the drafts passes.
+/// Each is compared as the folder it resolves to, where it stands.
+///
+/// Perturbations (measured 2026-12-05): drop the check that a copy stands
+/// apart from the writable folders, and a copy within the drafts passes;
+/// compare the paths as written alone, and a copy linked to the drafts
+/// passes.
 #[test]
 fn a_configs_source_copies_are_named_absolute_and_apart() {
     let base = r#"
@@ -2143,6 +2171,31 @@ path = "/p"
         parsed("[[sources]]\nname = \"a\"\npath = \"/x\"\nwrite = true\n").is_err(),
         "an unknown member"
     );
+
+    // **Compared as the folders they resolve to**: drafts named through
+    // `..`, or a copy that is a link to the drafts, is the same folder.
+    let tmp = crate::test_dir::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    for d in ["parent", "drafts", "state", "copy"] {
+        std::fs::create_dir(root.join(d)).unwrap();
+    }
+    std::os::unix::fs::symlink(root.join("drafts"), root.join("link")).unwrap();
+    let at = |drafts: &str, copy: &str| {
+        let mut cfg = parsed("").unwrap();
+        cfg.drafts = root.join(drafts);
+        cfg.state = root.join("state");
+        cfg.sources = vec![crate::claude::config::Source {
+            name: "a".into(),
+            path: root.join(copy),
+        }];
+        cfg.checked()
+    };
+    assert!(at("drafts", "copy").is_ok(), "a copy apart passes");
+    assert!(
+        at("parent/../drafts", "drafts").is_err(),
+        "drafts through `..`"
+    );
+    assert!(at("drafts", "link").is_err(), "a copy linked to the drafts");
 }
 
 /// **`memory` reads Claude Code's memory, read only** (Spec 2.16): its
@@ -2152,9 +2205,14 @@ path = "/p"
 /// digests a run's provenance takes; no agent, or one whose folder stands
 /// not, names no agent's file; an agent not of its shape is refused.
 ///
+/// A memory folder that is a link reads as none, and a file's text left out
+/// past its bound sets `cut`.
+///
 /// Perturbations (measured 2026-12-05): follow links, and the link's
 /// target is read through it; carry text past the bound, and the large
-/// file's text is answered.
+/// file's text is answered; follow a linked memory folder, and its files
+/// are listed; leave `cut` unset for a file's text past its bound, and the
+/// answer says nothing was left out.
 #[tokio::test]
 async fn memory_reads_claudes_memory_read_only() {
     use crate::claude::fixtures::sha256;
@@ -2194,7 +2252,10 @@ async fn memory_reads_claudes_memory_read_only() {
         crate::claude::provenance::manifest_sha256(&memory)
     );
     assert!(agent_sha256.is_some());
-    assert!(!cut);
+    assert!(
+        cut,
+        "the large file's text was left out, and the answer says so"
+    );
     let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["MEMORY.md", "large.md", "linked.md"]);
     assert_eq!(files[0].text.as_deref(), Some("- kept\n"));
@@ -2215,6 +2276,7 @@ async fn memory_reads_claudes_memory_read_only() {
             shared,
             agent,
             agent_sha256,
+            cut,
             ..
         } = rig.ask(ask).await
         else {
@@ -2223,7 +2285,33 @@ async fn memory_reads_claudes_memory_read_only() {
         assert!(shared.is_some());
         assert!(agent.is_empty());
         assert_eq!(agent_sha256, None);
+        assert!(!cut);
     }
+
+    // **A link on the way to the memory is never followed**: the agent's
+    // memory folder made a link to a folder of files reads as no memory,
+    // in the view and in a run's provenance alike.
+    let elsewhere = rig.state.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("secret.md"), "not memory").unwrap();
+    std::fs::rename(&memory, rig.state.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &memory).unwrap();
+    let Answer::Memory {
+        agent: files,
+        agent_sha256,
+        ..
+    } = rig
+        .ask(serde_json::json!({"ask": "memory", "agent": agent}))
+        .await
+    else {
+        panic!("not memory");
+    };
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(agent_sha256, None);
+    assert_eq!(
+        crate::claude::provenance::memory_folder(&config, &folder),
+        None
+    );
     let refused = rig
         .ask(serde_json::json!({"ask": "memory", "agent": "karl"}))
         .await;

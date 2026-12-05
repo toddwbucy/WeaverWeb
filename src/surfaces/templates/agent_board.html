@@ -245,7 +245,7 @@
   </form>
   {#- **Claude Code's memory of this agent** (Spec 2.16): read only, one
       `memory` ask at the page's load, for the admin alone. -#}
-  <details class="loop-box" id="claude-memory"><summary>Claude Code's memory of this agent</summary><div class="body" hx-post="/admin/claude-code/memory/{{ agent_id }}" hx-trigger="load" hx-swap="innerHTML"></div></details>
+  <details class="loop-box" id="claude-memory"><summary>Claude Code's memory of this agent</summary><div class="body"><form method="post" action="/admin/claude-code/memory/{{ agent_id }}" hx-post="/admin/claude-code/memory/{{ agent_id }}" hx-trigger="load, submit" hx-target="#agent-memory-answer" hx-swap="innerHTML" hx-sync="this:drop"><button type="submit" class="verb">Read this agent's memory again</button></form><div id="agent-memory-answer"></div></div></details>
   {%- else %}
   <p class="strip-band">{{ strip.read_only }}</p>
   {%- endif %}

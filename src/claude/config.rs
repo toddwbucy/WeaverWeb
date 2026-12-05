@@ -232,11 +232,23 @@ impl ClaudeConfig {
                 )),
                 "a source's path holds no `.` or `..`"
             );
+            // **Compared as the folders they resolve to**, where they stand:
+            // a drafts folder named through `..` or a link is the folder it
+            // names, and a copy is apart from it only where their resolved
+            // paths are. A path that does not stand yet is compared as
+            // written.
+            let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
+            let copy = resolved(&source.path);
             for (writable, why) in [(&self.drafts, "drafts"), (&self.state, "state")] {
-                anyhow::ensure!(
-                    !source.path.starts_with(writable) && !writable.starts_with(&source.path),
-                    "a source's path is neither within the {why} folder nor holds it"
-                );
+                for (copy, writable) in [
+                    (source.path.clone(), writable.clone()),
+                    (copy.clone(), resolved(writable)),
+                ] {
+                    anyhow::ensure!(
+                        !copy.starts_with(&writable) && !writable.starts_with(&copy),
+                        "a source's path is neither within the {why} folder nor holds it"
+                    );
+                }
             }
         }
         Ok(())

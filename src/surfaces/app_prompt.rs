@@ -367,8 +367,10 @@ pub(super) async fn views(store: &Store) -> anyhow::Result<Vec<View>> {
 
 /// **The editor of `mode`'s app prompt**, read from the store.
 async fn view(store: &Store, mode: Mode, mode_in_use: bool) -> anyhow::Result<View> {
-    let in_use = store.app_prompt_in_use(mode).await?;
+    // **One read for both**: the text in use is the newest version's, so
+    // the field and the list never disagree about which is current.
     let versions = store.app_prompt_versions(mode).await?;
+    let in_use = crate::store::app_prompt::in_use_of(mode, versions.first());
     let mut rows = Vec::with_capacity(versions.len());
     for v in versions {
         let said = match (v.source.as_str(), v.restored_from) {

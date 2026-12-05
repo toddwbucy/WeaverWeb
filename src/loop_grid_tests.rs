@@ -530,9 +530,14 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     .await;
     let main = main_of(&page);
     let reload = format!("/agents/{}/loop/reload", o.karl);
-    let asks = [format!("/agents/{}/claude/turn", o.karl)];
+    // The column's turn, and the read of Claude Code's memory of the agent
+    // (Spec 2.16), which writes nothing.
+    let asks = [
+        format!("/agents/{}/claude/turn", o.karl),
+        format!("/admin/claude-code/memory/{}", o.karl),
+    ];
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 10, "{main}");
+    assert_eq!(actions.len(), 11, "{main}");
     for action in actions {
         assert!(
             action == columns
@@ -573,8 +578,8 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        12,
-        "six columns' forms, Assemble, Apply, Reload, the composer, Test, the save: {main}"
+        13,
+        "six columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save: {main}"
     );
     for action in &actions {
         assert!(

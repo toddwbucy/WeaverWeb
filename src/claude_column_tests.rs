@@ -480,11 +480,14 @@ async fn the_column_says_the_mode_in_use_plainly() {
 /// text escaped, a file not read said as such, and the digest a turn's
 /// record takes stated whole. A person holding no admin grant is refused
 /// before weaver-claude is asked, and an agent not of its shape is 400.
+/// Each view is a form, so without htmx its button posts it and the answer
+/// is a page of its own.
 ///
 /// Perturbations (measured 2026-12-05): draw the shared memory in the
 /// agent's view, and the agent's file is missing; escape nothing, and the
 /// text is markup; drop the Loop page's hook, and the page loads no view;
-/// drop IAM's, and its page loads none.
+/// drop IAM's, and its page loads none; answer the bare fragment without
+/// htmx, and the post has no page or way back.
 #[tokio::test]
 async fn claudes_memory_is_shown_read_only_in_two_views() {
     let turns = Turns::new();
@@ -494,14 +497,19 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
     let uri = format!("/agents/{}/loop", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
-    let hook = format!("hx-post=\"{MEMORY}/{}\" hx-trigger=\"load\"", o.karl);
+    let hook = format!(
+        "<form method=\"post\" action=\"{MEMORY}/{karl}\" hx-post=\"{MEMORY}/{karl}\" hx-trigger=\"load, submit\"",
+        karl = o.karl
+    );
     assert!(page.contains(&hook), "{page}");
     let store = o.rig.store();
     let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
     let (status, _, iam) = send_as(&app, "GET", "/admin/claude-code", None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{iam}");
     assert!(
-        iam.contains(&format!("hx-post=\"{MEMORY}\" hx-trigger=\"load\"")),
+        iam.contains(&format!(
+            "<form method=\"post\" action=\"{MEMORY}\" hx-post=\"{MEMORY}\" hx-trigger=\"load, submit\""
+        )),
         "{iam}"
     );
 
@@ -554,6 +562,31 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
     let (status, _) = post_form(&app, &format!("{MEMORY}/karl"), &[], &o.ada_session, true).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(asked(&claude), before);
+
+    // **Without htmx, the form's post answers a page of its own** with the
+    // view and the way back, under the session's frame; a refusal is its
+    // words at its status.
+    let (status, page) = post_form(
+        &app,
+        &format!("{MEMORY}/{}", o.karl),
+        &[],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let said = decoded(&page);
+    assert!(said.contains("<h1>Claude Code's memory</h1>"), "{page}");
+    assert!(
+        said.contains("MEMORY.md") && said.contains(MEMORY_SAID),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("<a href=\"/agents/{}/loop\">Back</a>", o.karl)),
+        "{page}"
+    );
+    let (status, refused) = post_form(&app, MEMORY, &[], &o.bea_session, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
 }
 
 /// Wait until `count` tests after a turn are written.
@@ -953,6 +986,136 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
     );
 }
 
+/// **A send's mode and app prompt are the store's, whatever the ask named**
+/// (Spec 2.16): a send posted as JSON to the ask core, where `mode` and
+/// `app_prompt` are members of its vocabulary, naming development and a
+/// text of its own while app is in use, is sent in app with app's text in
+/// use.
+///
+/// Perturbation (measured 2026-12-05): keep the mode and app prompt the
+/// ask named, at the core's reset and its fill alike, and the send carries
+/// development.
+#[tokio::test]
+async fn a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named() {
+    use crate::claude::run::APP_PROMPT;
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    let body = serde_json::json!({
+        "ask": "send",
+        "message": "One.",
+        "agent": o.karl,
+        "mode": "development",
+        "app_prompt": "a text of the caller's own",
+    })
+    .to_string();
+    let (status, _, answer) = crate::claude_code_tests::ask(&app, &body, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    ended(o.rig.store(), 1).await;
+    let sent: serde_json::Value = claude
+        .seen()
+        .into_iter()
+        .filter(|line| line.contains("\"send\""))
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .next_back()
+        .expect("a send");
+    assert_eq!(sent["mode"], "app");
+    assert_eq!(sent["app_prompt"], APP_PROMPT);
+}
+
+/// **A send refused in a mode the config does not admit opens no session**
+/// (Spec 2.16): the session a switch begins is opened with the first turn
+/// that runs in it, so after a refused send and a switch back the next turn
+/// continues the session it was in, and the transcript says neither a lost
+/// session nor a switch.
+///
+/// Perturbation (measured 2026-12-05): open the switch's session before the
+/// send, and the turn after the switch back begins an empty session's next.
+#[tokio::test]
+async fn a_send_refused_in_a_mode_not_admitted_opens_no_session() {
+    use crate::surfaces::app_prompt::SWITCH;
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    let sessions = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM claude_session")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
+    };
+    let turn = |message: &'static str| {
+        let app = app.clone();
+        let (karl, session) = (o.karl.clone(), o.ada_session.clone());
+        async move {
+            post_turn(
+                &app,
+                &karl,
+                &[("message", message), ("context", "")],
+                &session,
+            )
+            .await
+        }
+    };
+    let (status, answer) = turn("One.").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    ended(store, 1).await;
+    let before = sessions().await;
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        SWITCH,
+        &[("mode", "development"), ("read", "0")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let _ = turn("Refused.").await;
+    let turns_written: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(turns_written, 1, "the refused send wrote no turn");
+    assert_eq!(sessions().await, before, "and opened no session");
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        SWITCH,
+        &[("mode", "app"), ("read", "1")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let (status, answer) = turn("Two.").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    ended(store, 2).await;
+    let sends: Vec<serde_json::Value> = claude
+        .seen()
+        .into_iter()
+        .filter(|line| line.contains("\"send\""))
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect();
+    let (first, last) = (&sends[0], sends.last().unwrap());
+    assert_eq!(last["session"], first["session"]);
+    assert_eq!(last["continues"], true);
+    assert_eq!(sessions().await, before);
+    let uri = format!("/agents/{}/loop", o.karl);
+    let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    let page = decoded(&page);
+    for notice in [
+        SESSION_LOST,
+        SESSION_LOST_NEXT,
+        SWITCHED_TO_APP,
+        SWITCHED_TO_DEVELOPMENT,
+    ] {
+        assert!(!page.contains(notice), "{notice}: {page}");
+    }
+}
+
 /// **Every send carries the mode in use, and a switch begins a fresh
 /// session** (Spec 2.16): turns in app mode continue one session, carrying
 /// app and its app prompt; after an admin switches to development, the
@@ -1183,10 +1346,13 @@ async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
     ended(store, 1).await;
 
     // Not of its shape, then of the other mode: the turn stands, recording
-    // none.
-    for provenance in [
-        serde_json::json!({"mode": "development", "shared_memory_sha256": "short", "sources": []}),
-        serde_json::json!({"mode": "app", "sources": []}),
+    // none, each its own new turn.
+    for (written, provenance) in [
+        (
+            2,
+            serde_json::json!({"mode": "development", "shared_memory_sha256": "short", "sources": []}),
+        ),
+        (3, serde_json::json!({"mode": "app", "sources": []})),
     ] {
         *turns.provenance.lock().unwrap() = Some(provenance);
         let (status, answer) = post_turn(
@@ -1197,6 +1363,11 @@ async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{answer}");
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(n, written, "the send wrote its own turn");
         let row: (Option<String>, Option<serde_json::Value>) = sqlx::query_as(
             "SELECT shared_memory_sha256, source_commits FROM claude_turn \
              ORDER BY sequence DESC LIMIT 1",
@@ -1205,11 +1376,7 @@ async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
         .await
         .unwrap();
         assert_eq!(row, (None, None));
-        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
-        ended(store, n).await;
+        ended(store, written).await;
     }
 }
 

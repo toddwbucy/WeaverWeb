@@ -54,6 +54,12 @@ pub struct TurnRow {
     pub app_prompt_sha256: Option<String>,
     /// **The mode the turn was sent in** (Spec 2.16, migration `0054`).
     pub mode: Mode,
+    /// **The session this turn opens at `ordinal`**, where its send is the
+    /// first of a new mode (Spec 2.16): drawn before the send and written in
+    /// the turn's commit, so a send refused, `mode_not_admitted` among the
+    /// refusals, opens no session and the transcript says no switch where no
+    /// turn ran.
+    pub opens: Option<String>,
     /// **What the run knew** (migration `0055`), as weaver-claude took it
     /// at the send, filled from its answer; none where it named none.
     pub provenance: Option<crate::claude::asks::Provenance>,
@@ -239,7 +245,7 @@ pub fn draw_turn_id() -> String {
 
 /// **A fresh session's UUID**, from the operating system's random source,
 /// in its hyphenated lowercase form, the one weaver-claude takes.
-fn draw_session() -> String {
+pub(crate) fn draw_session() -> String {
     uuid::Uuid::new_v4().hyphenated().to_string()
 }
 
@@ -373,10 +379,10 @@ impl Store {
     }
 
     /// **A session Claude Code lost** (weaver-claude answered
-    /// `session_lost`), or one of the mode before a switch (Spec 2.16): the
-    /// next session opened after `ordinal`, where it is still the latest,
-    /// so two turns that both met the loss, or the switch, open one. The
-    /// conversation and its turns stand.
+    /// `session_lost`): the next session opened after `ordinal`, where it is
+    /// still the latest, so two turns that both met the loss open one. The
+    /// conversation and its turns stand. A switch of mode opens its session
+    /// with its first turn instead ([`TurnRow::opens`]).
     pub async fn claude_session_lost(
         &self,
         agent: &AgentId,
@@ -410,6 +416,17 @@ impl Store {
             .bind(&turn.conversation_id)
             .execute(&mut *conn)
             .await?;
+        if let Some(session) = &turn.opens {
+            sqlx::query(
+                "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
+                 VALUES ($1, $2, $3::uuid) ON CONFLICT (conversation_id, ordinal) DO NOTHING",
+            )
+            .bind(&turn.conversation_id)
+            .bind(turn.ordinal)
+            .bind(session)
+            .execute(&mut *conn)
+            .await?;
+        }
         let follow = Store::audit_first_in(
             &mut *conn,
             Principal::Server,

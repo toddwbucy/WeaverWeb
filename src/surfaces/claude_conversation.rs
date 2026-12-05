@@ -154,6 +154,66 @@ fn memory_line(file: crate::claude::asks::MemoryFile) -> MemoryLine {
     }
 }
 
+/// **A memory view as a page of its own**, for a post made without htmx:
+/// the view the pane draws in place, and the way back.
+#[derive(Template)]
+#[template(
+    source = r#"{% extends "instrument.html" %}
+{% block title %}Claude Code's memory - weaver-web{% endblock %}
+{% block body %}
+<h1>Claude Code's memory</h1>
+<div class="stack">
+{{ view|safe }}
+<p class="back"><a href="{{ back }}">Back</a></p>
+</div>
+{% endblock %}"#,
+    ext = "html"
+)]
+struct MemoryPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    view: String,
+    back: String,
+}
+
+/// The view `answer` holds, drawn as [`MemoryPage`] under the session's
+/// frame.
+async fn memory_page(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    answer: Response,
+    back: String,
+) -> Response {
+    let view = match axum::body::to_bytes(answer.into_body(), 4 << 20).await {
+        Ok(view) => String::from_utf8_lossy(&view).into_owned(),
+        Err(e) => return fault(e),
+    };
+    let session = match super::gate::session_in_background(store, &seams.policy, headers).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return super::record::NoSession.into_response(),
+        Err(e) => return fault(e),
+    };
+    let chrome = match super::Chrome::of(store, &session.person_id).await {
+        Ok(chrome) => chrome,
+        Err(e) => return fault(e),
+    };
+    let page = MemoryPage {
+        here: "claude-code",
+        who: session.name,
+        admin: true,
+        chrome,
+        view,
+        back,
+    };
+    match page.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
 /// **A memory view, asked and drawn** (Spec 2.16): one `memory` ask through
 /// the ask core, so one record, its answer drawn as the shared memory or,
 /// with `agent`, the agent's.
@@ -173,8 +233,12 @@ async fn memory_view(
             .into_response();
     }
     let of_agent = agent.is_some();
+    let back = match &agent {
+        Some(agent) => format!("/agents/{agent}/loop"),
+        None => super::claude_code_pages::PANEL.to_owned(),
+    };
     let answer = super::claude_code::asked(
-        store,
+        store.clone(),
         seams,
         &headers,
         crate::claude::asks::ConsoleAsk::Claude(crate::claude::asks::Ask::Memory { agent }),
@@ -234,7 +298,13 @@ async fn memory_view(
         },
     )
     .await;
-    if answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED {
+    let htmx = headers.contains_key("hx-request");
+    if answer.status().is_success() && !htmx {
+        return memory_page(&store, seams, &headers, answer, back).await;
+    }
+    // A 401 is the frame's to draw, and a bare post's refusal is its words
+    // at its status, as every surface's is.
+    if answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED || !htmx {
         return answer;
     }
     let status = answer.status();

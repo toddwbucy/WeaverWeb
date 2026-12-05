@@ -560,18 +560,15 @@ async fn turn_of(
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
     };
-    // **A switch of mode begins a fresh session** (Spec 2.16), opened as a
-    // lost session's next is; the transcript stands.
-    let conversation = match conversation.mode {
-        Some(ran) if ran != mode => match store
-            .claude_session_lost(&id, &conversation.conversation_id, conversation.ordinal)
-            .await
-        {
-            Ok(Some(next)) => next,
-            Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
-            Err(e) => return Err(fault(e)),
-        },
-        _ => conversation,
+    // **A switch of mode begins a fresh session** (Spec 2.16): drawn here and
+    // opened in the commit of the turn that runs in it, so a send the
+    // service refuses opens none; the transcript stands.
+    let (ordinal, opens) = match conversation.mode {
+        Some(ran) if ran != mode => (
+            conversation.ordinal + 1,
+            Some(crate::store::claude_conversation::draw_session()),
+        ),
+        _ => (conversation.ordinal, None),
     };
     // **A turn waits for the last turn's tests**: one sent while a draft
     // pair the last turn wrote awaits its test would run without its
@@ -586,8 +583,16 @@ async fn turn_of(
     if let Some(awaited) = awaited {
         return Err((StatusCode::CONFLICT, tests_running(&awaited)).into_response());
     }
-    *session = Some(conversation.session.clone());
-    *continues = conversation.continues;
+    match &opens {
+        Some(fresh) => {
+            *session = Some(fresh.clone());
+            *continues = false;
+        }
+        None => {
+            *session = Some(conversation.session.clone());
+            *continues = conversation.continues;
+        }
+    }
     // **The tests after the last turn ride with this one** (child 5d), each
     // a named text after the person's own context, within the room the
     // person's context leaves in the run's bound, the last cut to its tail.
@@ -614,10 +619,11 @@ async fn turn_of(
         TurnRow {
             turn_id: draw_turn_id(),
             conversation_id: conversation.conversation_id,
-            ordinal: conversation.ordinal,
+            ordinal,
             chip: super::claude_code_pages::chip_of(context),
             app_prompt_sha256: None,
             mode,
+            opens,
             provenance: None,
         },
     )))

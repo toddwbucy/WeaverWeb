@@ -13,7 +13,11 @@
 //! links resolved, as the process's working folder reads.
 //!
 //! Every file is opened without following a link and read only where it is
-//! a regular file; a manifest lists at most [`MANIFEST_BOUND`] files.
+//! a regular file, and every folder from Claude Code's config folder down
+//! to the memory folder must stand as a folder, never a link, or the memory
+//! there reads as none: a development run writes that config folder, and a
+//! link put there would point the digests and the view at another folder.
+//! A manifest lists at most [`MANIFEST_BOUND`] files.
 
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -42,7 +46,7 @@ pub fn taken(mode: Mode, config: &Path, folder: &Path, sources: &[Source]) -> Pr
         },
         Mode::Development => Provenance {
             mode,
-            shared_memory_sha256: file_sha256(&config.join("CLAUDE.md")),
+            shared_memory_sha256: shared_memory(config).and_then(|path| file_sha256(&path)),
             agent_memory_sha256: memory_folder(config, folder)
                 .and_then(|memory| manifest_sha256(&memory)),
             sources: sources
@@ -56,17 +60,36 @@ pub fn taken(mode: Mode, config: &Path, folder: &Path, sources: &[Source]) -> Pr
     }
 }
 
+/// **Whether `base` and each folder of `parts` under it stand as folders**,
+/// none a link.
+fn folders(base: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let mut path = base.to_path_buf();
+    for part in std::iter::once("").chain(parts.iter().copied()) {
+        if !part.is_empty() {
+            path.push(part);
+        }
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// **Claude Code's user-level memory**, `CLAUDE.md` in `config`, where
+/// `config` stands as a folder and not a link.
+pub fn shared_memory(config: &Path) -> Option<PathBuf> {
+    folders(config, &[]).map(|config| config.join("CLAUDE.md"))
+}
+
 /// **Claude Code's memory folder for `folder`**: `projects/<key>/memory`
 /// under `config`, the key the folder's resolved path with every character
-/// not an ASCII letter or digit written `-`.
+/// not an ASCII letter or digit written `-`; none where any folder on that
+/// way, `config` among them, does not stand as a folder or is a link.
 pub fn memory_folder(config: &Path, folder: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(folder).ok()?;
-    Some(
-        config
-            .join("projects")
-            .join(key(resolved.to_str()?))
-            .join("memory"),
-    )
+    let key = key(resolved.to_str()?);
+    folders(config, &["projects", &key, "memory"])
 }
 
 /// The key Claude Code files a working folder's memory under.
@@ -154,7 +177,10 @@ pub const MEMORY_FILES_LISTED: usize = 64;
 
 /// **One memory file, read for a `memory` answer**: its size and digest
 /// where it is a regular file, its text where it is UTF-8 with no NUL,
-/// within [`MEMORY_TEXT_BOUND`] and the `room` left, which it spends.
+/// within [`MEMORY_TEXT_BOUND`] and the `room` left, which it spends. The
+/// digest and the text are taken from one read, so a file replaced while it
+/// is read never pairs one file's text with another's digest. Answers
+/// whether text past a bound was left out.
 pub fn memory_file(path: &Path, name: String, room: &mut usize) -> (MemoryFile, bool) {
     let Some(mut file) = opened(path) else {
         let bytes = std::fs::symlink_metadata(path)
@@ -170,17 +196,30 @@ pub fn memory_file(path: &Path, name: String, room: &mut usize) -> (MemoryFile, 
             false,
         );
     };
-    let mut buffer = Vec::new();
-    let read = (&mut file)
-        .take(MEMORY_TEXT_BOUND as u64 + 1)
-        .read_to_end(&mut buffer)
-        .is_ok();
-    let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let text = (read && buffer.len() <= MEMORY_TEXT_BOUND)
-        .then(|| String::from_utf8(buffer).ok())
+    let mut hasher = Sha256::new();
+    let mut kept = Vec::new();
+    let mut bytes = 0u64;
+    let mut chunk = [0u8; 64 << 10];
+    let read = loop {
+        match file.read(&mut chunk) {
+            Ok(0) => break true,
+            Ok(n) => {
+                hasher.update(&chunk[..n]);
+                bytes += n as u64;
+                let keep = (MEMORY_TEXT_BOUND + 1).saturating_sub(kept.len()).min(n);
+                kept.extend_from_slice(&chunk[..keep]);
+            }
+            Err(_) => break false,
+        }
+    };
+    let sha256 = read.then(|| hex(&hasher.finalize()));
+    // **Text past its bound is said as left out**, as the answer's other
+    // bounds are; text that is not UTF-8 is not text, and is not.
+    let mut cut = read && kept.len() > MEMORY_TEXT_BOUND;
+    let text = (read && !cut)
+        .then(|| String::from_utf8(kept).ok())
         .flatten()
         .filter(|t| !t.contains('\0'));
-    let mut cut = false;
     let text = match text {
         Some(t) if t.len() <= *room => {
             *room -= t.len();
@@ -196,7 +235,7 @@ pub fn memory_file(path: &Path, name: String, room: &mut usize) -> (MemoryFile, 
         MemoryFile {
             name,
             bytes,
-            sha256: file_sha256(path),
+            sha256,
             text,
         },
         cut,
@@ -209,12 +248,13 @@ pub fn memory_file(path: &Path, name: String, room: &mut usize) -> (MemoryFile, 
 /// two digests a run's provenance takes.
 pub fn memory(config: &Path, folder: Option<&Path>) -> super::asks::Answer {
     let mut room = MEMORY_ANSWER_TEXT;
-    let shared_path = config.join("CLAUDE.md");
-    let (shared, mut cut) = if std::fs::symlink_metadata(&shared_path).is_ok() {
-        let (file, cut) = memory_file(&shared_path, "CLAUDE.md".to_owned(), &mut room);
-        (Some(file), cut)
-    } else {
-        (None, false)
+    let shared_path = shared_memory(config);
+    let (shared, mut cut) = match &shared_path {
+        Some(path) if std::fs::symlink_metadata(path).is_ok() => {
+            let (file, cut) = memory_file(path, "CLAUDE.md".to_owned(), &mut room);
+            (Some(file), cut)
+        }
+        _ => (None, false),
     };
     let mut agent = Vec::new();
     let mut agent_sha256 = None;
@@ -238,9 +278,9 @@ pub fn memory(config: &Path, folder: Option<&Path>) -> super::asks::Answer {
         }
     }
     super::asks::Answer::Memory {
+        shared_sha256: shared.as_ref().and_then(|file| file.sha256.clone()),
         shared,
         agent,
-        shared_sha256: file_sha256(&shared_path),
         agent_sha256,
         cut,
     }

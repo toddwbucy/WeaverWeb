@@ -39,7 +39,10 @@
 </section>
 <section class="pane" id="shared-memory">
   <header><h2>Claude Code's shared memory</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>
-  <div class="body" hx-post="/admin/claude-code/memory" hx-trigger="load" hx-swap="innerHTML"></div>
+  <div class="body">
+    <form method="post" action="/admin/claude-code/memory" hx-post="/admin/claude-code/memory" hx-trigger="load, submit" hx-target="#shared-memory-answer" hx-swap="innerHTML" hx-sync="this:drop"><button type="submit" class="verb">Read the shared memory again</button></form>
+    <div id="shared-memory-answer"></div>
+  </div>
   <footer>Claude Code's user-level memory, shared by every agent, read when this page loads. Each agent's own memory is on its Loop page, beside the Claude column. Neither is edited here.</footer>
 </section>
 {%- for app in apps %}

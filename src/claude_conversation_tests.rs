@@ -74,6 +74,10 @@ impl Turns {
         let ask: serde_json::Value = serde_json::from_str(line).unwrap();
         match ask["ask"].as_str().unwrap() {
             "send" => {
+                let mode = ask["mode"].as_str().unwrap_or("app");
+                if !self.modes.lock().unwrap().contains(&mode) {
+                    return json!({"refused": {"word": "mode_not_admitted", "message": "not admitted"}}).to_string();
+                }
                 if ask["continues"] == true && *self.refuse_continued.lock().unwrap() {
                     return json!({"refused": {"word": "session_lost", "message": "gone"}})
                         .to_string();

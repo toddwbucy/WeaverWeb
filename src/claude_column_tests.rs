@@ -1732,12 +1732,16 @@ async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
 /// commits beside the mode and the app prompt's digest, and the turn's box
 /// says them, each cut to twelve characters; a provenance not of its shape
 /// or of another mode than the turn's, or one that does not decode at all,
-/// lands nothing, and the turn stands, saying it was not readable.
+/// lands nothing, and the turn stands, saying it was not readable; one not
+/// named at all is said as such; an app turn records no memory.
 ///
 /// Perturbations (measured 2026-12-05): land the provenance unchecked, and
 /// the malformed one fails the turn's write; draw no line, and the box
 /// says nothing of what the run knew; decode the provenance strictly, and
-/// the send answered with a number is not confirmed and writes no turn.
+/// the send answered with a number is not confirmed and writes no turn;
+/// bind the memory's digests in every mode, and the app turn records the
+/// memory app mode never loads; draw no line for a provenance not named,
+/// and the older service's turn says its memory was none.
 #[tokio::test]
 async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
     use crate::claude::run::DEVELOPMENT_APP_PROMPT;
@@ -1855,6 +1859,60 @@ async fn a_turn_records_what_its_run_knew_and_draws_it_in_one_line() {
         );
         ended(store, written).await;
     }
+
+    // A service that names none: the development turn records none, which
+    // is not a memory of none, and its line says the service named none.
+    *turns.provenance.lock().unwrap() = None;
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Older."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let answer = decoded(&answer);
+    assert!(
+        answer.contains(crate::surfaces::claude_conversation::PROVENANCE_NOT_NAMED),
+        "{answer}"
+    );
+    assert!(!answer.contains("shared memory none"), "{answer}");
+    ended(store, 6).await;
+
+    // An app turn records no memory, whatever its provenance named, since
+    // app mode loads none.
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        crate::surfaces::app_prompt::SWITCH,
+        &[("mode", "app"), ("read", "1")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    *turns.provenance.lock().unwrap() = Some(serde_json::json!({
+        "mode": "app",
+        "shared_memory_sha256": shared,
+        "agent_memory_sha256": agent,
+        "sources": []
+    }));
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "App."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let row: (Option<String>, Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT mode, shared_memory_sha256, agent_memory_sha256, provenance_unreadable \
+         FROM claude_turn ORDER BY sequence DESC LIMIT 1",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(row, (Some("app".to_owned()), None, None, false));
+    ended(store, 7).await;
 }
 
 /// **A send waits for the last turn's end**: while the last turn has none,

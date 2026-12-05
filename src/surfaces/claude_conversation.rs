@@ -688,6 +688,11 @@ fn short(digest: &str) -> &str {
 /// **Where weaver-claude named what the run knew in a form not readable**:
 /// the turn records none of it and says so in its line.
 pub const PROVENANCE_UNREADABLE: &str = "what the run knew was not readable";
+/// **Where weaver-claude named nothing of what a development run knew**, a
+/// service built before it: the turn records none, which is not a memory
+/// of none, and its line says so. A development turn that named it always
+/// records its source copies, an empty list where the config names none.
+pub const PROVENANCE_NOT_NAMED: &str = "what the run knew was not named by the service";
 
 /// **What a turn's run knew, in one line** (Spec 2.16, 6.3): the mode, the
 /// app prompt's digest, and in development the memory's digests and each
@@ -703,6 +708,8 @@ pub fn provenance_line(turn: &TurnView) -> String {
     ];
     if turn.provenance_unreadable {
         parts.push(PROVENANCE_UNREADABLE.to_owned());
+    } else if turn.mode == Mode::Development && turn.source_commits.is_none() {
+        parts.push(PROVENANCE_NOT_NAMED.to_owned());
     } else if turn.mode == Mode::Development {
         let memory = |d: &Option<String>| d.as_deref().map(short).unwrap_or("none").to_owned();
         parts.push(format!(

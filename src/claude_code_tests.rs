@@ -359,6 +359,40 @@ async fn a_grant_gone_after_the_gate_is_refused_and_dials_nothing() {
 /// service answered, a `send`'s run kept with it; `failed` where the
 /// service refused or could not be reached; each ask to the service that
 /// serves it; a body not of the vocabulary refused before any record.
+/// **A stop never depends on the mode** (Spec 2.16): the mode and its app
+/// prompt are read for a send alone, so with a stored mode the server does
+/// not know (written past its check here) a `stop` still reaches the
+/// service and carries its answer back.
+///
+/// Perturbation (measured 2026-12-05): read the send's start for every
+/// ask, and the stop is answered as a fault and never sent.
+#[tokio::test]
+async fn a_stop_never_depends_on_the_mode() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (ada, session) = rig.admin("ada").await;
+    let app = rig.surface();
+    let pool = &rig.store().pool;
+    sqlx::query("ALTER TABLE claude_mode DROP CONSTRAINT claude_mode_mode_check")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO claude_mode (version, mode, person_id, first_record) \
+         VALUES (1, 'other', $1, 'au-00000000000000ff')",
+    )
+    .bind(&ada)
+    .execute(pool)
+    .await
+    .unwrap();
+    let stop = format!(r#"{{"ask":"stop","run":"{RUN}"}}"#);
+    let (status, _, answer) = ask(&app, &stop, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.contains("not_found"), "{answer}");
+    assert_eq!(rig.claude.seen(), [stop]);
+}
+
 #[tokio::test]
 async fn each_ask_is_one_first_record_and_its_outcome() {
     let Some(rig) = rig().await else {

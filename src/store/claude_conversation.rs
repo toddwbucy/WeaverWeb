@@ -490,14 +490,19 @@ impl Store {
         .bind(&follow)
         .bind(&turn.app_prompt_sha256)
         .bind(turn.mode.word())
+        // **Memory and source copies are development's** (migration
+        // `0055`): app mode loads no memory and reads no copy, so an app
+        // turn records none of them whatever its provenance named.
         .bind(
             turn.provenance
                 .as_ref()
+                .filter(|p| p.mode == Mode::Development)
                 .and_then(|p| p.shared_memory_sha256.as_deref()),
         )
         .bind(
             turn.provenance
                 .as_ref()
+                .filter(|p| p.mode == Mode::Development)
                 .and_then(|p| p.agent_memory_sha256.as_deref()),
         )
         .bind(

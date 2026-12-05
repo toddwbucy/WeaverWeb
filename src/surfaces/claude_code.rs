@@ -340,24 +340,34 @@ pub(crate) async fn asked_then(
         // app prompt in use then** (Spec 2.16), the console's switch,
         // whatever a post named, both read in one statement, so a switch or
         // an edit while the send waits never pairs one mode with another
-        // moment's text.
-        let (mode, in_use) = match store.claude_send_start().await {
-            Ok(start) => start,
-            Err(e) => return fault(e),
+        // moment's text. Read for a send alone: no other ask, `stop` among
+        // them, waits for or fails on it.
+        let start = match &ask {
+            ConsoleAsk::Claude(Ask::Send { .. }) => match store.claude_send_start().await {
+                Ok(start) => Some(start),
+                Err(e) => return fault(e),
+            },
+            _ => None,
         };
-        let mut turn = match turn_of(&store, &mut ask, mode).await {
-            Ok(turn) => turn,
-            Err(answer) => return answer,
+        let mut turn = match &start {
+            Some((mode, _)) => match turn_of(&store, &mut ask, *mode).await {
+                Ok(turn) => turn,
+                Err(answer) => return answer,
+            },
+            None => None,
         };
         // **Every send carries its mode's app prompt in use at its start**
         // (Spec 2.16): its text in the ask, never on the command line, and
         // its digest on the turn where the send is one. Measured with the
         // line below, so a text at its bound still fits the service's.
-        if let ConsoleAsk::Claude(Ask::Send {
-            app_prompt,
-            mode: sent,
-            ..
-        }) = &mut ask
+        if let (
+            Some((mode, in_use)),
+            ConsoleAsk::Claude(Ask::Send {
+                app_prompt,
+                mode: sent,
+                ..
+            }),
+        ) = (start, &mut ask)
         {
             if let Some((_, turn)) = &mut turn {
                 turn.app_prompt_sha256 = Some(in_use.sha256);

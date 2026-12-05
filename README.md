@@ -44,6 +44,39 @@ one button. A disabled verb gives its reason in one short line.
 | admin-con is not connected. | admin-con is not connected, so nothing can be asked. |
 | Not here yet on this agent. | The agent's admin service speaks an earlier version of the operator contract, which carries no loop. This is not a failure. |
 
+### The system prompt and the save points
+
+Under Build, the System prompt box shows the prompt the agent's next load seats, as the
+agent reads it back. Weaver Web does not keep the prompt's text. Its audit keeps the
+prompt's SHA-256 and its length.
+
+- **The box** shows the prompt's text, with its digest and the save point that holds it.
+  It can also say that no prompt is installed, that a prompt is installed whose text was
+  not kept, or that the latest save point does not say which prompt it holds.
+- **Install prompt** puts the text in the box into the agent, and the next load seats it.
+  It needs the agent unloaded. The prompt is at most 32,768 bytes as the agent carries
+  it: a quote, a backslash, a tab and each half of a line break count two bytes. A control
+  character other than tab and line break is refused. If the agent refuses the prompt,
+  the text stays in the box.
+- **The save points** are listed newest last. The last one is what the next load
+  restores. A save point that cannot be restored shows why in place of its button.
+- **Restore this save point** makes the save point you pick the one the next load
+  restores. It needs the agent unloaded. The agent page's `restore` verb is unchanged.
+
+| The box says | It means |
+|---|---|
+| Your grants lack seed. | Your grants on this agent do not carry `seed`, which Install prompt asks. |
+| Your grants lack read-prompt. | Your grants do not carry `read-prompt`, so the box is not read. |
+| Your grants lack list-save-points. | Your grants do not carry `list-save-points`, so no save point is listed. |
+| Your grants lack restore. | Your grants do not carry `restore`, which Restore asks. |
+| admin-con is not connected. | Nothing can be asked. |
+| The service is before version 4. | The agent's admin service speaks an earlier version of the operator contract, which carries neither the prompt nor the save points. |
+| The ceiling lacks seed. (and the other lines) | The connection's ceiling does not grant that verb. |
+| The agent is not unloaded. | Install prompt and Restore wait for the agent to be unloaded. The box still reads back. |
+| The agent is in transition. | Install prompt waits until the agent is at rest. |
+| The load state is not read. | Weaver Web has not read the agent's load state yet. |
+| No save point can be restored. | No listed save point can be restored. |
+
 ### The columns
 
 Build, the objects and the panel are side columns. The board and the Claude column are

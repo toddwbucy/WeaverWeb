@@ -37,6 +37,11 @@
   </div>
   <footer>Each switch is kept with who made it and when, and never changed or removed. The next message on each agent's Loop page begins a fresh session, so nothing of one mode is carried into the other; the transcript stands. weaver-claude runs development mode only where its own config admits it, and refuses a message in a mode it does not admit.</footer>
 </section>
+<section class="pane" id="shared-memory">
+  <header><h2>Claude Code's shared memory</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>
+  <div class="body" hx-post="/admin/claude-code/memory" hx-trigger="load" hx-swap="innerHTML"></div>
+  <footer>Claude Code's user-level memory, shared by every agent, read when this page loads. Each agent's own memory is on its Loop page, beside the Claude column. Neither is edited here.</footer>
+</section>
 {%- for app in apps %}
 <section class="pane" id="app-prompt-{{ app.mode }}">
   <header><h2>The {{ app.mode }} mode's app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>

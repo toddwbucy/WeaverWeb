@@ -208,6 +208,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
         }
         ConsoleAsk::Claude(
             Ask::Missing { .. }
+            | Ask::Memory { .. }
             | Ask::CredentialCheck
             | Ask::CredentialClear
             | Ask::CredentialStatus,

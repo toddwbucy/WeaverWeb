@@ -2144,3 +2144,91 @@ path = "/p"
         "an unknown member"
     );
 }
+
+/// **`memory` reads Claude Code's memory, read only** (Spec 2.16): its
+/// user-level memory, and with an agent the files of its memory of that
+/// agent's folder, sorted, each with its size and digest, its text where it
+/// is UTF-8 within 64 KiB, a link named and never followed, and the two
+/// digests a run's provenance takes; no agent, or one whose folder stands
+/// not, names no agent's file; an agent not of its shape is refused.
+///
+/// Perturbations (measured 2026-12-05): follow links, and the link's
+/// target is read through it; carry text past the bound, and the large
+/// file's text is answered.
+#[tokio::test]
+async fn memory_reads_claudes_memory_read_only() {
+    use crate::claude::fixtures::sha256;
+    let rig = Rig::new("stream", 0, short(), None).await;
+    let agent = "ag-0123456789abcdef";
+    std::fs::create_dir(rig.drafts.join(agent)).unwrap();
+    let config = rig.state.join(run::CONFIG_DIR);
+    let folder = std::fs::canonicalize(rig.drafts.join(agent)).unwrap();
+    let memory = config
+        .join("projects")
+        .join(crate::claude::provenance::key(folder.to_str().unwrap()))
+        .join("memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(config.join("CLAUDE.md"), "Shared.\n").unwrap();
+    std::fs::write(memory.join("MEMORY.md"), "- kept\n").unwrap();
+    let large = "x".repeat(crate::claude::provenance::MEMORY_TEXT_BOUND + 1);
+    std::fs::write(memory.join("large.md"), &large).unwrap();
+    std::os::unix::fs::symlink(config.join("CLAUDE.md"), memory.join("linked.md")).unwrap();
+
+    let answer = rig
+        .ask(serde_json::json!({"ask": "memory", "agent": agent}))
+        .await;
+    let Answer::Memory {
+        shared,
+        agent: files,
+        shared_sha256,
+        agent_sha256,
+        cut,
+    } = answer
+    else {
+        panic!("not memory: {answer:?}");
+    };
+    assert_eq!(shared.unwrap().text.as_deref(), Some("Shared.\n"));
+    assert_eq!(shared_sha256, Some(sha256(b"Shared.\n")));
+    assert_eq!(
+        agent_sha256,
+        crate::claude::provenance::manifest_sha256(&memory)
+    );
+    assert!(agent_sha256.is_some());
+    assert!(!cut);
+    let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["MEMORY.md", "large.md", "linked.md"]);
+    assert_eq!(files[0].text.as_deref(), Some("- kept\n"));
+    assert_eq!(files[0].sha256, Some(sha256(b"- kept\n")));
+    assert_eq!(files[1].text, None);
+    assert_eq!(files[1].sha256, Some(sha256(large.as_bytes())));
+    assert_eq!(files[1].bytes, large.len() as u64);
+    assert_eq!(
+        (files[2].sha256.as_ref(), files[2].text.as_ref()),
+        (None, None)
+    );
+
+    for ask in [
+        serde_json::json!({"ask": "memory"}),
+        serde_json::json!({"ask": "memory", "agent": "ag-fedcba9876543210"}),
+    ] {
+        let Answer::Memory {
+            shared,
+            agent,
+            agent_sha256,
+            ..
+        } = rig.ask(ask).await
+        else {
+            panic!("not memory");
+        };
+        assert!(shared.is_some());
+        assert!(agent.is_empty());
+        assert_eq!(agent_sha256, None);
+    }
+    let refused = rig
+        .ask(serde_json::json!({"ask": "memory", "agent": "karl"}))
+        .await;
+    assert!(
+        matches!(&refused, Answer::Refused { word, .. } if word == "malformed"),
+        "{refused:?}"
+    );
+}

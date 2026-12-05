@@ -910,6 +910,22 @@ impl Runner {
         })
     }
 
+    /// **`memory`** (Spec 2.16): Claude Code's user-level memory, and with
+    /// `agent` its memory of that agent's folder, read only; an agent whose
+    /// folder stands not has no memory of it. A memory a run of either mode
+    /// would not load is read all the same, since the view says what
+    /// development mode would.
+    pub async fn memory(&self, agent: Option<&str>) -> Result<Answer, Refusal> {
+        let folder = match agent {
+            None => None,
+            Some(agent) => drafts::agent_dir(&self.cfg.drafts, agent, false)?.map(|(p, _)| p),
+        };
+        let config = self.cfg.state.join(CONFIG_DIR);
+        tokio::task::spawn_blocking(move || super::provenance::memory(&config, folder.as_deref()))
+            .await
+            .map_err(|e| Refusal::new("failed", e.to_string()))
+    }
+
     /// **`missing`**: the report the last run wrote, read against its shape
     /// (Spec 2.16): `not_written` where none stands, `unreadable` where it is
     /// not of its shape, never an empty list for either.

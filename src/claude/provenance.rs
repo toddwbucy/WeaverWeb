@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::asks::{Provenance, SourceCommit, is_commit};
+use super::asks::{MemoryFile, Provenance, SourceCommit, is_commit};
 use super::config::{Mode, Source};
 
 /// The most files a memory folder's manifest lists; past it, no digest.
@@ -143,4 +143,105 @@ pub fn commit_of(copy: &Path) -> Option<String> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The most of one memory file's text a `memory` answer carries.
+pub const MEMORY_TEXT_BOUND: usize = 64 << 10;
+/// The most text a `memory` answer carries in all.
+pub const MEMORY_ANSWER_TEXT: usize = 512 << 10;
+/// The most files of a memory folder a `memory` answer names.
+pub const MEMORY_FILES_LISTED: usize = 64;
+
+/// **One memory file, read for a `memory` answer**: its size and digest
+/// where it is a regular file, its text where it is UTF-8 with no NUL,
+/// within [`MEMORY_TEXT_BOUND`] and the `room` left, which it spends.
+pub fn memory_file(path: &Path, name: String, room: &mut usize) -> (MemoryFile, bool) {
+    let Some(mut file) = opened(path) else {
+        let bytes = std::fs::symlink_metadata(path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        return (
+            MemoryFile {
+                name,
+                bytes,
+                sha256: None,
+                text: None,
+            },
+            false,
+        );
+    };
+    let mut buffer = Vec::new();
+    let read = (&mut file)
+        .take(MEMORY_TEXT_BOUND as u64 + 1)
+        .read_to_end(&mut buffer)
+        .is_ok();
+    let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let text = (read && buffer.len() <= MEMORY_TEXT_BOUND)
+        .then(|| String::from_utf8(buffer).ok())
+        .flatten()
+        .filter(|t| !t.contains('\0'));
+    let mut cut = false;
+    let text = match text {
+        Some(t) if t.len() <= *room => {
+            *room -= t.len();
+            Some(t)
+        }
+        Some(_) => {
+            cut = true;
+            None
+        }
+        None => None,
+    };
+    (
+        MemoryFile {
+            name,
+            bytes,
+            sha256: file_sha256(path),
+            text,
+        },
+        cut,
+    )
+}
+
+/// **Claude Code's memory, as a `memory` answer carries it**: its
+/// user-level memory, and where `folder` is named the files of its memory of
+/// that folder, sorted by name, at most [`MEMORY_FILES_LISTED`], with the
+/// two digests a run's provenance takes.
+pub fn memory(config: &Path, folder: Option<&Path>) -> super::asks::Answer {
+    let mut room = MEMORY_ANSWER_TEXT;
+    let shared_path = config.join("CLAUDE.md");
+    let (shared, mut cut) = if std::fs::symlink_metadata(&shared_path).is_ok() {
+        let (file, cut) = memory_file(&shared_path, "CLAUDE.md".to_owned(), &mut room);
+        (Some(file), cut)
+    } else {
+        (None, false)
+    };
+    let mut agent = Vec::new();
+    let mut agent_sha256 = None;
+    if let Some(memory) = folder.and_then(|folder| memory_folder(config, folder)) {
+        agent_sha256 = manifest_sha256(&memory);
+        if let Ok(entries) = std::fs::read_dir(&memory) {
+            let mut names: Vec<_> = entries
+                .filter_map(|e| e.ok().map(|e| e.file_name()))
+                .collect();
+            names.sort();
+            if names.len() > MEMORY_FILES_LISTED {
+                names.truncate(MEMORY_FILES_LISTED);
+                cut = true;
+            }
+            for name in names {
+                let shown = name.to_string_lossy().into_owned();
+                let (file, cut_here) = memory_file(&memory.join(&name), shown, &mut room);
+                cut |= cut_here;
+                agent.push(file);
+            }
+        }
+    }
+    super::asks::Answer::Memory {
+        shared,
+        agent,
+        shared_sha256: file_sha256(&shared_path),
+        agent_sha256,
+        cut,
+    }
 }

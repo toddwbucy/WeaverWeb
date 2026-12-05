@@ -128,6 +128,24 @@ impl Turns {
                 }})
                 .to_string()
             }
+            "memory" => {
+                let agent = if ask["agent"].is_string() {
+                    json!([
+                        {"name": "MEMORY.md", "bytes": 21, "sha256": "c".repeat(64), "text": "<b>kept</b> for karl"},
+                        {"name": "linked.md", "bytes": 9, "sha256": null, "text": null}
+                    ])
+                } else {
+                    json!([])
+                };
+                json!({"memory": {
+                    "shared": {"name": "CLAUDE.md", "bytes": 6, "sha256": "e".repeat(64), "text": "Shared"},
+                    "agent": agent,
+                    "shared_sha256": "e".repeat(64),
+                    "agent_sha256": if ask["agent"].is_string() { json!("d".repeat(64)) } else { json!(null) },
+                    "cut": false,
+                }})
+                .to_string()
+            }
             "credential_status" => json!({"credential": {
                 "state": "not_set", "modes": *self.modes.lock().unwrap(),
             }})

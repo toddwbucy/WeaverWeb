@@ -114,7 +114,8 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::NotConnected
         | Refusal::NoSuchSetup
         | Refusal::NoSuchModel
-        | Refusal::NoSuchChoice => StatusCode::NOT_FOUND,
+        | Refusal::NoSuchChoice
+        | Refusal::NoSuchAppPrompt => StatusCode::NOT_FOUND,
         Refusal::Name(_) | Refusal::Scope(_) | Refusal::Vocabulary(_) => StatusCode::BAD_REQUEST,
         Refusal::Stale
         | Refusal::Taken(_)
@@ -122,6 +123,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::SignsInByToken
         | Refusal::LastAdmin
         | Refusal::Already
+        | Refusal::AppPromptUnchanged
         | Refusal::Held
         | Refusal::Revoked
         | Refusal::Authority(_)

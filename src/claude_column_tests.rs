@@ -770,6 +770,85 @@ async fn the_agents_facts_take_the_room_the_persons_context_leaves() {
     }
 }
 
+/// **Every send carries the app prompt in use, and a turn records its
+/// digest** (Spec 2.16): with no version saved the send carries the shipped
+/// text and the turn the shipped text's digest; after an admin saves a
+/// version on IAM's Claude Code page, the next turn carries that text and
+/// its digest; a post that names an app prompt of its own is never what is
+/// sent.
+///
+/// Perturbation (measured 2026-12-05): send no app prompt, and the send
+/// carries none.
+#[tokio::test]
+async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest() {
+    use crate::claude::fixtures::sha256;
+    use crate::claude::run::APP_PROMPT;
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    let sent_with = |n: usize| {
+        let sends: Vec<serde_json::Value> = claude
+            .seen()
+            .into_iter()
+            .filter(|line| line.contains("\"send\""))
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect();
+        sends[n]["app_prompt"].as_str().map(str::to_owned)
+    };
+    let digests = || async {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT app_prompt_sha256 FROM claude_turn ORDER BY sequence",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap()
+    };
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "First."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(sent_with(0).as_deref(), Some(APP_PROMPT));
+    assert_eq!(digests().await, [Some(sha256(APP_PROMPT.as_bytes()))]);
+    crate::claude_conversation_tests::ended(store, 1).await;
+
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        "/admin/claude-code/app-prompt",
+        &[("text", "Edited for the test.\n"), ("read", "0")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[
+            ("message", "Second."),
+            ("context", ""),
+            ("app_prompt", "a text of the post's own"),
+        ],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(sent_with(1).as_deref(), Some("Edited for the test.\n"));
+    assert_eq!(
+        digests().await,
+        [
+            Some(sha256(APP_PROMPT.as_bytes())),
+            Some(sha256(b"Edited for the test.\n"))
+        ]
+    );
+}
+
 /// **A send waits for the last turn's end**: while the last turn has none,
 /// its run in flight or its end not yet written, a send is refused before
 /// any record or ask, saying why and when sending opens; once its end is

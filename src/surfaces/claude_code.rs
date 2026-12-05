@@ -93,6 +93,7 @@ pub fn mark_mounted() {
 
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
+        .merge(super::app_prompt::routes(seams.clone()))
         .merge(super::claude_conversation::routes(seams.clone()))
         .merge(super::loop_draft::routes(seams.clone()))
         .merge(super::loop_object::routes(seams.clone()))
@@ -285,11 +286,17 @@ pub(crate) async fn asked_then(
     // **The session is the server's** (Spec 2.16): a send names none of
     // its own; a turn's is the agent's conversation's, filled in below.
     if let ConsoleAsk::Claude(Ask::Send {
-        session, continues, ..
+        session,
+        continues,
+        app_prompt,
+        ..
     }) = &mut ask
     {
         *session = None;
         *continues = false;
+        // **The app prompt is the store's**, filled below: a post names
+        // none of its own.
+        *app_prompt = None;
     }
     // The line the service reads is at most its request bound, newline
     // included.
@@ -326,10 +333,24 @@ pub(crate) async fn asked_then(
         // latest session, begun or continued, before any record. An agent
         // not in the register is answered as unknown.
         let mut ask = ask;
-        let turn = match turn_of(&store, &mut ask).await {
+        let mut turn = match turn_of(&store, &mut ask).await {
             Ok(turn) => turn,
             Err(answer) => return answer,
         };
+        // **Every send carries the app prompt in use at its start** (Spec
+        // 2.16): its text in the ask, never on the command line, and its
+        // digest on the turn where the send is one. Measured with the line
+        // below, so a text at its bound still fits the service's.
+        if let ConsoleAsk::Claude(Ask::Send { app_prompt, .. }) = &mut ask {
+            let in_use = match store.app_prompt_in_use().await {
+                Ok(in_use) => in_use,
+                Err(e) => return fault(e),
+            };
+            if let Some((_, turn)) = &mut turn {
+                turn.app_prompt_sha256 = Some(in_use.sha256);
+            }
+            *app_prompt = Some(in_use.text);
+        }
         if let Some(bytes) = serde_json::to_vec(&ask)
             .ok()
             .map(|line| line.len() + 1)
@@ -548,6 +569,7 @@ async fn turn_of(
             conversation_id: conversation.conversation_id,
             ordinal: conversation.ordinal,
             chip: super::claude_code_pages::chip_of(context),
+            app_prompt_sha256: None,
         },
     )))
 }

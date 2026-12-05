@@ -44,6 +44,9 @@ pub struct TurnRow {
     pub conversation_id: String,
     pub ordinal: i32,
     pub chip: Option<String>,
+    /// **The digest of the app prompt the turn was sent with** (Spec 2.16,
+    /// migration `0053`): the text in use at the send.
+    pub app_prompt_sha256: Option<String>,
 }
 
 /// **A turn with no end**, which a follow takes up: its run, its follow's
@@ -389,8 +392,8 @@ impl Store {
         .await?;
         sqlx::query(
             "INSERT INTO claude_turn (turn_id, conversation_id, sequence, session_ordinal, \
-             ask_id, run_id, person_id, chip, follow_record) \
-             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8 \
+             ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256) \
+             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9 \
              FROM claude_turn WHERE conversation_id = $2",
         )
         .bind(&turn.turn_id)
@@ -401,6 +404,7 @@ impl Store {
         .bind(person)
         .bind(&turn.chip)
         .bind(&follow)
+        .bind(&turn.app_prompt_sha256)
         .execute(&mut *conn)
         .await?;
         Ok(follow)

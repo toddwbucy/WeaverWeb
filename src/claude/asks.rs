@@ -32,6 +32,13 @@ pub enum Ask {
         /// `session_lost`, and never begun again under the same identity.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         continues: bool,
+        /// **The app prompt the run is given** (Spec 2.16): the text in use
+        /// on the console at the send, at most `run::APP_PROMPT_BOUND`;
+        /// absent, `weaver-claude`'s own shipped text. Never on the command
+        /// line: written to a file of `weaver-claude`'s own making, which
+        /// `--append-system-prompt-file` names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_prompt: Option<String>,
     },
     /// A run's state, the files it wrote, and its events after the first
     /// `since`.

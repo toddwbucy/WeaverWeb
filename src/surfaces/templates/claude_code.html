@@ -3,8 +3,10 @@
 {% block body %}
 {#- Claude Code's page, for an admin, where the switch is on (Spec 2.16):
     the switch's state, read from the config, where Claude Code is asked
-    (the strip of each agent's Loop page, act J4), and the credential.
-    The page's load asks nothing. No inline script. -#}
+    (the strip of each agent's Loop page, act J4), the app prompt's editor
+    and the credential. The page's load asks Claude Code nothing. No inline
+    script. The textarea's first line feed is the one the browser drops,
+    so a text that begins with one keeps it. -#}
 <h1>Claude Code</h1>
 <p class="lede">Claude Code drafts a wire and its test in the drafts folder; weaver-wire-test runs a draft's test with no network. Every ask is recorded, a message whole.</p>
 <div class="stack">
@@ -21,6 +23,62 @@
   <p><a href="/agents">The agents</a></p>
   </div>
   <footer>One run at a time, at most 15 minutes. The message is kept in the record whole, since what is sent to Claude Code spends the console's credential. Claude Code writes code and tests and runs neither.</footer>
+</section>
+<section class="pane" id="app-prompt">
+  <header><h2>The app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>
+  <div class="body">
+  <p>Every run of Claude Code is given this text after its own fixed prompt: what Weaver Web and an agent are, where Claude Code fits, and why its surroundings are shaped as they are. The agent's facts follow it on each turn, filled by the console. It is not an agent's system prompt, which the agent keeps.</p>
+  <p>{{ app.said }} sha256 <code>{{ app.sha256 }}</code>, {{ app.bytes }} bytes of at most {{ app.bound }}.</p>
+  <form method="post" action="/admin/claude-code/app-prompt" class="field">
+    <label for="app-prompt-text">The app prompt in use</label>
+    <textarea id="app-prompt-text" name="text" rows="32" spellcheck="true" required>
+{{ app.text }}</textarea>
+    <input type="hidden" name="read" value="{{ app.version }}">
+    <div class="row"><button type="submit" class="verb primary">Save</button></div>
+  </form>
+  {%- if !app.shipped %}
+  <form method="post" action="/admin/claude-code/app-prompt/shipped">
+    <input type="hidden" name="read" value="{{ app.version }}">
+    <div class="row"><button type="submit" class="verb">Back to the shipped text</button></div>
+  </form>
+  {%- endif %}
+  </div>
+  <footer>A save is a new version, kept with who saved it, when and its sha256, and never changed or removed. Each run uses the version in use when it is sent, and each turn records that version's sha256. A save is refused where a version was saved since this page was read.</footer>
+</section>
+<section class="pane" id="app-prompt-versions">
+  <header><h2>Earlier versions of the app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>
+  <div class="body">
+  {%- if app.rows.is_empty() %}
+  <p>No version has been saved. The shipped text of this release is in use.</p>
+  {%- else %}
+  <table>
+    <thead><tr><th>Version</th><th>What</th><th>Who</th><th>When</th><th>sha256</th><th>Size</th><th></th></tr></thead>
+    <tbody>
+    {%- for row in app.rows %}
+    <tr>
+      <td>{{ row.version }}{% if row.current %} <span class="status ok">in use</span>{% endif %}</td>
+      <td>{{ row.said }}</td>
+      <td>{{ row.who }}</td>
+      <td>{{ row.when }}</td>
+      <td><code>{{ row.sha256 }}</code></td>
+      <td>{{ row.bytes }}</td>
+      <td>{%- if !row.current %}
+        <form method="post" action="/admin/claude-code/app-prompt/restore">
+          <input type="hidden" name="version" value="{{ row.version }}">
+          <input type="hidden" name="read" value="{{ app.version }}">
+          <button type="submit" class="verb">Make current</button>
+        </form>
+      {%- endif %}</td>
+    </tr>
+    {%- if let Some(text) = row.text %}
+    <tr><td colspan="7"><details><summary>Version {{ row.version }}'s text</summary><pre>{{ text }}</pre></details></td></tr>
+    {%- endif %}
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  </div>
+  <footer>The newest {{ app.listed }} versions, newest first. Make current saves that version's text again as a new version; a version that went back to the shipped text goes back to this release's.</footer>
 </section>
 <section class="pane">
   <header><h2>The credential</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>

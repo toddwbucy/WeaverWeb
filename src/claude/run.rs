@@ -78,26 +78,78 @@ pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 /// object's prompt digest says which version its pair was written under.
 pub const RUN_PROMPT: &str = "The task and its context are on standard input. Work only in the current folder. Each wire you write is for version 3 of the loop contract, weaver-loop/3, and its test runs one pass of it through fake_harness.run_pass. The folder reference/ holds the board, the stand-in and the contract, to read and never to edit.";
 
-/// **The app prompt** (the operator's ruling of 2026-12-05, Spec 2.16): Weaver
-/// Web's prose for its own Claude Code, saying what the application is,
-/// what an agent and its loop are, where Claude Code fits and why its
-/// surroundings are shaped as they are. Distinct from an agent's system
-/// prompt, the operator's text seeded into the agent's state. A constant of
-/// the binary, reviewed as code; the agent's facts follow on standard
-/// input, filled by the server at each turn.
+/// **The shipped app prompt** (the operator's ruling of 2026-12-05, Spec
+/// 2.16): Weaver Web's prose for its own Claude Code, saying what the
+/// application is, what an agent and its loop are, where Claude Code fits
+/// and why its surroundings are shaped as they are. Distinct from an
+/// agent's system prompt, the operator's text seeded into the agent's
+/// state. The repository's text, reviewed as code; an admin edits the text
+/// in use on IAM's Claude Code page, which the console keeps
+/// (`store::app_prompt`) and sends with each send, and a send that carries
+/// none runs under this one. The agent's facts follow on standard input,
+/// filled by the server at each turn.
 pub const APP_PROMPT: &str = include_str!("app-prompt.md");
-/// **The most the app prompt may be**, in bytes: well within one argument
-/// of a command line (128 KiB on Linux) and the run's context bound.
+/// **The most an app prompt may be**, in bytes: 64 KiB, beside the run's
+/// message (64 KiB) and context (1 MiB), all three within the service's
+/// request line (2 MiB) after JSON's escaping doubles the worst of them.
 pub const APP_PROMPT_BOUND: usize = 64 << 10;
 const _: () = assert!(APP_PROMPT.len() <= APP_PROMPT_BOUND);
 
+/// **The folder of the app prompts' files**, in the state folder: one file
+/// a run, named by the run, written before it starts and removed at its
+/// end, and the folder swept at the service's start.
+pub const APP_PROMPTS_DIR: &str = "app-prompts";
+
 /// **The digest of what a run runs under**: the fixed prompt and the app
-/// prompt, so an object's prompt digest says both.
-pub fn prompt_sha256() -> String {
+/// prompt it was given, so an object's prompt digest says both.
+pub fn prompt_sha256(app_prompt: &str) -> String {
     let mut fixed = RUN_PROMPT.as_bytes().to_vec();
     fixed.extend_from_slice(b"\n\n");
-    fixed.extend_from_slice(APP_PROMPT.as_bytes());
+    fixed.extend_from_slice(app_prompt.as_bytes());
     super::fixtures::sha256(&fixed)
+}
+
+/// **An app prompt's file for the run `id`**, written new (never over a
+/// file or through a link), readable by this service's user alone. The
+/// folder is made where it is missing.
+fn write_app_prompt(state: &Path, id: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = state.join(APP_PROMPTS_DIR);
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let path = dir.join(format!("{id}.md"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    Ok(path)
+}
+
+/// **The app prompts' files a run left**, removed: at the service's start,
+/// where a run was cut by the service's own end. The count removed.
+pub fn sweep_app_prompts(state: &Path) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(state.join(APP_PROMPTS_DIR)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::remove_file(entry.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 /// **What Claude Code would read as instructions or code from its working
@@ -148,7 +200,7 @@ pub enum Session<'a> {
 /// and the session's argument. Nothing of an ask enters it but the
 /// session's identity, and only once [`is_session`] holds of it. Not
 /// `--bare`, which reads no long-lived token.
-pub fn run_args(tools: Tools, session: Option<Session<'_>>) -> Vec<String> {
+pub fn run_args(tools: Tools, session: Option<Session<'_>>, app_prompt: &str) -> Vec<String> {
     let (tools, allowed) = match tools {
         Tools::Contained => (CONTAINED_TOOLS, CONTAINED_ALLOWED),
         Tools::Development => (DEVELOPMENT_TOOLS, DEVELOPMENT_ALLOWED),
@@ -156,10 +208,11 @@ pub fn run_args(tools: Tools, session: Option<Session<'_>>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         RUN_PROMPT,
-        // **The flag carries the app prompt**, a constant, never an
-        // agent's system prompt and nothing of an ask.
-        "--append-system-prompt",
-        APP_PROMPT,
+        // **The flag carries the app prompt**, never an agent's system
+        // prompt: it names the run's own file, a path of this service's
+        // making, so nothing of an ask enters the line.
+        "--append-system-prompt-file",
+        app_prompt,
         "--safe-mode",
         "--setting-sources",
         "user",
@@ -289,6 +342,8 @@ struct Record {
     exit: Option<i32>,
     files: Vec<Written>,
     events: Arc<Mutex<Events>>,
+    /// The digest of the fixed prompt and the app prompt the run was given.
+    prompt_sha256: String,
 }
 
 /// **A run's events**, each with its length, as the stream wrote them, and
@@ -373,6 +428,14 @@ impl Runner {
             Err(e) => {
                 tracing::error!("the state folder could not be swept of temporary copies: {e}")
             }
+        }
+        match sweep_app_prompts(&cfg.state) {
+            Ok(0) => {}
+            Ok(n) => tracing::warn!(
+                n,
+                "app prompt files runs cut at the service's end left were removed"
+            ),
+            Err(e) => tracing::error!("the app prompts' folder could not be swept: {e}"),
         }
         Runner {
             cfg,
@@ -474,6 +537,16 @@ impl Runner {
                 "a run is in flight, and one runs at a time",
             ));
         }
+        let app_prompt = turn.app_prompt.unwrap_or(APP_PROMPT);
+        if app_prompt.is_empty() || app_prompt.len() > APP_PROMPT_BOUND {
+            return Err(Refusal::new(
+                "too_large",
+                format!(
+                    "an app prompt is 1 to {APP_PROMPT_BOUND} bytes, and this one is {}",
+                    app_prompt.len()
+                ),
+            ));
+        }
         let body = self.body(turn.message, turn.context)?;
         let (folder, dir) = self.folder_dir(turn.agent, true)?;
         unplanted(&self.cfg.drafts, dir.as_ref())?;
@@ -497,17 +570,32 @@ impl Runner {
                 (false, false) => Some(Session::Begin(id)),
             },
         };
-        let args = run_args(self.cfg.tools, session);
         let stored = self.stored()?;
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).map_err(|e| Refusal::new("failed", e.to_string()))?;
         let id = format!("cr-{}", drafts::hex(&nonce));
+        let file = write_app_prompt(&self.cfg.state, &id, app_prompt).map_err(|e| {
+            Refusal::new(
+                "failed",
+                format!("the app prompt's file could not be written: {e}"),
+            )
+        })?;
+        let Some(named) = file.to_str() else {
+            let _ = std::fs::remove_file(&file);
+            return Err(Refusal::new(
+                "failed",
+                "the state folder's path is not UTF-8",
+            ));
+        };
+        let args = run_args(self.cfg.tools, session, named);
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ended_tx, ended_rx) = watch::channel(false);
         let events = Arc::new(Mutex::new(Events::default()));
         {
             let mut inner = self.inner();
             if inner.current.is_some() {
+                drop(inner);
+                let _ = std::fs::remove_file(&file);
                 return Err(Refusal::new(
                     "busy",
                     "a run is in flight, and one runs at a time",
@@ -524,6 +612,7 @@ impl Runner {
                 exit: None,
                 files: Vec::new(),
                 events: Arc::clone(&events),
+                prompt_sha256: prompt_sha256(app_prompt),
             });
             while inner.runs.len() > RUNS_KEPT {
                 inner.runs.pop_front();
@@ -546,6 +635,11 @@ impl Runner {
                     },
                 )
                 .await;
+            // **The app prompt's file goes with its run**, before the next
+            // may start.
+            if let Err(e) = std::fs::remove_file(&file) {
+                tracing::warn!(run = %run, "the run's app prompt file could not be removed: {e}");
+            }
             {
                 let mut inner = runner.inner();
                 if let Some(record) = inner.runs.iter_mut().find(|r| r.id == run) {
@@ -998,7 +1092,7 @@ fn answer_of(record: &Record, since: u64) -> Answer {
         state: record.state,
         exit: record.exit,
         files: record.files.clone(),
-        prompt_sha256: Some(prompt_sha256()),
+        prompt_sha256: Some(record.prompt_sha256.clone()),
         events_next: (from + answered.len()) as u64,
         events: answered,
         events_dropped: events.dropped,
@@ -1013,6 +1107,8 @@ pub struct Turn<'a> {
     pub agent: Option<&'a str>,
     pub session: Option<&'a str>,
     pub continues: bool,
+    /// The app prompt the console sent, or none for the shipped text.
+    pub app_prompt: Option<&'a str>,
 }
 
 /// What a run is given beside its credential and body: its folder, its

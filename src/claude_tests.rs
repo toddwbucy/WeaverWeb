@@ -22,13 +22,20 @@ use crate::claude::credential::{self, Kind, Outcome, Status, Store, Stored};
 use crate::claude::run::{self, Bounds, STAND_IN_MARK};
 use crate::claude::service::{self, Service};
 
-/// The stand-in `claude`: it records its environment, its arguments and
-/// its standard input in its own folder, and acts by the word in its
-/// `mode` file.
+/// The stand-in `claude`: it records its environment, its arguments, the
+/// app prompt file its line names and its standard input in its own
+/// folder, and acts by the word in its `mode` file.
 const STAND_IN: &str = r#"#!/bin/sh
 d=__BIN__
 export -p > "$d/env.out"
 printf '%s\0' "$@" > "$d/args.out"
+prev=
+for a in "$@"; do
+  if [ "$prev" = "--append-system-prompt-file" ]; then
+    /usr/bin/cat -- "$a" > "$d/app-prompt.out"
+  fi
+  prev=$a
+done
 mode=$(/usr/bin/cat "$d/mode")
 case "$mode" in
   write)
@@ -253,6 +260,11 @@ impl Rig {
             .collect()
     }
 
+    /// The app prompt the run's file held, as the stand-in read it.
+    fn app_prompt(&self) -> String {
+        std::fs::read_to_string(self.bin.join("app-prompt.out")).unwrap()
+    }
+
     fn args(&self) -> Vec<String> {
         // One NUL after each argument: the app prompt holds newlines.
         std::fs::read_to_string(self.bin.join("args.out"))
@@ -305,11 +317,13 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
     assert_eq!((state, exit), (RunState::Done, Some(0)));
     assert_eq!(
         prompt_sha256,
-        Some(crate::claude::run::prompt_sha256()),
-        "the run names the digest of the prompts it ran under"
+        Some(crate::claude::run::prompt_sha256(
+            crate::claude::run::APP_PROMPT
+        )),
+        "the run names the digest of the prompts it ran under: a send that carries no app prompt runs under the shipped text"
     );
     assert_ne!(
-        crate::claude::run::prompt_sha256(),
+        crate::claude::run::prompt_sha256(crate::claude::run::APP_PROMPT),
         sha256(crate::claude::run::RUN_PROMPT.as_bytes()),
         "the digest takes the app prompt in"
     );
@@ -324,14 +338,20 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         std::fs::read_to_string(rig.bin.join("stdin.out")).unwrap(),
         "Draft the wire.\n\n--- file ctx.txt ---\nthe context file\n\n\n--- note ---\na note"
     );
-    assert_eq!(rig.args(), run::run_args(Tools::Contained, None));
     let args = rig.args();
+    let file = after(&args, "--append-system-prompt-file");
+    assert_eq!(args, run::run_args(Tools::Contained, None, &file));
     safe(&args);
-    // **The run carries the app prompt**, whole, as its flag's argument.
+    // **The run carries the app prompt**, whole, in the file its flag
+    // names: the run's own, in the state folder, gone with the run.
     assert_eq!(
-        after(&args, "--append-system-prompt"),
-        crate::claude::run::APP_PROMPT
+        std::path::Path::new(&file),
+        rig.state
+            .join(run::APP_PROMPTS_DIR)
+            .join(format!("{run}.md"))
     );
+    assert_eq!(rig.app_prompt(), crate::claude::run::APP_PROMPT);
+    assert!(!std::path::Path::new(&file).exists(), "{file}");
     assert!(crate::claude::run::APP_PROMPT.contains("# Where you are and why"));
     assert_eq!(after(&args, "--tools"), "Read,Edit,Write,Glob,Grep");
     assert_eq!(
@@ -355,6 +375,59 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         assert!(denied.split(',').any(|d| d == each), "{each} in {denied}");
     }
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+}
+
+/// **A run is given the app prompt the console sent, in a file of its
+/// own**: the text whole in the file the line names, the run's digest
+/// taken over it, nothing of it on the line, the file gone with the run; an
+/// app prompt past its bound or empty refused before any program runs; and
+/// the files a cut run left swept at the service's start.
+///
+/// Perturbation (measured 2026-12-05): give every run the shipped text, and
+/// the file holds it, not the text sent.
+#[tokio::test]
+async fn a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own() {
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-run-key", Utc::now());
+    let text = "You are drafting for a test.\nSay so.\n";
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m", "app_prompt": text}))
+        .await;
+    let Answer::Run { prompt_sha256, .. } = rig.ended(&run).await else {
+        panic!("not a run");
+    };
+    assert_eq!(rig.app_prompt(), text);
+    assert_eq!(prompt_sha256, Some(run::prompt_sha256(text)));
+    let args = rig.args();
+    assert!(
+        !args.iter().any(|a| a.contains("drafting for a test")),
+        "nothing of the app prompt is on the line: {args:?}"
+    );
+    let file = after(&args, "--append-system-prompt-file");
+    assert!(!std::path::Path::new(&file).exists(), "{file}");
+
+    std::fs::remove_file(rig.bin.join("args.out")).unwrap();
+    for (app_prompt, word) in [
+        ("x".repeat(run::APP_PROMPT_BOUND + 1), "too_large"),
+        (String::new(), "too_large"),
+    ] {
+        let answer = rig
+            .ask(serde_json::json!({"ask": "send", "message": "m", "app_prompt": app_prompt}))
+            .await;
+        assert_eq!(refused(&answer), word, "{answer:?}");
+        assert!(!rig.bin.join("args.out").exists(), "no program ran");
+    }
+    let at_bound = "y".repeat(run::APP_PROMPT_BOUND);
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m", "app_prompt": at_bound}))
+        .await;
+    rig.ended(&run).await;
+    assert_eq!(rig.app_prompt(), at_bound, "a text at its bound runs");
+
+    let folder = rig.state.join(run::APP_PROMPTS_DIR);
+    std::fs::write(folder.join("cr-0000000000000000.md"), "left").unwrap();
+    assert_eq!(run::sweep_app_prompts(&rig.state).unwrap(), 1);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 }
 
 /// **The reference folder is laid before every run and never a draft**:
@@ -1509,7 +1582,11 @@ async fn a_turn_runs_in_the_agents_folder_and_answers_its_events_after_since() {
     assert!(!args.iter().any(|a| a == "--resume"), "{args:?}");
     assert_eq!(
         args,
-        run::run_args(Tools::Contained, Some(run::Session::Begin(SESSION)))
+        run::run_args(
+            Tools::Contained,
+            Some(run::Session::Begin(SESSION)),
+            &after(&args, "--append-system-prompt-file"),
+        )
     );
 
     let (events, next, dropped) = events_at(&rig, &run, 0).await;
@@ -1781,8 +1858,13 @@ async fn development_mode_differs_in_the_two_tool_arguments_alone() {
     }
     let (c, d) = (&argv[0], &argv[1]);
     assert_eq!(c.len(), d.len());
-    let differ: Vec<_> = (0..c.len()).filter(|&i| c[i] != d[i]).collect();
     let at = |flag: &str| c.iter().position(|a| a == flag).unwrap() + 1;
+    // Each run's app prompt file is its own, named by the run.
+    let file = at("--append-system-prompt-file");
+    assert_ne!(c[file], d[file]);
+    let differ: Vec<_> = (0..c.len())
+        .filter(|&i| i != file && c[i] != d[i])
+        .collect();
     assert_eq!(differ, [at("--tools"), at("--allowedTools")], "{c:?} {d:?}");
     assert_eq!(after(c, "--tools"), "Read,Edit,Write,Glob,Grep");
     assert_eq!(after(d, "--tools"), "default");

@@ -277,6 +277,7 @@ pub(super) fn send_ask(
         agent,
         session: None,
         continues: false,
+        app_prompt: None,
     }))
 }
 
@@ -654,6 +655,8 @@ struct PanelPage {
     chrome: super::Chrome,
     switch_on: &'static str,
     asks_where: &'static str,
+    /// The app prompt's editor (Spec 2.16).
+    app: super::app_prompt::View,
 }
 
 #[derive(Template)]
@@ -685,6 +688,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
             chrome,
             switch_on: SWITCH_ON,
             asks_where: ASKS_WHERE,
+            app: match super::app_prompt::view(&store).await {
+                Ok(app) => app,
+                Err(e) => return fault(e),
+            },
         }
         .render(),
         Which::Credential => CredentialPage {

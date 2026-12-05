@@ -527,6 +527,15 @@ async fn turn_of(
         .claude_last_tests(&conversation.conversation_id)
         .await
         .map_err(fault)?;
+    // **The agent's facts ride with every turn**, after the person's own
+    // context and before the tests, filled from the store (Spec 2.16):
+    // the app prompt says what never changes, this what the agent is now.
+    let selected = super::claude_code_pages::chip_of(context);
+    context.push(
+        super::claude_context::agent_context(store, &id, selected.as_deref())
+            .await
+            .map_err(fault)?,
+    );
     carry(context, tests.iter().map(test_context).collect());
     Ok(Some((
         id,

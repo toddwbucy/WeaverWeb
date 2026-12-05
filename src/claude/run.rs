@@ -76,7 +76,29 @@ pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 /// input. It names the loop contract's version the drafts are written for,
 /// `weaver-loop/3` since WeaverAgent's `cffb87ef` (Spec 6.3), so an
 /// object's prompt digest says which version its pair was written under.
-pub const RUN_PROMPT: &str = "The task and its context are on standard input. Work only in the current folder. Each wire you write is for version 3 of the loop contract, weaver-loop/3, and its test runs one pass of it through fake_harness.run_pass.";
+pub const RUN_PROMPT: &str = "The task and its context are on standard input. Work only in the current folder. Each wire you write is for version 3 of the loop contract, weaver-loop/3, and its test runs one pass of it through fake_harness.run_pass. The folder reference/ holds the board, the stand-in and the contract, to read and never to edit.";
+
+/// **The app prompt** (the operator's ruling of 2026-12-05, Spec 2.16): Weaver
+/// Web's prose for its own Claude Code, saying what the application is,
+/// what an agent and its loop are, where Claude Code fits and why its
+/// surroundings are shaped as they are. Distinct from an agent's system
+/// prompt, the operator's text seeded into the agent's state. A constant of
+/// the binary, reviewed as code; the agent's facts follow on standard
+/// input, filled by the server at each turn.
+pub const APP_PROMPT: &str = include_str!("app-prompt.md");
+/// **The most the app prompt may be**, in bytes: well within one argument
+/// of a command line (128 KiB on Linux) and the run's context bound.
+pub const APP_PROMPT_BOUND: usize = 64 << 10;
+const _: () = assert!(APP_PROMPT.len() <= APP_PROMPT_BOUND);
+
+/// **The digest of what a run runs under**: the fixed prompt and the app
+/// prompt, so an object's prompt digest says both.
+pub fn prompt_sha256() -> String {
+    let mut fixed = RUN_PROMPT.as_bytes().to_vec();
+    fixed.extend_from_slice(b"\n\n");
+    fixed.extend_from_slice(APP_PROMPT.as_bytes());
+    super::fixtures::sha256(&fixed)
+}
 
 /// **What Claude Code would read as instructions or code from its working
 /// folder**: project settings (whose hooks run commands), MCP servers and
@@ -85,16 +107,22 @@ pub const RUN_PROMPT: &str = "The task and its context are on standard input. Wo
 /// stands ([`drafts::planted`]).
 pub const PLANTED: &[&str] = &[".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
 
-/// **The denials both modes carry**: every MCP tool, WebFetch, and every
-/// write to the working folder's settings, MCP and memory files.
+/// **The denials both modes carry**: every MCP tool, WebFetch, every
+/// write to the working folder's settings, MCP and memory files, and every
+/// write to the reference folder.
 pub const DENIED: &str = "mcp__*,WebFetch,Edit(./.claude/**),Write(./.claude/**),\
      Edit(./.mcp.json),Write(./.mcp.json),Edit(./CLAUDE.md),Write(./CLAUDE.md),\
-     Edit(./CLAUDE.local.md),Write(./CLAUDE.local.md)";
+     Edit(./CLAUDE.local.md),Write(./CLAUDE.local.md),\
+     Edit(./reference/**),Write(./reference/**)";
 
-/// Contained: the built-in tools restricted to reading and writing files,
-/// writes pre-approved under the working folder alone.
-pub const CONTAINED_TOOLS: &str = "Read,Edit,Write";
-pub const CONTAINED_ALLOWED: &str = "Edit(./**),Write(./**)";
+/// Contained: the built-in tools restricted to reading, searching, listing
+/// and writing files, reads and writes pre-approved under the working
+/// folder alone. Glob and Grep take the read rule, so a search outside the
+/// folder is denied with the read (measured with Claude Code 2.1.337 on
+/// 2026-12-05: Glob and Grep in the folder answered, on another path
+/// denied).
+pub const CONTAINED_TOOLS: &str = "Read,Edit,Write,Glob,Grep";
+pub const CONTAINED_ALLOWED: &str = "Read(./**),Edit(./**),Write(./**)";
 /// Development: Claude Code's built-in tools, and the calls pre-approved on
 /// an explicit list, since `dontAsk` denies every call not on it: commands,
 /// reading and search, the task list, and writes under the working folder.
@@ -128,6 +156,10 @@ pub fn run_args(tools: Tools, session: Option<Session<'_>>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         RUN_PROMPT,
+        // **The flag carries the app prompt**, a constant, never an
+        // agent's system prompt and nothing of an ask.
+        "--append-system-prompt",
+        APP_PROMPT,
         "--safe-mode",
         "--setting-sources",
         "user",
@@ -445,6 +477,7 @@ impl Runner {
         let body = self.body(turn.message, turn.context)?;
         let (folder, dir) = self.folder_dir(turn.agent, true)?;
         unplanted(&self.cfg.drafts, dir.as_ref())?;
+        drafts::lay_reference(&self.cfg.drafts, dir.as_ref())?;
         let session = match turn.session {
             None => None,
             Some(id) if !is_session(id) => {
@@ -965,7 +998,7 @@ fn answer_of(record: &Record, since: u64) -> Answer {
         state: record.state,
         exit: record.exit,
         files: record.files.clone(),
-        prompt_sha256: Some(super::fixtures::sha256(RUN_PROMPT.as_bytes())),
+        prompt_sha256: Some(prompt_sha256()),
         events_next: (from + answered.len()) as u64,
         events: answered,
         events_dropped: events.dropped,

@@ -28,7 +28,7 @@ use crate::claude::service::{self, Service};
 const STAND_IN: &str = r#"#!/bin/sh
 d=__BIN__
 export -p > "$d/env.out"
-printf '%s\n' "$@" > "$d/args.out"
+printf '%s\0' "$@" > "$d/args.out"
 mode=$(/usr/bin/cat "$d/mode")
 case "$mode" in
   write)
@@ -254,9 +254,10 @@ impl Rig {
     }
 
     fn args(&self) -> Vec<String> {
+        // One NUL after each argument: the app prompt holds newlines.
         std::fs::read_to_string(self.bin.join("args.out"))
             .unwrap()
-            .lines()
+            .split_terminator('\0')
             .map(str::to_owned)
             .collect()
     }
@@ -303,9 +304,14 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
     };
     assert_eq!((state, exit), (RunState::Done, Some(0)));
     assert_eq!(
-        prompt_sha256.as_deref(),
-        Some(sha256(crate::claude::run::RUN_PROMPT.as_bytes()).as_str()),
-        "the run names the digest of the prompt it ran under"
+        prompt_sha256,
+        Some(crate::claude::run::prompt_sha256()),
+        "the run names the digest of the prompts it ran under"
+    );
+    assert_ne!(
+        crate::claude::run::prompt_sha256(),
+        sha256(crate::claude::run::RUN_PROMPT.as_bytes()),
+        "the digest takes the app prompt in"
     );
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].path, "wire.py");
@@ -321,10 +327,21 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
     assert_eq!(rig.args(), run::run_args(Tools::Contained, None));
     let args = rig.args();
     safe(&args);
-    assert_eq!(after(&args, "--tools"), "Read,Edit,Write");
-    assert_eq!(after(&args, "--allowedTools"), "Edit(./**),Write(./**)");
+    // **The run carries the app prompt**, whole, as its flag's argument.
+    assert_eq!(
+        after(&args, "--append-system-prompt"),
+        crate::claude::run::APP_PROMPT
+    );
+    assert!(crate::claude::run::APP_PROMPT.contains("# Where you are and why"));
+    assert_eq!(after(&args, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert_eq!(
+        after(&args, "--allowedTools"),
+        "Read(./**),Edit(./**),Write(./**)"
+    );
     let denied = after(&args, "--disallowedTools");
     for each in [
+        "Edit(./reference/**)",
+        "Write(./reference/**)",
         "mcp__*",
         "Edit(./.claude/**)",
         "Write(./.claude/**)",
@@ -338,6 +355,59 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         assert!(denied.split(',').any(|d| d == each), "{each} in {denied}");
     }
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+}
+
+/// **The reference folder is laid before every run and never a draft**:
+/// a run's folder holds read-only copies of the board, the stand-in and the
+/// contract, each its constant; a copy changed since is written again
+/// before the next run; the copies are not among the files a run wrote;
+/// and a link where the folder stands refuses the send.
+///
+/// Perturbations (measured 2026-12-05): lay nothing, and the copies are not
+/// there; write a copy only where it is missing, and the changed stand-in
+/// stands at the run.
+#[tokio::test]
+async fn the_reference_folder_is_laid_before_every_run_and_never_a_draft() {
+    use crate::claude::fixtures::{HARNESS, HARNESS_NAME, REFERENCE, REFERENCE_DIR};
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-run-key", Utc::now());
+    let reference = rig.drafts.join(REFERENCE_DIR);
+    std::fs::create_dir(&reference).unwrap();
+    std::fs::write(reference.join(HARNESS_NAME), "changed\n").unwrap();
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let Answer::Run { files, .. } = rig.ended(&run).await else {
+        panic!("not a run");
+    };
+    assert_eq!(
+        files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["wire.py"],
+        "the copies are no draft"
+    );
+    for (name, bytes, _) in REFERENCE {
+        let at = reference.join(name);
+        assert_eq!(std::fs::read(&at).unwrap(), bytes, "{name}");
+        let mode = std::fs::metadata(&at).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o444, "{name}");
+    }
+    assert_eq!(
+        std::fs::read(reference.join(HARNESS_NAME)).unwrap(),
+        HARNESS
+    );
+    std::fs::remove_dir_all(&reference).unwrap();
+    let outside = rig.state.join("elsewhere");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &reference).unwrap();
+    let refused = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    assert!(
+        matches!(&refused, Answer::Refused { word, .. } if word == "unreadable"),
+        "{refused:?}"
+    );
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
 }
 
 /// The argument after `flag`.
@@ -1689,7 +1759,7 @@ async fn development_mode_differs_in_the_two_tool_arguments_alone() {
     let differ: Vec<_> = (0..c.len()).filter(|&i| c[i] != d[i]).collect();
     let at = |flag: &str| c.iter().position(|a| a == flag).unwrap() + 1;
     assert_eq!(differ, [at("--tools"), at("--allowedTools")], "{c:?} {d:?}");
-    assert_eq!(after(c, "--tools"), "Read,Edit,Write");
+    assert_eq!(after(c, "--tools"), "Read,Edit,Write,Glob,Grep");
     assert_eq!(after(d, "--tools"), "default");
     let allowed = after(d, "--allowedTools");
     for each in [

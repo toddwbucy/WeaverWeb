@@ -591,15 +591,25 @@ async fn a_turn_that_wrote_a_draft_pair_is_tested_and_the_next_turn_carries_it()
         .collect();
     let context = sends[1]["context"].as_array().expect("a context");
     assert_eq!(context[0]["file"], "notes.md", "{context:?}");
+    // The agent's facts, then the tests (Spec 2.16).
     assert_eq!(
         context[1]["text"]["name"],
+        crate::surfaces::claude_context::AGENT_TEXT
+    );
+    assert_eq!(
+        context[2]["text"]["name"],
         "the test of put_turn after the last turn"
     );
     assert_eq!(
-        context[1]["text"]["text"],
+        context[2]["text"]["text"],
         "passed, exit 0, in 42 ms\nok <3 tests>"
     );
-    assert!(sends[0]["context"].as_array().is_none_or(|c| c.is_empty()));
+    let first = sends[0]["context"].as_array().expect("a context");
+    assert_eq!(first.len(), 1, "the facts alone: {first:?}");
+    assert_eq!(
+        first[0]["text"]["name"],
+        crate::surfaces::claude_context::AGENT_TEXT
+    );
 }
 
 /// weaver-wire-test refusing every test.
@@ -652,6 +662,58 @@ async fn a_test_the_runner_refuses_is_said_and_its_act_failed() {
 /// weaver-wire-test busy with another test, every time it is asked.
 fn busy(_: &str) -> String {
     serde_json::json!({"refused": {"word": "busy", "message": "a test is running"}}).to_string()
+}
+
+/// **A turn carries the agent's facts**: after the person's own context,
+/// one named text says the agent, its record or that none is confirmed,
+/// its loop or that none is saved, its objects and what is selected.
+///
+/// Perturbation (measured 2026-12-05): push no facts, and the send's
+/// context holds none.
+#[tokio::test]
+async fn a_turn_carries_the_agents_facts() {
+    use crate::surfaces::claude_context::{AGENT_TEXT, NO_LOOP, NO_RECORD};
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[
+            ("message", "Draft put_turn."),
+            ("context", ""),
+            ("object", "put_turn"),
+            ("card", "process gate decoder\r\n"),
+        ],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let sent = claude
+        .seen()
+        .into_iter()
+        .find(|line| line.contains("\"send\""))
+        .expect("a send");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    let context = sent["context"].as_array().expect("a context");
+    let at = context
+        .iter()
+        .position(|c| c["text"]["name"] == AGENT_TEXT)
+        .unwrap_or_else(|| panic!("no facts in {context:?}"));
+    assert!(at > 0, "the facts follow the person's own context");
+    let facts = context[at]["text"]["text"].as_str().unwrap();
+    for words in [
+        format!("({}).", o.karl),
+        "Load state:".to_owned(),
+        NO_RECORD.to_owned(),
+        NO_LOOP.to_owned(),
+        "Its objects: none yet.".to_owned(),
+        "Selected on the Loop page: the object put_turn, whose card is in the context above."
+            .to_owned(),
+    ] {
+        assert!(facts.contains(&words), "{words}: {facts}");
+    }
 }
 
 /// **A send waits for the last turn's end**: while the last turn has none,

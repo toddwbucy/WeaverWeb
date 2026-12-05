@@ -781,7 +781,7 @@ fn the_fixtures_are_their_pins() {
         fixtures::LOOP_FRAMES_SHA256,
         "the frames file is WeaverAgent's at cffb87ef"
     );
-    for (name, bytes, pin) in fixtures::FIXTURES {
+    for (name, bytes, pin) in fixtures::REFERENCE {
         let on_disk = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures")

@@ -190,7 +190,12 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     // The person's own context stays, after the card (the review of
     // 2026-12-04).
     assert_eq!(asked["context"][1]["file"], "notes.md");
-    assert_eq!(asked["context"].as_array().unwrap().len(), 2);
+    // Then the agent's facts (Spec 2.16).
+    assert_eq!(
+        asked["context"][2]["text"]["name"],
+        crate::surfaces::claude_context::AGENT_TEXT
+    );
+    assert_eq!(asked["context"].as_array().unwrap().len(), 3);
 
     let page = grid(&app, &o, &o.bea_session, &format!("?object={sketch}")).await;
     assert!(!page.contains("name=\"object\""), "{page}");

@@ -178,8 +178,9 @@ pub enum Answer {
         state: RunState,
         exit: Option<i32>,
         files: Vec<Written>,
-        /// **The digest of the fixed prompt the run ran under** (`RUN_PROMPT`,
-        /// Spec 2.16), lowercase hex: what an object saved from the run's
+        /// **The digest of what the run ran under**, the fixed prompt and the
+        /// app prompt (`run::prompt_sha256`, Spec 2.16), lowercase hex:
+        /// what an object saved from the run's
         /// pair names (Spec 6.3). Absent from a service built before it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_sha256: Option<String>,

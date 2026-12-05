@@ -226,6 +226,59 @@ pub fn planted(root: &Path, names: &[&str]) -> Result<Option<String>, Refusal> {
     planted_in(&root_dir(root)?, names)
 }
 
+/// **The reference folder laid** in a run's folder, the folder held where
+/// there is one, else the drafts folder: `reference/` made where missing,
+/// walked without following a link, and each of its files written again
+/// from its constant where it is missing or differs (a temporary file of
+/// mode 0444, renamed over it), so a copy changed since is restored before
+/// the run and an unchanged one is not touched. Refused `unreadable`
+/// where it cannot be laid, so no run starts without it.
+pub(crate) fn lay_reference(drafts: &Path, held: Option<&Dir>) -> Result<(), Refusal> {
+    use super::fixtures::{REFERENCE, REFERENCE_DIR};
+    let failed = |e: &dyn std::fmt::Display| {
+        Refusal::new(
+            "unreadable",
+            format!("the reference folder could not be laid: {e}"),
+        )
+    };
+    let top = match held {
+        Some(dir) => dir.try_clone().map_err(|e| failed(&e))?,
+        None => root_dir(drafts)?,
+    };
+    let at = top
+        .walk(Path::new(REFERENCE_DIR), Make::Yes)
+        .map_err(|e| failed(&e))?
+        .ok_or_else(|| failed(&"it was not made"))?;
+    for (name, bytes, _) in REFERENCE {
+        let stands = at
+            .open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0)
+            .ok()
+            .and_then(|file| {
+                let mut found = Vec::new();
+                file.take(bytes.len() as u64 + 1)
+                    .read_to_end(&mut found)
+                    .ok()
+                    .map(|_| found)
+            });
+        if stands.as_deref() == Some(bytes) {
+            continue;
+        }
+        let laying = format!(".{name}.laying");
+        let _ = at.unlink(&laying);
+        let mut file = at
+            .open(
+                &laying,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                0o444,
+            )
+            .map_err(|e| failed(&e))?;
+        std::io::Write::write_all(&mut file, bytes).map_err(|e| failed(&e))?;
+        drop(file);
+        at.rename(&laying, name).map_err(|e| failed(&e))?;
+    }
+    Ok(())
+}
+
 /// **A planted file in the folder held**, as [`planted`], read through the
 /// descriptor the agent's folder was checked on, so the folder checked is
 /// the folder a run starts in, whatever its path names by then.

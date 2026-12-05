@@ -53,6 +53,7 @@ impl Service {
                 session,
                 continues,
                 app_prompt,
+                mode,
             } => self
                 .runner
                 .send(Turn {
@@ -62,11 +63,16 @@ impl Service {
                     session: session.as_deref(),
                     continues,
                     app_prompt: app_prompt.as_deref(),
+                    mode,
                 })
-                .map(|run| Answer::Sent { run }),
+                .map(|(run, provenance)| Answer::Sent {
+                    run,
+                    provenance: Some(provenance),
+                }),
             Ask::Run { run, since } => self.runner.record(&run, since),
             Ask::Read { path, agent } => self.runner.read(path, agent.as_deref()).await,
             Ask::Missing { agent } => self.runner.missing(agent.as_deref()).await,
+            Ask::Memory { agent } => self.runner.memory(agent.as_deref()).await,
             Ask::Stop { run } => self.runner.stop(&run).await,
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,

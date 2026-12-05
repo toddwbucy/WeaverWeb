@@ -22,8 +22,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, watch};
 
-use super::asks::{Answer, Context, Credential, Primitive, Refusal, RunState, Written};
-use super::config::{ClaudeConfig, Tools};
+use super::asks::{Answer, Context, Credential, Primitive, Provenance, Refusal, RunState, Written};
+use super::config::{ClaudeConfig, Mode};
 use super::credential::{self, Checked, Kind, Outcome, Secret, Status, Store, Stored};
 use super::drafts;
 use crate::link::dir_at::Dir;
@@ -89,11 +89,25 @@ pub const RUN_PROMPT: &str = "The task and its context are on standard input. Wo
 /// none runs under this one. The agent's facts follow on standard input,
 /// filled by the server at each turn.
 pub const APP_PROMPT: &str = include_str!("app-prompt.md");
+/// **The shipped development app prompt** (Spec 2.16): the development
+/// deployment, Claude Code's role in it, the source it may read, and how
+/// it differs from the application an operator gets. Edited in IAM as the
+/// app mode's is.
+pub const DEVELOPMENT_APP_PROMPT: &str = include_str!("app-prompt-development.md");
+
+/// **The shipped app prompt of `mode`.**
+pub fn shipped(mode: Mode) -> &'static str {
+    match mode {
+        Mode::App => APP_PROMPT,
+        Mode::Development => DEVELOPMENT_APP_PROMPT,
+    }
+}
 /// **The most an app prompt may be**, in bytes: 64 KiB, beside the run's
 /// message (64 KiB) and context (1 MiB), all three within the service's
 /// request line (2 MiB) after JSON's escaping doubles the worst of them.
 pub const APP_PROMPT_BOUND: usize = 64 << 10;
 const _: () = assert!(APP_PROMPT.len() <= APP_PROMPT_BOUND);
+const _: () = assert!(DEVELOPMENT_APP_PROMPT.len() <= APP_PROMPT_BOUND);
 
 /// **The folder of the app prompts' files**, in the state folder: one file
 /// a run, named by the run, written before it starts and removed at its
@@ -161,13 +175,16 @@ pub const PLANTED: &[&str] = &[".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.loca
 
 /// **The denials both modes carry**: every MCP tool, WebFetch, every
 /// write to the working folder's settings, MCP and memory files, and every
-/// write to the reference folder.
+/// write to the reference folder. Measured honoured under
+/// `bypassPermissions` with Claude Code 2.1.337 on 2026-12-05: WebFetch and
+/// an MCP tool denied are not offered at all, and a write denied is
+/// refused.
 pub const DENIED: &str = "mcp__*,WebFetch,Edit(./.claude/**),Write(./.claude/**),\
      Edit(./.mcp.json),Write(./.mcp.json),Edit(./CLAUDE.md),Write(./CLAUDE.md),\
      Edit(./CLAUDE.local.md),Write(./CLAUDE.local.md),\
      Edit(./reference/**),Write(./reference/**)";
 
-/// Contained: the built-in tools restricted to reading, searching, listing
+/// App: the built-in tools restricted to reading, searching, listing
 /// and writing files, reads and writes pre-approved under the working
 /// folder alone. Glob and Grep take the read rule, so a search outside the
 /// folder is denied with the read (measured with Claude Code 2.1.337 on
@@ -175,13 +192,14 @@ pub const DENIED: &str = "mcp__*,WebFetch,Edit(./.claude/**),Write(./.claude/**)
 /// denied).
 pub const CONTAINED_TOOLS: &str = "Read,Edit,Write,Glob,Grep";
 pub const CONTAINED_ALLOWED: &str = "Read(./**),Edit(./**),Write(./**)";
-/// Development: Claude Code's built-in tools, and the calls pre-approved on
-/// an explicit list, since `dontAsk` denies every call not on it: commands,
-/// reading and search, the task list, and writes under the working folder.
-/// WebFetch is on neither list, and denied in both.
+/// **App mode denies WebSearch too**, beside [`DENIED`]: the search runs
+/// on the API's side, past the unit's network limit, so only development
+/// mode keeps it (the Planner's answer of 2026-12-05).
+pub const APP_DENIED_TOO: &str = "WebSearch";
+/// Development: Claude Code's built-in tools, every call allowed but the
+/// denials (`bypassPermissions`), with the operating system as the
+/// boundary: the service's account and its unit's walls.
 pub const DEVELOPMENT_TOOLS: &str = "default";
-pub const DEVELOPMENT_ALLOWED: &str =
-    "Bash,Read,Glob,Grep,WebSearch,TodoWrite,Edit(./**),Write(./**)";
 
 /// **The session's argument**: a new session begun under the identity the
 /// server minted, or one Claude Code holds resumed.
@@ -191,21 +209,40 @@ pub enum Session<'a> {
     Resume(&'a str),
 }
 
-/// **A run's command after the program** (Spec 8.4): print mode with the
-/// fixed prompt; safe mode, which loads no hook, MCP server, memory file,
-/// skill or plugin and leaves the credential and the built-in tools as
-/// they are; the user's settings alone, never the working folder's; no MCP
-/// configuration but one named here, and none is; the mode's two tool
-/// arguments; [`DENIED`]; every other call denied; the stream of events out;
-/// and the session's argument. Nothing of an ask enters it but the
-/// session's identity, and only once [`is_session`] holds of it. Not
-/// `--bare`, which reads no long-lived token.
-pub fn run_args(tools: Tools, session: Option<Session<'_>>, app_prompt: &str) -> Vec<String> {
-    let (tools, allowed) = match tools {
-        Tools::Contained => (CONTAINED_TOOLS, CONTAINED_ALLOWED),
-        Tools::Development => (DEVELOPMENT_TOOLS, DEVELOPMENT_ALLOWED),
-    };
-    let mut args: Vec<String> = [
+/// **A run's command after the program** (Spec 8.4), for each mode. Both:
+/// print mode with the fixed prompt; the run's own app prompt file; the
+/// user's settings alone, never the working folder's; no MCP configuration
+/// but one named here, and none is; [`DENIED`]; the stream of events out;
+/// and the session's argument. **App** adds safe mode, which loads no hook,
+/// MCP server, memory file, skill or plugin; the contained tools with
+/// reads and writes pre-approved under the working folder; WebSearch
+/// denied; and every other call denied (`dontAsk`). **Development** runs
+/// without safe mode, so Claude Code's user-level memory and its own memory
+/// of the working folder load, with its built-in tools and every call
+/// allowed but the denials (`bypassPermissions`), and each source copy of
+/// `sources` given to read (`--add-dir`) and denied every write by its
+/// absolute path (`//` and the path without its own leading `/`: measured
+/// with Claude Code 2.1.337 on 2026-12-05, a denial written with one `/`
+/// is read against the working folder and a write went through). The
+/// source paths come from the service's config, never an ask. Nothing of
+/// an ask enters the line but the session's identity, and only once
+/// [`is_session`] holds of it. Not `--bare`, which reads no long-lived
+/// token.
+pub fn run_args(
+    mode: Mode,
+    session: Option<Session<'_>>,
+    app_prompt: &str,
+    sources: &[&str],
+) -> Vec<String> {
+    let app_denied = format!("{DENIED},{APP_DENIED_TOO}");
+    let development_denied = std::iter::once(DENIED.to_owned())
+        .chain(sources.iter().flat_map(|path| {
+            let path = path.trim_end_matches('/');
+            [format!("Edit(/{path}/**)"), format!("Write(/{path}/**)")]
+        }))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut args: Vec<&str> = vec![
         "-p",
         RUN_PROMPT,
         // **The flag carries the app prompt**, never an agent's system
@@ -213,25 +250,41 @@ pub fn run_args(tools: Tools, session: Option<Session<'_>>, app_prompt: &str) ->
         // making, so nothing of an ask enters the line.
         "--append-system-prompt-file",
         app_prompt,
-        "--safe-mode",
-        "--setting-sources",
-        "user",
-        "--strict-mcp-config",
-        "--tools",
-        tools,
-        "--allowedTools",
-        allowed,
-        "--disallowedTools",
-        DENIED,
-        "--permission-mode",
-        "dontAsk",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-    ]
-    .iter()
-    .map(|a| (*a).to_owned())
-    .collect();
+    ];
+    match mode {
+        Mode::App => args.extend([
+            "--safe-mode",
+            "--setting-sources",
+            "user",
+            "--strict-mcp-config",
+            "--tools",
+            CONTAINED_TOOLS,
+            "--allowedTools",
+            CONTAINED_ALLOWED,
+            "--disallowedTools",
+            &app_denied,
+            "--permission-mode",
+            "dontAsk",
+        ]),
+        Mode::Development => {
+            args.extend([
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--tools",
+                DEVELOPMENT_TOOLS,
+                "--disallowedTools",
+                &development_denied,
+                "--permission-mode",
+                "bypassPermissions",
+            ]);
+            for path in sources {
+                args.extend(["--add-dir", path]);
+            }
+        }
+    }
+    args.extend(["--output-format", "stream-json", "--verbose"]);
+    let mut args: Vec<String> = args.into_iter().map(str::to_owned).collect();
     match session {
         Some(Session::Begin(id)) => args.extend(["--session-id".to_owned(), id.to_owned()]),
         Some(Session::Resume(id)) => args.extend(["--resume".to_owned(), id.to_owned()]),
@@ -528,7 +581,7 @@ impl Runner {
     /// past a bound, `planted` while a file Claude Code would read stands,
     /// `malformed` for a session not of its shape, and `session_lost` for a
     /// session named as continuing that Claude Code no longer holds.
-    pub fn send(self: &Arc<Self>, turn: Turn<'_>) -> Result<String, Refusal> {
+    pub fn send(self: &Arc<Self>, turn: Turn<'_>) -> Result<(String, Provenance), Refusal> {
         // **A run in flight is said first**: its session's file may not
         // stand yet, which no later check reads as a session lost.
         if self.inner().current.is_some() {
@@ -537,7 +590,16 @@ impl Runner {
                 "a run is in flight, and one runs at a time",
             ));
         }
-        let app_prompt = turn.app_prompt.unwrap_or(APP_PROMPT);
+        if !self.cfg.admits(turn.mode) {
+            return Err(Refusal::new(
+                "mode_not_admitted",
+                format!(
+                    "this service's config does not admit {} mode, so the run is refused",
+                    turn.mode.word()
+                ),
+            ));
+        }
+        let app_prompt = turn.app_prompt.unwrap_or(shipped(turn.mode));
         if app_prompt.is_empty() || app_prompt.len() > APP_PROMPT_BOUND {
             return Err(Refusal::new(
                 "too_large",
@@ -587,7 +649,20 @@ impl Runner {
                 "the state folder's path is not UTF-8",
             ));
         };
-        let args = run_args(self.cfg.tools, session, named);
+        let sources: Vec<&str> = self
+            .cfg
+            .sources
+            .iter()
+            .filter_map(|s| s.path.to_str())
+            .collect();
+        let args = run_args(turn.mode, session, named, &sources);
+        // **What the run knew**, taken before it starts.
+        let provenance = super::provenance::taken(
+            turn.mode,
+            &self.cfg.state.join(CONFIG_DIR),
+            &folder,
+            &self.cfg.sources,
+        );
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ended_tx, ended_rx) = watch::channel(false);
         let events = Arc::new(Mutex::new(Events::default()));
@@ -652,7 +727,7 @@ impl Runner {
             tracing::info!(run = %run, state = ?state, exit = ?exit, "a run of Claude Code ended");
             let _ = ended_tx.send(true);
         });
-        Ok(id)
+        Ok((id, provenance))
     }
 
     /// The run from its start to its end, and what it wrote.
@@ -835,6 +910,22 @@ impl Runner {
         })
     }
 
+    /// **`memory`** (Spec 2.16): Claude Code's user-level memory, and with
+    /// `agent` its memory of that agent's folder, read only; an agent whose
+    /// folder stands not has no memory of it. A memory a run of either mode
+    /// would not load is read all the same, since the view says what
+    /// development mode would.
+    pub async fn memory(&self, agent: Option<&str>) -> Result<Answer, Refusal> {
+        let folder = match agent {
+            None => None,
+            Some(agent) => drafts::agent_dir(&self.cfg.drafts, agent, false)?.map(|(p, _)| p),
+        };
+        let config = self.cfg.state.join(CONFIG_DIR);
+        tokio::task::spawn_blocking(move || super::provenance::memory(&config, folder.as_deref()))
+            .await
+            .map_err(|e| Refusal::new("failed", e.to_string()))
+    }
+
     /// **`missing`**: the report the last run wrote, read against its shape
     /// (Spec 2.16): `not_written` where none stands, `unreadable` where it is
     /// not of its shape, never an empty list for either.
@@ -913,7 +1004,7 @@ impl Runner {
     fn credential(&self, status: Status) -> Answer {
         Answer::Credential(Credential {
             status,
-            tools: self.cfg.tools,
+            modes: self.cfg.modes.clone(),
         })
     }
 
@@ -1107,8 +1198,11 @@ pub struct Turn<'a> {
     pub agent: Option<&'a str>,
     pub session: Option<&'a str>,
     pub continues: bool,
-    /// The app prompt the console sent, or none for the shipped text.
+    /// The app prompt the console sent, or none for the mode's shipped
+    /// text.
     pub app_prompt: Option<&'a str>,
+    /// The mode the console's switch chose.
+    pub mode: Mode,
 }
 
 /// What a run is given beside its credential and body: its folder, its

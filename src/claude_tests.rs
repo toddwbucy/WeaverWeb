@@ -17,7 +17,7 @@ use tokio::net::UnixStream;
 use tokio::sync::watch;
 
 use crate::claude::asks::{Answer, Credential, RunState};
-use crate::claude::config::{ClaudeConfig, Tools};
+use crate::claude::config::{ClaudeConfig, Mode};
 use crate::claude::credential::{self, Kind, Outcome, Status, Store, Stored};
 use crate::claude::run::{self, Bounds, STAND_IN_MARK};
 use crate::claude::service::{self, Service};
@@ -162,7 +162,8 @@ impl Rig {
             path: bin.to_str().unwrap().to_owned(),
             api_base: api_base.unwrap_or_else(|| "http://127.0.0.1:9/".to_owned()),
             check_model: crate::claude::config::CHECK_MODEL.to_owned(),
-            tools: crate::claude::config::Tools::default(),
+            modes: vec![Mode::App],
+            sources: Vec::new(),
         };
         edit(&mut cfg);
         cfg.checked().unwrap();
@@ -233,7 +234,7 @@ impl Rig {
 
     async fn sent(&self, ask: serde_json::Value) -> String {
         match self.ask(ask).await {
-            Answer::Sent { run } => run,
+            Answer::Sent { run, .. } => run,
             other => panic!("not sent: {other:?}"),
         }
     }
@@ -340,7 +341,7 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
     );
     let args = rig.args();
     let file = after(&args, "--append-system-prompt-file");
-    assert_eq!(args, run::run_args(Tools::Contained, None, &file));
+    assert_eq!(args, run::run_args(Mode::App, None, &file, &[]));
     safe(&args);
     // **The run carries the app prompt**, whole, in the file its flag
     // names: the run's own, in the state folder, gone with the run.
@@ -1497,7 +1498,8 @@ fn the_api_base_is_https_but_for_loopback_under_test() {
         path: "/a/bin".into(),
         api_base: base.to_owned(),
         check_model: crate::claude::config::CHECK_MODEL.to_owned(),
-        tools: crate::claude::config::Tools::default(),
+        modes: vec![Mode::App],
+        sources: Vec::new(),
     };
     for refused in [
         "http://api.example/",
@@ -1583,9 +1585,10 @@ async fn a_turn_runs_in_the_agents_folder_and_answers_its_events_after_since() {
     assert_eq!(
         args,
         run::run_args(
-            Tools::Contained,
+            Mode::App,
             Some(run::Session::Begin(SESSION)),
             &after(&args, "--append-system-prompt-file"),
+            &[],
         )
     );
 
@@ -1836,76 +1839,96 @@ async fn the_agents_folder_is_its_own_and_never_a_link() {
     assert!(!rig.bin.join("args.out").exists(), "nothing ran");
 }
 
-/// **Development mode differs from contained in the two tool arguments
-/// alone** (Spec 8.4): the built-in tools on an allowed list that holds
-/// commands and never WebFetch, which both modes deny; every other argument
-/// is the same, and the credential's answer names the mode.
+/// **Each mode runs its own command line** (Spec 8.4), and a mode the
+/// config does not admit runs nothing. App: safe mode, the contained tools
+/// pre-approved under the working folder, WebSearch denied beside the
+/// denials both carry, every other call denied. Development: no safe mode,
+/// so the memory loads; the built-in tools; every call allowed but the
+/// denials (`bypassPermissions`), which keep WebFetch and every MCP tool
+/// and not WebSearch. Each run is given its mode's shipped app prompt where
+/// the send carries none, and the credential's answer names the modes the
+/// config admits.
 #[tokio::test]
-async fn development_mode_differs_in_the_two_tool_arguments_alone() {
-    let contained = Rig::new("stream", 0, short(), None).await;
-    let open = Rig::with("stream", 0, short(), None, |cfg| {
-        cfg.tools = Tools::Development
+async fn each_mode_runs_its_own_command_line() {
+    let app = Rig::new("stream", 0, short(), None).await;
+    let both = Rig::with("stream", 0, short(), None, |cfg| {
+        cfg.modes = vec![Mode::App, Mode::Development]
     })
     .await;
-    let mut argv = Vec::new();
-    for rig in [&contained, &open] {
-        rig.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
-        let run = rig
-            .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION}))
-            .await;
-        rig.ended(&run).await;
-        argv.push(rig.args());
+    app.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
+    both.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
+    let answer = app
+        .ask(serde_json::json!({"ask": "send", "message": "m", "session": SESSION, "mode": "development"}))
+        .await;
+    assert_eq!(refused(&answer), "mode_not_admitted");
+    assert!(!app.bin.join("args.out").exists(), "nothing ran");
+    let run = app
+        .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION}))
+        .await;
+    app.ended(&run).await;
+    let a = app.args();
+    assert_eq!(app.app_prompt(), crate::claude::run::APP_PROMPT);
+    let run = both
+        .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION, "mode": "development"}))
+        .await;
+    both.ended(&run).await;
+    let d = both.args();
+    assert_eq!(
+        both.app_prompt(),
+        crate::claude::run::DEVELOPMENT_APP_PROMPT
+    );
+    safe(&a);
+    assert_eq!(after(&a, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert_eq!(
+        after(&a, "--allowedTools"),
+        "Read(./**),Edit(./**),Write(./**)"
+    );
+    assert_eq!(after(&a, "--permission-mode"), "dontAsk");
+    let denied = after(&a, "--disallowedTools");
+    for each in ["WebFetch", "mcp__*", "WebSearch", "Write(./CLAUDE.md)"] {
+        assert!(denied.split(',').any(|x| x == each), "{each} in {denied}");
     }
-    let (c, d) = (&argv[0], &argv[1]);
-    assert_eq!(c.len(), d.len());
-    let at = |flag: &str| c.iter().position(|a| a == flag).unwrap() + 1;
-    // Each run's app prompt file is its own, named by the run.
-    let file = at("--append-system-prompt-file");
-    assert_ne!(c[file], d[file]);
-    let differ: Vec<_> = (0..c.len())
-        .filter(|&i| i != file && c[i] != d[i])
-        .collect();
-    assert_eq!(differ, [at("--tools"), at("--allowedTools")], "{c:?} {d:?}");
-    assert_eq!(after(c, "--tools"), "Read,Edit,Write,Glob,Grep");
-    assert_eq!(after(d, "--tools"), "default");
-    let allowed = after(d, "--allowedTools");
+    assert!(!d.iter().any(|x| x == "--safe-mode"), "{d:?}");
+    assert!(!d.iter().any(|x| x == "--allowedTools"), "{d:?}");
+    assert!(d.iter().any(|x| x == "--strict-mcp-config"), "{d:?}");
+    assert_eq!(after(&d, "--setting-sources"), "user");
+    assert_eq!(after(&d, "--tools"), "default");
+    assert_eq!(after(&d, "--permission-mode"), "bypassPermissions");
+    assert!(
+        !d.iter().any(|x| x == "--bare" || x == "--max-turns"),
+        "{d:?}"
+    );
+    let denied = after(&d, "--disallowedTools");
     for each in [
-        "Bash",
-        "Read",
-        "Glob",
-        "Grep",
-        "WebSearch",
-        "TodoWrite",
-        "Edit(./**)",
-        "Write(./**)",
+        "WebFetch",
+        "mcp__*",
+        "Write(./CLAUDE.md)",
+        "Edit(./reference/**)",
     ] {
-        assert!(allowed.split(',').any(|a| a == each), "{each} in {allowed}");
+        assert!(denied.split(',').any(|x| x == each), "{each} in {denied}");
     }
-    for args in [c, d] {
-        safe(args);
-        assert!(!after(args, "--allowedTools").contains("WebFetch"));
-        let denied = after(args, "--disallowedTools");
-        assert!(denied.split(',').any(|a| a == "WebFetch"), "{denied}");
-        assert!(denied.split(',').any(|a| a == "mcp__*"), "{denied}");
-        assert_eq!(after(args, "--permission-mode"), "dontAsk");
-    }
-    for (rig, tools) in [(&contained, Tools::Contained), (&open, Tools::Development)] {
+    assert!(!denied.split(',').any(|x| x == "WebSearch"), "{denied}");
+    for (rig, modes) in [
+        (&app, vec![Mode::App]),
+        (&both, vec![Mode::App, Mode::Development]),
+    ] {
         match rig
             .ask(serde_json::json!({"ask": "credential_status"}))
             .await
         {
-            Answer::Credential(answer) => assert_eq!(answer.tools, tools),
+            Answer::Credential(answer) => assert_eq!(answer.modes, modes),
             other => panic!("not a status: {other:?}"),
         }
     }
-    let line = open.raw(r#"{"ask":"credential_status"}"#).await;
-    assert!(line.contains(r#""tools":"development""#), "{line}");
+    let line = both.raw(r#"{"ask":"credential_status"}"#).await;
+    assert!(line.contains(r#""modes":["app","development"]"#), "{line}");
 }
 
-/// **A release ships contained**: a config naming no `tools` is contained,
-/// and a mode not of the two is refused.
+/// **A release runs app alone**: a config naming no `modes` admits app
+/// alone, `modes` always admits app and names each mode once, and a mode
+/// not of the two, or the retired `tools` member, is refused.
 #[test]
-fn a_config_naming_no_tools_is_contained() {
+fn a_config_naming_no_modes_admits_app_alone() {
     let base = r#"
 socket = "/s"
 server_uid = 1
@@ -1915,21 +1938,297 @@ claude = "/c"
 path = "/p"
 "#;
     let parsed = |extra: &str| toml::from_str::<ClaudeConfig>(&format!("{base}{extra}"));
-    assert_eq!(parsed("").unwrap().tools, Tools::Contained);
-    assert_eq!(Tools::default(), Tools::Contained);
-    assert_eq!(
-        parsed("tools = \"development\"\n").unwrap().tools,
-        Tools::Development
-    );
-    assert_eq!(
-        parsed("tools = \"contained\"\n").unwrap().tools,
-        Tools::Contained
-    );
+    let none = parsed("").unwrap();
+    assert_eq!(none.modes, [Mode::App]);
+    assert!(none.checked().is_ok());
+    assert!(none.admits(Mode::App) && !none.admits(Mode::Development));
+    assert_eq!(Mode::default(), Mode::App);
+    let both = parsed("modes = [\"app\", \"development\"]\n").unwrap();
+    assert!(both.checked().is_ok());
+    assert!(both.admits(Mode::Development));
+    for unchecked in [
+        "modes = [\"development\"]\n",
+        "modes = []\n",
+        "modes = [\"app\", \"app\"]\n",
+    ] {
+        assert!(parsed(unchecked).unwrap().checked().is_err(), "{unchecked}");
+    }
     for refused in [
-        "tools = \"open\"\n",
-        "tools = \"Development\"\n",
-        "tools = true\n",
+        "modes = [\"open\"]\n",
+        "modes = [\"Development\"]\n",
+        "modes = \"development\"\n",
+        "tools = \"development\"\n",
     ] {
         assert!(parsed(refused).is_err(), "{refused}");
     }
+}
+
+/// **A development run reads the source copies and writes none, and its
+/// answer says what it knew** (Spec 2.16, 6.3, 8.4): each copy the config
+/// names is given to read (`--add-dir`) and denied every write by its
+/// absolute path written after `//`; the answer's provenance names the
+/// mode, the SHA-256 of Claude Code's user-level memory, the SHA-256 of
+/// the manifest of its memory of the working folder (each file's name and
+/// digest, sorted), and each copy's commit, none where `COMMIT` is not a
+/// commit's name. An app run is given no copy and its provenance names its
+/// mode alone.
+///
+/// Perturbations (measured 2026-12-05): deny the copies with one `/`, and
+/// the denials name no absolute path; key the memory by the folder's name
+/// alone, and the agent memory's digest is none; take any `COMMIT` text as
+/// a commit, and the copy whose `COMMIT` is not one names it.
+#[tokio::test]
+async fn a_development_run_reads_the_sources_and_its_answer_says_what_it_knew() {
+    use crate::claude::asks::{Provenance, SourceCommit};
+    use crate::claude::config::Source;
+    use crate::claude::fixtures::sha256;
+    let copies = crate::test_dir::tempdir().unwrap();
+    let (agent, web) = (copies.path().join("agent"), copies.path().join("web"));
+    for (d, commit) in [
+        (&agent, "0123456789abcdef0123456789abcdef01234567\n"),
+        (&web, "not a commit\n"),
+    ] {
+        std::fs::create_dir(d).unwrap();
+        std::fs::write(d.join("COMMIT"), commit).unwrap();
+    }
+    let sources = vec![
+        Source {
+            name: "WeaverAgent".into(),
+            path: agent.clone(),
+        },
+        Source {
+            name: "WeaverWeb".into(),
+            path: web.clone(),
+        },
+    ];
+    let given = sources.clone();
+    let rig = Rig::with("stream", 0, short(), None, move |cfg| {
+        cfg.modes = vec![Mode::App, Mode::Development];
+        cfg.sources = given;
+    })
+    .await;
+    rig.stored(Kind::ApiKey, "sk-sources-key", Utc::now());
+    let config = rig.state.join(run::CONFIG_DIR);
+    let folder = std::fs::canonicalize(&rig.drafts).unwrap();
+    let memory = config
+        .join("projects")
+        .join(crate::claude::provenance::key(folder.to_str().unwrap()))
+        .join("memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(config.join("CLAUDE.md"), "Shared.\n").unwrap();
+    std::fs::write(memory.join("notes.md"), "Notes.\n").unwrap();
+    std::fs::write(memory.join("MEMORY.md"), "- [Notes](notes.md)\n").unwrap();
+    let manifest = format!(
+        "MEMORY.md\t{}\nnotes.md\t{}\n",
+        sha256(b"- [Notes](notes.md)\n"),
+        sha256(b"Notes.\n")
+    );
+
+    let answer = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m", "session": SESSION, "mode": "development"}))
+        .await;
+    let Answer::Sent { run, provenance } = answer else {
+        panic!("not sent: {answer:?}");
+    };
+    rig.ended(&run).await;
+    assert_eq!(
+        provenance,
+        Some(Provenance {
+            mode: Mode::Development,
+            shared_memory_sha256: Some(sha256(b"Shared.\n")),
+            agent_memory_sha256: Some(sha256(manifest.as_bytes())),
+            sources: vec![
+                SourceCommit {
+                    name: "WeaverAgent".into(),
+                    commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+                },
+                SourceCommit {
+                    name: "WeaverWeb".into(),
+                    commit: None,
+                },
+            ],
+        })
+    );
+    assert!(provenance.unwrap().checked());
+    let d = rig.args();
+    let denied = after(&d, "--disallowedTools");
+    for path in [&agent, &web] {
+        let path = path.to_str().unwrap();
+        assert!(
+            d.windows(2).any(|w| w[0] == "--add-dir" && w[1] == path),
+            "{path} given: {d:?}"
+        );
+        for tool in ["Edit", "Write"] {
+            let rule = format!("{tool}(/{path}/**)");
+            assert!(rule.starts_with(&format!("{tool}(//")), "{rule}");
+            assert!(denied.split(',').any(|x| x == rule), "{rule} in {denied}");
+        }
+    }
+
+    let answer = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m", "session": SESSION}))
+        .await;
+    if let Answer::Sent { run, provenance } = answer {
+        rig.ended(&run).await;
+        let a = rig.args();
+        assert!(!a.iter().any(|x| x == "--add-dir"), "{a:?}");
+        assert_eq!(
+            provenance,
+            Some(Provenance {
+                mode: Mode::App,
+                shared_memory_sha256: None,
+                agent_memory_sha256: None,
+                sources: Vec::new(),
+            })
+        );
+    } else {
+        panic!("not sent: {answer:?}");
+    }
+}
+
+/// **A config's source copies are named, absolute and apart** (Spec 8.4):
+/// none where `sources` is absent; each a source's name, named once, an
+/// absolute path holding no `.` or `..`, neither within the drafts or state
+/// folder nor holding one, at most eight; an unknown member refused.
+///
+/// Perturbation (measured 2026-12-05): drop the check that a copy stands
+/// apart from the writable folders, and a copy within the drafts passes.
+#[test]
+fn a_configs_source_copies_are_named_absolute_and_apart() {
+    let base = r#"
+socket = "/s"
+server_uid = 1
+drafts = "/d"
+state = "/t"
+claude = "/c"
+path = "/p"
+"#;
+    let parsed = |extra: &str| toml::from_str::<ClaudeConfig>(&format!("{base}{extra}"));
+    assert!(parsed("").unwrap().sources.is_empty());
+    let two = parsed(
+        "[[sources]]\nname = \"WeaverAgent\"\npath = \"/copies/agent\"\n\
+         [[sources]]\nname = \"WeaverWeb\"\npath = \"/copies/web\"\n",
+    )
+    .unwrap();
+    assert!(two.checked().is_ok());
+    assert_eq!(two.sources[1].name, "WeaverWeb");
+    for (unchecked, why) in [
+        (
+            "name = \"1st\"\npath = \"/copies/a\"\n",
+            "a name begins with a letter",
+        ),
+        (
+            "name = \"a b\"\npath = \"/copies/a\"\n",
+            "a name holds no space",
+        ),
+        ("name = \"a\"\npath = \"copies/a\"\n", "relative"),
+        ("name = \"a\"\npath = \"/copies/../d\"\n", "`..`"),
+        ("name = \"a\"\npath = \"/d/inner\"\n", "within the drafts"),
+        ("name = \"a\"\npath = \"/t\"\n", "the state folder itself"),
+        ("name = \"a\"\npath = \"/\"\n", "holds the drafts"),
+    ] {
+        let cfg = parsed(&format!("[[sources]]\n{unchecked}")).unwrap();
+        assert!(cfg.checked().is_err(), "{why}");
+    }
+    let twice = parsed(
+        "[[sources]]\nname = \"a\"\npath = \"/x\"\n[[sources]]\nname = \"a\"\npath = \"/y\"\n",
+    )
+    .unwrap();
+    assert!(twice.checked().is_err(), "a name named twice");
+    let nine: String = (0..9)
+        .map(|n| format!("[[sources]]\nname = \"s{n}\"\npath = \"/copies/{n}\"\n"))
+        .collect();
+    assert!(parsed(&nine).unwrap().checked().is_err(), "past eight");
+    assert!(
+        parsed("[[sources]]\nname = \"a\"\npath = \"/x\"\nwrite = true\n").is_err(),
+        "an unknown member"
+    );
+}
+
+/// **`memory` reads Claude Code's memory, read only** (Spec 2.16): its
+/// user-level memory, and with an agent the files of its memory of that
+/// agent's folder, sorted, each with its size and digest, its text where it
+/// is UTF-8 within 64 KiB, a link named and never followed, and the two
+/// digests a run's provenance takes; no agent, or one whose folder stands
+/// not, names no agent's file; an agent not of its shape is refused.
+///
+/// Perturbations (measured 2026-12-05): follow links, and the link's
+/// target is read through it; carry text past the bound, and the large
+/// file's text is answered.
+#[tokio::test]
+async fn memory_reads_claudes_memory_read_only() {
+    use crate::claude::fixtures::sha256;
+    let rig = Rig::new("stream", 0, short(), None).await;
+    let agent = "ag-0123456789abcdef";
+    std::fs::create_dir(rig.drafts.join(agent)).unwrap();
+    let config = rig.state.join(run::CONFIG_DIR);
+    let folder = std::fs::canonicalize(rig.drafts.join(agent)).unwrap();
+    let memory = config
+        .join("projects")
+        .join(crate::claude::provenance::key(folder.to_str().unwrap()))
+        .join("memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(config.join("CLAUDE.md"), "Shared.\n").unwrap();
+    std::fs::write(memory.join("MEMORY.md"), "- kept\n").unwrap();
+    let large = "x".repeat(crate::claude::provenance::MEMORY_TEXT_BOUND + 1);
+    std::fs::write(memory.join("large.md"), &large).unwrap();
+    std::os::unix::fs::symlink(config.join("CLAUDE.md"), memory.join("linked.md")).unwrap();
+
+    let answer = rig
+        .ask(serde_json::json!({"ask": "memory", "agent": agent}))
+        .await;
+    let Answer::Memory {
+        shared,
+        agent: files,
+        shared_sha256,
+        agent_sha256,
+        cut,
+    } = answer
+    else {
+        panic!("not memory: {answer:?}");
+    };
+    assert_eq!(shared.unwrap().text.as_deref(), Some("Shared.\n"));
+    assert_eq!(shared_sha256, Some(sha256(b"Shared.\n")));
+    assert_eq!(
+        agent_sha256,
+        crate::claude::provenance::manifest_sha256(&memory)
+    );
+    assert!(agent_sha256.is_some());
+    assert!(!cut);
+    let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["MEMORY.md", "large.md", "linked.md"]);
+    assert_eq!(files[0].text.as_deref(), Some("- kept\n"));
+    assert_eq!(files[0].sha256, Some(sha256(b"- kept\n")));
+    assert_eq!(files[1].text, None);
+    assert_eq!(files[1].sha256, Some(sha256(large.as_bytes())));
+    assert_eq!(files[1].bytes, large.len() as u64);
+    assert_eq!(
+        (files[2].sha256.as_ref(), files[2].text.as_ref()),
+        (None, None)
+    );
+
+    for ask in [
+        serde_json::json!({"ask": "memory"}),
+        serde_json::json!({"ask": "memory", "agent": "ag-fedcba9876543210"}),
+    ] {
+        let Answer::Memory {
+            shared,
+            agent,
+            agent_sha256,
+            ..
+        } = rig.ask(ask).await
+        else {
+            panic!("not memory");
+        };
+        assert!(shared.is_some());
+        assert!(agent.is_empty());
+        assert_eq!(agent_sha256, None);
+    }
+    let refused = rig
+        .ask(serde_json::json!({"ask": "memory", "agent": "karl"}))
+        .await;
+    assert!(
+        matches!(&refused, Answer::Refused { word, .. } if word == "malformed"),
+        "{refused:?}"
+    );
 }

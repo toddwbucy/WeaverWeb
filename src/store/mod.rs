@@ -22,6 +22,7 @@ mod audit_tests;
 pub mod base_identity;
 pub mod claude;
 pub mod claude_conversation;
+pub mod claude_mode;
 pub(crate) mod commit;
 pub mod declarations;
 pub mod experiment;

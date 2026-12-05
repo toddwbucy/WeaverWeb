@@ -1,8 +1,10 @@
-//! **The app prompt's editor**, on IAM's Claude Code page (Spec 2.16; the
-//! operator's ruling of 2026-12-05): the app prompt in use in a large field
-//! with Save, its earlier versions each with Make current, and Back to the
-//! shipped text, for an admin alone. The app prompt is Weaver Web's prose
-//! for its own Claude Code (`src/claude/app-prompt.md`, the shipped text),
+//! **The app prompts' editors and the mode switch**, on IAM's Claude Code
+//! page (Spec 2.16; the operator's rulings of 2026-12-05): Claude Code's
+//! mode, app or development, with the switch; and for each mode its app
+//! prompt in use in a large field with Save, its earlier versions each with
+//! Make current, and Back to the shipped text, for an admin alone. An app
+//! prompt is Weaver Web's prose for its own Claude Code (the shipped texts
+//! `src/claude/app-prompt.md` and `src/claude/app-prompt-development.md`),
 //! distinct from an agent's system prompt, which the agent keeps.
 //!
 //! **Every write takes the admin writes' order** (Spec 2.13): the form
@@ -14,6 +16,7 @@
 //! are kept as line feeds, whatever the browser sent.
 
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -22,6 +25,7 @@ use serde::Deserialize;
 
 use super::admin::{fault, first_of, landed, refused, settled, step_four, writer};
 use super::claude_code::Seams;
+use crate::claude::config::Mode;
 use crate::claude::run::APP_PROMPT_BOUND;
 use crate::store::Store;
 use crate::store::admin::Refusal;
@@ -49,9 +53,18 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
     macro_rules! write {
         ($handler:ident, $form:ty) => {{
             let seams = seams.clone();
-            move |State(store): State<Store>, headers: HeaderMap, Form(form): Form<$form>| {
+            // **A form that does not parse is answered under `no-store`
+            // too**, a mode not of the two among them.
+            move |State(store): State<Store>,
+                  headers: HeaderMap,
+                  form: Result<Form<$form>, FormRejection>| {
                 let seams = seams.clone();
-                async move { no_store($handler(store, &seams, headers, form).await) }
+                async move {
+                    no_store(match form {
+                        Ok(Form(form)) => $handler(store, &seams, headers, form).await,
+                        Err(rejection) => rejection.into_response(),
+                    })
+                }
             }
         }};
     }
@@ -68,7 +81,11 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
             "/admin/claude-code/app-prompt/shipped",
             post(write!(shipped, ReadForm)),
         )
+        .route(SWITCH, post(write!(switch, SwitchForm)))
 }
+
+/// **The mode switch's path.**
+pub const SWITCH: &str = "/admin/claude-code/mode/switch";
 
 fn no_store(mut response: Response) -> Response {
     response.headers_mut().insert(
@@ -80,6 +97,8 @@ fn no_store(mut response: Response) -> Response {
 
 #[derive(Deserialize)]
 pub struct SaveForm {
+    /// The mode whose app prompt is written.
+    mode: Mode,
     text: String,
     /// The version the page read, 0 where none was saved.
     read: i64,
@@ -87,12 +106,22 @@ pub struct SaveForm {
 
 #[derive(Deserialize)]
 pub struct RestoreForm {
+    mode: Mode,
     version: i64,
     read: i64,
 }
 
 #[derive(Deserialize)]
 pub struct ReadForm {
+    mode: Mode,
+    read: i64,
+}
+
+#[derive(Deserialize)]
+pub struct SwitchForm {
+    /// The mode switched to.
+    mode: Mode,
+    /// The switch's version the page read, 0 where none was written.
     read: i64,
 }
 
@@ -116,7 +145,15 @@ async fn save(store: Store, seams: &Seams, headers: HeaderMap, form: SaveForm) -
     if form.read < 0 {
         return bad(StatusCode::BAD_REQUEST, NEGATIVE);
     }
-    written(store, seams, headers, Owned::Edited(text), form.read).await
+    written(
+        store,
+        seams,
+        headers,
+        form.mode,
+        Owned::Edited(text),
+        form.read,
+    )
+    .await
 }
 
 async fn restore(store: Store, seams: &Seams, headers: HeaderMap, form: RestoreForm) -> Response {
@@ -130,6 +167,7 @@ async fn restore(store: Store, seams: &Seams, headers: HeaderMap, form: RestoreF
         store,
         seams,
         headers,
+        form.mode,
         Owned::Restored(form.version),
         form.read,
     )
@@ -140,7 +178,40 @@ async fn shipped(store: Store, seams: &Seams, headers: HeaderMap, form: ReadForm
     if form.read < 0 {
         return bad(StatusCode::BAD_REQUEST, NEGATIVE);
     }
-    written(store, seams, headers, Owned::Shipped, form.read).await
+    written(store, seams, headers, form.mode, Owned::Shipped, form.read).await
+}
+
+/// **The mode switched**, in the admin writes' order: the admin gate with
+/// its one refusal record, then the audited switch, which re-checks the
+/// session and the grant and the version the page read (stale: 409), and
+/// is refused where the mode is already in use (409).
+async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchForm) -> Response {
+    use crate::store::claude_mode::ACTION;
+    if form.read < 0 {
+        return bad(StatusCode::BAD_REQUEST, NEGATIVE);
+    }
+    let session = match writer(&store, &seams.policy, &headers, Target::ClaudeMode, ACTION).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    step_four(&seams.policy, async move {
+        let first = match first_of(&store, &session, Target::ClaudeMode, ACTION).await {
+            Ok(first) => first,
+            Err(answer) => return answer,
+        };
+        let written = store
+            .claude_mode_write(
+                &session.person_id,
+                session.session_id,
+                &first,
+                form.mode,
+                form.read,
+            )
+            .await;
+        settled(&store, &first, &written).await;
+        landed(written, PAGE)
+    })
+    .await
 }
 
 /// A write as the task that makes it holds it.
@@ -155,6 +226,7 @@ async fn written(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
+    mode: Mode,
     write: Owned,
     read: i64,
 ) -> Response {
@@ -163,7 +235,7 @@ async fn written(
         Err(answer) => return answer,
     };
     if let Owned::Restored(version) = write {
-        match store.app_prompt_version_stands(version).await {
+        match store.app_prompt_version_stands(mode, version).await {
             Ok(true) => {}
             Ok(false) => return refused(&Refusal::NoSuchAppPrompt),
             Err(e) => return fault(e),
@@ -180,7 +252,14 @@ async fn written(
             Owned::Shipped => Write::Shipped,
         };
         let written = store
-            .app_prompt_write(&session.person_id, session.session_id, &first, write, read)
+            .app_prompt_write(
+                &session.person_id,
+                session.session_id,
+                &first,
+                mode,
+                write,
+                read,
+            )
             .await;
         settled(&store, &first, &written).await;
         landed(written, PAGE)
@@ -188,8 +267,57 @@ async fn written(
     .await
 }
 
-/// **The editor as the page draws it.**
+/// **The mode switch as the page draws it.**
+pub(super) struct ModeView {
+    /// The switch's version a write checks it read.
+    pub(super) version: i64,
+    /// The mode in use, as a word.
+    pub(super) mode: &'static str,
+    /// The other mode, the one the switch offers.
+    pub(super) other: &'static str,
+    /// The mode's hue: development warns.
+    pub(super) hue: &'static str,
+    /// The sentence that says which mode is in use, since when.
+    pub(super) said: String,
+}
+
+/// **The mode switch's view**, read from the store.
+pub(super) async fn mode_view(store: &Store) -> anyhow::Result<ModeView> {
+    let in_use = store.claude_mode_in_use().await?;
+    let other = match in_use.mode {
+        Mode::App => Mode::Development,
+        Mode::Development => Mode::App,
+    };
+    let said = match &in_use.set {
+        None => format!(
+            "Claude Code is in {} mode, as a fresh install starts: no switch has been made.",
+            in_use.mode.word()
+        ),
+        Some((person, at)) => format!(
+            "Claude Code is in {} mode, switched by {} at {}.",
+            in_use.mode.word(),
+            name(store, person).await?,
+            when(*at)
+        ),
+    };
+    Ok(ModeView {
+        version: in_use.version,
+        mode: in_use.mode.word(),
+        other: other.word(),
+        hue: match in_use.mode {
+            Mode::App => "ok",
+            Mode::Development => "warn",
+        },
+        said,
+    })
+}
+
+/// **An editor as the page draws it**, one per mode.
 pub(super) struct View {
+    /// The mode whose app prompt this is, as a word.
+    pub(super) mode: &'static str,
+    /// Whether this mode is the one in use.
+    pub(super) in_use: bool,
     /// The version a write checks it read.
     pub(super) version: i64,
     pub(super) text: String,
@@ -227,10 +355,20 @@ async fn name(store: &Store, person_id: &str) -> anyhow::Result<String> {
     })
 }
 
-/// **The editor's view**, read from the store.
-pub(super) async fn view(store: &Store) -> anyhow::Result<View> {
-    let in_use = store.app_prompt_in_use().await?;
-    let versions = store.app_prompt_versions().await?;
+/// **Each mode's editor**, app first, read from the store.
+pub(super) async fn views(store: &Store) -> anyhow::Result<Vec<View>> {
+    let in_use = store.claude_mode_in_use().await?.mode;
+    let mut views = Vec::with_capacity(2);
+    for mode in [Mode::App, Mode::Development] {
+        views.push(view(store, mode, mode == in_use).await?);
+    }
+    Ok(views)
+}
+
+/// **The editor of `mode`'s app prompt**, read from the store.
+async fn view(store: &Store, mode: Mode, mode_in_use: bool) -> anyhow::Result<View> {
+    let in_use = store.app_prompt_in_use(mode).await?;
+    let versions = store.app_prompt_versions(mode).await?;
     let mut rows = Vec::with_capacity(versions.len());
     for v in versions {
         let said = match (v.source.as_str(), v.restored_from) {
@@ -271,6 +409,8 @@ pub(super) async fn view(store: &Store) -> anyhow::Result<View> {
         (false, None) => "A saved version is in use.".to_owned(),
     };
     Ok(View {
+        mode: mode.word(),
+        in_use: mode_in_use,
         version: in_use.version,
         bytes: in_use.text.len(),
         text: in_use.text,

@@ -3,8 +3,8 @@
 {% block body %}
 {#- Claude Code's page, for an admin, where the switch is on (Spec 2.16):
     the switch's state, read from the config, where Claude Code is asked
-    (the strip of each agent's Loop page, act J4), the app prompt's editor
-    and the credential. The page's load asks Claude Code nothing. No inline
+    (the strip of each agent's Loop page, act J4), Claude Code's mode and
+    its switch, each mode's app prompt editor and the credential. The page's load asks Claude Code nothing. No inline
     script. The textarea's first line feed is the one the browser drops,
     so a text that begins with one keeps it. -#}
 <h1>Claude Code</h1>
@@ -24,29 +24,50 @@
   </div>
   <footer>One run at a time, at most 15 minutes. The message is kept in the record whole, since what is sent to Claude Code spends the console's credential. Claude Code writes code and tests and runs neither.</footer>
 </section>
-<section class="pane" id="app-prompt">
-  <header><h2>The app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>
+<section class="pane" id="mode">
+  <header><h2>Claude Code's mode</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_mode</code></span></header>
   <div class="body">
-  <p>Every run of Claude Code is given this text after its own fixed prompt: what Weaver Web and an agent are, where Claude Code fits, and why its surroundings are shaped as they are. The agent's facts follow it on each turn, filled by the console. It is not an agent's system prompt, which the agent keeps.</p>
+  <p><span class="status {{ mode.hue }}">{{ mode.mode }}</span> {{ mode.said }}</p>
+  <p>App mode is the application an operator gets: Claude Code reads, searches and writes files in the agent's folder alone, with no shell, no web search and no memory between sessions. Development mode is this deployment's: Claude Code's full built-in tools, web search, its memory, and the project's source to read, with the operating system as its boundary. WebFetch and MCP tools are denied in both.</p>
+  <form method="post" action="/admin/claude-code/mode/switch">
+    <input type="hidden" name="mode" value="{{ mode.other }}">
+    <input type="hidden" name="read" value="{{ mode.version }}">
+    <div class="row"><button type="submit" class="verb primary">Switch to {{ mode.other }} mode</button></div>
+  </form>
+  </div>
+  <footer>Each switch is kept with who made it and when, and never changed or removed. The next message on each agent's Loop page begins a fresh session, so nothing of one mode is carried into the other; the transcript stands. weaver-claude runs development mode only where its own config admits it, and refuses a message in a mode it does not admit.</footer>
+</section>
+<section class="pane" id="shared-memory">
+  <header><h2>Claude Code's shared memory</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>
+  <div class="body" hx-post="/admin/claude-code/memory" hx-trigger="load" hx-swap="innerHTML"></div>
+  <footer>Claude Code's user-level memory, shared by every agent, read when this page loads. Each agent's own memory is on its Loop page, beside the Claude column. Neither is edited here.</footer>
+</section>
+{%- for app in apps %}
+<section class="pane" id="app-prompt-{{ app.mode }}">
+  <header><h2>The {{ app.mode }} mode's app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>
+  <div class="body">
+  <p>Every run of Claude Code in {{ app.mode }} mode is given this text after its own fixed prompt{% if app.in_use %}, and {{ app.mode }} mode is in use{% endif %}. The agent's facts follow it on each turn, filled by the console. It is not an agent's system prompt, which the agent keeps.</p>
   <p>{{ app.said }} sha256 <code>{{ app.sha256 }}</code>, {{ app.bytes }} bytes of at most {{ app.bound }}.</p>
   <form method="post" action="/admin/claude-code/app-prompt" class="field">
-    <label for="app-prompt-text">The app prompt in use</label>
-    <textarea id="app-prompt-text" name="text" rows="32" spellcheck="true" required>
+    <label for="app-prompt-text-{{ app.mode }}">The {{ app.mode }} mode's app prompt in use</label>
+    <textarea id="app-prompt-text-{{ app.mode }}" name="text" rows="32" spellcheck="true" required>
 {{ app.text }}</textarea>
+    <input type="hidden" name="mode" value="{{ app.mode }}">
     <input type="hidden" name="read" value="{{ app.version }}">
     <div class="row"><button type="submit" class="verb primary">Save</button></div>
   </form>
   {%- if !app.shipped %}
   <form method="post" action="/admin/claude-code/app-prompt/shipped">
+    <input type="hidden" name="mode" value="{{ app.mode }}">
     <input type="hidden" name="read" value="{{ app.version }}">
     <div class="row"><button type="submit" class="verb">Back to the shipped text</button></div>
   </form>
   {%- endif %}
   </div>
-  <footer>A save is a new version, kept with who saved it, when and its sha256, and never changed or removed. Each run uses the version in use when it is sent, and each turn records that version's sha256. A save is refused where a version was saved since this page was read.</footer>
+  <footer>A save is a new version, kept with who saved it, when and its sha256, and never changed or removed. Each run uses its mode's version in use when it is sent, and each turn records that version's sha256. A save is refused where a version was saved since this page was read.</footer>
 </section>
-<section class="pane" id="app-prompt-versions">
-  <header><h2>Earlier versions of the app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>
+<section class="pane" id="app-prompt-versions-{{ app.mode }}">
+  <header><h2>Earlier versions of the {{ app.mode }} mode's app prompt</h2><span class="backing built">built</span><span class="source">the console's store, <code>claude_app_prompt</code></span></header>
   <div class="body">
   {%- if app.rows.is_empty() %}
   <p>No version has been saved. The shipped text of this release is in use.</p>
@@ -64,6 +85,7 @@
       <td>{{ row.bytes }}</td>
       <td>{%- if !row.current %}
         <form method="post" action="/admin/claude-code/app-prompt/restore">
+          <input type="hidden" name="mode" value="{{ app.mode }}">
           <input type="hidden" name="version" value="{{ row.version }}">
           <input type="hidden" name="read" value="{{ app.version }}">
           <button type="submit" class="verb">Make current</button>
@@ -80,6 +102,7 @@
   </div>
   <footer>The newest {{ app.listed }} versions, newest first. Make current saves that version's text again as a new version; a version that went back to the shipped text goes back to this release's.</footer>
 </section>
+{%- endfor %}
 <section class="pane">
   <header><h2>The credential</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>
   <div class="body">

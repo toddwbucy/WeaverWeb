@@ -208,6 +208,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
         }
         ConsoleAsk::Claude(
             Ask::Missing { .. }
+            | Ask::Memory { .. }
             | Ask::CredentialCheck
             | Ask::CredentialClear
             | Ask::CredentialStatus,
@@ -289,14 +290,16 @@ pub(crate) async fn asked_then(
         session,
         continues,
         app_prompt,
+        mode,
         ..
     }) = &mut ask
     {
         *session = None;
         *continues = false;
-        // **The app prompt is the store's**, filled below: a post names
-        // none of its own.
+        // **The app prompt and the mode are the store's**, filled below: a
+        // post names neither of its own.
         *app_prompt = None;
+        *mode = crate::claude::config::Mode::App;
     }
     // The line the service reads is at most its request bound, newline
     // included.
@@ -333,16 +336,27 @@ pub(crate) async fn asked_then(
         // latest session, begun or continued, before any record. An agent
         // not in the register is answered as unknown.
         let mut ask = ask;
-        let mut turn = match turn_of(&store, &mut ask).await {
+        // **Every send carries the mode in use at its start** (Spec 2.16),
+        // the console's switch, whatever a post named.
+        let mode = match store.claude_mode_in_use().await {
+            Ok(in_use) => in_use.mode,
+            Err(e) => return fault(e),
+        };
+        let mut turn = match turn_of(&store, &mut ask, mode).await {
             Ok(turn) => turn,
             Err(answer) => return answer,
         };
-        // **Every send carries the app prompt in use at its start** (Spec
-        // 2.16): its text in the ask, never on the command line, and its
-        // digest on the turn where the send is one. Measured with the line
-        // below, so a text at its bound still fits the service's.
-        if let ConsoleAsk::Claude(Ask::Send { app_prompt, .. }) = &mut ask {
-            let in_use = match store.app_prompt_in_use().await {
+        // **Every send carries its mode's app prompt in use at its start**
+        // (Spec 2.16): its text in the ask, never on the command line, and
+        // its digest on the turn where the send is one. Measured with the
+        // line below, so a text at its bound still fits the service's.
+        if let ConsoleAsk::Claude(Ask::Send {
+            app_prompt,
+            mode: sent,
+            ..
+        }) = &mut ask
+        {
+            let in_use = match store.app_prompt_in_use(mode).await {
                 Ok(in_use) => in_use,
                 Err(e) => return fault(e),
             };
@@ -350,6 +364,7 @@ pub(crate) async fn asked_then(
                 turn.app_prompt_sha256 = Some(in_use.sha256);
             }
             *app_prompt = Some(in_use.text);
+            *sent = mode;
         }
         if let Some(bytes) = serde_json::to_vec(&ask)
             .ok()
@@ -412,7 +427,7 @@ pub(crate) async fn asked_then(
             // **A run not of its shape is no readable answer**: the service
             // may have started a run, so, as for an ask sent and given no
             // readable answer, no outcome is written.
-            Answer::Sent { run } if !is_run_id(run) => {
+            Answer::Sent { run, .. } if !is_run_id(run) => {
                 tracing::error!(
                     %action,
                     "Claude Code's service answered a send with a run not of its shape, its outcome unknown and {first} left with none"
@@ -423,9 +438,25 @@ pub(crate) async fn asked_then(
                 )
                     .into_response();
             }
-            Answer::Sent { run } => Some(run.as_str()),
+            Answer::Sent { run, .. } => Some(run.as_str()),
             _ => None,
         };
+        // **What the run knew lands on its turn** (Spec 2.16, migration
+        // `0055`), where it is of its shape and of the mode the turn was
+        // sent in; otherwise the turn records none, and the run stands.
+        if let (Answer::Sent { provenance, .. }, Some((_, turn))) = (&answer, &mut turn) {
+            turn.provenance = match provenance {
+                Some(p) if p.checked() && p.mode == turn.mode => Some(p.clone()),
+                Some(_) => {
+                    tracing::warn!(
+                        %action,
+                        "weaver-claude's provenance was not of its shape or its mode, so the turn records none"
+                    );
+                    None
+                }
+                None => None,
+            };
+        }
         if let Answer::Refused { word, .. } = &answer {
             failed(&store, &first).await;
             // **A session Claude Code lost**: the conversation's next one
@@ -499,11 +530,14 @@ pub(crate) async fn asked_then(
 
 /// **The turn a send naming an agent is**, its conversation opened at its
 /// first, and the send given the conversation's latest session: begun
-/// where no turn has run in it, continued where one has. `None` for any
-/// other ask; an agent not in the register answers 404.
+/// where no turn has run in it, continued where one has in `mode`, and the
+/// next begun where the latest ran in the other mode (Spec 2.16), so a run
+/// never carries the other mode's context. `None` for any other ask; an
+/// agent not in the register answers 404.
 async fn turn_of(
     store: &Store,
     ask: &mut ConsoleAsk,
+    mode: crate::claude::config::Mode,
 ) -> Result<Option<(AgentId, TurnRow)>, Response> {
     let ConsoleAsk::Claude(Ask::Send {
         agent: Some(agent),
@@ -525,6 +559,19 @@ async fn turn_of(
         Ok(Some(conversation)) => conversation,
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
+    };
+    // **A switch of mode begins a fresh session** (Spec 2.16), opened as a
+    // lost session's next is; the transcript stands.
+    let conversation = match conversation.mode {
+        Some(ran) if ran != mode => match store
+            .claude_session_lost(&id, &conversation.conversation_id, conversation.ordinal)
+            .await
+        {
+            Ok(Some(next)) => next,
+            Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
+            Err(e) => return Err(fault(e)),
+        },
+        _ => conversation,
     };
     // **A turn waits for the last turn's tests**: one sent while a draft
     // pair the last turn wrote awaits its test would run without its
@@ -570,6 +617,8 @@ async fn turn_of(
             ordinal: conversation.ordinal,
             chip: super::claude_code_pages::chip_of(context),
             app_prompt_sha256: None,
+            mode,
+            provenance: None,
         },
     )))
 }

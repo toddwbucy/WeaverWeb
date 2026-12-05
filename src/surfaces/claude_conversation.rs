@@ -18,12 +18,12 @@
 //!   ask core's `send` naming the agent, so it is the admin's write in
 //!   section 2.13's order and recorded, and its answer is the new turn's
 //!   box.
-//! - **The development line** (the brief's section 2; the Planner's
-//!   answer of 2026-12-05): under the column's title, for a person holding
-//!   the admin grant, the column's load posts `POST /admin/claude-code/mode`
-//!   through htmx, one `credential_status` ask and so one record, and draws
-//!   [`DEVELOPMENT`] where weaver-claude says it runs in development mode,
-//!   nothing where it runs contained.
+//! - **The mode line** (Spec 2.16, 6.3): under the column's title, for a
+//!   person holding the admin grant, the column's load posts `POST
+//!   /admin/claude-code/mode` through htmx, one `credential_status` ask and
+//!   so one record, and draws the switch's mode in use, [`APP`] or
+//!   [`DEVELOPMENT`], or [`NOT_ADMITTED`] where weaver-claude's config does
+//!   not admit it.
 //! - **Who reads it**: every holder of a grant on the agent reads the whole
 //!   conversation; a person holding none is answered as for an unknown
 //!   agent. Writing it takes the admin grant, which the core checks.
@@ -40,6 +40,7 @@ use serde_json::Value;
 
 use super::claude_code::{Seams, asked_then};
 use crate::claude::asks::{Answer, Written};
+use crate::claude::config::Mode;
 use crate::store::claude_conversation::{Transcript, TurnView};
 use crate::store::identity::{is_agent_id, is_turn_id};
 use crate::store::{AgentId, Store};
@@ -81,12 +82,186 @@ impl Composer {
 }
 
 /// **The development line**, said plainly under the column's title.
-pub const DEVELOPMENT: &str = "Development mode: Claude Code's built-in tools are open, commands and search among them, within the service's walls.";
+pub const DEVELOPMENT: &str = "Development mode: Claude Code's full built-in tools, commands and web search among them, its memory, and the project's source to read, within the service's walls.";
+/// **The app line**, said plainly under the column's title.
+pub const APP: &str = "App mode: Claude Code reads, searches and writes files in this agent's folder alone, as in the application an operator gets.";
+/// **The line where the switch names a mode the service does not admit.**
+pub const NOT_ADMITTED: &str = "Development mode is switched on, but weaver-claude's config does not admit it, so a message is refused until the config admits it or the switch returns to app.";
 /// The mode's path, posted by the column's load.
 pub const MODE: &str = "/admin/claude-code/mode";
+/// **The shared memory's path**, posted by IAM's Claude Code page at its
+/// load; with `/{agent}`, the agent's memory, posted by the Loop page's.
+pub const MEMORY: &str = "/admin/claude-code/memory";
 
-/// **The line the mode's post draws**: the development line, nothing, or
-/// why the mode was not read.
+/// **What the memory's view says first** (Spec 2.16): where the memory is
+/// kept and when it loads.
+pub const MEMORY_SAID: &str = "Claude Code keeps this memory itself, in weaver-claude's own folder and never in a drafts folder. A run in development mode loads it and may write it; a run in app mode loads none of it. It is shown read only.";
+/// **What the agent's view says where none stands.**
+pub const NO_AGENT_MEMORY: &str = "Claude Code holds no memory of this agent's folder.";
+/// **What the shared view says where none stands.**
+pub const NO_SHARED_MEMORY: &str = "Claude Code holds no user-level memory.";
+
+/// **One file of a memory view.**
+struct MemoryLine {
+    name: String,
+    size: String,
+    sha256: String,
+    text: Option<String>,
+    why: &'static str,
+}
+
+/// **A memory view**, the shared memory or the agent's, drawn in place.
+#[derive(Template)]
+#[template(
+    source = r#"{% if let Some(why) = refused %}<p><span class="status fail">not read</span> {{ why }}</p>{% else %}<p class="note read">{{ said }}</p>
+<p class="note read">{{ digest }}</p>
+{%- if files.is_empty() %}
+<p class="note read">{{ empty }}</p>
+{%- endif %}
+{%- for f in files %}
+<details><summary><span class="mono">{{ f.name }}</span> {{ f.size }}, sha256 <code>{{ f.sha256 }}</code></summary>{% if let Some(text) = f.text %}<pre>{{ text }}</pre>{% else %}<p class="note read">{{ f.why }}</p>{% endif %}</details>
+{%- endfor %}
+{%- if cut %}
+<p class="note read">Files or text past the view's bounds are left out.</p>
+{%- endif %}{% endif %}"#,
+    ext = "html"
+)]
+struct MemoryView {
+    refused: Option<String>,
+    said: &'static str,
+    digest: String,
+    empty: &'static str,
+    files: Vec<MemoryLine>,
+    cut: bool,
+}
+
+fn memory_line(file: crate::claude::asks::MemoryFile) -> MemoryLine {
+    let why = match (&file.sha256, &file.text) {
+        (None, _) => "Not a regular file, so it is not read.",
+        (Some(_), None) => "Not shown: it is past 64 KiB, not UTF-8 text, or past the view's room.",
+        _ => "",
+    };
+    MemoryLine {
+        size: bytes(file.bytes),
+        sha256: file
+            .sha256
+            .as_deref()
+            .map(|s| s.get(..12).unwrap_or(s).to_owned())
+            .unwrap_or_else(|| "none".to_owned()),
+        name: file.name,
+        text: file.text,
+        why,
+    }
+}
+
+/// **A memory view, asked and drawn** (Spec 2.16): one `memory` ask through
+/// the ask core, so one record, its answer drawn as the shared memory or,
+/// with `agent`, the agent's.
+async fn memory_view(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: Option<String>,
+) -> Response {
+    if let Some(agent) = &agent
+        && !is_agent_id(agent)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            "an agent is ag- and sixteen lowercase hex",
+        )
+            .into_response();
+    }
+    let of_agent = agent.is_some();
+    let answer = super::claude_code::asked(
+        store,
+        seams,
+        &headers,
+        crate::claude::asks::ConsoleAsk::Claude(crate::claude::asks::Ask::Memory { agent }),
+        move |answer| {
+            let view = match answer {
+                Answer::Memory {
+                    shared,
+                    agent,
+                    shared_sha256,
+                    agent_sha256,
+                    cut,
+                } => {
+                    let (files, digest, empty) = if of_agent {
+                        (agent, agent_sha256, NO_AGENT_MEMORY)
+                    } else {
+                        (
+                            shared.into_iter().collect(),
+                            shared_sha256,
+                            NO_SHARED_MEMORY,
+                        )
+                    };
+                    MemoryView {
+                        refused: None,
+                        said: MEMORY_SAID,
+                        digest: match digest {
+                            Some(d) => format!("Its sha256, as a turn's record takes it: {d}"),
+                            None => "It has no sha256: none stands.".to_owned(),
+                        },
+                        empty,
+                        files: files.into_iter().map(memory_line).collect(),
+                        cut,
+                    }
+                }
+                Answer::Refused { word, message } => MemoryView {
+                    refused: Some(format!(
+                        "Claude Code's memory was not read ({word}): {message}"
+                    )),
+                    said: MEMORY_SAID,
+                    digest: String::new(),
+                    empty: "",
+                    files: Vec::new(),
+                    cut: false,
+                },
+                _ => MemoryView {
+                    refused: Some("weaver-claude answered with another kind of answer".to_owned()),
+                    said: MEMORY_SAID,
+                    digest: String::new(),
+                    empty: "",
+                    files: Vec::new(),
+                    cut: false,
+                },
+            };
+            match view.render() {
+                Ok(html) => Html(html).into_response(),
+                Err(e) => fault(e),
+            }
+        },
+    )
+    .await;
+    if answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED {
+        return answer;
+    }
+    let status = answer.status();
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    match (MemoryView {
+        refused: Some(format!(
+            "Claude Code's memory was not read: {} {words}",
+            status.as_u16()
+        )),
+        said: MEMORY_SAID,
+        digest: String::new(),
+        empty: "",
+        files: Vec::new(),
+        cut: false,
+    })
+    .render()
+    {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **The line the mode's post draws**: the mode in use, said plainly, or
+/// why it was not read.
 #[derive(Template)]
 #[template(
     source = r#"{% if let Some(words) = words %}<p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>{% endif %}"#,
@@ -107,6 +282,23 @@ pub const READ_ONLY: &str =
 /// section 4): Claude Code lost its memory of the earlier turns, the
 /// transcript standing.
 pub const SESSION_LOST: &str = "Claude Code lost its memory of the turns above and began a new session here. The transcript above stands.";
+/// **The notice where a session begins at a switch to app mode** (Spec
+/// 2.16).
+pub const SWITCHED_TO_APP: &str = "Claude Code's mode was switched to app here, and a fresh session began, carrying nothing of development mode. The transcript above stands.";
+/// **The notice where a session begins at a switch to development mode**.
+pub const SWITCHED_TO_DEVELOPMENT: &str = "Claude Code's mode was switched to development here, and a fresh session began. The transcript above stands.";
+
+/// **The notice where a session begins**, the turn before it in `before`
+/// and the turn beginning it in `now`: a switch where the modes differ, a
+/// lost session where they agree.
+pub fn session_began(before: Mode, now: Mode) -> &'static str {
+    match (before == now, now) {
+        (true, _) => SESSION_LOST,
+        (false, Mode::App) => SWITCHED_TO_APP,
+        (false, Mode::Development) => SWITCHED_TO_DEVELOPMENT,
+    }
+}
+
 /// **The notice where the latest session has no turn yet**.
 pub const SESSION_LOST_NEXT: &str = "Claude Code lost its memory of the turns above. The next message begins a new session; the transcript above stands.";
 /// **The notice where turns before the first shown were left out.**
@@ -114,8 +306,25 @@ pub const EARLIER: &str = "Earlier turns are kept and not shown here.";
 
 /// The routes, mounted with the ask core's where the switch is on.
 pub(super) fn routes(seams: Seams) -> Router<Store> {
-    let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams);
+    let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let (shared_seams, agent_seams) = (seams.clone(), seams);
     Router::new()
+        .route(
+            MEMORY,
+            post(move |State(store): State<Store>, headers: HeaderMap| {
+                let seams = shared_seams.clone();
+                async move { no_store(memory_view(store, &seams, headers, None).await) }
+            }),
+        )
+        .route(
+            "/admin/claude-code/memory/{agent}",
+            post(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = agent_seams.clone();
+                    async move { no_store(memory_view(store, &seams, headers, Some(agent)).await) }
+                },
+            ),
+        )
         .route(
             MODE,
             post(move |State(store): State<Store>, headers: HeaderMap| {
@@ -366,6 +575,9 @@ pub struct TurnBox {
     pub message: String,
     pub chip: Option<String>,
     pub when: String,
+    /// **What the run knew, in one line** (Spec 2.16, 6.3), or empty
+    /// where nothing was recorded.
+    pub provenance: String,
     pub said: Vec<Said>,
     /// Whether the turn runs, offering Stop.
     pub running: bool,
@@ -398,6 +610,48 @@ pub struct TurnBox {
     pub writes: bool,
 }
 
+/// A digest as the line shows it: its first twelve characters.
+fn short(digest: &str) -> &str {
+    digest.get(..12).unwrap_or(digest)
+}
+
+/// **What a turn's run knew, in one line** (Spec 2.16, 6.3): the mode, the
+/// app prompt's digest, and in development the memory's digests and each
+/// source copy's commit, each cut to twelve characters, the record holding
+/// them whole; empty for a turn recorded before any of it.
+pub fn provenance_line(turn: &TurnView) -> String {
+    let Some(app) = &turn.app_prompt_sha256 else {
+        return String::new();
+    };
+    let mut parts = vec![
+        format!("{} mode", turn.mode.word()),
+        format!("app prompt {}", short(app)),
+    ];
+    if turn.mode == Mode::Development {
+        let memory = |d: &Option<String>| d.as_deref().map(short).unwrap_or("none").to_owned();
+        parts.push(format!(
+            "shared memory {}",
+            memory(&turn.shared_memory_sha256)
+        ));
+        parts.push(format!(
+            "agent memory {}",
+            memory(&turn.agent_memory_sha256)
+        ));
+        for source in turn.source_commits.iter().flatten() {
+            parts.push(format!(
+                "{} {}",
+                source.name,
+                source
+                    .commit
+                    .as_deref()
+                    .map(short)
+                    .unwrap_or("no commit read")
+            ));
+        }
+    }
+    parts.join(", ")
+}
+
 /// The end's words and hue for a state the store keeps.
 fn end_of(state: &str) -> (&'static str, &'static str) {
     match state {
@@ -421,6 +675,7 @@ fn file_line(w: Written) -> FileLine {
 
 impl TurnBox {
     pub fn of(agent: &str, turn: TurnView, writes: bool) -> TurnBox {
+        let provenance = provenance_line(&turn);
         let tested = turn.tests.len();
         let (end, dropped, files, awaited) = match turn.end {
             Some(end) => {
@@ -467,6 +722,7 @@ impl TurnBox {
             message: turn.message,
             chip: turn.chip,
             when: turn.started_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+            provenance,
             writes,
         }
     }
@@ -502,15 +758,17 @@ impl ConversationView {
         };
         let latest = transcript.sessions.iter().map(|(o, _)| *o).max();
         let mut entries = Vec::new();
-        let mut last: Option<i32> = None;
+        let mut last: Option<(i32, Mode)> = None;
         for turn in transcript.turns {
-            if last.is_some_and(|last| turn.ordinal > last) {
-                entries.push(Entry::Notice(SESSION_LOST));
+            if let Some((ordinal, mode)) = last
+                && turn.ordinal > ordinal
+            {
+                entries.push(Entry::Notice(session_began(mode, turn.mode)));
             }
-            last = Some(turn.ordinal);
+            last = Some((turn.ordinal, turn.mode));
             entries.push(Entry::Turn(TurnBox::of(agent, turn, writes).render()?));
         }
-        if let (Some(last), Some(latest)) = (last, latest)
+        if let (Some((last, _)), Some(latest)) = (last, latest)
             && latest > last
         {
             entries.push(Entry::Next(SESSION_LOST_NEXT));
@@ -522,26 +780,36 @@ impl ConversationView {
     }
 }
 
-/// **The mode, read**: the core's `credential_status`, drawn as the line.
+/// **The mode, read**: the console's switch, beside the modes the core's
+/// `credential_status` says its config admits, drawn as the line.
 async fn mode(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
+    let in_use = match store.claude_mode_in_use().await {
+        Ok(in_use) => in_use.mode,
+        Err(e) => return fault(e),
+    };
     let answer = super::claude_code::asked(
         store,
         seams,
         &headers,
         crate::claude::asks::ConsoleAsk::Claude(crate::claude::asks::Ask::CredentialStatus),
-        |answer| {
+        move |answer| {
             let line = match answer {
-                Answer::Credential(c) if c.tools == crate::claude::config::Tools::Development => {
-                    ModeLine {
+                Answer::Credential(c) if !c.modes.contains(&in_use) => ModeLine {
+                    word: "not admitted",
+                    hue: "fail",
+                    words: Some(NOT_ADMITTED.to_owned()),
+                },
+                Answer::Credential(_) => match in_use {
+                    Mode::Development => ModeLine {
                         word: "development",
                         hue: "warn",
                         words: Some(DEVELOPMENT.to_owned()),
-                    }
-                }
-                Answer::Credential(_) => ModeLine {
-                    word: "",
-                    hue: "",
-                    words: None,
+                    },
+                    Mode::App => ModeLine {
+                        word: "app",
+                        hue: "ok",
+                        words: Some(APP.to_owned()),
+                    },
                 },
                 Answer::Refused { word, message } => ModeLine {
                     word: "not read",
@@ -630,17 +898,21 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
         return (StatusCode::NOT_FOUND, super::reading::NO_SUCH_AGENT).into_response();
     };
     let first = view.sequence == 1;
-    let begins = if posted && !first {
+    let before = if posted && !first {
         match store.claude_turn_begins_session(turn).await {
-            Ok(begins) => begins,
+            Ok(before) => before,
             Err(e) => return fault(e),
         }
     } else {
-        false
+        None
     };
+    let mode = view.mode;
     let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
     turn_box.clears_empty = posted && first;
-    turn_box.begins_session = begins;
+    if let Some(before) = before {
+        turn_box.begins_session = true;
+        turn_box.session_began = session_began(before, mode);
+    }
     match turn_box.render() {
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
@@ -929,6 +1201,11 @@ mod tests {
             turn_id: "ct-0000000000000001".into(),
             sequence: 1,
             ordinal: 1,
+            mode: Mode::App,
+            app_prompt_sha256: None,
+            shared_memory_sha256: None,
+            agent_memory_sha256: None,
+            source_commits: None,
             writer: "ada".into(),
             message: "Draft it.".into(),
             chip: None,

@@ -14,6 +14,7 @@
 use sqlx::Row;
 
 use crate::claude::asks::Written;
+use crate::claude::config::Mode;
 use crate::store::audit::{Principal, Target};
 use crate::store::commit::commit_with_outcome;
 use crate::store::{AgentId, Store};
@@ -34,6 +35,10 @@ pub struct Conversation {
     pub ordinal: i32,
     pub session: String,
     pub continues: bool,
+    /// **The mode the latest session ran in**, its latest turn's (a turn
+    /// before migration `0054` read as app), or none where no turn has run
+    /// in it: a send in another mode begins the next session.
+    pub mode: Option<Mode>,
 }
 
 /// **The turn a send's commit writes**: drawn before the send, so the
@@ -47,6 +52,11 @@ pub struct TurnRow {
     /// **The digest of the app prompt the turn was sent with** (Spec 2.16,
     /// migration `0053`): the text in use at the send.
     pub app_prompt_sha256: Option<String>,
+    /// **The mode the turn was sent in** (Spec 2.16, migration `0054`).
+    pub mode: Mode,
+    /// **What the run knew** (migration `0055`), as weaver-claude took it
+    /// at the send, filled from its answer; none where it named none.
+    pub provenance: Option<crate::claude::asks::Provenance>,
 }
 
 /// **A turn with no end**, which a follow takes up: its run, its follow's
@@ -103,6 +113,15 @@ pub struct TurnView {
     pub turn_id: String,
     pub sequence: i32,
     pub ordinal: i32,
+    /// The mode the turn ran in, app for a turn before migration `0054`.
+    pub mode: Mode,
+    /// **What the turn's run knew** (migrations `0053` to `0055`): its
+    /// app prompt's digest, its memory's and its source copies' commits,
+    /// each none where none was recorded.
+    pub app_prompt_sha256: Option<String>,
+    pub shared_memory_sha256: Option<String>,
+    pub agent_memory_sha256: Option<String>,
+    pub source_commits: Option<Vec<crate::claude::asks::SourceCommit>>,
     pub writer: String,
     pub message: String,
     pub chip: Option<String>,
@@ -329,8 +348,9 @@ impl Store {
     async fn latest_session(&self, agent: &AgentId) -> anyhow::Result<Option<Conversation>> {
         let row = sqlx::query(
             "SELECT c.conversation_id, s.ordinal, s.session_id::text AS session, \
-             EXISTS (SELECT 1 FROM claude_turn t WHERE t.conversation_id = s.conversation_id \
-                     AND t.session_ordinal = s.ordinal) AS continues \
+             (SELECT COALESCE(t.mode, 'app') FROM claude_turn t \
+              WHERE t.conversation_id = s.conversation_id AND t.session_ordinal = s.ordinal \
+              ORDER BY t.sequence DESC LIMIT 1) AS mode \
              FROM claude_conversation c JOIN claude_session s \
                ON s.conversation_id = c.conversation_id \
              WHERE c.agent_id = $1 ORDER BY s.ordinal DESC LIMIT 1",
@@ -338,17 +358,24 @@ impl Store {
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|row| Conversation {
-            conversation_id: row.get("conversation_id"),
-            ordinal: row.get("ordinal"),
-            session: row.get("session"),
-            continues: row.get("continues"),
+        Ok(row.map(|row| {
+            let mode = row
+                .get::<Option<String>, _>("mode")
+                .map(|word| Mode::of(&word).unwrap_or_default());
+            Conversation {
+                conversation_id: row.get("conversation_id"),
+                ordinal: row.get("ordinal"),
+                session: row.get("session"),
+                continues: mode.is_some(),
+                mode,
+            }
         }))
     }
 
     /// **A session Claude Code lost** (weaver-claude answered
-    /// `session_lost`): the next session opened after `ordinal`, where it is
-    /// still the latest, so two turns that both met the loss open one. The
+    /// `session_lost`), or one of the mode before a switch (Spec 2.16): the
+    /// next session opened after `ordinal`, where it is still the latest,
+    /// so two turns that both met the loss, or the switch, open one. The
     /// conversation and its turns stand.
     pub async fn claude_session_lost(
         &self,
@@ -392,8 +419,10 @@ impl Store {
         .await?;
         sqlx::query(
             "INSERT INTO claude_turn (turn_id, conversation_id, sequence, session_ordinal, \
-             ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256) \
-             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9 \
+             ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256, mode, \
+             shared_memory_sha256, agent_memory_sha256, source_commits) \
+             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, \
+             $11, $12, $13 \
              FROM claude_turn WHERE conversation_id = $2",
         )
         .bind(&turn.turn_id)
@@ -405,6 +434,24 @@ impl Store {
         .bind(&turn.chip)
         .bind(&follow)
         .bind(&turn.app_prompt_sha256)
+        .bind(turn.mode.word())
+        .bind(
+            turn.provenance
+                .as_ref()
+                .and_then(|p| p.shared_memory_sha256.as_deref()),
+        )
+        .bind(
+            turn.provenance
+                .as_ref()
+                .and_then(|p| p.agent_memory_sha256.as_deref()),
+        )
+        .bind(
+            turn.provenance
+                .as_ref()
+                .filter(|p| p.mode == Mode::Development)
+                .map(|p| serde_json::to_value(&p.sources))
+                .transpose()?,
+        )
         .execute(&mut *conn)
         .await?;
         Ok(follow)
@@ -569,7 +616,9 @@ impl Store {
         turn: Option<&str>,
     ) -> anyhow::Result<(Vec<TurnView>, bool)> {
         let rows = sqlx::query(
-            "SELECT t.turn_id, t.sequence, t.session_ordinal, p.name AS writer, a.message, \
+            "SELECT t.turn_id, t.sequence, t.session_ordinal, t.mode, t.app_prompt_sha256, \
+             t.shared_memory_sha256, t.agent_memory_sha256, t.source_commits, p.name AS writer, \
+             a.message, \
              t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files \
              FROM claude_turn t \
              JOIN person p ON p.person_id = t.person_id \
@@ -600,6 +649,16 @@ impl Store {
                 turn_id: row.get("turn_id"),
                 sequence: row.get("sequence"),
                 ordinal: row.get("session_ordinal"),
+                mode: row
+                    .get::<Option<String>, _>("mode")
+                    .and_then(|word| Mode::of(&word))
+                    .unwrap_or_default(),
+                app_prompt_sha256: row.get("app_prompt_sha256"),
+                shared_memory_sha256: row.get("shared_memory_sha256"),
+                agent_memory_sha256: row.get("agent_memory_sha256"),
+                source_commits: row
+                    .get::<Option<serde_json::Value>, _>("source_commits")
+                    .and_then(|v| serde_json::from_value(v).ok()),
                 writer: row.get("writer"),
                 message: row.get::<Option<String>, _>("message").unwrap_or_default(),
                 chip: row.get("chip"),
@@ -766,19 +825,27 @@ impl Store {
         Ok(true)
     }
 
-    /// **Whether a turn began a new session after a loss**: a later turn
-    /// than the conversation's first, the first of its session.
-    pub async fn claude_turn_begins_session(&self, turn: &str) -> anyhow::Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT t.sequence > 1 AND NOT EXISTS (SELECT 1 FROM claude_turn p \
-               WHERE p.conversation_id = t.conversation_id \
-                 AND p.session_ordinal = t.session_ordinal AND p.sequence < t.sequence) \
-             FROM claude_turn t WHERE t.turn_id = $1",
+    /// **The mode of the turn before `turn`, where `turn` begins a session
+    /// after the conversation's first** (a turn before migration `0054`
+    /// read as app); none where it continues one or is the first turn.
+    /// Its mode beside the turn's says whether Claude Code lost its session
+    /// or the mode was switched.
+    pub async fn claude_turn_begins_session(&self, turn: &str) -> anyhow::Result<Option<Mode>> {
+        let before: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT (SELECT COALESCE(b.mode, 'app') FROM claude_turn b \
+                     WHERE b.conversation_id = t.conversation_id AND b.sequence < t.sequence \
+                     ORDER BY b.sequence DESC LIMIT 1) \
+             FROM claude_turn t WHERE t.turn_id = $1 AND t.sequence > 1 \
+               AND NOT EXISTS (SELECT 1 FROM claude_turn p \
+                 WHERE p.conversation_id = t.conversation_id \
+                   AND p.session_ordinal = t.session_ordinal AND p.sequence < t.sequence)",
         )
         .bind(turn)
         .fetch_optional(&self.pool)
-        .await?
-        .unwrap_or(false))
+        .await?;
+        Ok(before
+            .flatten()
+            .map(|word| Mode::of(&word).unwrap_or_default()))
     }
 
     /// **What the next turn waits for**: the latest turn's end, while it

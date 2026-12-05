@@ -3,8 +3,9 @@
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
 //! own transcript of its service, versions 1 to 4, carried byte for byte from
-//! its act 5 stack at tree `9b94a603` (`toddwbucy/WeaverAgent#733`) and
-//! pinned here by SHA-256. Each line is one JSON object: the `case`, who
+//! its commit `b3ab595b`, the merge of `toddwbucy/WeaverAgent#733` (the same
+//! file as at the act 5 stack's tree `9b94a603`), and pinned here by
+//! SHA-256. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this

@@ -5,7 +5,7 @@
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
-//! act 5 stack, tree `9b94a603` (`toddwbucy/WeaverAgent#733`): the
+//! commit `b3ab595b`, the merge of `toddwbucy/WeaverAgent#733`: the
 //! connector asks the service which lines are granted, to run a verb, to
 //! install the agent's loop or read it back, to install the agent's system
 //! prompt or read it back, for the save points and to name one for the next
@@ -85,7 +85,7 @@ pub const LOOP_BOUND: usize = 262_144;
 /// 32,768 bytes as the agent carries it (`carried_length`), on the
 /// Planner's rulings of 2026-12-05: the agent carries the prompt as a JSON
 /// string in one 64 KiB envelope, so a prompt near 262,144 bytes could never
-/// be seated. Section 8.12's text at WeaverAgent's tree `9b94a603` still
+/// be seated. Section 8.12's text at WeaverAgent's commit `b3ab595b` still
 /// says 262,144; WeaverAgent's follow-up act (its issue 743) writes the rule
 /// into it, and this pin is checked again then.
 ///

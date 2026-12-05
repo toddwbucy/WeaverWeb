@@ -336,7 +336,7 @@ async fn the_prompts_digest_is_checked_before_a_byte_is_written() {
 }
 
 /// **The prompt's bound is 32,768 bytes** (the Planner's ruling of
-/// 2026-12-05; the contract's section 8.12 at tree `9b94a603` says 262,144
+/// 2026-12-05; the contract's section 8.12 at commit `b3ab595b` says 262,144
 /// until WeaverAgent's follow-up act): a prompt of exactly 32,768 bytes
 /// goes in, and one of 32,769 is `not_started` with nothing sent.
 ///

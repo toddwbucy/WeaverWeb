@@ -1,5 +1,6 @@
 //! conforms: web-the-loop-pages-columns-are-kept-in-one-cookie-the-server-draws
 //! conforms: web-the-loop-pages-bands-count-the-gaps
+//! conforms: web-an-open-side-column-fills-its-track
 //!
 //! **The Loop page's columns, kept between visits** (Spec 6.3; the unified
 //! design's LoopWide, child 3 of 2026-12-04). Each side column, Build, the
@@ -431,6 +432,144 @@ mod tests {
             );
         }
         assert_eq!(back_to(None), super::super::FIRST_PAGE);
+    }
+
+    /// A rule: the at-rule it stands in, its selector, its declarations.
+    type Rule = (String, String, Vec<(String, String)>);
+
+    /// The stylesheet's rules, each with the at-rule it stands in (empty at
+    /// the top level): its selector and its declarations, comments
+    /// removed. The stylesheet nests one level, an at-rule's rules.
+    fn rules(css: &str) -> Vec<Rule> {
+        let mut text = String::new();
+        let mut rest = css;
+        while let Some(at) = rest.find("/*") {
+            text.push_str(&rest[..at]);
+            rest = rest[at..]
+                .find("*/")
+                .map_or("", |end| &rest[at + end + 2..]);
+        }
+        text.push_str(rest);
+        let mut out = Vec::new();
+        let mut context = String::new();
+        let mut head = String::new();
+        let mut depth = 0;
+        let mut body = String::new();
+        for c in text.chars() {
+            match c {
+                '{' => {
+                    if head.trim_start().starts_with('@') && depth == 0 {
+                        context = head.trim().to_string();
+                        head.clear();
+                    } else {
+                        body.clear();
+                    }
+                    depth += 1;
+                }
+                '}' => {
+                    depth -= 1;
+                    let inner = depth == 1 || (depth == 0 && context.is_empty());
+                    if !head.trim().is_empty() && inner {
+                        let decls = body
+                            .split(';')
+                            .filter_map(|d| d.split_once(':'))
+                            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                            .collect();
+                        out.push((context.clone(), head.trim().to_string(), decls));
+                    }
+                    head.clear();
+                    body.clear();
+                    if depth == 0 {
+                        context.clear();
+                    }
+                }
+                _ if depth == 0 || (depth == 1 && !context.is_empty()) => head.push(c),
+                _ => body.push(c),
+            }
+        }
+        out
+    }
+
+    /// Whether a selector's list names the element of class `class` itself,
+    /// as the last compound of one of its selectors, and not a descendant.
+    fn targets(selector: &str, class: &str) -> bool {
+        selector.split(',').any(|one| {
+            let last = one.rsplit([' ', '>']).find(|p| !p.is_empty()).unwrap_or("");
+            last.split(['.', ':'])
+                .skip(1)
+                .any(|name| name == &class[1..])
+        })
+    }
+
+    /// **An open side column fills its track** (the Planner's browser
+    /// reading of release 98a29e0c, 2026-12-04: the panel stood 123px wide
+    /// inside its 480px track, its facts one word a line, since the
+    /// drawer's `justify-self: end` stayed on it with its width `auto`).
+    /// Wherever a block of the stylesheet places a side column in its own
+    /// track (`grid-area` its own name), the same block draws it at
+    /// `justify-self: stretch` and `width: auto`, so it is its track's
+    /// width and never its content's. **Any other `justify-self` on a side
+    /// column is the drawer's**: at the top level, over the board's area,
+    /// in a rule that gives it its own width, so it cannot shrink to its
+    /// content either. A fold sets nothing on a column; its rail is its
+    /// own element.
+    ///
+    /// Perturbation: take `justify-self: stretch` out of the wide grid's
+    /// rule for the objects and the panel, and the objects in the 3040px
+    /// band are named.
+    #[test]
+    fn an_open_side_column_fills_its_track() {
+        let css = include_str!("../../docs/design/system/components/bundle.css");
+        let all = rules(css);
+        assert!(all.len() > 100, "{} rules read", all.len());
+        let value = |decls: &[(String, String)], key: &str| {
+            decls
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+        };
+        let mut placed = 0;
+        for (class, track) in [
+            (".loop-left", "left"),
+            (".loop-objects", "objects"),
+            (".loop-panel", "panel"),
+        ] {
+            for (context, selector, decls) in &all {
+                if !targets(selector, class) {
+                    continue;
+                }
+                if value(decls, "grid-area").as_deref() == Some(track) {
+                    placed += 1;
+                    let mine = all
+                        .iter()
+                        .filter(|(c, s, _)| c == context && targets(s, class));
+                    let (mut stretch, mut auto) = (false, false);
+                    for (_, _, d) in mine {
+                        stretch |= value(d, "justify-self").as_deref() == Some("stretch");
+                        auto |= value(d, "width").as_deref() == Some("auto");
+                    }
+                    assert!(
+                        stretch && auto,
+                        "{class} in its track under `{context}` is not stretched to it \
+                         (justify-self stretch {stretch}, width auto {auto})"
+                    );
+                }
+                if let Some(justify) = value(decls, "justify-self")
+                    && justify != "stretch"
+                {
+                    let width = value(decls, "width").unwrap_or_default();
+                    assert!(
+                        context.is_empty() && width.starts_with("min("),
+                        "{class}: justify-self {justify} under `{context}` with width `{width}` \
+                         is not the drawer's"
+                    );
+                }
+            }
+        }
+        // Build in its band, the objects and the panel in theirs, and all
+        // three at 760px.
+        assert_eq!(placed, 6, "the side columns placed in their own tracks");
     }
 
     /// A length token's px from `tokens.css`.

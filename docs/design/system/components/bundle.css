@@ -390,7 +390,7 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
   .loop-gap { display: block; }
   .loop-strip { grid-area: claude; height: auto; border-top: 0; border-left: 1px solid var(--line); }
   .loop-strip .strip-log pre { font: var(--type-terminal); }
-  .loop-objects, .loop-panel { display: grid; width: auto; z-index: auto; }
+  .loop-objects, .loop-panel { display: grid; width: auto; justify-self: stretch; z-index: auto; }
   .loop-objects { grid-area: objects; }
   .loop-panel { grid-area: panel; }
   .loop-objects > .column-fold, .loop-panel > .column-fold { display: flex; }
@@ -405,7 +405,7 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
 @container fit (min-width: 3356px) {
   .loop-grid { --track-left: minmax(var(--loop-left-floor), var(--loop-left-w)); }
   .loop-gap.gl { visibility: visible; }
-  .loop-left { display: grid; grid-area: left; width: auto; z-index: auto; }
+  .loop-left { display: grid; grid-area: left; width: auto; justify-self: stretch; z-index: auto; }
   .loop-left > .column-fold { display: flex; }
   .loop-rail.left { display: none; }
   .loop-rail.left .rail-open { display: flex; }
@@ -431,7 +431,7 @@ svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dash
   .loop-head .actions { margin-left: 0; }
 }
 
-/* ---- served surfaces:/* ---- served surfaces: rules the served pages need that no preview draws ---- */
+/* ---- served surfaces: rules the served pages need that no preview draws ---- */
 /* The page's title and lede (Workspace): the title in the title type, the lede in dim. */
 .workspace > h1 { margin: 0 0 var(--space-1); font: var(--type-title); }
 .workspace > .lede { margin: 0 0 var(--space-4); font: var(--type-lede); color: var(--dim); max-width: var(--text-w); }

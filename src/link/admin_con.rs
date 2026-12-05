@@ -3123,16 +3123,18 @@ async fn handle(
             bytes,
         }) => {
             // **Checked as an install's bytes are** (Spec 7.4): bytes that
-            // do not decode, pass the 262,144 a prompt is bound to, or do not
-            // match the digest are the server's defect, answered
-            // `not_started` and never written to the service.
-            let checked = bytes.decode().and_then(|bytes| {
-                if !(1..=crate::link::admin_service::PROMPT_BOUND).contains(&bytes.len()) {
-                    Err("its bytes are outside 1 to 262144")
+            // do not decode, pass the 32,768 a prompt is bound to
+            // (`PROMPT_BOUND`), or do not match the digest are the server's
+            // defect, answered `not_started` and never written to the
+            // service.
+            let bound = crate::link::admin_service::PROMPT_BOUND;
+            let checked = bytes.decode().map_err(String::from).and_then(|bytes| {
+                if !(1..=bound).contains(&bytes.len()) {
+                    Err(format!("its bytes are outside 1 to {bound}"))
                 } else if crate::link::admin_service::sha256_hex(&bytes) == sha256 {
                     Ok(bytes)
                 } else {
-                    Err("its bytes are not the digest it names")
+                    Err("its bytes are not the digest it names".to_owned())
                 }
             });
             match checked {

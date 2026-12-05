@@ -309,7 +309,7 @@ async fn a_prompt_answer_outside_its_shapes_is_a_fault() {
 
 /// **The prompt's digest and bound are checked before a byte is written**
 /// (Spec 7.4): bytes whose digest is not the one the server named, an empty
-/// prompt, and one past 256 KiB are each `not_started`, and no connection
+/// prompt, and one past 32,768 bytes are each `not_started`, and no connection
 /// is opened.
 ///
 /// Perturbation (measured 2026-12-05): drop the digest's check, and the
@@ -333,6 +333,32 @@ async fn the_prompts_digest_is_checked_before_a_byte_is_written() {
     }
     assert!(fake.with(|s| s.prompts.is_empty()));
     assert!(fake.with(|s| s.asked.is_empty()), "no connection opened");
+}
+
+/// **The prompt's bound is 32,768 bytes** (the Planner's ruling of
+/// 2026-12-05; the contract's section 8.12 at tree `9b94a603` says 262,144
+/// until WeaverAgent's follow-up act): a prompt of exactly 32,768 bytes
+/// goes in, and one of 32,769 is `not_started` with nothing sent.
+///
+/// Perturbation (measured 2026-12-05): put the bound back at 262,144, and
+/// the pin fails.
+#[tokio::test]
+async fn the_prompts_bound_is_32768_bytes() {
+    assert_eq!(admin_service::PROMPT_BOUND, 32_768);
+    let fake = FakeService::start(&FIFTEEN, "unloaded");
+    fake.with(|s| s.bytes_wait = Duration::from_millis(500));
+    let (invoker, _) = invoker(&fake);
+    let most = vec![b'p'; 32_768];
+    let done = seed(&invoker, &admin_service::sha256_hex(&most), &most)
+        .await
+        .unwrap();
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    let past = vec![b'p'; 32_769];
+    let fault = seed(&invoker, &admin_service::sha256_hex(&past), &past)
+        .await
+        .unwrap_err();
+    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+    assert_eq!(fake.with(|s| s.prompts.clone()), vec![most]);
 }
 
 /// **The root program's refusal of a seed is carried as it stands**, and a

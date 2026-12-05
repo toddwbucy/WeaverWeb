@@ -753,8 +753,8 @@ pub enum ToClient {
     },
     /// **The agent's system prompt, to install** (Spec 7.4): sent only to
     /// an admin-con that stated `prompt` and whose ceiling carries `seed`.
-    /// The bytes are the prompt's UTF-8 text in base64, at most 262,144
-    /// decoded, which admin-con checks against `sha256` before it writes
+    /// The bytes are the prompt's UTF-8 text in base64, at most 32,768
+    /// decoded (`admin_service::PROMPT_BOUND`), which admin-con checks against `sha256` before it writes
     /// one to the service; answered by a `verb` frame.
     InstallPrompt {
         id: u64,

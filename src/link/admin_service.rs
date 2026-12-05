@@ -82,8 +82,12 @@ pub const GATE_ANSWER_BOUND: usize = 65_536;
 pub const LOOP_BOUND: usize = 262_144;
 
 /// **The longest prompt an `install_prompt` or a `prompt` answer carries**,
-/// 256 KiB (section 8.12).
-pub const PROMPT_BOUND: usize = 262_144;
+/// 32,768 bytes, on the Planner's ruling of 2026-12-05: the agent carries
+/// the prompt in one 64 KiB envelope, so a prompt near 262,144 bytes could
+/// never be seated. Section 8.12's text at WeaverAgent's tree `9b94a603`
+/// still says 262,144; WeaverAgent's follow-up act writes 32,768 into it,
+/// and this pin is checked again then.
+pub const PROMPT_BOUND: usize = 32_768;
 
 /// **The longest save point a `restore_named` names**, a published name or
 /// a 64-hex digest, 255 bytes (section 8.12).

@@ -61,8 +61,9 @@ pub(crate) const WIRE_TEST_TEMPLATE: &str =
 /// account, the programs' folder, its config, the drafts folder, its state
 /// folder and its socket's folder, the state hidden
 /// under an empty tmpfs, the server's paths made inaccessible (its config,
-/// authority, model cache and operations log), the API's published
-/// addresses and the resolver, and its three bounds.
+/// authority, model cache and operations log), the project's source copies
+/// made read-only, the API's published addresses and the resolver, and its
+/// three bounds.
 pub const CLAUDE_PARAMETERS: &[&str] = &[
     "CLAUDE_ACCOUNT",
     "CLAUDE_GROUP",
@@ -74,6 +75,7 @@ pub const CLAUDE_PARAMETERS: &[&str] = &[
     "CLAUDE_SOCKET_DIR",
     "HIDDEN_STATE",
     "SERVER_PRIVATE",
+    "SOURCE_COPIES",
     "API_ADDRESSES",
     "CLAUDE_MEMORY_MAX",
     "CLAUDE_TASKS_MAX",

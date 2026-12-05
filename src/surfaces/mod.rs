@@ -12,6 +12,7 @@ pub mod admin;
 pub mod admin_table;
 pub mod agents;
 pub mod alerts;
+pub mod app_prompt;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;

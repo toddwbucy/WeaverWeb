@@ -243,6 +243,9 @@
     <textarea name="context" rows="2" spellcheck="false" aria-label="Files of the drafts folder to read with it, one path a line" placeholder="files to read with it, one a line"></textarea>
     <button type="submit" class="verb primary">Send</button>
   </form>
+  {#- **Claude Code's memory of this agent** (Spec 2.16): read only, one
+      `memory` ask at the page's load, for the admin alone. -#}
+  <details class="loop-box" id="claude-memory"><summary>Claude Code's memory of this agent</summary><div class="body" hx-post="/admin/claude-code/memory/{{ agent_id }}" hx-trigger="load" hx-swap="innerHTML"></div></details>
   {%- else %}
   <p class="strip-band">{{ strip.read_only }}</p>
   {%- endif %}

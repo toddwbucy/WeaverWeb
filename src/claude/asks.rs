@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::config::Tools;
+use super::config::Mode;
 use super::credential::{Kind, Secret, Status};
 
 /// **An ask**, by its `ask` member.
@@ -32,6 +32,18 @@ pub enum Ask {
         /// `session_lost`, and never begun again under the same identity.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         continues: bool,
+        /// **The app prompt the run is given** (Spec 2.16): the text in use
+        /// on the console at the send, at most `run::APP_PROMPT_BOUND`;
+        /// absent, `weaver-claude`'s own shipped text. Never on the command
+        /// line: written to a file of `weaver-claude`'s own making, which
+        /// `--append-system-prompt-file` names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_prompt: Option<String>,
+        /// **The mode the run is in** (Spec 2.16), the console's switch:
+        /// app where absent. One the service's config does not admit is
+        /// refused `mode_not_admitted`.
+        #[serde(default)]
+        mode: Mode,
     },
     /// A run's state, the files it wrote, and its events after the first
     /// `since`.
@@ -48,6 +60,13 @@ pub enum Ask {
     },
     /// The missing-primitives report the last run wrote.
     Missing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
+    /// **Claude Code's memory, read** (Spec 2.16): its user-level memory,
+    /// and with `agent` its memory of that agent's folder, each file read
+    /// only.
+    Memory {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
     },
@@ -71,6 +90,7 @@ impl Ask {
             Ask::Run { .. } => "run",
             Ask::Read { .. } => "read",
             Ask::Missing { .. } => "missing",
+            Ask::Memory { .. } => "memory",
             Ask::Stop { .. } => "stop",
             Ask::CredentialSet { .. } => "credential_set",
             Ask::CredentialCheck => "credential_check",
@@ -170,8 +190,26 @@ pub enum TestState {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    /// **Claude Code's memory** (Spec 2.16): its user-level memory, the
+    /// files of its memory of the agent's folder named, and the two
+    /// digests a run's provenance takes, none where a memory stands not.
+    Memory {
+        shared: Option<MemoryFile>,
+        #[serde(default)]
+        agent: Vec<MemoryFile>,
+        shared_sha256: Option<String>,
+        agent_sha256: Option<String>,
+        /// Whether files or text past the answer's bounds were left out.
+        #[serde(default)]
+        cut: bool,
+    },
     Sent {
         run: String,
+        /// **What the run knew** (Spec 2.16, 6.3): its mode, the digests of
+        /// Claude Code's memory and the source copies' commits, taken at
+        /// the send. Absent from a service built before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provenance: Option<Provenance>,
     },
     Run {
         run: String,
@@ -242,9 +280,78 @@ pub enum Answer {
 pub struct Credential {
     #[serde(flatten)]
     pub status: Status,
-    /// Absent from a service built before the mode, which ran contained.
+    /// **The modes the service's config admits**; app alone from a service
+    /// built before the modes.
+    #[serde(default = "app_only")]
+    pub modes: Vec<Mode>,
+}
+
+fn app_only() -> Vec<Mode> {
+    vec![Mode::App]
+}
+
+/// **What a run knew, taken at its send** (Spec 2.16, 6.3): the mode it ran
+/// in; the SHA-256 of Claude Code's user-level memory and of its memory of
+/// the agent's folder, a manifest of that folder's files, each where it
+/// stands and its mode loads it (development alone); and each source
+/// copy's name with the commit its `COMMIT` names, where it reads as one,
+/// in development alone. The app prompt's digest is the console's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provenance {
+    pub mode: Mode,
     #[serde(default)]
-    pub tools: Tools,
+    pub shared_memory_sha256: Option<String>,
+    #[serde(default)]
+    pub agent_memory_sha256: Option<String>,
+    #[serde(default)]
+    pub sources: Vec<SourceCommit>,
+}
+
+/// **One file of Claude Code's memory**: its name, its size, its SHA-256
+/// where it is a regular file, and its text where it is one of at most
+/// 64 KiB in UTF-8 with no NUL and the answer had room for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFile {
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: Option<String>,
+    pub text: Option<String>,
+}
+
+/// **A source copy's commit**, none where its `COMMIT` did not read as one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCommit {
+    pub name: String,
+    pub commit: Option<String>,
+}
+
+/// Whether `text` is a SHA-256 in lowercase hex.
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `text` is a commit's name: 40 or 64 lowercase hex.
+pub fn is_commit(text: &str) -> bool {
+    (text.len() == 40 || text.len() == 64)
+        && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Provenance {
+    /// **Whether the provenance is of its shape**, as the store's checks
+    /// hold it: each digest a SHA-256, each source named once by a
+    /// source's name with a commit's name or none, at most
+    /// [`super::config::SOURCES_BOUND`].
+    pub fn checked(&self) -> bool {
+        let digest = |d: &Option<String>| d.as_deref().is_none_or(is_sha256);
+        digest(&self.shared_memory_sha256)
+            && digest(&self.agent_memory_sha256)
+            && self.sources.len() <= super::config::SOURCES_BOUND
+            && self.sources.iter().enumerate().all(|(n, s)| {
+                super::config::is_source_name(&s.name)
+                    && s.commit.as_deref().is_none_or(is_commit)
+                    && !self.sources[..n].iter().any(|t| t.name == s.name)
+            })
+    }
 }
 
 /// **A refusal**: its word, one of a fixed set, and a message naming no

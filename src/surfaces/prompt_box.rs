@@ -405,6 +405,9 @@ async fn read_both(
     let (list_tx, list_rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         let mut admission = Some(admission);
+        // **The prompt's answer is waited for in a task of its own** as
+        // soon as its ask is placed, so the listing's ask never holds a
+        // prompt read that has ended.
         let prompt = if read_offered {
             let (back, asked) = listener
                 .ask_under(
@@ -415,7 +418,13 @@ async fn read_both(
                 )
                 .await;
             admission = back;
-            Some(asked)
+            Some(tokio::spawn(async move {
+                let read = match asked {
+                    Ok(asked) => asked.prompt_read().await,
+                    Err(refused) => Err(refused),
+                };
+                let _ = prompt_tx.send(read);
+            }))
         } else {
             None
         };
@@ -432,25 +441,16 @@ async fn read_both(
         } else {
             None
         };
-        let prompt = async move {
-            if let Some(asked) = prompt {
-                let read = match asked {
-                    Ok(asked) => asked.prompt_read().await,
-                    Err(refused) => Err(refused),
-                };
-                let _ = prompt_tx.send(read);
-            }
-        };
-        let list = async move {
-            if let Some(asked) = list {
-                let read = match asked {
-                    Ok(asked) => asked.save_points().await,
-                    Err(refused) => Err(refused),
-                };
-                let _ = list_tx.send(read);
-            }
-        };
-        tokio::join!(prompt, list);
+        if let Some(asked) = list {
+            let read = match asked {
+                Ok(asked) => asked.save_points().await,
+                Err(refused) => Err(refused),
+            };
+            let _ = list_tx.send(read);
+        }
+        if let Some(prompt) = prompt {
+            let _ = prompt.await;
+        }
     });
     tokio::join!(
         waited(read_offered, offers.read, deadline, prompt_rx),

@@ -170,12 +170,12 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/alerts.rs", "choose", Join),   // the decision, 202 pending
     ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
     ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
-    ("src/surfaces/prompt_box.rs", "waited", Channel), // each of the box's reads, said pending past the wait
-    ("src/surfaces/prompt_box.rs", "install", Join),   // the seed, 202 pending
-    ("src/surfaces/prompt_box.rs", "restore", Join),   // the named restore, 202 pending
-    ("src/surfaces/loop_page.rs", "reload", Join),     // the reload, 202 pending
-    ("src/surfaces/reading.rs", "verb_shown", Join),   // a verb's answer, 202
-    ("src/surfaces/reading.rs", "turn_shown", Join),   // a turn's answer, 202
+    ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
+    ("src/surfaces/prompt_box.rs", "install", Join), // the seed, 202 pending
+    ("src/surfaces/prompt_box.rs", "restore", Join), // the named restore, 202 pending
+    ("src/surfaces/loop_page.rs", "reload", Join),  // the reload, 202 pending
+    ("src/surfaces/reading.rs", "verb_shown", Join), // a verb's answer, 202
+    ("src/surfaces/reading.rs", "turn_shown", Join), // a turn's answer, 202
 ];
 
 /// The calls as the list holds them and as the scan finds them agree, file

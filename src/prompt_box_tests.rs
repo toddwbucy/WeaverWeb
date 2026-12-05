@@ -780,6 +780,50 @@ async fn a_read_that_ended_is_drawn_though_the_other_is_waited_for() {
     assert_eq!(page.matches(READ_PENDING).count(), 1, "{page}");
 }
 
+/// **The listing's ask never holds a prompt read that ended** (the review
+/// of 2026-12-05): the listing's ask stopped before it is placed, the
+/// prompt's read answered, the page at its wait draws the prompt's text
+/// and says the list pending.
+///
+/// Perturbation (measured 2026-12-05): wait on the prompt's answer only
+/// once the listing's ask is placed, and the box is drawn without its text.
+#[tokio::test]
+async fn the_listings_ask_never_holds_a_prompt_read_that_ended() {
+    use crate::link::listener::AskPoint;
+    let Some(mut o) = operated_saying_with(
+        &CEILING,
+        &[capability::PROMPT],
+        std::time::Duration::from_secs(4),
+    )
+    .await
+    else {
+        return;
+    };
+    set_state(&o, "unloaded").await;
+    // The prompt's ask takes the first pause, the listing's the second.
+    let (prompt_reached, prompt_release) = o.rig.listener.pause_ask_at(AskPoint::BeforeHold);
+    let (list_reached, list_release) = o.rig.listener.pause_ask_at(AskPoint::BeforeHold);
+    let session = o.bea_session.clone();
+    let page = asked(&o, "GET", "prompt", None, &session);
+    prompt_reached.notified().await;
+    prompt_release.notify_one();
+    match next(&mut o.admin_con).await {
+        ToClient::ReadPrompt { id, .. } => {
+            list_reached.notified().await;
+            o.admin_con
+                .send(prompt_frame(id, &Answer::Kept(HELD)))
+                .await
+        }
+        other => panic!("expected the prompt's read, got {other:?}"),
+    }
+    let (status, _, page) = page.await.unwrap();
+    list_release.notify_one();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = decoded(&page);
+    assert!(page.contains(&format!("\n{HELD}</textarea>")), "{page}");
+    assert_eq!(page.matches(READ_PENDING).count(), 1, "{page}");
+}
+
 /// **A read never started keeps its reason** (the review of 2026-12-05):
 /// whether the other read ended, its task ended without a word or the wait
 /// passed, a read not offered is said as not offered, for its reason; an

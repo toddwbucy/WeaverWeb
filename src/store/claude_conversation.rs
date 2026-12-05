@@ -157,6 +157,30 @@ pub struct Ended {
     pub files: Vec<Written>,
 }
 
+/// The latest turn as the send's wait reads it: its identity, its start,
+/// and its end's files and time where it has an end.
+type LatestTurn = (
+    String,
+    chrono::DateTime<chrono::Utc>,
+    Option<serde_json::Value>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+
+/// **What a send waits for** ([`Store::claude_tests_awaited`]), and when
+/// the wait ends at the latest.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Awaited {
+    /// The latest turn has no end yet.
+    Unended {
+        until: chrono::DateTime<chrono::Utc>,
+    },
+    /// The latest turn's draft pairs await their tests.
+    Tests {
+        awaited: usize,
+        until: chrono::DateTime<chrono::Utc>,
+    },
+}
+
 /// The most of a turn's files its end keeps.
 pub const END_FILES: usize = 512;
 /// **The most of their text the end's files take**: the store holds 256
@@ -716,7 +740,17 @@ impl Store {
             == 1;
         if !landed {
             tx.rollback().await?;
-            Store::audit_outcome(self, first, false).await?;
+            // **A result written again after it landed** (a commit whose
+            // answer was lost) finds its outcome standing: none is written
+            // twice, and the write again ends.
+            let answered: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM audit WHERE answers = $1)")
+                    .bind(first)
+                    .fetch_one(&self.pool)
+                    .await?;
+            if !answered {
+                Store::audit_outcome(self, first, false).await?;
+            }
             return Ok(false);
         }
         if matches!(test.state.as_str(), "passed" | "failed" | "cut") {
@@ -743,29 +777,32 @@ impl Store {
         .unwrap_or(false))
     }
 
-    /// **How many of the latest turn's draft pairs await their test**, and
-    /// when the wait ends at the latest: those its end lists with no test
-    /// written, while its end is within `within` of now; `None` where none
-    /// awaits or the latest turn has no end yet.
+    /// **What the next turn waits for**: the latest turn's end, while it
+    /// has none, within the run's bound and `within` of its start (its run
+    /// in flight, or ended and its end not yet written); then its draft
+    /// pairs with no test written ([`crate::claude::follow::scheduled`]),
+    /// while its end is within `within` of now. `None` where nothing is
+    /// awaited.
     pub async fn claude_tests_awaited(
         &self,
         conversation: &str,
         within: chrono::Duration,
-    ) -> anyhow::Result<Option<(usize, chrono::DateTime<chrono::Utc>)>> {
-        let latest: Option<(
-            String,
-            Option<serde_json::Value>,
-            Option<chrono::DateTime<chrono::Utc>>,
-        )> = sqlx::query_as(
-            "SELECT t.turn_id, x.files, x.ended_at FROM claude_turn t \
+    ) -> anyhow::Result<Option<Awaited>> {
+        let latest: Option<LatestTurn> = sqlx::query_as(
+            "SELECT t.turn_id, t.started_at, x.files, x.ended_at FROM claude_turn t \
              LEFT JOIN claude_turn_end x ON x.turn_id = t.turn_id \
              WHERE t.conversation_id = $1 ORDER BY t.sequence DESC LIMIT 1",
         )
         .bind(conversation)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((turn, Some(files), Some(at))) = latest else {
+        let Some((turn, started, files, at)) = latest else {
             return Ok(None);
+        };
+        let (Some(files), Some(at)) = (files, at) else {
+            let until =
+                started + chrono::Duration::from_std(crate::claude::run::RUN_BOUND)? + within;
+            return Ok((until > chrono::Utc::now()).then_some(Awaited::Unended { until }));
         };
         if at <= chrono::Utc::now() - within {
             return Ok(None);
@@ -776,10 +813,13 @@ impl Store {
                 .bind(&turn)
                 .fetch_one(&self.pool)
                 .await?;
-        let awaited = crate::claude::follow::pairs(&files)
+        let awaited = crate::claude::follow::scheduled(&files)
             .len()
             .saturating_sub(usize::try_from(tested).unwrap_or(usize::MAX));
-        Ok((awaited > 0).then_some((awaited, at + within)))
+        Ok((awaited > 0).then_some(Awaited::Tests {
+            awaited,
+            until: at + within,
+        }))
     }
 
     /// **The tests after the conversation's latest turn**, which the next

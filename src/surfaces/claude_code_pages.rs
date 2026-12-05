@@ -289,10 +289,21 @@ impl Asked for SendForm {
 #[derive(Deserialize)]
 struct RunForm {
     run: String,
+    /// The agent whose turn's run it is, from a run read in that scope;
+    /// absent, the panel's.
+    #[serde(default)]
+    agent: String,
 }
 
 impl Asked for RunForm {
+    fn scope(&self) -> Option<String> {
+        Some(self.agent.clone()).filter(|agent| crate::store::identity::is_agent_id(agent))
+    }
+
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
+        if !self.agent.is_empty() && !crate::store::identity::is_agent_id(&self.agent) {
+            return Err("an agent is ag- and sixteen lowercase hex");
+        }
         Ok(ConsoleAsk::Claude(Ask::Run {
             run: self.run.trim().to_owned(),
             since: 0,

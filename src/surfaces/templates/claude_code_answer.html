@@ -11,9 +11,9 @@
 {%- when Shown::Run with (run) %}
 <p>Run <span class="mono">{{ run.run }}</span> <span class="status {{ run.hue }}">{{ run.state }}</span>{% if let Some(code) = run.exit %} exit {{ code }}{% endif %}</p>
 <div class="row">
-<form method="post" action="/admin/claude-code/run" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run.run }}"><button type="submit" class="verb">Read again</button></form>
+<form method="post" action="/admin/claude-code/run" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run.run }}">{% if let Some(agent) = run.agent %}<input type="hidden" name="agent" value="{{ agent }}">{% endif %}<button type="submit" class="verb">Read again</button></form>
 {%- if run.running %}
-<form method="post" action="/admin/claude-code/stop" hx-post="/admin/claude-code/stop" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run.run }}"><button type="submit" class="verb">Stop</button></form>
+<form method="post" action="/admin/claude-code/stop" hx-post="/admin/claude-code/stop" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run.run }}">{% if let Some(agent) = run.agent %}<input type="hidden" name="agent" value="{{ agent }}">{% endif %}<button type="submit" class="verb">Stop</button></form>
 {%- endif %}
 </div>
 {%- if run.files.is_empty() %}

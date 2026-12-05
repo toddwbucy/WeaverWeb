@@ -51,6 +51,14 @@ pub const TEST_AGAIN: Duration = if cfg!(test) {
     Duration::from_secs(2)
 };
 
+/// **The draft pairs tested after a turn, and awaited before the next**:
+/// the pairs among the files its end keeps
+/// ([`crate::store::claude_conversation::end_files`]), so the tests run and
+/// the send's wait count the same set.
+pub fn scheduled(files: &[Written]) -> Vec<String> {
+    pairs(crate::store::claude_conversation::end_files(files))
+}
+
 /// **The draft pairs a run wrote**: each `<name>.py` at the folder's root
 /// whose `test_<name>.py` it wrote too, under a name the runner takes.
 pub fn pairs(files: &[Written]) -> Vec<String> {
@@ -168,7 +176,7 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
                 match store.claude_turn_end(&turn, end, dropped, &files).await {
                     Ok(landed) => {
                         if landed {
-                            for draft in pairs(&files) {
+                            for draft in scheduled(&files) {
                                 test_after(&store, &client, &turn, &draft).await;
                             }
                         }

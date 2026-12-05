@@ -525,8 +525,9 @@ async fn what_a_run_wrote_is_listed_without_following_a_link() {
         "the stand-in wrote through the link"
     );
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(paths, ["sub/y", "wire.py"]);
-    assert_eq!(files[0].sha256.as_deref(), Some(sha256(b"y\n").as_str()));
+    // The files at the folder's root are answered first.
+    assert_eq!(paths, ["wire.py", "sub/y"]);
+    assert_eq!(files[1].sha256.as_deref(), Some(sha256(b"y\n").as_str()));
 }
 
 /// **A process of the group that ignores `SIGTERM` ends with a stop**, its

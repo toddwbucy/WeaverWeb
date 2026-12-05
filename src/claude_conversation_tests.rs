@@ -569,6 +569,86 @@ async fn a_send_naming_no_registered_agent_is_refused_before_any_record() {
     assert!(sends(&rig).is_empty());
 }
 
+/// **A test's result written again after it landed ends**: a write whose
+/// commit answer was lost is written again, finds its row and its outcome
+/// standing, and answers that it landed nothing, writing no second outcome.
+///
+/// Perturbation (measured 2026-12-05): write the failed outcome whenever
+/// the row stood, and the second write errs on the one-outcome index.
+#[tokio::test]
+async fn a_tests_result_written_again_after_it_landed_ends() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    let first = rig.store().claude_test_first(&turn_id).await.unwrap();
+    let row = passed_row("put_turn");
+    assert!(
+        rig.store()
+            .claude_test_end(&turn_id, &first, &row)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !rig.store()
+            .claude_test_end(&turn_id, &first, &row)
+            .await
+            .unwrap()
+    );
+    let outcomes: Vec<String> = sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+        .bind(&first)
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(outcomes, ["ok"]);
+    // A second follow's write, under a first of its own, finds the row
+    // and answers its own first failed.
+    let other = rig.store().claude_test_first(&turn_id).await.unwrap();
+    assert!(
+        !rig.store()
+            .claude_test_end(&turn_id, &other, &row)
+            .await
+            .unwrap()
+    );
+    let outcomes: Vec<String> = sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+        .bind(&other)
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(outcomes, ["failed"]);
+}
+
+/// **The tests run and the send's wait count one set**: the pairs among
+/// the files a turn's end keeps, however many the run listed.
+///
+/// Perturbation (measured 2026-12-05): schedule the pairs of every file
+/// listed, and 257 pairs are scheduled where the end keeps 256.
+#[test]
+fn the_tests_run_and_the_wait_count_one_set() {
+    let file = |path: String| crate::claude::asks::Written {
+        path,
+        size: 1,
+        sha256: None,
+    };
+    let files: Vec<_> = (0..257)
+        .flat_map(|n| [file(format!("d{n}.py")), file(format!("test_d{n}.py"))])
+        .collect();
+    let kept = crate::store::claude_conversation::end_files(&files);
+    assert!(kept.len() < files.len());
+    let scheduled = crate::claude::follow::scheduled(&files);
+    assert_eq!(scheduled, crate::claude::follow::pairs(kept));
+    assert_eq!(scheduled, crate::claude::follow::scheduled(kept));
+    assert_eq!(scheduled.len(), 256);
+}
+
 /// **Every table of the conversation is append-only**, by trigger.
 ///
 /// Perturbation (measured 2026-12-05): drop the events' row trigger, and

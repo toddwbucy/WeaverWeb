@@ -654,6 +654,66 @@ fn busy(_: &str) -> String {
     serde_json::json!({"refused": {"word": "busy", "message": "a test is running"}}).to_string()
 }
 
+/// **A send waits for the last turn's end**: while the last turn has none,
+/// its run in flight or its end not yet written, a send is refused before
+/// any record or ask, saying why and when sending opens; once its end is
+/// written, the next send goes.
+///
+/// Perturbation (measured 2026-12-05): await nothing of a turn with no
+/// end, and the second send reaches weaver-claude.
+#[tokio::test]
+async fn a_send_waits_for_the_last_turns_end() {
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    *turns.hold.lock().unwrap() = true;
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, refused) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Too soon."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let refused = decoded(&refused);
+    for words in [
+        "<span class=\"status fail\">not sent</span> 409",
+        crate::surfaces::claude_code::TURN_NOT_ENDED,
+        "its run is in flight, or its end is being written",
+        " UTC, the run's bound and 15 minutes after that turn began.",
+    ] {
+        assert!(refused.contains(words), "{words}: {refused}");
+    }
+    let sends = || {
+        claude
+            .seen()
+            .iter()
+            .filter(|line| line.contains("\"send\""))
+            .count()
+    };
+    assert_eq!(sends(), 1, "the refused send reached weaver-claude");
+    *turns.hold.lock().unwrap() = false;
+    ended(o.rig.store(), 1).await;
+    let (_, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Now."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    turn_of(&answer);
+    assert_eq!(sends(), 2);
+}
+
 /// **A send waits for the last turn's tests**: while a draft pair the last
 /// turn wrote awaits its test, a send is refused before any record or
 /// ask, drawn as not sent; once the test is written, the next send carries
@@ -733,7 +793,7 @@ async fn rigged_with(answer: fn(&str) -> String) -> Option<(Operated, axum::Rout
 fn stopping(line: &str) -> String {
     let ask: serde_json::Value = serde_json::from_str(line).unwrap();
     match ask["ask"].as_str() {
-        Some("stop") => serde_json::json!({"run": {
+        Some("stop" | "run") => serde_json::json!({"run": {
             "run": "cr-00000000000000aa", "state": "stopped", "exit": null,
             "files": [{"path": "wire.py", "size": 3, "sha256": "ab"}],
             "events": [], "events_next": 0, "events_dropped": 0,
@@ -744,12 +804,14 @@ fn stopping(line: &str) -> String {
 }
 
 /// **A turn's Stop keeps its agent's folder**: the stopped run's file
-/// forms carry the agent, and a turn's file is read by the path its
-/// listing named, untrimmed; a path typed into the panel is trimmed.
+/// forms carry the agent, and so does Read again, whose answer's forms
+/// carry it in turn; a turn's file is read by the path its listing named,
+/// untrimmed; a path typed into the panel is trimmed.
 ///
 /// Perturbations (measured 2026-12-05): carry no agent from Stop's form,
 /// and the Read form its answer draws names none; trim every read's path,
-/// and the turn's file is asked trimmed.
+/// and the turn's file is asked trimmed; take no agent from Read again's
+/// form, and its answer's Read form names none.
 #[tokio::test]
 async fn a_turns_stop_keeps_its_agents_folder() {
     let Some((o, app, claude)) = rigged_with(stopping).await else {
@@ -768,13 +830,30 @@ async fn a_turns_stop_keeps_its_agents_folder() {
         "<input type=\"hidden\" name=\"agent\" value=\"{}\">",
         o.karl
     );
-    for action in ["/admin/claude-code/read", "/admin/claude-code/test"] {
-        let at = answer
-            .find(&format!("action=\"{action}\""))
-            .unwrap_or_else(|| panic!("{action}: {answer}"));
-        let form = &answer[at..at + answer[at..].find("</form>").unwrap()];
-        assert!(form.contains(&carried), "{form}");
-    }
+    let carries = |answer: &str| {
+        for action in [
+            "/admin/claude-code/run",
+            "/admin/claude-code/read",
+            "/admin/claude-code/test",
+        ] {
+            let at = answer
+                .find(&format!("action=\"{action}\""))
+                .unwrap_or_else(|| panic!("{action}: {answer}"));
+            let form = &answer[at..at + answer[at..].find("</form>").unwrap()];
+            assert!(form.contains(&carried), "{form}");
+        }
+    };
+    carries(&answer);
+    let (status, again) = post_form(
+        &app,
+        "/admin/claude-code/run",
+        &[("run", "cr-00000000000000aa"), ("agent", &o.karl)],
+        &o.ada_session,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    carries(&again);
     for (fields, path) in [
         (
             vec![("path", " wire.py"), ("agent", o.karl.as_str())],

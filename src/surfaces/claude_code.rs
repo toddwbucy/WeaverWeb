@@ -44,7 +44,7 @@ use crate::store::AgentId;
 use crate::store::Store;
 use crate::store::audit::Target;
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
-use crate::store::claude_conversation::{OpenTurn, TurnRow, draw_turn_id};
+use crate::store::claude_conversation::{Awaited, OpenTurn, TurnRow, draw_turn_id};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
 use crate::surfaces::gate::{Policy, Session};
 
@@ -515,8 +515,8 @@ async fn turn_of(
         )
         .await
         .map_err(fault)?;
-    if let Some((awaited, until)) = awaited {
-        return Err((StatusCode::CONFLICT, tests_running(awaited, until)).into_response());
+    if let Some(awaited) = awaited {
+        return Err((StatusCode::CONFLICT, tests_running(&awaited)).into_response());
     }
     *session = Some(conversation.session.clone());
     *continues = conversation.continues;
@@ -547,17 +547,29 @@ pub const NEXT_NOT_OPENED: &str = "Claude Code no longer holds this conversation
 /// test that hangs is never a send closed without a reason.
 pub const TESTS_RUNNING: &str = "A test of the last turn is still running";
 
-/// The 409's words: how many tests are awaited and when sending opens.
-pub fn tests_running(awaited: usize, until: chrono::DateTime<chrono::Utc>) -> String {
-    let tests = if awaited == 1 {
-        "1 draft awaits its test".to_owned()
-    } else {
-        format!("{awaited} drafts await their tests")
-    };
-    format!(
-        "{TESTS_RUNNING} ({tests}). Sending opens again once its results are drawn above, so they ride with the message, and at the latest at {}, 15 minutes after that turn ended.",
-        until.format("%H:%M:%S UTC")
-    )
+/// **A turn refused while the last turn has no end**: its run in flight,
+/// or ended and its end not yet written.
+pub const TURN_NOT_ENDED: &str = "The last turn has not ended";
+
+/// The 409's words: what is awaited and when sending opens.
+pub fn tests_running(awaited: &Awaited) -> String {
+    match awaited {
+        Awaited::Unended { until } => format!(
+            "{TURN_NOT_ENDED}: its run is in flight, or its end is being written. Sending opens again once its end and its tests are drawn above, and at the latest at {}, the run's bound and 15 minutes after that turn began.",
+            until.format("%H:%M:%S UTC")
+        ),
+        Awaited::Tests { awaited, until } => {
+            let tests = if *awaited == 1 {
+                "1 draft awaits its test".to_owned()
+            } else {
+                format!("{awaited} drafts await their tests")
+            };
+            format!(
+                "{TESTS_RUNNING} ({tests}). Sending opens again once its results are drawn above, so they ride with the message, and at the latest at {}, 15 minutes after that turn ended.",
+                until.format("%H:%M:%S UTC")
+            )
+        }
+    }
 }
 
 /// **The tests a turn carries, within the room left**: each appended to

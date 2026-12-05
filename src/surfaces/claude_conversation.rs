@@ -734,7 +734,10 @@ async fn post_turn(
                                 let answer =
                                     drawn(&store, &session.person_id, &id, &turn, true).await;
                                 if !answer.status().is_success() {
-                                    return answer;
+                                    return sent_not_drawn(anyhow::anyhow!(
+                                        "the turn's box answered {}",
+                                        answer.status()
+                                    ));
                                 }
                                 // The composer's field emptied, out of band.
                                 match axum::body::to_bytes(answer.into_body(), usize::MAX).await {
@@ -744,7 +747,7 @@ async fn post_turn(
                                         Composer::field(true)
                                     ))
                                     .into_response(),
-                                    Err(e) => fault(anyhow::Error::from(e)),
+                                    Err(e) => sent_not_drawn(anyhow::Error::from(e)),
                                 }
                             }
                             // **A sent turn not drawn is said to be sent**,

@@ -444,16 +444,7 @@ impl Runner {
         }
         let body = self.body(turn.message, turn.context)?;
         let (folder, dir) = self.folder_dir(turn.agent, true)?;
-        for at in [&self.cfg.drafts, &folder] {
-            if let Some(name) = drafts::planted(at, PLANTED)? {
-                return Err(Refusal::new(
-                    "planted",
-                    format!(
-                        "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
-                    ),
-                ));
-            }
-        }
+        unplanted(&self.cfg.drafts, dir.as_ref())?;
         let session = match turn.session {
             None => None,
             Some(id) if !is_session(id) => {
@@ -551,10 +542,18 @@ impl Runner {
             args,
             events,
         } = ran;
+        // **What the run wrote is found in the folder it ran in**, the
+        // directory its check held, never by the path again.
         let root = folder.clone();
-        let before = tokio::task::spawn_blocking(move || drafts::listing(&root))
-            .await
-            .unwrap_or_default();
+        let Ok((before, dir)) = tokio::task::spawn_blocking(move || {
+            let before = drafts::listing_at(&root, dir.as_ref());
+            (before, dir)
+        })
+        .await
+        else {
+            tracing::error!("a run of Claude Code could not list its folder before it started");
+            return (RunState::Failed, None, Vec::new());
+        };
         let mut child = match spawn(
             &self.cfg,
             (&folder, dir.as_ref()),
@@ -598,9 +597,10 @@ impl Runner {
             End::Stopped => (RunState::Stopped, None),
             End::Lost => (RunState::Failed, None),
         };
-        let files = tokio::task::spawn_blocking(move || drafts::written(&folder, &before))
-            .await
-            .unwrap_or_default();
+        let files =
+            tokio::task::spawn_blocking(move || drafts::written_at(&folder, dir.as_ref(), &before))
+                .await
+                .unwrap_or_default();
         (state, exit, files)
     }
 
@@ -881,9 +881,12 @@ impl Runner {
     }
 }
 
-/// **The files a run's answers carry**: the first of `files` whose JSON,
-/// with a comma each, is within [`FILES_ANSWERED`].
+/// **The files a run's answers carry**: the files at the folder's root
+/// first, where every draft pair stands, then the rest, each in its order;
+/// the first of them whose JSON, with a comma each, is within
+/// [`FILES_ANSWERED`].
 pub fn answered_files(mut files: Vec<Written>) -> Vec<Written> {
+    files.sort_by_key(|file| file.path.contains('/'));
     let mut used = 2usize;
     let kept = files
         .iter()
@@ -894,6 +897,27 @@ pub fn answered_files(mut files: Vec<Written>) -> Vec<Written> {
         .count();
     files.truncate(kept);
     files
+}
+
+/// **No file Claude Code would read stands** at the drafts folder's root
+/// or in the agent's folder, read through the directory its check held.
+fn unplanted(drafts: &Path, held: Option<&Dir>) -> Result<(), Refusal> {
+    let planted = match drafts::planted(drafts, PLANTED)? {
+        Some(name) => Some(name),
+        None => match held {
+            Some(dir) => drafts::planted_in(dir, PLANTED)?,
+            None => None,
+        },
+    };
+    match planted {
+        Some(name) => Err(Refusal::new(
+            "planted",
+            format!(
+                "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// **A command run in `folder`**, or in `dir`, the directory a check held,
@@ -1172,6 +1196,53 @@ mod tests {
             String::from_utf8_lossy(&out.stdout).trim(),
             checked.to_str().unwrap()
         );
+    }
+
+    /// **The check and the listing read the folder held**: a folder moved
+    /// and replaced after its check is still the one checked and listed.
+    #[test]
+    fn the_folder_held_is_the_one_checked_and_listed() {
+        let base = crate::test_dir::tempdir().unwrap();
+        let (path, dir) = drafts::agent_dir(base.path(), "ag-0123456789abcdef", true)
+            .unwrap()
+            .unwrap();
+        std::fs::write(path.join("CLAUDE.md"), "planted\n").unwrap();
+        std::fs::rename(&path, base.path().join("moved")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let refused = unplanted(base.path(), Some(&dir)).unwrap_err();
+        assert_eq!(refused.word, "planted");
+        std::fs::remove_file(base.path().join("moved").join("CLAUDE.md")).unwrap();
+        unplanted(base.path(), Some(&dir)).unwrap();
+        let before = drafts::listing_at(&path, Some(&dir));
+        std::fs::write(base.path().join("moved").join("wire.py"), "w\n").unwrap();
+        let written = drafts::written_at(&path, Some(&dir), &before);
+        assert_eq!(
+            written.iter().map(|w| w.path.as_str()).collect::<Vec<_>>(),
+            ["wire.py"]
+        );
+    }
+
+    /// **The files at the folder's root are answered first**, so a draft
+    /// pair is never the file the bound leaves out while deeper files fit.
+    #[test]
+    fn a_runs_root_files_are_answered_first() {
+        let deep = |n: usize| Written {
+            path: format!("{}/{n}.txt", "deep/".repeat(40)),
+            size: 1,
+            sha256: Some("0".repeat(64)),
+        };
+        let mut files: Vec<Written> = (0..4096).map(deep).collect();
+        for name in ["wire.py", "test_wire.py"] {
+            files.push(Written {
+                path: name.to_owned(),
+                size: 1,
+                sha256: None,
+            });
+        }
+        let kept = answered_files(files);
+        assert_eq!(kept[0].path, "wire.py");
+        assert_eq!(kept[1].path, "test_wire.py");
+        assert!(kept[2].path.starts_with("deep/"));
     }
 
     /// **A run's files are answered within their bound**, the first of

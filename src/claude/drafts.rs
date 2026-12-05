@@ -223,7 +223,13 @@ pub type Listing = BTreeMap<String, Print>;
 /// **Whether any of `names` stands at the drafts folder's root**, a link or
 /// a folder among them: the first that does.
 pub fn planted(root: &Path, names: &[&str]) -> Result<Option<String>, Refusal> {
-    let at = root_dir(root)?;
+    planted_in(&root_dir(root)?, names)
+}
+
+/// **A planted file in the folder held**, as [`planted`], read through the
+/// descriptor the agent's folder was checked on, so the folder checked is
+/// the folder a run starts in, whatever its path names by then.
+pub(crate) fn planted_in(at: &Dir, names: &[&str]) -> Result<Option<String>, Refusal> {
     for name in names {
         match at.standing(name) {
             Ok(None) => {}
@@ -252,6 +258,23 @@ impl Held {
             .open(root)
             .ok()?;
         Some(Held(OwnedFd::from(file)))
+    }
+
+    /// The folder a held directory is, opened for reading from its own
+    /// descriptor (`.`), never by its path.
+    fn of(dir: &Dir) -> Option<Held> {
+        // SAFETY: `openat` reads the NUL-terminated name and returns a new
+        // descriptor or -1; a non-negative one is owned here alone.
+        let fd = unsafe {
+            libc::openat(
+                dir.raw_fd(),
+                c".".as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        // SAFETY: `fd` was just returned by `openat` and is owned by nothing
+        // else.
+        (fd >= 0).then(|| Held(unsafe { OwnedFd::from_raw_fd(fd) }))
     }
 
     /// `name` opened from this folder: `flags` with `O_NOFOLLOW` and
@@ -329,8 +352,8 @@ impl Held {
 /// descriptor, its name and its status, at most [`LISTING_ENTRIES`] entries
 /// and [`LISTING_DEPTH`] folders deep. A link is never followed and no path
 /// is resolved again.
-fn walk(root: &Path, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
-    let Some(top) = Held::root(root) else {
+fn walk(top: Option<Held>, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
+    let Some(top) = top else {
         return;
     };
     let mut seen = 0usize;
@@ -380,8 +403,22 @@ fn print_of(stat: &libc::stat) -> Print {
 /// cannot be read is left out: a listing reports what a run wrote and
 /// decides nothing.
 pub fn listing(root: &Path) -> Listing {
+    listing_at(root, None)
+}
+
+/// The top a walk starts at: the folder held where there is one, so a run's
+/// files are found in the folder it ran in, else the path.
+fn top(root: &Path, held: Option<&Dir>) -> Option<Held> {
+    match held {
+        Some(dir) => Held::of(dir),
+        None => Held::root(root),
+    }
+}
+
+/// [`listing`] of the folder held where there is one.
+pub(crate) fn listing_at(root: &Path, held: Option<&Dir>) -> Listing {
     let mut out = Listing::new();
-    walk(root, |_, _, rel, stat| {
+    walk(top(root, held), |_, _, rel, stat| {
         out.insert(rel.to_owned(), print_of(stat));
     });
     out
@@ -392,8 +429,13 @@ pub fn listing(root: &Path) -> Listing {
 /// its folder's descriptor without following a link; a file past
 /// [`HASH_BOUND`] carries no digest.
 pub fn written(root: &Path, before: &Listing) -> Vec<Written> {
+    written_at(root, None, before)
+}
+
+/// [`written`] in the folder held where there is one.
+pub(crate) fn written_at(root: &Path, held: Option<&Dir>, before: &Listing) -> Vec<Written> {
     let mut out = Vec::new();
-    walk(root, |dir, name, rel, stat| {
+    walk(top(root, held), |dir, name, rel, stat| {
         let print = print_of(stat);
         if before.get(rel) == Some(&print) {
             return;

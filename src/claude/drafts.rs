@@ -10,7 +10,7 @@ use std::ffi::{CStr, CString};
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -152,6 +152,60 @@ pub fn read(root: &Path, rel: &str, bound: u64) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
+/// **A draft not found in an agent's folder** (the Planner's ruling of
+/// 2026-12-05): one folder per agent, no fallback to the root, and the
+/// refusal says where older drafts stand and how a pair is written again.
+pub const NOT_IN_AGENT_FOLDER: &str = "no such draft stands in the agent's folder. Drafts written before 2026-12-05 stand at the drafts folder's root, and asking Claude Code in the agent's Loop page column writes the pair again";
+
+/// A refusal of a read in an agent's folder: `not_found` said as
+/// [`NOT_IN_AGENT_FOLDER`], any other as it is.
+pub fn in_agent_folder(refusal: Refusal, agent: Option<&str>) -> Refusal {
+    if agent.is_some() && refusal.word == "not_found" {
+        Refusal::new("not_found", NOT_IN_AGENT_FOLDER)
+    } else {
+        refusal
+    }
+}
+
+/// **The agent's folder in the drafts folder** (Spec 2.16): the folder
+/// named by the agent's `ag-` identity, walked from the drafts folder's own
+/// descriptor without following a link, and made, as the umask makes it,
+/// where `make` holds and it is missing. `None` where it is missing and not
+/// made; refused `malformed` for a name not of an agent's shape and
+/// `a_link` where a link or something other than a folder stands there.
+pub fn agent_folder(root: &Path, agent: &str, make: bool) -> Result<Option<PathBuf>, Refusal> {
+    Ok(agent_dir(root, agent, make)?.map(|(path, _)| path))
+}
+
+/// **The agent's folder and the directory it was checked on**, as
+/// [`agent_folder`] walks it, so a run is started in the directory the
+/// check held and never in another that took its name since.
+pub(crate) fn agent_dir(
+    root: &Path,
+    agent: &str,
+    make: bool,
+) -> Result<Option<(PathBuf, Dir)>, Refusal> {
+    if !crate::store::identity::is_agent_id(agent) {
+        return Err(Refusal::new(
+            "malformed",
+            "an agent is named by its ag- identity",
+        ));
+    }
+    let make = if make { Make::Yes } else { Make::No };
+    match root_dir(root)?.walk(Path::new(agent), make) {
+        Ok(Some(dir)) => Ok(Some((root.join(agent), dir))),
+        Ok(None) => Ok(None),
+        Err(e) if e.downcast_ref::<NotADirectory>().is_some() => Err(Refusal::new(
+            "a_link",
+            "the agent's folder is a link or not a folder, and is not followed",
+        )),
+        Err(e) => Err(Refusal::new(
+            "unreadable",
+            format!("the agent's folder could not be walked: {e}"),
+        )),
+    }
+}
+
 /// **A file's fingerprint**: what a write changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Print {
@@ -169,7 +223,82 @@ pub type Listing = BTreeMap<String, Print>;
 /// **Whether any of `names` stands at the drafts folder's root**, a link or
 /// a folder among them: the first that does.
 pub fn planted(root: &Path, names: &[&str]) -> Result<Option<String>, Refusal> {
-    let at = root_dir(root)?;
+    planted_in(&root_dir(root)?, names)
+}
+
+/// **The reference folder laid** in a run's folder, the folder held where
+/// there is one, else the drafts folder: `reference/` made where missing,
+/// walked without following a link, and each of its files written again
+/// from its constant where it is missing or differs (a temporary file of
+/// mode 0444, renamed over it), so a copy changed since is restored before
+/// the run and an unchanged one is not touched. Refused `unreadable`
+/// where it cannot be laid, so no run starts without it.
+pub(crate) fn lay_reference(drafts: &Path, held: Option<&Dir>) -> Result<(), Refusal> {
+    use super::fixtures::{REFERENCE, REFERENCE_DIR};
+    let failed = |e: &dyn std::fmt::Display| {
+        Refusal::new(
+            "unreadable",
+            format!("the reference folder could not be laid: {e}"),
+        )
+    };
+    let top = match held {
+        Some(dir) => dir.try_clone().map_err(|e| failed(&e))?,
+        None => root_dir(drafts)?,
+    };
+    let at = top
+        .walk(Path::new(REFERENCE_DIR), Make::Yes)
+        .map_err(|e| failed(&e))?
+        .ok_or_else(|| failed(&"it was not made"))?;
+    use std::os::unix::fs::PermissionsExt;
+    let read_only = || std::fs::Permissions::from_mode(0o444);
+    for (name, bytes, _) in REFERENCE {
+        // **A copy that holds its bytes stands, read-only**: its mode is
+        // set again where it was widened, on the descriptor opened without
+        // following a link.
+        if let Ok(file) = at.open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+            let mut found = Vec::new();
+            let read = (&file).take(bytes.len() as u64 + 1).read_to_end(&mut found);
+            if read.is_ok() && found == *bytes {
+                let mode = file
+                    .metadata()
+                    .map_err(|e| failed(&e))?
+                    .permissions()
+                    .mode();
+                if mode & 0o7777 != 0o444 {
+                    file.set_permissions(read_only()).map_err(|e| failed(&e))?;
+                }
+                continue;
+            }
+        }
+        // **Each laying is its own**: a staging name drawn for this call
+        // alone, so two sends laying at once never write through each
+        // other's, and a failure removes only its own. The mode is set on
+        // the descriptor, which no umask narrows.
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|e| failed(&e))?;
+        let laying = format!(".{name}.laying.{}", hex(&nonce));
+        let mut file = at
+            .open(
+                &laying,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                0o400,
+            )
+            .map_err(|e| failed(&e))?;
+        let written = std::io::Write::write_all(&mut file, bytes)
+            .and_then(|()| file.set_permissions(read_only()));
+        drop(file);
+        if let Err(e) = written.and_then(|()| at.rename(&laying, name)) {
+            let _ = at.unlink(&laying);
+            return Err(failed(&e));
+        }
+    }
+    Ok(())
+}
+
+/// **A planted file in the folder held**, as [`planted`], read through the
+/// descriptor the agent's folder was checked on, so the folder checked is
+/// the folder a run starts in, whatever its path names by then.
+pub(crate) fn planted_in(at: &Dir, names: &[&str]) -> Result<Option<String>, Refusal> {
     for name in names {
         match at.standing(name) {
             Ok(None) => {}
@@ -198,6 +327,23 @@ impl Held {
             .open(root)
             .ok()?;
         Some(Held(OwnedFd::from(file)))
+    }
+
+    /// The folder a held directory is, opened for reading from its own
+    /// descriptor (`.`), never by its path.
+    fn of(dir: &Dir) -> Option<Held> {
+        // SAFETY: `openat` reads the NUL-terminated name and returns a new
+        // descriptor or -1; a non-negative one is owned here alone.
+        let fd = unsafe {
+            libc::openat(
+                dir.raw_fd(),
+                c".".as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        // SAFETY: `fd` was just returned by `openat` and is owned by nothing
+        // else.
+        (fd >= 0).then(|| Held(unsafe { OwnedFd::from_raw_fd(fd) }))
     }
 
     /// `name` opened from this folder: `flags` with `O_NOFOLLOW` and
@@ -275,8 +421,8 @@ impl Held {
 /// descriptor, its name and its status, at most [`LISTING_ENTRIES`] entries
 /// and [`LISTING_DEPTH`] folders deep. A link is never followed and no path
 /// is resolved again.
-fn walk(root: &Path, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
-    let Some(top) = Held::root(root) else {
+fn walk(top: Option<Held>, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
+    let Some(top) = top else {
         return;
     };
     let mut seen = 0usize;
@@ -326,8 +472,22 @@ fn print_of(stat: &libc::stat) -> Print {
 /// cannot be read is left out: a listing reports what a run wrote and
 /// decides nothing.
 pub fn listing(root: &Path) -> Listing {
+    listing_at(root, None)
+}
+
+/// The top a walk starts at: the folder held where there is one, so a run's
+/// files are found in the folder it ran in, else the path.
+fn top(root: &Path, held: Option<&Dir>) -> Option<Held> {
+    match held {
+        Some(dir) => Held::of(dir),
+        None => Held::root(root),
+    }
+}
+
+/// [`listing`] of the folder held where there is one.
+pub(crate) fn listing_at(root: &Path, held: Option<&Dir>) -> Listing {
     let mut out = Listing::new();
-    walk(root, |_, _, rel, stat| {
+    walk(top(root, held), |_, _, rel, stat| {
         out.insert(rel.to_owned(), print_of(stat));
     });
     out
@@ -338,8 +498,13 @@ pub fn listing(root: &Path) -> Listing {
 /// its folder's descriptor without following a link; a file past
 /// [`HASH_BOUND`] carries no digest.
 pub fn written(root: &Path, before: &Listing) -> Vec<Written> {
+    written_at(root, None, before)
+}
+
+/// [`written`] in the folder held where there is one.
+pub(crate) fn written_at(root: &Path, held: Option<&Dir>, before: &Listing) -> Vec<Written> {
     let mut out = Vec::new();
-    walk(root, |dir, name, rel, stat| {
+    walk(top(root, held), |dir, name, rel, stat| {
         let print = print_of(stat);
         if before.get(rel) == Some(&print) {
             return;

@@ -137,11 +137,9 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     assert!(!page.contains("name=\"object\""), "{page}");
     let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
     let text = card().text().unwrap();
-    assert_eq!(
-        field(&page, "/admin/claude-code/send", "object"),
-        "put_turn"
-    );
-    assert_eq!(field(&page, "/admin/claude-code/send", "card"), text);
+    let turn = format!("/agents/{}/claude/turn", o.karl);
+    assert_eq!(field(&page, &turn, "object"), "put_turn");
+    assert_eq!(field(&page, &turn, "card"), text);
     assert!(
         page.contains(
             "<span class=\"kind\">Drawn card</span> <span class=\"mono\">put_turn</span>"
@@ -173,15 +171,14 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
         "message=Write+its+Python+and+test.&context=notes.md&object=put_turn&card={}",
         url_encoded(&text)
     );
-    let (status, _, answer) = send_as(
-        &app,
-        "POST",
-        "/admin/claude-code/send",
-        Some(body),
-        &o.ada_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = send_as(&app, "POST", &turn, Some(body), &o.ada_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    // The turn rides with the selection's chip (child 5c).
+    let chip: Option<String> = sqlx::query_scalar("SELECT chip FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(chip.as_deref(), Some("put_turn"));
     let seen = fake.seen();
     let asked: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
     assert_eq!(asked["ask"], "send");
@@ -193,7 +190,12 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     // The person's own context stays, after the card (the review of
     // 2026-12-04).
     assert_eq!(asked["context"][1]["file"], "notes.md");
-    assert_eq!(asked["context"].as_array().unwrap().len(), 2);
+    // Then the agent's facts (Spec 2.16).
+    assert_eq!(
+        asked["context"][2]["text"]["name"],
+        crate::surfaces::claude_context::AGENT_TEXT
+    );
+    assert_eq!(asked["context"].as_array().unwrap().len(), 3);
 
     let page = grid(&app, &o, &o.bea_session, &format!("?object={sketch}")).await;
     assert!(!page.contains("name=\"object\""), "{page}");
@@ -206,10 +208,14 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
 /// brings its name into the Assemble form, whose post assembles it, and
 /// the board then draws it numbered.
 ///
+/// The save's two reads and the test name the agent, whose folder holds
+/// the drafts (child 5d).
+///
 /// Perturbations: answer an object's save 303 to the board with nothing
 /// selected, and the save does not land on its panel; let Assemble take
 /// every head whether its test passed, and the untested object is not left
-/// out.
+/// out; name no agent in the object's test, and its ask names none
+/// (measured 2026-12-05).
 #[tokio::test]
 async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
     let Some(o) = rigged().await else {
@@ -294,7 +300,18 @@ async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
     assert!(
         page.contains("aria-label=\"object 1, put_turn, process, from gate to decoder\""),
         "{page}"
-    );
+    ); // **The drafts' save and the object's test read the agent's folder**
+    // (act of 2026-12-05, child 5d): every read and test names karl.
+    let asked: Vec<serde_json::Value> = fake
+        .seen()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|ask: &serde_json::Value| ask["ask"] == "read" || ask["ask"] == "test")
+        .collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for ask in &asked {
+        assert_eq!(ask["agent"], o.karl.as_str(), "{ask}");
+    }
 }
 
 /// **Test, the drafts' save and Assemble stand by grant**: with the switch

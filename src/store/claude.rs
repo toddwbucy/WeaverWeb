@@ -7,6 +7,7 @@
 
 use crate::store::Store;
 use crate::store::admin::{Refusal, authorized};
+use crate::store::claude_conversation::TurnRow;
 use crate::store::commit::commit_with_outcome;
 
 /// **An ask's row**, beside its word: what it carried, measured, and for a
@@ -87,15 +88,20 @@ impl Store {
     }
 
     /// **The ask's `ok` outcome**, and with it the run a `send` was
-    /// answered with, in one transaction (`store::commit`).
+    /// answered with, and where the send was a turn of an agent's
+    /// conversation, the turn and its follow's first record
+    /// (`store::claude_conversation`), in one transaction
+    /// (`store::commit`). Answers the follow's first record.
     pub async fn claude_ask_answered(
         &self,
         first: &str,
         ask_id: &str,
         admin: &str,
         run: Option<&str>,
-    ) -> anyhow::Result<()> {
+        turn: Option<&TurnRow>,
+    ) -> anyhow::Result<Option<String>> {
         let mut tx = self.pool.begin().await?;
+        let mut follow = None;
         if let Some(run) = run {
             sqlx::query("INSERT INTO claude_run (run_id, ask_id, person_id) VALUES ($1, $2, $3)")
                 .bind(run)
@@ -103,7 +109,11 @@ impl Store {
                 .bind(admin)
                 .execute(&mut *tx)
                 .await?;
+            if let Some(turn) = turn {
+                follow = Some(Store::claude_turn_in(&mut tx, turn, ask_id, run, admin).await?);
+            }
         }
-        commit_with_outcome(tx, "claude-code ask", self, first).await
+        commit_with_outcome(tx, "claude-code ask", self, first).await?;
+        Ok(follow)
     }
 }

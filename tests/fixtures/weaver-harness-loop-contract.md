@@ -1,0 +1,975 @@
+# weaver-harness / the loop - contract
+
+**Status:** DRAFT. Version 3 of the loop seam, `weaver-loop/3`, on the operator's
+rulings of 2026-12-02 (Loop Page v0.3, amendment 2, with the answers to its survey) and,
+for the state write, the planning seat's acceptance of 2026-12-03 of act 4's plan. It
+governs the loop seam: how the operator's wires ask the harness, one socket, one closed
+list of asks, and who ends a turn. Merged on the operator's call like every document.
+
+**Date filed:** 2026-11-25
+**Document ID:** `weaver-harness-loop-contract`
+**Parent:** `weaver-agent-PRD`, section 5.5
+**Editorial:** Per the Working Rules.
+
+---
+
+## 0. What this document is
+
+The agreement over the loop seam: how a loop outside the worker hears a turn, how it
+asks the harness, how it ends the turn, what each party may rely on, and how the seam
+fails. It is read alongside `weaver-harness-Spec` section 6 (the ports) and the
+operator's rulings of 2026-11-11 (relay through the harness, a wire is one ask and one
+return).
+
+**The harness is named first because it opens every pass.** The loop opens every ask
+inside a pass, and nothing reaches the loop that the harness did not send.
+
+**The loop owns the end of the turn**, on the operator's ruling of 2026-12-02:
+"WeaverAgent declares the taxonomy of a turn: the kinds of thing a turn can contain. It
+does not declare when a turn ends. The operator declares that in the loop, and any
+condition in any loop can end a turn with nothing else happening." One pass is one turn.
+The harness opens the turn's bracket when it opens the pass, the loop decodes as often
+as it chooses and ends the pass with or without a reply, and the harness closes the
+bracket however the pass ended: "the harness closes every opened turn on the trace and
+records why, if the loop fails or never ends it."
+
+**The relay is the worker's one loop.** Loops are Python, on the operator's ruling of
+2026-11-29, and no loop is compiled into the worker (`weaver-harness-Spec` section 1).
+The worker hands the harness one function, called once per turn with the granted `Ports`
+and the turn's text. The relay is that function: it opens the pass, and for each ask the
+loop makes it calls the `Ports` method this document names. **The harness authors every
+event.** The loop authors nothing and reaches nothing but this socket.
+
+**This document does not draw `weaver-organ-channel`.** The loop is not an organ. It
+holds no exchange of its own with admin or with any organ, and the organ envelope does
+not cross here. The one piece of organ channel mechanics it takes, the segment series,
+is stated in section 2.4 as its own.
+
+**What builds against version 3:** version 2's turn split (the bracket per pass and the
+decode port), its relay with the record of every ask, and its board client, runner and
+default loop, which stand; then the state write (`write` in section 2.2), whose code
+act adds the record of the write and its floor on the tee, the two ports, the relay's
+rows, the member's ask and the board's methods. **The version is the runner's and the
+relay's, not the wire file's.** The runner sends the `hello` with its own version
+(section 7), and a wire file names none. A runner of another version does not run under
+this relay: its `hello` names the other version and the load refuses it (section 3.1),
+so a runner and a relay installed out of step are refused at the load and not broken in
+a pass. A wire file written for version 2 runs under version 3's runner unchanged,
+since every ask of version 2 keeps its form, and the default loop is the same file.
+
+**The relay names only what it can see.** Every break in section 4 is one the relay
+observes on its own end, and each has a test that fails when the relay stops refusing
+it. A rule the relay cannot observe is the loop's, kept and tested in the board client.
+
+## 1. The channel
+
+- **Kind:** one connected `SOCK_SEQPACKET` pair, as every organ channel
+  (`channel.rs`:160).
+- **Place:** none. The pair has no path, so there is no mode or owner to get wrong.
+- **Who makes it:** the worker, before the loop process exists.
+- **Who holds it:** the worker holds one end. The loop process holds the other as
+  descriptor 3, and holds no other socket. Nothing else can open it.
+- **Life:** one pair per load. When the worker closes its end, the loop reads end of
+  file and exits. When the loop's end closes, the relay's next read or send fails
+  (section 4).
+
+## 2. The frames
+
+Every message is one JSON object in UTF-8, the encoding the organ seams use. **Every
+frame carries `kind`.** Each kind's members are fixed. A member outside them, a member
+missing, or a member named twice in one object is a break, on both sides. Python's
+`json` keeps the last of two members of one name unless told otherwise, so the board
+client refuses a repeated member by its own code.
+
+**Integers** are JSON integers from 0 to 2^64 - 1, written as digits with no sign, no
+fraction and no exponent. `-0`, `1.0`, `1e2` and `true` where an integer stands are each
+a break. A derive over `u64` takes `-0`, so the relay checks integers by hand, and the
+board client reads each integer from its literal text. **A temperature** is a JSON number
+written with no sign, read as a double, and carried as the decode wire's `f32` rounded to
+nearest. `true` where it stands is a break, and so is a value that rounds to infinity.
+**Strings** hold Unicode scalar values only: an escape that decodes to a lone surrogate
+is a break.
+
+### 2.1 The five kinds
+
+| Kind | Direction | Members | When |
+| --- | --- | --- | --- |
+| `hello` | loop to harness | `version`, `wires_sha256` | once, the loop's first frame, read when the relay is made |
+| `pass` | harness to loop | `pass`, `text` | a turn begins |
+| `ask` | loop to harness | `pass`, `tag`, `ask`, and the ask's arguments (2.2) | inside a pass |
+| `return` | harness to loop | `pass`, `tag`, `value` | answers one ask |
+| `refuse` | loop to harness | `pass` | ends a pass, its turn closing stopped by the loop |
+
+- **`hello`:** `version` is `"weaver-loop/3"`. `wires_sha256` is the lowercase hex
+  sha256 of the bytes the runner read and compiled, 64 characters. The relay compares it
+  with the digest admin handed the worker for the laid wire file.
+- **`pass`:** `pass` is an integer, counting up from 1 within one load. `text` is the
+  turn's text as the harness received it.
+- **`ask`:** `tag` is an integer, 0 to 2^64 - 1, chosen by the loop and unique within
+  its pass.
+- **`return`:** `value` is the port's answer in the form of 2.2. A return carries no
+  ordering promise across tags (ruling 2 of 2026-11-11).
+
+The loop sends only `hello`, `ask` and `refuse`. A `pass` or a `return` from the loop is
+a break, though each is a known kind with valid members.
+
+### 2.2 The closed list of asks
+
+A pass asks in whatever order its wires choose. Rows 1 to 9 are answered by a `return`.
+Row 10, `end`, and the frame `refuse` end the pass and are answered by nothing.
+
+| # | `ask` | Arguments | `Ports` call | `value` | Events the call authors |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `seated` | none | `seated()` | `true` or `false` | `loop.ask` |
+| 2 | `first_turn` | none | `assembled()`, true where absent or empty | `true` or `false` | `loop.ask` |
+| 3 | `fullness` | none | `fullness()` | `null`, or `{"resident": n, "capacity": n}` | `loop.ask` |
+| 4 | `flush` | `keep`: integer | `flush(keep)` | `null`, or `{"resident_before": n, "resident_after": n}` | `flush` or the refusal, then `loop.ask` |
+| 5 | `recall` | `last_turns`: integer or `null`, present either way | `recall(last_turns)` | `null`, or a list of recalled events (below) | `recall`, then `loop.ask` |
+| 6 | `shape` | none | `session_shape()` | `null`, or `{"runs": [{"run": s, "kinds": [[s, n], ...]}, ...]}` | `loop.ask` |
+| 7 | `decode` | `delta`: a list of messages (below); `sampling`: `null` or an object (below); `adapter`: `null` or a string (below); each present either way | `decode(delta, sampling, adapter)` | a generation, or a halt (below) | the decode's messages and model events, its tool rounds, then `loop.ask` |
+| 8 | `write` | `key`: a string; `value`: a written value (below) | `write(key, value)` | `true` or `false` | `state.write`, then `loop.ask` |
+| 9 | `read` | `key`: a string | `read(key)` | `null`, `{"found": false}` or `{"found": true, "value": v}` | `loop.ask` |
+| 10 | `end` | `reply`: `null`, `{"text": s}` or `{"decode": n}`, present either way | none, the harness closes the turn | no return, it ends the pass | `turn.closed` |
+| 11 | the frame `refuse`, not an ask | none | none, the harness closes the turn | no return, it ends the pass | `turn.closed`, stopped by the loop |
+
+- **Every ask that is answered is recorded**, on the operator's ruling of 2026-12-02
+  ("Each ask writes an event with its name and what it returned"): one `loop.ask` event
+  inside the pass's turn, after the port's own events and before the `return` is sent,
+  carrying the ask, its tag, its arguments and the value returned, per
+  `weaver-trace-Spec` section 3. `end` and `refuse` author no `loop.ask`: the turn's
+  close records them.
+- **`recall`, `decode` and `end` carry their arguments either way.** `last_turns`,
+  `sampling`, `adapter` or `reply` absent is a break. A derive over an `Option` takes a
+  missing member as `None`, so the relay checks their presence by hand.
+- **A recalled event** is `{"kind": s, "run": s, "turn": s or null, "sequence": s,
+  "pairs": [[key, value], ...]}`, the members of `Recalled` (`state.rs`). The pairs keep
+  the member's order, and each value is the member's string unchanged.
+- **The runs of a shape** keep the member's order, the order custody first saw them, and
+  each run's kinds keep theirs.
+- **`flush` is valid between decodes** as well as before the first: the loop may cut the
+  context back after a decode, a rejected attempt included, before it decodes again.
+  Its `keep` is recorded on the `flush` event, or on the refusal where the flush is
+  refused, and in the `loop.ask`'s arguments either way.
+- **Context management is the loop's**, on the operator's ruling of 2026-12-02: "That's
+  context management. And context within the rules of context management is KV cache
+  management. That is a loops concern." The harness flushes only when a pass asks
+  `flush`, records each flush, and performs or enforces no cut of its own. No ask reads
+  a turn-context election, the declaration's `turn-context` retiring
+  (`weaver-types-Spec` section 2), and a loop that never flushes carries every turn's
+  context into the next until the context fills.
+
+**A delta, checked by hand.** `Message`'s derive (`weaver-traits` `message.rs`) refuses
+no unknown member and takes roles, blocks and empty lists this seam does not, so the
+relay reads the delta itself. A delta is a list of at least one message. Each message is
+an object of exactly `role` and `content`. `role` is `"system"` or `"user"`. `content` is
+a list of at least one block, and each block is an object of exactly `type`, which is
+`"text"`, and `text`, a string. **An empty `text` is legal**, since the turn's text may be
+empty and a loop may send it unchanged. Each of these is a break where it fails:
+
+- an empty delta, or a delta that is not a list.
+- a message with a member other than `role` and `content`, or missing one.
+- the role `assistant`, `tool_result` or any other but `system` and `user`.
+- an empty `content` list.
+- a block of another `type`, a block with another member, or a `text` that is not a
+  string.
+
+**A step's sampling** (the operator's ruling of 2026-12-02, ruling 5): `null` decodes
+with the load's sampling, or an object of one or both of `temperature` (section 2's
+form, at least 0, `weaver-spu-Spec` section 8's range) and `seed` (an integer), and no
+other member. A value it names replaces the load's for every generation the decode runs,
+its tool rounds included, and the rest of the load's sampling stands. Where it names no
+`seed`, each generation's seed is derived from the declared seed, the turn and the
+generation's index within the turn, so several decodes in one pass draw distinct seeds.
+`model.request.sampling` records the values each generation used. An empty object, or a
+temperature outside the range, is a break.
+
+**A step's adapter** (the operator's ruling 29 of the design v0.5, "Choosing the adapter
+for a decode is required, and joins fix 1"): `null` decodes under the load's adapter, or
+the base model where the load declares none, as `sampling`'s `null` decodes with the
+load's sampling, so a wire file that names no adapter runs as it does today. A string
+names a declared adapter, and `"base"` names the base model with no adapter, a name no
+declared adapter may take. The adapter a decode names runs for every generation the
+decode runs, its tool rounds included. A name the load does not declare is the SPU's
+refusal, which reaches the loop as a halt with `halted` `"refused"`. `model.request`
+records the adapter each generation ran under, the base included, so a replay re-feeds
+it (`weaver-spu-Spec` section 6 renders it beside the sampling values). **Until the
+declared set and the switch land** (the adapter amendment's ADP-7, which leaves "the
+declared set and per-request selection" open by name), the only declared adapter is
+the load's one, attached once at the session's open (`weaver-spu-lora-loading-Spec-amendment`, LORA-4),
+and the native decoder carries none: so `null` is the only value that decodes, and a
+string, `"base"` included, reaches the loop as a `"refused"` halt. A string that is
+empty, or longer than 255 bytes, is a break.
+
+**A generation** is the value of a decode the seat completed:
+`{"decode": n, "text": s, "finish": f, "resident": n, "capacity": n, "cut": c}`, and no
+other member. `decode` counts the pass's decodes from 1. `text` is the emission of the
+decode's last generation verbatim. `finish` is that generation's, `"completed"`,
+`"stopped"` or `"length"`, as `model.output` records it. `resident` and `capacity` are
+the session's token count as the generation closed, terminator included, and the
+load's ceiling, so the loop can see the cost of what stayed resident before it decodes
+again. `cut` is `null`, or `"unload"` where a held graceful leave cut the decode's tool
+round (section 3.2). **Each decode leaves its delta and its answer resident**: a rejected attempt
+stays in the context of the next decode unless the loop flushes it.
+
+**A halt** is the value of a decode the seat did not complete, `{"decode": n, "halted":
+r}`, and no other member. Once a pass halts it stays halted (section 3.2). `r` is one
+of:
+
+| `r` | What halted the pass | The pass's close |
+| --- | --- | --- |
+| `"directive"` | the operator's stop directive, heard in the decode or before it | `Stopped { reason: directive }`, the partial standing in the record |
+| `"unload"` | a forced unload, a join, or a held leave's bound passing | `Stopped { reason: unload }` |
+| `"refused"` | the decode seam refused the append (an overflow among them) | `Stopped { reason: refused }`, the refusal's reason to the dialer |
+| `"faulted"` | the SPU's fault emission | the fault's close, as the seam renders a faulted turn |
+| `"unlicensed"` | a message of the delta not licensed for its role | the unlicensed turn's close |
+| `"lost"` | an organ's channel failed or the record latched | none the dialer receives; service ends where no organ hung up |
+
+**A reply** names what the dialer receives at the pass's close. `{"decode": n}` names a
+decode of this pass that returned a generation, and the dialer receives its `text`,
+marked with that generation's cut where it was cut (`weaver-gate-world-contract`
+section 3). `{"text": s}` is the loop's own text, received as it stands, with no cut
+marked. `null` is no reply: the dialer receives the `ended` close. A reply naming a
+decode that returned a halt, or no decode of the pass, is a break. **At most one reply
+reaches the dialer per pass, and only at its close**, since a response belongs to a turn
+already closed in the record (`weaver-gate-world-contract` section 3), so a reply sent
+before the close, and a second reply, have no form here. Streaming stays deferred.
+
+**A state write** puts a value into state for a later pass to read back, on the planning
+seat's acceptance of 2026-12-03 of act 4's plan. The harness authors one `state.write`
+event carrying the key and the value, inside the pass's turn and before the write's
+`loop.ask` (`weaver-trace-Spec` section 3), and the state tee carries that event whole
+under every election (`weaver-trace-Spec` section 11), so the value reaches the state
+member whatever the operator elected, and no other ask's value does. Nothing enters
+state except off the tee: the write sends the member nothing of its own, and the harness
+is owed nothing back, as for every distillate (`weaver-harness-state-contract` section
+2). **The value returned** is `true` only where a tee stands and the feed of this very
+`state.write` took it whole, and `false` otherwise: where the load stood no tee, where
+the tee was lost before the write, or where this write's own feed lost it. In each
+`false` case the write stands on the record and not in state. **`true` reports the tee's
+taking, not the member's landing.** A loop's own schema, once the opener carries one,
+may refuse a landing, and the refused landing rolls back whole as any distillate's does
+(`weaver-state-Spec` section 3): the write stands on the record and not in state, and a
+later read finds the value before it, or none. This contract asks nothing of a loop's
+schema: a loop whose schema refuses its own writes reads that refusal back. The recorder
+feeds the tee inside the submit, on the harness's own thread, before the line is queued
+for the disk, and keeps whether it has lost a tee (`weaver-trace` `writer.rs`,
+`tee_lost`). That alone reads `false` on a load that never stood one, so the code act
+adds the recorder's reading of whether a tee stands now, and the port reads it after the
+submit returns: a tee standing then took this write whole. A `state.write` the record
+refuses is the row of section 3.2 for a record that cannot be authored.
+
+- **`key`** is a string of 1 to 255 bytes. An empty key, or a longer one, is a break.
+- **A written value** is a JSON value built of objects, arrays, strings, integers,
+  `true`, `false` and `null`, with `null` allowed inside an object or an array and not
+  as the whole value, so a read can tell a member that did not answer from a value
+  written. An integer is section 2's form with one leading minus allowed, from -2^63 to
+  2^64 - 1, and `-0` is a break. **A number with a fraction or an exponent is a break**:
+  a written value carries no double, so the loop and the harness spell every value it
+  holds alike. Arrays and objects nest at most 64 levels deep. A member named twice and a
+  lone surrogate are breaks, as everywhere in section 2.
+- **Its spelling** is the value written compactly: no whitespace outside strings, an
+  object's members in the order the loop sent them, and each string escaping only `"`,
+  `\` and the characters below U+0020, the five with short forms as `\b`, `\f`, `\n`,
+  `\r` and `\t` and the rest as `\u00` and two lowercase hex digits, every other
+  character as its UTF-8 bytes. That is the spelling `serde_json` writes, and the
+  spelling Python's `json.dumps(value, ensure_ascii=False, separators=(",", ":"))`
+  writes for the same value, which is how the board sends every frame. The record holds
+  that spelling.
+- **The bound** is `STATE_WRITE_VALUE_BOUND`, 61440 bytes (60 KiB) of the spelling
+  (`weaver-trace-Spec` section 3). A value past it is a break.
+
+**A read** asks the state member for the newest value written under a key, by the `read`
+ask of `weaver-harness-state-contract` section 2. `key` is a string of 1 to 255 bytes,
+as the write's. **The value returned** is `null` where the member did not answer (its
+leg down, its answer malformed or late, as `recall` and `shape` answer `null`),
+`{"found": false}` where it holds no write under the key, and `{"found": true, "value":
+v}` otherwise, `v` the written value in the spelling the record holds, so the loop reads
+back the value it wrote. **The newest write wins**, keyed, on the operator's ruling of
+2026-12-04 between keyed and appended: every write still stands in the record, and every
+write the member landed in its rows, and the rule chooses only what a read answers. A
+write the pass recorded before the read, whose feed the tee took and whose landing the
+member held, is in its view, since the tee's feed and the state ask both run on the
+harness's serving thread (`weaver-harness-Spec` section 6). A write that returned
+`false` stands on the record and not in state. Where no tee stood at the load, a read
+finds the value before it, or none. **Once the tee is lost, a read answers `null`
+without asking** (the planning seat's decision of 2026-12-04), and cannot answer the
+value before it: part of the losing write's feed may stand on the socket the state leg
+shares, where an ask would be glued to it. The member's leg is then the dead member's,
+by the operator's ruling of 2026-10-08 on #99 (R1), as the save point reads it. The one
+window in which a cut frame leaves the tee standing is #730. A read
+answers within the declared session, so a value written in an earlier load of the
+session reads back in a later one, carried by a save point the member took. A session
+landed through the preload door holds a write only where its election carries both of
+the write's pairs, `key` and `value`, since that door's contract draws the
+turnless-system exception alone (`weaver-analysis-state-contract` section 3). It authors
+no event of its own: its `loop.ask` carries the answer whole.
+
+**Why 61440 bytes: the value crosses every line whole, the tee's socket among them.**
+Every spelling on the path splices the value as written: the tee's distillate and the
+member's answers carry a pair as the raw JSON that crossed (`weaver-trace` `tee.rs`,
+`weaver-state` `store.rs`), and the loop's frames carry it in the spelling above. So each
+line is the value's spelling and a fixed allowance, and the tightest is not a line bound
+but the tee's own socket. **The tee writes without blocking and gives up the seam on a
+partial write** (`weaver-trace-Spec` section 11): measured on a nonblocking Unix
+socket pair that nothing drains, a 264,000-byte write was taken for 219,264 bytes and
+refused the rest, against the Linux default send buffer of 212,992 bytes
+(`net.core.wmem_default`), while a 63,440-byte write and a 140,000-byte write were taken
+whole. A distillate past the buffer would lose the tee on a healthy member, and every
+later distillate and the run's save point with it. The worst inputs, encoded: a value of
+exactly 61,440 bytes of spelling, and a key of 255 `U+0001` characters, whose spelling
+is 1,532 bytes, every integer at 2^64 - 1 and the envelope's identifiers empty.
+
+| Line | Its bound | The worst | Why |
+| --- | --- | --- | --- |
+| the `state.write` distillate on the tee's socket | the send buffer above, 212,992 bytes by default, shared with any distillate the member has not yet read | 63,100 bytes with its newline, beside the envelope's three identifiers | under a third of the default buffer. A burst of writes can still fill it (below) |
+| the `state.write` line | the recorder's refusal past the bound | 62,989 bytes of payload, with the envelope beside it | the value stands as its spelling |
+| the write's `loop.ask` | 1 MiB with its newline, `LOOP_ASK_LINE_BOUND` | 63,058 bytes of payload, its value `false` | both of its forms stay whole while the rest of the line, the envelope and the newline, takes less than 985,518 bytes |
+| the `write` ask on this seam | one message, 64 KiB, section 2.4 | 63,071 bytes | it needs no series |
+| the state member's answer to a `read` | 1 MiB, the state seam's answer line | 61,484 bytes with its newline | the member splices the `value` pair as it crossed, and the answer carries no envelope, so the line is fixed |
+| the read's `loop.ask` | 1 MiB with its newline, `LOOP_ASK_LINE_BOUND` | 63,066 bytes of payload | both of its forms stay whole while the rest of the line, the envelope and the newline, takes less than 985,510 bytes |
+| the `read` return on this seam | one message, 64 KiB, section 2.4 | 61,544 bytes | it needs no series |
+
+The bound is a fixed number and not the buffer read at run time: a box whose default is
+smaller loses the tee by the rule that already stands for any distillate.
+
+**A burst of writes can lose the tee on a healthy member, and this version states it as
+a limit.** The tee never waits (`weaver-trace-Spec` section 11), and a write reaches no
+SPU, so a loop that sends four writes at the bound back to back puts about 252,000 bytes
+on the socket while the member may still be landing the first, and a write whose
+`loop.ask` paths an operator elected puts its value there twice. Where that fills the
+buffer, the write whose feed met it answers `false`, the tee is lost, and every later
+distillate and the run's save point with it, as for any distillate the member has not
+read. **A `read` between writes drains the socket**: the member answers asks in the
+order they arrive, after every distillate before them, so the read's answer means the
+member has taken every write before it. Whether the write port should wait for the
+member itself, which would put the member's pace on the pass, is left to a later
+version.
+
+### 2.3 What the seam does not carry
+
+`Ports` offers more than the seat. None of these crosses, and an ask naming one is a
+break:
+
+- `seed`. The system prompt enters state through admin's `seed` verb, in a run under
+  the `Seeding` binding that raises no gate and runs no loop (`weaver-harness-Spec`
+  section 6.1, `weaver-admin-Spec`).
+- `elide` and `replay`.
+- `classify` and `score`, which the seat does not offer (backlog B9).
+- The stop directive, which the harness hears and which halts the pass.
+- The tool rounds, which run inside each decode and are never shown to the loop: each
+  round generates, recovers the calls, executes them through the gate and feeds the
+  results back, bounded per decode. Showing a round to the loop is the tool-round debt
+  of 2026-11-11, still later.
+- The wind-down turn of a graceful unload, which is the harness's own and never reaches
+  the loop.
+
+### 2.4 Frames past the envelope: the segment series
+
+One message on the pair holds at most `MAX_ENVELOPE_BYTES`, 64 KiB (`wire.rs`:34). A
+frame whose serialized form is longer crosses as the segment series of
+`weaver-types-Spec` section 4.4, in either direction: one preamble `{"segments": N,
+"bytes": M}`, then exactly N slices of at most 64 KiB whose concatenation is the M bytes
+of the frame. The preamble is known by its missing `kind`. M must exceed 64 KiB and must
+not exceed `DECODE_MESSAGE_BOUND`, 8 MiB (`wire.rs`:42). N must be exactly M divided by
+64 KiB, rounded up. **A series is contiguous:** its sender sends nothing between the
+preamble and the last slice. Each slice is read and sent under the bound of section 5. A
+preamble that breaks a rule, a slice that does not come in time, or slices that total
+other than M is a break.
+
+**Which frames need it.** A `return` of `recall`, `shape` or `decode` can, since the
+state seam reads an answer line of up to 1 MiB (`state.rs`:64) and a generation's text
+has no bound of this seam's, and so can a `decode` ask, which carries a re-entry and the
+turn's text, and an `end` whose reply carries text. A `write` ask and a `read` return
+never do: the bound on a written value keeps each within one message (section 2.2). **A
+`pass` frame never does.** Its text is the decoded member of a gate line of at most
+49,041 bytes (`weaver-gate` `relay.rs`:51), and `serde_json` writes the shortest escape
+for every character, so no text re-encodes longer than it arrived. Encoding the worst
+lines (text of `U+0001`, of `"`, of a four-byte character, and of ASCII, each at the
+largest length the line bound takes) gives `pass` frames of 49,079 to 49,083 bytes with
+the pass number at 2^64 - 1. The relay still sends any frame over 64 KiB as a series, so
+the rule has no exception.
+
+**The harness's side.** The series' writer is the segmenting function over bytes that
+takes the send as a closure, which `send_decode` (`channel.rs`) calls, and the
+reassembler is `reassemble_if_series`, over bytes. The relay supplies its own send and
+receive, which wait under the pass's deadline.
+
+## 3. Ordering and the state table
+
+**The relay answers asks one at a time, in arrival order, and counts nothing
+outstanding.** Since it answers each ask before it reads the next, it holds no ask
+outstanding at any read, and cannot see how many the loop has sent ahead. The limit of
+four outstanding asks (ruling 2 of 2026-11-11) and the rule that `end` and `refuse` go
+with no other ask outstanding are the loop's, kept by the board client and tested there.
+A later relay that batches may enforce them, without a new version.
+
+**At most 64 asks in a pass**, the constant `LOOP_PASS_ASKS`, `end` counted. The relay
+counts the asks of the open pass, and the 65th is a break.
+
+### 3.1 The relay's states
+
+| State | Meaning |
+| --- | --- |
+| `Unannounced` | the relay is being made and has not read the `hello` |
+| `Idle` | between passes, no turn open |
+| `Open(N, a, d)` | pass N is open, its turn's bracket open, it has asked `a` times and decoded `d` times, and nothing has halted it |
+| `Halted(N, a, d, r)` | pass N is open and halted for the reason `r` of 2.2: no generation runs in it again, and its close is `r`'s |
+| `Broken` | the seam broke, terminal for the load |
+
+**The `hello` is read when the relay is made, before any pass.** Making the relay reads
+the `hello` under its own bound of section 5, and gives either a relay that is `Idle` or
+an error. The harness is never handed a relay that is `Unannounced`. **A failed `hello`
+refuses the load**, as a loop folder that fails its check does: the worker kills and
+reaps the loop at once and the load rolls back (`weaver-harness-Spec` section 2.5).
+
+### 3.2 Events, by state
+
+"Opens the turn" is `turn.started` with the pass's text as its request, authored before
+the `pass` frame is sent. "Closes the turn" is `turn.closed`, authored before the entry
+returns, with the close the row names. Where `Open` and `Halted` behave alike the row
+names both.
+
+| State | Event | Caused by | Next state | The relay does |
+| --- | --- | --- | --- | --- |
+| `Unannounced` | a `hello` with the version and the digest it was given | loop | `Idle` | the making succeeds |
+| `Unannounced` | any other frame, end of file, a failed read, or no frame within the bound | loop | none | the making fails, naming the reason |
+| `Idle` | the harness calls the entry, and a look at the socket without waiting finds nothing | harness | `Open(N+1, 0, 0)` | opens the turn, sends `pass` |
+| `Idle` | the harness calls the entry, and the look finds a frame or end of file | loop | `Broken` | opens no turn, answers `Err(ChannelLost)` |
+| `Open` or `Halted` | an `ask` of rows 1 to 3, 5, 6, 8 or 9 for pass N, a tag unused in it, `a` < 64 | loop | the same state, `a+1` | calls the row's `Ports` method, authors `loop.ask`, sends `return` |
+| `Open(N, a, d)` | an `ask` of row 4 (`flush`), as above | loop | `Open(N, a+1, d)` | calls `flush(keep)`, authors `loop.ask`, sends `return` |
+| `Halted(N, a, d, r)` | an `ask` of row 4, as above | loop | `Halted(N, a+1, d, r)` | asks the seat nothing, authors `loop.ask` with `null`, sends `return` `null` |
+| `Open(N, a, d)` | an `ask` of row 7 (`decode`), as above, and the seat completes it | loop | `Open(N, a+1, d+1)` | calls `decode`, authors `loop.ask`, sends the generation |
+| `Open(N, a, d)` | an `ask` of row 7, as above, and the seat does not complete it | loop, harness or an organ | `Halted(N, a+1, d+1, r)` | authors `loop.ask`, sends the halt |
+| `Halted(N, a, d, r)` | an `ask` of row 7, as above | loop | `Halted(N, a+1, d+1, r)` | runs no generation, authors `loop.ask`, sends the halt `r` |
+| `Open(N, a, d)` | the operator's stop directive, or a forced unload, heard while the relay waits on the loop | harness | `Halted(N, a, d, r)`, `r` the directive or the unload | nothing to the loop; the next decode returns the halt |
+| `Open(N, a, d)` | an `end` for pass N with a reply of 2.2's form, `a` < 64 | loop | `Idle` | closes the turn `Clean` with the reply; the dialer receives the reply, or `ended` where it is `null` |
+| `Halted(N, a, d, r)` | an `end` for pass N, as above | loop | `Idle` | closes the turn with `r`'s close; the reply is not delivered |
+| `Open(N, a, d)` | a `refuse` for pass N | loop | `Idle` | closes the turn `Stopped { reason: loop }`; the dialer receives the stopped close |
+| `Halted(N, a, d, r)` | a `refuse` for pass N | loop | `Idle` | closes the turn with `r`'s close |
+| `Open` or `Halted` | any frame section 4 names a break | loop | `Broken` | authors the break's `fault`, closes the turn (below), answers `Err(ChannelLost)` |
+| `Open` or `Halted` | the pass's bound expires, in a read or in a send | loop | `Broken` | as a break |
+| `Open` or `Halted` | the `loop.ask` of an answered ask, or the `state.write` of a `write`, cannot be authored | harness | `Broken` | sends the loop nothing more, closes the turn with the pass's halt (authoring nothing over a latched record), answers `Err(ChannelLost)`; no `fault`, the loop having broken nothing |
+| `Open` or `Halted` | end of file, a failed read, or a failed or unfinished send | loop | `Broken` | as a break |
+| `Broken` | the harness calls the entry | harness | `Broken` | opens no turn, sends nothing, answers `Err(ChannelLost)` at once |
+
+**A broken pass's close.** The harness authors a `fault` event of the case
+`loop_broken`, carrying the reason line of section 4, then closes the turn `Stopped {
+reason: loop }`, or with `r`'s close where the pass had halted. So a refused turn and a
+broken one share their close's reason and are told apart by the fault before it. A
+record that has latched authors neither, as at every close (`weaver-harness-Spec`
+section 4).
+
+**The look before a pass.** A frame the loop sends while the relay is `Idle` stands on
+the socket when the next pass opens, and the look finds it, whatever pass it names. A
+frame the loop sends after the look and before it reads the `pass` cannot be told apart
+from an ask of the new pass: where it names pass N+1 it is taken as one, and nothing in
+the record tells it apart. The loop cannot know the new pass's text before it reads
+`pass`.
+
+**A held graceful leave halts nothing.** The turn in flight finishes what it can without
+further input (`weaver-admin-Spec` section 3, S4): the pass stays `Open`, the loop may
+decode and end it as it chooses, and only the leave's bound passing, a join or a force
+halts it as `"unload"`. **A decode whose tool round the leave cuts answers its
+generation so far**, the generation that asked the call, with `cut` `"unload"` in its
+answer and in its `loop.ask`: a call out waits on outside input, so the leave
+interrupts it and runs no further round, and the loop decides what the pass does next.
+
+**A halted pass still writes and reads.** A `write` reaches the record and the tee and
+a `read` the state member, and neither reaches the SPU, so a pass the directive or an
+unload halted answers them as an open pass does, and a loop that was stopped may record
+why. Where the pass halted `"lost"` on a latched record,
+the write's `state.write` cannot be authored, and the pass breaks by the row above.
+
+### 3.3 Invariants
+
+1. At most one pass is open, and passes are numbered 1, 2, 3 with no gap.
+2. **Every pass opens one turn and closes it once.** `turn.started` lands before the
+   `pass` frame is sent, `turn.closed` lands before the entry returns, and every event
+   the pass authors falls between them.
+3. Every `return` answers one `ask` of the open pass, once, in the order the asks
+   arrived.
+4. A pass holds at most 64 asks, and no tag twice.
+5. A pass ends at exactly one of `end`, `refuse` and a break of section 4, which leaves
+   the relay `Broken`. After `end` or `refuse` the relay reads nothing more of that pass,
+   and any frame of it that follows is found by the next pass's look or read.
+6. **At most one reply reaches the dialer per pass, at its close,** and none where the
+   pass halted or broke.
+7. **A halted pass runs no generation and asks the seat nothing that reaches the SPU.**
+   Its close is its halt's, whatever the loop asks.
+8. The relay calls no `Ports` method outside section 2.2, and calls each listed method
+   with the arguments the ask carried.
+9. Every event in the record is the harness's. Each answered ask authors exactly one
+   `loop.ask` beside what its `Ports` call authors, a `write` its one `state.write`
+   before it, and the close records `end` and `refuse`.
+10. `Broken` is terminal for the load. Nothing respawns the loop, and the agent has no
+    supervisor.
+11. **The entry's result keeps service except where the seam is lost.** A pass closed
+    `Clean`, or stopped by the loop, the directive or the unload, answers the turn's
+    outcome. A pass halted `"refused"`, `"faulted"` or `"unlicensed"` answers that error
+    as the seat raised it, and each keeps service as a refused, faulted or unlicensed
+    turn does. A pass halted `"lost"`, and every break, answers `Err(ChannelLost)`.
+
+## 4. Failure
+
+**A loop that refuses keeps service.** `refuse` is the loop's own failure close: the
+runner sends it where the wires failed before ending their pass (section 7). The turn
+closes `Stopped { reason: loop }`, the dialer receives the stopped close naming it, the
+relay is `Idle`, and the next turn opens the next pass, on the operator's answer of
+2026-12-02 to the survey's first choice.
+
+**A loop that breaks this contract, dies, or stays silent past the bound is
+`Err(TurnError::ChannelLost)` from the entry, its turn closed as section 3.2 says.** The
+harness then does what it does with that error (`lifecycle.rs`): where no organ hung up,
+service ends and the worker exits (`bin/worker/main.rs`). Where an organ died in the
+turn, the lifecycle table meets the death. There is no new state and no new row in the
+lifecycle table (the Planner's ruling of 2026-11-25, point 1).
+
+The breaks the relay observes, each named in one line on the worker's standard error as
+the relay meets it, and the same line in the `loop_broken` fault's reason:
+
+- A message that does not parse as JSON, or is not an object.
+- A member named twice in one object.
+- A frame with no `kind` that is not exactly the preamble, or a series that breaks 2.4.
+- An unknown `kind`, or a `pass` or `return` from the loop.
+- A member outside its kind's, a member missing, or a member of the wrong type, the
+  arguments `recall`, `decode` and `end` carry either way included.
+- An integer outside 0 to 2^64 - 1, or written with a sign, a fraction or an exponent, a
+  temperature out of section 2's form, or a lone surrogate in a string.
+- A `hello` with another version or another digest, a frame before the `hello`, or a
+  second `hello`.
+- A frame standing on the socket when a pass opens.
+- A frame naming a pass other than the open one.
+- A tag used twice in one pass, or a 65th ask in one pass.
+- An ask outside the closed list of 2.2, a delta outside its form, a sampling object
+  outside its form or range, an adapter that is neither `null` nor a string of 1 to
+  255 bytes, a reply outside its form or naming no generation of the pass, or a key or a
+  written value outside its form, the value's spelling past 61,440 bytes included.
+- The pass's bound expiring in a read or a send.
+- End of file, a failed read, or a send that fails or does not finish.
+
+## 5. The bounds
+
+**A pass gives the loop 10 seconds of its own time.** The relay's waits on the socket in
+one pass, reads and sends together, the slices of a series included, are summed, and the
+pass breaks when the sum passes 10 seconds. The harness's time inside a `Ports` call,
+a decode's generations and tool rounds among them, is not the loop's and is not counted.
+A loop that stops reading in the middle of a segmented `return`, or a slice that never
+comes, meets the bound like silence does.
+
+**The `hello` has its own 10 seconds**, from the moment the relay's making begins.
+
+**A stop or an unload never waits on the loop to be heard.** While the relay waits on
+the loop it also waits on the verb connection, as a decode's streaming wait does, so a
+stop directive or a forced unload halts the pass when it arrives. The loop then has what
+remains of its 10 seconds to end the pass, and its close is the halt's. 10 seconds is
+the Planner's ruling of 2026-11-25, to be measured against the slowest node a January
+loop holds. The constants are `LOOP_PASS_BOUND_MS`, 10,000, and `LOOP_PASS_ASKS`, 64,
+beside `LOWER_BOUND_MS` in `weaver-types` `wire.rs`.
+
+## 6. Identity
+
+Identity is a program's check over two records of one wire file, two arms driven by one
+script: the record a wire file writes is a function of what crossed the socket in its
+passes, and of nothing else the arms do not share.
+
+**The arms' starting state.** Each arm starts from an agent made fresh by the same
+steps, under the same name and the same declarations, with nothing in its state and the
+same wire file laid, and runs the same script of loads, turns and unloads. Neither arm
+is a second load of the other's agent, so the two shapes hold the same runs and each
+load's lineage names its own arm's save points. Each arm mints its own run identifiers,
+so "the same runs" means the same runs under the names step 3 gives them.
+
+**What the script drives.** Each path of the wire file under test at least once. For
+the default loop (section 8): a first turn with nothing seated, a later turn, pressure
+with its flush and recall, a first turn on a later load with earlier runs (the
+continuity line), and a first turn with a prompt seated.
+
+**The comparison** is over parsed values, each event's canonical line parsed as JSON,
+event by event. Two values are the same where they are of one JSON type and equal: a
+boolean never equals a number, an integer never equals a float, and `0.0` is not `-0.0`,
+while an object's members in another order are the same object. The two records are
+identical when they hold the same events, in the same order, with the same values, after
+exactly these three steps and no others, and under the digest rule that follows them:
+
+1. Every envelope's `wall_ms` and `monotonic_ns` are set aside, and so are the values
+   of each `model.measurement`'s `payload.timings.prefill_ns` and
+   `payload.timings.decode_ns`, whose presence is still compared.
+   The clocks differ between any two runs, and the two timings are elapsed times as the
+   clocks are, taken by the SPU (`weaver-spu` `decoder/session.rs`) and rendered into
+   every measurement (`main.rs`). These four and no others: a timing added to the record
+   later fails the comparison until this step names it.
+2. Each arm's load events' `composer` is checked to hold the wires' form with the laid
+   wire file's digest, then set aside.
+3. In each arm, every identifier the arm minted is replaced by a name wherever it
+   stands whole in the record, by one rule and not a list of members. **The arm mints**
+   its runs and its save points: every value of an envelope's `run`, and of a
+   `save_point` event's `save_point` and `name`. **Wherever it stands** is every string
+   of every event, envelope and payload, as the whole string or inside a longer one: a
+   lineage, a reset's `prior_run`, a recall's `returned`, a `shape` or `recall` answer a
+   `loop.ask` records, a decode's delta in its arguments and in its `model.request`, a
+   reply, and any member added later, with no step naming it. The names are given in
+   the order the identifiers first appear, events in record order and each event's
+   members in canonical order, `M1M` for the first met, `M2M` for the next new one,
+   the same identifier always by the same name, and a longer identifier is replaced
+   before any it contains. **`M` is a marker no literal text can match**: the script
+   chooses one character that stands nowhere in either arm's record before renaming,
+   uses it in both arms, and opens and closes every name with it. Where every character
+   stands somewhere in the two records, so none is free, the test fails as unmeasured,
+   saying that no marker was free, and compares nothing. A renamed string then
+   reads back one way only, as its literal text and its names in order, so no text an
+   arm wrote becomes a name and no two different texts compare equal after renaming,
+   even where a name meets literal text. The renamed arms are then compared, so wherever they are
+   equal the map between the two arms' identifiers is one to one. The envelope's
+   `session` is the declaration's, the same in both arms, and is compared as it stands.
+
+**An identifier inside a digest cannot be renamed.** A digest is compared as it stands:
+`value_sha256` and `value_bytes`, `arguments_sha256` and `arguments_bytes`
+(`weaver-trace-Spec` section 3), each entry of the identity recall's `seated`, the laid
+wire file's and the declaration's digests. A save point's `save_point` is a digest too,
+but the arm minted it, and step 3 renames it. **A digest whose two arms' values differ
+fails the test as unmeasured, naming the event**, never as a difference, since the
+script cannot tell an identifier inside it from a difference in what it covers. A
+`shape` or `recall` answer past the line bound is always such a digest, since it holds
+the arm's run identifiers, so the script keeps those answers within the bound. Where a
+model event differs as well, the generation clause below reports it first. **A written
+value is never a digest while its `loop.ask` line leaves the envelope the room section
+2.2 states**, about 985,000 bytes: its bound keeps it whole on the `state.write`, in the
+`loop.ask` of the write and in that of every read that returns it, so step 3 reaches an
+identifier inside it as it reaches any string, and no step is added for it. An envelope
+past that room digests it, and the digest rule above holds for it as for any value.
+
+The declaration's digest is not set aside. The election of the loop does not live in the
+declaration, so both arms load the same declarations and each digest is equal.
+
+**The record's identity does not cover the saved image.** A save point's `save_point` is
+the digest of its file, and its `name` carries a stamp that holds the clock
+(`weaver-state` `save_point.rs`), so the renaming of step 3 is right and hides the
+image's bytes.
+
+**Generation must repeat for the arms to agree.** The record holds the model's output
+and `model.field`'s probabilities as `f32`, equal only where generation repeats bit for
+bit. Where the two arms differ in a model event, the test reports that generation did
+not repeat, and does not report the wire file as unlike itself. **A generation whose
+request held an identifier step 3 renamed** had a different input in each arm, since the
+model read the identifier as it stood: where it differs, the test fails as unmeasured,
+naming the event, and reports neither.
+
+**Two timing paths are outside the comparison, read by three marks.**
+
+- The `RecorderCommitPressure` fault reads the recorder's queue depth at the turn's end,
+  which depends on the writer's timing. The script keeps each session short of the
+  high-water mark (`weaver-trace` `writer.rs`, 768 queued records). The worker's log
+  reads the same mark a second way: its queue line names the peak the trace queue
+  reached and the mark, and a peak at or past the mark is the third mark of an unclean
+  arm.
+- The state seam's answer bound of 2 seconds (`state.rs`:27). A late `recall` or `shape`
+  answers `null` and changes the delta.
+
+Every arm must hold none of the three: no pressure fault, no queue peak at its mark in the
+worker's log, and no answer the state seam timed out. A timed-out answer retires the state
+seam, and the unload records the member as `unconfirmed`. An arm that holds one is run
+again, at most three times, and then the test fails.
+
+A difference outside the three steps and the digest rule is a failure of the test,
+never a field to add after the fact. Adding a step or a field is a change of this contract.
+
+## 7. What each party supplies and guarantees
+
+- **The harness** answers every listed ask by the listed `Ports` call, authors what that
+  call authors and the ask's `loop.ask`, opens and closes each pass's turn, delivers at
+  most one reply at the close, keeps the bounds, and refuses every break it observes. It
+  holds no opinion of the loop's content and decides nothing of when a turn ends.
+- **The loop** holds nothing between passes, and asks for what it needs. A node is a
+  pure function of what crossed the socket in its pass: no clock, no randomness, no
+  file, no network, no state kept between passes (the rulings of 2026-11-11, section
+  6.3, items 4 and 5). A set of strings has no fixed order between two loads, since each
+  process seeds its string hashing, so a node that iterates over one is not the same
+  function of its pass in the next load. The board client keeps at most four asks
+  outstanding, sends `end` and `refuse` with no other ask outstanding, sends at most one
+  `end` per pass, and names in a reply only a decode of its pass that returned a
+  generation. It checks each frame it would send by the rules of sections 2 and 3, and
+  sends none that breaks them.
+- **The board's `turn` helper** keeps a loop of one decode short: `board.turn(delta,
+  sampling=None, adapter=None)` asks `decode`, then ends the pass with the reply `{"decode": n}` where
+  it returned a generation, or with no reply where it returned a halt, and returns
+  nothing, the pass being ended. A wire file written against version 1's `turn` keeps
+  its shape through it.
+- **The board's `write`**, `board.write(key, value)`, asks `write` and returns its
+  `true` or `false`. It checks the key, the value's form and the spelling's bound by
+  the rules of section 2.2 before it sends, measuring the spelling it sends, which is
+  the spelling the relay measures.
+- **The board's `read`**, `board.read(key)`, asks `read` and returns its value: `None`
+  where the member did not answer, and otherwise the found flag and the value parsed.
+- **The runner** reads the wire file once, hashes those bytes, compiles from them and
+  not from the path, checks the grammar below, sends the `hello`, and calls
+  `on_turn(board, text)` once per pass. Where `on_turn` fails before its pass ends (it
+  raises anything, it exits, it returns with its pass open, or the board refuses a frame
+  of its), the runner reads the returns of any asks outstanding and refuses that pass.
+  Where `on_turn` raises after its `end` or `refuse` is sent, the pass stands as it
+  ended, and nothing more is sent. The runner and the relay stand ready for the next
+  pass, which the harness opens with the next turn, a refused pass keeping service. The
+  harness's breach is told by what the board met (a frame the harness sent that breaks
+  the contract, its end closed inside a segment series, or the end gone inside a pass),
+  and never by what `on_turn` raised. Then the runner exits 1, whatever the wires did
+  after. At the harness's end of file between passes it exits 0.
+- **A limit of the interpreter's** (`RecursionError`, `MemoryError`) met while the board
+  parses a return loses no frame. The board keeps the frame's bytes before it parses
+  them. A limit met in a wire file's wait is raised to the wires as it is, and the
+  runner's refusal reads the kept bytes again at its own depth, where a limit is the
+  frame's own and a breach.
+
+**What the runner says.** Every line the runner writes on its standard error is one JSON
+object in ASCII, `{"loop": <word>, "pass": <n>, "reason": <text>}`, `pass` present where
+a pass is open. A reason past 1024 characters is cut there and ends
+` ... (cut at 1024 of <n> characters)`: a refused or raised line's reason is the wire
+file's own exception text, and the worker holds and logs every line. The words:
+
+- `start`: the runner ends before its `hello`, exit 1 (exit 2 for a wrong count of
+  arguments). The reasons:
+  - an interpreter older than Python 3.12, named with its version
+  - the file unreadable, or not UTF-8
+  - the grammar below, naming the line
+  - a file `compile` refuses after the parse took it (a `break` outside a loop), naming
+    the line
+  - descriptor 3 not the loop's end of a socket pair (closed, or not a socket)
+  - the hello that cannot be sent, the harness's end gone
+  - a file nested past the interpreter's limits: "the wire file nests past the
+    interpreter's limits".
+- `refused`: a pass the runner refused, with what `on_turn` raised.
+- `raised`: `on_turn` raised after its pass ended.
+- `unrefused`: a pass the runner could not refuse, exit 1.
+- `broken`: the harness broke the contract, exit 1.
+- `end`: the harness's end of file, exit 0, carrying `passes`, `ended` and `refused`:
+  the passes served, those ended by `end`, and those ended by `refuse`, the wires' own
+  refusals among them.
+
+A line that cannot be written is let go: the pass is refused whether or not its line
+was written. The launcher's refusal takes the same form with the word `launch`
+(`weaver-harness-Spec` section 2.5).
+
+**The wire file's grammar, as what is allowed.** One Python 3 module, UTF-8 whatever a
+coding line names, a leading byte-order mark dropped. At the top level it holds only:
+
+- a docstring.
+- the imports `import weaver_board`, `import json` and `import re`, each whole, with no
+  alias and no other module.
+- constants, a name assigned once to a literal: a scalar, or a tuple whose elements are
+  scalars or such tuples, nested to any depth (the operator's answer of 2026-12-02 to the
+  survey's eighth choice). A scalar is a string, an integer, a float, `True`, `False` or
+  `None`. An integer or a float may carry one leading minus. Nothing else carries a
+  sign: no plus, no second minus, no minus over `True` or `False`. A rule table is
+  written as a tuple of tuples, and every kind a constant may be is immutable, so
+  nothing a pass reads can be changed by another (section 6.3 item 5 of 2026-11-11).
+- function definitions, with no decorator.
+
+It defines `on_turn(board, text)`. No name it assigns, defines or takes as an argument
+begins with two underscores. Inside a function there is no `global`, no `nonlocal`, no
+import, no class, no name among `open`, `exec`, `eval`, `compile`, `__import__`,
+`input`, `globals`, `locals`, `vars`, `getattr`, `setattr`, `delattr`, `hash` and `id`,
+no type parameter, no name beginning with two underscores, no attribute name beginning
+with an underscore, no assignment to an attribute or deletion of one, no assignment or
+deletion by subscript into an attribute, and no default argument that is not a literal
+of the kinds a constant may be. Anything else is refused before the file runs, naming
+the line.
+
+**The check helps the author. It is not the boundary.** A syntax check cannot hold a
+determined program. The three modules a wire file may import reach the rest of the
+standard library by attribute (`json.codecs.builtins.open`, for one), so the grammar
+keeps no wire file from a file, from a socket, or from state kept between passes.
+Keeping the rulings of 2026-11-11 is the author's work. The launcher's walls (the
+account, no-new-privs, the limits, the filter with no new socket, Landlock read-only)
+are what hold the loop.
+
+## 8. The default loop and the loop library
+
+Every agent is laid with the product's default loop, `loop-runner/default-wires.py`
+(`weaver-harness-Spec` section 1). On the operator's rulings of 2026-12-02 it is **the
+one-line loop**, a verification that the agent, its loop and its gate run: each pass
+calls `board.turn` with the turn's request alone, one `user` message whose text is the
+request unchanged, so it asks one decode with the load's sampling and adapter, and ends
+with that decode as its reply, or with no reply where the decode halted. It asks
+nothing else. Its prompt is the one state holds, and an agent with nothing seated runs
+with none. **The default loop never flushes** (ruling 16 of the operator's design of
+2026-12-02): its context fills, and the close says so (`weaver-gate-world-contract`
+section 3).
+
+Its behaviour is held by `crates/weaver-harness/tests/default_loop.rs`, which runs it
+behind the relay against a scripted seat and compares every ask in order, its arguments
+and the delta's bytes with the fixture `tests/fixtures/default-loop-expected.json`,
+recorded from the one-line loop when it became the default. Changing the fixture
+changes what the default loop is held to.
+
+**The loop library** holds example loops beside the runner, under
+`loop-runner/library/`. No install lays them, and an operator gives one to an agent as
+its wire file through admin's `install-loop` (`weaver-admin-Spec` section 4). Its first
+is the
+**context-keeping loop**, `library/context-keeping.py`: the loop that was compiled into
+the worker until the Python loop's act removed it, and the default until the one-line
+loop replaced it, with the pressure flush, the recall's re-entry, the continuity line
+and `SYSTEM_PROMPT`. The same test runs it against the fixture
+`tests/fixtures/context-keeping-expected.json`, that loop's one record, its
+turn-context election's cases and its ask removed and its turn read as a decode and an
+end. The points below are what that fixture's inputs reach, and every fixed sentence.
+
+**The fixed text, byte for byte.** Each block is one string, with no newline at its end
+unless one is written as `\n`.
+
+```text
+SYSTEM_PROMPT
+You are a careful assistant. Answer from what you know, say plainly when you do not know, and keep answers as short as the question allows.
+
+the re-entry's opening sentence
+The working context was reset to stay within its limit. Recent conversation, restored from the session's record:
+
+the sentence for an unreachable record, its first character a newline
+\n(The record could not be reached: continue from the request alone.)
+
+the continuity sentence, {prior} and {turns} as decimal integers
+Continuity: this session held {prior} earlier {runs_word} with {turns} completed {turns_word} before this one. The conversation content of those runs is not in your context.
+
+the words and joins
+run | runs | turn | turns | user | assistant | ": " | " ..." | "\n" | "\n\n"
+```
+
+**The asks:**
+
+- `seated` is asked first.
+- `keep` is 0 in both flushes, and the recall asks `last_turns` 4, `RECALL_TURNS`.
+- `first_turn` is asked. `fullness` is asked only on a later turn. A
+  `null` fullness is no pressure. Under pressure the flush is asked and its answer
+  ignored, then the recall. `shape` is asked only on a first turn with nothing seated.
+- **Each pass ends through `board.turn(delta)`**: one decode with the load's sampling
+  and adapter, and the reply is that decode, or none where it halted.
+
+**Pressure** is `capacity > 0` and `resident * 5 >= capacity * 4`, each product
+saturating at 2^64 - 1 as Rust's `saturating_mul` does. Python's integers do not
+saturate, so the wires clamp both products (resident 2^62 against capacity 2^63 is
+pressure in Rust and not in plain Python).
+
+**The delta**, in this order, each message one text block:
+
+1. The opening, role `system`, only where the turn is first and nothing is seated.
+   Its text is `SYSTEM_PROMPT`, or `SYSTEM_PROMPT`, `"\n\n"` and the
+   continuity line where there is one.
+2. The re-entry, role `system`, only under pressure.
+3. The request, role `user`, its text the turn's text unchanged.
+
+**The re-entry:** `SYSTEM_PROMPT` and `"\n\n"` only where nothing is seated, then the
+opening sentence. A `null` recall appends the unreachable sentence and nothing after
+it. Otherwise each quoted line follows as `"\n"`, the speaker, `": "` and the kept text.
+
+**The quoting:**
+
+- Only `message.user` and `message.assistant` are quoted, as `user` and `assistant`.
+  Every other kind is skipped.
+- A recalled event with no pair keyed `content` is skipped. Where several are, the first
+  is read.
+- One budget of 600 bytes, `QUOTE_BOUND`, is shared across the whole recall.
+- `content` is parsed as JSON as `serde_json::from_str::<Value>` parses it at the locked
+  version, 1.0.151, with the feature `float_roundtrip`. A text it refuses yields no
+  line. Python's `json` module takes more, and each of these is an input of the test:
+  `NaN`, `Infinity` and `-Infinity`, a lone surrogate escape, a number past the range
+  of a double (serde refuses it), and nesting 128 levels deep (serde counts down from
+  128 and refuses at 0, so 127 levels parse and 128 do not).
+- **The one known difference.** serde_json's `raw_value` reads an object whose first
+  member is named `$serde_json::private::RawValue` as that member's string parsed as a
+  fresh document, its nesting counted afresh. The wires stay plain and read such an
+  object as an object. No text a user types makes a member's name, so no pass reaches
+  it, and a test pins each side.
+- A value that is not a list yields no line. An element that is not an object, or has no
+  string `text`, is skipped.
+- The budget is checked before each block, and a block met at a budget of 0 is skipped.
+- Words split on the Unicode `White_Space` property, Rust's `split_whitespace`. Python's
+  `str.split()` also splits on U+001C to U+001F, which Rust keeps inside a word.
+- A word's cost is its length in UTF-8 bytes, not in characters.
+- The budget counts the words and not the single spaces that join them.
+- A word longer than what is left sets the budget to 0, appends `" ..."` with its own
+  leading space, and ends the block. A block whose first word is too long is the line `"
+  ..."`.
+- A word exactly as long as what is left is kept, and the next word, if any, then
+  appends `" ..."`.
+- A block of whitespace alone, or an empty `text`, yields an empty line, so the
+  speaker's label stands alone.
+
+**The continuity line:** a `null` shape is no line. The earlier runs are all but the
+last, and there is no line where the shape holds fewer than two runs. Each earlier run
+contributes its first `turn.closed` count, or 0. The two counts take `run` or `runs` and
+`turn` or `turns` by whether each is exactly 1. The sum is taken modulo 2^64, as the
+release build of the loop the fixture was recorded from wrapped it, and the test's
+inputs hold no sum past 2^64 - 1.
+
+**The crossing.** Each string crosses the relay as the same Unicode text. A recalled
+pair's value reaches the wires as the member's string, so the bytes the wires parse are
+the bytes serde wrote.
+
+## 9. Vocabulary
+
+- **Pass:** one call of the entry, one turn, from `pass` to `end`, `refuse` or a break.
+- **Wire:** one `ask` and its `return`, under one tag. The harness sees wires and
+  nothing else.
+- **Decode:** one ask of row 7: the model's answer to a delta, its tool rounds inside
+  it, returned to the loop and delivered to no one until the loop names it in a reply.
+- **Reply:** what the dialer receives at the pass's close, named by `end`.
+- **Write:** one ask of `write`: a keyed value put into state through the record, its
+  `state.write` crossing the tee whole.
+- **Read:** one ask of `read`: the newest value written under a key, asked of the state
+  member.
+- **Halt:** a decode the seat did not complete, after which the pass runs no
+  generation and its close is the halt's.
+- **Node:** a Python function in the wire file that makes asks. `on_turn(board, text)`
+  is the root node, called once per pass.
+- **Board:** the loop's handle on its end of the pair, through which every wire runs.
+- **Relay:** the harness's function that answers the entry by the loop.
+
+## 10. What this document changes elsewhere
+
+Version 2 lands with these, in the same act:
+
+- `weaver-gate-world-contract` section 2 (the seeding line retired) and section 3 (the
+  `ended` close, the loop's stopped close).
+- `weaver-harness-Spec` section 6.1: the bracket per pass, the decode port, the halt,
+  and the seeding through the `Seeding` run with no generation.
+- `weaver-trace-Spec` section 3 and `weaver-trace-PRD` section 3.1: `loop.ask`,
+  `flush`'s `keep`, `turn.started`'s request, the clean close's reply, `StopReason`'s
+  `loop`, the `loop_broken` fault, and `flush` and `recall` inside a pass carrying its
+  turn.
+- `weaver-agent-PRD` sections 5.5 and 9: the loop is the laid wire file, with no
+  compiled loop, and its install is no longer parked. Section 6.1: no work prompt
+  enters through admin, and the system prompt enters through admin's `seed`.
+- `weaver-types-Spec` section 4: `FaultCase::LoopBroken`.
+- `weaver-spu-Spec` section 6 and the adapter amendment (ADP-7): the declared set and
+  the switch per generation, and `model.request` naming the adapter each generation ran
+  under. These land with the SPU's own acts, after this one, and until they do only
+  `null` decodes.
+- `weaver-harness-spu-decode-contract`: flush and elision valid between generations,
+  a pass's decodes included.
+- `weaver-harness-PRD`, `weaver-state-PRD`, `weaver-internal-PRD`,
+  `weaver-admin-harness-contract` and `Loops/basic-inference-loop.md`: the compiled loop
+  retired, and the loop ending the pass.
+- `Loops/diagnostic-replay-loop.md` section 1: the loop an agent serves under.
+- The turn-context election retires and context management is the loop's (the
+  operator's ruling of 2026-12-02): `weaver-types-Spec` sections 2 and 4,
+  `weaver-harness-Spec` section 6.1, `weaver-trace-Spec` section 3,
+  `weaver-admin-harness-contract`, `Loops/diagnostic-replay-loop.md` and the runbook's
+  `--turn-context`. Version 2 has no `turn_context` ask, and the default loop never
+  flushes. The ask and its port went with version 2's relay. Loop 0's cut, the parse
+  and the enter's member still read the election, and go with a later code act.
+
+Version 3 lands with these, in the same act:
+
+- `weaver-trace-PRD` sections 3.1 and 11, and `weaver-trace-Spec` sections 3, 10 and
+  11: the `state.write` kind, its payload, `STATE_WRITE_VALUE_BOUND`, and its floor on
+  the tee.
+- `weaver-harness-trace-contract` section 3: the two kinds the loop's asks author.
+- `weaver-harness-state-contract` section 2: the `state.write` distillate sent whatever
+  the election.
+- `weaver-harness-state-contract` sections 2 and 3, `weaver-state-PRD` section 4 and
+  `weaver-state-Spec` sections 4 and 5: the `read` ask, its answer and the member's
+  query.
+- `weaver-harness-Spec` section 6: the write port and the read port.
+- In its code act, after this one: the runner's and the relay's version constants, the
+  board's `write` and `read`, the relay's two rows, the two ports, the kind, the floor in
+  `distill` and the member's ask.
+
+Each code act that makes a sentence of version 2 or 3 true lists, in its pull request's
+body, the standing sentences it changes (the Planner's ruling of 2026-11-25, point 11).

@@ -66,6 +66,7 @@
 //! Today's panes, where the wire file and Read back stand, are one plain
 //! link away at `loop_page::PANES_PATH`.
 
+use super::claude_conversation::{ConversationView, Entry};
 use askama::Template;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
@@ -93,8 +94,6 @@ pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.
 pub const PROMPT_LINK: &str = "Read the system prompt and the save points";
 /// **The system prompt as State's panel says it**: read in the box.
 pub const PROMPT_IN_THE_BOX: &str = "read in Build's System prompt box, from the agent";
-/// Why Claude Code's tab holds no form for a person without the admin grant.
-pub const STRIP_NOT_ADMIN: &str = "Claude Code's strip is for a person holding the admin grant.";
 /// What Claude Code's tab says where the switch is off.
 pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
 /// Why Talk to the agent's tab holds no composer: the agent's gate-con is
@@ -526,9 +525,21 @@ struct Strip {
     /// The shared-conversation note, beside the composer where it stands.
     shared: Option<&'static str>,
     wait: u64,
-    message_bound: usize,
     /// The composer's tie to the selection, where the composer stands.
     tie: Option<Tie>,
+    /// **The agent's conversation with Claude Code** (child 5c), drawn
+    /// from the store where the switch is on.
+    conversation: ConversationView,
+    /// Whether the person writes to it: the admin grant.
+    writes: bool,
+    /// The line a reader without the admin grant reads under the log.
+    read_only: &'static str,
+    no_turn: &'static str,
+    earlier_said: &'static str,
+    /// The composer's message field, rendered.
+    composer: String,
+    /// The development line's post, made by the column's load.
+    mode: &'static str,
 }
 
 impl Strip {
@@ -542,6 +553,7 @@ impl Strip {
         admin: bool,
         turns: &Turns,
         tie: Option<Tie>,
+        conversation: ConversationView,
     ) -> Strip {
         let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
         // The selection kept: a part where the query names one, else an
@@ -562,18 +574,18 @@ impl Strip {
             talk: tab_of(query) == Some("talk"),
             claude_href,
             talk_href,
-            said: if !on {
-                Some(STRIP_OFF)
-            } else if !admin {
-                Some(STRIP_NOT_ADMIN)
-            } else {
-                None
-            },
+            said: (!on).then_some(STRIP_OFF),
             shared: (talk_said.is_none() && turns.shared).then_some(TALK_SHARED),
             talk_said,
             wait: turns.wait,
-            message_bound: crate::claude::run::MESSAGE_BOUND,
             tie: if on && admin { tie } else { None },
+            conversation,
+            writes: on && admin,
+            read_only: super::claude_conversation::READ_ONLY,
+            no_turn: super::claude_conversation::NO_TURN_YET,
+            earlier_said: super::claude_conversation::EARLIER,
+            composer: super::claude_conversation::Composer::field(false),
+            mode: super::claude_conversation::MODE,
         }
     }
 }
@@ -672,6 +684,21 @@ pub(crate) async fn page(
         Err(e) => return fault(e),
     };
     let operator = roles.iter().any(|r| r == "operator");
+    // **The agent's conversation with Claude Code** (child 5c), from the
+    // store alone: a page's load asks weaver-claude nothing, and a page
+    // showing Talk reads none of it.
+    let conversation = if seams.cfg.claude_code && tab_of(query.as_deref()) != Some("talk") {
+        match store.claude_transcript(&session.person_id, &id).await {
+            Ok(Some(transcript)) => match ConversationView::of(&agent, transcript, admin) {
+                Ok(view) => view,
+                Err(e) => return fault(e),
+            },
+            Ok(None) => return not_found(),
+            Err(e) => return fault(e),
+        }
+    } else {
+        ConversationView::default()
+    };
     let reload = reload_view(operator, &granted, &row);
     // **Apply**, today's Install by the same conditions, of the saved head.
     let (install, _) = super::loop_install::views(
@@ -1080,6 +1107,7 @@ pub(crate) async fn page(
             admin,
             &turns,
             tie,
+            conversation,
         ),
         rows,
         objects_said,

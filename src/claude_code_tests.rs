@@ -102,7 +102,7 @@ fn wire_test_answers(_line: &str) -> String {
         .into()
 }
 
-fn policy() -> gate::Policy {
+pub(crate) fn policy() -> gate::Policy {
     gate::Policy {
         origin: Some(ORIGIN.to_owned()),
         idle: Duration::from_secs(3600),
@@ -112,11 +112,11 @@ fn policy() -> gate::Policy {
     }
 }
 
-struct Rig {
-    fresh: Fresh,
-    web: axum::Router,
-    claude: Fake,
-    wire_test: Fake,
+pub(crate) struct Rig {
+    pub(crate) fresh: Fresh,
+    pub(crate) web: axum::Router,
+    pub(crate) claude: Fake,
+    pub(crate) wire_test: Fake,
 }
 
 async fn rig() -> Option<Rig> {
@@ -131,20 +131,20 @@ async fn rig() -> Option<Rig> {
 }
 
 impl Rig {
-    fn store(&self) -> &Store {
+    pub(crate) fn store(&self) -> &Store {
         &self.fresh.store
     }
 
     /// The app with Claude Code's surface over the two fakes, as the
     /// server mounts it where the switch is on.
-    fn surface(&self) -> axum::Router {
+    pub(crate) fn surface(&self) -> axum::Router {
         self.mounted(Some(routes(Seams {
             policy: policy(),
             client: Client::new(self.claude.socket.clone(), self.wire_test.socket.clone()),
         })))
     }
 
-    fn mounted(&self, claude_code: Option<axum::Router<Store>>) -> axum::Router {
+    pub(crate) fn mounted(&self, claude_code: Option<axum::Router<Store>>) -> axum::Router {
         let instrument = match claude_code {
             Some(routes) => crate::surfaces::script_policy(routes),
             None => axum::Router::new(),
@@ -155,7 +155,7 @@ impl Rig {
         ))
     }
 
-    async fn admin(&self, name: &str) -> (String, String) {
+    pub(crate) async fn admin(&self, name: &str) -> (String, String) {
         admin(&self.web, self.store(), &mut authenticator(), name).await
     }
 
@@ -193,7 +193,11 @@ impl Rig {
 }
 
 /// An ask's JSON posted under a session's cookie.
-async fn ask(app: &axum::Router, body: &str, session: &str) -> (StatusCode, HeaderMap, String) {
+pub(crate) async fn ask(
+    app: &axum::Router,
+    body: &str,
+    session: &str,
+) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
         .method("POST")
         .uri(ASK_PATH)

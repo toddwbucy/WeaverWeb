@@ -39,6 +39,31 @@ pub const HARNESS_SHA256: &str = "4b0602a9c892d4028fa7d818f431a628f6881e1f4db0e2
 pub const LOOP_FRAMES_SHA256: &str =
     "8df83ed4623a512bd110ee80a25d8f1fb94f92e2827c7d447252b89474d3626f";
 
+/// **The loop contract's text**: WeaverAgent's
+/// `docs/crates/contracts/weaver-harness-loop-contract.md`, version 3
+/// (`weaver-loop/3`), byte for byte at `cffb87ef` (its git blob
+/// `fc73cdee`), which Claude Code reads in the reference folder. The
+/// tester never lays it.
+pub const CONTRACT: &[u8] = include_bytes!("../../tests/fixtures/weaver-harness-loop-contract.md");
+/// Its name in the reference folder.
+pub const CONTRACT_NAME: &str = "weaver-harness-loop-contract.md";
+/// Its pin.
+pub const CONTRACT_SHA256: &str =
+    "10ded9256f867a3d003daefa40317cf1d96798f0b26317e40cd6f5979c8cc6c3";
+
+/// **The reference folder** in a run's folder (Spec 2.16): read-only
+/// copies of the board, the stand-in and the contract, for Claude Code to
+/// read, laid again from these constants before every run. Each binary
+/// carries the same constants, so the copies equal what the tester lays
+/// beside a draft, and the tester never reads them.
+pub const REFERENCE_DIR: &str = "reference";
+/// The reference folder's files, by name, bytes and pin.
+pub const REFERENCE: [(&str, &[u8], &str); 3] = [
+    (BOARD_NAME, BOARD, BOARD_SHA256),
+    (HARNESS_NAME, HARNESS, HARNESS_SHA256),
+    (CONTRACT_NAME, CONTRACT, CONTRACT_SHA256),
+];
+
 /// The two, by the name each takes beside a draft, its bytes and its pin.
 pub const FIXTURES: [(&str, &[u8], &str); 2] = [
     (BOARD_NAME, BOARD, BOARD_SHA256),
@@ -52,7 +77,7 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 /// **Each fixture against its pin**, the first that differs named.
 pub fn verify() -> Result<(), String> {
-    for (name, bytes, pin) in FIXTURES {
+    for (name, bytes, pin) in REFERENCE {
         let found = sha256(bytes);
         if found != pin {
             return Err(format!(

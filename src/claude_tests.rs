@@ -16,8 +16,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::watch;
 
-use crate::claude::asks::{Answer, RunState};
-use crate::claude::config::ClaudeConfig;
+use crate::claude::asks::{Answer, Credential, RunState};
+use crate::claude::config::{ClaudeConfig, Tools};
 use crate::claude::credential::{self, Kind, Outcome, Status, Store, Stored};
 use crate::claude::run::{self, Bounds, STAND_IN_MARK};
 use crate::claude::service::{self, Service};
@@ -28,7 +28,7 @@ use crate::claude::service::{self, Service};
 const STAND_IN: &str = r#"#!/bin/sh
 d=__BIN__
 export -p > "$d/env.out"
-printf '%s\n' "$@" > "$d/args.out"
+printf '%s\0' "$@" > "$d/args.out"
 mode=$(/usr/bin/cat "$d/mode")
 case "$mode" in
   write)
@@ -57,6 +57,32 @@ case "$mode" in
     /bin/sh -c 'trap "" TERM; exec /usr/bin/sleep 600' &
     echo $! > "$d/sleep.pid"
     wait
+    exit 0 ;;
+  stream)
+    /usr/bin/cat > "$d/stdin.out"
+    pwd > "$d/cwd.out"
+    id=; prev=
+    for a in "$@"; do
+      if [ "$prev" = "--session-id" ]; then id=$a; fi
+      prev=$a
+    done
+    if [ -n "$id" ]; then
+      /usr/bin/mkdir -p "$CLAUDE_CONFIG_DIR/projects/-drafts"
+      : > "$CLAUDE_CONFIG_DIR/projects/-drafts/$id.jsonl"
+    fi
+    printf '{"type":"system","subtype":"init"}\n'
+    printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Drafting."}]}}\n'
+    printf 'not json\n'
+    printf '{"pad":"'; /usr/bin/head -c 300000 /dev/zero | /usr/bin/tr '\0' a; printf '"}\n'
+    printf '\n'
+    printf 'print("ok")\n' > wire.py
+    printf '{"type":"result","subtype":"success","is_error":false}\n'
+    exit 0 ;;
+  big)
+    /usr/bin/cat > "$d/stdin.out"
+    for i in 1 2 3 4 5 6; do
+      printf '{"type":"assistant","pad":"'; /usr/bin/head -c 204800 /dev/zero | /usr/bin/tr '\0' a; printf '"}\n'
+    done
     exit 0 ;;
   fail) exit 3 ;;
   ok) exit 0 ;;
@@ -129,6 +155,7 @@ impl Rig {
             path: bin.to_str().unwrap().to_owned(),
             api_base: api_base.unwrap_or_else(|| "http://127.0.0.1:9/".to_owned()),
             check_model: crate::claude::config::CHECK_MODEL.to_owned(),
+            tools: crate::claude::config::Tools::default(),
         };
         edit(&mut cfg);
         cfg.checked().unwrap();
@@ -227,9 +254,10 @@ impl Rig {
     }
 
     fn args(&self) -> Vec<String> {
+        // One NUL after each argument: the app prompt holds newlines.
         std::fs::read_to_string(self.bin.join("args.out"))
             .unwrap()
-            .lines()
+            .split_terminator('\0')
             .map(str::to_owned)
             .collect()
     }
@@ -276,9 +304,14 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
     };
     assert_eq!((state, exit), (RunState::Done, Some(0)));
     assert_eq!(
-        prompt_sha256.as_deref(),
-        Some(sha256(crate::claude::run::RUN_PROMPT.as_bytes()).as_str()),
-        "the run names the digest of the prompt it ran under"
+        prompt_sha256,
+        Some(crate::claude::run::prompt_sha256()),
+        "the run names the digest of the prompts it ran under"
+    );
+    assert_ne!(
+        crate::claude::run::prompt_sha256(),
+        sha256(crate::claude::run::RUN_PROMPT.as_bytes()),
+        "the digest takes the app prompt in"
     );
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].path, "wire.py");
@@ -291,19 +324,24 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         std::fs::read_to_string(rig.bin.join("stdin.out")).unwrap(),
         "Draft the wire.\n\n--- file ctx.txt ---\nthe context file\n\n\n--- note ---\na note"
     );
-    assert_eq!(
-        rig.args(),
-        run::RUN_ARGS
-            .iter()
-            .map(|a| (*a).to_owned())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(rig.args(), run::run_args(Tools::Contained, None));
     let args = rig.args();
     safe(&args);
-    assert_eq!(after(&args, "--tools"), "Read,Edit,Write");
-    assert_eq!(after(&args, "--allowedTools"), "Edit(./**),Write(./**)");
+    // **The run carries the app prompt**, whole, as its flag's argument.
+    assert_eq!(
+        after(&args, "--append-system-prompt"),
+        crate::claude::run::APP_PROMPT
+    );
+    assert!(crate::claude::run::APP_PROMPT.contains("# Where you are and why"));
+    assert_eq!(after(&args, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert_eq!(
+        after(&args, "--allowedTools"),
+        "Read(./**),Edit(./**),Write(./**)"
+    );
     let denied = after(&args, "--disallowedTools");
     for each in [
+        "Edit(./reference/**)",
+        "Write(./reference/**)",
         "mcp__*",
         "Edit(./.claude/**)",
         "Write(./.claude/**)",
@@ -317,6 +355,84 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         assert!(denied.split(',').any(|d| d == each), "{each} in {denied}");
     }
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+}
+
+/// **The reference folder is laid before every run and never a draft**:
+/// a run's folder holds read-only copies of the board, the stand-in and the
+/// contract, each its constant; a copy changed since is written again
+/// before the next run; the copies are not among the files a run wrote;
+/// and a link where the folder stands refuses the send.
+///
+/// Perturbations (measured 2026-12-05): lay nothing, and the copies are not
+/// there; write a copy only where it is missing, and the changed stand-in
+/// stands at the run; leave a matching copy's mode, and the writable copy
+/// stays writable.
+#[tokio::test]
+async fn the_reference_folder_is_laid_before_every_run_and_never_a_draft() {
+    use crate::claude::fixtures::{HARNESS, HARNESS_NAME, REFERENCE, REFERENCE_DIR};
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("write", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-run-key", Utc::now());
+    let reference = rig.drafts.join(REFERENCE_DIR);
+    std::fs::create_dir(&reference).unwrap();
+    std::fs::write(reference.join(HARNESS_NAME), "changed\n").unwrap();
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    let Answer::Run { files, .. } = rig.ended(&run).await else {
+        panic!("not a run");
+    };
+    assert_eq!(
+        files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["wire.py"],
+        "the copies are no draft"
+    );
+    for (name, bytes, _) in REFERENCE {
+        let at = reference.join(name);
+        assert_eq!(std::fs::read(&at).unwrap(), bytes, "{name}");
+        let mode = std::fs::metadata(&at).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o444, "{name}");
+    }
+    assert_eq!(
+        std::fs::read(reference.join(HARNESS_NAME)).unwrap(),
+        HARNESS
+    );
+    // **A copy that holds its bytes but was made writable is read-only
+    // again** before the next run, and no staging copy is left.
+    std::fs::set_permissions(
+        reference.join(HARNESS_NAME),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    let mode = std::fs::metadata(reference.join(HARNESS_NAME))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o444);
+    let mut names: Vec<_> = std::fs::read_dir(&reference)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    let mut pinned: Vec<_> = REFERENCE.iter().map(|(n, _, _)| (*n).to_owned()).collect();
+    pinned.sort();
+    assert_eq!(names, pinned, "the folder holds the copies alone");
+    std::fs::remove_dir_all(&reference).unwrap();
+    let outside = rig.state.join("elsewhere");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &reference).unwrap();
+    let refused = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    assert!(
+        matches!(&refused, Answer::Refused { word, .. } if word == "unreadable"),
+        "{refused:?}"
+    );
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
 }
 
 /// The argument after `flag`.
@@ -379,8 +495,11 @@ async fn the_childs_environment_holds_one_credential_and_nothing_inherited() {
     assert!(
         matches!(
             set,
-            Answer::Credential(Status::Set {
-                kind: Kind::OauthToken,
+            Answer::Credential(Credential {
+                status: Status::Set {
+                    kind: Kind::OauthToken,
+                    ..
+                },
                 ..
             })
         ),
@@ -412,6 +531,15 @@ async fn a_second_send_is_busy_and_a_stop_ends_the_whole_group() {
         .ask(serde_json::json!({"ask": "send", "message": "m"}))
         .await;
     assert_eq!(refused(&second), "busy");
+    // A send continuing a session whose file is not written yet is said
+    // busy, never a session lost.
+    let continuing = rig
+        .ask(serde_json::json!({
+            "ask": "send", "message": "m", "agent": AGENT,
+            "session": SESSION, "continues": true,
+        }))
+        .await;
+    assert_eq!(refused(&continuing), "busy");
     let pid = sleeping(&rig).await;
     let stopped = rig
         .ask(serde_json::json!({"ask": "stop", "run": run}))
@@ -492,8 +620,9 @@ async fn what_a_run_wrote_is_listed_without_following_a_link() {
         "the stand-in wrote through the link"
     );
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(paths, ["sub/y", "wire.py"]);
-    assert_eq!(files[0].sha256.as_deref(), Some(sha256(b"y\n").as_str()));
+    // The files at the folder's root are answered first.
+    assert_eq!(paths, ["wire.py", "sub/y"]);
+    assert_eq!(files[1].sha256.as_deref(), Some(sha256(b"y\n").as_str()));
 }
 
 /// **A process of the group that ignores `SIGTERM` ends with a stop**, its
@@ -638,7 +767,13 @@ async fn a_cut_writes_copy_is_swept_at_start_and_at_clear() {
         .ask(serde_json::json!({"ask": "credential_clear"}))
         .await;
     assert!(
-        matches!(cleared, Answer::Credential(Status::NotSet)),
+        matches!(
+            cleared,
+            Answer::Credential(Credential {
+                status: Status::NotSet,
+                ..
+            })
+        ),
         "{cleared:?}"
     );
     assert!(
@@ -895,7 +1030,13 @@ async fn the_credential_is_one_its_files_own_and_its_value_in_no_answer() {
         .ask(serde_json::json!({"ask": "credential_clear"}))
         .await;
     assert!(
-        matches!(cleared, Answer::Credential(Status::NotSet)),
+        matches!(
+            cleared,
+            Answer::Credential(Credential {
+                status: Status::NotSet,
+                ..
+            })
+        ),
         "{cleared:?}"
     );
     assert!(!file.exists());
@@ -906,7 +1047,13 @@ async fn the_credential_is_one_its_files_own_and_its_value_in_no_answer() {
         .ask(serde_json::json!({"ask": "credential_status"}))
         .await;
     assert!(
-        matches!(unreadable, Answer::Credential(Status::Unreadable { .. })),
+        matches!(
+            unreadable,
+            Answer::Credential(Credential {
+                status: Status::Unreadable { .. },
+                ..
+            })
+        ),
         "{unreadable:?}"
     );
     let send = rig
@@ -959,8 +1106,11 @@ async fn fake_api() -> (String, Seen) {
 
 fn checked(answer: &Answer) -> Outcome {
     match answer {
-        Answer::Credential(Status::Set {
-            check: Some(check), ..
+        Answer::Credential(Credential {
+            status: Status::Set {
+                check: Some(check), ..
+            },
+            ..
         }) => check.outcome,
         other => panic!("not checked: {other:?}"),
     }
@@ -1017,7 +1167,13 @@ async fn an_api_keys_check_is_a_token_count_and_its_outcome_is_kept() {
         .ask(serde_json::json!({"ask": "credential_check"}))
         .await;
     assert!(
-        matches!(unset, Answer::Credential(Status::NotSet)),
+        matches!(
+            unset,
+            Answer::Credential(Credential {
+                status: Status::NotSet,
+                ..
+            })
+        ),
         "{unset:?}"
     );
 }
@@ -1062,7 +1218,10 @@ async fn a_token_warns_from_eleven_months() {
     let rig = Rig::new("write", 0, short(), None).await;
     let eleven = Utc::now().checked_sub_months(Months::new(11)).unwrap();
     let warn = |answer: Answer| match answer {
-        Answer::Credential(Status::Set { warn, .. }) => warn,
+        Answer::Credential(Credential {
+            status: Status::Set { warn, .. },
+            ..
+        }) => warn,
         other => panic!("{other:?}"),
     };
     // A week either side: adding eleven months clamps a day past the end of
@@ -1265,6 +1424,7 @@ fn the_api_base_is_https_but_for_loopback_under_test() {
         path: "/a/bin".into(),
         api_base: base.to_owned(),
         check_model: crate::claude::config::CHECK_MODEL.to_owned(),
+        tools: crate::claude::config::Tools::default(),
     };
     for refused in [
         "http://api.example/",
@@ -1280,5 +1440,414 @@ fn the_api_base_is_https_but_for_loopback_under_test() {
         "http://[::1]:8/",
     ] {
         assert!(cfg(taken).checked().is_ok(), "{taken}");
+    }
+}
+
+/// An agent's identity, of its shape.
+const AGENT: &str = "ag-0123456789abcdef";
+/// A session's identity, of its shape.
+const SESSION: &str = "0b5e2f4c-9d1a-4e7b-8c3f-6a2d1e0f9b47";
+
+/// The run's answer at `since`: its events, the next `since` and the count
+/// let go.
+async fn events_at(rig: &Rig, run: &str, since: u64) -> (Vec<serde_json::Value>, u64, u64) {
+    match rig
+        .ask(serde_json::json!({"ask": "run", "run": run, "since": since}))
+        .await
+    {
+        Answer::Run {
+            events,
+            events_next,
+            events_dropped,
+            ..
+        } => (events, events_next, events_dropped),
+        other => panic!("not a run: {other:?}"),
+    }
+}
+
+/// **A turn of a conversation** (Spec 2.16 and 8.4): it runs in the
+/// agent's own drafts folder, made at its first send, under the session's
+/// identity, with Claude Code's stream read as its events; `run` answers
+/// the events after `since`, and a line past its bound or not a JSON object
+/// is counted as let go and never kept.
+#[tokio::test]
+async fn a_turn_runs_in_the_agents_folder_and_answers_its_events_after_since() {
+    let rig = Rig::new("stream", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-turn-key", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({
+            "ask": "send",
+            "message": "Draft the wire.",
+            "agent": AGENT,
+            "session": SESSION,
+        }))
+        .await;
+    let Answer::Run { state, files, .. } = rig.ended(&run).await else {
+        panic!("not a run");
+    };
+    assert_eq!(state, RunState::Done);
+    let folder = rig.drafts.join(AGENT);
+    assert_eq!(
+        std::fs::read_to_string(rig.bin.join("cwd.out"))
+            .unwrap()
+            .trim(),
+        folder.to_str().unwrap(),
+        "the turn runs in the agent's folder"
+    );
+    assert_eq!(
+        files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["wire.py"],
+        "what the turn wrote is named in the agent's folder"
+    );
+    assert!(folder.join("wire.py").is_file());
+    assert!(!rig.drafts.join("wire.py").exists());
+    let args = rig.args();
+    safe(&args);
+    assert_eq!(after(&args, "--output-format"), "stream-json");
+    assert!(args.iter().any(|a| a == "--verbose"), "{args:?}");
+    assert_eq!(after(&args, "--session-id"), SESSION);
+    assert!(!args.iter().any(|a| a == "--resume"), "{args:?}");
+    assert_eq!(
+        args,
+        run::run_args(Tools::Contained, Some(run::Session::Begin(SESSION)))
+    );
+
+    let (events, next, dropped) = events_at(&rig, &run, 0).await;
+    let types: Vec<_> = events
+        .iter()
+        .map(|e| e["type"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(types, ["system", "assistant", "result"], "{events:?}");
+    assert_eq!(
+        events[1]["message"]["content"][0]["text"], "Drafting.",
+        "an event is kept as the stream wrote it"
+    );
+    assert_eq!(
+        (next, dropped),
+        (3, 2),
+        "a line not JSON and one past the bound"
+    );
+    let (events, next, _) = events_at(&rig, &run, 2).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "result");
+    assert_eq!(next, 3);
+    let (events, next, _) = events_at(&rig, &run, 99).await;
+    assert!(events.is_empty());
+    assert_eq!(next, 3, "a since past the events answers none");
+}
+
+/// **A stream yielding the reads it is given**, one a poll, so a test
+/// says where a read ends.
+struct Reads(std::collections::VecDeque<Vec<u8>>);
+
+impl tokio::io::AsyncRead for Reads {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if let Some(read) = self.0.pop_front() {
+            assert!(
+                read.len() <= buf.remaining(),
+                "a read past the reader's buffer"
+            );
+            buf.put_slice(&read);
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// **A line is kept only as a JSON object within its bound** (Spec 8.4):
+/// a line of exactly `EVENT_LINE_BOUND` bytes is kept; one that passes it
+/// in the read holding its newline is let go, as is one that passes it
+/// before; a JSON value that is not an object is let go; each let go is
+/// counted, and the next line is read whole.
+///
+/// Perturbations (measured 2026-12-05): keep any JSON value, and the
+/// number is kept; drop the bound at the newline, and the line passing it
+/// in its last read is kept.
+#[tokio::test]
+async fn a_line_is_kept_only_as_a_json_object_within_its_bound() {
+    let bound = run::EVENT_LINE_BOUND;
+    let object = |len: usize| {
+        let mut line = b"{\"p\":\"".to_vec();
+        line.resize(len - 2, b'a');
+        line.extend_from_slice(b"\"}");
+        line
+    };
+    let at_bound = object(bound);
+    let past = object(bound + 100);
+    // Each line in reads of at most 60,000 bytes, its newline in the last.
+    // The line past its bound stays under it until that last read, so only
+    // the bound at the newline sees it.
+    let mut reads: Vec<Vec<u8>> = at_bound.chunks(60_000).map(<[u8]>::to_vec).collect();
+    reads.last_mut().unwrap().push(b'\n');
+    let (head, tail) = past.split_at(past.len() - 300);
+    reads.extend(head.chunks(60_000).map(<[u8]>::to_vec));
+    let mut last = tail.to_vec();
+    last.extend_from_slice(b"\n42\n{\"type\":\"result\"}\n");
+    reads.push(last);
+    let (events, dropped) = run::events_read(Reads(reads.into())).await;
+    assert_eq!(events.len(), 2, "{dropped}");
+    assert_eq!(events[0]["p"].as_str().map(str::len), Some(bound - 8));
+    assert_eq!(events[1]["type"], "result");
+    assert_eq!(dropped, 2, "the line past its bound and the number");
+}
+
+/// **One answer carries at most 1 MiB of events past the first**, and the
+/// next `since` takes the rest, so an answer stays within the client's line.
+#[tokio::test]
+async fn a_runs_events_are_answered_a_mebibyte_at_a_time() {
+    let rig = Rig::new("big", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-big-key", Utc::now());
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m"}))
+        .await;
+    rig.ended(&run).await;
+    let (events, next, dropped) = events_at(&rig, &run, 0).await;
+    assert_eq!((events.len(), next, dropped), (5, 5, 0));
+    let (events, next, _) = events_at(&rig, &run, next).await;
+    assert_eq!((events.len(), next), (1, 6));
+}
+
+/// **The next turn resumes the session Claude Code holds**; a session named
+/// as continuing that Claude Code no longer holds is refused `session_lost`
+/// and nothing runs, and one named as new is begun under its identity. A
+/// search past the folders it walks is refused `unreadable`, never
+/// `session_lost`.
+#[tokio::test]
+async fn the_next_turn_resumes_and_a_lost_session_is_refused() {
+    let rig = Rig::new("stream", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-resume-key", Utc::now());
+    let turn = |continues: bool| {
+        serde_json::json!({
+            "ask": "send",
+            "message": "Next.",
+            "agent": AGENT,
+            "session": SESSION,
+            "continues": continues,
+        })
+    };
+    let first = rig.sent(turn(false)).await;
+    rig.ended(&first).await;
+    let next = rig.sent(turn(true)).await;
+    rig.ended(&next).await;
+    let args = rig.args();
+    assert_eq!(after(&args, "--resume"), SESSION);
+    assert!(!args.iter().any(|a| a == "--session-id"), "{args:?}");
+
+    let kept = rig
+        .state
+        .join(run::CONFIG_DIR)
+        .join(run::SESSIONS_DIR)
+        .join("-drafts")
+        .join(format!("{SESSION}.jsonl"));
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::remove_file(rig.bin.join("args.out")).unwrap();
+    let lost = rig.ask(turn(true)).await;
+    assert_eq!(refused(&lost), "session_lost");
+    assert!(!rig.bin.join("args.out").exists(), "nothing ran");
+
+    let begun = rig.sent(turn(false)).await;
+    rig.ended(&begun).await;
+    assert_eq!(after(&rig.args(), "--session-id"), SESSION);
+
+    // **A search that cannot say the session is absent says so**: past
+    // the folders it walks, never `session_lost`.
+    std::fs::remove_file(&kept).unwrap();
+    let sessions = rig.state.join(run::CONFIG_DIR).join(run::SESSIONS_DIR);
+    for n in 0..run::SESSION_FOLDERS {
+        std::fs::create_dir(sessions.join(format!("-p{n}"))).unwrap();
+    }
+    let unknown = rig.ask(turn(true)).await;
+    assert_eq!(refused(&unknown), "unreadable");
+}
+
+/// **A session's identity is the one value of an ask on the command line**,
+/// and only in a UUID's hyphenated lowercase form: any other is refused
+/// `malformed` before anything runs.
+#[tokio::test]
+async fn a_session_not_of_its_shape_is_refused_before_any_run() {
+    let rig = Rig::new("stream", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-shape-key", Utc::now());
+    for session in [
+        "0B5E2F4C-9D1A-4E7B-8C3F-6A2D1E0F9B47",
+        "{0b5e2f4c-9d1a-4e7b-8c3f-6a2d1e0f9b47}",
+        "0b5e2f4c9d1a4e7b8c3f6a2d1e0f9b47",
+        "urn:uuid:0b5e2f4c-9d1a-4e7b-8c3f-6a2d1e0f9b47",
+        "--dangerously-skip-permissions",
+        "",
+    ] {
+        let answer = rig
+            .ask(serde_json::json!({
+                "ask": "send", "message": "m", "session": session,
+            }))
+            .await;
+        assert_eq!(refused(&answer), "malformed", "{session}");
+    }
+    assert!(!rig.bin.join("args.out").exists(), "nothing ran");
+    assert!(run::is_session(SESSION));
+}
+
+/// **The agent's folder** is named by an agent's identity alone, never
+/// followed where a link stands, and read by `read` and `missing` for that
+/// agent: a file of one folder is not found in another.
+#[tokio::test]
+async fn the_agents_folder_is_its_own_and_never_a_link() {
+    let rig = Rig::new("stream", 0, short(), None).await;
+    rig.stored(Kind::ApiKey, "sk-folder-key", Utc::now());
+    for agent in [
+        "ag-0123",
+        "../state",
+        "ag-0123456789ABCDEF",
+        "x/ag-0123456789abcdef",
+    ] {
+        let answer = rig
+            .ask(serde_json::json!({"ask": "send", "message": "m", "agent": agent}))
+            .await;
+        assert_eq!(refused(&answer), "malformed", "{agent}");
+    }
+    let unmade = rig
+        .ask(serde_json::json!({"ask": "read", "path": "wire.py", "agent": AGENT}))
+        .await;
+    assert_eq!(refused(&unmade), "not_found", "a read makes no folder");
+    assert!(
+        matches!(&unmade, Answer::Refused { message, .. } if message == crate::claude::drafts::NOT_IN_AGENT_FOLDER),
+        "{unmade:?}"
+    );
+    assert!(!rig.drafts.join(AGENT).exists());
+
+    let run = rig
+        .sent(serde_json::json!({"ask": "send", "message": "m", "agent": AGENT}))
+        .await;
+    rig.ended(&run).await;
+    match rig
+        .ask(serde_json::json!({"ask": "read", "path": "wire.py", "agent": AGENT}))
+        .await
+    {
+        Answer::File { size, .. } => assert_eq!(size, 12),
+        other => panic!("not read: {other:?}"),
+    }
+    let elsewhere = rig
+        .ask(serde_json::json!({"ask": "read", "path": "wire.py"}))
+        .await;
+    assert_eq!(refused(&elsewhere), "not_found");
+    std::fs::write(
+        rig.drafts.join(AGENT).join(run::MISSING_FILE),
+        r#"{"missing":[{"primitive":"board.wait","why":"none"}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        rig.ask(serde_json::json!({"ask": "missing", "agent": AGENT}))
+            .await,
+        Answer::Missing { .. }
+    ));
+    let none = rig.ask(serde_json::json!({"ask": "missing"})).await;
+    assert_eq!(refused(&none), "not_written");
+
+    let linked = "ag-fedcba9876543210";
+    std::os::unix::fs::symlink(&rig.state, rig.drafts.join(linked)).unwrap();
+    std::fs::remove_file(rig.bin.join("args.out")).unwrap();
+    let answer = rig
+        .ask(serde_json::json!({"ask": "send", "message": "m", "agent": linked}))
+        .await;
+    assert_eq!(refused(&answer), "a_link");
+    let answer = rig
+        .ask(serde_json::json!({"ask": "read", "path": "credential.json", "agent": linked}))
+        .await;
+    assert_eq!(refused(&answer), "a_link");
+    assert!(!rig.bin.join("args.out").exists(), "nothing ran");
+}
+
+/// **Development mode differs from contained in the two tool arguments
+/// alone** (Spec 8.4): the built-in tools on an allowed list that holds
+/// commands and never WebFetch, which both modes deny; every other argument
+/// is the same, and the credential's answer names the mode.
+#[tokio::test]
+async fn development_mode_differs_in_the_two_tool_arguments_alone() {
+    let contained = Rig::new("stream", 0, short(), None).await;
+    let open = Rig::with("stream", 0, short(), None, |cfg| {
+        cfg.tools = Tools::Development
+    })
+    .await;
+    let mut argv = Vec::new();
+    for rig in [&contained, &open] {
+        rig.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
+        let run = rig
+            .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION}))
+            .await;
+        rig.ended(&run).await;
+        argv.push(rig.args());
+    }
+    let (c, d) = (&argv[0], &argv[1]);
+    assert_eq!(c.len(), d.len());
+    let differ: Vec<_> = (0..c.len()).filter(|&i| c[i] != d[i]).collect();
+    let at = |flag: &str| c.iter().position(|a| a == flag).unwrap() + 1;
+    assert_eq!(differ, [at("--tools"), at("--allowedTools")], "{c:?} {d:?}");
+    assert_eq!(after(c, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert_eq!(after(d, "--tools"), "default");
+    let allowed = after(d, "--allowedTools");
+    for each in [
+        "Bash",
+        "Read",
+        "Glob",
+        "Grep",
+        "WebSearch",
+        "TodoWrite",
+        "Edit(./**)",
+        "Write(./**)",
+    ] {
+        assert!(allowed.split(',').any(|a| a == each), "{each} in {allowed}");
+    }
+    for args in [c, d] {
+        safe(args);
+        assert!(!after(args, "--allowedTools").contains("WebFetch"));
+        let denied = after(args, "--disallowedTools");
+        assert!(denied.split(',').any(|a| a == "WebFetch"), "{denied}");
+        assert!(denied.split(',').any(|a| a == "mcp__*"), "{denied}");
+        assert_eq!(after(args, "--permission-mode"), "dontAsk");
+    }
+    for (rig, tools) in [(&contained, Tools::Contained), (&open, Tools::Development)] {
+        match rig
+            .ask(serde_json::json!({"ask": "credential_status"}))
+            .await
+        {
+            Answer::Credential(answer) => assert_eq!(answer.tools, tools),
+            other => panic!("not a status: {other:?}"),
+        }
+    }
+    let line = open.raw(r#"{"ask":"credential_status"}"#).await;
+    assert!(line.contains(r#""tools":"development""#), "{line}");
+}
+
+/// **A release ships contained**: a config naming no `tools` is contained,
+/// and a mode not of the two is refused.
+#[test]
+fn a_config_naming_no_tools_is_contained() {
+    let base = r#"
+socket = "/s"
+server_uid = 1
+drafts = "/d"
+state = "/t"
+claude = "/c"
+path = "/p"
+"#;
+    let parsed = |extra: &str| toml::from_str::<ClaudeConfig>(&format!("{base}{extra}"));
+    assert_eq!(parsed("").unwrap().tools, Tools::Contained);
+    assert_eq!(Tools::default(), Tools::Contained);
+    assert_eq!(
+        parsed("tools = \"development\"\n").unwrap().tools,
+        Tools::Development
+    );
+    assert_eq!(
+        parsed("tools = \"contained\"\n").unwrap().tools,
+        Tools::Contained
+    );
+    for refused in [
+        "tools = \"open\"\n",
+        "tools = \"Development\"\n",
+        "tools = true\n",
+    ] {
+        assert!(parsed(refused).is_err(), "{refused}");
     }
 }

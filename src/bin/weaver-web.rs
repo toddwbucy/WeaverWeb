@@ -598,6 +598,20 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         Some(claude_code) => {
             tracing::info!("Claude Code beside the console is on (claude_code)");
             weaver_web::surfaces::claude_code::mark_mounted();
+            // **Every turn with no end is followed again** (Spec 2.16), from
+            // its events already copied.
+            if let Some((claude, wire_test)) = cfg.claude_code_sockets()? {
+                let client = weaver_web::claude::client::Client::new(claude, wire_test);
+                let taken = weaver_web::claude::follow::resume(
+                    &store,
+                    &client,
+                    weaver_web::claude::follow::FOLLOW_EVERY,
+                )
+                .await?;
+                if taken > 0 {
+                    tracing::info!("{taken} of Claude Code's turns with no end are followed again");
+                }
+            }
             instrument.merge(weaver_web::surfaces::script_policy(claude_code))
         }
         None => instrument,

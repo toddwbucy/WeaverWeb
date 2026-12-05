@@ -1,0 +1,806 @@
+//! **An agent's conversation with Claude Code** (`src/store/claude_conversation.rs`,
+//! `src/claude/follow.rs`, the turn in `src/surfaces/claude_code.rs`; Spec
+//! 2.16, migration `0052`): a send naming an agent is a turn of that agent's
+//! one conversation, the session the server's, begun and then continued; the
+//! server follows the turn and copies its events, its end and the follow's
+//! outcome written together; a lost session opens the next; a lost run ends
+//! the turn lost; a server's start takes up a turn with no end; a grant
+//! holder reads the transcript and nobody else learns it exists; every table
+//! is append-only. weaver-claude is a fake at its socket; no test starts a
+//! service or Claude Code.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use serde_json::json;
+
+use crate::claude::client::Client;
+use crate::claude_code_tests::{Fake, Rig, ask};
+use crate::host;
+use crate::passkeys_tests::{app, authenticator, passkeys};
+use crate::store::read::tests::fresh_store;
+use crate::store::{AgentId, Store};
+
+/// How long a test waits for a follow to end its turn.
+const ENDED_WITHIN: Duration = Duration::from_secs(10);
+
+/// **weaver-claude as a fake that runs turns**: each send answered with a
+/// run of its own, unless `refuse_continued` and the send continues a
+/// session; each run's three events answered one a page, the run running
+/// at the first and ended from the second, two events still to be read; or
+/// every run unknown, or every read answered with another kind of answer,
+/// as `runs` says.
+#[derive(Clone)]
+pub(crate) struct Turns {
+    next_run: Arc<AtomicU64>,
+    pub(crate) refuse_continued: Arc<Mutex<bool>>,
+    runs: Arc<Mutex<Runs>>,
+    /// The mode `credential_status` answers.
+    pub(crate) tools: Arc<Mutex<&'static str>>,
+    /// The files an ended run lists.
+    pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
+    /// While set, a run past its first event answers running, with none.
+    pub(crate) hold: Arc<Mutex<bool>>,
+    /// Each run ask's run and `since`, in order.
+    pub(crate) asked: Arc<Mutex<Vec<(String, u64)>>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Runs {
+    Kept,
+    Unknown,
+    Other,
+}
+
+impl Turns {
+    pub(crate) fn new() -> Turns {
+        Turns {
+            next_run: Arc::new(AtomicU64::new(1)),
+            refuse_continued: Arc::new(Mutex::new(false)),
+            runs: Arc::new(Mutex::new(Runs::Kept)),
+            tools: Arc::new(Mutex::new("contained")),
+            files: Arc::new(Mutex::new(vec!["put_turn.py"])),
+            hold: Arc::new(Mutex::new(false)),
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub(crate) fn answer(&self, line: &str) -> String {
+        let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+        match ask["ask"].as_str().unwrap() {
+            "send" => {
+                if ask["continues"] == true && *self.refuse_continued.lock().unwrap() {
+                    return json!({"refused": {"word": "session_lost", "message": "gone"}})
+                        .to_string();
+                }
+                let run = format!("cr-{:016x}", self.next_run.fetch_add(1, Ordering::SeqCst));
+                json!({"sent": {"run": run}}).to_string()
+            }
+            "run" => {
+                let run = ask["run"].as_str().unwrap();
+                let since = ask["since"].as_u64().unwrap_or(0);
+                self.asked.lock().unwrap().push((run.to_owned(), since));
+                match *self.runs.lock().unwrap() {
+                    Runs::Unknown => {
+                        return json!({"refused": {"word": "unknown_run", "message": "none"}})
+                            .to_string();
+                    }
+                    Runs::Other => return json!({"missing": {"missing": []}}).to_string(),
+                    Runs::Kept => {}
+                }
+                let all = [
+                    json!({"type": "system", "subtype": "init"}),
+                    json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Drafting."}]}}),
+                    json!({"type": "result", "subtype": "success"}),
+                ];
+                // One event a page: running at the first, ended from the
+                // second while two are still to be read.
+                let (state, events): (&str, Vec<_>) = match since {
+                    0 => ("running", all[..1].to_vec()),
+                    _ if *self.hold.lock().unwrap() => ("running", Vec::new()),
+                    1 | 2 => ("done", all[since as usize..since as usize + 1].to_vec()),
+                    _ => ("done", Vec::new()),
+                };
+                let next = since + events.len() as u64;
+                json!({"run": {
+                    "run": run, "state": state, "exit": if state == "done" { Some(0) } else { None },
+                    "files": if state == "done" {
+                        self.files
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .map(|path| json!({"path": path, "size": 120, "sha256": "ab"}))
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    },
+                    "events": events, "events_next": next, "events_dropped": 1,
+                }})
+                .to_string()
+            }
+            "credential_status" => json!({"credential": {
+                "state": "not_set", "tools": *self.tools.lock().unwrap(),
+            }})
+            .to_string(),
+            _ => json!({"missing": {"missing": []}}).to_string(),
+        }
+    }
+}
+
+/// A test after a turn that passed, as the follow writes one.
+fn passed_row(draft: &str) -> crate::store::claude_conversation::TestRow {
+    crate::store::claude_conversation::TestRow {
+        draft: draft.to_owned(),
+        state: "passed".to_owned(),
+        exit: Some(0),
+        millis: 12,
+        output: "1 passed\n".to_owned(),
+        output_bytes: 9,
+        said: String::new(),
+    }
+}
+
+/// The rig over a fake weaver-claude that runs turns, with one agent in the
+/// register.
+async fn rigged(turns: &Turns) -> Option<(Rig, AgentId)> {
+    let fresh = fresh_store().await?;
+    let web = app(&fresh.store, Some(passkeys()));
+    let answering = turns.clone();
+    let rig = Rig {
+        fresh,
+        web,
+        claude: Fake::start(move |line| answering.answer(line)).await,
+        wire_test: Fake::start(|_| json!({"missing": {"missing": []}}).to_string()).await,
+    };
+    let agent = agent(rig.store(), "karl").await;
+    Some((rig, agent))
+}
+
+/// An agent in the register, its credentials' fingerprints made up.
+async fn agent(store: &Store, name: &str) -> AgentId {
+    let fingerprint = |seed: &[u8]| crate::link::authority::fingerprint(seed);
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agent (name, box, author, gate_fingerprint, admin_fingerprint, \
+         gate_authority, admin_authority) VALUES ($1, 'box-a', NULL, $2, $3, $3, $3) \
+         RETURNING agent_id",
+    )
+    .bind(name)
+    .bind(fingerprint(name.as_bytes()))
+    .bind(fingerprint(format!("{name}-admin").as_bytes()))
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    id.parse().unwrap()
+}
+
+fn turn(agent: &AgentId, message: &str) -> String {
+    json!({
+        "ask": "send",
+        "message": message,
+        "agent": agent.as_str(),
+        // A session of the client's own, which the server never takes.
+        "session": "00000000-0000-4000-8000-000000000000",
+        "continues": true,
+    })
+    .to_string()
+}
+
+/// The sends weaver-claude was given, as JSON.
+fn sends(rig: &Rig) -> Vec<serde_json::Value> {
+    rig.claude
+        .seen()
+        .iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|ask| ask["ask"] == "send")
+        .collect()
+}
+
+/// Wait until `count` turns have ended.
+pub(crate) async fn ended(store: &Store, count: i64) {
+    let waited = tokio::time::timeout(ENDED_WITHIN, async {
+        loop {
+            let ended: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn_end")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+            if ended >= count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        waited.is_ok(),
+        "{count} turns did not end within {ENDED_WITHIN:?}"
+    );
+}
+
+/// The follow's records of a turn: its first's principal and action, and
+/// its outcome.
+async fn follow_records(store: &Store, turn: &str) -> (String, String, Option<String>) {
+    let (principal, action): (String, String) = sqlx::query_as(
+        "SELECT principal, action FROM audit WHERE target_kind = 'turn' AND target_id = $1 \
+         AND answers IS NULL",
+    )
+    .bind(turn)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    let outcome: Option<String> = sqlx::query_scalar(
+        "SELECT outcome FROM audit WHERE target_kind = 'turn' AND target_id = $1 \
+         AND answers IS NOT NULL",
+    )
+    .bind(turn)
+    .fetch_optional(&store.pool)
+    .await
+    .unwrap();
+    (principal, action, outcome)
+}
+
+/// **A send naming an agent is a turn of its one conversation** (Spec
+/// 2.16): the session is the server's, never the client's, begun at the
+/// first turn and continued at the second; the server follows each turn,
+/// copies its events once each under weaver-claude's count, and writes its
+/// end with the follow's `ok` outcome, the server the follow's principal.
+///
+/// Perturbations (measured 2026-12-05): fill in no session, and the first
+/// send carries none; keep a send's own session, and the loose send carries
+/// it; continue every send, and the first continues; write the end at the
+/// run's end with events still to be read, and the last two are missing.
+#[tokio::test]
+async fn a_send_naming_an_agent_is_a_turn_and_its_events_are_copied() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let surface = rig.surface();
+    let (status, _, body) = ask(&surface, &turn(&karl, "Draft the wire."), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), 1).await;
+    let (status, _, body) = ask(&surface, &turn(&karl, "Now its test."), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), 2).await;
+    // A send naming no agent is no turn, and the session it carries is
+    // never sent.
+    let loose = json!({
+        "ask": "send", "message": "loose",
+        "session": "00000000-0000-4000-8000-000000000000", "continues": true,
+    });
+    let (status, _, body) = ask(&surface, &loose.to_string(), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let sent = sends(&rig);
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2]["session"], json!(null), "{}", sent[2]);
+    assert_eq!(sent[2]["continues"], json!(null), "{}", sent[2]);
+    let ours: String =
+        sqlx::query_scalar("SELECT session_id::text FROM claude_session WHERE ordinal = 1")
+            .fetch_one(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(sent[0]["session"], ours.as_str(), "the server's session");
+    assert_eq!(sent[1]["session"], ours.as_str());
+    assert_eq!(
+        sent[0]["continues"],
+        json!(null),
+        "the first turn begins it"
+    );
+    assert_eq!(sent[1]["continues"], true, "the second continues it");
+    assert_eq!(sent[0]["agent"], karl.as_str());
+
+    let rows: Vec<(String, i32, String, i64, i64)> = sqlx::query_as(
+        "SELECT t.turn_id, t.sequence, x.state, x.events, x.dropped FROM claude_turn t \
+         JOIN claude_turn_end x ON x.turn_id = t.turn_id ORDER BY t.sequence",
+    )
+    .fetch_all(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    let turns_written: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(turns_written, 2, "the loose send is no turn");
+    for (at, (turn, sequence, state, events, dropped)) in rows.iter().enumerate() {
+        assert_eq!(*sequence, at as i32 + 1);
+        assert_eq!((state.as_str(), *events, *dropped), ("done", 3, 1));
+        let kinds: Vec<String> = sqlx::query_scalar(
+            "SELECT kind FROM claude_event WHERE turn_id = $1 ORDER BY sequence",
+        )
+        .bind(turn)
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+        assert_eq!(kinds, ["system", "assistant", "result"]);
+        let (principal, action, outcome) = follow_records(rig.store(), turn).await;
+        assert_eq!(
+            (principal.as_str(), action.as_str(), outcome.as_deref()),
+            ("server", "claude-code follow", Some("ok"))
+        );
+    }
+}
+
+/// **A session Claude Code lost opens the next**, and the next turn begins
+/// it; the conversation and its turns stand.
+///
+/// Perturbation (measured 2026-12-05): open no session at the loss, and the
+/// next send continues the lost one.
+#[tokio::test]
+async fn a_lost_session_opens_the_next_and_the_next_turn_begins_it() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let surface = rig.surface();
+    let (status, _, _) = ask(&surface, &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    *turns.refuse_continued.lock().unwrap() = true;
+    let (_, _, body) = ask(&surface, &turn(&karl, "two"), &session).await;
+    assert!(body.contains("session_lost"), "{body}");
+    let (status, _, body) = ask(&surface, &turn(&karl, "three"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), 2).await;
+
+    let sessions: Vec<(i32, String)> =
+        sqlx::query_as("SELECT ordinal, session_id::text FROM claude_session ORDER BY ordinal")
+            .fetch_all(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(sessions.len(), 2, "{sessions:?}");
+    let sent = sends(&rig);
+    assert_eq!(sent[1]["session"], sessions[0].1.as_str());
+    assert_eq!(
+        sent[2]["session"],
+        sessions[1].1.as_str(),
+        "the next session"
+    );
+    assert_eq!(sent[2]["continues"], json!(null), "begun");
+    let placed: Vec<(i32, i32)> =
+        sqlx::query_as("SELECT sequence, session_ordinal FROM claude_turn ORDER BY sequence")
+            .fetch_all(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(placed, [(1, 1), (2, 2)]);
+}
+
+/// **A run weaver-claude no longer holds ends its turn lost**, the follow's
+/// outcome `failed`.
+///
+/// Perturbations (measured 2026-12-05): read `unknown_run` as another
+/// answer, and the turn never ends; write a lost turn's follow `ok`, and
+/// its outcome is not `failed`.
+#[tokio::test]
+async fn a_run_weaver_claude_lost_ends_its_turn_lost() {
+    let turns = Turns::new();
+    *turns.runs.lock().unwrap() = Runs::Unknown;
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    let (turn_id, state): (String, String) =
+        sqlx::query_as("SELECT turn_id, state FROM claude_turn_end")
+            .fetch_one(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "lost");
+    let (_, _, outcome) = follow_records(rig.store(), &turn_id).await;
+    assert_eq!(outcome.as_deref(), Some("failed"));
+}
+
+/// **A server's start takes up a turn with no end**, from its events
+/// already copied, and its end is written once though two follows read it.
+///
+/// Perturbations (measured 2026-12-05): list ended turns as open too, and
+/// the ended turn is taken up; copy an event without its conflict clause,
+/// and the event read again is refused; take up a turn from 0, and no run
+/// is asked from 1.
+#[tokio::test]
+async fn a_turn_with_no_end_is_taken_up_and_ended_once() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "ended"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    *turns.runs.lock().unwrap() = Runs::Other;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "open"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    let open = rig.store().claude_open_turns().await.unwrap();
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(open[0].events, 0);
+    rig.store()
+        .claude_events(
+            &open[0].turn_id,
+            0,
+            &[json!({"type": "system", "subtype": "init"})],
+        )
+        .await
+        .unwrap();
+    // An event read twice lands once.
+    rig.store()
+        .claude_events(
+            &open[0].turn_id,
+            0,
+            &[json!({"type": "system", "subtype": "init"})],
+        )
+        .await
+        .expect("an event read again is taken");
+    assert_eq!(rig.store().claude_open_turns().await.unwrap()[0].events, 1);
+    // **The follow taken up reads from the stored count**: the send's own
+    // follow, given no event, still asks from 0, so a run asked from 1 is
+    // the one taken up, read before any run is answered.
+    let client = Client::new(rig.claude.socket.clone(), rig.wire_test.socket.clone());
+    let taken =
+        crate::claude::follow::resume(rig.store(), &client, crate::claude::follow::FOLLOW_EVERY)
+            .await
+            .unwrap();
+    assert_eq!(taken, 1, "the ended turn is not taken up");
+    let run = open[0].run_id.clone();
+    let mut waited = 0;
+    while !turns.asked.lock().unwrap().contains(&(run.clone(), 1)) {
+        assert!(waited < 200, "the follow taken up never asked from 1");
+        waited += 1;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        !turns
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(r, since)| *r == run && *since > 1),
+        "nothing is read past the stored count before the run is answered"
+    );
+    *turns.runs.lock().unwrap() = Runs::Kept;
+    ended(rig.store(), 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (ends, events): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM claude_turn_end), (SELECT count(*) FROM claude_event)",
+    )
+    .fetch_one(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (ends, events),
+        (2, 6),
+        "each turn ended once, each event copied once"
+    );
+    assert!(rig.store().claude_open_turns().await.unwrap().is_empty());
+}
+
+/// **A grant holder reads the conversation, and nobody else learns it
+/// exists** (Spec 2.13, 2.16): an observer on the agent reads every turn
+/// with its writer, message and events; a person holding no grant on it,
+/// and any person asking of an agent not in the register, are answered
+/// alike; an agent with no turn has no conversation to read.
+///
+/// Perturbation (measured 2026-12-05): skip the grant check, and the person
+/// holding none reads the transcript.
+#[tokio::test]
+async fn a_grant_holder_reads_the_conversation_and_nobody_else_learns_it_exists() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let jane = agent(rig.store(), "jane").await;
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "Draft the wire."), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    let mut key = authenticator();
+    let (bea, _) = crate::admin_tests::signed_in(&rig.web, rig.store(), &mut key, "bea").await;
+    let (cid, _) =
+        crate::admin_tests::signed_in(&rig.web, rig.store(), &mut authenticator(), "cid").await;
+    for agent in [&karl, &jane] {
+        let granted =
+            host::grant_add(rig.store(), &bea, "observer", Some(agent.as_str()), None).await;
+        assert!(granted.ok, "{}", granted.value);
+    }
+
+    let read = rig.store().claude_transcript(&bea, &karl).await.unwrap();
+    let transcript = read.expect("a grant holder reads").expect("a conversation");
+    assert_eq!(transcript.turns.len(), 1);
+    let first = &transcript.turns[0];
+    assert_eq!(first.writer, "ada");
+    assert_eq!(first.message, "Draft the wire.");
+    assert_eq!(first.events.len(), 3);
+    assert_eq!(first.end.as_ref().map(|e| e.state.as_str()), Some("done"));
+    assert_eq!(transcript.sessions.len(), 1);
+    assert!(!transcript.earlier);
+
+    assert!(
+        rig.store()
+            .claude_transcript(&bea, &jane)
+            .await
+            .unwrap()
+            .expect("readable")
+            .is_none(),
+        "an agent with no turn has no conversation"
+    );
+    assert!(
+        rig.store()
+            .claude_transcript(&cid, &karl)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let unknown: AgentId = "ag-0000000000000000".parse().unwrap();
+    assert!(
+        rig.store()
+            .claude_transcript(&bea, &unknown)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// **A send naming an agent not of its shape, or not in the register, is
+/// refused before any record**, and nothing reaches weaver-claude.
+#[tokio::test]
+async fn a_send_naming_no_registered_agent_is_refused_before_any_record() {
+    let turns = Turns::new();
+    let Some((rig, _)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let surface = rig.surface();
+    let malformed = json!({"ask": "send", "message": "x", "agent": "karl"}).to_string();
+    let (status, _, _) = ask(&surface, &malformed, &session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let unknown: AgentId = "ag-0000000000000000".parse().unwrap();
+    let (status, _, _) = ask(&surface, &turn(&unknown, "x"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let asks: i64 = sqlx::query_scalar("SELECT count(*) FROM audit WHERE target_kind = 'ask'")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(asks, 0);
+    assert!(sends(&rig).is_empty());
+}
+
+/// **A test's result written again after it landed ends**: a write whose
+/// commit answer was lost is written again, finds its row and its outcome
+/// standing, and answers that it landed nothing, writing no second outcome.
+///
+/// Perturbation (measured 2026-12-05): write the failed outcome whenever
+/// the row stood, and the second write errs on the one-outcome index.
+#[tokio::test]
+async fn a_tests_result_written_again_after_it_landed_ends() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    let first = rig.store().claude_test_first(&turn_id).await.unwrap();
+    let row = passed_row("put_turn");
+    assert!(
+        rig.store()
+            .claude_test_end(&turn_id, &first, &row)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !rig.store()
+            .claude_test_end(&turn_id, &first, &row)
+            .await
+            .unwrap()
+    );
+    let outcomes: Vec<String> = sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+        .bind(&first)
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(outcomes, ["ok"]);
+    // A second follow's write, under a first of its own, finds the row
+    // and answers its own first failed.
+    let other = rig.store().claude_test_first(&turn_id).await.unwrap();
+    assert!(
+        !rig.store()
+            .claude_test_end(&turn_id, &other, &row)
+            .await
+            .unwrap()
+    );
+    let outcomes: Vec<String> = sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+        .bind(&other)
+        .fetch_all(&rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(outcomes, ["failed"]);
+}
+
+/// **The tests run and the send's wait count one set**: the pairs among
+/// the files a turn's end keeps, however many the run listed.
+///
+/// Perturbation (measured 2026-12-05): schedule the pairs of every file
+/// listed, and 257 pairs are scheduled where the end keeps 256.
+#[test]
+fn the_tests_run_and_the_wait_count_one_set() {
+    let file = |path: String| crate::claude::asks::Written {
+        path,
+        size: 1,
+        sha256: None,
+    };
+    let files: Vec<_> = (0..257)
+        .flat_map(|n| [file(format!("d{n}.py")), file(format!("test_d{n}.py"))])
+        .collect();
+    let kept = crate::store::claude_conversation::end_files(&files);
+    assert!(kept.len() < files.len());
+    let scheduled = crate::claude::follow::scheduled(&files);
+    assert_eq!(scheduled, crate::claude::follow::pairs(kept));
+    assert_eq!(scheduled, crate::claude::follow::scheduled(kept));
+    assert_eq!(scheduled.len(), 256);
+}
+
+/// **Every table of the conversation is append-only**, by trigger.
+///
+/// Perturbation (measured 2026-12-05): drop the events' row trigger, and
+/// their delete is taken.
+#[tokio::test]
+async fn the_conversations_tables_are_append_only() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    // A test after the turn, written as the follow writes one.
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    let first = rig.store().claude_test_first(&turn_id).await.unwrap();
+    assert!(
+        rig.store()
+            .claude_test_end(&turn_id, &first, &passed_row("put_turn"))
+            .await
+            .unwrap()
+    );
+    for table in [
+        "claude_conversation",
+        "claude_session",
+        "claude_turn",
+        "claude_event",
+        "claude_turn_end",
+        "claude_turn_test",
+    ] {
+        for statement in [
+            format!("DELETE FROM {table}"),
+            format!("TRUNCATE {table} CASCADE"),
+        ] {
+            let refused = sqlx::query(sqlx::AssertSqlSafe(statement.clone()))
+                .execute(&rig.store().pool)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("append-only"), "{statement}: {refused}");
+        }
+    }
+    for statement in [
+        "UPDATE claude_session SET ordinal = 9",
+        "UPDATE claude_turn_test SET state = 'failed'",
+    ] {
+        let refused = sqlx::query(statement)
+            .execute(&rig.store().pool)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("append-only"), "{statement}: {refused}");
+    }
+}
+
+/// **The store holds what PostgreSQL would refuse, never stalling on it**:
+/// a NUL in an event's strings and keys, and in a test's output and words,
+/// held as U+FFFD; an event whose text as `jsonb` writes it passes the
+/// store's bound held as a stand-in naming its kind and size; a turn's
+/// files kept within their bound as `jsonb` writes them.
+///
+/// Perturbations (measured 2026-12-05): bind the event as read, and the
+/// NUL refuses its batch; hold every event as read, and the long one
+/// refuses its batch; keep 512 files whatever their length, and their text
+/// passes the bound; bind a test's output as answered, and its NUL refuses
+/// the write.
+#[tokio::test]
+async fn the_store_holds_what_postgres_would_refuse() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK);
+    ended(rig.store(), 1).await;
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    rig.store()
+        .claude_events(
+            &turn_id,
+            3,
+            &[
+                json!({"type": "assistant", "text": "a\u{0}b", "k\u{0}": 1}),
+                json!({"type": "result", "n": vec![1e100; 6000]}),
+            ],
+        )
+        .await
+        .expect("both are held");
+    let held: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, body::text FROM claude_event WHERE turn_id = $1 AND sequence >= 3 \
+         ORDER BY sequence",
+    )
+    .bind(&turn_id)
+    .fetch_all(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(held.len(), 2);
+    assert!(
+        held[0].1.contains("a\u{fffd}b") && held[0].1.contains("k\u{fffd}"),
+        "{}",
+        held[0].1
+    );
+    let stand_in: serde_json::Value = serde_json::from_str(&held[1].1).unwrap();
+    assert_eq!(held[1].0, "result");
+    assert_eq!(
+        stand_in["type"],
+        crate::store::claude_conversation::TOO_LARGE
+    );
+    assert_eq!(stand_in["kind"], "result");
+    assert!(stand_in["bytes"].as_i64().unwrap() > crate::store::claude_conversation::EVENT_STORED);
+
+    let files: Vec<crate::claude::asks::Written> = (0..4096)
+        .map(|n| crate::claude::asks::Written {
+            path: format!("{}{n}.py", "a/".repeat(200)),
+            size: 1,
+            sha256: Some("0".repeat(64)),
+        })
+        .collect();
+    let kept = crate::store::claude_conversation::end_files(&files);
+    assert!(!kept.is_empty() && kept.len() < crate::store::claude_conversation::END_FILES);
+    let text: i64 = sqlx::query_scalar("SELECT octet_length($1::jsonb::text)::bigint")
+        .bind(serde_json::to_value(kept).unwrap())
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    assert!(text <= 262_144, "{text}");
+
+    let first = rig.store().claude_test_first(&turn_id).await.unwrap();
+    let mut test = passed_row("put_turn");
+    test.output = "ok\u{0}\n".to_owned();
+    test.said = "w\u{0}".to_owned();
+    assert!(
+        rig.store()
+            .claude_test_end(&turn_id, &first, &test)
+            .await
+            .unwrap()
+    );
+    let (output, said): (String, String) =
+        sqlx::query_as("SELECT output, said FROM claude_turn_test WHERE turn_id = $1")
+            .bind(&turn_id)
+            .fetch_one(&rig.store().pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (output.as_str(), said.as_str()),
+        ("ok\u{fffd}\n", "w\u{fffd}")
+    );
+}

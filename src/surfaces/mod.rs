@@ -15,6 +15,8 @@ pub mod alerts;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;
+pub mod claude_context;
+pub mod claude_conversation;
 pub mod columns;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]

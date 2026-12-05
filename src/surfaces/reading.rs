@@ -904,7 +904,7 @@ async fn availability(store: Store, seams: &Seams, headers: HeaderMap) -> Respon
 /// **An agent a fragment re-fetch may read**, as [`readable`] but through
 /// [`background_session`]: the identity parsed (400), the session standing
 /// (401), a grant held on it (otherwise 404, as an unknown agent).
-async fn readable_in_background(
+pub(super) async fn readable_in_background(
     store: &Store,
     policy: &Policy,
     headers: &HeaderMap,

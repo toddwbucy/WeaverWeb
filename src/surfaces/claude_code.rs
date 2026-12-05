@@ -40,9 +40,11 @@ use crate::claude::client::Client;
 use crate::claude::credential::Kind;
 use crate::claude::{run, service, tester};
 use crate::config::ServerConfig;
+use crate::store::AgentId;
 use crate::store::Store;
 use crate::store::audit::Target;
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
+use crate::store::claude_conversation::{Awaited, OpenTurn, TurnRow, draw_turn_id};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
 use crate::surfaces::gate::{Policy, Session};
 
@@ -91,6 +93,7 @@ pub fn mark_mounted() {
 
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
+        .merge(super::claude_conversation::routes(seams.clone()))
         .merge(super::loop_draft::routes(seams.clone()))
         .merge(super::loop_object::routes(seams.clone()))
         .route(
@@ -126,17 +129,25 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
         ..AskRow::default()
     };
     match ask {
-        ConsoleAsk::Claude(Ask::Send { message, context }) => {
+        ConsoleAsk::Claude(Ask::Send {
+            message,
+            context,
+            agent,
+            ..
+        }) => {
+            if agent
+                .as_deref()
+                .is_some_and(|agent| !crate::store::identity::is_agent_id(agent))
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "an agent is ag- and sixteen lowercase hex",
+                ));
+            }
             if message.len() > run::MESSAGE_BOUND {
                 return Err((StatusCode::PAYLOAD_TOO_LARGE, "a message is at most 64 KiB"));
             }
-            let carried: usize = context
-                .iter()
-                .map(|c| match c {
-                    Context::File(path) => path.len(),
-                    Context::Text { name, text } => name.len() + text.len(),
-                })
-                .sum();
+            let carried = carried(context);
             if carried > run::CONTEXT_BOUND {
                 return Err((
                     StatusCode::PAYLOAD_TOO_LARGE,
@@ -147,7 +158,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             row.context_items = i32::try_from(context.len()).ok();
             row.context_bytes = i32::try_from(carried).ok();
         }
-        ConsoleAsk::Claude(Ask::Run { run } | Ask::Stop { run }) => {
+        ConsoleAsk::Claude(Ask::Run { run, .. } | Ask::Stop { run }) => {
             if run.len() > RUN_BOUND {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -156,7 +167,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             }
             row.run_id = Some(run.clone());
         }
-        ConsoleAsk::Claude(Ask::Read { path }) => {
+        ConsoleAsk::Claude(Ask::Read { path, .. }) => {
             if path.len() > PATH_BOUND {
                 return Err((StatusCode::BAD_REQUEST, "a path is at most 4096 bytes"));
             }
@@ -176,7 +187,16 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             });
             row.value_bytes = i32::try_from(size).ok();
         }
-        ConsoleAsk::Test(TestAsk::Test { draft }) => {
+        ConsoleAsk::Test(TestAsk::Test { draft, agent }) => {
+            if agent
+                .as_deref()
+                .is_some_and(|agent| !crate::store::identity::is_agent_id(agent))
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "an agent is ag- and sixteen lowercase hex",
+                ));
+            }
             if draft.len() > tester::NAME_BOUND {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -186,7 +206,10 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             row.draft = Some(draft.clone());
         }
         ConsoleAsk::Claude(
-            Ask::Missing | Ask::CredentialCheck | Ask::CredentialClear | Ask::CredentialStatus,
+            Ask::Missing { .. }
+            | Ask::CredentialCheck
+            | Ask::CredentialClear
+            | Ask::CredentialStatus,
         ) => {}
     }
     Ok(row)
@@ -254,10 +277,20 @@ pub(crate) async fn asked_then(
     + Send
     + 'static,
 ) -> Response {
+    let mut ask = ask;
     let mut row = match row_of(&ask) {
         Ok(row) => row,
         Err((status, why)) => return bad(status, why),
     };
+    // **The session is the server's** (Spec 2.16): a send names none of
+    // its own; a turn's is the agent's conversation's, filled in below.
+    if let ConsoleAsk::Claude(Ask::Send {
+        session, continues, ..
+    }) = &mut ask
+    {
+        *session = None;
+        *continues = false;
+    }
     // The line the service reads is at most its request bound, newline
     // included.
     let line = serde_json::to_vec(&ask).map(|line| line.len() + 1);
@@ -288,6 +321,27 @@ pub(crate) async fn asked_then(
     };
     let client = seams.client.clone();
     step_four(&seams.policy, async move {
+        // **A send naming an agent is a turn of its conversation**: the
+        // conversation opened at its first turn, the send carrying its
+        // latest session, begun or continued, before any record. An agent
+        // not in the register is answered as unknown.
+        let mut ask = ask;
+        let turn = match turn_of(&store, &mut ask).await {
+            Ok(turn) => turn,
+            Err(answer) => return answer,
+        };
+        if let Some(bytes) = serde_json::to_vec(&ask)
+            .ok()
+            .map(|line| line.len() + 1)
+            .filter(|bytes| *bytes <= service::REQUEST_BOUND)
+        {
+            row.line_bytes = i32::try_from(bytes).unwrap_or(i32::MAX);
+        } else {
+            return bad(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "an ask's line is at most 2 MiB",
+            );
+        }
         let first = match first_of(&store, &session, Target::Ask(&ask_id), &action).await {
             Ok(first) => first,
             Err(answer) => return answer,
@@ -351,11 +405,48 @@ pub(crate) async fn asked_then(
             Answer::Sent { run } => Some(run.as_str()),
             _ => None,
         };
-        if matches!(answer, Answer::Refused { .. }) {
+        if let Answer::Refused { word, .. } = &answer {
             failed(&store, &first).await;
+            // **A session Claude Code lost**: the conversation's next one
+            // is opened, so the next turn begins it; the transcript stands.
+            if let (Some((agent, turn)), "session_lost") = (&turn, word.as_str())
+                && let Err(e) = store
+                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal)
+                    .await
+            {
+                // **No next session is promised that was not opened**: the
+                // send was refused, and the next send meets the loss again.
+                tracing::error!(
+                    "the next session of {agent}'s conversation was not opened: {e:#}"
+                );
+                return (StatusCode::SERVICE_UNAVAILABLE, NEXT_NOT_OPENED).into_response();
+            }
         } else if let Err(e) = store
-            .claude_ask_answered(&first, &ask_id, &session.person_id, run)
+            .claude_ask_answered(
+                &first,
+                &ask_id,
+                &session.person_id,
+                run,
+                turn.as_ref().map(|(_, turn)| turn),
+            )
             .await
+            .map(|follow| {
+                // **The server follows the turn** to its run's end.
+                if let (Some(follow), Some(run), Some((agent, turn))) = (follow, run, &turn) {
+                    crate::claude::follow::spawn(
+                        store.clone(),
+                        client.clone(),
+                        OpenTurn {
+                            turn_id: turn.turn_id.clone(),
+                            agent: agent.as_str().to_owned(),
+                            run_id: run.to_owned(),
+                            follow_record: follow,
+                            events: 0,
+                        },
+                        crate::claude::follow::FOLLOW_EVERY,
+                    );
+                }
+            })
         {
             // **An ask the service answered is never `failed`**: it acted,
             // a run started or a credential set among its acts, so where
@@ -383,6 +474,176 @@ pub(crate) async fn asked_then(
         then(session, ask_id, answer).await
     })
     .await
+}
+
+/// **The turn a send naming an agent is**, its conversation opened at its
+/// first, and the send given the conversation's latest session: begun
+/// where no turn has run in it, continued where one has. `None` for any
+/// other ask; an agent not in the register answers 404.
+async fn turn_of(
+    store: &Store,
+    ask: &mut ConsoleAsk,
+) -> Result<Option<(AgentId, TurnRow)>, Response> {
+    let ConsoleAsk::Claude(Ask::Send {
+        agent: Some(agent),
+        session,
+        continues,
+        context,
+        ..
+    }) = ask
+    else {
+        return Ok(None);
+    };
+    let Ok(id) = agent.parse::<AgentId>() else {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            "an agent is ag- and sixteen lowercase hex",
+        ));
+    };
+    let conversation = match store.claude_conversation(&id).await {
+        Ok(Some(conversation)) => conversation,
+        Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
+        Err(e) => return Err(fault(e)),
+    };
+    // **A turn waits for the last turn's tests**: one sent while a draft
+    // pair the last turn wrote awaits its test would run without its
+    // result and could rewrite the files before they are tested.
+    let awaited = store
+        .claude_tests_awaited(
+            &conversation.conversation_id,
+            super::claude_conversation::TESTS_AWAITED,
+        )
+        .await
+        .map_err(fault)?;
+    if let Some(awaited) = awaited {
+        return Err((StatusCode::CONFLICT, tests_running(&awaited)).into_response());
+    }
+    *session = Some(conversation.session.clone());
+    *continues = conversation.continues;
+    // **The tests after the last turn ride with this one** (child 5d), each
+    // a named text after the person's own context, within the room the
+    // person's context leaves in the run's bound, the last cut to its tail.
+    let tests = store
+        .claude_last_tests(&conversation.conversation_id)
+        .await
+        .map_err(fault)?;
+    // **The agent's facts ride with every turn**, after the person's own
+    // context and before the tests, filled from the store (Spec 2.16):
+    // the app prompt says what never changes, this what the agent is now.
+    // They take the room the person's context leaves, cut to it, and are
+    // left out where it is under their floor.
+    let selected = super::claude_code_pages::chip_of(context);
+    let room = run::CONTEXT_BOUND.saturating_sub(carried(context));
+    if let Some(facts) = super::claude_context::agent_context(store, &id, selected.as_deref(), room)
+        .await
+        .map_err(fault)?
+    {
+        context.push(facts);
+    }
+    carry(context, tests.iter().map(test_context).collect());
+    Ok(Some((
+        id,
+        TurnRow {
+            turn_id: draw_turn_id(),
+            conversation_id: conversation.conversation_id,
+            ordinal: conversation.ordinal,
+            chip: super::claude_code_pages::chip_of(context),
+        },
+    )))
+}
+
+/// **A session lost whose next could not be opened**: the send refused.
+pub const NEXT_NOT_OPENED: &str = "Claude Code no longer holds this conversation's session, and the next one could not be opened. The message was not sent; send it again.";
+
+/// **A turn refused while the last turn's tests are awaited**: why, and
+/// when sending opens again (the Planner's condition of 2026-12-05), so a
+/// test that hangs is never a send closed without a reason.
+pub const TESTS_RUNNING: &str = "A test of the last turn is still running";
+
+/// **A turn refused while the last turn has no end**: its run in flight,
+/// or ended and its end not yet written.
+pub const TURN_NOT_ENDED: &str = "The last turn has not ended";
+
+/// The 409's words: what is awaited and when sending opens.
+pub fn tests_running(awaited: &Awaited) -> String {
+    match awaited {
+        Awaited::Unended { until } => format!(
+            "{TURN_NOT_ENDED}: its run is in flight, or its end is being written. Sending opens again once its end and its tests are drawn above, and at the latest at {}, the run's bound and 15 minutes after that turn began.",
+            until.format("%H:%M:%S UTC")
+        ),
+        Awaited::Tests { awaited, until } => {
+            let tests = if *awaited == 1 {
+                "1 draft awaits its test".to_owned()
+            } else {
+                format!("{awaited} drafts await their tests")
+            };
+            format!(
+                "{TESTS_RUNNING} ({tests}). Sending opens again once its results are drawn above, so they ride with the message, and at the latest at {}, 15 minutes after that turn ended.",
+                until.format("%H:%M:%S UTC")
+            )
+        }
+    }
+}
+
+/// **The tests a turn carries, within the room left**: each appended to
+/// `context` where it fits in the run's bound beside what is there, the
+/// first that does not cut to its tail where 64 bytes of it fit, and none
+/// after it.
+pub fn carry(context: &mut Vec<Context>, tests: Vec<Context>) {
+    let mut room = run::CONTEXT_BOUND.saturating_sub(carried(context));
+    for test in tests {
+        let Context::Text { name, text } = test else {
+            continue;
+        };
+        let need = name.len() + text.len();
+        if need <= room {
+            room -= need;
+            context.push(Context::Text { name, text });
+        } else {
+            if room >= name.len() + 64 {
+                let text =
+                    crate::store::claude_conversation::tail(&text, room - name.len()).to_owned();
+                context.push(Context::Text { name, text });
+            }
+            break;
+        }
+    }
+}
+
+/// **The context's bytes as the send's bound counts them**: a text by its
+/// name and its text, a file by its path (its bytes are the service's to
+/// count).
+pub fn carried(context: &[Context]) -> usize {
+    context
+        .iter()
+        .map(|c| match c {
+            Context::File(path) => path.len(),
+            Context::Text { name, text } => name.len() + text.len(),
+        })
+        .sum()
+}
+
+/// The most of a test's output a next turn carries, its tail.
+pub const TEST_CONTEXT_OUTPUT: usize = 8 << 10;
+
+/// **A test after the last turn as the next turn's context**: a text named
+/// for its draft, its end and the tail of its output, or why it did not
+/// run.
+pub fn test_context(test: &crate::store::claude_conversation::TestRow) -> Context {
+    let head = match (test.state.as_str(), test.exit) {
+        ("refused" | "unanswered", _) => format!("{}: {}", test.state, test.said),
+        (state, Some(exit)) => format!("{state}, exit {exit}, in {} ms", test.millis),
+        (state, None) => format!("{state}, in {} ms", test.millis),
+    };
+    let output = crate::store::claude_conversation::tail(&test.output, TEST_CONTEXT_OUTPUT);
+    Context::Text {
+        name: format!("the test of {} after the last turn", test.draft),
+        text: if output.is_empty() {
+            head
+        } else {
+            format!("{head}\n{output}")
+        },
+    }
 }
 
 /// The ask's `failed` outcome, its failure to be written logged.

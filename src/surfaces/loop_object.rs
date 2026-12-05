@@ -345,8 +345,10 @@ async fn save(
     }
     let ask = ConsoleAsk::Claude(Ask::Read {
         path: format!("{}.py", form.name),
+        agent: Some(id.as_str().to_owned()),
     });
     let (next_store, next_seams, next_headers) = (store.clone(), seams.clone(), headers.clone());
+    let next_agent = id.as_str().to_owned();
     asked_then(store, seams, &headers, ask, move |_, _, answer| {
         Box::pin(async move {
             let python = match read_bytes(answer, "the Python") {
@@ -355,6 +357,7 @@ async fn save(
             };
             let ask = ConsoleAsk::Claude(Ask::Read {
                 path: format!("test_{}.py", form.name),
+                agent: Some(next_agent.clone()),
             });
             let (store, seams, headers) = (next_store.clone(), next_seams.clone(), next_headers);
             asked_then(
@@ -376,7 +379,7 @@ async fn save(
                                 .await
                             }
                             Some(run) => {
-                                let ask = ConsoleAsk::Claude(Ask::Run { run });
+                                let ask = ConsoleAsk::Claude(Ask::Run { run, since: 0 });
                                 let last = store.clone();
                                 asked_then(
                                     store,
@@ -568,6 +571,7 @@ async fn test(
     };
     let ask = ConsoleAsk::Test(TestAsk::Test {
         draft: version.name.clone(),
+        agent: Some(id.as_str().to_owned()),
     });
     let recording = store.clone();
     asked_then(store, seams, &headers, ask, move |session, ask_id, answer| {

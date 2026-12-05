@@ -3585,18 +3585,22 @@ line was not written whole as not sent. Every bound is a constant with its entry
 
 | Ask | Served by | Carries | Answer | Bounds |
 |---|---|---|---|---|
-| `send` | `weaver-claude` | the message, and the context: named files of the drafts folder or texts the server sends | a run's identity, `cr-` and 16 hex digits, at once; the run goes on in the service | message 64 KiB, context 1 MiB in all, one run at a time (a second is `busy`), 15 min |
-| `run` | `weaver-claude` | a run's identity | its state (`running`, `done`, `failed`, `cut`, `stopped`), the files it wrote, each with its size and SHA-256, and the SHA-256 of the fixed prompt it ran under (`prompt_sha256`; absent from a service built before it), which an object saved from the run's pair names (section 6.3) | 2 s |
-| `read` | `weaver-claude` | a path relative to the drafts folder | the file's bytes, base64 | 1 MiB; a path leaving the folder, a link on the way, or a file that is not regular is refused |
-| `missing` | `weaver-claude` | nothing | the missing-primitives report the last run wrote, read against its shape | 256 KiB |
+| `send` | `weaver-claude` | the message, and the context: named files of the folder or texts the server sends; optionally `agent`, an agent's `ag-` identity, whose own folder in the drafts folder the run works in, made at its first send; optionally `session`, the conversation's Claude Code session, and `continues`, whether earlier turns of it ran | a run's identity, `cr-` and 16 hex digits, at once; the run goes on in the service; refused `malformed` for an agent or a session not of its shape, `a_link` where the agent's folder is a link, and `session_lost` for a session named as continuing that Claude Code no longer holds | message 64 KiB, context 1 MiB in all, one run at a time (a second is `busy`), 15 min |
+| `run` | `weaver-claude` | a run's identity, and optionally `since`, a count of its events (0) | its state (`running`, `done`, `failed`, `cut`, `stopped`), the files it wrote, each with its size and SHA-256, and the SHA-256 of the fixed prompt it ran under (`prompt_sha256`; absent from a service built before it), which an object saved from the run's pair names (section 6.3); **its events after the first `since`** (`events`, each one JSON object as Claude Code's stream wrote it), the count to ask from next (`events_next`) and the count its bounds let go (`events_dropped`) | 2 s; an event line 256 KiB, a run's events 4,096 and 4 MiB kept, 1 MiB of them answered past the first |
+| `read` | `weaver-claude` | a path relative to the drafts folder, or with `agent` to the agent's folder | the file's bytes, base64 | 1 MiB; a path leaving the folder, a link on the way, or a file that is not regular is refused; an agent's folder not yet made is `not_found` |
+| `missing` | `weaver-claude` | nothing, or `agent` | the missing-primitives report the last run wrote in the folder, read against its shape | 256 KiB |
 | `stop` | `weaver-claude` | a run's identity | the run ended | 10 s, then its process group is killed |
 | `credential_set`, `credential_check`, `credential_clear`, `credential_status` | `weaver-claude` | the kind and, for `credential_set` alone, the value | the status below, never the value | value 8 KiB, check 30 s |
 | `test` | `weaver-wire-test` | a draft's name: a lower-case letter, then lower-case letters, digits and `_`, at most 64, neither `test_` first nor a fixture's module (`bad_name`) | `tested`: the draft, its end (`passed`, `failed`, `cut`), its exit, its time in milliseconds, its output's tail, standard output and error together, the count of every byte it wrote, the Python version the runner checked (`python`, major and minor) and the SHA-256 of the wire and of the test it ran (`wire_sha256`, `test_sha256`), each absent from a runner built before them, what an object's pass is recorded against (section 6.3); refused `wrong_python` where the Python is not the version the config names, `no_isolation` where the test cannot be held apart (section 8.4), and `failed` where it cannot start for another reason | 120 s, 256 KiB of output kept, one test at a time (a second is `busy`); a draft file 1 MiB, read as `read` reads one; **the answer's line at most 1,573,888 bytes** (`ANSWER_BOUND`): JSON escapes a control byte to six, as `\u0001`, so the kept output answers in at most six times its bytes, and 1 KiB holds the rest, so a client reads the answer within that and not within 256 KiB |
 
-A run asks Claude Code once, `claude -p`, in the drafts folder, with its tools limited to
-reading and writing files there: no shell tool and no web tool. Claude writes code and
-tests and runs neither; `weaver-wire-test` runs them. **That holds because nothing in the
-drafts folder can make Claude Code run a command**: its project settings carry hooks,
+A run asks Claude Code once, `claude -p`, in the drafts folder or the agent's folder in
+it. **Contained**, the mode a release ships in, its tools are limited to reading and
+writing files there: no shell tool and no web tool. Claude writes code and tests and runs
+neither; `weaver-wire-test` runs them. **Development mode**, a member of `weaver-claude`'s
+own config, opens Claude Code's built-in tools on an explicit allowed list that holds its
+shell and its web search and never WebFetch, inside the same unit and the same walls
+(section 8.4); a test still runs in `weaver-wire-test`. **In both modes nothing in the
+drafts folder can make Claude Code run a command it was not allowed**: its project settings carry hooks,
 which run shell commands, and its MCP configuration and memory files carry servers and
 instructions, so the run reads none of them. It runs in safe mode, which loads no hook,
 MCP server, memory file, skill or plugin; it reads the user's settings alone, those in
@@ -3604,9 +3608,26 @@ its own config folder in the service's state folder, never the working folder's;
 takes no MCP configuration but one named on its command, and none is; its writes are
 allowed under the working folder alone and denied to `.claude/`, `.mcp.json`,
 `CLAUDE.md` and `CLAUDE.local.md` there; and `weaver-claude` refuses a `send`, as
-`planted`, while any of those four stands at the drafts folder's root. The tools allowed
-are a constant of `weaver-claude`, never taken from an ask. **The missing-primitives report** is the file
-`missing.json` at the drafts folder's root, one JSON object whose one member `missing`
+`planted`, while any of those four stands at the drafts folder's root or the agent's
+folder's. The tools allowed are a constant of `weaver-claude` for each mode, never taken
+from an ask.
+
+**A run is a turn of a conversation** (the Planner's rulings of 2026-12-04). Claude Code's
+standard output is read as its stream, `--output-format stream-json --verbose`, one JSON
+event a line: the reply's text, each tool call and its result, and the result with its
+session's identity. `weaver-claude` keeps each run's events in order within their bounds
+and answers them by `run` after a count, so a reader follows a turn as it runs; a line
+past 256 KiB, one not a JSON object, or one past the run's kept bound is counted and let
+go. A turn of a session runs under the session's identity, a UUID the server mints: with
+`--session-id` where Claude Code holds no session of it, and `--resume` where it does,
+which `weaver-claude` reads from the session's file in Claude Code's own config folder in
+the state folder, where it lasts across restarts. **The session's identity is the one
+value of an ask that enters the command line**, and only once it is a UUID in its
+hyphenated lowercase form; any other is refused `malformed` before anything runs. A
+session named as continuing whose file is gone is refused `session_lost` and never begun
+again under the same identity, so the server opens a new one and says Claude Code's
+memory of the earlier turns was lost. **The missing-primitives report** is the file
+`missing.json` at the folder's root, one JSON object whose one member `missing`
 is a list of objects each holding `primitive` and `why`, both strings; a file of any
 other shape is answered as unreadable, never as an empty list. This is this document's
 election of 2026-11-30, and the Loop act may widen it.
@@ -10862,22 +10883,45 @@ which account pays. The child runs in a process group of its own, and **every en
 run ends the whole group** before the next run is admitted, an exit as much as a stop or
 the bound: the group is sent `SIGTERM`, and `SIGKILL` once the grace passes with any
 member left, whether the child itself exited or not, so a process that ignores
-`SIGTERM` or that the child left behind ends with it. **The run's command is a
-constant**: `claude -p`; `--safe-mode`; `--setting-sources user`;
-`--strict-mcp-config`; its built-in tools restricted to `Read`, `Edit` and `Write`
-(`--tools`); writes pre-approved as `Edit(./**)` and `Write(./**)`; every MCP tool and
-the writes to the four files above denied (`--disallowedTools`), and every other call
-denied (`--permission-mode dontAsk`); and JSON output. Not `--bare`, which reads no
-long-lived token. The message and its context go in on standard input, which is closed
+`SIGTERM` or that the child left behind ends with it. **The run's command is a constant
+for each mode** (`run::run_args`): `claude -p` with the fixed prompt; `--safe-mode`;
+`--setting-sources user`; `--strict-mcp-config`; the mode's two tool arguments; every MCP
+tool, WebFetch and the writes to the four files above denied (`--disallowedTools`), and
+every other call denied (`--permission-mode dontAsk`); the stream out,
+`--output-format stream-json --verbose`; and, for a turn of a session, `--session-id` or
+`--resume` with the session's identity, the one value of an ask on the line and only in a
+UUID's hyphenated lowercase form (section 2.16). Not `--bare`, which reads no long-lived
+token. **The two modes differ in the two tool arguments alone**, by the `tools` member of
+`weaver-claude`'s config, `contained` where it is absent: contained, the built-in tools
+restricted to `Read`, `Edit` and `Write` (`--tools`) and writes pre-approved as
+`Edit(./**)` and `Write(./**)` (`--allowedTools`); development, Claude Code's built-in
+tools (`--tools default`) and the calls pre-approved on an explicit list, `Bash`, `Read`,
+`Glob`, `Grep`, `WebSearch`, `TodoWrite`, `Edit(./**)` and `Write(./**)`, since
+`dontAsk` denies every call not on it. `weaver-claude` names its mode in its credential's
+answer (`tools`), and the page says development mode where it is on. **A release ships
+contained**: the install writes no `tools` member, and the code's default is contained.
+**Development mode never widens the unit.** The mode is no parameter of the unit, whose
+template names none, so the unit is the same text in both modes, and the walls above are
+development mode's boundary: the service's own account with no sudo rule; a read-only
+system with writes only under the drafts folder, its state folder and its socket's
+folder; no home, a private temporary folder, no new privileges, no capability and the
+system-call filter; the network fenced to the API's addresses and the resolver; and the
+server's private paths inaccessible. A file a command plants in the working folder stays
+inert, since the working folder's settings are never read, safe mode loads no memory file
+or MCP server, and the next `send` is refused while one of the four stands. The tester's
+socket admits the server's uid alone in both modes, so a command of Claude Code's never
+runs a test. The message and its context go in on standard input, which is closed
 after them, since one argument cannot carry a megabyte. The token's check is the same
 command, safe mode and settings included, with no tool at all, so one turn is all it can
 spend. The model the key's token count names is a config value, `claude-opus-5-5` by
 default. **The config is refused** where it is not a regular file, is owned by anyone but
 root or the service's own uid, or may be written by a group or others, since it names the
 program run; its API base is an `https` origin. A temporary copy of the credential that a
-cut write left is removed at the service's start and at a clear. The drafts folder is
-listed, for what a run wrote, from its own descriptor with `openat` and `O_NOFOLLOW`, as
-a `read` walks it.
+cut write left is removed at the service's start and at a clear. The run's folder, the
+drafts folder or the agent's folder in it, is listed, for what a run wrote, from its own
+descriptor with `openat` and `O_NOFOLLOW`, as a `read` walks it; the agent's folder is
+walked to from the drafts folder's descriptor without following a link, and made, as the
+service's umask makes it, at the agent's first `send`.
 
 **The runner runs a draft's test held apart, under the agent's one Python.** A draft is two
 files at the drafts folder's root, named by the draft's name: `<name>.py`, the wire, and

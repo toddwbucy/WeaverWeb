@@ -126,7 +126,9 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
         ..AskRow::default()
     };
     match ask {
-        ConsoleAsk::Claude(Ask::Send { message, context }) => {
+        ConsoleAsk::Claude(Ask::Send {
+            message, context, ..
+        }) => {
             if message.len() > run::MESSAGE_BOUND {
                 return Err((StatusCode::PAYLOAD_TOO_LARGE, "a message is at most 64 KiB"));
             }
@@ -147,7 +149,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             row.context_items = i32::try_from(context.len()).ok();
             row.context_bytes = i32::try_from(carried).ok();
         }
-        ConsoleAsk::Claude(Ask::Run { run } | Ask::Stop { run }) => {
+        ConsoleAsk::Claude(Ask::Run { run, .. } | Ask::Stop { run }) => {
             if run.len() > RUN_BOUND {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -156,7 +158,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             }
             row.run_id = Some(run.clone());
         }
-        ConsoleAsk::Claude(Ask::Read { path }) => {
+        ConsoleAsk::Claude(Ask::Read { path, .. }) => {
             if path.len() > PATH_BOUND {
                 return Err((StatusCode::BAD_REQUEST, "a path is at most 4096 bytes"));
             }
@@ -186,7 +188,10 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             row.draft = Some(draft.clone());
         }
         ConsoleAsk::Claude(
-            Ask::Missing | Ask::CredentialCheck | Ask::CredentialClear | Ask::CredentialStatus,
+            Ask::Missing { .. }
+            | Ask::CredentialCheck
+            | Ask::CredentialClear
+            | Ask::CredentialStatus,
         ) => {}
     }
     Ok(row)

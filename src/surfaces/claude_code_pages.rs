@@ -132,7 +132,10 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/admin/claude-code/missing",
-            post(bare!(|| ConsoleAsk::Claude(Ask::Missing), Which::Panel)),
+            post(bare!(
+                || ConsoleAsk::Claude(Ask::Missing { agent: None }),
+                Which::Panel
+            )),
         )
         .route(
             "/admin/claude-code/credential/set",
@@ -245,6 +248,9 @@ impl Asked for SendForm {
         Ok(ConsoleAsk::Claude(Ask::Send {
             message: self.message,
             context,
+            agent: None,
+            session: None,
+            continues: false,
         }))
     }
 }
@@ -258,6 +264,7 @@ impl Asked for RunForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
         Ok(ConsoleAsk::Claude(Ask::Run {
             run: self.run.trim().to_owned(),
+            since: 0,
         }))
     }
 }
@@ -284,6 +291,7 @@ impl Asked for ReadForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
         Ok(ConsoleAsk::Claude(Ask::Read {
             path: self.path.trim().to_owned(),
+            agent: None,
         }))
     }
 }
@@ -452,7 +460,7 @@ impl Shown {
                 })
             }
             Answer::Missing { missing } => Shown::Missing(missing),
-            Answer::Credential(status) => Shown::Credential(credential(status)),
+            Answer::Credential(answer) => Shown::Credential(credential(answer.status)),
             Answer::Tested {
                 draft,
                 state,

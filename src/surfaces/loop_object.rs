@@ -345,6 +345,7 @@ async fn save(
     }
     let ask = ConsoleAsk::Claude(Ask::Read {
         path: format!("{}.py", form.name),
+        agent: None,
     });
     let (next_store, next_seams, next_headers) = (store.clone(), seams.clone(), headers.clone());
     asked_then(store, seams, &headers, ask, move |_, _, answer| {
@@ -355,6 +356,7 @@ async fn save(
             };
             let ask = ConsoleAsk::Claude(Ask::Read {
                 path: format!("test_{}.py", form.name),
+                agent: None,
             });
             let (store, seams, headers) = (next_store.clone(), next_seams.clone(), next_headers);
             asked_then(
@@ -376,7 +378,7 @@ async fn save(
                                 .await
                             }
                             Some(run) => {
-                                let ask = ConsoleAsk::Claude(Ask::Run { run });
+                                let ask = ConsoleAsk::Claude(Ask::Run { run, since: 0 });
                                 let last = store.clone();
                                 asked_then(
                                     store,

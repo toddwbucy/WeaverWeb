@@ -171,7 +171,7 @@ async fn draft(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     }
-    let ask = ConsoleAsk::Claude(Ask::Read { path });
+    let ask = ConsoleAsk::Claude(Ask::Read { path, agent: None });
     let saving = store.clone();
     asked_then(
         store,

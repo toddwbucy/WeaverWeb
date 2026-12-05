@@ -5,24 +5,52 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::config::Tools;
 use super::credential::{Kind, Secret, Status};
 
 /// **An ask**, by its `ask` member.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ask {
-    /// A run of Claude Code on the message and its context.
+    /// A run of Claude Code on the message and its context: a turn of the
+    /// conversation `session` names, where one is named.
     Send {
         message: String,
         #[serde(default)]
         context: Vec<Context>,
+        /// The agent whose drafts folder the run works in, by its `ag-`
+        /// identity; absent, the drafts folder itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        /// **The conversation's Claude Code session**, a UUID in its
+        /// hyphenated lowercase form: the one value of an ask that enters
+        /// the run's command line, and only once it is of that shape.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        /// Whether earlier turns of the session ran: a session named as
+        /// continuing that Claude Code no longer holds is refused
+        /// `session_lost`, and never begun again under the same identity.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        continues: bool,
     },
-    /// A run's state and the files it wrote.
-    Run { run: String },
-    /// One file of the drafts folder.
-    Read { path: String },
+    /// A run's state, the files it wrote, and its events after the first
+    /// `since`.
+    Run {
+        run: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        since: u64,
+    },
+    /// One file of the drafts folder, or of the agent's folder in it.
+    Read {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
     /// The missing-primitives report the last run wrote.
-    Missing,
+    Missing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
     /// A run ended.
     Stop { run: String },
     /// The credential replaced, of the kind named.
@@ -42,7 +70,7 @@ impl Ask {
             Ask::Send { .. } => "send",
             Ask::Run { .. } => "run",
             Ask::Read { .. } => "read",
-            Ask::Missing => "missing",
+            Ask::Missing { .. } => "missing",
             Ask::Stop { .. } => "stop",
             Ask::CredentialSet { .. } => "credential_set",
             Ask::CredentialCheck => "credential_check",
@@ -150,6 +178,20 @@ pub enum Answer {
         /// pair names (Spec 6.3). Absent from a service built before it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_sha256: Option<String>,
+        /// **The run's events after the `since` asked**, each one JSON
+        /// object as Claude Code's stream wrote it, in order, at most
+        /// [`super::run::EVENTS_ANSWERED`] bytes of them in one answer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        events: Vec<serde_json::Value>,
+        /// The count of events kept before the first one not answered: the
+        /// next ask's `since`.
+        #[serde(default)]
+        events_next: u64,
+        /// The events the run's bounds let go: a line past
+        /// [`super::run::EVENT_LINE_BOUND`], one not a JSON object, or one
+        /// past the run's kept bound.
+        #[serde(default)]
+        events_dropped: u64,
     },
     File {
         path: String,
@@ -160,7 +202,7 @@ pub enum Answer {
     Missing {
         missing: Vec<Primitive>,
     },
-    Credential(Status),
+    Credential(Credential),
     /// A draft's test, run: its end, its exit, its time, and the tail of
     /// its output, standard output and error together, with the count of
     /// every byte it wrote.
@@ -188,6 +230,17 @@ pub enum Answer {
     },
 }
 
+/// **The credential's answer**: its status and the service's tools mode
+/// (Spec 8.4), which the page names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Credential {
+    #[serde(flatten)]
+    pub status: Status,
+    /// Absent from a service built before the mode, which ran contained.
+    #[serde(default)]
+    pub tools: Tools,
+}
+
 /// **A refusal**: its word, one of a fixed set, and a message naming no
 /// value the ask carried.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,4 +265,9 @@ impl From<Refusal> for Answer {
             message: r.message,
         }
     }
+}
+
+/// An ask's `since` of zero is written as an ask before it was named.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }

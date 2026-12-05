@@ -9,7 +9,7 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The API's origin, where the key's check asks. The one default: a
@@ -44,6 +44,24 @@ pub struct ClaudeConfig {
     /// The model the key's token count names.
     #[serde(default = "check_model")]
     pub check_model: String,
+    /// **Claude Code's tools** (Spec 8.4): contained where the member is
+    /// absent, so a release ships contained.
+    #[serde(default)]
+    pub tools: Tools,
+}
+
+/// **Claude Code's tools, by the config's `tools` member** (Spec 8.4).
+/// Both modes run under the same unit and the same walls; they differ in
+/// the run's two tool arguments alone ([`super::run::run_args`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tools {
+    /// Reading and writing files, writes under the working folder alone.
+    #[default]
+    Contained,
+    /// Claude Code's built-in tools, on an explicit allowed list that holds
+    /// commands, search and the task list, and never WebFetch.
+    Development,
 }
 
 fn api_base() -> String {

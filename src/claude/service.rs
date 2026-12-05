@@ -15,7 +15,7 @@ use tokio::sync::{Semaphore, watch};
 
 use super::asks::{Answer, Ask, Refusal};
 use super::config::ClaudeConfig;
-use super::run::{Bounds, Runner};
+use super::run::{Bounds, Runner, Turn};
 
 /// The longest ask line: a message, its context, and their JSON.
 pub const REQUEST_BOUND: usize = 2 << 20;
@@ -46,13 +46,25 @@ impl Service {
     /// **One ask answered.**
     pub async fn answer(&self, ask: Ask) -> Answer {
         let answered = match ask {
-            Ask::Send { message, context } => self
+            Ask::Send {
+                message,
+                context,
+                agent,
+                session,
+                continues,
+            } => self
                 .runner
-                .send(&message, &context)
+                .send(Turn {
+                    message: &message,
+                    context: &context,
+                    agent: agent.as_deref(),
+                    session: session.as_deref(),
+                    continues,
+                })
                 .map(|run| Answer::Sent { run }),
-            Ask::Run { run } => self.runner.record(&run),
-            Ask::Read { path } => self.runner.read(path).await,
-            Ask::Missing => self.runner.missing().await,
+            Ask::Run { run, since } => self.runner.record(&run, since),
+            Ask::Read { path, agent } => self.runner.read(path, agent.as_deref()).await,
+            Ask::Missing { agent } => self.runner.missing(agent.as_deref()).await,
             Ask::Stop { run } => self.runner.stop(&run).await,
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,

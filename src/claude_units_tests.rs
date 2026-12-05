@@ -207,3 +207,31 @@ fn each_unit_renders_from_its_parameters_and_refuses_one_unfilled() {
         assert!(why.contains(parameters[0]), "{name}: {why}");
     }
 }
+
+/// **Development mode never widens the unit** (Spec 8.4): the mode is a
+/// member of `weaver-claude`'s own config and no parameter of its unit,
+/// so the unit rendered is the same text whatever the config says. The
+/// template names no mode and no tool, the parameters hold none, and the
+/// render takes the parameters alone.
+#[test]
+fn weaver_claudes_unit_is_the_same_in_both_modes() {
+    for word in ["tools", "contained", "development", "Bash", "WebSearch"] {
+        assert!(
+            !CLAUDE_TEMPLATE
+                .to_lowercase()
+                .contains(&word.to_lowercase()),
+            "the template names {word}"
+        );
+    }
+    for p in CLAUDE_PARAMETERS {
+        assert!(!p.contains("TOOL") && !p.contains("MODE"), "{p}");
+    }
+    // The render's one input is the parameters: a function of them alone,
+    // which no config reaches.
+    let render: fn(&[(&str, &str)]) -> anyhow::Result<String> = claude_unit;
+    let values: Vec<(&str, &str)> = CLAUDE_PARAMETERS.iter().map(|p| (*p, "v")).collect();
+    let unit = render(&values).unwrap();
+    for word in ["contained", "development"] {
+        assert!(!unit.contains(word), "the unit names {word}");
+    }
+}

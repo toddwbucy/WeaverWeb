@@ -18,12 +18,12 @@
 //!   ask core's `send` naming the agent, so it is the admin's write in
 //!   section 2.13's order and recorded, and its answer is the new turn's
 //!   box.
-//! - **The development line** (the brief's section 2; the Planner's
-//!   answer of 2026-12-05): under the column's title, for a person holding
-//!   the admin grant, the column's load posts `POST /admin/claude-code/mode`
-//!   through htmx, one `credential_status` ask and so one record, and draws
-//!   [`DEVELOPMENT`] where weaver-claude says it runs in development mode,
-//!   nothing where it runs contained.
+//! - **The mode line** (Spec 2.16, 6.3): under the column's title, for a
+//!   person holding the admin grant, the column's load posts `POST
+//!   /admin/claude-code/mode` through htmx, one `credential_status` ask and
+//!   so one record, and draws the switch's mode in use, [`APP`] or
+//!   [`DEVELOPMENT`], or [`NOT_ADMITTED`] where weaver-claude's config does
+//!   not admit it.
 //! - **Who reads it**: every holder of a grant on the agent reads the whole
 //!   conversation; a person holding none is answered as for an unknown
 //!   agent. Writing it takes the admin grant, which the core checks.
@@ -40,6 +40,7 @@ use serde_json::Value;
 
 use super::claude_code::{Seams, asked_then};
 use crate::claude::asks::{Answer, Written};
+use crate::claude::config::Mode;
 use crate::store::claude_conversation::{Transcript, TurnView};
 use crate::store::identity::{is_agent_id, is_turn_id};
 use crate::store::{AgentId, Store};
@@ -81,12 +82,16 @@ impl Composer {
 }
 
 /// **The development line**, said plainly under the column's title.
-pub const DEVELOPMENT: &str = "Development mode: Claude Code's built-in tools are open, commands and search among them, within the service's walls.";
+pub const DEVELOPMENT: &str = "Development mode: Claude Code's full built-in tools, commands and web search among them, its memory, and the project's source to read, within the service's walls.";
+/// **The app line**, said plainly under the column's title.
+pub const APP: &str = "App mode: Claude Code reads, searches and writes files in this agent's folder alone, as in the application an operator gets.";
+/// **The line where the switch names a mode the service does not admit.**
+pub const NOT_ADMITTED: &str = "Development mode is switched on, but weaver-claude's config does not admit it, so a message is refused until the config admits it or the switch returns to app.";
 /// The mode's path, posted by the column's load.
 pub const MODE: &str = "/admin/claude-code/mode";
 
-/// **The line the mode's post draws**: the development line, nothing, or
-/// why the mode was not read.
+/// **The line the mode's post draws**: the mode in use, said plainly, or
+/// why it was not read.
 #[derive(Template)]
 #[template(
     source = r#"{% if let Some(words) = words %}<p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>{% endif %}"#,
@@ -107,6 +112,23 @@ pub const READ_ONLY: &str =
 /// section 4): Claude Code lost its memory of the earlier turns, the
 /// transcript standing.
 pub const SESSION_LOST: &str = "Claude Code lost its memory of the turns above and began a new session here. The transcript above stands.";
+/// **The notice where a session begins at a switch to app mode** (Spec
+/// 2.16).
+pub const SWITCHED_TO_APP: &str = "Claude Code's mode was switched to app here, and a fresh session began, carrying nothing of development mode. The transcript above stands.";
+/// **The notice where a session begins at a switch to development mode**.
+pub const SWITCHED_TO_DEVELOPMENT: &str = "Claude Code's mode was switched to development here, and a fresh session began. The transcript above stands.";
+
+/// **The notice where a session begins**, the turn before it in `before`
+/// and the turn beginning it in `now`: a switch where the modes differ, a
+/// lost session where they agree.
+pub fn session_began(before: Mode, now: Mode) -> &'static str {
+    match (before == now, now) {
+        (true, _) => SESSION_LOST,
+        (false, Mode::App) => SWITCHED_TO_APP,
+        (false, Mode::Development) => SWITCHED_TO_DEVELOPMENT,
+    }
+}
+
 /// **The notice where the latest session has no turn yet**.
 pub const SESSION_LOST_NEXT: &str = "Claude Code lost its memory of the turns above. The next message begins a new session; the transcript above stands.";
 /// **The notice where turns before the first shown were left out.**
@@ -502,15 +524,17 @@ impl ConversationView {
         };
         let latest = transcript.sessions.iter().map(|(o, _)| *o).max();
         let mut entries = Vec::new();
-        let mut last: Option<i32> = None;
+        let mut last: Option<(i32, Mode)> = None;
         for turn in transcript.turns {
-            if last.is_some_and(|last| turn.ordinal > last) {
-                entries.push(Entry::Notice(SESSION_LOST));
+            if let Some((ordinal, mode)) = last
+                && turn.ordinal > ordinal
+            {
+                entries.push(Entry::Notice(session_began(mode, turn.mode)));
             }
-            last = Some(turn.ordinal);
+            last = Some((turn.ordinal, turn.mode));
             entries.push(Entry::Turn(TurnBox::of(agent, turn, writes).render()?));
         }
-        if let (Some(last), Some(latest)) = (last, latest)
+        if let (Some((last, _)), Some(latest)) = (last, latest)
             && latest > last
         {
             entries.push(Entry::Next(SESSION_LOST_NEXT));
@@ -522,26 +546,36 @@ impl ConversationView {
     }
 }
 
-/// **The mode, read**: the core's `credential_status`, drawn as the line.
+/// **The mode, read**: the console's switch, beside the modes the core's
+/// `credential_status` says its config admits, drawn as the line.
 async fn mode(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
+    let in_use = match store.claude_mode_in_use().await {
+        Ok(in_use) => in_use.mode,
+        Err(e) => return fault(e),
+    };
     let answer = super::claude_code::asked(
         store,
         seams,
         &headers,
         crate::claude::asks::ConsoleAsk::Claude(crate::claude::asks::Ask::CredentialStatus),
-        |answer| {
+        move |answer| {
             let line = match answer {
-                Answer::Credential(c) if c.tools == crate::claude::config::Tools::Development => {
-                    ModeLine {
+                Answer::Credential(c) if !c.modes.contains(&in_use) => ModeLine {
+                    word: "not admitted",
+                    hue: "fail",
+                    words: Some(NOT_ADMITTED.to_owned()),
+                },
+                Answer::Credential(_) => match in_use {
+                    Mode::Development => ModeLine {
                         word: "development",
                         hue: "warn",
                         words: Some(DEVELOPMENT.to_owned()),
-                    }
-                }
-                Answer::Credential(_) => ModeLine {
-                    word: "",
-                    hue: "",
-                    words: None,
+                    },
+                    Mode::App => ModeLine {
+                        word: "app",
+                        hue: "ok",
+                        words: Some(APP.to_owned()),
+                    },
                 },
                 Answer::Refused { word, message } => ModeLine {
                     word: "not read",
@@ -630,17 +664,21 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
         return (StatusCode::NOT_FOUND, super::reading::NO_SUCH_AGENT).into_response();
     };
     let first = view.sequence == 1;
-    let begins = if posted && !first {
+    let before = if posted && !first {
         match store.claude_turn_begins_session(turn).await {
-            Ok(begins) => begins,
+            Ok(before) => before,
             Err(e) => return fault(e),
         }
     } else {
-        false
+        None
     };
+    let mode = view.mode;
     let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
     turn_box.clears_empty = posted && first;
-    turn_box.begins_session = begins;
+    if let Some(before) = before {
+        turn_box.begins_session = true;
+        turn_box.session_began = session_began(before, mode);
+    }
     match turn_box.render() {
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
@@ -929,6 +967,7 @@ mod tests {
             turn_id: "ct-0000000000000001".into(),
             sequence: 1,
             ordinal: 1,
+            mode: Mode::App,
             writer: "ada".into(),
             message: "Draft it.".into(),
             chip: None,

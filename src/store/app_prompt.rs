@@ -1,9 +1,11 @@
-//! **The app prompt's versions** (Spec 2.16, migration `0053`): the
-//! repository's `src/claude/app-prompt.md` is the shipped text
-//! ([`crate::claude::run::APP_PROMPT`]), and the store keeps the text in
-//! use, one append-only row per admin's write. The newest row is in use,
-//! and with no row the shipped text is. A `shipped` row holds no text and
-//! means the shipped text of the release that runs. The app prompt is
+//! **The app prompts' versions** (Spec 2.16, migrations `0053` and `0054`):
+//! each mode has its own app prompt. The repository's
+//! `src/claude/app-prompt.md` and `src/claude/app-prompt-development.md`
+//! are the shipped texts ([`crate::claude::run::shipped`]), and the store
+//! keeps the text in use, one append-only row per admin's write, numbered
+//! within its mode. A mode's newest row is in use, and with no row its
+//! shipped text is. A `shipped` row holds no text and means its mode's
+//! shipped text of the release that runs. The app prompt is
 //! distinct from an agent's system prompt, which the agent keeps.
 //!
 //! Each write takes the identity exclusion, re-checks the admin's session
@@ -14,8 +16,9 @@
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
+use crate::claude::config::Mode;
 use crate::claude::fixtures::sha256;
-use crate::claude::run::{APP_PROMPT, APP_PROMPT_BOUND};
+use crate::claude::run::{APP_PROMPT_BOUND, shipped as shipped_text};
 use crate::store::Store;
 use crate::store::admin::{Refusal, authorized};
 use crate::store::commit::commit_with_outcome;
@@ -62,32 +65,34 @@ pub enum Write<'a> {
     Shipped,
 }
 
-/// The shipped text's digest.
-pub fn shipped_sha256() -> String {
-    sha256(APP_PROMPT.as_bytes())
+/// The shipped text's digest, of `mode`.
+pub fn shipped_sha256(mode: Mode) -> String {
+    sha256(shipped_text(mode).as_bytes())
 }
 
-/// The shipped text, in use.
-fn shipped(version: i64) -> InUse {
+/// The shipped text of `mode`, in use.
+fn shipped(mode: Mode, version: i64) -> InUse {
     InUse {
         version,
-        text: APP_PROMPT.to_owned(),
-        sha256: shipped_sha256(),
+        text: shipped_text(mode).to_owned(),
+        sha256: shipped_sha256(mode),
         shipped: true,
     }
 }
 
 impl Store {
-    /// **The app prompt in use**: the newest row's text, or the shipped
-    /// text where that row is `shipped` or no row stands.
-    pub async fn app_prompt_in_use(&self) -> anyhow::Result<InUse> {
+    /// **The app prompt in use in `mode`**: its newest row's text, or its
+    /// shipped text where that row is `shipped` or no row stands.
+    pub async fn app_prompt_in_use(&self, mode: Mode) -> anyhow::Result<InUse> {
         let row = sqlx::query(
-            "SELECT version, text, sha256 FROM claude_app_prompt ORDER BY version DESC LIMIT 1",
+            "SELECT version, text, sha256 FROM claude_app_prompt WHERE mode = $1 \
+             ORDER BY version DESC LIMIT 1",
         )
+        .bind(mode.word())
         .fetch_optional(&self.pool)
         .await?;
         Ok(match row {
-            None => shipped(0),
+            None => shipped(mode, 0),
             Some(row) => {
                 let version: i64 = row.get("version");
                 match (
@@ -100,19 +105,20 @@ impl Store {
                         sha256,
                         shipped: false,
                     },
-                    _ => shipped(version),
+                    _ => shipped(mode, version),
                 }
             }
         })
     }
 
-    /// **The versions written**, newest first, at most
+    /// **The versions written in `mode`**, newest first, at most
     /// [`VERSIONS_LISTED`].
-    pub async fn app_prompt_versions(&self) -> anyhow::Result<Vec<Version>> {
+    pub async fn app_prompt_versions(&self, mode: Mode) -> anyhow::Result<Vec<Version>> {
         let rows = sqlx::query(
             "SELECT version, source, text, sha256, bytes, restored_from, person_id, saved_at \
-             FROM claude_app_prompt ORDER BY version DESC LIMIT $1",
+             FROM claude_app_prompt WHERE mode = $1 ORDER BY version DESC LIMIT $2",
         )
+        .bind(mode.word())
         .bind(VERSIONS_LISTED)
         .fetch_all(&self.pool)
         .await?;
@@ -133,16 +139,21 @@ impl Store {
 
     /// **Whether a version stands**, the reference a restore names,
     /// resolved before its first record.
-    pub async fn app_prompt_version_stands(&self, version: i64) -> anyhow::Result<bool> {
+    pub async fn app_prompt_version_stands(
+        &self,
+        mode: Mode,
+        version: i64,
+    ) -> anyhow::Result<bool> {
         Ok(sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM claude_app_prompt WHERE version = $1)",
+            "SELECT EXISTS (SELECT 1 FROM claude_app_prompt WHERE mode = $1 AND version = $2)",
         )
+        .bind(mode.word())
         .bind(version)
         .fetch_one(&self.pool)
         .await?)
     }
 
-    /// **A write of the app prompt**, after its first record: refused stale
+    /// **A write of `mode`'s app prompt**, after its first record: refused stale
     /// where a version was written since `read`, as unchanged where the
     /// text in use would be the same, and for a restore of a version that
     /// does not stand. A restore of a `shipped` row is the way back to the
@@ -152,6 +163,7 @@ impl Store {
         admin: &str,
         session_id: i64,
         first: &str,
+        mode: Mode,
         write: Write<'_>,
         read: i64,
     ) -> anyhow::Result<Result<i64, Refusal>> {
@@ -166,8 +178,10 @@ impl Store {
             return Ok(Err(refusal));
         }
         let head = sqlx::query(
-            "SELECT version, text FROM claude_app_prompt ORDER BY version DESC LIMIT 1",
+            "SELECT version, text FROM claude_app_prompt WHERE mode = $1 \
+             ORDER BY version DESC LIMIT 1",
         )
+        .bind(mode.word())
         .fetch_optional(&mut *tx)
         .await?;
         let (head, in_use): (i64, Option<String>) = match head {
@@ -181,10 +195,13 @@ impl Store {
             Write::Edited(text) => ("edited", Some(text.to_owned()), None),
             Write::Shipped => ("shipped", None, None),
             Write::Restored(version) => {
-                let row = sqlx::query("SELECT text FROM claude_app_prompt WHERE version = $1")
-                    .bind(version)
-                    .fetch_optional(&mut *tx)
-                    .await?;
+                let row = sqlx::query(
+                    "SELECT text FROM claude_app_prompt WHERE mode = $1 AND version = $2",
+                )
+                .bind(mode.word())
+                .bind(version)
+                .fetch_optional(&mut *tx)
+                .await?;
                 match row.map(|row| row.get::<Option<String>, _>("text")) {
                     None => return Ok(Err(Refusal::NoSuchAppPrompt)),
                     Some(None) => ("shipped", None, None),
@@ -197,7 +214,7 @@ impl Store {
         let unchanged = match (&text, &in_use) {
             (None, None) => true,
             (Some(text), Some(in_use)) => text == in_use,
-            (Some(text), None) => text == APP_PROMPT,
+            (Some(text), None) => text == shipped_text(mode),
             (None, Some(_)) => false,
         };
         if unchanged {
@@ -205,9 +222,9 @@ impl Store {
         }
         let version = head + 1;
         sqlx::query(
-            "INSERT INTO claude_app_prompt (version, source, text, sha256, bytes, \
+            "INSERT INTO claude_app_prompt (mode, version, source, text, sha256, bytes, \
              restored_from, person_id, first_record) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(version)
         .bind(source)
@@ -217,6 +234,7 @@ impl Store {
         .bind(from)
         .bind(admin)
         .bind(first)
+        .bind(mode.word())
         .execute(&mut *tx)
         .await?;
         commit_with_outcome(tx, ACTION, self, first).await?;

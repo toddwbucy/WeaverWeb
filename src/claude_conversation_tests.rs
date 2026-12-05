@@ -38,7 +38,8 @@ pub(crate) struct Turns {
     pub(crate) refuse_continued: Arc<Mutex<bool>>,
     runs: Arc<Mutex<Runs>>,
     /// The mode `credential_status` answers.
-    pub(crate) tools: Arc<Mutex<&'static str>>,
+    /// The modes the fake service's config admits.
+    pub(crate) modes: Arc<Mutex<Vec<&'static str>>>,
     /// The files an ended run lists.
     pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
     /// While set, a run past its first event answers running, with none.
@@ -60,7 +61,7 @@ impl Turns {
             next_run: Arc::new(AtomicU64::new(1)),
             refuse_continued: Arc::new(Mutex::new(false)),
             runs: Arc::new(Mutex::new(Runs::Kept)),
-            tools: Arc::new(Mutex::new("contained")),
+            modes: Arc::new(Mutex::new(vec!["app"])),
             files: Arc::new(Mutex::new(vec!["put_turn.py"])),
             hold: Arc::new(Mutex::new(false)),
             asked: Arc::new(Mutex::new(Vec::new())),
@@ -121,7 +122,7 @@ impl Turns {
                 .to_string()
             }
             "credential_status" => json!({"credential": {
-                "state": "not_set", "tools": *self.tools.lock().unwrap(),
+                "state": "not_set", "modes": *self.modes.lock().unwrap(),
             }})
             .to_string(),
             _ => json!({"missing": {"missing": []}}).to_string(),

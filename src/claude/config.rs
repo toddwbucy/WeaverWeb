@@ -44,24 +44,52 @@ pub struct ClaudeConfig {
     /// The model the key's token count names.
     #[serde(default = "check_model")]
     pub check_model: String,
-    /// **Claude Code's tools** (Spec 8.4): contained where the member is
-    /// absent, so a release ships contained.
-    #[serde(default)]
-    pub tools: Tools,
+    /// **The modes this service admits** (Spec 2.16, 8.4): app alone where
+    /// the member is absent, so an install runs app whatever the console's
+    /// switch says; `["app", "development"]` admits development too. The
+    /// console's switch chooses among them; a send naming a mode not
+    /// admitted is refused.
+    #[serde(default = "app_only")]
+    pub modes: Vec<Mode>,
 }
 
-/// **Claude Code's tools, by the config's `tools` member** (Spec 8.4).
-/// Both modes run under the same unit and the same walls; they differ in
-/// the run's two tool arguments alone ([`super::run::run_args`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// **Claude Code's mode** (Spec 2.16, 8.4), chosen on the console's switch
+/// and admitted by the config's `modes`. Both run under the same unit and
+/// the same walls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Tools {
-    /// Reading and writing files, writes under the working folder alone.
+pub enum Mode {
+    /// The application an operator gets: safe mode, reading, searching and
+    /// writing files under the working folder alone, no memory.
     #[default]
-    Contained,
-    /// Claude Code's built-in tools, on an explicit allowed list that holds
-    /// commands, search and the task list, and never WebFetch.
+    App,
+    /// The development deployment: Claude Code's full built-in tools, its
+    /// memory, no safe mode, every call allowed but the denials, with the
+    /// operating system as the boundary.
     Development,
+}
+
+impl Mode {
+    /// The mode's word, as the store, the asks and the pages say it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::App => "app",
+            Mode::Development => "development",
+        }
+    }
+
+    /// The mode a word names, or none.
+    pub fn of(word: &str) -> Option<Mode> {
+        match word {
+            "app" => Some(Mode::App),
+            "development" => Some(Mode::Development),
+            _ => None,
+        }
+    }
+}
+
+fn app_only() -> Vec<Mode> {
+    vec![Mode::App]
 }
 
 fn api_base() -> String {
@@ -99,6 +127,11 @@ pub(crate) fn read_owned(path: &Path, own: u32) -> anyhow::Result<String> {
 }
 
 impl ClaudeConfig {
+    /// Whether the config admits `mode`.
+    pub fn admits(&self, mode: Mode) -> bool {
+        self.modes.contains(&mode)
+    }
+
     /// **The config at `path`**, read without following a link, a regular
     /// file owned by root or this process's effective uid that no group or
     /// other may write, of at most 64 KiB.
@@ -137,6 +170,14 @@ impl ClaudeConfig {
             "`check_model` is a model's name: letters, digits, `-`, `.` and `_`"
         );
         self.api_base_url()?;
+        anyhow::ensure!(
+            self.modes.contains(&Mode::App),
+            "`modes` admits app, which a fresh install runs"
+        );
+        anyhow::ensure!(
+            self.modes.len() <= 2 && !(self.modes.len() == 2 && self.modes[0] == self.modes[1]),
+            "`modes` names each mode once"
+        );
         Ok(())
     }
 

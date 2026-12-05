@@ -215,7 +215,14 @@ fn each_unit_renders_from_its_parameters_and_refuses_one_unfilled() {
 /// render takes the parameters alone.
 #[test]
 fn weaver_claudes_unit_is_the_same_in_both_modes() {
-    for word in ["tools", "contained", "development", "Bash", "WebSearch"] {
+    for word in [
+        "tools",
+        "modes",
+        "contained",
+        "development",
+        "Bash",
+        "WebSearch",
+    ] {
         assert!(
             !CLAUDE_TEMPLATE
                 .to_lowercase()
@@ -231,7 +238,7 @@ fn weaver_claudes_unit_is_the_same_in_both_modes() {
     let render: fn(&[(&str, &str)]) -> anyhow::Result<String> = claude_unit;
     let values: Vec<(&str, &str)> = CLAUDE_PARAMETERS.iter().map(|p| (*p, "v")).collect();
     let unit = render(&values).unwrap();
-    for word in ["contained", "development"] {
+    for word in ["contained", "development", "modes"] {
         assert!(!unit.contains(word), "the unit names {word}");
     }
 }

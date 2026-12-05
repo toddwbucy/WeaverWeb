@@ -53,6 +53,7 @@ impl Service {
                 session,
                 continues,
                 app_prompt,
+                mode,
             } => self
                 .runner
                 .send(Turn {
@@ -62,6 +63,7 @@ impl Service {
                     session: session.as_deref(),
                     continues,
                     app_prompt: app_prompt.as_deref(),
+                    mode,
                 })
                 .map(|run| Answer::Sent { run }),
             Ask::Run { run, since } => self.runner.record(&run, since),

@@ -361,6 +361,78 @@ async fn the_prompts_bound_is_32768_bytes() {
     assert_eq!(fake.with(|s| s.prompts.clone()), vec![most]);
 }
 
+/// **A prompt's carried length is its JSON string form** (Spec 7.5; the
+/// Planner's ruling of 2026-12-05, which WeaverAgent's follow-up to its
+/// issue 743 writes into section 8.12): the quotes excluded, a quote, a
+/// backslash, a tab, a line feed and a carriage return two bytes each, every
+/// other character its UTF-8 bytes, and any other control character
+/// (Unicode's `Cc`, U+0000 to U+001F and U+007F to U+009F) refused. The bound of 32,768 is on that length, so a prompt of
+/// 16,385 line feeds, 16,385 raw bytes, is past it.
+///
+/// Perturbations (measured 2026-12-05): count a line feed once, and the
+/// browser's line break is 3 bytes in place of 4; admit a control character
+/// as one byte, and an escape character is counted; drop U+007F to U+009F
+/// from the refused range, and DEL is counted; move the bound one byte, and
+/// 32,768 bytes of text are refused.
+#[test]
+fn a_prompts_carried_length_is_its_json_string_form() {
+    use admin_service::{PromptUnfit, carried_length, check_prompt};
+    for (text, carried) in [
+        ("abc", 3),
+        ("a\"b", 4),
+        ("a\\b", 4),
+        ("\t", 2),
+        ("one\ntwo", 8),
+        ("one\r\ntwo", 10),
+        ("\r\n", 4),
+        ("\u{e9}", 2),
+        ("\u{20ac}", 3),
+        ("\u{1d11e}", 4),
+        ("~", 1),
+        ("\u{a0}", 2),
+        ("/", 1),
+        ("\u{20}", 1),
+    ] {
+        assert_eq!(carried_length(text), Ok(carried), "{text:?}");
+    }
+    for text in [
+        "\u{0}",
+        "a\u{1}b",
+        "\u{1b}[0m",
+        "\u{b}",
+        "\u{c}",
+        "\u{1f}",
+        "\u{7f}",
+        "\u{85}",
+        "\u{9f}",
+    ] {
+        assert_eq!(
+            carried_length(text),
+            Err(PromptUnfit::ControlCharacter),
+            "{text:?}"
+        );
+    }
+    assert_eq!(check_prompt(""), Err(PromptUnfit::Empty));
+    let past = |carried| Err(PromptUnfit::PastBound { carried });
+    assert_eq!(check_prompt(&"a".repeat(32_768)), Ok(32_768));
+    assert_eq!(check_prompt(&"a".repeat(32_769)), past(32_769));
+    assert_eq!(check_prompt(&"\n".repeat(16_384)), Ok(32_768));
+    assert_eq!(check_prompt(&"\n".repeat(16_385)), past(32_770));
+    assert_eq!(check_prompt(&"\r\n".repeat(8_192)), Ok(32_768));
+    assert_eq!(check_prompt(&"\r\n".repeat(8_193)), past(32_772));
+    assert_eq!(
+        check_prompt(&format!("{}a", "\"".repeat(16_384))),
+        past(32_769)
+    );
+    assert_eq!(check_prompt(&"\u{20ac}".repeat(10_922)), Ok(32_766));
+    assert_eq!(check_prompt(&"\u{20ac}".repeat(10_923)), past(32_769));
+    assert_eq!(
+        check_prompt(&format!("{}\u{1b}", "a".repeat(40_000))),
+        Err(PromptUnfit::ControlCharacter),
+        "a control character is named before the length"
+    );
+}
+
 /// **The root program's refusal of a seed is carried as it stands**, and a
 /// seed the service does not grant is `not_granted` (the contract's section
 /// 8.12): text that is not UTF-8 is `prompt_refused` naming `encoding`, at

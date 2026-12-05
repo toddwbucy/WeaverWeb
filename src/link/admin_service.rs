@@ -82,12 +82,68 @@ pub const GATE_ANSWER_BOUND: usize = 65_536;
 pub const LOOP_BOUND: usize = 262_144;
 
 /// **The longest prompt an `install_prompt` or a `prompt` answer carries**,
-/// 32,768 bytes, on the Planner's ruling of 2026-12-05: the agent carries
-/// the prompt in one 64 KiB envelope, so a prompt near 262,144 bytes could
-/// never be seated. Section 8.12's text at WeaverAgent's tree `9b94a603`
-/// still says 262,144; WeaverAgent's follow-up act writes 32,768 into it,
-/// and this pin is checked again then.
+/// 32,768 bytes as the agent carries it (`carried_length`), on the
+/// Planner's rulings of 2026-12-05: the agent carries the prompt as a JSON
+/// string in one 64 KiB envelope, so a prompt near 262,144 bytes could never
+/// be seated. Section 8.12's text at WeaverAgent's tree `9b94a603` still
+/// says 262,144; WeaverAgent's follow-up act (its issue 743) writes the rule
+/// into it, and this pin is checked again then.
+///
+/// admin-con checks a prompt's raw bytes against this number. A prompt's raw
+/// length never passes its carried length, so that check refuses nothing the
+/// rule admits; the rule itself is the server's, before it sends
+/// (`check_prompt`), and the agent judges it again.
 pub const PROMPT_BOUND: usize = 32_768;
+
+/// **Why a prompt is not sent** (Spec 7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptUnfit {
+    /// The prompt is empty.
+    Empty,
+    /// The prompt holds a control character other than tab, line feed and
+    /// carriage return: Unicode's `Cc`, U+0000 to U+001F and U+007F to
+    /// U+009F. The agent refuses it as `encoding`.
+    ControlCharacter,
+    /// The prompt's carried length passes `PROMPT_BOUND`.
+    PastBound {
+        /// The carried length, in bytes.
+        carried: usize,
+    },
+}
+
+/// **A prompt's length as the agent carries it** (Spec 7.5): the bytes of
+/// its JSON string form, the quotes excluded. A quote, a backslash, a tab, a
+/// line feed and a carriage return count two bytes each, and every other
+/// character its UTF-8 bytes. A browser's line break, a carriage return and
+/// a line feed, counts four. Any other control character (`Cc`, U+0000 to
+/// U+001F and U+007F to U+009F) is refused, never counted.
+pub fn carried_length(text: &str) -> Result<usize, PromptUnfit> {
+    let mut carried = 0usize;
+    for c in text.chars() {
+        carried += match c {
+            '"' | '\\' | '\t' | '\n' | '\r' => 2,
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' => {
+                return Err(PromptUnfit::ControlCharacter);
+            }
+            c => c.len_utf8(),
+        };
+    }
+    Ok(carried)
+}
+
+/// **A prompt the server may send** (Spec 7.5): not empty, no control
+/// character but tab, line feed and carriage return, and a carried length
+/// of at most `PROMPT_BOUND`. Answers the carried length.
+pub fn check_prompt(text: &str) -> Result<usize, PromptUnfit> {
+    if text.is_empty() {
+        return Err(PromptUnfit::Empty);
+    }
+    let carried = carried_length(text)?;
+    if carried > PROMPT_BOUND {
+        return Err(PromptUnfit::PastBound { carried });
+    }
+    Ok(carried)
+}
 
 /// **The longest save point a `restore_named` names**, a published name or
 /// a 64-hex digest, 255 bytes (section 8.12).

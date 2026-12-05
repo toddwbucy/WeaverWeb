@@ -1138,7 +1138,10 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
         !page.contains(r#"action="/admin/claude-code/app-prompt/shipped""#),
         "no way back where the shipped text is in use: {page}"
     );
-    let in_use = s.app_prompt_in_use().await.unwrap();
+    let in_use = s
+        .app_prompt_in_use(crate::claude::config::Mode::App)
+        .await
+        .unwrap();
     assert_eq!(
         (in_use.version, in_use.shipped, in_use.text.as_str()),
         (0, true, APP_PROMPT)
@@ -1148,13 +1151,20 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     let (code, body) = post_form(
         &web,
         SAVE,
-        &[("text", "First.\r\nSecond line.\r\n"), ("read", "0")],
+        &[
+            ("mode", "app"),
+            ("text", "First.\r\nSecond line.\r\n"),
+            ("read", "0"),
+        ],
         &ada,
         false,
     )
     .await;
     assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
-    let in_use = s.app_prompt_in_use().await.unwrap();
+    let in_use = s
+        .app_prompt_in_use(crate::claude::config::Mode::App)
+        .await
+        .unwrap();
     assert_eq!(
         (in_use.version, in_use.shipped, in_use.text.as_str()),
         (1, false, "First.\nSecond line.\n")
@@ -1181,13 +1191,23 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
 
     // Stale, unchanged, and the parse's refusals: nothing written, and
     // only the unchanged and stale saves reach a record.
-    let (code, body) =
-        post_form(&web, SAVE, &[("text", "Late."), ("read", "0")], &ada, false).await;
+    let (code, body) = post_form(
+        &web,
+        SAVE,
+        &[("mode", "app"), ("text", "Late."), ("read", "0")],
+        &ada,
+        false,
+    )
+    .await;
     assert_eq!(code, StatusCode::CONFLICT, "{body}");
     let (code, body) = post_form(
         &web,
         SAVE,
-        &[("text", "First.\nSecond line.\n"), ("read", "1")],
+        &[
+            ("mode", "app"),
+            ("text", "First.\nSecond line.\n"),
+            ("read", "1"),
+        ],
         &ada,
         false,
     )
@@ -1205,8 +1225,14 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
         ("", StatusCode::BAD_REQUEST, "never empty"),
         ("a\0b", StatusCode::BAD_REQUEST, "no NUL"),
     ] {
-        let (code, body) =
-            post_form(&web, SAVE, &[("text", text), ("read", "1")], &ada, false).await;
+        let (code, body) = post_form(
+            &web,
+            SAVE,
+            &[("mode", "app"), ("text", text), ("read", "1")],
+            &ada,
+            false,
+        )
+        .await;
         assert_eq!(code, status, "{body}");
         assert!(body.contains(words), "{words}: {body}");
     }
@@ -1219,7 +1245,7 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     let (code, body) = post_form(
         &web,
         SAVE,
-        &[("text", &at_bound), ("read", "1")],
+        &[("mode", "app"), ("text", &at_bound), ("read", "1")],
         &ada,
         false,
     )
@@ -1229,19 +1255,28 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
         StatusCode::SEE_OTHER,
         "a text at its bound saves: {body}"
     );
-    assert_eq!(s.app_prompt_in_use().await.unwrap().version, 2);
+    assert_eq!(
+        s.app_prompt_in_use(crate::claude::config::Mode::App)
+            .await
+            .unwrap()
+            .version,
+        2
+    );
 
     // Make version 1 current again, then back to the shipped text.
     let (code, body) = post_form(
         &web,
         "/admin/claude-code/app-prompt/restore",
-        &[("version", "1"), ("read", "2")],
+        &[("mode", "app"), ("version", "1"), ("read", "2")],
         &ada,
         false,
     )
     .await;
     assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
-    let in_use = s.app_prompt_in_use().await.unwrap();
+    let in_use = s
+        .app_prompt_in_use(crate::claude::config::Mode::App)
+        .await
+        .unwrap();
     assert_eq!(
         (in_use.version, in_use.text.as_str()),
         (3, "First.\nSecond line.\n")
@@ -1249,13 +1284,16 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     let (code, body) = post_form(
         &web,
         "/admin/claude-code/app-prompt/shipped",
-        &[("read", "3")],
+        &[("mode", "app"), ("read", "3")],
         &ada,
         false,
     )
     .await;
     assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
-    let in_use = s.app_prompt_in_use().await.unwrap();
+    let in_use = s
+        .app_prompt_in_use(crate::claude::config::Mode::App)
+        .await
+        .unwrap();
     assert_eq!(
         (in_use.version, in_use.shipped, in_use.text.as_str()),
         (4, true, APP_PROMPT)
@@ -1295,7 +1333,7 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     let (code, body) = post_form(
         &web,
         "/admin/claude-code/app-prompt/restore",
-        &[("version", "99"), ("read", "4")],
+        &[("mode", "app"), ("version", "99"), ("read", "4")],
         &ada,
         false,
     )
@@ -1305,7 +1343,7 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     let (code, _) = post_form(
         &web,
         SAVE,
-        &[("text", "Bea's."), ("read", "4")],
+        &[("mode", "app"), ("text", "Bea's."), ("read", "4")],
         &bea,
         false,
     )
@@ -1313,7 +1351,13 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     assert_eq!(code, StatusCode::FORBIDDEN);
     let (first, ok, refusals) = app_prompt_audited(s).await;
     assert_eq!((first, ok, refusals), (audited.0, audited.1, audited.2 + 1));
-    assert_eq!(s.app_prompt_in_use().await.unwrap().version, 4);
+    assert_eq!(
+        s.app_prompt_in_use(crate::claude::config::Mode::App)
+            .await
+            .unwrap()
+            .version,
+        4
+    );
     assert_eq!(get_page(&web, PANEL, &bea).await.0, StatusCode::FORBIDDEN);
 
     let updated = sqlx::query("UPDATE claude_app_prompt SET source = 'edited' WHERE version = 4")
@@ -1326,9 +1370,213 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     assert!(rig.claude.seen().is_empty(), "no write asks Claude Code");
 }
 
-/// **Each write of the app prompt runs from its first record to its outcome
-/// in a task the request cannot cancel** (Spec 2.13): a save, a restore and
-/// the way back to the shipped text, each dropped while its first record is
+/// **Claude Code's mode is switched on IAM's Claude Code page, audited,
+/// for an admin alone, and each mode keeps its own app prompt** (Spec
+/// 2.16): a fresh install is in app, which the page says; a switch is
+/// version 1, one first record and its outcome of the kind `claude_mode`
+/// naming no row; a switch of a page read before it is stale; a switch to
+/// the mode in use is refused unchanged; a person without an admin grant
+/// is refused with one record and switches nothing; the development
+/// mode's app prompt is saved, numbered and restored within its mode,
+/// leaving app's as it stands; a restore of a version of the other mode is
+/// 404 with no record; and the switches refuse an update.
+///
+/// Perturbations (measured 2026-12-05): skip the switch's version check,
+/// and the stale switch lands; number the versions across modes, and the
+/// development mode's first save is not version 1.
+#[tokio::test]
+async fn the_mode_is_switched_on_the_page_and_each_mode_keeps_its_app_prompt() {
+    use crate::claude::config::Mode;
+    use crate::claude::run::DEVELOPMENT_APP_PROMPT;
+    use crate::store::claude_mode::ACTION;
+    use crate::surfaces::app_prompt::SWITCH;
+    use crate::surfaces::claude_code_pages::PANEL;
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let s = rig.store();
+    let (ada_id, ada) = rig.admin("ada").await;
+    let (_, bea) = signed_in(&rig.web, s, &mut authenticator(), "bea").await;
+    let web = rig.surface();
+    let audited = || async {
+        let count = |clause: &'static str| {
+            let query = format!(
+                "SELECT count(*) FROM audit WHERE target_kind = 'claude_mode' \
+                 AND target_id IS NULL AND action = '{ACTION}' AND {clause}"
+            );
+            async move {
+                sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(query))
+                    .fetch_one(&s.pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        (
+            count("answers IS NULL AND refusal IS NULL").await,
+            count("outcome = 'ok'").await,
+            count("refusal IS NOT NULL").await,
+        )
+    };
+
+    let (code, page) = get_page(&web, PANEL, &ada).await;
+    assert_eq!(code, StatusCode::OK, "{page}");
+    let said = crate::loop_tests::decoded(&page);
+    assert!(
+        said.contains(
+            "Claude Code is in app mode, as a fresh install starts: no switch has been made."
+        ),
+        "{said}"
+    );
+    assert!(said.contains("Switch to development mode"), "{said}");
+    assert!(
+        said.contains(&format!("\n{DEVELOPMENT_APP_PROMPT}</textarea>")),
+        "the development editor holds its shipped text"
+    );
+    assert_eq!(s.claude_mode_in_use().await.unwrap().mode, Mode::App);
+
+    let (code, body) = post_form(
+        &web,
+        SWITCH,
+        &[("mode", "development"), ("read", "0")],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let in_use = s.claude_mode_in_use().await.unwrap();
+    assert_eq!((in_use.version, in_use.mode), (1, Mode::Development));
+    assert_eq!(in_use.set.unwrap().0, ada_id);
+    assert_eq!(audited().await, (1, 1, 0));
+    let (_, page) = get_page(&web, PANEL, &ada).await;
+    let said = crate::loop_tests::decoded(&page);
+    assert!(
+        said.contains("Claude Code is in development mode, switched by ada at "),
+        "{said}"
+    );
+    assert!(said.contains("Switch to app mode"), "{said}");
+
+    let (code, body) =
+        post_form(&web, SWITCH, &[("mode", "app"), ("read", "0")], &ada, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "stale: {body}");
+    let (code, body) = post_form(
+        &web,
+        SWITCH,
+        &[("mode", "development"), ("read", "1")],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "unchanged: {body}");
+    assert!(body.contains("already in that mode"), "{body}");
+    let (code, _) = post_form(&web, SWITCH, &[("mode", "app"), ("read", "1")], &bea, false).await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    let (code, _) = post_form(
+        &web,
+        SWITCH,
+        &[("mode", "open"), ("read", "1")],
+        &ada,
+        false,
+    )
+    .await;
+    assert!(code.is_client_error(), "{code}");
+    assert_eq!(s.claude_mode_in_use().await.unwrap().version, 1);
+    let (first, ok, refusals) = audited().await;
+    assert_eq!(
+        (first, ok),
+        (3, 1),
+        "a stale and an unchanged switch each record, not ok"
+    );
+    assert_eq!(refusals, 1, "the person without the grant");
+
+    // Each mode's app prompt on its own: app's version 1 first, so the
+    // development mode's first save is its own version 1 read at 0.
+    const SAVE: &str = "/admin/claude-code/app-prompt";
+    let (code, body) = post_form(
+        &web,
+        SAVE,
+        &[("mode", "app"), ("text", "App's own.\n"), ("read", "0")],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let (code, body) = post_form(
+        &web,
+        SAVE,
+        &[
+            ("mode", "development"),
+            ("text", "Development's own.\n"),
+            ("read", "0"),
+        ],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let dev = s.app_prompt_in_use(Mode::Development).await.unwrap();
+    assert_eq!(
+        (dev.version, dev.text.as_str()),
+        (1, "Development's own.\n")
+    );
+    let app = s.app_prompt_in_use(Mode::App).await.unwrap();
+    assert_eq!((app.version, app.text.as_str()), (1, "App's own.\n"));
+    let (code, body) = post_form(
+        &web,
+        "/admin/claude-code/app-prompt/shipped",
+        &[("mode", "development"), ("read", "1")],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let dev = s.app_prompt_in_use(Mode::Development).await.unwrap();
+    assert_eq!(
+        (dev.version, dev.shipped, dev.text.as_str()),
+        (2, true, DEVELOPMENT_APP_PROMPT)
+    );
+    let (code, body) = post_form(
+        &web,
+        "/admin/claude-code/app-prompt/restore",
+        &[("mode", "app"), ("version", "2"), ("read", "1")],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(
+        code,
+        StatusCode::NOT_FOUND,
+        "the app mode holds no version 2: {body}"
+    );
+    let (code, body) = post_form(
+        &web,
+        "/admin/claude-code/app-prompt/restore",
+        &[("mode", "development"), ("version", "1"), ("read", "2")],
+        &ada,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let dev = s.app_prompt_in_use(Mode::Development).await.unwrap();
+    assert_eq!(
+        (dev.version, dev.text.as_str()),
+        (3, "Development's own.\n")
+    );
+    assert_eq!(s.app_prompt_in_use(Mode::App).await.unwrap().version, 1);
+
+    let updated = sqlx::query("UPDATE claude_mode SET mode = 'app' WHERE version = 1")
+        .execute(&s.pool)
+        .await;
+    assert!(
+        updated.unwrap_err().to_string().contains("append-only"),
+        "the switches refuse an update"
+    );
+    assert!(rig.claude.seen().is_empty(), "no write asks Claude Code");
+}
+
+/// **Each write of the app prompt, and the mode's switch, runs from its
+/// first record to its outcome in a task the request cannot cancel** (Spec
+/// 2.13): a save, a restore, the way back to the shipped text and a switch, each dropped while its first record is
 /// held, each landing, its first record answered by `ok`, and the page
 /// reading the state it left.
 #[tokio::test]
@@ -1356,17 +1604,17 @@ async fn each_app_prompt_write_lands_when_its_request_is_dropped() {
         (
             1i64,
             "/admin/claude-code/app-prompt",
-            vec![("text", "Dropped."), ("read", "0")],
+            vec![("mode", "app"), ("text", "Dropped."), ("read", "0")],
         ),
         (
             2,
             "/admin/claude-code/app-prompt/shipped",
-            vec![("read", "1")],
+            vec![("mode", "app"), ("read", "1")],
         ),
         (
             3,
             "/admin/claude-code/app-prompt/restore",
-            vec![("version", "1"), ("read", "2")],
+            vec![("mode", "app"), ("version", "1"), ("read", "2")],
         ),
     ] {
         dropped_at_the_hold(&web, &ada_id, &ada, uri, form(&fields)).await;
@@ -1379,8 +1627,34 @@ async fn each_app_prompt_write_lands_when_its_request_is_dropped() {
         tokio::time::timeout(Duration::from_secs(10), polled)
             .await
             .expect("each write's outcome");
-        assert_eq!(s.app_prompt_in_use().await.unwrap().version, n, "{uri}");
+        assert_eq!(
+            s.app_prompt_in_use(crate::claude::config::Mode::App)
+                .await
+                .unwrap()
+                .version,
+            n,
+            "{uri}"
+        );
     }
+    // **The mode's switch alike.**
+    let switch = crate::store::claude_mode::ACTION;
+    dropped_at_the_hold(
+        &web,
+        &ada_id,
+        &ada,
+        crate::surfaces::app_prompt::SWITCH,
+        form(&[("mode", "development"), ("read", "0")]),
+    )
+    .await;
+    assert_eq!(outcome_of(s, &ada_id, switch).await, "ok");
+    let polled = async {
+        while s.claude_mode_in_use().await.unwrap().version < 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), polled)
+        .await
+        .expect("the switch's outcome");
     let (_, page) = get_page(&web, crate::surfaces::claude_code_pages::PANEL, &ada).await;
     assert!(
         crate::loop_tests::decoded(&page).contains("Version 3 is in use, saved by ada at "),

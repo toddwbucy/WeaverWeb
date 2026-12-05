@@ -152,16 +152,16 @@ edit them, and never copy them into a draft.
 You run in this agent's folder alone. Each agent has its own folder, so your drafts for
 one agent never mix with another's.
 
-In the contained mode, which is the usual one:
-- you can read, search and list files here, and write and edit them;
-- you have no shell and no network fetch;
+Here:
+- you can read, search and list files, and write and edit them;
+- you have no shell, no web search and no network fetch;
+- you keep no memory between sessions beyond this conversation;
 - you cannot change the folder's settings, memory or MCP files, and Weaver Web refuses to
   start you while such a file stands here.
 
 This is deliberate. Code you write is tested on the machine that runs Weaver Web, and
 runs on the appliance only after the operator chooses to apply it. So nothing in this
-folder should be able to steer you or run a command. The operator may switch to a
-development mode that adds a shell. The same reasoning holds there, so use it with care.
+folder should be able to steer you or run a command.
 
 Your session continues across the operator's messages, and the drafts stay in this folder
 between turns. Weaver Web records each turn: your reply, your tool calls and the files you

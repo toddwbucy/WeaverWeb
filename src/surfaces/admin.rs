@@ -124,6 +124,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::LastAdmin
         | Refusal::Already
         | Refusal::AppPromptUnchanged
+        | Refusal::ModeUnchanged
         | Refusal::Held
         | Refusal::Revoked
         | Refusal::Authority(_)

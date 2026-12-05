@@ -20,7 +20,8 @@ use crate::host;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::surfaces::claude_conversation::{
-    DEVELOPMENT, MODE, NO_TURN_YET, READ_ONLY, SEND_AGAIN, SESSION_LOST, SESSION_LOST_NEXT,
+    APP, DEVELOPMENT, MODE, NO_TURN_YET, NOT_ADMITTED, READ_ONLY, SEND_AGAIN, SESSION_LOST,
+    SESSION_LOST_NEXT, SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT,
 };
 use crate::verbs_tests::{Operated, operated};
 
@@ -418,23 +419,39 @@ async fn a_lost_session_is_said_where_it_happened() {
     );
 }
 
-/// **The development line says the mode weaver-claude answers**: the
-/// column's load posts the mode, one `credential_status` ask and one
-/// record each; contained draws nothing, development draws the line; a
-/// person without the admin grant is refused before any ask.
+/// **The column says the mode in use plainly** (Spec 2.16): the column's
+/// load posts the mode, one `credential_status` ask and one record each;
+/// app draws the app line; development switched on where weaver-claude's
+/// config does not admit it draws why a message is refused; admitted, the
+/// development line. A person without the admin grant is refused before
+/// any ask.
 ///
-/// Perturbation (measured 2026-12-05): draw nothing whatever the mode,
-/// and development draws no line.
+/// Perturbation (measured 2026-12-05): draw the line from the switch
+/// alone, and development not admitted draws the development line.
 #[tokio::test]
-async fn the_development_line_says_the_mode_weaver_claude_answers() {
+async fn the_column_says_the_mode_in_use_plainly() {
     let turns = Turns::new();
     let Some((o, app, claude, _tester)) = rigged(&turns).await else {
         return;
     };
-    let (status, contained) = post_form(&app, MODE, &[], &o.ada_session, true).await;
-    assert_eq!(status, StatusCode::OK, "{contained}");
-    assert!(contained.trim().is_empty(), "{contained}");
-    *turns.tools.lock().unwrap() = "development";
+    let (status, line) = post_form(&app, MODE, &[], &o.ada_session, true).await;
+    assert_eq!(status, StatusCode::OK, "{line}");
+    assert!(decoded(&line).contains(APP), "{line}");
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    let (code, body) = crate::claude_code_tests::post_form(
+        &app,
+        crate::surfaces::app_prompt::SWITCH,
+        &[("mode", "development"), ("read", "0")],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+    let (status, line) = post_form(&app, MODE, &[], &o.ada_session, true).await;
+    assert_eq!(status, StatusCode::OK, "{line}");
+    assert!(decoded(&line).contains(NOT_ADMITTED), "{line}");
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
     let (status, development) = post_form(&app, MODE, &[], &o.ada_session, true).await;
     assert_eq!(status, StatusCode::OK, "{development}");
     assert!(decoded(&development).contains(DEVELOPMENT), "{development}");
@@ -445,7 +462,7 @@ async fn the_development_line_says_the_mode_weaver_claude_answers() {
     .fetch_one(&o.rig.store().pool)
     .await
     .unwrap();
-    assert_eq!(records, 2);
+    assert_eq!(records, 3);
     let before = asked(&claude);
     let (status, refused) = post_form(&app, MODE, &[], &o.bea_session, true).await;
     assert_eq!(status, StatusCode::OK, "{refused}");
@@ -821,7 +838,11 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
     let (code, body) = crate::claude_code_tests::post_form(
         &app,
         "/admin/claude-code/app-prompt",
-        &[("text", "Edited for the test.\n"), ("read", "0")],
+        &[
+            ("mode", "app"),
+            ("text", "Edited for the test.\n"),
+            ("read", "0"),
+        ],
         &o.ada_session,
         false,
     )
@@ -847,6 +868,155 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
             Some(sha256(b"Edited for the test.\n"))
         ]
     );
+}
+
+/// **Every send carries the mode in use, and a switch begins a fresh
+/// session** (Spec 2.16): turns in app mode continue one session, carrying
+/// app and its app prompt; after an admin switches to development, the
+/// next turn begins the conversation's next session, carrying development
+/// and its app prompt, its mode on its row; the turn after continues it;
+/// a switch back begins another. The transcript stands, with the switch's
+/// notice where each session begins, and a post naming a mode of its own
+/// is never what is sent.
+///
+/// Perturbations (measured 2026-12-05): continue the latest session
+/// whatever its mode, and the turn after the switch continues the app
+/// session; say the lost-session notice at every new session, and the
+/// switch's notice is missing.
+#[tokio::test]
+async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
+    use crate::claude::run::{APP_PROMPT, DEVELOPMENT_APP_PROMPT};
+    use crate::surfaces::app_prompt::SWITCH;
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+        return;
+    };
+    let store = o.rig.store();
+    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
+    let send = |n: usize| {
+        let sends: Vec<serde_json::Value> = claude
+            .seen()
+            .into_iter()
+            .filter(|line| line.contains("\"send\""))
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect();
+        let s = &sends[n];
+        (
+            s["mode"].as_str().unwrap_or("absent").to_owned(),
+            s["app_prompt"].as_str().unwrap_or_default().to_owned(),
+            s["session"].as_str().unwrap_or_default().to_owned(),
+            s["continues"].as_bool().unwrap_or(false),
+        )
+    };
+    let switch = |mode: &'static str, read: &'static str| {
+        let app = app.clone();
+        let session = o.ada_session.clone();
+        async move {
+            let (code, body) = crate::claude_code_tests::post_form(
+                &app,
+                SWITCH,
+                &[("mode", mode), ("read", read)],
+                &session,
+                false,
+            )
+            .await;
+            assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+        }
+    };
+    let mut ids = Vec::new();
+    for (n, message) in ["One.", "Two."].into_iter().enumerate() {
+        let (status, answer) = post_turn(
+            &app,
+            &o.karl,
+            &[
+                ("message", message),
+                ("context", ""),
+                ("mode", "development"),
+            ],
+            &o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        ids.push(turn_of(&decoded(&answer)));
+        ended(store, n as i64 + 1).await;
+    }
+    let (m0, p0, s0, c0) = send(0);
+    let (m1, _, s1, c1) = send(1);
+    assert_eq!((m0.as_str(), p0.as_str(), c0), ("app", APP_PROMPT, false));
+    assert_eq!((m1.as_str(), s1.as_str(), c1), ("app", s0.as_str(), true));
+
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    switch("development", "0").await;
+    for (n, message) in ["Three.", "Four."].into_iter().enumerate() {
+        let (status, answer) = post_turn(
+            &app,
+            &o.karl,
+            &[("message", message), ("context", "")],
+            &o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let answer = decoded(&answer);
+        if n == 0 {
+            assert!(answer.contains(SWITCHED_TO_DEVELOPMENT), "{answer}");
+        }
+        ids.push(turn_of(&answer));
+        ended(store, n as i64 + 3).await;
+    }
+    let (m2, p2, s2, c2) = send(2);
+    let (m3, _, s3, c3) = send(3);
+    assert_eq!(
+        (m2.as_str(), p2.as_str(), c2),
+        ("development", DEVELOPMENT_APP_PROMPT, false)
+    );
+    assert_ne!(s2, s0, "a fresh session at the switch");
+    assert_eq!(
+        (m3.as_str(), s3.as_str(), c3),
+        ("development", s2.as_str(), true)
+    );
+
+    switch("app", "1").await;
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Five."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    ids.push(turn_of(&decoded(&answer)));
+    ended(store, 5).await;
+    let (m4, _, s4, c4) = send(4);
+    assert_eq!((m4.as_str(), c4), ("app", false));
+    assert!(s4 != s0 && s4 != s2, "another fresh session");
+
+    let rows: Vec<(i32, Option<String>)> =
+        sqlx::query_as("SELECT session_ordinal, mode FROM claude_turn ORDER BY sequence")
+            .fetch_all(&store.pool)
+            .await
+            .unwrap();
+    let want: Vec<(i32, Option<String>)> = [
+        (1, "app"),
+        (1, "app"),
+        (2, "development"),
+        (2, "development"),
+        (3, "app"),
+    ]
+    .into_iter()
+    .map(|(o, m)| (o, Some(m.to_owned())))
+    .collect();
+    assert_eq!(rows, want);
+    let uri = format!("/agents/{}/loop", o.karl);
+    let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    let page = decoded(&page);
+    assert!(!page.contains(SESSION_LOST), "{page}");
+    let at = |needle: &str| {
+        page.find(needle)
+            .unwrap_or_else(|| panic!("{needle} in {page}"))
+    };
+    let turn = |n: usize| at(&format!("id=\"turn-{}\"", ids[n]));
+    assert!(turn(1) < at(SWITCHED_TO_DEVELOPMENT) && at(SWITCHED_TO_DEVELOPMENT) < turn(2));
+    assert!(turn(3) < at(SWITCHED_TO_APP) && at(SWITCHED_TO_APP) < turn(4));
 }
 
 /// **A send waits for the last turn's end**: while the last turn has none,

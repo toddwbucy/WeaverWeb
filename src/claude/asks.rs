@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::config::Tools;
+use super::config::Mode;
 use super::credential::{Kind, Secret, Status};
 
 /// **An ask**, by its `ask` member.
@@ -39,6 +39,11 @@ pub enum Ask {
         /// `--append-system-prompt-file` names.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app_prompt: Option<String>,
+        /// **The mode the run is in** (Spec 2.16), the console's switch:
+        /// app where absent. One the service's config does not admit is
+        /// refused `mode_not_admitted`.
+        #[serde(default)]
+        mode: Mode,
     },
     /// A run's state, the files it wrote, and its events after the first
     /// `since`.
@@ -249,9 +254,14 @@ pub enum Answer {
 pub struct Credential {
     #[serde(flatten)]
     pub status: Status,
-    /// Absent from a service built before the mode, which ran contained.
-    #[serde(default)]
-    pub tools: Tools,
+    /// **The modes the service's config admits**; app alone from a service
+    /// built before the modes.
+    #[serde(default = "app_only")]
+    pub modes: Vec<Mode>,
+}
+
+fn app_only() -> Vec<Mode> {
+    vec![Mode::App]
 }
 
 /// **A refusal**: its word, one of a fixed set, and a message naming no

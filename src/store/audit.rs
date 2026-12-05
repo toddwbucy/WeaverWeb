@@ -155,6 +155,9 @@ pub enum Target<'a> {
     /// The app prompt, the console's one text of its kind, naming no row
     /// as the Hugging Face account does (Spec 2.16, migration `0053`).
     AppPrompt,
+    /// Claude Code's mode switch, naming no row (Spec 2.16, migration
+    /// `0054`).
+    ClaudeMode,
 }
 
 impl Target<'_> {
@@ -179,12 +182,15 @@ impl Target<'_> {
             Target::Place(_) => "place",
             Target::Turn(_) => "turn",
             Target::AppPrompt => "app_prompt",
+            Target::ClaudeMode => "claude_mode",
         }
     }
 
     fn id(&self) -> Option<&str> {
         match self {
-            Target::Authority | Target::HuggingFace | Target::AppPrompt => None,
+            Target::Authority | Target::HuggingFace | Target::AppPrompt | Target::ClaudeMode => {
+                None
+            }
             Target::Agent(id)
             | Target::Person(id)
             | Target::Grant(id)

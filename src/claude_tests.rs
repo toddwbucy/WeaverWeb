@@ -17,7 +17,7 @@ use tokio::net::UnixStream;
 use tokio::sync::watch;
 
 use crate::claude::asks::{Answer, Credential, RunState};
-use crate::claude::config::{ClaudeConfig, Tools};
+use crate::claude::config::{ClaudeConfig, Mode};
 use crate::claude::credential::{self, Kind, Outcome, Status, Store, Stored};
 use crate::claude::run::{self, Bounds, STAND_IN_MARK};
 use crate::claude::service::{self, Service};
@@ -162,7 +162,7 @@ impl Rig {
             path: bin.to_str().unwrap().to_owned(),
             api_base: api_base.unwrap_or_else(|| "http://127.0.0.1:9/".to_owned()),
             check_model: crate::claude::config::CHECK_MODEL.to_owned(),
-            tools: crate::claude::config::Tools::default(),
+            modes: vec![Mode::App],
         };
         edit(&mut cfg);
         cfg.checked().unwrap();
@@ -340,7 +340,7 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
     );
     let args = rig.args();
     let file = after(&args, "--append-system-prompt-file");
-    assert_eq!(args, run::run_args(Tools::Contained, None, &file));
+    assert_eq!(args, run::run_args(Mode::App, None, &file));
     safe(&args);
     // **The run carries the app prompt**, whole, in the file its flag
     // names: the run's own, in the state folder, gone with the run.
@@ -1497,7 +1497,7 @@ fn the_api_base_is_https_but_for_loopback_under_test() {
         path: "/a/bin".into(),
         api_base: base.to_owned(),
         check_model: crate::claude::config::CHECK_MODEL.to_owned(),
-        tools: crate::claude::config::Tools::default(),
+        modes: vec![Mode::App],
     };
     for refused in [
         "http://api.example/",
@@ -1583,7 +1583,7 @@ async fn a_turn_runs_in_the_agents_folder_and_answers_its_events_after_since() {
     assert_eq!(
         args,
         run::run_args(
-            Tools::Contained,
+            Mode::App,
             Some(run::Session::Begin(SESSION)),
             &after(&args, "--append-system-prompt-file"),
         )
@@ -1836,76 +1836,96 @@ async fn the_agents_folder_is_its_own_and_never_a_link() {
     assert!(!rig.bin.join("args.out").exists(), "nothing ran");
 }
 
-/// **Development mode differs from contained in the two tool arguments
-/// alone** (Spec 8.4): the built-in tools on an allowed list that holds
-/// commands and never WebFetch, which both modes deny; every other argument
-/// is the same, and the credential's answer names the mode.
+/// **Each mode runs its own command line** (Spec 8.4), and a mode the
+/// config does not admit runs nothing. App: safe mode, the contained tools
+/// pre-approved under the working folder, WebSearch denied beside the
+/// denials both carry, every other call denied. Development: no safe mode,
+/// so the memory loads; the built-in tools; every call allowed but the
+/// denials (`bypassPermissions`), which keep WebFetch and every MCP tool
+/// and not WebSearch. Each run is given its mode's shipped app prompt where
+/// the send carries none, and the credential's answer names the modes the
+/// config admits.
 #[tokio::test]
-async fn development_mode_differs_in_the_two_tool_arguments_alone() {
-    let contained = Rig::new("stream", 0, short(), None).await;
-    let open = Rig::with("stream", 0, short(), None, |cfg| {
-        cfg.tools = Tools::Development
+async fn each_mode_runs_its_own_command_line() {
+    let app = Rig::new("stream", 0, short(), None).await;
+    let both = Rig::with("stream", 0, short(), None, |cfg| {
+        cfg.modes = vec![Mode::App, Mode::Development]
     })
     .await;
-    let mut argv = Vec::new();
-    for rig in [&contained, &open] {
-        rig.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
-        let run = rig
-            .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION}))
-            .await;
-        rig.ended(&run).await;
-        argv.push(rig.args());
+    app.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
+    both.stored(Kind::ApiKey, "sk-mode-key", Utc::now());
+    let answer = app
+        .ask(serde_json::json!({"ask": "send", "message": "m", "session": SESSION, "mode": "development"}))
+        .await;
+    assert_eq!(refused(&answer), "mode_not_admitted");
+    assert!(!app.bin.join("args.out").exists(), "nothing ran");
+    let run = app
+        .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION}))
+        .await;
+    app.ended(&run).await;
+    let a = app.args();
+    assert_eq!(app.app_prompt(), crate::claude::run::APP_PROMPT);
+    let run = both
+        .sent(serde_json::json!({"ask": "send", "message": "m", "session": SESSION, "mode": "development"}))
+        .await;
+    both.ended(&run).await;
+    let d = both.args();
+    assert_eq!(
+        both.app_prompt(),
+        crate::claude::run::DEVELOPMENT_APP_PROMPT
+    );
+    safe(&a);
+    assert_eq!(after(&a, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert_eq!(
+        after(&a, "--allowedTools"),
+        "Read(./**),Edit(./**),Write(./**)"
+    );
+    assert_eq!(after(&a, "--permission-mode"), "dontAsk");
+    let denied = after(&a, "--disallowedTools");
+    for each in ["WebFetch", "mcp__*", "WebSearch", "Write(./CLAUDE.md)"] {
+        assert!(denied.split(',').any(|x| x == each), "{each} in {denied}");
     }
-    let (c, d) = (&argv[0], &argv[1]);
-    assert_eq!(c.len(), d.len());
-    let at = |flag: &str| c.iter().position(|a| a == flag).unwrap() + 1;
-    // Each run's app prompt file is its own, named by the run.
-    let file = at("--append-system-prompt-file");
-    assert_ne!(c[file], d[file]);
-    let differ: Vec<_> = (0..c.len())
-        .filter(|&i| i != file && c[i] != d[i])
-        .collect();
-    assert_eq!(differ, [at("--tools"), at("--allowedTools")], "{c:?} {d:?}");
-    assert_eq!(after(c, "--tools"), "Read,Edit,Write,Glob,Grep");
-    assert_eq!(after(d, "--tools"), "default");
-    let allowed = after(d, "--allowedTools");
+    assert!(!d.iter().any(|x| x == "--safe-mode"), "{d:?}");
+    assert!(!d.iter().any(|x| x == "--allowedTools"), "{d:?}");
+    assert!(d.iter().any(|x| x == "--strict-mcp-config"), "{d:?}");
+    assert_eq!(after(&d, "--setting-sources"), "user");
+    assert_eq!(after(&d, "--tools"), "default");
+    assert_eq!(after(&d, "--permission-mode"), "bypassPermissions");
+    assert!(
+        !d.iter().any(|x| x == "--bare" || x == "--max-turns"),
+        "{d:?}"
+    );
+    let denied = after(&d, "--disallowedTools");
     for each in [
-        "Bash",
-        "Read",
-        "Glob",
-        "Grep",
-        "WebSearch",
-        "TodoWrite",
-        "Edit(./**)",
-        "Write(./**)",
+        "WebFetch",
+        "mcp__*",
+        "Write(./CLAUDE.md)",
+        "Edit(./reference/**)",
     ] {
-        assert!(allowed.split(',').any(|a| a == each), "{each} in {allowed}");
+        assert!(denied.split(',').any(|x| x == each), "{each} in {denied}");
     }
-    for args in [c, d] {
-        safe(args);
-        assert!(!after(args, "--allowedTools").contains("WebFetch"));
-        let denied = after(args, "--disallowedTools");
-        assert!(denied.split(',').any(|a| a == "WebFetch"), "{denied}");
-        assert!(denied.split(',').any(|a| a == "mcp__*"), "{denied}");
-        assert_eq!(after(args, "--permission-mode"), "dontAsk");
-    }
-    for (rig, tools) in [(&contained, Tools::Contained), (&open, Tools::Development)] {
+    assert!(!denied.split(',').any(|x| x == "WebSearch"), "{denied}");
+    for (rig, modes) in [
+        (&app, vec![Mode::App]),
+        (&both, vec![Mode::App, Mode::Development]),
+    ] {
         match rig
             .ask(serde_json::json!({"ask": "credential_status"}))
             .await
         {
-            Answer::Credential(answer) => assert_eq!(answer.tools, tools),
+            Answer::Credential(answer) => assert_eq!(answer.modes, modes),
             other => panic!("not a status: {other:?}"),
         }
     }
-    let line = open.raw(r#"{"ask":"credential_status"}"#).await;
-    assert!(line.contains(r#""tools":"development""#), "{line}");
+    let line = both.raw(r#"{"ask":"credential_status"}"#).await;
+    assert!(line.contains(r#""modes":["app","development"]"#), "{line}");
 }
 
-/// **A release ships contained**: a config naming no `tools` is contained,
-/// and a mode not of the two is refused.
+/// **A release runs app alone**: a config naming no `modes` admits app
+/// alone, `modes` always admits app and names each mode once, and a mode
+/// not of the two, or the retired `tools` member, is refused.
 #[test]
-fn a_config_naming_no_tools_is_contained() {
+fn a_config_naming_no_modes_admits_app_alone() {
     let base = r#"
 socket = "/s"
 server_uid = 1
@@ -1915,20 +1935,26 @@ claude = "/c"
 path = "/p"
 "#;
     let parsed = |extra: &str| toml::from_str::<ClaudeConfig>(&format!("{base}{extra}"));
-    assert_eq!(parsed("").unwrap().tools, Tools::Contained);
-    assert_eq!(Tools::default(), Tools::Contained);
-    assert_eq!(
-        parsed("tools = \"development\"\n").unwrap().tools,
-        Tools::Development
-    );
-    assert_eq!(
-        parsed("tools = \"contained\"\n").unwrap().tools,
-        Tools::Contained
-    );
+    let none = parsed("").unwrap();
+    assert_eq!(none.modes, [Mode::App]);
+    assert!(none.checked().is_ok());
+    assert!(none.admits(Mode::App) && !none.admits(Mode::Development));
+    assert_eq!(Mode::default(), Mode::App);
+    let both = parsed("modes = [\"app\", \"development\"]\n").unwrap();
+    assert!(both.checked().is_ok());
+    assert!(both.admits(Mode::Development));
+    for unchecked in [
+        "modes = [\"development\"]\n",
+        "modes = []\n",
+        "modes = [\"app\", \"app\"]\n",
+    ] {
+        assert!(parsed(unchecked).unwrap().checked().is_err(), "{unchecked}");
+    }
     for refused in [
-        "tools = \"open\"\n",
-        "tools = \"Development\"\n",
-        "tools = true\n",
+        "modes = [\"open\"]\n",
+        "modes = [\"Development\"]\n",
+        "modes = \"development\"\n",
+        "tools = \"development\"\n",
     ] {
         assert!(parsed(refused).is_err(), "{refused}");
     }

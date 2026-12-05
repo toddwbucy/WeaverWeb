@@ -512,9 +512,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         "{page}"
     );
 
-    // **With the switch on**, the strip's asks stand beside Apply and
-    // Reload (act J4): every other form, and every htmx post, is one of
-    // Claude Code's five ask routes, none of which writes the loop.
+    // **With the switch on**, the column's composer stands beside Apply
+    // and Reload (act J4, child 5c): every other form, and every htmx
+    // post, is the composer's turn, which writes no loop.
     let fake = crate::claude_code_tests::Fake::start(|_| String::new()).await;
     let app = o.rig.with_claude_code(crate::claude::client::Client::new(
         fake.socket.clone(),
@@ -530,10 +530,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     .await;
     let main = main_of(&page);
     let reload = format!("/agents/{}/loop/reload", o.karl);
-    let asks =
-        ["send", "run", "read", "test", "missing"].map(|r| format!("/admin/claude-code/{r}"));
+    let asks = [format!("/agents/{}/claude/turn", o.karl)];
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 14, "{main}");
+    assert_eq!(actions.len(), 10, "{main}");
     for action in actions {
         assert!(
             action == columns
@@ -574,8 +573,8 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        16,
-        "six columns' forms, Assemble, Apply, Reload, five asks, Test, the save: {main}"
+        12,
+        "six columns' forms, Assemble, Apply, Reload, the composer, Test, the save: {main}"
     );
     for action in &actions {
         assert!(

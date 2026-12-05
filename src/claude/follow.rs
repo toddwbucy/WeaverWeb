@@ -4,7 +4,8 @@
 //! while it answers more, and copies each into the store
 //! (`store::claude_conversation`), so the transcript outlives
 //! weaver-claude's memory of the run. At the run's end it writes the turn's
-//! end and the follow's outcome together.
+//! end, with the files the run's last answer listed, and the follow's
+//! outcome together.
 //!
 //! **The follow is one audited act**, the server its principal and the turn
 //! its target: its first record commits with the turn, its outcome with the
@@ -74,12 +75,13 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             run: turn.run_id.clone(),
             since,
         });
-        let (end, dropped, more) = match client.ask(&ask).await {
+        let (end, dropped, more, files) = match client.ask(&ask).await {
             Ok(Answer::Run {
                 state,
                 events,
                 events_next,
                 events_dropped,
+                files,
                 ..
             }) => {
                 if !events.is_empty() {
@@ -94,10 +96,10 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
                     }
                     since = events_next.max(since);
                 }
-                (end_of(state), events_dropped, !events.is_empty())
+                (end_of(state), events_dropped, !events.is_empty(), files)
             }
             Ok(Answer::Refused { word, .. }) if word == "unknown_run" => {
-                (Some(TurnEnd::Lost), 0, false)
+                (Some(TurnEnd::Lost), 0, false, Vec::new())
             }
             Ok(other) => {
                 tracing::error!(
@@ -125,7 +127,7 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             // A failed write is written again with the end read, never read
             // again: weaver-claude may let the ended run go meanwhile.
             Some(end) if !more => loop {
-                match store.claude_turn_end(&turn, end, dropped).await {
+                match store.claude_turn_end(&turn, end, dropped, &files).await {
                     Ok(_) => return,
                     Err(e) => {
                         tracing::error!(

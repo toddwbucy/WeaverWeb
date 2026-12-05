@@ -93,6 +93,7 @@ pub fn mark_mounted() {
 
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
+        .merge(super::claude_conversation::routes(seams.clone()))
         .merge(super::loop_draft::routes(seams.clone()))
         .merge(super::loop_object::routes(seams.clone()))
         .route(
@@ -480,6 +481,7 @@ async fn turn_of(
         agent: Some(agent),
         session,
         continues,
+        context,
         ..
     }) = ask
     else {
@@ -504,7 +506,7 @@ async fn turn_of(
             turn_id: draw_turn_id(),
             conversation_id: conversation.conversation_id,
             ordinal: conversation.ordinal,
-            chip: None,
+            chip: super::claude_code_pages::chip_of(context),
         },
     )))
 }

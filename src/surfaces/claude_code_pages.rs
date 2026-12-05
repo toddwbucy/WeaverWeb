@@ -8,8 +8,9 @@
 //!
 //! - `GET /admin/claude-code`, **the panel**: that the switch is on, read
 //!   from the config, which no page writes; that Claude Code is asked from
-//!   the strip of each agent's Loop page (act J4, `loop_grid`), whose forms
-//!   post to this module's routes; and the credential's link.
+//!   the conversation of each agent's Loop page (`claude_conversation`),
+//!   whose turns' Stop and Read post to this module's routes; and the
+//!   credential's link.
 //! - `GET /admin/claude-code/credential`, **the credential**: its status,
 //!   set, check and clear.
 //!
@@ -57,9 +58,9 @@ use crate::surfaces::record::NoSession;
 /// 2026-12-03): the config is the switch, read at the start, and no page
 /// writes it. The page stands only where the switch is on, so it says on.
 pub const SWITCH_ON: &str = "Claude Code is on: this server's config sets claude_code on. The config is the switch, read at the server's start; no page changes it.";
-/// **Where the asks are** (Spec 6.3, act J4): in the strip of each agent's
-/// Loop page, for a person holding the admin grant.
-pub const ASKS_WHERE: &str = "Claude Code is asked from the strip at the foot of each agent's Loop page: send a message, read a run and the files it wrote, read a file, run a draft's test and read the missing primitives.";
+/// **Where the asks are** (Spec 6.3, child 5c): in the conversation of each
+/// agent's Loop page, for a person holding the admin grant.
+pub const ASKS_WHERE: &str = "Claude Code is asked from the conversation in the Claude column of each agent's Loop page: each message is a turn of the agent's conversation, and a turn's Stop and its files' Read are offered on its box.";
 
 /// The panel's path, and the credential page's.
 pub const PANEL: &str = "/admin/claude-code";
@@ -173,7 +174,7 @@ fn no_store(mut response: Response) -> Response {
 }
 
 /// The answer to a post whose fields are not the form's.
-const NOT_OF_THE_FORM: &str = "the post is not of its form's fields";
+pub(super) const NOT_OF_THE_FORM: &str = "the post is not of its form's fields";
 
 /// Which page a post belongs to, for its answer's page and the way back.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -219,39 +220,65 @@ pub const NOT_A_TIE: &str = "A send tied to an object names the object by an obj
 
 /// **The name a tied send's card goes under**, in the run's context.
 pub fn card_text_name(object: &str) -> String {
-    format!("the card of the object {object}")
+    format!("{CARD_TEXT}{object}")
+}
+
+const CARD_TEXT: &str = "the card of the object ";
+
+/// **The chip a turn rides with** (Spec 6.3): the object a tied send's
+/// card names, first in its context, where the name is an object's.
+pub fn chip_of(context: &[Context]) -> Option<String> {
+    match context.first()? {
+        Context::Text { name, .. } => name
+            .strip_prefix(CARD_TEXT)
+            .filter(|object| crate::store::loop_object::check_name(object).is_ok())
+            .map(str::to_owned),
+        Context::File(_) => None,
+    }
+}
+
+/// **A send as the strip's forms make it**: the message, the drafts
+/// folder's files one a line, and the selection's tie, the card first in
+/// the context; `agent` the agent whose conversation it is a turn of.
+pub(super) fn send_ask(
+    message: String,
+    files: &str,
+    object: &str,
+    card: &str,
+    agent: Option<String>,
+) -> Result<ConsoleAsk, &'static str> {
+    let mut context: Vec<Context> = files
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|path| Context::File(path.to_owned()))
+        .collect();
+    match (object, card) {
+        ("", "") => {}
+        (object, card) if !card.trim().is_empty() => {
+            crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
+            context.insert(
+                0,
+                Context::Text {
+                    name: card_text_name(object),
+                    text: card.replace("\r\n", "\n"),
+                },
+            );
+        }
+        _ => return Err(NOT_A_TIE),
+    }
+    Ok(ConsoleAsk::Claude(Ask::Send {
+        message,
+        context,
+        agent,
+        session: None,
+        continues: false,
+    }))
 }
 
 impl Asked for SendForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        let mut context: Vec<Context> = self
-            .context
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(|path| Context::File(path.to_owned()))
-            .collect();
-        match (self.object.as_str(), self.card.as_str()) {
-            ("", "") => {}
-            (object, card) if !card.trim().is_empty() => {
-                crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
-                context.insert(
-                    0,
-                    Context::Text {
-                        name: card_text_name(object),
-                        text: card.replace("\r\n", "\n"),
-                    },
-                );
-            }
-            _ => return Err(NOT_A_TIE),
-        }
-        Ok(ConsoleAsk::Claude(Ask::Send {
-            message: self.message,
-            context,
-            agent: None,
-            session: None,
-            continues: false,
-        }))
+        send_ask(self.message, &self.context, &self.object, &self.card, None)
     }
 }
 
@@ -285,13 +312,17 @@ impl Asked for StopForm {
 #[derive(Deserialize)]
 struct ReadForm {
     path: String,
+    /// The agent whose folder the file is in, from a turn's file; absent,
+    /// the drafts folder itself.
+    #[serde(default)]
+    agent: String,
 }
 
 impl Asked for ReadForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
         Ok(ConsoleAsk::Claude(Ask::Read {
             path: self.path.trim().to_owned(),
-            agent: None,
+            agent: Some(self.agent).filter(|agent| !agent.is_empty()),
         }))
     }
 }

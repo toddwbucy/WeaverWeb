@@ -83,7 +83,9 @@ CREATE TABLE claude_event (
 
 -- **A turn's end**, written once with the follow's outcome: the run's last
 -- state as weaver-claude answered it, or `lost`; the events copied and the
--- count weaver-claude let go.
+-- count weaver-claude let go; and the files the run wrote or changed, as
+-- its last answer listed them (`path`, `size`, `sha256`), a JSON array
+-- bounded at 256 KiB, empty for a lost turn.
 CREATE TABLE claude_turn_end (
   turn_id TEXT PRIMARY KEY REFERENCES claude_turn (turn_id),
   state TEXT NOT NULL CHECK (
@@ -91,6 +93,10 @@ CREATE TABLE claude_turn_end (
   ),
   events BIGINT NOT NULL CHECK (events IS NOT NULL AND events >= 0),
   dropped BIGINT NOT NULL CHECK (dropped IS NOT NULL AND dropped >= 0),
+  files JSONB NOT NULL CHECK (
+    files IS NOT NULL AND jsonb_typeof(files) = 'array'
+    AND octet_length(files::text) <= 262144
+  ),
   ended_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

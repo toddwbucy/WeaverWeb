@@ -13,6 +13,7 @@
 
 use sqlx::Row;
 
+use crate::claude::asks::Written;
 use crate::store::audit::{Principal, Target};
 use crate::store::commit::commit_with_outcome;
 use crate::store::{AgentId, Store};
@@ -102,11 +103,26 @@ pub struct TurnView {
     pub chip: Option<String>,
     pub run_id: String,
     pub started_at: chrono::DateTime<chrono::Utc>,
-    /// The end's state, events copied and events let go, and when.
-    pub end: Option<(String, i64, i64, chrono::DateTime<chrono::Utc>)>,
+    /// The turn's end, where it has ended.
+    pub end: Option<Ended>,
     /// The events, in weaver-claude's order: its count, `type` and body.
     pub events: Vec<(i64, String, serde_json::Value)>,
 }
+
+/// **A turn's end as a reader sees it**: the state, the events copied and
+/// those weaver-claude let go, when, and the files the run wrote.
+#[derive(Debug, Clone)]
+pub struct Ended {
+    pub state: String,
+    pub events: i64,
+    pub dropped: i64,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub files: Vec<Written>,
+}
+
+/// The most of a turn's files its end keeps, the store's bound of 256 KiB
+/// on their text held well within.
+pub const END_FILES: usize = 512;
 
 fn drawn(prefix: &str) -> String {
     let mut bytes = [0u8; 8];
@@ -295,7 +311,9 @@ impl Store {
         open: &OpenTurn,
         end: TurnEnd,
         dropped: u64,
+        files: &[Written],
     ) -> anyhow::Result<bool> {
+        let files = serde_json::to_value(&files[..files.len().min(END_FILES)])?;
         let mut tx = self.pool.begin().await?;
         let events: i64 =
             sqlx::query_scalar("SELECT count(*) FROM claude_event WHERE turn_id = $1")
@@ -303,13 +321,14 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await?;
         let ended = sqlx::query(
-            "INSERT INTO claude_turn_end (turn_id, state, events, dropped) \
-             VALUES ($1, $2, $3, $4) ON CONFLICT (turn_id) DO NOTHING",
+            "INSERT INTO claude_turn_end (turn_id, state, events, dropped, files) \
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (turn_id) DO NOTHING",
         )
         .bind(&open.turn_id)
         .bind(end.word())
         .bind(events)
         .bind(i64::try_from(dropped).unwrap_or(i64::MAX))
+        .bind(files)
         .execute(&mut *tx)
         .await?
         .rows_affected()
@@ -382,24 +401,54 @@ impl Store {
         .into_iter()
         .map(|row| (row.get("ordinal"), row.get("opened_at")))
         .collect();
+        let (turns, earlier) = self.turn_views(&conversation, None).await?;
+        Ok(Some(Some(Transcript {
+            conversation_id: conversation,
+            sessions,
+            turns,
+            earlier,
+        })))
+    }
+}
+
+impl Store {
+    /// **The turns of a conversation**, the latest [`TRANSCRIPT_TURNS`]
+    /// oldest first, or the one `turn` names, each with its events; and
+    /// whether turns before the first carried were left out.
+    async fn turn_views(
+        &self,
+        conversation: &str,
+        turn: Option<&str>,
+    ) -> anyhow::Result<(Vec<TurnView>, bool)> {
         let rows = sqlx::query(
             "SELECT t.turn_id, t.sequence, t.session_ordinal, p.name AS writer, a.message, \
-             t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at \
+             t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files \
              FROM claude_turn t \
              JOIN person p ON p.person_id = t.person_id \
              JOIN claude_ask a ON a.ask_id = t.ask_id \
              LEFT JOIN claude_turn_end x ON x.turn_id = t.turn_id \
-             WHERE t.conversation_id = $1 ORDER BY t.sequence DESC LIMIT $2",
+             WHERE t.conversation_id = $1 AND ($2::text IS NULL OR t.turn_id = $2) \
+             ORDER BY t.sequence DESC LIMIT $3",
         )
-        .bind(&conversation)
+        .bind(conversation)
+        .bind(turn)
         .bind(TRANSCRIPT_TURNS + 1)
         .fetch_all(&self.pool)
         .await?;
         let earlier = rows.len() as i64 > TRANSCRIPT_TURNS;
-        let mut turns: Vec<TurnView> = rows
-            .into_iter()
-            .take(TRANSCRIPT_TURNS as usize)
-            .map(|row| TurnView {
+        let mut turns: Vec<TurnView> = Vec::with_capacity(rows.len());
+        for row in rows.into_iter().take(TRANSCRIPT_TURNS as usize) {
+            let end = match row.get::<Option<String>, _>("state") {
+                Some(state) => Some(Ended {
+                    state,
+                    events: row.get("events"),
+                    dropped: row.get("dropped"),
+                    at: row.get("ended_at"),
+                    files: serde_json::from_value(row.get("files"))?,
+                }),
+                None => None,
+            };
+            turns.push(TurnView {
                 turn_id: row.get("turn_id"),
                 sequence: row.get("sequence"),
                 ordinal: row.get("session_ordinal"),
@@ -408,17 +457,10 @@ impl Store {
                 chip: row.get("chip"),
                 run_id: row.get("run_id"),
                 started_at: row.get("started_at"),
-                end: row.get::<Option<String>, _>("state").map(|state| {
-                    (
-                        state,
-                        row.get("events"),
-                        row.get("dropped"),
-                        row.get("ended_at"),
-                    )
-                }),
+                end,
                 events: Vec::new(),
-            })
-            .collect();
+            });
+        }
         turns.reverse();
         let ids: Vec<String> = turns.iter().map(|t| t.turn_id.clone()).collect();
         let events = sqlx::query(
@@ -435,11 +477,45 @@ impl Store {
                     .push((row.get("sequence"), row.get("kind"), row.get("body")));
             }
         }
-        Ok(Some(Some(Transcript {
-            conversation_id: conversation,
-            sessions,
-            turns,
-            earlier,
-        })))
+        Ok((turns, earlier))
+    }
+
+    /// **One turn of the agent's conversation**, as a grant holder reads it
+    /// while it runs: `None` where the person holds no grant on the agent
+    /// or the turn is not of its conversation, alike.
+    pub async fn claude_turn_view(
+        &self,
+        person: &str,
+        agent: &AgentId,
+        turn: &str,
+    ) -> anyhow::Result<Option<TurnView>> {
+        if self.roles_on(person, agent).await?.is_empty() {
+            return Ok(None);
+        }
+        let Some(conversation): Option<String> = sqlx::query_scalar(
+            "SELECT conversation_id FROM claude_conversation WHERE agent_id = $1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .turn_views(&conversation, Some(turn))
+            .await?
+            .0
+            .into_iter()
+            .next())
+    }
+
+    /// The turn a send was, by the send's ask, where it was one.
+    pub async fn claude_turn_of_ask(&self, ask_id: &str) -> anyhow::Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT turn_id FROM claude_turn WHERE ask_id = $1")
+                .bind(ask_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
     }
 }

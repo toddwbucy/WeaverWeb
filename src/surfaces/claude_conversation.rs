@@ -1,0 +1,779 @@
+//! conforms: web-claude-code-conversation-is-drawn-from-the-store
+//!
+//! **An agent's conversation with Claude Code on its Loop page** (Spec 6.3,
+//! 2.16; act of 2026-12-05, child 5c): the Claude column is a log of turns
+//! and one composer.
+//!
+//! - **The log is drawn from the store** (`Store::claude_transcript`), which
+//!   the server's follow fills (`claude::follow`); a page's load asks
+//!   weaver-claude nothing. Each turn is one box: its writer, the message
+//!   and the chip it rode with, then Claude's reply as it came, each tool
+//!   call folded under it (its name, its input in short, the first lines of
+//!   its result), and at the turn's end the files the run wrote.
+//! - **A running turn's box re-reads itself every second** through htmx,
+//!   `GET /agents/{ag}/claude/turns/{ct}`, from the store; the box an ended
+//!   turn answers carries no trigger, so the re-reading stops at the end.
+//!   No script and no socket.
+//! - **The composer posts a turn**, `POST /agents/{ag}/claude/turn`: the
+//!   ask core's `send` naming the agent, so it is the admin's write in
+//!   section 2.13's order and recorded, and its answer is the new turn's
+//!   box.
+//! - **The development line** (the brief's section 2; the Planner's
+//!   answer of 2026-12-05): under the column's title, for a person holding
+//!   the admin grant, the column's load posts `POST /admin/claude-code/mode`
+//!   through htmx, one `credential_status` ask and so one record, and draws
+//!   [`DEVELOPMENT`] where weaver-claude says it runs in development mode,
+//!   nothing where it runs contained.
+//! - **Who reads it**: every holder of a grant on the agent reads the whole
+//!   conversation; a person holding none is answered as for an unknown
+//!   agent. Writing it takes the admin grant, which the core checks.
+
+use askama::Template;
+use axum::Router;
+use axum::extract::rejection::FormRejection;
+use axum::extract::{Form, Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::claude_code::{Seams, asked_then};
+use crate::claude::asks::{Answer, Written};
+use crate::store::claude_conversation::{Transcript, TurnView};
+use crate::store::identity::{is_agent_id, is_turn_id};
+use crate::store::{AgentId, Store};
+use crate::surfaces::admin::fault;
+use crate::surfaces::hugging_face::bytes;
+
+/// **How often a running turn's box re-reads itself**, in htmx's words.
+pub const EVERY: &str = "every 1s";
+/// The most lines of a tool's result a fold shows, and the most bytes.
+pub const RESULT_LINES: usize = 12;
+pub const RESULT_BYTES: usize = 2048;
+/// The most bytes of a tool's input a fold's summary shows.
+pub const INPUT_BYTES: usize = 160;
+
+/// **The composer's message field**, its id the one a posted turn's
+/// answer replaces out of band, emptied, so a sent message is not sent
+/// again by accident and no script is needed.
+#[derive(Template)]
+#[template(
+    source = r#"<textarea id="composer-message" name="message" rows="2" maxlength="{{ bound }}" required aria-label="To Claude Code"{% if oob %} hx-swap-oob="true"{% endif %}></textarea>"#,
+    ext = "html"
+)]
+pub struct Composer {
+    pub bound: usize,
+    pub oob: bool,
+}
+
+impl Composer {
+    /// The field as the page draws it, or as a posted turn's answer
+    /// replaces it.
+    pub fn field(oob: bool) -> String {
+        Composer {
+            bound: crate::claude::run::MESSAGE_BOUND,
+            oob,
+        }
+        .render()
+        .unwrap_or_default()
+    }
+}
+
+/// **The development line**, said plainly under the column's title.
+pub const DEVELOPMENT: &str = "Development mode: Claude Code's built-in tools are open, commands and search among them, within the service's walls.";
+/// The mode's path, posted by the column's load.
+pub const MODE: &str = "/admin/claude-code/mode";
+
+/// **The line the mode's post draws**: the development line, nothing, or
+/// why the mode was not read.
+#[derive(Template)]
+#[template(
+    source = r#"{% if let Some(words) = words %}<p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>{% endif %}"#,
+    ext = "html"
+)]
+struct ModeLine {
+    word: &'static str,
+    hue: &'static str,
+    words: Option<String>,
+}
+
+/// **What the column says where no turn has run.**
+pub const NO_TURN_YET: &str = "No message has been sent to Claude Code for this agent yet.";
+/// **What a reader without the admin grant reads under the log.**
+pub const READ_ONLY: &str =
+    "You read this conversation. A person holding the admin grant writes to Claude Code.";
+/// **The notice where a session after the first begins** (the brief's
+/// section 4): Claude Code lost its memory of the earlier turns, the
+/// transcript standing.
+pub const SESSION_LOST: &str = "Claude Code lost its memory of the turns above and began a new session here. The transcript above stands.";
+/// **The notice where the latest session has no turn yet**.
+pub const SESSION_LOST_NEXT: &str = "Claude Code lost its memory of the turns above. The next message begins a new session; the transcript above stands.";
+/// **The notice where turns before the first shown were left out.**
+pub const EARLIER: &str = "Earlier turns are kept and not shown here.";
+
+/// The routes, mounted with the ask core's where the switch is on.
+pub(super) fn routes(seams: Seams) -> Router<Store> {
+    let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams);
+    Router::new()
+        .route(
+            MODE,
+            post(move |State(store): State<Store>, headers: HeaderMap| {
+                let seams = mode_seams.clone();
+                async move { no_store(mode(store, &seams, headers).await) }
+            }),
+        )
+        .route(
+            "/agents/{agent}/claude/turns/{turn}",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path((agent, turn)): Path<(String, String)>| {
+                    let seams = turn_seams.clone();
+                    async move { no_store(turn_box(store, &seams, headers, agent, turn).await) }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/claude/turn",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      form: Result<Form<TurnForm>, FormRejection>| {
+                    let seams = post_seams.clone();
+                    async move { no_store(post_turn(store, &seams, headers, agent, form).await) }
+                },
+            ),
+        )
+}
+
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// **One part of Claude's reply**, as a turn's box draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    /// Text Claude wrote.
+    Text(String),
+    /// A tool call, folded: its name, its input in short, and the first
+    /// lines of its result once it came.
+    Tool {
+        name: String,
+        input: String,
+        result: Option<String>,
+        error: bool,
+    },
+    /// Claude Code's own word that the turn ended in error.
+    Error(String),
+}
+
+/// `text` cut to at most `bound` bytes at a character's edge, marked where
+/// cut.
+fn cut(text: &str, bound: usize) -> String {
+    if text.len() <= bound {
+        return text.to_owned();
+    }
+    let mut end = bound;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
+}
+
+/// A tool's input in short: the member that names what it acts on, where
+/// it has one, else the input's JSON.
+fn input_of(input: &Value) -> String {
+    for key in ["file_path", "command", "pattern", "path", "url", "query"] {
+        if let Some(text) = input.get(key).and_then(Value::as_str) {
+            return cut(text, INPUT_BYTES);
+        }
+    }
+    cut(&input.to_string(), INPUT_BYTES)
+}
+
+/// A tool result's text: a string, or the text blocks of an array.
+fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The first [`RESULT_LINES`] lines of a result, within [`RESULT_BYTES`].
+fn result_head(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut head = lines
+        .iter()
+        .take(RESULT_LINES)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if lines.len() > RESULT_LINES {
+        head.push_str(&format!("\n... {} more lines", lines.len() - RESULT_LINES));
+    }
+    cut(&head, RESULT_BYTES)
+}
+
+/// **A turn's events as its box draws them**, in weaver-claude's order:
+/// the assistant's text and tool calls, each call's result placed in its
+/// fold, and an error ending. Events of any other kind draw nothing.
+pub fn said_of(events: &[(i64, String, Value)]) -> Vec<Said> {
+    let mut said: Vec<Said> = Vec::new();
+    let mut calls: Vec<(String, usize)> = Vec::new();
+    for (_, kind, body) in events {
+        let blocks = body
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_array);
+        match kind.as_str() {
+            "assistant" => {
+                for block in blocks.into_iter().flatten() {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(text) = block.get("text").and_then(Value::as_str)
+                                && !text.trim().is_empty()
+                            {
+                                said.push(Said::Text(text.to_owned()));
+                            }
+                        }
+                        Some("tool_use") => {
+                            let name = block
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("a tool");
+                            if let Some(id) = block.get("id").and_then(Value::as_str) {
+                                calls.push((id.to_owned(), said.len()));
+                            }
+                            said.push(Said::Tool {
+                                name: cut(name, 64),
+                                input: block.get("input").map(input_of).unwrap_or_default(),
+                                result: None,
+                                error: false,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "user" => {
+                for block in blocks.into_iter().flatten() {
+                    if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                        continue;
+                    }
+                    let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Some((_, at)) = calls.iter().find(|(call, _)| call == id) else {
+                        continue;
+                    };
+                    if let Some(Said::Tool { result, error, .. }) = said.get_mut(*at) {
+                        *result = Some(result_head(&result_text(
+                            block.get("content").unwrap_or(&Value::Null),
+                        )));
+                        *error = block
+                            .get("is_error")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                    }
+                }
+            }
+            "result" if body.get("is_error").and_then(Value::as_bool) == Some(true) => {
+                let words = body
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Claude Code ended the turn in error.");
+                said.push(Said::Error(cut(words, RESULT_BYTES)));
+            }
+            _ => {}
+        }
+    }
+    said
+}
+
+/// **A file the run wrote**, as the turn's end lists it.
+#[derive(Debug, Clone)]
+pub struct FileLine {
+    pub path: String,
+    pub size: String,
+}
+
+/// **One turn's box.**
+#[derive(Debug, Clone, Template)]
+#[template(path = "claude_turn.html")]
+pub struct TurnBox {
+    pub agent_id: String,
+    pub turn_id: String,
+    pub run_id: String,
+    pub writer: String,
+    pub message: String,
+    pub chip: Option<String>,
+    pub when: String,
+    pub said: Vec<Said>,
+    /// Whether the turn runs, so the box re-reads itself.
+    pub running: bool,
+    pub every: &'static str,
+    /// The end's word and hue, where it has ended.
+    pub end: Option<(&'static str, &'static str)>,
+    /// Where weaver-claude let events go: how many.
+    pub dropped: Option<i64>,
+    pub files: Vec<FileLine>,
+    /// Whether the reader may stop the run and read its files: the admin
+    /// grant.
+    pub writes: bool,
+}
+
+/// The end's words and hue for a state the store keeps.
+fn end_of(state: &str) -> (&'static str, &'static str) {
+    match state {
+        "done" => ("done", "ok"),
+        "failed" => ("failed", "fail"),
+        "cut" => ("cut at its bound", "fail"),
+        "stopped" => ("stopped", "warn"),
+        _ => (
+            "lost: weaver-claude no longer holds this run, so its events after those shown are not known",
+            "fail",
+        ),
+    }
+}
+
+fn file_line(w: Written) -> FileLine {
+    FileLine {
+        size: bytes(w.size),
+        path: w.path,
+    }
+}
+
+impl TurnBox {
+    pub fn of(agent: &str, turn: TurnView, writes: bool) -> TurnBox {
+        let (end, dropped, files) = match turn.end {
+            Some(end) => (
+                Some(end_of(&end.state)),
+                Some(end.dropped).filter(|n| *n > 0),
+                end.files.into_iter().map(file_line).collect(),
+            ),
+            None => (None, None, Vec::new()),
+        };
+        TurnBox {
+            agent_id: agent.to_owned(),
+            said: said_of(&turn.events),
+            running: end.is_none(),
+            every: EVERY,
+            end,
+            dropped,
+            files,
+            turn_id: turn.turn_id,
+            run_id: turn.run_id,
+            writer: turn.writer,
+            message: turn.message,
+            chip: turn.chip,
+            when: turn.started_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+            writes,
+        }
+    }
+}
+
+/// **The conversation as the column draws it**: each turn's box rendered,
+/// with the notices between them.
+#[derive(Debug, Clone, Default)]
+pub struct ConversationView {
+    /// Each entry a turn's box, rendered, or a notice's words.
+    pub entries: Vec<Entry>,
+    pub earlier: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Entry {
+    Turn(String),
+    Notice(&'static str),
+}
+
+impl ConversationView {
+    /// The view of `transcript`, or the empty view where no turn has run.
+    pub fn of(
+        agent: &str,
+        transcript: Option<Transcript>,
+        writes: bool,
+    ) -> anyhow::Result<ConversationView> {
+        let Some(transcript) = transcript else {
+            return Ok(ConversationView::default());
+        };
+        let latest = transcript.sessions.iter().map(|(o, _)| *o).max();
+        let mut entries = Vec::new();
+        let mut last: Option<i32> = None;
+        for turn in transcript.turns {
+            if last.is_some_and(|last| turn.ordinal > last) {
+                entries.push(Entry::Notice(SESSION_LOST));
+            }
+            last = Some(turn.ordinal);
+            entries.push(Entry::Turn(TurnBox::of(agent, turn, writes).render()?));
+        }
+        if let (Some(last), Some(latest)) = (last, latest)
+            && latest > last
+        {
+            entries.push(Entry::Notice(SESSION_LOST_NEXT));
+        }
+        Ok(ConversationView {
+            entries,
+            earlier: transcript.earlier,
+        })
+    }
+}
+
+/// **The mode, read**: the core's `credential_status`, drawn as the line.
+async fn mode(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
+    let answer = super::claude_code::asked(
+        store,
+        seams,
+        &headers,
+        crate::claude::asks::ConsoleAsk::Claude(crate::claude::asks::Ask::CredentialStatus),
+        |answer| {
+            let line = match answer {
+                Answer::Credential(c) if c.tools == crate::claude::config::Tools::Development => {
+                    ModeLine {
+                        word: "development",
+                        hue: "warn",
+                        words: Some(DEVELOPMENT.to_owned()),
+                    }
+                }
+                Answer::Credential(_) => ModeLine {
+                    word: "",
+                    hue: "",
+                    words: None,
+                },
+                Answer::Refused { word, message } => ModeLine {
+                    word: "not read",
+                    hue: "fail",
+                    words: Some(format!(
+                        "Claude Code's mode was not read ({word}): {message}"
+                    )),
+                },
+                _ => ModeLine {
+                    word: "not read",
+                    hue: "fail",
+                    words: Some("weaver-claude answered with another kind of answer".to_owned()),
+                },
+            };
+            match line.render() {
+                Ok(html) => {
+                    let mut answer = Html(html).into_response();
+                    answer.extensions_mut().insert(Drawn);
+                    answer
+                }
+                Err(e) => fault(e),
+            }
+        },
+    )
+    .await;
+    if answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED {
+        return answer;
+    }
+    let status = answer.status();
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    match (ModeLine {
+        word: "not read",
+        hue: "fail",
+        words: Some(format!(
+            "Claude Code's mode was not read: {} {words}",
+            status.as_u16()
+        )),
+    })
+    .render()
+    {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **A running turn's box, re-read**: the session read without refreshing
+/// its last use, the grant checked, the turn from the store.
+async fn turn_box(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    turn: String,
+) -> Response {
+    let (session, id) =
+        match super::reading::readable_in_background(&store, &seams.policy, &headers, &agent).await
+        {
+            Ok(read) => read,
+            Err(answer) => return answer,
+        };
+    if !is_turn_id(&turn) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "a turn is ct- and sixteen lowercase hex",
+        )
+            .into_response();
+    }
+    drawn(&store, &session.person_id, &id, &turn).await
+}
+
+/// The turn's box as the person reads it, or 404 where it is not theirs to
+/// read.
+async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str) -> Response {
+    let (view, writes) = match (
+        store.claude_turn_view(person, agent, turn).await,
+        store.is_admin(person).await,
+    ) {
+        (Ok(view), Ok(writes)) => (view, writes),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let Some(view) = view else {
+        return (StatusCode::NOT_FOUND, super::reading::NO_SUCH_AGENT).into_response();
+    };
+    match TurnBox::of(agent.as_str(), view, writes).render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **The composer's form**: the message, the drafts folder's files to read
+/// with it, and the selection's tie, as the strip's send carries them.
+#[derive(Deserialize)]
+pub(super) struct TurnForm {
+    message: String,
+    #[serde(default)]
+    context: String,
+    #[serde(default)]
+    object: String,
+    #[serde(default)]
+    card: String,
+}
+
+/// **The words of a turn the composer could not place**, drawn where the
+/// next turn's box would stand.
+#[derive(Template)]
+#[template(path = "claude_turn_refused.html")]
+struct Refused {
+    words: String,
+}
+
+/// **What a lost session's refusal says**: the next session is open, so
+/// sending again begins it.
+pub const SEND_AGAIN: &str = "Claude Code lost its memory of this conversation's session. The next message begins a new session: send it again.";
+
+/// **A turn posted**: the core's send naming the agent; its answer the new
+/// turn's box through htmx, else the Loop page again.
+async fn post_turn(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    form: Result<Form<TurnForm>, FormRejection>,
+) -> Response {
+    if !is_agent_id(&agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let htmx = super::reading::in_place(&headers);
+    let ask = match form {
+        Ok(Form(f)) => super::claude_code_pages::send_ask(
+            f.message,
+            &f.context,
+            &f.object,
+            &f.card,
+            Some(agent.clone()),
+        ),
+        Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),
+    };
+    let ask = match ask {
+        Ok(ask) => ask,
+        Err(why) => return refused(htmx, StatusCode::BAD_REQUEST, why.to_owned()),
+    };
+    let back = format!("/agents/{agent}/loop#strip");
+    let answer = asked_then(
+        store.clone(),
+        seams,
+        &headers,
+        ask,
+        move |session, ask_id, answer| {
+            Box::pin(async move {
+                match answer {
+                    Answer::Sent { .. } if !htmx => Redirect::to(&back).into_response(),
+                    Answer::Sent { .. } => {
+                        let Ok(id) = agent.parse::<AgentId>() else {
+                            return fault(anyhow::anyhow!("an agent checked is not of its shape"));
+                        };
+                        match store.claude_turn_of_ask(&ask_id).await {
+                            Ok(Some(turn)) => {
+                                let answer = drawn(&store, &session.person_id, &id, &turn).await;
+                                if !answer.status().is_success() {
+                                    return answer;
+                                }
+                                // The composer's field emptied, out of band.
+                                match axum::body::to_bytes(answer.into_body(), usize::MAX).await {
+                                    Ok(html) => Html(format!(
+                                        "{}{}",
+                                        String::from_utf8_lossy(&html),
+                                        Composer::field(true)
+                                    ))
+                                    .into_response(),
+                                    Err(e) => fault(anyhow::Error::from(e)),
+                                }
+                            }
+                            Ok(None) => fault(anyhow::anyhow!("a turn's send has no turn")),
+                            Err(e) => fault(e),
+                        }
+                    }
+                    Answer::Refused { word, .. } if word == "session_lost" => {
+                        refused(htmx, StatusCode::CONFLICT, SEND_AGAIN.to_owned())
+                    }
+                    Answer::Refused { word, message } => refused(
+                        htmx,
+                        StatusCode::BAD_GATEWAY,
+                        format!("Claude Code refused the message ({word}): {message}"),
+                    ),
+                    _ => refused(
+                        htmx,
+                        StatusCode::BAD_GATEWAY,
+                        "weaver-claude answered the message with another kind of answer".to_owned(),
+                    ),
+                }
+            })
+        },
+    )
+    .await;
+    // **A refusal before the ask** is drawn in place through htmx, since
+    // the page's htmx swaps no 4xx or 5xx; a 401 is the frame's to draw.
+    if !htmx
+        || answer.status().is_success()
+        || answer.status() == StatusCode::UNAUTHORIZED
+        || answer.extensions().get::<Drawn>().is_some()
+    {
+        return answer;
+    }
+    let status = answer.status();
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    refused(true, status, words)
+}
+
+/// The mark of a refusal already drawn, on the answer's extensions alone.
+#[derive(Clone, Copy)]
+struct Drawn;
+
+/// A refusal's words: through htmx a fragment at 200 naming its status,
+/// else the bare words at their status.
+fn refused(htmx: bool, status: StatusCode, words: String) -> Response {
+    if !htmx {
+        return (status, words).into_response();
+    }
+    let words = if status.is_success() {
+        words
+    } else {
+        format!("{} {}", status.as_u16(), words)
+    };
+    match (Refused { words }).render() {
+        Ok(html) => {
+            let mut answer = Html(html).into_response();
+            answer.extensions_mut().insert(Drawn);
+            answer
+        }
+        Err(e) => fault(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ev(n: i64, body: Value) -> (i64, String, Value) {
+        let kind = body["type"].as_str().unwrap_or("").to_owned();
+        (n, kind, body)
+    }
+
+    /// **A turn's events are drawn as its reply**: text, each tool call
+    /// folded with its input in short and its result's first lines, and an
+    /// error ending; the session's opening and a clean ending draw nothing.
+    ///
+    /// Perturbations (measured 2026-12-05): place a result by its order
+    /// rather than its call's identity, and the second call takes the first
+    /// result; show every line of a result, and the long one is not cut.
+    #[test]
+    fn a_turns_events_are_drawn_as_its_reply() {
+        let long: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        let events = vec![
+            ev(0, json!({"type": "system", "subtype": "init"})),
+            ev(
+                1,
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": "Writing the wire."},
+                    {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "put_turn.py", "content": "x"}},
+                    {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "python3 test_put_turn.py"}}
+                ]}}),
+            ),
+            ev(
+                2,
+                json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": long}], "is_error": true},
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "written"}
+                ]}}),
+            ),
+            ev(
+                3,
+                json!({"type": "result", "is_error": false, "result": "Done."}),
+            ),
+            ev(
+                4,
+                json!({"type": "result", "is_error": true, "result": "the bound was met"}),
+            ),
+        ];
+        let said = said_of(&events);
+        assert_eq!(said.len(), 4, "{said:?}");
+        assert_eq!(said[0], Said::Text("Writing the wire.".into()));
+        assert_eq!(
+            said[1],
+            Said::Tool {
+                name: "Write".into(),
+                input: "put_turn.py".into(),
+                result: Some("written".into()),
+                error: false
+            }
+        );
+        let Said::Tool {
+            input,
+            result: Some(result),
+            error: true,
+            ..
+        } = &said[2]
+        else {
+            panic!("the second call carries its own result: {said:?}");
+        };
+        assert_eq!(input, "python3 test_put_turn.py");
+        assert!(result.starts_with("line 1\n"), "{result}");
+        assert!(result.ends_with("line 12\n... 8 more lines"), "{result}");
+        assert_eq!(said[3], Said::Error("the bound was met".into()));
+    }
+
+    /// **An input or a result past its bound is cut at a character's
+    /// edge**, never inside one.
+    #[test]
+    fn a_cut_falls_at_a_characters_edge() {
+        let text = "\u{e9}".repeat(200);
+        let short = cut(&text, INPUT_BYTES);
+        assert!(short.len() <= INPUT_BYTES + 3);
+        assert!(short.ends_with("..."));
+        assert_eq!(cut("short", INPUT_BYTES), "short");
+    }
+}

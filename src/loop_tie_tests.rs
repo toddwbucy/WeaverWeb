@@ -137,11 +137,9 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     assert!(!page.contains("name=\"object\""), "{page}");
     let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
     let text = card().text().unwrap();
-    assert_eq!(
-        field(&page, "/admin/claude-code/send", "object"),
-        "put_turn"
-    );
-    assert_eq!(field(&page, "/admin/claude-code/send", "card"), text);
+    let turn = format!("/agents/{}/claude/turn", o.karl);
+    assert_eq!(field(&page, &turn, "object"), "put_turn");
+    assert_eq!(field(&page, &turn, "card"), text);
     assert!(
         page.contains(
             "<span class=\"kind\">Drawn card</span> <span class=\"mono\">put_turn</span>"
@@ -173,15 +171,14 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
         "message=Write+its+Python+and+test.&context=notes.md&object=put_turn&card={}",
         url_encoded(&text)
     );
-    let (status, _, answer) = send_as(
-        &app,
-        "POST",
-        "/admin/claude-code/send",
-        Some(body),
-        &o.ada_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = send_as(&app, "POST", &turn, Some(body), &o.ada_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    // The turn rides with the selection's chip (child 5c).
+    let chip: Option<String> = sqlx::query_scalar("SELECT chip FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(chip.as_deref(), Some("put_turn"));
     let seen = fake.seen();
     let asked: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
     assert_eq!(asked["ask"], "send");

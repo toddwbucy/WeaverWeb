@@ -213,7 +213,7 @@
     <li><b>earlier</b><span class="note read">{{ strip.earlier_said }}</span></li>
     {%- endif %}
     {%- if strip.conversation.entries.is_empty() %}
-    <li><b>Claude Code</b><span class="note read">{{ strip.no_turn }}</span></li>
+    <li id="conversation-empty"><b>Claude Code</b><span class="note read">{{ strip.no_turn }}</span></li>
     {%- endif %}
     {%- for entry in strip.conversation.entries %}
     {%- match entry %}

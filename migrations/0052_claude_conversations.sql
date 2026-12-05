@@ -100,6 +100,31 @@ CREATE TABLE claude_turn_end (
   ended_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- **The test after a turn** (act of 2026-12-05, child 5d): where a turn's
+-- run wrote a draft pair, `<name>.py` and `test_<name>.py` at the agent's
+-- folder's root, the server asks weaver-wire-test to test it once the turn
+-- has ended, its own audited act (`record`, the server its principal and
+-- the turn its target), and writes the result here with the act's outcome:
+-- `passed`, `failed` or `cut` as the runner answered, `refused` with its
+-- word and message, or `unanswered` where the runner could not be reached.
+-- The output kept is its tail, at most 64 KiB, beside the count of every
+-- byte it wrote. The next turn carries the result in its context.
+CREATE TABLE claude_turn_test (
+  turn_id TEXT NOT NULL REFERENCES claude_turn (turn_id),
+  draft TEXT NOT NULL CHECK (draft IS NOT NULL AND draft ~ '^[a-z][a-z0-9_]{0,63}$'),
+  record audit_id NOT NULL UNIQUE,
+  state TEXT NOT NULL CHECK (
+    state IS NOT NULL AND state IN ('passed', 'failed', 'cut', 'refused', 'unanswered')
+  ),
+  exit INTEGER,
+  millis BIGINT NOT NULL CHECK (millis IS NOT NULL AND millis >= 0),
+  output TEXT NOT NULL CHECK (output IS NOT NULL AND octet_length(output) <= 65536),
+  output_bytes BIGINT NOT NULL CHECK (output_bytes IS NOT NULL AND output_bytes >= 0),
+  said TEXT NOT NULL CHECK (said IS NOT NULL AND octet_length(said) <= 4096),
+  tested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (turn_id, draft)
+);
+
 CREATE FUNCTION claude_conversations_are_append_only() RETURNS trigger AS $$
 BEGIN
   RAISE EXCEPTION 'Claude Code''s conversations are append-only: % on % is refused',
@@ -136,6 +161,12 @@ CREATE TRIGGER claude_turn_end_refuses_update_and_delete
   FOR EACH ROW EXECUTE FUNCTION claude_conversations_are_append_only();
 CREATE TRIGGER claude_turn_end_refuses_truncate
   BEFORE TRUNCATE ON claude_turn_end
+  FOR EACH STATEMENT EXECUTE FUNCTION claude_conversations_are_append_only();
+CREATE TRIGGER claude_turn_test_refuses_update_and_delete
+  BEFORE UPDATE OR DELETE ON claude_turn_test
+  FOR EACH ROW EXECUTE FUNCTION claude_conversations_are_append_only();
+CREATE TRIGGER claude_turn_test_refuses_truncate
+  BEFORE TRUNCATE ON claude_turn_test
   FOR EACH STATEMENT EXECUTE FUNCTION claude_conversations_are_append_only();
 
 -- **The audit's targets gain the turn**, by its `ct-` identity, for the

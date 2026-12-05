@@ -203,10 +203,14 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
 /// brings its name into the Assemble form, whose post assembles it, and
 /// the board then draws it numbered.
 ///
+/// The save's two reads and the test name the agent, whose folder holds
+/// the drafts (child 5d).
+///
 /// Perturbations: answer an object's save 303 to the board with nothing
 /// selected, and the save does not land on its panel; let Assemble take
 /// every head whether its test passed, and the untested object is not left
-/// out.
+/// out; name no agent in the object's test, and its ask names none
+/// (measured 2026-12-05).
 #[tokio::test]
 async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
     let Some(o) = rigged().await else {
@@ -291,7 +295,18 @@ async fn a_drawn_card_becomes_an_assembled_object_on_the_loop_page() {
     assert!(
         page.contains("aria-label=\"object 1, put_turn, process, from gate to decoder\""),
         "{page}"
-    );
+    ); // **The drafts' save and the object's test read the agent's folder**
+    // (act of 2026-12-05, child 5d): every read and test names karl.
+    let asked: Vec<serde_json::Value> = fake
+        .seen()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|ask: &serde_json::Value| ask["ask"] == "read" || ask["ask"] == "test")
+        .collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for ask in &asked {
+        assert_eq!(ask["agent"], o.karl.as_str(), "{ask}");
+    }
 }
 
 /// **Test, the drafts' save and Assemble stand by grant**: with the switch

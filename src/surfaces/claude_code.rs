@@ -193,7 +193,16 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             });
             row.value_bytes = i32::try_from(size).ok();
         }
-        ConsoleAsk::Test(TestAsk::Test { draft }) => {
+        ConsoleAsk::Test(TestAsk::Test { draft, agent }) => {
+            if agent
+                .as_deref()
+                .is_some_and(|agent| !crate::store::identity::is_agent_id(agent))
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "an agent is ag- and sixteen lowercase hex",
+                ));
+            }
             if draft.len() > tester::NAME_BOUND {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -426,12 +435,13 @@ pub(crate) async fn asked_then(
             .await
             .map(|follow| {
                 // **The server follows the turn** to its run's end.
-                if let (Some(follow), Some(run), Some((_, turn))) = (follow, run, &turn) {
+                if let (Some(follow), Some(run), Some((agent, turn))) = (follow, run, &turn) {
                     crate::claude::follow::spawn(
                         store.clone(),
                         client.clone(),
                         OpenTurn {
                             turn_id: turn.turn_id.clone(),
+                            agent: agent.as_str().to_owned(),
                             run_id: run.to_owned(),
                             follow_record: follow,
                             events: 0,
@@ -500,6 +510,13 @@ async fn turn_of(
     };
     *session = Some(conversation.session.clone());
     *continues = conversation.continues;
+    // **The tests after the last turn ride with this one** (child 5d), each
+    // a named text after the person's own context.
+    let tests = store
+        .claude_last_tests(&conversation.conversation_id)
+        .await
+        .map_err(fault)?;
+    context.extend(tests.iter().map(test_context));
     Ok(Some((
         id,
         TurnRow {
@@ -509,6 +526,29 @@ async fn turn_of(
             chip: super::claude_code_pages::chip_of(context),
         },
     )))
+}
+
+/// The most of a test's output a next turn carries, its tail.
+pub const TEST_CONTEXT_OUTPUT: usize = 8 << 10;
+
+/// **A test after the last turn as the next turn's context**: a text named
+/// for its draft, its end and the tail of its output, or why it did not
+/// run.
+pub fn test_context(test: &crate::store::claude_conversation::TestRow) -> Context {
+    let head = match (test.state.as_str(), test.exit) {
+        ("refused" | "unanswered", _) => format!("{}: {}", test.state, test.said),
+        (state, Some(exit)) => format!("{state}, exit {exit}, in {} ms", test.millis),
+        (state, None) => format!("{state}, in {} ms", test.millis),
+    };
+    let output = crate::store::claude_conversation::tail(&test.output, TEST_CONTEXT_OUTPUT);
+    Context::Text {
+        name: format!("the test of {} after the last turn", test.draft),
+        text: if output.is_empty() {
+            head
+        } else {
+            format!("{head}\n{output}")
+        },
+    }
 }
 
 /// The ask's `failed` outcome, its failure to be written logged.

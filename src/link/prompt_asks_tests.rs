@@ -47,6 +47,8 @@ const FIFTEEN: [&str; 15] = [
 
 /// A save point's published name, of the transcript's shape.
 const SAVE_POINT: &str = "0003-20261204T231500Z.save-point";
+/// The save point's digest, as admin's `RestoreNamed` names it.
+const DIGEST: &str = "3f0a5c1e9b7d24680acebd13579f2468ace0bdf13579bdf2468ace013579bdf2";
 
 /// admin-con with `ceiling`, stating `prompt` where `prompts` says so,
 /// admitted: its admission's `show` answered and landed, the replay caught
@@ -573,10 +575,12 @@ async fn a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_len
 /// point** (Spec 7.5, 2.13): the frame carries the person and the name; its
 /// first record's action is `restore`, the line it runs, and beside it the
 /// named restore's record says which save point was asked for; admin's
-/// `restore_named` is the answer, `ok`.
+/// `restore_named` is the answer, `ok`, naming the line asked by its name
+/// and its digest, so one asked by either is taken.
 ///
-/// Perturbation (measured 2026-12-05): write no record beside a named
-/// restore's first, and the record is missing.
+/// Perturbations (measured 2026-12-05): write no record beside a named
+/// restore's first, and the record is missing; compare the value asked to
+/// the answer's name alone, and the restore asked by digest is refused.
 #[tokio::test]
 async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point() {
     let Some(lab) = Lab::open().await else { return };
@@ -617,7 +621,7 @@ async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point()
             &ada.name,
             "restore",
             0,
-            json!({"kind": "restore_named", "save_point": SAVE_POINT}),
+            json!({"kind": "restore_named", "save_point": DIGEST, "name": SAVE_POINT}),
         )),
         error: None,
     })
@@ -640,13 +644,47 @@ async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point()
     assert_eq!(rows[0].first_record, first.audit_id);
     assert_eq!(rows[0].save_point, SAVE_POINT);
     assert_eq!(rows[0].person_id, person.person_id);
+
+    // **Asked by its digest**, the same answer names the value asked as
+    // its `save_point`, and is taken.
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .restore_named_for_person(&person, &agent, SaveName::new(DIGEST).unwrap())
+                .await
+        })
+    };
+    let id = next_id(&mut fake, "restore").await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "restore",
+            0,
+            json!({"kind": "restore_named", "save_point": DIGEST, "name": SAVE_POINT}),
+        )),
+        error: None,
+    })
+    .await;
+    let done = tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done.exit_code,
+        Some(0),
+        "a restore asked by digest is taken"
+    );
 }
 
 /// **An answer outside the contract or what was sent is refused at the
 /// door** (Spec 7.5): a `prompt_seeded` naming another digest, a kept
 /// prompt whose bytes are not the digest it names, a listing whose ordinals
-/// do not rise, a `restore_named` naming no save point, and a read of the
-/// prompt answered by a `verb` frame are each the peer's protocol
+/// do not rise, a `restore_named` naming no save point or another save
+/// point than the one asked, and a read of the prompt answered by a `verb`
+/// frame are each the peer's protocol
 /// violation, refused as malformed, the connection closed and the ask's
 /// first record left without an outcome.
 ///
@@ -654,7 +692,8 @@ async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point()
 /// checking it names what was sent, and the first is answered; drop the
 /// kept prompt's digest check at the door, and the second is; drop the
 /// ordinals' order, and the third is; take a verb frame as a read's
-/// answer, and the fifth is.
+/// answer, and the fifth is; take any save point a `restore_named` names,
+/// and the sixth is.
 #[tokio::test]
 async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door() {
     let Some(lab) = Lab::open().await else { return };
@@ -663,7 +702,14 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
     let mut misordered = listing(&other);
     misordered["lines"][1]["ordinal"] = json!(1);
 
-    for (name, case) in [("karl", 0), ("otto", 1), ("ada", 2), ("bea", 3), ("cid", 4)] {
+    for (name, case) in [
+        ("karl", 0),
+        ("otto", 1),
+        ("ada", 2),
+        ("bea", 3),
+        ("cid", 4),
+        ("dov", 5),
+    ] {
         let agent = lab.register(name).await;
         let mut fake = admitted(&lab, &agent, &FIFTEEN, true).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
@@ -736,6 +782,23 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
                     error: None,
                 }
             }
+            // **A named restore answered naming another save point**:
+            // admin's `RestoreNamed` (WeaverAgent's
+            // `crates/weaver-types/src/wire.rs` at `b3ab595b`) names the
+            // line asked by its name and its digest.
+            5 => {
+                let id = next_id(&mut fake, "restore").await;
+                FromClient::Verb {
+                    id,
+                    outcome: Some(ran(
+                        &agent.name,
+                        "restore",
+                        0,
+                        json!({"kind": "restore_named", "save_point": other, "name": "0001-other.save-point"}),
+                    )),
+                    error: None,
+                }
+            }
             _ => {
                 let id = next_id(&mut fake, "restore").await;
                 FromClient::Verb {
@@ -761,6 +824,44 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
             "case {case}: the first alone: {recorded:?}"
         );
     }
+}
+
+/// **The door reads a kept prompt within the read's bound** (the Planner's
+/// ruling of 2026-12-05): a prompt the agent keeps past what this server
+/// installs, 40,000 bytes, is taken whole; the read's bound is 262,144.
+///
+/// Perturbation (measured 2026-12-05): judge a kept prompt by the install's
+/// bound at the door, and the read is refused as malformed.
+#[tokio::test]
+async fn the_door_reads_a_kept_prompt_within_the_reads_bound() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut fake = admitted(&lab, &karl, &FIFTEEN, true).await;
+    let person = person_as(&lab.store, &karl.id, Some("operator")).await;
+    let text = "k".repeat(40_000);
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), person.clone());
+        tokio::spawn(async move { listener.read_prompt_for_person(&person, &agent).await })
+    };
+    let id = next_id(&mut fake, "read").await;
+    fake.send(prompt_frame(
+        id,
+        PromptMember::Kept(KeptPrompt {
+            sha256: admin_service::sha256_hex(text.as_bytes()),
+            save_point: SAVE_POINT.into(),
+            bytes: WireBytes::of(text.as_bytes()),
+        }),
+    ))
+    .await;
+    let read = tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the kept prompt is read");
+    assert!(
+        matches!(&read, PromptBack::Kept { text: kept, .. } if *kept == text),
+        "{read:?}"
+    );
 }
 
 /// **`seed`, `read-prompt` and `list-save-points` go only as their own

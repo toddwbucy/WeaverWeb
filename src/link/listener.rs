@@ -600,8 +600,8 @@ enum Expect {
     Seeded(String, usize),
     /// `save_points`, its lines of the contract's shape.
     SavePoints,
-    /// `restore_named`, naming a save point.
-    RestoredNamed,
+    /// `restore_named`, whose `name` or `save_point` is the value asked.
+    RestoredNamed(String),
 }
 
 /// The connection's map from an ask's id to its record.
@@ -1058,7 +1058,7 @@ impl Act {
                 Expect::Seeded(install.sha256.clone(), install.bytes.len())
             }
             Act::SavePoints => Expect::SavePoints,
-            Act::RestoreNamed(_) => Expect::RestoredNamed,
+            Act::RestoreNamed(name) => Expect::RestoredNamed(name.as_str().to_owned()),
             _ => Expect::Nothing,
         }
     }
@@ -4757,7 +4757,7 @@ enum PromptAnswer {
 
 impl PromptAnswer {
     /// **The door for a `prompt` frame**: exactly one of the six members; a
-    /// kept prompt whose bytes decode to 1 to `PROMPT_BOUND` bytes of UTF-8
+    /// kept prompt whose bytes decode to 1 to `PROMPT_READ_BOUND` bytes of UTF-8
     /// whose digest is their own, naming a save point; an unkept one naming
     /// a digest and a save point; an unknown one naming a save point; and an
     /// outcome that is admin's refusal (exit 1) naming `read-prompt` and the
@@ -4773,12 +4773,14 @@ impl PromptAnswer {
         error: Option<VerbFault>,
         agent: &str,
     ) -> Result<Self, &'static str> {
-        use crate::link::admin_service::{PROMPT_BOUND, is_save_point, is_sha256, sha256_hex};
+        use crate::link::admin_service::{PROMPT_READ_BOUND, is_save_point, is_sha256, sha256_hex};
         match (kept, none, unkept, unknown, outcome, error) {
             (Some(kept), false, None, None, None, None) => {
                 let bytes = kept.bytes.decode()?;
-                if !(1..=PROMPT_BOUND).contains(&bytes.len()) {
-                    return Err("its kept prompt is outside 1 to the prompt's bound");
+                // **A read's bound, not an install's** (`PROMPT_READ_BOUND`):
+                // the agent's copy is shown whole.
+                if !(1..=PROMPT_READ_BOUND).contains(&bytes.len()) {
+                    return Err("its kept prompt is outside 1 to the read's bound");
                 }
                 if sha256_hex(&bytes) != kept.sha256 {
                     return Err("its kept prompt's bytes are not the digest it names");
@@ -4977,13 +4979,25 @@ impl Answer {
                 Some(answer) => SavePoints::of(answer).map(|_| ()),
                 None => Err("its outcome carries no answer object"),
             },
-            Expect::RestoredNamed => {
+            // **The answer names the save point asked** (the Planner's
+            // ruling of 2026-12-05): admin's `RestoreNamed` carries the
+            // asked line's published `name` and its digest as `save_point`
+            // whichever form was asked (WeaverAgent's
+            // `crates/weaver-types/src/wire.rs` at `b3ab595b`), so the value
+            // asked is one of the two, and an answer naming another save
+            // point is refused.
+            Expect::RestoredNamed(asked) => {
+                let shaped =
+                    |key: &str| text(key).filter(|v| crate::link::admin_service::is_save_point(v));
                 let named_one = text("kind") == Some("restore_named")
-                    && text("save_point").is_some_and(crate::link::admin_service::is_save_point);
+                    && shaped("name").is_some()
+                    && shaped("save_point").is_some()
+                    && (text("name") == Some(asked.as_str())
+                        || text("save_point") == Some(asked.as_str()));
                 if named_one {
                     Ok(())
                 } else {
-                    Err("its restore_named names no save point")
+                    Err("its restore_named does not name the save point asked")
                 }
             }
         }

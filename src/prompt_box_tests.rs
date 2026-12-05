@@ -539,7 +539,7 @@ async fn restore_names_a_loadable_save_point() {
             outcome: Some(outcome(
                 "restore",
                 0,
-                json!({"kind": "restore_named", "save_point": OLDER}),
+                json!({"kind": "restore_named", "save_point": "a".repeat(64), "name": OLDER}),
             )),
             error: None,
         })

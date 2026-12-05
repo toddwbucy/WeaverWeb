@@ -361,6 +361,52 @@ async fn the_prompts_bound_is_32768_bytes() {
     assert_eq!(fake.with(|s| s.prompts.clone()), vec![most]);
 }
 
+/// **A read's bound is 262,144 bytes, not the install's** (the Planner's
+/// ruling of 2026-12-05; WeaverAgent's #744 reads kept copies within its
+/// `PROMPT_READ_BOUND` of the same number): a kept prompt past what this
+/// server installs is read back whole, and a header past the read's bound
+/// frames nothing.
+///
+/// Perturbation (measured 2026-12-05): judge a read's header by the
+/// install's bound, and the 40,000 bytes kept are a fault.
+#[tokio::test]
+async fn a_reads_bound_is_262144_bytes() {
+    assert_eq!(admin_service::PROMPT_READ_BOUND, 262_144);
+    let fake = FakeService::start(&FIFTEEN, "unloaded");
+    let (invoker, entries) = invoker(&fake);
+    let bytes = vec![b'k'; 40_000];
+    let sha = admin_service::sha256_hex(&bytes);
+    let held = sha.clone();
+    let kept_bytes = bytes.clone();
+    fake.with(|s| {
+        s.prompt = FakePrompt::Kept {
+            bytes: kept_bytes,
+            sha256: held,
+            save_point: "0004-a.save-point".into(),
+        }
+    });
+    match read(&invoker).await.unwrap() {
+        PromptRead::Kept {
+            sha256,
+            bytes: kept,
+            ..
+        } => {
+            assert_eq!(sha256, sha);
+            assert_eq!(kept, bytes);
+        }
+        other => panic!("not kept: {other:?}"),
+    }
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+    let header = |length: u64| admin_service::PromptHeader {
+        length,
+        sha256: sha.clone(),
+        save_point: "0004-a.save-point".into(),
+    };
+    assert!(header(262_144).judge().is_ok());
+    assert!(header(262_145).judge().is_err());
+    assert!(header(0).judge().is_err());
+}
+
 /// **A prompt's carried length is its JSON string form** (Spec 7.5; the
 /// Planner's ruling of 2026-12-05, which WeaverAgent's follow-up to its
 /// issue 743 writes into section 8.12): the quotes excluded, a quote, a

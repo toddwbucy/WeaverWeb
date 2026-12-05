@@ -920,7 +920,9 @@ pub async fn restore(
         |outcome| {
             format!(
                 "Named: the next load restores {}.",
-                member(outcome, "save_point")
+                // admin's `RestoreNamed` carries the published name as
+                // `name`, its digest as `save_point`.
+                member(outcome, "name")
             )
         },
         |outcome| format!("admin's refusal, in its words: {}", in_its_words(outcome)),

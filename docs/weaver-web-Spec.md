@@ -8391,8 +8391,9 @@ section is checked again then.
   sent. A `verb` frame naming `seed` or `read-prompt` is answered `not_started`, since
   each is asked by its own frame.
 - **On a `prompt` answer, admin-con reads exactly the bytes its header names, and no
-  more**, each line within 11 seconds (`ANSWER_WAIT`), and checks them against the
-  header's digest before anything goes to the server. A short count, bytes past it, a
+  more**, each line within 11 seconds (`ANSWER_WAIT`), a header's length within the read's
+  bound of 262,144 bytes (`PROMPT_READ_BOUND`), and checks them against the header's digest
+  before anything goes to the server. A short count, bytes past it, a
   digest that differs, a header that frames nothing or names no save point, and a bare
   answer of another shape are admin-con's `fault`, with its entry, and none of it goes
   on.
@@ -8439,12 +8440,16 @@ outcome written when the answer lands.
   fault as a verb's answer.
 - **Every answer is checked at the door** against what was sent and the contract's shape.
   A `prompt_seeded` names the digest and length sent and a save point; a `restore_named`
-  names a save point; a listing's lines each name a save point's name, a digest, a rising
+  names the save point asked, its `name` (the published name) or its `save_point` (the
+  digest) equal to the value asked, since admin's `RestoreNamed` names the line asked by both
+  whichever form was asked (WeaverAgent's `crates/weaver-types/src/wire.rs` at `b3ab595b`); a listing's lines each name a save point's name, a digest, a rising
   ordinal, `taken` as UTC to the second, `how` as `published` or `named`, `prompt` as a
   digest or null, and `loadable` as true or a non-empty reason, with no bound of its own but
   the answer object's; a `prompt` frame carries exactly one
-  member, and a kept prompt's bytes are UTF-8 of their own digest within the prompt's
-  bound, naming a save point. An answer outside these is the peer's protocol violation,
+  member, and a kept prompt's bytes are UTF-8 of their own digest within the read's
+  bound, 262,144 bytes (`PROMPT_READ_BOUND`, not the install's 32,768: a build of
+  WeaverAgent at `b3ab595b` keeps copies up to it, and WeaverAgent's #744 reads them within
+  it), naming a save point. An answer outside these is the peer's protocol violation,
   refused as malformed, its first left with no outcome, as section 7.4's are. A read of the
   loop or of the prompt is answered by its own frame alone, and a `verb` frame answering one
   is refused so.

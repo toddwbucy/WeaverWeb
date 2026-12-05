@@ -95,6 +95,15 @@ pub const LOOP_BOUND: usize = 262_144;
 /// (`check_prompt`), and the agent judges it again.
 pub const PROMPT_BOUND: usize = 32_768;
 
+/// **The longest prompt a read carries back**, 262,144 bytes: an install
+/// bound is not a read bound. A build of WeaverAgent at `b3ab595b` keeps
+/// copies up to this size, and WeaverAgent's #744 reads kept copies within
+/// its `PROMPT_READ_BOUND` of the same number, so a prompt the agent holds
+/// is read back whole though it passes what this server installs. admin-con
+/// reads a kept prompt's header and the server's door judge its bytes
+/// against this.
+pub const PROMPT_READ_BOUND: usize = 262_144;
+
 /// **Why a prompt is not sent** (Spec 7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptUnfit {
@@ -492,13 +501,13 @@ pub fn is_save_point(text: &str) -> bool {
 
 impl PromptHeader {
     /// **A header that frames bytes** (section 8.12): a `length` from 1 to
-    /// `PROMPT_BOUND`, a `sha256` of the contract's shape, and a save point
-    /// of its shape.
+    /// `PROMPT_READ_BOUND`, a `sha256` of the contract's shape, and a save
+    /// point of its shape.
     pub fn judge(&self) -> Result<usize, String> {
         let length = usize::try_from(self.length).unwrap_or(usize::MAX);
-        if !(1..=PROMPT_BOUND).contains(&length) {
+        if !(1..=PROMPT_READ_BOUND).contains(&length) {
             return Err(format!(
-                "the header's length {} is outside 1 to {PROMPT_BOUND}",
+                "the header's length {} is outside 1 to {PROMPT_READ_BOUND}",
                 self.length
             ));
         }

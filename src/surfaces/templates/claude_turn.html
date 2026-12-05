@@ -1,0 +1,68 @@
+{#- **One turn of an agent's conversation with Claude Code** (Spec 6.3,
+    2.16; `surfaces::claude_conversation`): its writer, the message and
+    the chip it rode with, then Claude's reply as the store holds it, each
+    tool call folded, and at its end the files the run wrote and the test
+    of each draft pair among them. A running turn's box re-reads itself
+    every second through htmx, and after its end while a pair awaits its
+    test; the box answered then carries no trigger, so the re-reading
+    stops. Its
+    forms' answers land under the log, outside the box, since a re-read
+    replaces the box whole. No inline script. -#}
+<li id="turn-{{ turn_id }}"{% if polls %} hx-get="/agents/{{ agent_id }}/claude/turns/{{ turn_id }}" hx-trigger="{{ every }}" hx-swap="outerHTML"{% endif %}>
+  <b>{{ writer }}</b>
+  <div>
+    {%- if let Some(chip) = chip %}
+    <p class="chips"><span class="chip"><span class="kind">about</span> <span class="mono">{{ chip }}</span></span></p>
+    {%- endif %}
+    <pre>{{ message }}</pre>
+    <p class="note read">{{ when }}</p>
+  </div>
+  <b>Claude Code</b>
+  <div>
+    {%- for part in said %}
+    {%- match part %}
+    {%- when Said::Text with (text) %}
+    <pre>{{ text }}</pre>
+    {%- when Said::Tool with { name, input, result, error } %}
+    <details class="tool-call"><summary><span class="mono">{{ name }}</span> <span class="mono">{{ input }}</span>{% if *error %} <span class="status fail">error</span>{% endif %}</summary>
+      {%- match result %}
+      {%- when Some with (text) %}
+      <pre>{{ text }}</pre>
+      {%- when None %}
+      <p class="note read">No result yet.</p>
+      {%- endmatch %}
+    </details>
+    {%- when Said::Error with (words) %}
+    <p><span class="status fail">error</span> {{ words }}</p>
+    {%- endmatch %}
+    {%- endfor %}
+    {%- match end %}
+    {%- when Some with ((word, hue)) %}
+    <p><span class="status {{ hue }}">{{ word }}</span>{% if let Some(n) = dropped %} <span class="note read">weaver-claude let {{ n }} of its events go at its bound.</span>{% endif %}</p>
+    {%- if !files.is_empty() %}
+    <ul class="turn-files">
+      {%- for file in files %}
+      <li><span class="mono">{{ file.path }}</span> <span class="note read">{{ file.size }}</span>{% if writes %} <form method="post" action="/admin/claude-code/read" hx-post="/admin/claude-code/read" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="path" value="{{ file.path }}"><input type="hidden" name="agent" value="{{ agent_id }}"><button type="submit" class="verb">Read</button></form>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- if missing %}
+    <p class="row">Claude Code wrote the missing primitives it found.{% if writes %} <form method="post" action="/admin/claude-code/missing" hx-post="/admin/claude-code/missing" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="agent" value="{{ agent_id }}"><button type="submit" class="verb">Missing primitives</button></form>{% endif %}</p>
+    {%- endif %}
+    {%- for test in tests %}
+    <p><span class="status {{ test.hue }}">{{ test.word }}</span> the test of <span class="mono">{{ test.draft }}</span>: {{ test.said }}</p>
+    {%- if !test.output.is_empty() %}
+    <details class="tool-call"><summary>its output{% if let Some(cut) = test.cut %}, {{ cut }}{% endif %}</summary><pre>{{ test.output }}</pre></details>
+    {%- endif %}
+    {%- endfor %}
+    {%- if let Some(said) = awaited %}
+    <p class="note read">{{ said }}</p>
+    {%- endif %}
+    {%- when None %}
+    <p class="row"><span class="status warn">running</span>{% if writes %} <form method="post" action="/admin/claude-code/stop" hx-post="/admin/claude-code/stop" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run_id }}"><button type="submit" class="verb">Stop</button></form>{% endif %}</p>
+    {%- endmatch %}
+  </div>
+</li>
+{%- if clears_empty %}
+<li id="conversation-empty" hx-swap-oob="delete"></li>
+{%- endif %}

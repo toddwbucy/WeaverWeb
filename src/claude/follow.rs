@@ -4,7 +4,8 @@
 //! while it answers more, and copies each into the store
 //! (`store::claude_conversation`), so the transcript outlives
 //! weaver-claude's memory of the run. At the run's end it writes the turn's
-//! end and the follow's outcome together.
+//! end, with the files the run's last answer listed, and the follow's
+//! outcome together.
 //!
 //! **The follow is one audited act**, the server its principal and the turn
 //! its target: its first record commits with the turn, its outcome with the
@@ -20,13 +21,51 @@
 //! turn with no end** ([`resume`]), from the count of its events already
 //! copied, so a restart of the server loses no event weaver-claude still
 //! holds.
+//!
+//! **The test after a turn** (act of 2026-12-05, child 5d): once the end is
+//! written, each draft pair the run wrote ([`pairs`]) is tested by
+//! weaver-wire-test in the agent's folder, each test the server's own
+//! audited act (`store::claude_conversation::TEST_ACTION`), its result
+//! written with the act's outcome. A runner busy with another test is
+//! asked again, and one not reached is asked again with the wait doubling,
+//! up to [`TEST_TRIES`] asks; then the test is written `unanswered`. A
+//! server stopped between a turn's end and its tests runs none of them.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::claude::asks::{Answer, Ask, ConsoleAsk, RunState};
+use crate::claude::asks::{Answer, Ask, ConsoleAsk, RunState, TestAsk, TestState, Written};
 use crate::claude::client::Client;
+use crate::claude::tester;
 use crate::store::Store;
-use crate::store::claude_conversation::{OpenTurn, TurnEnd};
+use crate::store::claude_conversation::{OpenTurn, TestRow, TurnEnd};
+
+/// How many times a test after a turn is asked before it is written
+/// `unanswered`.
+pub const TEST_TRIES: u32 = 6;
+/// The first wait before a test is asked again, doubling to
+/// [`FOLLOW_AT_MOST`]: two seconds, and under test a twentieth of one.
+pub const TEST_AGAIN: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    Duration::from_secs(2)
+};
+
+/// **The draft pairs a run wrote**: each `<name>.py` at the folder's root
+/// whose `test_<name>.py` it wrote too, under a name the runner takes.
+pub fn pairs(files: &[Written]) -> Vec<String> {
+    let paths: BTreeSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    paths
+        .iter()
+        .filter_map(|path| path.strip_suffix(".py"))
+        .filter(|name| {
+            !name.contains('/')
+                && tester::is_draft_name(name)
+                && paths.contains(format!("test_{name}.py").as_str())
+        })
+        .map(|name| (*name).to_owned())
+        .collect()
+}
 
 /// How often a running turn's events are read: a second, and under test a
 /// twentieth of one, so a test's turn ends within its bound.
@@ -74,12 +113,13 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             run: turn.run_id.clone(),
             since,
         });
-        let (end, dropped, more) = match client.ask(&ask).await {
+        let (end, dropped, more, files) = match client.ask(&ask).await {
             Ok(Answer::Run {
                 state,
                 events,
                 events_next,
                 events_dropped,
+                files,
                 ..
             }) => {
                 if !events.is_empty() {
@@ -94,10 +134,10 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
                     }
                     since = events_next.max(since);
                 }
-                (end_of(state), events_dropped, !events.is_empty())
+                (end_of(state), events_dropped, !events.is_empty(), files)
             }
             Ok(Answer::Refused { word, .. }) if word == "unknown_run" => {
-                (Some(TurnEnd::Lost), 0, false)
+                (Some(TurnEnd::Lost), 0, false, Vec::new())
             }
             Ok(other) => {
                 tracing::error!(
@@ -125,8 +165,15 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             // A failed write is written again with the end read, never read
             // again: weaver-claude may let the ended run go meanwhile.
             Some(end) if !more => loop {
-                match store.claude_turn_end(&turn, end, dropped).await {
-                    Ok(_) => return,
+                match store.claude_turn_end(&turn, end, dropped, &files).await {
+                    Ok(landed) => {
+                        if landed {
+                            for draft in pairs(&files) {
+                                test_after(&store, &client, &turn, &draft).await;
+                            }
+                        }
+                        return;
+                    }
                     Err(e) => {
                         tracing::error!(
                             "the end of {} was not written, written again: {e:#}",
@@ -140,5 +187,105 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             None if more => {}
             None => tokio::time::sleep(every).await,
         }
+    }
+}
+
+/// **The test of one draft after a turn**, the server's own audited act:
+/// its first record, the runner asked, and the result written with the
+/// act's outcome.
+async fn test_after(store: &Store, client: &Client, turn: &OpenTurn, draft: &str) {
+    let first = match store.claude_test_first(&turn.turn_id).await {
+        Ok(first) => first,
+        Err(e) => {
+            tracing::error!(
+                "the test of {draft} after {} was not recorded, and is not run: {e:#}",
+                turn.turn_id
+            );
+            return;
+        }
+    };
+    let ask = ConsoleAsk::Test(TestAsk::Test {
+        draft: draft.to_owned(),
+        agent: Some(turn.agent.clone()),
+    });
+    let mut wait = TEST_AGAIN;
+    let mut row = None;
+    let mut why = String::new();
+    for _ in 0..TEST_TRIES {
+        match client.ask(&ask).await {
+            Ok(Answer::Tested {
+                state,
+                exit,
+                millis,
+                output,
+                output_bytes,
+                ..
+            }) => {
+                row = Some(TestRow {
+                    draft: draft.to_owned(),
+                    state: match state {
+                        TestState::Passed => "passed",
+                        TestState::Failed => "failed",
+                        TestState::Cut => "cut",
+                    }
+                    .to_owned(),
+                    exit,
+                    millis: i64::try_from(millis).unwrap_or(i64::MAX),
+                    output,
+                    output_bytes: i64::try_from(output_bytes).unwrap_or(i64::MAX),
+                    said: String::new(),
+                });
+                break;
+            }
+            Ok(Answer::Refused { word, message }) if word == "busy" => {
+                why = format!("{word}: {message}");
+            }
+            Ok(Answer::Refused { word, message }) => {
+                row = Some(refused(draft, "refused", format!("{word}: {message}")));
+                break;
+            }
+            Ok(_) => {
+                row = Some(refused(
+                    draft,
+                    "refused",
+                    "weaver-wire-test answered with another kind of answer".to_owned(),
+                ));
+                break;
+            }
+            Err(unanswered) => why = unanswered.to_string(),
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(FOLLOW_AT_MOST);
+    }
+    let row = row.unwrap_or_else(|| {
+        refused(
+            draft,
+            "unanswered",
+            format!("weaver-wire-test was asked {TEST_TRIES} times and did not test it: {why}"),
+        )
+    });
+    for _ in 0..TEST_TRIES {
+        match store.claude_test_end(&turn.turn_id, &first, &row).await {
+            Ok(_) => return,
+            Err(e) => {
+                tracing::error!(
+                    "the test of {draft} after {} was not written, written again: {e:#}",
+                    turn.turn_id
+                );
+                tokio::time::sleep(FOLLOW_AT_MOST).await;
+            }
+        }
+    }
+}
+
+fn refused(draft: &str, state: &str, said: String) -> TestRow {
+    TestRow {
+        draft: draft.to_owned(),
+        state: state.to_owned(),
+        exit: None,
+        millis: 0,
+        output: String::new(),
+        output_bytes: 0,
+        said,
     }
 }

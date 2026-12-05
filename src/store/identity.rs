@@ -108,6 +108,12 @@ pub fn is_agent_id(spec: &str) -> bool {
     shaped("ag-", spec)
 }
 
+/// Whether `spec` is a Claude Code turn's identity: exactly `ct-` and
+/// sixteen lowercase hex (Spec 2.16).
+pub fn is_turn_id(spec: &str) -> bool {
+    shaped("ct-", spec)
+}
+
 /// Whether `spec` is a model pull's identity: exactly `mp-` and sixteen
 /// lowercase hex (Spec 2.15).
 pub fn is_pull_id(spec: &str) -> bool {

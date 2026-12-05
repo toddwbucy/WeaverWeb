@@ -33,10 +33,14 @@ const ENDED_WITHIN: Duration = Duration::from_secs(10);
 /// every run unknown, or every read answered with another kind of answer,
 /// as `runs` says.
 #[derive(Clone)]
-struct Turns {
+pub(crate) struct Turns {
     next_run: Arc<AtomicU64>,
-    refuse_continued: Arc<Mutex<bool>>,
+    pub(crate) refuse_continued: Arc<Mutex<bool>>,
     runs: Arc<Mutex<Runs>>,
+    /// The mode `credential_status` answers.
+    pub(crate) tools: Arc<Mutex<&'static str>>,
+    /// The files an ended run lists.
+    pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,15 +51,17 @@ enum Runs {
 }
 
 impl Turns {
-    fn new() -> Turns {
+    pub(crate) fn new() -> Turns {
         Turns {
             next_run: Arc::new(AtomicU64::new(1)),
             refuse_continued: Arc::new(Mutex::new(false)),
             runs: Arc::new(Mutex::new(Runs::Kept)),
+            tools: Arc::new(Mutex::new("contained")),
+            files: Arc::new(Mutex::new(vec!["put_turn.py"])),
         }
     }
 
-    fn answer(&self, line: &str) -> String {
+    pub(crate) fn answer(&self, line: &str) -> String {
         let ask: serde_json::Value = serde_json::from_str(line).unwrap();
         match ask["ask"].as_str().unwrap() {
             "send" => {
@@ -92,10 +98,24 @@ impl Turns {
                 let next = since + events.len() as u64;
                 json!({"run": {
                     "run": run, "state": state, "exit": if state == "done" { Some(0) } else { None },
-                    "files": [], "events": events, "events_next": next, "events_dropped": 1,
+                    "files": if state == "done" {
+                        self.files
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .map(|path| json!({"path": path, "size": 120, "sha256": "ab"}))
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    },
+                    "events": events, "events_next": next, "events_dropped": 1,
                 }})
                 .to_string()
             }
+            "credential_status" => json!({"credential": {
+                "state": "not_set", "tools": *self.tools.lock().unwrap(),
+            }})
+            .to_string(),
             _ => json!({"missing": {"missing": []}}).to_string(),
         }
     }
@@ -157,7 +177,7 @@ fn sends(rig: &Rig) -> Vec<serde_json::Value> {
 }
 
 /// Wait until `count` turns have ended.
-async fn ended(store: &Store, count: i64) {
+pub(crate) async fn ended(store: &Store, count: i64) {
     let waited = tokio::time::timeout(ENDED_WITHIN, async {
         loop {
             let ended: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn_end")
@@ -449,7 +469,7 @@ async fn a_grant_holder_reads_the_conversation_and_nobody_else_learns_it_exists(
     assert_eq!(first.writer, "ada");
     assert_eq!(first.message, "Draft the wire.");
     assert_eq!(first.events.len(), 3);
-    assert_eq!(first.end.as_ref().map(|e| e.0.as_str()), Some("done"));
+    assert_eq!(first.end.as_ref().map(|e| e.state.as_str()), Some("done"));
     assert_eq!(transcript.sessions.len(), 1);
     assert!(!transcript.earlier);
 

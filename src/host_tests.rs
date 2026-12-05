@@ -216,7 +216,7 @@ async fn a_refused_first_record_leaves_the_identity_rows_as_they_were() {
     unaudited(&host::role_set(s, "observer", &["turn".into()], LAB).await);
     assert_eq!(
         s.role("observer").await.unwrap().unwrap().verbs,
-        vec!["show", "read-loop"],
+        vec!["show", "read-loop", "read-prompt", "list-save-points"],
         "no verb changed"
     );
 }
@@ -436,7 +436,7 @@ async fn a_roles_verbs_stay_in_the_vocabulary_and_admins_are_never_written() {
     );
     assert_eq!(
         s.role("observer").await.unwrap().unwrap().verbs,
-        vec!["show", "read-loop"]
+        vec!["show", "read-loop", "read-prompt", "list-save-points"]
     );
 }
 
@@ -615,7 +615,7 @@ async fn a_host_author_of_an_identitys_shape_is_refused_before_any_record() {
     unaudited(&host::role_set(s, "observer", &["turn".into()], Some("pe-0123456789abcdef")).await);
     assert_eq!(
         s.role("observer").await.unwrap().unwrap().verbs,
-        vec!["show", "read-loop"],
+        vec!["show", "read-loop", "read-prompt", "list-save-points"],
         "no verb changed"
     );
 }

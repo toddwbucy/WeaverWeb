@@ -2365,16 +2365,27 @@ async fn the_polls_draw_their_refusal_in_their_pane() {
     }
 }
 
-/// **The page's plain forms never offer or take the loop's two lines**
-/// (Spec 7.4): they are asked by frames of their own carrying the wire
-/// file or reading it back. An operator whose role and ceiling both carry
-/// `install-loop` and `read-loop` sees neither among the agent page's
-/// verbs, and a post naming either is refused `not a lifecycle verb` with
-/// no record and no frame. Perturbation: let `reading::lifecycle` take the
-/// loop's lines, and the page offers them and the post is taken.
+/// **The page's plain forms never offer or take the loop's two lines or
+/// the prompt's three** (Spec 7.4, 7.5): the loop's are asked by frames of
+/// their own carrying the wire file or reading it back, and the prompt's
+/// from the Loop page alone. An operator whose role and ceiling carry all
+/// five sees none among the agent page's verbs, and a post naming any is
+/// refused `not a lifecycle verb` with no record and no frame.
+/// Perturbations: let `reading::lifecycle` take the loop's lines, and the
+/// page offers them and the post is taken; let it take the prompt's
+/// (measured 2026-12-05), and `seed` is offered.
 #[tokio::test]
 async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
-    let Some(mut o) = operated(&["show", "install-loop", "read-loop"]).await else {
+    let Some(mut o) = operated(&[
+        "show",
+        "install-loop",
+        "read-loop",
+        "seed",
+        "read-prompt",
+        "list-save-points",
+    ])
+    .await
+    else {
         return;
     };
     let karl = o.karl.clone();
@@ -2391,7 +2402,10 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         page.contains(r#"id="verb-show""#),
         "show is offered: {page}"
     );
-    for line in crate::store::identity::LOOP_LINES {
+    for line in crate::store::identity::LOOP_LINES
+        .into_iter()
+        .chain(crate::store::identity::PROMPT_LINES)
+    {
         assert!(
             !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),
             "{line} is not among the page's verbs: {page}"
@@ -2402,7 +2416,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
     }
     let (written,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM audit WHERE principal = 'person' \
-         AND action IN ('install-loop', 'read-loop')",
+         AND action IN ('install-loop', 'read-loop', 'seed', 'read-prompt', 'list-save-points')",
     )
     .fetch_one(&o.rig.store().pool)
     .await

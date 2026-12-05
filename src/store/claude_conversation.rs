@@ -34,10 +34,12 @@ pub struct Conversation {
     pub conversation_id: String,
     pub ordinal: i32,
     pub session: String,
+    /// Whether a turn has run in the latest session.
     pub continues: bool,
-    /// **The mode the latest session ran in**, its latest turn's (a turn
-    /// before migration `0054` read as app), or none where no turn has run
-    /// in it: a send in another mode begins the next session.
+    /// **The latest session's mode**, recorded on the session when it was
+    /// opened (migration `0057`), or none where it is not known (a session
+    /// before `0057` in which no turn ran): a send resumes the session only
+    /// in its mode, and otherwise opens the next.
     pub mode: Option<Mode>,
 }
 
@@ -54,11 +56,12 @@ pub struct TurnRow {
     pub app_prompt_sha256: Option<String>,
     /// **The mode the turn was sent in** (Spec 2.16, migration `0054`).
     pub mode: Mode,
-    /// **The session this turn opens at `ordinal`**, where its send is the
-    /// first of a new mode (Spec 2.16): drawn before the send and written in
-    /// the turn's commit, so a send refused, `mode_not_admitted` among the
-    /// refusals, opens no session and the transcript says no switch where no
-    /// turn ran.
+    /// **The session this turn opens**, where the latest session is not of
+    /// its mode or its mode is not known (Spec 2.16): drawn before the send
+    /// and opened in the turn's commit, under the conversation's lock, at
+    /// the conversation's next ordinal then, which the turn records and
+    /// which `ordinal` only foresees. A send refused, `mode_not_admitted`
+    /// among the refusals, opens no session.
     pub opens: Option<String>,
     /// **What the run knew** (migration `0055`), as weaver-claude took it
     /// at the send, filled from its answer; none where it named none.
@@ -243,6 +246,50 @@ pub fn draw_turn_id() -> String {
     drawn("ct")
 }
 
+/// **The conversation's row lock, the first step of every session's
+/// opening** (Spec 2.16): the turn's commit, the lost session's next and
+/// the conversation's first (which holds its row as it inserts it) each
+/// take the conversation's row before any session's, so no two wait on
+/// each other in a cycle. Answers the latest session's ordinal.
+pub(crate) async fn lock_conversation(
+    conn: &mut sqlx::PgConnection,
+    conversation: &str,
+) -> anyhow::Result<i32> {
+    sqlx::query("SELECT 1 FROM claude_conversation WHERE conversation_id = $1 FOR UPDATE")
+        .bind(conversation)
+        .execute(&mut *conn)
+        .await?;
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(MAX(ordinal), 0) FROM claude_session WHERE conversation_id = $1",
+    )
+    .bind(conversation)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// **A session opened**: `session`, of `mode`, at the conversation's next
+/// ordinal, under its row lock ([`lock_conversation`]). Answers the
+/// ordinal.
+pub(crate) async fn open_session_in(
+    conn: &mut sqlx::PgConnection,
+    conversation: &str,
+    session: &str,
+    mode: Mode,
+) -> anyhow::Result<i32> {
+    let latest = lock_conversation(&mut *conn, conversation).await?;
+    sqlx::query(
+        "INSERT INTO claude_session (conversation_id, ordinal, session_id, mode) \
+         VALUES ($1, $2, $3::uuid, $4)",
+    )
+    .bind(conversation)
+    .bind(latest + 1)
+    .bind(session)
+    .bind(mode.word())
+    .execute(&mut *conn)
+    .await?;
+    Ok(latest + 1)
+}
+
 /// **A fresh session's UUID**, from the operating system's random source,
 /// in its hyphenated lowercase form, the one weaver-claude takes.
 pub(crate) fn draw_session() -> String {
@@ -311,13 +358,14 @@ fn kind_of(event: &serde_json::Value) -> &str {
 
 impl Store {
     /// **The agent's conversation and its latest session**, the
-    /// conversation and its first session opened in one transaction at its
-    /// first use. Two first uses at once open one: the second waits on the
-    /// agent's unique row and reads the first's. `None` where the agent is
-    /// not in the register.
+    /// conversation and its first session, of `mode`, opened in one
+    /// transaction at its first use. Two first uses at once open one: the
+    /// second waits on the agent's unique row and reads the first's. `None`
+    /// where the agent is not in the register.
     pub async fn claude_conversation(
         &self,
         agent: &AgentId,
+        mode: Mode,
     ) -> anyhow::Result<Option<Conversation>> {
         let known: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent WHERE agent_id = $1)")
@@ -338,11 +386,12 @@ impl Store {
         .await?;
         if let Some(conversation) = opened {
             sqlx::query(
-                "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
-                 VALUES ($1, 1, $2::uuid)",
+                "INSERT INTO claude_session (conversation_id, ordinal, session_id, mode) \
+                 VALUES ($1, 1, $2::uuid, $3)",
             )
             .bind(&conversation)
             .bind(draw_session())
+            .bind(mode.word())
             .execute(&mut *tx)
             .await?;
         }
@@ -353,10 +402,10 @@ impl Store {
     /// The agent's conversation and its latest session, as it stands.
     async fn latest_session(&self, agent: &AgentId) -> anyhow::Result<Option<Conversation>> {
         let row = sqlx::query(
-            "SELECT c.conversation_id, s.ordinal, s.session_id::text AS session, \
-             (SELECT COALESCE(t.mode, 'app') FROM claude_turn t \
-              WHERE t.conversation_id = s.conversation_id AND t.session_ordinal = s.ordinal \
-              ORDER BY t.sequence DESC LIMIT 1) AS mode \
+            "SELECT c.conversation_id, s.ordinal, s.session_id::text AS session, s.mode, \
+             EXISTS (SELECT 1 FROM claude_turn t \
+              WHERE t.conversation_id = s.conversation_id AND t.session_ordinal = s.ordinal) \
+              AS continues \
              FROM claude_conversation c JOIN claude_session s \
                ON s.conversation_id = c.conversation_id \
              WHERE c.agent_id = $1 ORDER BY s.ordinal DESC LIMIT 1",
@@ -364,40 +413,37 @@ impl Store {
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|row| {
-            let mode = row
+        Ok(row.map(|row| Conversation {
+            conversation_id: row.get("conversation_id"),
+            ordinal: row.get("ordinal"),
+            session: row.get("session"),
+            continues: row.get("continues"),
+            mode: row
                 .get::<Option<String>, _>("mode")
-                .map(|word| Mode::of(&word).unwrap_or_default());
-            Conversation {
-                conversation_id: row.get("conversation_id"),
-                ordinal: row.get("ordinal"),
-                session: row.get("session"),
-                continues: mode.is_some(),
-                mode,
-            }
+                .and_then(|word| Mode::of(&word)),
         }))
     }
 
     /// **A session Claude Code lost** (weaver-claude answered
-    /// `session_lost`): the next session opened after `ordinal`, where it is
-    /// still the latest, so two turns that both met the loss open one. The
-    /// conversation and its turns stand. A switch of mode opens its session
-    /// with its first turn instead ([`TurnRow::opens`]).
+    /// `session_lost`): the next session, of the lost send's `mode`, opened
+    /// after `ordinal` where it is still the latest, so two turns that both
+    /// met the loss open one, under the one order every opening takes
+    /// ([`open_session_in`]). The conversation and its turns stand. A
+    /// send in another mode opens its session with its first turn instead
+    /// ([`TurnRow::opens`]).
     pub async fn claude_session_lost(
         &self,
         agent: &AgentId,
         conversation: &str,
         ordinal: i32,
+        mode: Mode,
     ) -> anyhow::Result<Option<Conversation>> {
-        sqlx::query(
-            "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
-             VALUES ($1, $2, $3::uuid) ON CONFLICT (conversation_id, ordinal) DO NOTHING",
-        )
-        .bind(conversation)
-        .bind(ordinal + 1)
-        .bind(draw_session())
-        .execute(&self.pool)
-        .await?;
+        let mut tx = self.pool.begin().await?;
+        let latest = lock_conversation(&mut tx, conversation).await?;
+        if latest == ordinal {
+            open_session_in(&mut tx, conversation, &draw_session(), mode).await?;
+        }
+        tx.commit().await?;
         self.latest_session(agent).await
     }
 
@@ -412,60 +458,16 @@ impl Store {
         run: &str,
         person: &str,
     ) -> anyhow::Result<String> {
-        sqlx::query("SELECT 1 FROM claude_conversation WHERE conversation_id = $1 FOR UPDATE")
-            .bind(&turn.conversation_id)
-            .execute(&mut *conn)
-            .await?;
-        // **The session a switch's first turn opens, reconciled under the
-        // lock** (Spec 2.16): two sends after one switch both draw the next
-        // ordinal before either commits, each with its own session, and
-        // both may run where the first run ends before the second send
-        // reaches weaver-claude. The first commit opens its session at the
-        // ordinal; a later one finding another session there opens its own
-        // at the conversation's next ordinal, so every turn records the
-        // session it ran in and a later send never resumes one that lacks
-        // it.
-        let mut ordinal = turn.ordinal;
-        if let Some(session) = &turn.opens {
-            let stored: Option<String> = sqlx::query_scalar(
-                "SELECT session_id::text FROM claude_session \
-                 WHERE conversation_id = $1 AND ordinal = $2",
-            )
-            .bind(&turn.conversation_id)
-            .bind(ordinal)
-            .fetch_optional(&mut *conn)
-            .await?;
-            // A lost session's next is opened without this lock, so the
-            // next ordinal is taken again where one landed meanwhile.
-            let mut tries = 0;
-            while stored.as_deref() != Some(session.as_str()) {
-                if stored.is_some() || tries > 0 {
-                    ordinal = sqlx::query_scalar(
-                        "SELECT MAX(ordinal) + 1 FROM claude_session WHERE conversation_id = $1",
-                    )
-                    .bind(&turn.conversation_id)
-                    .fetch_one(&mut *conn)
-                    .await?;
-                }
-                let opened = sqlx::query(
-                    "INSERT INTO claude_session (conversation_id, ordinal, session_id) \
-                     VALUES ($1, $2, $3::uuid) ON CONFLICT (conversation_id, ordinal) DO NOTHING",
-                )
-                .bind(&turn.conversation_id)
-                .bind(ordinal)
-                .bind(session)
-                .execute(&mut *conn)
-                .await?;
-                tries += 1;
-                if opened.rows_affected() == 1 {
-                    break;
-                }
-                anyhow::ensure!(
-                    tries < 4,
-                    "the session a switch's turn opens found no free ordinal"
-                );
+        lock_conversation(&mut *conn, &turn.conversation_id).await?;
+        // **The session this turn opens** (Spec 2.16), at the
+        // conversation's next ordinal under its lock, so two sends that drew
+        // one ordinal each record the session they ran in.
+        let ordinal = match &turn.opens {
+            Some(session) => {
+                open_session_in(&mut *conn, &turn.conversation_id, session, turn.mode).await?
             }
-        }
+            None => turn.ordinal,
+        };
         let follow = Store::audit_first_in(
             &mut *conn,
             Principal::Server,

@@ -986,66 +986,165 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
     );
 }
 
-/// **Two sends after one switch each record the session they ran in**
-/// (Spec 2.16): both draw the next session before either commits, each its
-/// own, and both run; the first commit opens its session at the next
-/// ordinal and the second, finding another there, opens its own at the
-/// ordinal after, so no turn records a session it did not run in.
-///
-/// Perturbation (measured 2026-12-05): keep the first session at a
-/// conflict, and the second turn records a session it did not run in.
-#[tokio::test]
-async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
-    use crate::surfaces::app_prompt::SWITCH;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let turns = Turns::new();
-    let Some(o) = operated(&["show"]).await else {
-        return;
-    };
+/// **weaver-claude as a fake that can hold or lose a send**: once `hold`
+/// is set it answers no send until two have arrived, so both turns drew
+/// their session first; with `lose` set it closes the next send's
+/// connection unanswered, as a reply lost after the run began.
+struct Held {
+    _dir: tempfile::TempDir,
+    socket: std::path::PathBuf,
+    hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    lose: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Held {
+    fn start(turns: &Turns) -> Held {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = crate::test_dir::socket_dir().unwrap();
+        let socket = dir.path().join(crate::test_dir::SOCKET);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let hold = Arc::new(AtomicBool::new(false));
+        let lose = Arc::new(AtomicBool::new(false));
+        let both = Arc::new(tokio::sync::Barrier::new(2));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        tokio::spawn({
+            let (turns, hold, lose, seen) =
+                (turns.clone(), hold.clone(), lose.clone(), seen.clone());
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (turns, hold, lose, both, seen) = (
+                        turns.clone(),
+                        hold.clone(),
+                        lose.clone(),
+                        both.clone(),
+                        seen.clone(),
+                    );
+                    tokio::spawn(async move {
+                        let (read, mut write) = stream.into_split();
+                        let mut line = String::new();
+                        if BufReader::new(read).read_line(&mut line).await.is_err() {
+                            return;
+                        }
+                        let line = line.trim_end().to_owned();
+                        if line.contains("\"send\"") {
+                            seen.lock().unwrap().push(line.clone());
+                            if lose.swap(false, Ordering::SeqCst) {
+                                return;
+                            }
+                            if hold.load(Ordering::SeqCst) {
+                                both.wait().await;
+                            }
+                        }
+                        let mut answered = turns.answer(&line).into_bytes();
+                        answered.push(b'\n');
+                        let _ = write.write_all(&answered).await;
+                    });
+                }
+            }
+        });
+        Held {
+            _dir: dir,
+            socket,
+            hold,
+            lose,
+            seen,
+        }
+    }
+
+    /// Each send's message and session, in arrival order.
+    fn sends(&self) -> Vec<(String, String)> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| {
+                let ask: serde_json::Value = serde_json::from_str(line).unwrap();
+                (
+                    ask["message"].as_str().unwrap_or_default().to_owned(),
+                    ask["session"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// Waits until `n` sends have arrived.
+    async fn arrived(&self, n: usize) {
+        for _ in 0..500 {
+            if self.seen.lock().unwrap().len() >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{n} sends never arrived");
+    }
+}
+
+/// The rig with [`Held`] as weaver-claude, an admin and an operator.
+async fn rigged_held(turns: &Turns) -> Option<(Operated, axum::Router, Held, Fake)> {
+    let o = operated(&["show"]).await?;
     let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    // weaver-claude as a fake that, once `hold` is set, answers no send
-    // until two have arrived, so both turns drew their session first.
-    let dir = crate::test_dir::socket_dir().unwrap();
-    let socket = dir.path().join(crate::test_dir::SOCKET);
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let hold = Arc::new(AtomicBool::new(false));
-    let both = Arc::new(tokio::sync::Barrier::new(2));
-    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    tokio::spawn({
-        let (turns, hold, both, seen) = (turns.clone(), hold.clone(), both.clone(), seen.clone());
-        async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let (turns, hold, both, seen) =
-                    (turns.clone(), hold.clone(), both.clone(), seen.clone());
-                tokio::spawn(async move {
-                    let (read, mut write) = stream.into_split();
-                    let mut line = String::new();
-                    if BufReader::new(read).read_line(&mut line).await.is_err() {
-                        return;
-                    }
-                    let line = line.trim_end().to_owned();
-                    if line.contains("\"send\"") {
-                        seen.lock().unwrap().push(line.clone());
-                        if hold.load(Ordering::SeqCst) {
-                            both.wait().await;
-                        }
-                    }
-                    let mut answered = turns.answer(&line).into_bytes();
-                    answered.push(b'\n');
-                    let _ = write.write_all(&answered).await;
-                });
-            }
-        }
-    });
+    let _ = host::grant_add(o.rig.store(), &o.ada, "admin", None, None).await;
+    let held = Held::start(turns);
     let tester = Fake::start(busy).await;
     let app = o
         .rig
-        .with_claude_code(Client::new(socket.clone(), tester.socket.clone()));
+        .with_claude_code(Client::new(held.socket.clone(), tester.socket.clone()));
+    Some((o, app, held, tester))
+}
+
+/// An admin's switch of the mode, `read` the version the page read.
+async fn switched(app: &axum::Router, session: &str, mode: &str, read: &str) {
+    let (code, body) = crate::claude_code_tests::post_form(
+        app,
+        crate::surfaces::app_prompt::SWITCH,
+        &[("mode", mode), ("read", read)],
+        session,
+        false,
+    )
+    .await;
+    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
+}
+
+/// Each turn's message and the session it records, by the ask it was.
+async fn recorded(store: &crate::store::Store) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT a.message, s.session_id::text FROM claude_turn t \
+         JOIN claude_ask a ON a.ask_id = t.ask_id \
+         JOIN claude_session s ON s.conversation_id = t.conversation_id \
+         AND s.ordinal = t.session_ordinal ORDER BY a.message",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap()
+}
+
+/// The conversation's sessions' ordinals and modes.
+async fn session_modes(store: &crate::store::Store) -> Vec<(i32, Option<String>)> {
+    sqlx::query_as("SELECT ordinal, mode FROM claude_session ORDER BY ordinal")
+        .fetch_all(&store.pool)
+        .await
+        .unwrap()
+}
+
+/// **Two sends after one switch each record the session they ran in**
+/// (Spec 2.16): both draw a fresh session before either commits, each its
+/// own, and both run; each opens its session at the conversation's next
+/// ordinal under its lock, so each turn records the session sent with its
+/// own message.
+///
+/// Perturbation (measured 2026-12-05): send a session other than the one
+/// the turn opens, and no turn records the session sent with its message.
+#[tokio::test]
+async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
+    let turns = Turns::new();
+    let Some((o, app, held, _tester)) = rigged_held(&turns).await else {
+        return;
+    };
     let store = o.rig.store();
-    let _ = host::grant_add(store, &o.ada, "admin", None, None).await;
     let turn = |message: &'static str| {
         let app = app.clone();
         let (karl, session) = (o.karl.clone(), o.ada_session.clone());
@@ -1063,44 +1162,208 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     ended(store, 1).await;
     *turns.modes.lock().unwrap() = vec!["app", "development"];
-    let (code, body) = crate::claude_code_tests::post_form(
-        &app,
-        SWITCH,
-        &[("mode", "development"), ("read", "0")],
-        &o.ada_session,
-        false,
-    )
-    .await;
-    assert_eq!(code, StatusCode::SEE_OTHER, "{body}");
-    hold.store(true, Ordering::SeqCst);
+    switched(&app, &o.ada_session, "development", "0").await;
+    held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
     let ((s2, a2), (s3, a3)) = tokio::join!(turn("Two."), turn("Three."));
     assert_eq!((s2, s3), (StatusCode::OK, StatusCode::OK), "{a2} {a3}");
     ended(store, 3).await;
 
-    let sent: Vec<String> = seen.lock().unwrap()[1..]
-        .iter()
-        .map(|line| {
-            let ask: serde_json::Value = serde_json::from_str(line).unwrap();
-            ask["session"].as_str().unwrap().to_owned()
-        })
-        .collect();
-    assert_ne!(sent[0], sent[1], "each send drew a session of its own");
-    let recorded: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT t.session_ordinal, s.session_id::text FROM claude_turn t \
-         JOIN claude_session s ON s.conversation_id = t.conversation_id \
-         AND s.ordinal = t.session_ordinal \
-         WHERE t.sequence > 1 ORDER BY t.session_ordinal",
+    let mut sent = held.sends();
+    assert_ne!(sent[1].1, sent[2].1, "each send drew a session of its own");
+    sent.sort();
+    assert_eq!(
+        recorded(store).await,
+        sent,
+        "each turn records its own send's session"
+    );
+    assert_eq!(
+        session_modes(store).await,
+        [
+            (1, Some("app".to_owned())),
+            (2, Some("development".to_owned())),
+            (3, Some("development".to_owned()))
+        ]
+    );
+}
+
+/// **First turns in two modes never share a session** (Spec 2.16): the
+/// conversation's first send, in development, opens the first session with
+/// its mode; while it runs an admin switches to app, and a send in app reads
+/// that session, of the other mode though no turn ran in it yet, and opens
+/// its own.
+///
+/// Perturbation (measured 2026-12-05): resume a session of the other mode
+/// where no turn has run in it, and the app turn runs in the development
+/// session.
+#[tokio::test]
+async fn first_turns_in_two_modes_never_share_a_session() {
+    let turns = Turns::new();
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    let Some((o, app, held, _tester)) = rigged_held(&turns).await else {
+        return;
+    };
+    let store = o.rig.store();
+    switched(&app, &o.ada_session, "development", "0").await;
+    held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    let first = tokio::spawn({
+        let (app, karl, session) = (app.clone(), o.karl.clone(), o.ada_session.clone());
+        async move {
+            post_turn(
+                &app,
+                &karl,
+                &[("message", "Dev."), ("context", "")],
+                &session,
+            )
+            .await
+        }
+    });
+    held.arrived(1).await;
+    switched(&app, &o.ada_session, "app", "1").await;
+    let (s2, a2) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "App."), ("context", "")],
+        &o.ada_session,
     )
-    .fetch_all(&store.pool)
-    .await
-    .unwrap();
-    assert_eq!(recorded.len(), 2, "{recorded:?}");
-    assert_ne!(recorded[0].0, recorded[1].0, "{recorded:?}");
-    let mut ran: Vec<&str> = recorded.iter().map(|(_, s)| s.as_str()).collect();
-    let mut drawn: Vec<&str> = sent.iter().map(String::as_str).collect();
-    ran.sort();
-    drawn.sort();
-    assert_eq!(ran, drawn, "each turn records the session it ran in");
+    .await;
+    let (s1, a1) = first.await.unwrap();
+    assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{a1} {a2}");
+    ended(store, 2).await;
+
+    let mut sent = held.sends();
+    assert_ne!(
+        sent[0].1, sent[1].1,
+        "the app send drew a session of its own"
+    );
+    sent.sort();
+    assert_eq!(recorded(store).await, sent);
+    assert_eq!(
+        session_modes(store).await,
+        [
+            (1, Some("development".to_owned())),
+            (2, Some("app".to_owned()))
+        ]
+    );
+}
+
+/// **A session whose send's answer was lost keeps its mode** (Spec 2.16):
+/// the conversation's first send, in development, opens the first session,
+/// and weaver-claude's answer never comes, so no turn runs in it; after a
+/// switch to app the next send opens its own, since the session is of the
+/// other mode, never resuming one whose file Claude Code may have written.
+///
+/// Perturbation (measured 2026-12-05): open the conversation's first session
+/// as app whatever the send's mode, and the app send resumes the session
+/// the development send was given.
+#[tokio::test]
+async fn a_session_whose_answer_was_lost_keeps_its_mode() {
+    let turns = Turns::new();
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    let Some((o, app, held, _tester)) = rigged_held(&turns).await else {
+        return;
+    };
+    let store = o.rig.store();
+    switched(&app, &o.ada_session, "development", "0").await;
+    held.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Lost."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(decoded(&answer).contains("not confirmed"), "{answer}");
+    let turns_written: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(turns_written, 0, "no turn ran where the answer was lost");
+    switched(&app, &o.ada_session, "app", "1").await;
+    let (status, answer) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "App."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    ended(store, 1).await;
+
+    let sent = held.sends();
+    assert_ne!(sent[0].1, sent[1].1, "the app send never resumes it");
+    let last: serde_json::Value =
+        serde_json::from_str(held.seen.lock().unwrap().last().unwrap()).unwrap();
+    assert!(
+        !last["continues"].as_bool().unwrap_or(false),
+        "begun, not continued"
+    );
+    assert_eq!(recorded(store).await, [sent[1].clone()]);
+    assert_eq!(
+        session_modes(store).await,
+        [
+            (1, Some("development".to_owned())),
+            (2, Some("app".to_owned()))
+        ]
+    );
+}
+
+/// **A lost session's next and a turn's opening never wait on each other
+/// in a cycle** (Spec 2.16): a turn's commit holds the conversation's lock
+/// to open its session while a lost session's recovery runs; the recovery
+/// waits for the lock before any session's row, so the turn's session opens
+/// at the next ordinal and commits, and the recovery, finding the lost
+/// session no longer the latest, opens none.
+///
+/// Perturbation (measured 2026-12-05): insert the lost session's next
+/// without the conversation's lock, and the two deadlock, one of them
+/// refused by the database.
+#[tokio::test]
+async fn a_lost_sessions_next_and_a_turns_opening_never_deadlock() {
+    use crate::claude::config::Mode;
+    use crate::store::claude_conversation::{draw_session, lock_conversation, open_session_in};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let store = o.rig.store().clone();
+    let agent: crate::store::AgentId = o.karl.parse().unwrap();
+    let conversation = store
+        .claude_conversation(&agent, Mode::App)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = conversation.conversation_id.clone();
+    let mut turn = store.pool.begin().await.unwrap();
+    lock_conversation(&mut turn, &id).await.unwrap();
+    let recovery = tokio::spawn({
+        let (store, agent, id) = (store.clone(), agent.clone(), id.clone());
+        async move { store.claude_session_lost(&agent, &id, 1, Mode::App).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let opened = open_session_in(&mut turn, &id, &draw_session(), Mode::Development).await;
+    let committed = match opened {
+        Ok(ordinal) => turn
+            .commit()
+            .await
+            .map(|()| ordinal)
+            .map_err(anyhow::Error::from),
+        Err(e) => Err(e),
+    };
+    let recovered = recovery.await.unwrap();
+    assert_eq!(
+        committed.unwrap(),
+        2,
+        "the turn's session opened and committed"
+    );
+    let latest = recovered.unwrap().unwrap();
+    assert_eq!((latest.ordinal, latest.mode), (2, Some(Mode::Development)));
+    assert_eq!(
+        session_modes(&store).await,
+        [
+            (1, Some("app".to_owned())),
+            (2, Some("development".to_owned()))
+        ]
+    );
 }
 
 /// **A send's mode and app prompt are the store's, whatever the ask named**
@@ -1144,9 +1407,10 @@ async fn a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named() {
 
 /// **A send refused in a mode the config does not admit opens no session**
 /// (Spec 2.16): the session a switch begins is opened with the first turn
-/// that runs in it, so after a refused send and a switch back the next turn
-/// continues the session it was in, and the transcript says neither a lost
-/// session nor a switch.
+/// that runs in it, so after a refused send and a switch back the latest
+/// session is still the one before it, of the next send's mode, and that
+/// send resumes it; the transcript says neither a lost session nor a
+/// switch.
 ///
 /// Perturbation (measured 2026-12-05): open the switch's session before the
 /// send, and the turn after the switch back begins an empty session's next.
@@ -1245,7 +1509,8 @@ async fn a_send_refused_in_a_mode_not_admitted_opens_no_session() {
 /// Perturbations (measured 2026-12-05): continue the latest session
 /// whatever its mode, and the turn after the switch continues the app
 /// session; say the lost-session notice at every new session, and the
-/// switch's notice is missing.
+/// switch's notice is missing; record every session opened as app, and
+/// the turn after the switch opens yet another session.
 #[tokio::test]
 async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
     use crate::claude::run::{APP_PROMPT, DEVELOPMENT_APP_PROMPT};
@@ -1369,6 +1634,15 @@ async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
     .map(|(o, m)| (o, Some(m.to_owned())))
     .collect();
     assert_eq!(rows, want);
+    assert_eq!(
+        session_modes(store).await,
+        [
+            (1, Some("app".to_owned())),
+            (2, Some("development".to_owned())),
+            (3, Some("app".to_owned()))
+        ],
+        "each session records the mode it was opened in"
+    );
     let uri = format!("/agents/{}/loop", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);

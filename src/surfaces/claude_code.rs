@@ -463,7 +463,7 @@ pub(crate) async fn asked_then(
             // is opened, so the next turn begins it; the transcript stands.
             if let (Some((agent, turn)), "session_lost") = (&turn, word.as_str())
                 && let Err(e) = store
-                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal)
+                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal, turn.mode)
                     .await
             {
                 // **No next session is promised that was not opened**: the
@@ -555,20 +555,22 @@ async fn turn_of(
             "an agent is ag- and sixteen lowercase hex",
         ));
     };
-    let conversation = match store.claude_conversation(&id).await {
+    let conversation = match store.claude_conversation(&id, mode).await {
         Ok(Some(conversation)) => conversation,
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
     };
-    // **A switch of mode begins a fresh session** (Spec 2.16): drawn here and
-    // opened in the commit of the turn that runs in it, so a send the
-    // service refuses opens none; the transcript stands.
+    // **A send resumes the latest session only in that session's mode**
+    // (Spec 2.16): where the session is of another mode, or of none known,
+    // a fresh one is drawn here and opened in the commit of the turn that
+    // runs in it, so a send the service refuses opens none; the transcript
+    // stands.
     let (ordinal, opens) = match conversation.mode {
-        Some(ran) if ran != mode => (
+        Some(recorded) if recorded == mode => (conversation.ordinal, None),
+        _ => (
             conversation.ordinal + 1,
             Some(crate::store::claude_conversation::draw_session()),
         ),
-        _ => (conversation.ordinal, None),
     };
     // **A turn waits for the last turn's tests**: one sent while a draft
     // pair the last turn wrote awaits its test would run without its

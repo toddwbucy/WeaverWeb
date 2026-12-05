@@ -32,8 +32,8 @@ use crate::link::client::{
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{
-    FromClient, LINE_BOUND, LaidLoop, Plane, Position, Principal, ToClient, VerbFault, VerbOutcome,
-    WireBytes, capability,
+    FromClient, KeptPrompt, LINE_BOUND, LaidLoop, Plane, Position, Principal, ToClient,
+    UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome, WireBytes, capability,
 };
 use crate::link::relay::{self, Dial, Read};
 use crate::link::service_invoker;
@@ -186,6 +186,68 @@ pub trait Invoker: Send + Sync + 'static {
         std::future::ready(Err(VerbFault {
             kind: VerbFault::NOT_STARTED.into(),
             message: "this invoker carries no enrollment; gate-adopt did not run".into(),
+        }))
+    }
+    /// **Whether the hello states `prompt`** (Spec 7.4, 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 4. An invoker that
+    /// carries no prompt says no, and is never sent any of its frames.
+    fn speaks_prompt(&self) -> bool {
+        false
+    }
+    /// **Install the agent's system prompt** (Spec 7.4), a verb ask by
+    /// `seed` in everything, its bytes already checked against `sha256` by
+    /// admin-con. An invoker that carries no prompt answers `not_started`.
+    fn install_prompt(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no prompt; seed did not run".into(),
+        }))
+    }
+    /// **Read the prompt the next load seats** (Spec 7.4), a read as
+    /// `read_loop` is. An invoker that carries no prompt answers
+    /// `not_started`.
+    fn read_prompt(
+        &self,
+        _agent: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<service_invoker::PromptRead, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no prompt; read-prompt did not run".into(),
+        }))
+    }
+    /// **List the save points a load can restore** (Spec 7.4), a read as
+    /// `show` is, answered as a verb's outcome. An invoker that carries no
+    /// save points answers `not_started`.
+    fn save_points(
+        &self,
+        _agent: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no save points; list-save-points did not run".into(),
+        }))
+    }
+    /// **Name the save point the next load restores** (Spec 7.4), a verb
+    /// ask by `restore` in everything. An invoker that carries no save
+    /// points by name answers `not_started`.
+    fn restore_named(
+        &self,
+        _agent: &str,
+        _save_point: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no save points by name; restore did not run".into(),
         }))
     }
 }
@@ -1652,11 +1714,13 @@ pub async fn run<I: Invoker>(
                 // link down.
                 let mut loops = false;
                 let mut gates = false;
+                let mut prompts = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
                             loops = invoker.speaks_loop();
                             gates = invoker.speaks_gate();
+                            prompts = invoker.speaks_prompt();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1712,9 +1776,10 @@ pub async fn run<I: Invoker>(
                     // can be asked of it (Spec 8). **`loop` only where the
                     // service the grants came from speaks version 2**
                     // (Spec 7.4), read just after the grants, and `gate` where
-                    // it speaks version 3; **`transfer` only where the models
-                    // place stands** (Spec 8.3).
-                    capabilities: Some(capabilities(loops, gates, offered.is_ok())),
+                    // it speaks version 3, and `prompt` where it speaks version
+                    // 4; **`transfer` only where the models place stands**
+                    // (Spec 8.3).
+                    capabilities: Some(capabilities(loops, gates, prompts, offered.is_ok())),
                     no_transfer: offered.err().map(str::to_owned),
                 })
             }
@@ -1836,6 +1901,10 @@ enum AskKind {
     ReadLoop,
     GateRequest,
     GateAdopt { sha256: String, bytes: Vec<u8> },
+    InstallPrompt { sha256: String, bytes: Vec<u8> },
+    ReadPrompt,
+    SavePoints,
+    RestoreNamed { save_point: String },
 }
 
 /// The line of a `read_loop`, which answers in a `loop` frame of its own.
@@ -1846,6 +1915,15 @@ const INSTALL_LOOP: &str = "install-loop";
 const GATE_REQUEST: &str = "gate-request";
 /// The line of a `gate_adopt`, which answers in a `verb` frame.
 const GATE_ADOPT: &str = "gate-adopt";
+/// The line of an `install_prompt`, which answers in a `verb` frame.
+const SEED: &str = "seed";
+/// The line of a `read_prompt`, which answers in a `prompt` frame of its own.
+const READ_PROMPT: &str = "read-prompt";
+/// The line of the save points, asked in a `verb` frame and sent to the
+/// service as its own ask, `save_points`.
+const LIST_SAVE_POINTS: &str = "list-save-points";
+/// The line of a `restore_named`, which answers in a `verb` frame.
+const RESTORE: &str = "restore";
 
 impl Ask {
     /// **A `show` asked by the server principal is served during the
@@ -2275,6 +2353,22 @@ async fn relay<I: Invoker>(
                                 .gate_adopt(&agent, &sha256, &bytes, &principal)
                                 .await
                                 .map(Done::Verb),
+                            AskKind::InstallPrompt { sha256, bytes } => invoker
+                                .install_prompt(&agent, &sha256, &bytes, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::ReadPrompt => invoker
+                                .read_prompt(&agent, &principal)
+                                .await
+                                .map(Done::Prompt),
+                            AskKind::SavePoints => invoker
+                                .save_points(&agent, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::RestoreNamed { save_point } => invoker
+                                .restore_named(&agent, &save_point, &principal)
+                                .await
+                                .map(Done::Verb),
                         };
                         *slot.running.lock().unwrap() = None;
                         drop(permit);
@@ -2524,16 +2618,28 @@ enum Invocation {
 enum Done {
     Verb(VerbOutcome),
     Loop(service_invoker::LoopRead),
+    Prompt(service_invoker::PromptRead),
 }
 
-/// **The frame for an ask's fault, by its verb** (Spec 7.4): a read's in a
-/// `loop` frame, every other ask's in a `verb` frame.
+/// **The frame for an ask's fault, by its verb** (Spec 7.4): a loop's read
+/// in a `loop` frame, a prompt's read in a `prompt` frame, every other
+/// ask's in a `verb` frame.
 fn fault_frame(id: u64, verb: &str, fault: VerbFault) -> FromClient {
     if verb == READ_LOOP {
         FromClient::Loop {
             id,
             laid: None,
             none: false,
+            outcome: None,
+            error: Some(fault),
+        }
+    } else if verb == READ_PROMPT {
+        FromClient::Prompt {
+            id,
+            kept: None,
+            none: false,
+            unkept: None,
+            unknown: None,
             outcome: None,
             error: Some(fault),
         }
@@ -2551,7 +2657,7 @@ fn fault_frame(id: u64, verb: &str, fault: VerbFault) -> FromClient {
 /// ended, and whether admin acted before it was is not known here. **A verb
 /// declined before its run began answers `not_started`.**
 fn answer(id: u64, verb: &str, invocation: Invocation, bound: Duration) -> FromClient {
-    use service_invoker::LoopRead;
+    use service_invoker::{LoopRead, PromptRead};
     match invocation {
         Invocation::NotStarted(verb) => not_started(id, &verb),
         Invocation::Ran(Some(Ok(Done::Verb(outcome)))) => FromClient::Verb {
@@ -2584,6 +2690,49 @@ fn answer(id: u64, verb: &str, invocation: Invocation, bound: Duration) -> FromC
                 outcome,
                 error: None,
             }
+        }
+        Invocation::Ran(Some(Ok(Done::Prompt(read)))) => {
+            let mut frame = FromClient::Prompt {
+                id,
+                kept: None,
+                none: false,
+                unkept: None,
+                unknown: None,
+                outcome: None,
+                error: None,
+            };
+            if let FromClient::Prompt {
+                kept,
+                none,
+                unkept,
+                unknown,
+                outcome,
+                ..
+            } = &mut frame
+            {
+                match read {
+                    PromptRead::Kept {
+                        sha256,
+                        save_point,
+                        bytes,
+                    } => {
+                        *kept = Some(Box::new(KeptPrompt {
+                            sha256,
+                            save_point,
+                            bytes: WireBytes::of(&bytes),
+                        }));
+                    }
+                    PromptRead::None => *none = true,
+                    PromptRead::Unkept { sha256, save_point } => {
+                        *unkept = Some(Box::new(UnkeptPrompt { sha256, save_point }));
+                    }
+                    PromptRead::Unknown { save_point } => {
+                        *unknown = Some(Box::new(UnknownPrompt { save_point }));
+                    }
+                    PromptRead::Refused(refusal) => *outcome = Some(refusal),
+                }
+            }
+            frame
         }
         Invocation::Ran(Some(Err(fault))) => fault_frame(id, verb, fault),
         Invocation::Ran(None) => fault_frame(
@@ -2763,9 +2912,10 @@ async fn admit(
 
 /// **The capabilities admin-con's hello states** (Spec 8): `close_show`
 /// always, `transfer` where the models place stands (Spec 8.3), `loop`
-/// where its service speaks the operator contract's version 2 or later, and
-/// `gate` where it speaks version 3 (Spec 7.4).
-fn capabilities(loops: bool, gates: bool, transfer: bool) -> Vec<String> {
+/// where its service speaks the operator contract's version 2 or later,
+/// `gate` where it speaks version 3, and `prompt` where it speaks version 4
+/// (Spec 7.4).
+fn capabilities(loops: bool, gates: bool, prompts: bool, transfer: bool) -> Vec<String> {
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
     if transfer {
         names.push(capability::TRANSFER.to_owned());
@@ -2775,6 +2925,9 @@ fn capabilities(loops: bool, gates: bool, transfer: bool) -> Vec<String> {
     }
     if gates {
         names.push(capability::GATE.to_owned());
+    }
+    if prompts {
+        names.push(capability::PROMPT.to_owned());
     }
     names
 }
@@ -2813,11 +2966,23 @@ async fn handle(
             verb,
             principal,
         }) => {
-            // **A loop's or an enrollment's line is asked by its own
-            // frame** (Spec 7.4): a `verb` frame naming one is the server's
-            // defect, answered and not run, since it would reach the service
-            // without the bytes or the answer its frame carries.
-            if [INSTALL_LOOP, READ_LOOP, GATE_REQUEST, GATE_ADOPT].contains(&verb.as_str()) {
+            // **A loop's, an enrollment's or a prompt's line is asked by its
+            // own frame** (Spec 7.4): a `verb` frame naming one is the
+            // server's defect, answered and not run, since it would reach the
+            // service without the bytes or the answer its frame carries.
+            // **`list-save-points` is asked in a `verb` frame**, carrying
+            // nothing beside its line, and goes to the service as its own
+            // ask; `restore` in a `verb` frame stays the plain verb.
+            if [
+                INSTALL_LOOP,
+                READ_LOOP,
+                GATE_REQUEST,
+                GATE_ADOPT,
+                SEED,
+                READ_PROMPT,
+            ]
+            .contains(&verb.as_str())
+            {
                 tracing::error!(
                     "{agent}: the server asked {verb} in a verb frame; answered and not run"
                 );
@@ -2831,17 +2996,12 @@ async fn handle(
                     .err()
                     .map(Ended::Lost);
             }
-            admit(
-                conn,
-                queue,
-                ceiling,
-                agent,
-                id,
-                verb,
-                principal,
-                AskKind::Verb,
-            )
-            .await
+            let kind = if verb == LIST_SAVE_POINTS {
+                AskKind::SavePoints
+            } else {
+                AskKind::Verb
+            };
+            admit(conn, queue, ceiling, agent, id, verb, principal, kind).await
         }
         Incoming::Frame(ToClient::InstallLoop {
             id,
@@ -2954,6 +3114,103 @@ async fn handle(
                         .err()
                         .map(Ended::Lost)
                 }
+            }
+        }
+        Incoming::Frame(ToClient::InstallPrompt {
+            id,
+            principal,
+            sha256,
+            bytes,
+        }) => {
+            // **Checked as an install's bytes are** (Spec 7.4): bytes that
+            // do not decode, pass the 262,144 a prompt is bound to, or do not
+            // match the digest are the server's defect, answered
+            // `not_started` and never written to the service.
+            let checked = bytes.decode().and_then(|bytes| {
+                if !(1..=crate::link::admin_service::PROMPT_BOUND).contains(&bytes.len()) {
+                    Err("its bytes are outside 1 to 262144")
+                } else if crate::link::admin_service::sha256_hex(&bytes) == sha256 {
+                    Ok(bytes)
+                } else {
+                    Err("its bytes are not the digest it names")
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        SEED.to_owned(),
+                        principal,
+                        AskKind::InstallPrompt { sha256, bytes },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's install_prompt was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the install_prompt frame was malformed: {why}; seed did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, SEED, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::ReadPrompt { id, principal }) => {
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                READ_PROMPT.to_owned(),
+                principal,
+                AskKind::ReadPrompt,
+            )
+            .await
+        }
+        Incoming::Frame(ToClient::RestoreNamed {
+            id,
+            principal,
+            save_point,
+        }) => {
+            // **The name is checked against a save point's shape when the
+            // frame comes** (Spec 7.4): one outside it is the server's
+            // defect, answered `not_started` and never sent to the service.
+            if crate::link::admin_service::is_save_point(&save_point) {
+                admit(
+                    conn,
+                    queue,
+                    ceiling,
+                    agent,
+                    id,
+                    RESTORE.to_owned(),
+                    principal,
+                    AskKind::RestoreNamed { save_point },
+                )
+                .await
+            } else {
+                tracing::error!(
+                    "{agent}: the server's restore_named named no save point of its shape; answered and not run"
+                );
+                let fault = VerbFault {
+                    kind: VerbFault::NOT_STARTED.into(),
+                    message: "the restore_named frame was malformed: its save point is not 1 to 255 bytes with no control character; restore did not run".into(),
+                };
+                conn.send(fault_frame(id, RESTORE, fault))
+                    .await
+                    .err()
+                    .map(Ended::Lost)
             }
         }
         Incoming::Frame(ToClient::ReadLoop { id, principal }) => {

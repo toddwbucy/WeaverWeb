@@ -7721,6 +7721,7 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::Turn { .. } => "turn",
         FromClient::Verb { .. } => "verb",
         FromClient::Loop { .. } => "loop",
+        FromClient::Prompt { .. } => "prompt",
         FromClient::Door { .. } => "door",
         FromClient::Event { .. } => "event",
         FromClient::Entry { .. } => "entry",

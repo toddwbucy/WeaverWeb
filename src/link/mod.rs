@@ -82,6 +82,10 @@ mod server_asks_tests;
 #[cfg(test)]
 mod service_invoker_tests;
 #[cfg(test)]
+mod service_prompt_tests;
+#[cfg(test)]
+mod service_transcript_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod trust_tests;

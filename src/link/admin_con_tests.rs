@@ -204,6 +204,45 @@ impl Invoker for Service {
         self.invoker.speaks_gate()
     }
 
+    fn speaks_prompt(&self) -> bool {
+        self.invoker.speaks_prompt()
+    }
+
+    async fn install_prompt(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::install_prompt(&self.invoker, agent, sha256, bytes, principal).await
+    }
+
+    async fn read_prompt(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<super::service_invoker::PromptRead, VerbFault> {
+        Invoker::read_prompt(&self.invoker, agent, principal).await
+    }
+
+    async fn save_points(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::save_points(&self.invoker, agent, principal).await
+    }
+
+    async fn restore_named(
+        &self,
+        agent: &str,
+        save_point: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::restore_named(&self.invoker, agent, save_point, principal).await
+    }
+
     async fn gate_request(
         &self,
         agent: &str,
@@ -5341,5 +5380,395 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
     assert!(error.is_none(), "the connection was kept");
     assert_eq!(invoker.ran(), ["show"], "nothing of the loop ran");
     assert!(invoker.fake.with(|s| s.installs.is_empty()));
+    con.stop().await;
+}
+
+/// The fifteen lines of the operator contract's version 4.
+const PROMPT_FIFTEEN: [&str; 15] = [
+    "show",
+    "validate",
+    "load",
+    "unload",
+    "stop",
+    "save-point",
+    "restore",
+    "force-unload",
+    "install-loop",
+    "read-loop",
+    "gate-request",
+    "gate-adopt",
+    "seed",
+    "read-prompt",
+    "list-save-points",
+];
+
+/// admin-con's config for a fake server and a fake relay.
+fn prompt_config(server: &FakeServer, trace: &Trace) -> AdminConConfig {
+    AdminConConfig {
+        link: server.link(Plane::Admin),
+        admin_socket: Some(trace.socket.clone()),
+        backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
+        verb_bound: admin_con::VERB_BOUND,
+        stop_grace: GRACE,
+        grants_bound: Duration::from_secs(super::client::HELLO_SECS),
+        boundary_bound: admin_con::BOUNDARY_BOUND,
+        drain_bound: admin_con::DRAIN_BOUND,
+        models_dir: None,
+        transfer_pace: Default::default(),
+    }
+}
+
+/// A frame as one line.
+fn frame_line(frame: &ToClient) -> Vec<u8> {
+    let mut line = serde_json::to_vec(frame).unwrap();
+    line.push(b'\n');
+    line
+}
+
+/// The next `verb` or `prompt` frame answering `want`, others passed over.
+async fn answer_to(
+    reader: &mut super::frames::LineReader<impl tokio::io::AsyncRead + Unpin>,
+    want: u64,
+) -> FromClient {
+    loop {
+        match tokio::time::timeout(SOON, reader.next())
+            .await
+            .expect("an answer")
+        {
+            Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
+                answer @ (FromClient::Verb { id, .. } | FromClient::Prompt { id, .. })
+                    if id == want =>
+                {
+                    return answer;
+                }
+                _ => {}
+            },
+            other => panic!("the connection ended: {other:?}"),
+        }
+    }
+}
+
+/// **admin-con carries the prompt and a previous state at version 4**
+/// (Spec 7.4, 8; the contract's section 8.12): its hello states `prompt`
+/// beside a ceiling carrying `seed`, `read-prompt` and `list-save-points`;
+/// an `install_prompt` reaches the service as sent and is answered by a
+/// `verb` frame carrying `prompt_seeded`; a `read_prompt` is answered by a
+/// `prompt` frame carrying the prompt kept and its bytes; a `verb` frame
+/// naming `list-save-points` is answered with the listing; and a
+/// `restore_named` reaches the service by name and is answered by a `verb`
+/// frame. On a version 3 service the hello states no `prompt`.
+///
+/// Perturbation (measured 2026-12-05): drop `prompts` from the hello's
+/// capabilities, and the first assertion fails.
+#[tokio::test]
+async fn admin_con_carries_the_prompt_and_a_previous_state_at_version_4() {
+    use super::frames::WireBytes;
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let invoker = Service::new(&PROMPT_FIFTEEN, "unloaded");
+    invoker.fake.with(|s| {
+        s.bytes_wait = Duration::from_millis(500);
+        s.save_points = serde_json::json!({"kind": "save_points", "lines": [{
+            "name": "0001-a.save-point",
+            "sha256": super::admin_service::sha256_hex(b"0001"),
+            "ordinal": 1,
+            "taken": "2026-12-04T23:15:00Z",
+            "how": "published",
+            "prompt": null,
+            "loadable": true,
+        }]});
+    });
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, mut reader, mut write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::PROMPT.to_owned()),
+        "the hello states prompt"
+    );
+    let ceiling = ceiling.expect("a ceiling");
+    for line in ["seed", "read-prompt", "list-save-points"] {
+        assert!(ceiling.contains(&line.to_owned()), "{line}: {ceiling:?}");
+    }
+
+    // **The opening's `show`, as the server asks it, and its landing**:
+    // every other ask waits for the replay's end, which follows them.
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 100,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer_to(&mut reader, 100).await,
+        FromClient::Verb { error: None, .. }
+    ));
+    write.write_all(&landed(100)).await.unwrap();
+    let bytes = b"You are a careful agent.\n".to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    write
+        .write_all(&frame_line(&ToClient::InstallPrompt {
+            id: 1,
+            principal: Principal::Server,
+            sha256: sha.clone(),
+            bytes: WireBytes::of(&bytes),
+        }))
+        .await
+        .unwrap();
+    let published = match answer_to(&mut reader, 1).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            let answer = outcome.answer.expect("an answer");
+            assert_eq!(answer["kind"], "prompt_seeded");
+            assert_eq!(answer["sha256"], sha);
+            answer["save_point"].as_str().unwrap().to_owned()
+        }
+        other => panic!("{other:?}"),
+    };
+    write
+        .write_all(&frame_line(&ToClient::ReadPrompt {
+            id: 2,
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 2).await {
+        FromClient::Prompt {
+            kept: Some(kept),
+            none: false,
+            unkept: None,
+            unknown: None,
+            outcome: None,
+            error: None,
+            ..
+        } => {
+            assert_eq!(kept.sha256, sha);
+            assert_eq!(kept.save_point, published);
+            assert_eq!(kept.bytes.decode().unwrap(), bytes);
+        }
+        other => panic!("{other:?}"),
+    }
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 3,
+            verb: "list-save-points".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 3).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            let answer = outcome.answer.expect("an answer");
+            assert_eq!(answer["kind"], "save_points");
+            assert_eq!(answer["lines"][0]["name"], "0001-a.save-point");
+        }
+        other => panic!("{other:?}"),
+    }
+    write
+        .write_all(&frame_line(&ToClient::RestoreNamed {
+            id: 4,
+            principal: Principal::Server,
+            save_point: "0001-a.save-point".into(),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 4).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            assert_eq!(outcome.answer.expect("an answer")["kind"], "restore_named");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(invoker.fake.with(|s| s.prompts.clone()), vec![bytes]);
+    assert_eq!(
+        invoker.fake.with(|s| s.restores.clone()),
+        vec!["0001-a.save-point"]
+    );
+    let ran: Vec<String> = invoker.ran().into_iter().filter(|v| v != "show").collect();
+    assert_eq!(ran, ["seed", "read-prompt", "list-save-points", "restore"]);
+    con.stop().await;
+
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&PROMPT_FIFTEEN, "unloaded");
+    invoker.fake.with(|s| s.speaks = 3);
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, _reader, _write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        !capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::PROMPT.to_owned()),
+        "a version 3 service: no prompt stated"
+    );
+    assert!(!ceiling.unwrap_or_default().contains(&"seed".to_owned()));
+    con.stop().await;
+}
+
+/// **admin-con answers a prompt frame it may not run without running it**
+/// (Spec 7.4, 8): an `install_prompt` whose bytes are not the digest it
+/// names, and a `restore_named` naming no save point of its shape, are
+/// answered `not_started` as malformed; an install, a read, a listing and
+/// a restore outside the ceiling are answered `outside_ceiling`, the read
+/// in a `prompt` frame; a `verb` frame naming `seed` or `read-prompt` is
+/// answered `not_started`. Nothing reaches the service, and the connection
+/// is kept.
+///
+/// Perturbation (measured 2026-12-05): drop the save point's shape check at
+/// the frame, and the empty name is answered `outside_ceiling` rather than
+/// as malformed.
+#[tokio::test]
+async fn admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it() {
+    use super::frames::WireBytes;
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let invoker = Service::new(&["show"], "unloaded");
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (mut reader, mut write) = server.admit(15).await;
+    let bytes = b"a prompt\n".to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    let other = super::admin_service::sha256_hex(b"another prompt\n");
+    let asks = [
+        (
+            ToClient::InstallPrompt {
+                id: 1,
+                principal: Principal::Server,
+                sha256: other,
+                bytes: WireBytes::of(&bytes),
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "malformed",
+        ),
+        (
+            ToClient::InstallPrompt {
+                id: 2,
+                principal: Principal::Server,
+                sha256: sha,
+                bytes: WireBytes::of(&bytes),
+            },
+            "verb",
+            VerbFault::OUTSIDE_CEILING,
+            "seed",
+        ),
+        (
+            ToClient::ReadPrompt {
+                id: 3,
+                principal: Principal::Server,
+            },
+            "prompt",
+            VerbFault::OUTSIDE_CEILING,
+            "read-prompt",
+        ),
+        (
+            ToClient::Verb {
+                id: 4,
+                verb: "list-save-points".into(),
+                principal: Principal::Server,
+            },
+            "verb",
+            VerbFault::OUTSIDE_CEILING,
+            "list-save-points",
+        ),
+        (
+            ToClient::RestoreNamed {
+                id: 5,
+                principal: Principal::Server,
+                save_point: String::new(),
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "malformed",
+        ),
+        (
+            ToClient::RestoreNamed {
+                id: 6,
+                principal: Principal::Server,
+                save_point: "0001-a.save-point".into(),
+            },
+            "verb",
+            VerbFault::OUTSIDE_CEILING,
+            "restore",
+        ),
+        (
+            ToClient::Verb {
+                id: 7,
+                verb: "seed".into(),
+                principal: Principal::Server,
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "own frame",
+        ),
+        (
+            ToClient::Verb {
+                id: 8,
+                verb: "read-prompt".into(),
+                principal: Principal::Server,
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "own frame",
+        ),
+    ];
+    for (n, (ask, frame, kind, says)) in asks.into_iter().enumerate() {
+        write.write_all(&frame_line(&ask)).await.unwrap();
+        let (came, error) = match answer_to(&mut reader, n as u64 + 1).await {
+            FromClient::Verb { error, .. } => ("verb", error),
+            FromClient::Prompt { error, .. } => ("prompt", error),
+            other => panic!("{other:?}"),
+        };
+        let error = error.expect("a typed error");
+        assert_eq!(came, frame, "ask {}", n + 1);
+        assert_eq!(error.kind, kind, "ask {}: {error:?}", n + 1);
+        assert!(error.message.contains(says), "ask {}: {error:?}", n + 1);
+    }
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 9,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 9).await {
+        FromClient::Verb { error, .. } => assert!(error.is_none(), "the connection was kept"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(invoker.ran(), ["show"], "nothing of the prompt ran");
+    assert!(
+        invoker
+            .fake
+            .with(|s| s.prompts.is_empty() && s.restores.is_empty())
+    );
     con.stop().await;
 }

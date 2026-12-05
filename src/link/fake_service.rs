@@ -27,9 +27,10 @@
 //!   `relay_unreachable`) or as one whose window passed (admitting the next);
 //! - on a log connection, send scripted messages, `log_behind`, or close, the
 //!   newest log connection replacing the older;
-//! - speak version 3 (gate-con's enrollment, section 8.11), version 2 (the
-//!   loop in and out, section 8.9) or version 1 alone, refusing a later
-//!   opening `version_unknown` with the versions it speaks;
+//! - speak version 4 (the prompt and a previous state, section 8.12),
+//!   version 3 (gate-con's enrollment, section 8.11), version 2 (the loop
+//!   in and out, section 8.9) or version 1 alone, refusing a later opening
+//!   `version_unknown` with the versions it speaks;
 //! - at version 2, take an `install_loop` and its bytes within its wait,
 //!   judge the digest as the root program does, and lay the loop; answer a
 //!   `loop` with the laid loop and its header, with none, or with raw bytes
@@ -40,7 +41,15 @@
 //!   the request it kept, laying the config with a `gate_socket` line, so a
 //!   test drives the console's answer through the command that reads it on
 //!   the box. It answers `gate_enrolled` once a config stands and
-//!   `gate_not_requested` with no request, as the root lines do.
+//!   `gate_not_requested` with no request, as the root lines do;
+//! - at version 4, take an `install_prompt` and its bytes within its wait,
+//!   judge the digest and the text as the root program does, and keep the
+//!   prompt under a new save point (`prompt_seeded`, or `prompt_refused`
+//!   naming `digest` or `encoding`); answer a `prompt` with the prompt kept
+//!   and its bytes, `none`, `unkept` or `unknown` as it holds, or with raw
+//!   bytes a test scripts; answer `save_points` with the listing it holds;
+//!   and take a `restore_named`, recording the name, naming a listed and
+//!   loadable save point (`restore_named`) or refusing `restore_unnamed`.
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -97,6 +106,21 @@ pub(crate) enum Act {
     /// A `read-loop` whose final is these bytes, as they stand, and then the
     /// close: a header and bytes that disagree with it.
     LoopRaw(Vec<u8>),
+    /// The prompt's install, the bytes and the digest its ask named: what an
+    /// unscripted `seed` answers.
+    Seed { bytes: Vec<u8>, sha256: String },
+    /// The prompt read back as the fake holds it: what an unscripted
+    /// `read-prompt` answers.
+    ReadPrompt,
+    /// A `read-prompt` whose final is these bytes, as they stand, and then
+    /// the close.
+    PromptRaw(Vec<u8>),
+    /// The listing the fake holds: what an unscripted `list-save-points`
+    /// answers.
+    SavePoints,
+    /// A save point named for the next load: what an unscripted
+    /// `restore_named` answers.
+    RestoreNamed { save_point: String },
     /// Gate-con's key and request made, as `gate-request` makes them: what
     /// an unscripted `gate-request` answers.
     GateRequest,
@@ -256,6 +280,32 @@ pub(crate) struct State {
     pub(crate) laid: Option<(Vec<u8>, String, String)>,
     /// The bytes of every install whose bytes all arrived, in order.
     pub(crate) installs: Vec<Vec<u8>>,
+    /// **The prompt the next load seats**, as a `prompt` reads it back.
+    pub(crate) prompt: FakePrompt,
+    /// The bytes of every `install_prompt` whose bytes all arrived, in order.
+    pub(crate) prompts: Vec<Vec<u8>>,
+    /// The `save_points` object `list-save-points` answers.
+    pub(crate) save_points: serde_json::Value,
+    /// Every save point a `restore_named` named, in order.
+    pub(crate) restores: Vec<String>,
+}
+
+/// **The prompt the fake holds for the next load** (section 8.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FakePrompt {
+    None,
+    Kept {
+        bytes: Vec<u8>,
+        sha256: String,
+        save_point: String,
+    },
+    Unkept {
+        sha256: String,
+        save_point: String,
+    },
+    Unknown {
+        save_point: String,
+    },
 }
 
 /// A fresh `instance`: 16 lowercase hex digits from the OS's random source.
@@ -316,13 +366,17 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 3,
+            speaks: 4,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
             bytes_wait: Duration::from_secs(10),
             laid: None,
             installs: Vec::new(),
+            prompt: FakePrompt::None,
+            prompts: Vec::new(),
+            save_points: serde_json::json!({"kind": "save_points", "lines": []}),
+            restores: Vec::new(),
         }));
         let listener = UnixListener::bind(&socket).unwrap();
         let shared = state.clone();
@@ -700,8 +754,9 @@ async fn control(
         // `install_loop` alone, at 3 a `gate_adopt` too; anywhere else it is
         // malformed, since what follows can no longer be told from a line
         // (section 8.2).
-        let framed =
-            (version >= 2 && name == "install_loop") || (version >= 3 && name == "gate_adopt");
+        let framed = (version >= 2 && name == "install_loop")
+            || (version >= 3 && name == "gate_adopt")
+            || (version >= 4 && name == "install_prompt");
         if body.get("length").is_some() && !framed {
             say(&writer, &malformed()).await;
             close(&writer).await;
@@ -884,6 +939,97 @@ async fn control(
                     .await;
                 });
             }
+            "install_prompt" if framed => {
+                // **Section 8.9's frame at the prompt's bound** (section
+                // 8.12): a frame of another shape, or bytes late, is refused
+                // `ask_malformed` and closes the connection.
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=admin_service::PROMPT_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(length), Some(sha256), Some(principal)) = (length, sha256, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().prompts.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::Seed { bytes, sha256 };
+                    run(&state, &writer, &outstanding, "seed".into(), principal, act).await;
+                });
+            }
+            "prompt" | "save_points" if version >= 4 => {
+                let Some(principal) = body.get("principal").and_then(principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let (verb, act) = if name == "prompt" {
+                    ("read-prompt", Act::ReadPrompt)
+                } else {
+                    ("list-save-points", Act::SavePoints)
+                };
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    run(&state, &writer, &outstanding, verb.into(), principal, act).await;
+                });
+            }
+            "restore_named" if version >= 4 => {
+                let save_point = body
+                    .get("save_point")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| (1..=admin_service::SAVE_POINT_BOUND).contains(&v.len()))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(save_point), Some(principal)) = (save_point, principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                state.lock().unwrap().restores.push(save_point.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::RestoreNamed { save_point };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "restore".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
             "loop" if version >= 2 => {
                 let Some(principal) = body.get("principal").and_then(principal) else {
                     say(&writer, &malformed()).await;
@@ -956,7 +1102,7 @@ async fn run(
     };
     // **Never held nor kept as ended**: a `show`, and a `read-loop`, which
     // starts beside any run (section 8.9).
-    let show = verb == "show" || verb == "read-loop";
+    let show = ["show", "read-loop", "read-prompt", "list-save-points"].contains(&verb.as_str());
     // The script it takes, the grant's read and machine A, under one lock.
     let admitted = {
         let mut s = state.lock().unwrap();
@@ -1108,6 +1254,43 @@ async fn run(
     if let Some(gate) = release {
         gate.notified().await;
     }
+    // **A prompt's read's final is its header and bytes, or a bare
+    // answer**, never a run's line, and it is kept nowhere (section 8.12).
+    if matches!(act, Act::ReadPrompt | Act::PromptRaw(_)) {
+        let raw = matches!(act, Act::PromptRaw(_));
+        let out = {
+            let mut s = state.lock().unwrap();
+            s.runs.push(format!("end {verb}"));
+            match act {
+                Act::PromptRaw(raw) => raw,
+                _ => match &s.prompt {
+                    FakePrompt::Kept {
+                        bytes,
+                        sha256,
+                        save_point,
+                    } => {
+                        let mut out = to_line(&serde_json::json!({"prompt": {
+                            "length": bytes.len(), "sha256": sha256, "save_point": save_point,
+                        }}));
+                        out.extend_from_slice(bytes);
+                        out
+                    }
+                    FakePrompt::None => to_line(&serde_json::json!({"prompt": {"none": {}}})),
+                    FakePrompt::Unkept { sha256, save_point } => to_line(
+                        &serde_json::json!({"prompt": {"unkept": {"sha256": sha256, "save_point": save_point}}}),
+                    ),
+                    FakePrompt::Unknown { save_point } => to_line(
+                        &serde_json::json!({"prompt": {"unknown": {"save_point": save_point}}}),
+                    ),
+                },
+            }
+        };
+        last_line(out).await;
+        if raw {
+            close(writer).await;
+        }
+        return;
+    }
     // **A read's final is its header and bytes, or none**, never a run's
     // line, and it is kept nowhere.
     if matches!(act, Act::ReadLoop | Act::LoopRaw(_)) {
@@ -1211,7 +1394,84 @@ async fn run(
                     stderr_cut: false,
                 })
             }
-            Act::ReadLoop | Act::LoopRaw(_) => unreachable!("answered above"),
+            Act::Seed { bytes, sha256 } => {
+                // **The root program's judge** (section 8.12): the digest,
+                // then UTF-8 with no NUL; a prompt that passes is kept under
+                // a save point published for it.
+                let digest = admin_service::sha256_hex(&bytes);
+                let text = std::str::from_utf8(&bytes)
+                    .ok()
+                    .filter(|t| !t.contains('\0'));
+                let (exit_code, answer) = if digest != sha256 {
+                    (
+                        1,
+                        serde_json::json!({"kind": "prompt_refused", "cause": "digest"}),
+                    )
+                } else if text.is_none() {
+                    (
+                        1,
+                        serde_json::json!({"kind": "prompt_refused", "cause": "encoding"}),
+                    )
+                } else {
+                    let save_point = format!("{:04}-seed.save-point", s.prompts.len());
+                    let length = bytes.len();
+                    s.prompt = FakePrompt::Kept {
+                        bytes,
+                        sha256: digest.clone(),
+                        save_point: save_point.clone(),
+                    };
+                    (
+                        0,
+                        serde_json::json!({"kind": "prompt_seeded", "sha256": digest, "bytes": length, "save_point": save_point}),
+                    )
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::SavePoints => Final::Ran(Ran {
+                run: run.clone(),
+                verb: verb.clone(),
+                exit_code: 0,
+                answer: s.save_points.clone(),
+                stderr: String::new(),
+                stderr_cut: false,
+            }),
+            Act::RestoreNamed { save_point } => {
+                // **Judged as `restore` judges a save point** (section
+                // 8.12): listed, and loadable, by name or by digest.
+                let named = s.save_points["lines"].as_array().is_some_and(|lines| {
+                    lines.iter().any(|line| {
+                        (line["name"] == save_point.as_str()
+                            || line["sha256"] == save_point.as_str())
+                            && line["loadable"] == true
+                    })
+                });
+                let (exit_code, answer) = if named {
+                    (
+                        0,
+                        serde_json::json!({"kind": "restore_named", "save_point": save_point}),
+                    )
+                } else {
+                    (1, serde_json::json!({"kind": "restore_unnamed"}))
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::ReadLoop | Act::LoopRaw(_) | Act::ReadPrompt | Act::PromptRaw(_) => {
+                unreachable!("answered above")
+            }
             Act::Refuse(_)
             | Act::StartFails
             | Act::Vanish

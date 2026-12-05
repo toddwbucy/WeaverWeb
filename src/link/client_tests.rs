@@ -840,7 +840,22 @@ impl FakeServer {
         LineReader<tokio::io::ReadHalf<ServerStream>>,
         tokio::io::WriteHalf<ServerStream>,
     ) {
-        self.admit_full(cadence_secs, None, None, acknowledged, delay)
+        let (_, reader, write) = self
+            .admit_full(cadence_secs, None, None, acknowledged, delay)
+            .await;
+        (reader, write)
+    }
+
+    /// As `admit`, handing back the hello the connector sent.
+    pub(super) async fn admit_hello(
+        &self,
+        cadence_secs: u64,
+    ) -> (
+        FromClient,
+        LineReader<tokio::io::ReadHalf<ServerStream>>,
+        tokio::io::WriteHalf<ServerStream>,
+    ) {
+        self.admit_full(cadence_secs, None, None, None, Duration::ZERO)
             .await
     }
 
@@ -855,14 +870,16 @@ impl FakeServer {
         LineReader<tokio::io::ReadHalf<ServerStream>>,
         tokio::io::WriteHalf<ServerStream>,
     ) {
-        self.admit_full(
-            cadence_secs,
-            silence_secs,
-            receive_buffer,
-            None,
-            Duration::ZERO,
-        )
-        .await
+        let (_, reader, write) = self
+            .admit_full(
+                cadence_secs,
+                silence_secs,
+                receive_buffer,
+                None,
+                Duration::ZERO,
+            )
+            .await;
+        (reader, write)
     }
 
     async fn admit_full(
@@ -873,6 +890,7 @@ impl FakeServer {
         acknowledged: Option<super::frames::Position>,
         delay: Duration,
     ) -> (
+        FromClient,
         LineReader<tokio::io::ReadHalf<ServerStream>>,
         tokio::io::WriteHalf<ServerStream>,
     ) {
@@ -896,15 +914,14 @@ impl FakeServer {
         let stream = acceptor.accept(tcp).await.unwrap();
         let (read, mut write) = tokio::io::split(stream);
         let mut reader = LineReader::new(read);
-        match reader.next().await {
+        let hello = match reader.next().await {
             super::frames::Line::Frame(line) => {
-                assert!(matches!(
-                    serde_json::from_str::<FromClient>(&line).unwrap(),
-                    FromClient::Hello { .. }
-                ));
+                let hello = serde_json::from_str::<FromClient>(&line).unwrap();
+                assert!(matches!(hello, FromClient::Hello { .. }));
+                hello
             }
             other => panic!("expected the hello, got {other:?}"),
-        }
+        };
         tokio::time::sleep(delay).await;
         let mut answer = serde_json::to_vec(&ToClient::HelloAnswer {
             cadence_secs,
@@ -915,7 +932,7 @@ impl FakeServer {
         answer.push(b'\n');
         write.write_all(&answer).await.unwrap();
         write.flush().await.unwrap();
-        (reader, write)
+        (hello, reader, write)
     }
 }
 

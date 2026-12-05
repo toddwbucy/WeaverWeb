@@ -512,7 +512,7 @@ fn file_row(w: Written) -> FileRow {
 impl Shown {
     fn of(answer: Answer) -> Shown {
         match answer {
-            Answer::Sent { run } => Shown::Sent(run),
+            Answer::Sent { run, .. } => Shown::Sent(run),
             Answer::Run {
                 run,
                 state,
@@ -583,6 +583,13 @@ impl Shown {
                 output,
             }),
             Answer::Refused { word, message } => Shown::Refused { word, message },
+            // **The memory is drawn by its own views** (`claude_memory`),
+            // never through a panel form.
+            Answer::Memory { .. } => Shown::Refused {
+                word: "other".to_owned(),
+                message: "weaver-claude answered with its memory, which this form does not draw"
+                    .to_owned(),
+            },
         }
     }
 }

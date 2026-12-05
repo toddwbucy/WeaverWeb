@@ -112,12 +112,15 @@ fn sets_none(name: &str, template: &str, keys: &[&str]) {
 /// **`weaver-claude`'s unit**: every directive of both, the drafts group
 /// among them, its egress by address alone, its address families, its
 /// system call filter, `UMask=0027` so the drafts group reads what Claude
-/// Code writes, and the drafts folder and its state folder writable; no
-/// network taken, no namespace allowed, nothing read-only beside the
-/// strict system.
+/// Code writes, and the drafts folder and its state folder writable; the
+/// project's source copies read-only (the brief of 2026-12-05); no network
+/// taken, no namespace allowed; and the address lines exactly one each,
+/// the deny of any and the API's addresses, so development mode loosens
+/// nothing of the network.
 ///
 /// Perturbations: put `UMask=0077` back, or drop `SupplementaryGroups=`,
-/// and it fails.
+/// and it fails; drop `ReadOnlyPaths=@SOURCE_COPIES@` (measured
+/// 2026-12-05), and it fails.
 #[test]
 fn weaver_claudes_unit_carries_every_directive_spec_8_4_names() {
     let t = CLAUDE_TEMPLATE;
@@ -144,10 +147,13 @@ fn weaver_claudes_unit_carries_every_directive_spec_8_4_names() {
             "weaver-claude writes {folder}: {writable}"
         );
     }
+    assert_eq!(values_of(t, "ReadOnlyPaths"), ["@SOURCE_COPIES@"]);
+    assert_eq!(values_of(t, "IPAddressDeny"), ["any"]);
+    assert_eq!(values_of(t, "IPAddressAllow"), ["@API_ADDRESSES@"]);
     sets_none(
         "weaver-claude",
         t,
-        &["PrivateNetwork", "RestrictNamespaces", "ReadOnlyPaths"],
+        &["PrivateNetwork", "RestrictNamespaces"],
     );
 }
 

@@ -22,7 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, watch};
 
-use super::asks::{Answer, Context, Credential, Primitive, Refusal, RunState, Written};
+use super::asks::{Answer, Context, Credential, Primitive, Provenance, Refusal, RunState, Written};
 use super::config::{ClaudeConfig, Mode};
 use super::credential::{self, Checked, Kind, Outcome, Secret, Status, Store, Stored};
 use super::drafts;
@@ -219,11 +219,29 @@ pub enum Session<'a> {
 /// denied; and every other call denied (`dontAsk`). **Development** runs
 /// without safe mode, so Claude Code's user-level memory and its own memory
 /// of the working folder load, with its built-in tools and every call
-/// allowed but the denials (`bypassPermissions`). Nothing of an ask enters
-/// the line but the session's identity, and only once [`is_session`] holds
-/// of it. Not `--bare`, which reads no long-lived token.
-pub fn run_args(mode: Mode, session: Option<Session<'_>>, app_prompt: &str) -> Vec<String> {
+/// allowed but the denials (`bypassPermissions`), and each source copy of
+/// `sources` given to read (`--add-dir`) and denied every write by its
+/// absolute path (`//` and the path without its own leading `/`: measured
+/// with Claude Code 2.1.337 on 2026-12-05, a denial written with one `/`
+/// is read against the working folder and a write went through). The
+/// source paths come from the service's config, never an ask. Nothing of
+/// an ask enters the line but the session's identity, and only once
+/// [`is_session`] holds of it. Not `--bare`, which reads no long-lived
+/// token.
+pub fn run_args(
+    mode: Mode,
+    session: Option<Session<'_>>,
+    app_prompt: &str,
+    sources: &[&str],
+) -> Vec<String> {
     let app_denied = format!("{DENIED},{APP_DENIED_TOO}");
+    let development_denied = std::iter::once(DENIED.to_owned())
+        .chain(sources.iter().flat_map(|path| {
+            let path = path.trim_end_matches('/');
+            [format!("Edit(/{path}/**)"), format!("Write(/{path}/**)")]
+        }))
+        .collect::<Vec<_>>()
+        .join(",");
     let mut args: Vec<&str> = vec![
         "-p",
         RUN_PROMPT,
@@ -248,17 +266,22 @@ pub fn run_args(mode: Mode, session: Option<Session<'_>>, app_prompt: &str) -> V
             "--permission-mode",
             "dontAsk",
         ]),
-        Mode::Development => args.extend([
-            "--setting-sources",
-            "user",
-            "--strict-mcp-config",
-            "--tools",
-            DEVELOPMENT_TOOLS,
-            "--disallowedTools",
-            DENIED,
-            "--permission-mode",
-            "bypassPermissions",
-        ]),
+        Mode::Development => {
+            args.extend([
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--tools",
+                DEVELOPMENT_TOOLS,
+                "--disallowedTools",
+                &development_denied,
+                "--permission-mode",
+                "bypassPermissions",
+            ]);
+            for path in sources {
+                args.extend(["--add-dir", path]);
+            }
+        }
     }
     args.extend(["--output-format", "stream-json", "--verbose"]);
     let mut args: Vec<String> = args.into_iter().map(str::to_owned).collect();
@@ -558,7 +581,7 @@ impl Runner {
     /// past a bound, `planted` while a file Claude Code would read stands,
     /// `malformed` for a session not of its shape, and `session_lost` for a
     /// session named as continuing that Claude Code no longer holds.
-    pub fn send(self: &Arc<Self>, turn: Turn<'_>) -> Result<String, Refusal> {
+    pub fn send(self: &Arc<Self>, turn: Turn<'_>) -> Result<(String, Provenance), Refusal> {
         // **A run in flight is said first**: its session's file may not
         // stand yet, which no later check reads as a session lost.
         if self.inner().current.is_some() {
@@ -626,7 +649,20 @@ impl Runner {
                 "the state folder's path is not UTF-8",
             ));
         };
-        let args = run_args(turn.mode, session, named);
+        let sources: Vec<&str> = self
+            .cfg
+            .sources
+            .iter()
+            .filter_map(|s| s.path.to_str())
+            .collect();
+        let args = run_args(turn.mode, session, named, &sources);
+        // **What the run knew**, taken before it starts.
+        let provenance = super::provenance::taken(
+            turn.mode,
+            &self.cfg.state.join(CONFIG_DIR),
+            &folder,
+            &self.cfg.sources,
+        );
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ended_tx, ended_rx) = watch::channel(false);
         let events = Arc::new(Mutex::new(Events::default()));
@@ -691,7 +727,7 @@ impl Runner {
             tracing::info!(run = %run, state = ?state, exit = ?exit, "a run of Claude Code ended");
             let _ = ended_tx.send(true);
         });
-        Ok(id)
+        Ok((id, provenance))
     }
 
     /// The run from its start to its end, and what it wrote.
@@ -872,6 +908,22 @@ impl Runner {
             size: bytes.len() as u64,
             bytes: base64::engine::general_purpose::STANDARD.encode(&bytes),
         })
+    }
+
+    /// **`memory`** (Spec 2.16): Claude Code's user-level memory, and with
+    /// `agent` its memory of that agent's folder, read only; an agent whose
+    /// folder stands not has no memory of it. A memory a run of either mode
+    /// would not load is read all the same, since the view says what
+    /// development mode would.
+    pub async fn memory(&self, agent: Option<&str>) -> Result<Answer, Refusal> {
+        let folder = match agent {
+            None => None,
+            Some(agent) => drafts::agent_dir(&self.cfg.drafts, agent, false)?.map(|(p, _)| p),
+        };
+        let config = self.cfg.state.join(CONFIG_DIR);
+        tokio::task::spawn_blocking(move || super::provenance::memory(&config, folder.as_deref()))
+            .await
+            .map_err(|e| Refusal::new("failed", e.to_string()))
     }
 
     /// **`missing`**: the report the last run wrote, read against its shape

@@ -54,6 +54,9 @@ pub struct TurnRow {
     pub app_prompt_sha256: Option<String>,
     /// **The mode the turn was sent in** (Spec 2.16, migration `0054`).
     pub mode: Mode,
+    /// **What the run knew** (migration `0055`), as weaver-claude took it
+    /// at the send, filled from its answer; none where it named none.
+    pub provenance: Option<crate::claude::asks::Provenance>,
 }
 
 /// **A turn with no end**, which a follow takes up: its run, its follow's
@@ -112,6 +115,13 @@ pub struct TurnView {
     pub ordinal: i32,
     /// The mode the turn ran in, app for a turn before migration `0054`.
     pub mode: Mode,
+    /// **What the turn's run knew** (migrations `0053` to `0055`): its
+    /// app prompt's digest, its memory's and its source copies' commits,
+    /// each none where none was recorded.
+    pub app_prompt_sha256: Option<String>,
+    pub shared_memory_sha256: Option<String>,
+    pub agent_memory_sha256: Option<String>,
+    pub source_commits: Option<Vec<crate::claude::asks::SourceCommit>>,
     pub writer: String,
     pub message: String,
     pub chip: Option<String>,
@@ -409,8 +419,10 @@ impl Store {
         .await?;
         sqlx::query(
             "INSERT INTO claude_turn (turn_id, conversation_id, sequence, session_ordinal, \
-             ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256, mode) \
-             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10 \
+             ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256, mode, \
+             shared_memory_sha256, agent_memory_sha256, source_commits) \
+             SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, \
+             $11, $12, $13 \
              FROM claude_turn WHERE conversation_id = $2",
         )
         .bind(&turn.turn_id)
@@ -423,6 +435,23 @@ impl Store {
         .bind(&follow)
         .bind(&turn.app_prompt_sha256)
         .bind(turn.mode.word())
+        .bind(
+            turn.provenance
+                .as_ref()
+                .and_then(|p| p.shared_memory_sha256.as_deref()),
+        )
+        .bind(
+            turn.provenance
+                .as_ref()
+                .and_then(|p| p.agent_memory_sha256.as_deref()),
+        )
+        .bind(
+            turn.provenance
+                .as_ref()
+                .filter(|p| p.mode == Mode::Development)
+                .map(|p| serde_json::to_value(&p.sources))
+                .transpose()?,
+        )
         .execute(&mut *conn)
         .await?;
         Ok(follow)
@@ -587,7 +616,8 @@ impl Store {
         turn: Option<&str>,
     ) -> anyhow::Result<(Vec<TurnView>, bool)> {
         let rows = sqlx::query(
-            "SELECT t.turn_id, t.sequence, t.session_ordinal, t.mode, p.name AS writer, \
+            "SELECT t.turn_id, t.sequence, t.session_ordinal, t.mode, t.app_prompt_sha256, \
+             t.shared_memory_sha256, t.agent_memory_sha256, t.source_commits, p.name AS writer, \
              a.message, \
              t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files \
              FROM claude_turn t \
@@ -623,6 +653,12 @@ impl Store {
                     .get::<Option<String>, _>("mode")
                     .and_then(|word| Mode::of(&word))
                     .unwrap_or_default(),
+                app_prompt_sha256: row.get("app_prompt_sha256"),
+                shared_memory_sha256: row.get("shared_memory_sha256"),
+                agent_memory_sha256: row.get("agent_memory_sha256"),
+                source_commits: row
+                    .get::<Option<serde_json::Value>, _>("source_commits")
+                    .and_then(|v| serde_json::from_value(v).ok()),
                 writer: row.get("writer"),
                 message: row.get::<Option<String>, _>("message").unwrap_or_default(),
                 chip: row.get("chip"),

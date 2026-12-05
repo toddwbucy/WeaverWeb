@@ -89,6 +89,176 @@ pub const APP: &str = "App mode: Claude Code reads, searches and writes files in
 pub const NOT_ADMITTED: &str = "Development mode is switched on, but weaver-claude's config does not admit it, so a message is refused until the config admits it or the switch returns to app.";
 /// The mode's path, posted by the column's load.
 pub const MODE: &str = "/admin/claude-code/mode";
+/// **The shared memory's path**, posted by IAM's Claude Code page at its
+/// load; with `/{agent}`, the agent's memory, posted by the Loop page's.
+pub const MEMORY: &str = "/admin/claude-code/memory";
+
+/// **What the memory's view says first** (Spec 2.16): where the memory is
+/// kept and when it loads.
+pub const MEMORY_SAID: &str = "Claude Code keeps this memory itself, in weaver-claude's own folder and never in a drafts folder. A run in development mode loads it and may write it; a run in app mode loads none of it. It is shown read only.";
+/// **What the agent's view says where none stands.**
+pub const NO_AGENT_MEMORY: &str = "Claude Code holds no memory of this agent's folder.";
+/// **What the shared view says where none stands.**
+pub const NO_SHARED_MEMORY: &str = "Claude Code holds no user-level memory.";
+
+/// **One file of a memory view.**
+struct MemoryLine {
+    name: String,
+    size: String,
+    sha256: String,
+    text: Option<String>,
+    why: &'static str,
+}
+
+/// **A memory view**, the shared memory or the agent's, drawn in place.
+#[derive(Template)]
+#[template(
+    source = r#"{% if let Some(why) = refused %}<p><span class="status fail">not read</span> {{ why }}</p>{% else %}<p class="note read">{{ said }}</p>
+<p class="note read">{{ digest }}</p>
+{%- if files.is_empty() %}
+<p class="note read">{{ empty }}</p>
+{%- endif %}
+{%- for f in files %}
+<details><summary><span class="mono">{{ f.name }}</span> {{ f.size }}, sha256 <code>{{ f.sha256 }}</code></summary>{% if let Some(text) = f.text %}<pre>{{ text }}</pre>{% else %}<p class="note read">{{ f.why }}</p>{% endif %}</details>
+{%- endfor %}
+{%- if cut %}
+<p class="note read">Files or text past the view's bounds are left out.</p>
+{%- endif %}{% endif %}"#,
+    ext = "html"
+)]
+struct MemoryView {
+    refused: Option<String>,
+    said: &'static str,
+    digest: String,
+    empty: &'static str,
+    files: Vec<MemoryLine>,
+    cut: bool,
+}
+
+fn memory_line(file: crate::claude::asks::MemoryFile) -> MemoryLine {
+    let why = match (&file.sha256, &file.text) {
+        (None, _) => "Not a regular file, so it is not read.",
+        (Some(_), None) => "Not shown: it is past 64 KiB, not UTF-8 text, or past the view's room.",
+        _ => "",
+    };
+    MemoryLine {
+        size: bytes(file.bytes),
+        sha256: file
+            .sha256
+            .as_deref()
+            .map(|s| s.get(..12).unwrap_or(s).to_owned())
+            .unwrap_or_else(|| "none".to_owned()),
+        name: file.name,
+        text: file.text,
+        why,
+    }
+}
+
+/// **A memory view, asked and drawn** (Spec 2.16): one `memory` ask through
+/// the ask core, so one record, its answer drawn as the shared memory or,
+/// with `agent`, the agent's.
+async fn memory_view(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: Option<String>,
+) -> Response {
+    if let Some(agent) = &agent
+        && !is_agent_id(agent)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            "an agent is ag- and sixteen lowercase hex",
+        )
+            .into_response();
+    }
+    let of_agent = agent.is_some();
+    let answer = super::claude_code::asked(
+        store,
+        seams,
+        &headers,
+        crate::claude::asks::ConsoleAsk::Claude(crate::claude::asks::Ask::Memory { agent }),
+        move |answer| {
+            let view = match answer {
+                Answer::Memory {
+                    shared,
+                    agent,
+                    shared_sha256,
+                    agent_sha256,
+                    cut,
+                } => {
+                    let (files, digest, empty) = if of_agent {
+                        (agent, agent_sha256, NO_AGENT_MEMORY)
+                    } else {
+                        (
+                            shared.into_iter().collect(),
+                            shared_sha256,
+                            NO_SHARED_MEMORY,
+                        )
+                    };
+                    MemoryView {
+                        refused: None,
+                        said: MEMORY_SAID,
+                        digest: match digest {
+                            Some(d) => format!("Its sha256, as a turn's record takes it: {d}"),
+                            None => "It has no sha256: none stands.".to_owned(),
+                        },
+                        empty,
+                        files: files.into_iter().map(memory_line).collect(),
+                        cut,
+                    }
+                }
+                Answer::Refused { word, message } => MemoryView {
+                    refused: Some(format!(
+                        "Claude Code's memory was not read ({word}): {message}"
+                    )),
+                    said: MEMORY_SAID,
+                    digest: String::new(),
+                    empty: "",
+                    files: Vec::new(),
+                    cut: false,
+                },
+                _ => MemoryView {
+                    refused: Some("weaver-claude answered with another kind of answer".to_owned()),
+                    said: MEMORY_SAID,
+                    digest: String::new(),
+                    empty: "",
+                    files: Vec::new(),
+                    cut: false,
+                },
+            };
+            match view.render() {
+                Ok(html) => Html(html).into_response(),
+                Err(e) => fault(e),
+            }
+        },
+    )
+    .await;
+    if answer.status().is_success() || answer.status() == StatusCode::UNAUTHORIZED {
+        return answer;
+    }
+    let status = answer.status();
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    match (MemoryView {
+        refused: Some(format!(
+            "Claude Code's memory was not read: {} {words}",
+            status.as_u16()
+        )),
+        said: MEMORY_SAID,
+        digest: String::new(),
+        empty: "",
+        files: Vec::new(),
+        cut: false,
+    })
+    .render()
+    {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
 
 /// **The line the mode's post draws**: the mode in use, said plainly, or
 /// why it was not read.
@@ -136,8 +306,25 @@ pub const EARLIER: &str = "Earlier turns are kept and not shown here.";
 
 /// The routes, mounted with the ask core's where the switch is on.
 pub(super) fn routes(seams: Seams) -> Router<Store> {
-    let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams);
+    let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let (shared_seams, agent_seams) = (seams.clone(), seams);
     Router::new()
+        .route(
+            MEMORY,
+            post(move |State(store): State<Store>, headers: HeaderMap| {
+                let seams = shared_seams.clone();
+                async move { no_store(memory_view(store, &seams, headers, None).await) }
+            }),
+        )
+        .route(
+            "/admin/claude-code/memory/{agent}",
+            post(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = agent_seams.clone();
+                    async move { no_store(memory_view(store, &seams, headers, Some(agent)).await) }
+                },
+            ),
+        )
         .route(
             MODE,
             post(move |State(store): State<Store>, headers: HeaderMap| {
@@ -388,6 +575,9 @@ pub struct TurnBox {
     pub message: String,
     pub chip: Option<String>,
     pub when: String,
+    /// **What the run knew, in one line** (Spec 2.16, 6.3), or empty
+    /// where nothing was recorded.
+    pub provenance: String,
     pub said: Vec<Said>,
     /// Whether the turn runs, offering Stop.
     pub running: bool,
@@ -420,6 +610,48 @@ pub struct TurnBox {
     pub writes: bool,
 }
 
+/// A digest as the line shows it: its first twelve characters.
+fn short(digest: &str) -> &str {
+    digest.get(..12).unwrap_or(digest)
+}
+
+/// **What a turn's run knew, in one line** (Spec 2.16, 6.3): the mode, the
+/// app prompt's digest, and in development the memory's digests and each
+/// source copy's commit, each cut to twelve characters, the record holding
+/// them whole; empty for a turn recorded before any of it.
+pub fn provenance_line(turn: &TurnView) -> String {
+    let Some(app) = &turn.app_prompt_sha256 else {
+        return String::new();
+    };
+    let mut parts = vec![
+        format!("{} mode", turn.mode.word()),
+        format!("app prompt {}", short(app)),
+    ];
+    if turn.mode == Mode::Development {
+        let memory = |d: &Option<String>| d.as_deref().map(short).unwrap_or("none").to_owned();
+        parts.push(format!(
+            "shared memory {}",
+            memory(&turn.shared_memory_sha256)
+        ));
+        parts.push(format!(
+            "agent memory {}",
+            memory(&turn.agent_memory_sha256)
+        ));
+        for source in turn.source_commits.iter().flatten() {
+            parts.push(format!(
+                "{} {}",
+                source.name,
+                source
+                    .commit
+                    .as_deref()
+                    .map(short)
+                    .unwrap_or("no commit read")
+            ));
+        }
+    }
+    parts.join(", ")
+}
+
 /// The end's words and hue for a state the store keeps.
 fn end_of(state: &str) -> (&'static str, &'static str) {
     match state {
@@ -443,6 +675,7 @@ fn file_line(w: Written) -> FileLine {
 
 impl TurnBox {
     pub fn of(agent: &str, turn: TurnView, writes: bool) -> TurnBox {
+        let provenance = provenance_line(&turn);
         let tested = turn.tests.len();
         let (end, dropped, files, awaited) = match turn.end {
             Some(end) => {
@@ -489,6 +722,7 @@ impl TurnBox {
             message: turn.message,
             chip: turn.chip,
             when: turn.started_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+            provenance,
             writes,
         }
     }
@@ -968,6 +1202,10 @@ mod tests {
             sequence: 1,
             ordinal: 1,
             mode: Mode::App,
+            app_prompt_sha256: None,
+            shared_memory_sha256: None,
+            agent_memory_sha256: None,
+            source_commits: None,
             writer: "ada".into(),
             message: "Draft it.".into(),
             chip: None,

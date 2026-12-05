@@ -51,6 +51,36 @@ pub struct ClaudeConfig {
     /// admitted is refused.
     #[serde(default = "app_only")]
     pub modes: Vec<Mode>,
+    /// **The read-only copies of the project's source** (Spec 2.16, 8.4),
+    /// each named and absolute, at most [`SOURCES_BOUND`], none where the
+    /// member is absent. A development run is given each to read and denied
+    /// every write to it; each holds `COMMIT` at its root, the commit it
+    /// was taken from, read at each send. App runs are given none.
+    #[serde(default)]
+    pub sources: Vec<Source>,
+}
+
+/// **The most source copies a config names.**
+pub const SOURCES_BOUND: usize = 8;
+
+/// **One source copy**: its name, as the turn's record says it, and its
+/// folder, absolute.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// Whether `name` is a source's name: a letter, then letters, digits, `_`
+/// and `-`, at most 64.
+pub fn is_source_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && b[0].is_ascii_alphabetic()
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
 }
 
 /// **Claude Code's mode** (Spec 2.16, 8.4), chosen on the console's switch
@@ -178,6 +208,37 @@ impl ClaudeConfig {
             self.modes.len() <= 2 && !(self.modes.len() == 2 && self.modes[0] == self.modes[1]),
             "`modes` names each mode once"
         );
+        anyhow::ensure!(
+            self.sources.len() <= SOURCES_BOUND,
+            "`sources` names at most {SOURCES_BOUND} copies"
+        );
+        for (n, source) in self.sources.iter().enumerate() {
+            anyhow::ensure!(
+                is_source_name(&source.name),
+                "a source's name is a letter, then letters, digits, `_` and `-`, at most 64"
+            );
+            anyhow::ensure!(
+                !self.sources[..n].iter().any(|s| s.name == source.name),
+                "a source's name is named once"
+            );
+            anyhow::ensure!(
+                source.path.is_absolute() && source.path.to_str().is_some(),
+                "a source's path is absolute and UTF-8"
+            );
+            anyhow::ensure!(
+                source.path.components().all(|c| matches!(
+                    c,
+                    std::path::Component::RootDir | std::path::Component::Normal(_)
+                )),
+                "a source's path holds no `.` or `..`"
+            );
+            for (writable, why) in [(&self.drafts, "drafts"), (&self.state, "state")] {
+                anyhow::ensure!(
+                    !source.path.starts_with(writable) && !writable.starts_with(&source.path),
+                    "a source's path is neither within the {why} folder nor holds it"
+                );
+            }
+        }
         Ok(())
     }
 

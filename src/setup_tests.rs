@@ -414,15 +414,21 @@ pub(crate) fn walk(page: &str) -> Vec<String> {
         {
             fault("no backing");
         }
-        let status = ["ok", "hold", "fail"].into_iter().find(|s| {
+        let status = ["ok", "hold", "blocked", "fail"].into_iter().find(|s| {
             between(header, &format!(r#"<span class="status {s}">"#), "</span>")
                 .is_some_and(|word| !word.trim().is_empty())
         });
         match status {
             None => fault("no status word"),
-            Some("hold") => {
-                if !between(pane, "<footer>", "</footer>").is_some_and(|f| f.contains("Waits on")) {
+            Some(mark @ ("hold" | "blocked")) => {
+                let waits =
+                    between(pane, "<footer>", "</footer>").is_some_and(|f| f.contains("Waits on"));
+                if !waits {
                     fault("held, and its footer names nothing it waits on");
+                } else if mark == "hold" {
+                    // A step that waits on another is Blocked, in its own
+                    // color, never hold (the unified design of 2026-12-04).
+                    fault("waits on another step, and is marked hold, not Blocked");
                 }
                 for input in tags(pane, "input") {
                     if between(input, r#"value=""#, "\"").is_some_and(|v| !v.is_empty()) {
@@ -453,13 +459,14 @@ pub(crate) fn walk(page: &str) -> Vec<String> {
 }
 
 /// **The walk names what it is shown**: a pane whose status mark is
-/// dropped, a held pane whose input or any one text area holds a value, and
-/// a held pane whose footer names nothing it waits on, each named by its
+/// dropped, a held pane whose input or any one text area holds a value, a
+/// held pane whose footer names nothing it waits on, and a pane that waits
+/// on another step marked `hold` rather than Blocked, each named by its
 /// heading. The
 /// perturbations of the claim, run on every build.
 #[test]
 fn the_walk_names_a_pane_without_a_status_or_with_a_filled_input() {
-    let held = r#"<section class="pane"><header><h2>Held</h2><span class="backing unbuilt">unbuilt</span><span class="status hold">hold</span></header><div class="body"><p>x</p></div><footer>Waits on the box.</footer></section>"#;
+    let held = r#"<section class="pane"><header><h2>Held</h2><span class="backing unbuilt">unbuilt</span><span class="status blocked">Blocked</span></header><div class="body"><p>x</p></div><footer>Waits on the box.</footer></section>"#;
     let live = r#"<section class="pane"><header><h2>Live</h2><span class="backing built">built</span><span class="status ok">ok</span></header><div class="body"><input name="a" value="b"></div></section>"#;
     assert!(walk(&format!("{held}{live}")).is_empty());
     let unmarked = live.replace(r#"<span class="status ok">ok</span>"#, "");
@@ -486,6 +493,14 @@ fn the_walk_names_a_pane_without_a_status_or_with_a_filled_input() {
     assert_eq!(walk(&staged), ["Live: a stage mark"]);
     let unbacked = live.replace(r#"<span class="backing built">built</span>"#, "");
     assert_eq!(walk(&unbacked), ["Live: no backing"]);
+    let on_hold = held.replace(
+        r#"<span class="status blocked">Blocked</span>"#,
+        r#"<span class="status hold">hold</span>"#,
+    );
+    assert_eq!(
+        walk(&on_hold),
+        ["Held: waits on another step, and is marked hold, not Blocked"]
+    );
 }
 
 /// **A name outside the start page's rule opens no setup**, held on New

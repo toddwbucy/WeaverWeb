@@ -49,11 +49,12 @@ impl<T> Shown<T> {
         }
     }
 
-    /// The class of the pane's status mark: `ok` read, `hold` waiting, and
-    /// `fail` refused.
+    /// The class of the pane's status mark: `ok` read, `blocked` waiting on
+    /// the box's report, a step of its own (the unified design of
+    /// 2026-12-04), and `fail` refused.
     pub(crate) fn class(&self) -> &'static str {
         match self {
-            Shown::Waiting => "hold",
+            Shown::Waiting => "blocked",
             Shown::Refused { .. } => "fail",
             Shown::Read { .. } => "ok",
         }
@@ -62,7 +63,7 @@ impl<T> Shown<T> {
     /// The status mark's word.
     pub(crate) fn word(&self) -> &'static str {
         match self {
-            Shown::Waiting => "waiting",
+            Shown::Waiting => "Blocked",
             Shown::Refused { .. } => "refused",
             Shown::Read { .. } => "read",
         }

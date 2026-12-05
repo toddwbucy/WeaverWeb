@@ -339,22 +339,22 @@ field, a requirement that names nothing, and the shape of each field (Spec 6.1).
 a load, and what only the organ can judge is answered at admission. It is not a promise the load succeeds. Section 3.1's
 sentence that Compose "asks `validate`" is amended below to say where the verb is asked.
 
-**The palette** (the operator's rulings of 2026-11-06). The purple of
-`assets/surfaces/instrument.css` was rejected as a default, not a ruling. From the
-proposals that followed, six themes were chosen: Slate as the default, Graphite and
-Umber as the other darks, and Chalk, Mist and Paper as the lights. Each keeps the same
-roles (bg, panel, inset, line, fg, dim, faint, accent, ok, hold, fail), the same
-contrast floors (4.5:1 for text on bg and panel, 3:1 for faint and for the accent as a
-ring, measured for every pair in every theme), and hue reserved for meaning: the accent
-is the one action hue, green, amber and red belong to status and always stand beside
-their word, and emphasis is weight and luminance. The hex values and measurements are
-in `docs/design/system/palettes.md`, which also carries the six themes in the shape
-`instrument.css` carries them. A browser preferring
-light gets Mist under the default, Slate's partner, both blue-biased neutrals.
+**The palette and the type** (the unified design of 2026-12-04, Todd's ruling that "the Slate
+scheme goes, Floorplan's is much better"). Weaver Web wears the design it shares with the suite's
+other screens: Floorplan's dark and light in place of the six themes of 2026-11-06, Dark the
+default and Light where the browser prefers it, with Weaver Web's role names (bg, panel, inset,
+line, fg, dim, faint, accent, ok, hold, fail) kept as aliases of its tokens. There is no brand
+hue: the primary button is the ink itself, and hue is reserved for meaning, green, amber and red
+for status, each beside its word, and `blocked` in its own color for a step that waits on
+another, apart from failure. Text and every status word stand at 4.5:1 or above in both themes.
+The type is Atkinson Hyperlegible Next and Mono, served from the binary and never fetched,
+nothing under 14px, the body 17px, running text 18px in columns under about 760px, with no
+letter spacing. A stored choice of one of the six older themes reads as the theme of its kind.
+The values and measurements are in `docs/design/system/palettes.md`.
 
 **The record.** The design system (tokens, the brand book, the pane grammar, the stage
 rail, the marks, the controls, and the Declare and Observe proofs) is kept under
-`docs/design/system/`, its README the brand book and `tokens.json` the six themes. The
+`docs/design/system/`, its README the brand book and `tokens.json` the unified design's tokens. The
 working copies are two private artifacts, the system itself and the palette comparison,
 named in `docs/design/README.md`. Where a file there and this text disagree, this text
 governs.

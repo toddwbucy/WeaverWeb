@@ -771,18 +771,18 @@ struct AlertRow {
 
 /// One of an agent's two connectors, as the listener knows it: its word,
 /// the hue the word stands in, and what the word does not say.
-struct PlaneView {
-    connector: &'static str,
-    word: &'static str,
-    hue: &'static str,
-    detail: String,
+pub(crate) struct PlaneView {
+    pub(crate) connector: &'static str,
+    pub(crate) word: &'static str,
+    pub(crate) hue: &'static str,
+    pub(crate) detail: String,
 }
 
 /// **An agent's two connectors** (Spec 2.14): a live connection's last
 /// frame read, any frame, heartbeats included, from the listener's memory;
 /// a plane down since its link state last changed, where the row knows it;
 /// a plane whose credential is not live, as such.
-fn planes_of(listener: &Listener, row: &Agent) -> Vec<PlaneView> {
+pub(crate) fn planes_of(listener: &Listener, row: &Agent) -> Vec<PlaneView> {
     use crate::link::frames::Plane;
     [
         (

@@ -1308,10 +1308,39 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
         );
         assert!(
             page.contains(&format!(
-                "<input type=\"hidden\" name=\"fold\" value=\"{side}\"><input type=\"hidden\" name=\"back\" value=\"{back}\"><button type=\"submit\">Fold {name}</button>"
+                "<input type=\"hidden\" name=\"fold\" value=\"{side}\"><input type=\"hidden\" name=\"back\" value=\"{back}\"><button type=\"submit\" aria-label=\"Fold {name}\">Fold</button>"
             )),
             "{side}'s fold: {page}"
         );
+        // **The column is the card** (the look's walk of 2026-12-07): the
+        // column opens with its pane's header, its title first and its Fold
+        // inside the header, and no fold stands above the pane; the Objects
+        // pane's body is its table, with no Objects card inside it.
+        // Perturbation: put a fold back above its pane's header, or the
+        // Objects table back in a box of its own, and it fails.
+        let open = format!("<aside class=\"loop-{side}\"");
+        let at = page
+            .find(&open)
+            .unwrap_or_else(|| panic!("{side}'s column: {page}"));
+        let column = &page[at..at + page[at..].find("</aside>").unwrap()];
+        let inside = column[column.find('>').unwrap() + 1..].trim_start();
+        assert!(
+            inside.starts_with(&format!("<header class=\"column-head\"><h2>{name}</h2>")),
+            "{side}'s column opens with its header: {column}"
+        );
+        let head = &inside[..inside.find("</header>").expect("the header closes")];
+        assert!(
+            head.contains("class=\"column-fold\"")
+                && column.matches("class=\"column-fold\"").count() == 1,
+            "{side}'s fold is in its header alone: {column}"
+        );
+        if side == "objects" {
+            assert!(
+                !column.contains("class=\"loop-box\"")
+                    && column.contains("<div id=\"object-table\">"),
+                "the Objects pane holds no Objects card: {column}"
+            );
+        }
     }
     assert!(!page.contains(" style="), "{page}");
     assert!(

@@ -68,7 +68,8 @@
   <label class="rail-drawer"><input type="checkbox" aria-label="Open Build over the board, {{ left_count }} to act on"><span class="op">open</span><span class="count">{{ left_count }}</span><span class="name">Build</span></label>
 </div>
 <aside class="loop-left" id="loop-left" aria-label="Pieces, Build and what was declared">
-  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Build</button></form>
+  <header class="column-head"><h2>Build</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Build">Fold</button></form></header>
+  <div class="column-body">
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>
     <div class="body">
@@ -133,6 +134,7 @@
     </tbody></table></div>
     {%- endif %}
   </details>
+  </div>
 </aside>
 {#- **The gaps** (child 3): each resizes the column beside it, the board
     giving or taking the difference; `columns.js` drags them and moves them
@@ -269,28 +271,32 @@
   <label class="rail-drawer"><input type="checkbox" aria-label="Open Objects over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Objects</span></label>
 </div>
 <aside class="loop-objects" id="loop-objects" aria-label="The objects">
-  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="objects"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Objects</button></form>
-  <details class="loop-box" open id="object-table">
-    <summary>Objects <span class="backing built">built</span></summary>
+  <header class="column-head"><h2>Objects</h2><span class="backing built">built</span><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="objects"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Objects">Fold</button></form></header>
+  <div class="column-body">
+    {#- **The Objects pane's body is its table** (the look's walk of
+        2026-12-07): the column is the card, with no Objects card inside it. -#}
+    <div id="object-table">
     {%- if rows.is_empty() %}
-    <div class="body"><p class="note read">{{ objects_said }}</p></div>
+    <p class="note read">{{ objects_said }}</p>
     {%- else %}
-    <div class="body flush"><table>
+    <table>
       <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
       <tbody>
       {%- for r in rows %}
         <tr><td><a class="mono" href="{{ r.href }}">{{ r.name }}</a><span class="note read">{{ r.symbol }}{% if r.loose %}, not assembled{% endif %}</span></td><td class="mono">{{ r.asks }}</td><td><span class="status {{ r.test_class }}">{{ r.test }}</span></td></tr>
       {%- endfor %}
-      </tbody></table></div>
+      </tbody></table>
     {%- endif %}
-  </details>
+    </div>
+  </div>
 </aside>
 <div class="loop-rail panel">
   <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Panel, {{ panel_count }} selected"><span class="op">open</span><span class="count">{{ panel_count }}</span><span class="name">Panel</span></button></form>
   <label class="rail-drawer"><input type="checkbox" aria-label="Open Panel over the board, {{ panel_count }} selected"><span class="op">open</span><span class="count">{{ panel_count }}</span><span class="name">Panel</span></label>
 </div>
 <aside class="loop-panel" id="loop-panel" aria-label="The selection">
-  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Panel</button></form>
+  <header class="column-head"><h2>Panel</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Panel">Fold</button></form></header>
+  <div class="column-body">
   {#- **The selection**: the panel and the drawing form, which a selection
       through the board's script replaces together. -#}
   <div id="picked" class="loop-picked">
@@ -415,6 +421,7 @@
     </form>
   </details>
   {%- endif %}
+  </div>
   </div>
 </aside>
 </div>

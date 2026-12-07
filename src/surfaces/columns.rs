@@ -515,7 +515,7 @@ mod tests {
     /// own element.
     ///
     /// Perturbation: take `justify-self: stretch` out of the wide grid's
-    /// rule for the objects and the panel, and the objects in the 3040px
+    /// rule for the objects and the panel, and the objects in the 3072px
     /// band are named.
     #[test]
     fn an_open_side_column_fills_its_track() {
@@ -654,24 +654,28 @@ mod tests {
                     "var(--board-row-least)" => row,
                     "var(--loop-timeline-h)" => timeline,
                     "var(--loop-strip-h)" => strip,
+                    "var(--gap-w)" => token("--gap-w"),
                     other => panic!("{other}"),
                 })
                 .sum()
         };
         let laptop = floor(decl("", "min-height").last().expect("the laptop floor"));
         assert!(row >= 240, "{row}");
+        // The window's edge rows, under the head and at the foot (the
+        // look's walk of 2026-12-07).
+        let edges = 2 * token("--gap-w");
         assert_eq!(
-            laptop - head - timeline - strip,
+            laptop - head - timeline - strip - edges,
             row,
             "the board's row at the laptop floor"
         );
         let wide = floor(
-            decl("@container fit (min-width: 3040px)", "min-height")
+            decl("@container fit (min-width: 3072px)", "min-height")
                 .last()
                 .expect("the wide floor"),
         );
         assert_eq!(
-            wide - head - timeline,
+            wide - head - timeline - edges,
             row,
             "the board's row at the wide floor"
         );
@@ -690,7 +694,8 @@ mod tests {
     /// **The bands count the gaps, and the floors are one set** (the
     /// Planner's notes of 2026-12-04): the wide grid starts where Build's
     /// rail, the board's floor, the objects', the panel's and the Claude
-    /// column's fit with the four 16px gaps, and Build stands as a column
+    /// column's fit with the four 16px gaps and the window's two 16px edges
+    /// (the look's walk of 2026-12-07), and Build stands as a column
     /// where its floor fits in its rail's place; both are measured against
     /// the page's width and what a folded objects column (its floor less
     /// the rail) and a folded panel give back, so a fold lowers each band
@@ -698,9 +703,8 @@ mod tests {
     /// its floors are this module's, and `columns.js` holds the same
     /// floors and ceilings, the board's floor and the 16px step.
     ///
-    /// Perturbation: start the wide grid at 2980px, as before the objects
-    /// and the panel stood apart, and the stylesheet names no band at
-    /// 3040px.
+    /// Perturbation: start the wide grid at 3040px, as before the window's
+    /// edges, and the stylesheet names no band at 3072px.
     #[test]
     fn the_bands_count_the_gaps_and_the_floors_are_one_set() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -718,9 +722,9 @@ mod tests {
             (LEFT.0, OBJECTS.0, PANEL.0, CLAUDE.0)
         );
         assert_eq!((rail, gap), (44, 16));
-        let wide = rail + board + objects + panel + claude + 4 * gap;
+        let wide = rail + board + objects + panel + claude + 4 * gap + 2 * gap;
         let build = wide - rail + left;
-        assert_eq!((wide, build), (3040, 3356));
+        assert_eq!((wide, build), (3072, 3388));
         for query in [wide, build] {
             assert!(
                 css.contains(&format!("@container fit (min-width: {query}px) {{")),
@@ -744,7 +748,7 @@ mod tests {
                 wide - given(false, true),
                 wide - given(true, true)
             ],
-            [2724, 2604, 2288]
+            [2756, 2636, 2320]
         );
         for (name, (floor, ceiling), folds) in [
             ("left", LEFT, true),
@@ -762,6 +766,88 @@ mod tests {
         }
         assert!(script.contains(&format!("const BOARD_FLOOR = {board};")));
         assert!(script.contains(&format!("const STEP = {gap};")));
+    }
+
+    /// **No rule stands between columns, and each column is one pane**
+    /// (the look's walk of 2026-12-07): every block that draws a side column
+    /// or the wide Claude column draws a border all round, never on one side
+    /// alone, and the side columns and the wide Claude column take the
+    /// floating panel's corner; a gap draws nothing at rest; the grid's
+    /// first and last tracks are the window's 16px edges.
+    ///
+    /// Perturbation: give the objects column `border-left: 1px solid
+    /// var(--line)`, and it fails.
+    #[test]
+    fn no_rule_stands_between_columns_and_each_column_is_one_pane() {
+        let css = include_str!("../../docs/design/system/components/bundle.css");
+        let all = rules(css);
+        let value = |decls: &[(String, String)], key: &str| {
+            decls
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+        };
+        for class in [".loop-left", ".loop-objects", ".loop-panel", ".loop-strip"] {
+            for (context, selector, decls) in &all {
+                if !targets(selector, class) {
+                    continue;
+                }
+                for side in ["border-left", "border-right", "border-top", "border-bottom"] {
+                    if let Some(v) = value(decls, side) {
+                        assert!(
+                            class == ".loop-strip" && context.is_empty() && side == "border-top",
+                            "{class} under `{context}` draws {side}: {v}, a rule between columns"
+                        );
+                    }
+                }
+            }
+        }
+        let pane = all
+            .iter()
+            .find(|(c, s, _)| c.is_empty() && s.trim() == ".loop-left, .loop-objects, .loop-panel")
+            .map(|(_, _, d)| d.clone())
+            .expect("the side columns' rule");
+        assert_eq!(
+            value(&pane, "border").as_deref(),
+            Some("1px solid var(--line)")
+        );
+        assert_eq!(
+            value(&pane, "border-radius").as_deref(),
+            Some("var(--r-panel)")
+        );
+        let claude = all
+            .iter()
+            .find(|(c, s, _)| {
+                c == "@container fit (min-width: 3072px)" && s.trim() == ".loop-strip"
+            })
+            .map(|(_, _, d)| d.clone())
+            .expect("the wide Claude column's rule");
+        assert_eq!(
+            value(&claude, "border").as_deref(),
+            Some("1px solid var(--line)")
+        );
+        assert_eq!(
+            value(&claude, "border-radius").as_deref(),
+            Some("var(--r-panel)")
+        );
+        let gap = all
+            .iter()
+            .find(|(c, s, _)| c.is_empty() && s.trim() == ".loop-gap::before")
+            .map(|(_, _, d)| d.clone())
+            .expect("the gap's line");
+        assert_eq!(value(&gap, "background").as_deref(), Some("transparent"));
+        let grid = all
+            .iter()
+            .filter(|(c, s, _)| c.is_empty() && s.trim() == ".loop-grid")
+            .find_map(|(_, _, d)| value(d, "grid-template-columns"))
+            .expect("the grid's tracks");
+        let tracks: Vec<&str> = grid.split_whitespace().collect();
+        assert_eq!(
+            (tracks.first().copied(), tracks.last().copied()),
+            (Some("var(--gap-w)"), Some("var(--gap-w)")),
+            "{grid}"
+        );
     }
 
     /// **`columns.js` has one write and asks nothing else** (child 3): its

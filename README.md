@@ -103,11 +103,11 @@ own width plus what the folds give back.
 
 | Width | What the page draws |
 |---|---|
-| 3356px and wider | Every column as kept. |
-| 3040px to 3355px | As above, but Build is a rail that opens over the board's edge. |
-| Under 3040px, the laptop pattern | Each side column is a rail that opens over the board's edge, and the Claude column is the strip under the board. |
+| 3388px and wider | Every column as kept. |
+| 3072px to 3387px | As above, but Build is a rail that opens over the board's edge. |
+| Under 3072px, the laptop pattern | Each side column is a rail that opens over the board's edge, and the Claude column is the strip under the board. |
 | 760px and narrower | One column, which the page scrolls. |
 
-For example, with the objects and the panel both folded the wide grid starts at 2288px.
+For example, with the objects and the panel both folded the wide grid starts at 2320px.
 On a 2560px page with all three side columns folded, the page draws three 44px rails, a
-1472px board and the 892px Claude column at full height.
+1440px board and the 892px Claude column at full height.

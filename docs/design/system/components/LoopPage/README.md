@@ -25,13 +25,13 @@ The page names its stage once, at the head of its rail, as every page does, so t
 
 **The pieces box** draws each staged part and each flow symbol as a swatch (`.loop-pieces`, `.loop-piece`), in the board's own vocabulary. Library loops are not in January, so the box offers no library swatch. The folded library box is a static style of the Board alone, and what this version does not offer stands in the page's "Not in this version" note, never in the working flow.
 
-**The columns and the bands.** Each side column, the left column, the objects and the panel, folds whole to a 44px rail (`.loop-rail`, `rail-w`) by its fold form (`.column-fold`), and each column resizes by the 16px gap beside it (`.loop-gap`, `gap-w`); the floors are `loop-left-floor`, `loop-objects-floor`, `loop-panel-floor`, `claude-floor` and `board-floor`. The bands are measured against the page's width and what its folds give back, through `.loop-fit`, the `fit` container:
+**The columns and the bands.** Each side column, the left column, the objects and the panel, is one pane (the look's walk of 2026-12-07): the panel's ground, a line all round and the floating panel's corner (`r-panel`), its header (`.column-head`) holding its title and its Fold, its body (`.column-body`) scrolling on its own and holding the column's boxes as nested cards; the panes float 16px from each other and from the window's edge, with no rule between them. Each folds whole to a 44px rail (`.loop-rail`, `rail-w`) by its fold form (`.column-fold`) in its header, and each column resizes by the 16px gap beside it (`.loop-gap`, `gap-w`); the floors are `loop-left-floor`, `loop-objects-floor`, `loop-panel-floor`, `claude-floor` and `board-floor`. The bands are measured against the page's width and what its folds give back, through `.loop-fit`, the `fit` container:
 
 | the page's width and what its folds give back | the grid |
 | --- | --- |
-| 3356px and over | every column as kept |
-| 3040px to 3355px | the left column its rail by width, opening as a drawer over the board's edge |
-| under 3040px | the laptop pattern: each side column its rail and a drawer over the board's edge, covering the board's row alone; the Claude column the strip under the board |
+| 3388px and over | every column as kept |
+| 3072px to 3387px | the left column its rail by width, opening as a drawer over the board's edge |
+| under 3072px | the laptop pattern: each side column its rail and a drawer over the board's edge, covering the board's row alone; the Claude column the strip under the board |
 | 760px and under (the `loop` container) | one column, as every served page; the rails and gaps go |
 
 A rail drawn by width is a checkbox inside a label (`.rail-drawer`), so a drawer opens with no script and the focus ring follows the checkbox; a folded column's rail is a plain form (`.rail-open`). Whether a box starts folded is the template's choice, by the `open` attribute, and not the stylesheet's.

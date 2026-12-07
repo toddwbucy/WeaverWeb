@@ -148,8 +148,10 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-page.fold-objects { --given-objects: calc(var(--loop-objects-floor) - var(--rail-w)); }
 .loop-page.fold-panel { --given-panel: calc(var(--loop-panel-floor) - var(--rail-w)); }
 .loop-fit { container: fit / inline-size; width: calc(100% + var(--given-objects) + var(--given-panel)); }
-/* Nine tracks: Build, its gap, the board, the objects' gap, the objects, the panel's gap, the
-   panel, the Claude column's gap and the Claude column. By default, the laptop pattern, each
+/* Eleven tracks: the window's edge, Build, its gap, the board, the objects' gap, the objects, the
+   panel's gap, the panel, the Claude column's gap, the Claude column and the window's edge; under
+   the head and at the foot a 16px row, so every pane floats 16px from the window's edge and from
+   its neighbours on the page's ground (the look's walk of 2026-12-07). By default, the laptop pattern, each
    side column is its rail, the gaps and the Claude column take nothing, and the Claude column
    is the strip under the board; the bands below widen what the page holds. The page's floor
    holds the head, the board's row at its least, a full timeline and the strip, so a populated
@@ -158,14 +160,15 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-grid { position: relative; display: grid; width: calc(100% - var(--given-objects) - var(--given-panel));
   --head-least: 56px; --board-row-least: 240px;
   height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h));
-  min-height: calc(var(--head-least) + var(--board-row-least) + var(--loop-timeline-h) + var(--loop-strip-h));
+  min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--loop-timeline-h) + var(--loop-strip-h) + var(--gap-w));
   --track-left: var(--rail-w); --track-objects: var(--rail-w); --track-panel: var(--rail-w);
   --gap-track: 0px; --board-least: 0px; --claude-track: 0px;
-  grid-template-columns: var(--track-left) var(--gap-track) minmax(var(--board-least), 1fr) var(--gap-track) var(--track-objects)
-    var(--gap-track) var(--track-panel) var(--gap-track) var(--claude-track);
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: "head head head head head head head head head" "left gl board go objects gp panel gc claude"
-    "left gl timeline go objects gp panel gc claude" "left gl strip go objects gp panel gc claude"; }
+  grid-template-columns: var(--gap-w) var(--track-left) var(--gap-track) minmax(var(--board-least), 1fr) var(--gap-track) var(--track-objects)
+    var(--gap-track) var(--track-panel) var(--gap-track) var(--claude-track) var(--gap-w);
+  grid-template-rows: auto var(--gap-w) minmax(0, 1fr) auto auto var(--gap-w);
+  grid-template-areas: "head head head head head head head head head head head" ". . . . . . . . . . ."
+    ". left gl board go objects gp panel gc claude ." ". left gl timeline go objects gp panel gc claude ."
+    ". left gl strip go objects gp panel gc claude ." ". . . . . . . . . . ."; }
 .loop-grid > * { min-width: 0; min-height: 0; }
 .loop-head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -176,18 +179,33 @@ label { font: var(--type-label); color: var(--dim); }
    widen the column past its frame and clip its boxes' right edges (LoopPage). By default it
    is a drawer: closed, and opened by its rail over the board's edge, covering the board's row
    alone, so the timeline and the strip stay clear of it. */
-.loop-left, .loop-objects, .loop-panel { display: none; grid-template-columns: minmax(0, 1fr); align-content: start; overflow-y: auto;
-  gap: var(--space-3); padding: var(--space-3); background: var(--bg); grid-area: board; z-index: 2; }
-.loop-left { justify-self: start; width: min(var(--loop-left-floor), 85%); border-right: 1px solid var(--line); }
-.loop-objects { justify-self: end; width: min(var(--loop-objects-floor), 85%); border-left: 1px solid var(--line); }
-.loop-panel { justify-self: end; width: min(var(--loop-panel-floor), 85%); border-left: 1px solid var(--line); }
+.loop-left, .loop-objects, .loop-panel { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; grid-area: board; z-index: 2; }
+.loop-left { justify-self: start; width: min(var(--loop-left-floor), 85%); }
+.loop-objects { justify-self: end; width: min(var(--loop-objects-floor), 85%); }
+.loop-panel { justify-self: end; width: min(var(--loop-panel-floor), 85%); }
+/* **A side column is one pane** (the look's walk of 2026-12-07): its header holds its title and
+   its Fold, at least the head's height, on the raised ground with a line under it; its body
+   scrolls on its own and holds the column's boxes as nested cards, 12px apart. No rule stands
+   between columns: the page's ground shows through the 16px between panes. */
+.column-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--head-least); padding: var(--space-2) var(--space-4);
+  background: var(--inset); border-bottom: 1px solid var(--line); }
+.column-head h2 { flex: 1; min-width: 0; margin: 0; font: var(--type-pane-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column-body { overflow-y: auto; min-height: 0; display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); }
+.column-body table { font: var(--type-cell); }
+.column-body table th, .column-body table td { padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
+.column-body table td .note { display: block; }
+.column-body table td .status { white-space: normal; height: auto; min-height: var(--mark-h); padding-block: 3px; border-radius: var(--r-ctl); }
+.column-body table tbody tr:hover { background: var(--inset); }
 .loop-grid:where(:has(.loop-rail.left input:checked)) .loop-left,
 .loop-grid:where(:has(.loop-rail.objects input:checked)) .loop-objects,
 .loop-grid:where(:has(.loop-rail.panel input:checked)) .loop-panel { display: grid; }
 
-/* A column's fold: a plain form at its head, shown where the column stands as a column. */
-.column-fold { display: none; justify-content: flex-end; margin: 0; padding: 0; }
-.column-fold button { height: var(--mark-h); padding: 0 var(--space-3); font: var(--type-caption); }
+/* A column's fold: a plain form at the right end of its pane's header, shown where the column
+   stands as a column; its word is Fold, its name in its label. */
+.column-fold { display: none; margin: 0; padding: 0; }
+.column-fold button { height: var(--mark-h); padding: 0 var(--space-3); border-color: transparent; background: transparent; color: var(--dim); font: var(--type-label); font-weight: 400; }
+.column-fold button:hover { background: var(--panel); color: var(--fg); }
 
 /* A rail: a side column folded, or drawn as its rail by the page's width. 44px and the
    column's height: the word open, a count on an ink badge, the column's name set vertically.
@@ -413,27 +431,29 @@ svg.flow .staged.selected .label, svg.flow .object.selected .id:not(.dim) { font
 
 /* ---- the Loop page's bands (LoopWide; child 3 of 2026-12-04), measured against the page's width
    and what its folds give back, each counting the four 16px gaps:
-   - from 3040px (44 + 1200 + 360 + 480 + 892 + 4 x 16: Build's rail, the board's floor, the
-     objects', the panel's and the Claude column's), the wide grid: the objects and the panel
+   - from 3072px (44 + 1200 + 360 + 480 + 892 + 4 x 16 + 2 x 16: Build's rail, the board's floor,
+     the objects', the panel's and the Claude column's, the four gaps and the window's two
+     edges), the wide grid: the objects and the panel
      as kept, each between its floor and its kept width or folded to its rail, the board the
      rest and never under 1200px, and the Claude column at full height;
-   - from 3356px (360 in Build's rail's place), Build as kept too; under it, Build is its rail
+   - from 3388px (360 in Build's rail's place), Build as kept too; under it, Build is its rail
      by width, opening over the board's edge, and nothing is kept;
-   - under 3040px, the laptop pattern: each side column its rail and a drawer over the
+   - under 3072px, the laptop pattern: each side column its rail and a drawer over the
      board's edge, the Claude column the strip under the board.
-   With the objects folded the wide grid starts at 2724px, with the panel folded at 2604px,
-   with both at 2288px. The width goes to more columns, never to longer lines. ---- */
-@container fit (min-width: 3040px) {
+   With the objects folded the wide grid starts at 2756px, with the panel folded at 2636px,
+   with both at 2320px. The width goes to more columns, never to longer lines. ---- */
+@container fit (min-width: 3072px) {
   .loop-grid { --gap-track: var(--gap-w); --board-least: var(--board-floor); --claude-track: minmax(var(--claude-floor), var(--claude-w));
     --track-objects: minmax(var(--loop-objects-floor), var(--loop-objects-w)); --track-panel: minmax(var(--loop-panel-floor), var(--loop-panel-w));
-    grid-template-rows: auto minmax(0, 1fr) auto; min-height: calc(var(--head-least) + var(--board-row-least) + var(--loop-timeline-h)); }
+    grid-template-rows: auto var(--gap-w) minmax(0, 1fr) auto 0px var(--gap-w);
+    min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--loop-timeline-h) + var(--gap-w)); }
   .loop-gap { display: block; }
-  .loop-strip { grid-area: claude; height: auto; border-top: 0; border-left: 1px solid var(--line); }
+  .loop-strip { grid-area: claude; height: auto; border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
   .loop-strip .strip-log pre { font: var(--type-terminal); }
   .loop-objects, .loop-panel { display: grid; width: auto; justify-self: stretch; z-index: auto; }
   .loop-objects { grid-area: objects; }
   .loop-panel { grid-area: panel; }
-  .loop-objects > .column-fold, .loop-panel > .column-fold { display: flex; }
+  .loop-objects .column-fold, .loop-panel .column-fold { display: flex; }
   .loop-rail.objects, .loop-rail.panel { display: none; }
   .loop-rail.objects .rail-open, .loop-rail.panel .rail-open { display: flex; }
   .loop-rail.objects .rail-drawer, .loop-rail.panel .rail-drawer { display: none; }
@@ -442,11 +462,11 @@ svg.flow .staged.selected .label, svg.flow .object.selected .id:not(.dim) { font
   .fold-objects .loop-objects, .fold-panel .loop-panel { display: none; }
   .fold-objects .loop-rail.objects, .fold-panel .loop-rail.panel { display: flex; }
 }
-@container fit (min-width: 3356px) {
+@container fit (min-width: 3388px) {
   .loop-grid { --track-left: minmax(var(--loop-left-floor), var(--loop-left-w)); }
   .loop-gap.gl { visibility: visible; }
   .loop-left { display: grid; grid-area: left; width: auto; justify-self: stretch; z-index: auto; }
-  .loop-left > .column-fold { display: flex; }
+  .loop-left .column-fold { display: flex; }
   .loop-rail.left { display: none; }
   .loop-rail.left .rail-open { display: flex; }
   .loop-rail.left .rail-drawer { display: none; }
@@ -463,7 +483,8 @@ svg.flow .staged.selected .label, svg.flow .object.selected .id:not(.dim) { font
     grid-template-areas: "head" "left" "board" "timeline" "strip" "objects" "panel";
     grid-template-rows: auto auto minmax(360px, 60vh) auto auto auto auto; }
   .loop-grid > .loop-left, .loop-grid > .loop-objects, .loop-grid > .loop-panel { display: grid; width: auto; justify-self: stretch; z-index: auto;
-    overflow-y: visible; border-left: 0; border-right: 0; }
+    overflow: visible; }
+  .loop-grid > * > .column-body { overflow-y: visible; }
   .loop-grid > .loop-left { grid-area: left; }
   .loop-grid > .loop-objects { grid-area: objects; }
   .loop-grid > .loop-panel { grid-area: panel; }

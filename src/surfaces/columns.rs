@@ -250,8 +250,9 @@ pub fn back_to(back: Option<&str>) -> String {
 pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
     // A width named `panel`, the column Details replaced at the same
     // floor, is Details'; one named `objects`, whose floor Details does not
-    // share, is passed over, so a script from before Details is never
-    // refused.
+    // share, is passed over where it is a number, so a script from before
+    // Details is not refused for it, and refused where it is not, as any
+    // width.
     if !matches!(ask.objects.as_deref(), None | Some("")) {
         ask.objects.as_deref()?.parse::<u32>().ok()?;
     }
@@ -417,8 +418,9 @@ mod tests {
     /// of 2026-12-07, the objects column and the panel become Details): a
     /// kept panel's width and fold are Details', a kept objects column's
     /// width and fold are passed over, and a write from a page or a script
-    /// from before Details, naming `objects` or `panel`, folds, opens,
-    /// resizes or resets Details and is never refused.
+    /// from before Details folds, opens or resets Details by either word,
+    /// and resizes it by `panel`; a width named `objects` leaves Details as
+    /// it was where it is a number and is refused where it is not.
     ///
     /// Perturbation: drop the two old words from `side`, and `fold=panel` is
     /// refused.
@@ -661,8 +663,9 @@ mod tests {
     /// the head, a timeline at its 240px cap and the 260px strip left the
     /// board's row 6px, and the drawers opened over it no taller). In the
     /// laptop pattern the floor is the head, the board's row at its least,
-    /// the timeline's cap and the strip; in the wide band, where the strip
-    /// is a column, the head, the board's row and the timeline. With the
+    /// the timeline's cap, the strip and the window's two 16px edge rows; in
+    /// the wide band, where the strip is a column, the head, the board's
+    /// row, the timeline and the two edge rows. With the
     /// head at its least, the board's row keeps 240px at the floor.
     ///
     /// Perturbation (measured 2026-12-05): put back `min-height: 560px`,

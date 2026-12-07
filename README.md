@@ -98,9 +98,9 @@ column's body scrolls on its own, so with every box open you can still reach its
   no person. Without script, the Fold and open buttons still work and the gaps stand
   still.
 
-The page draws as many columns as its width holds. A folded column gives its width back:
-a folded Details 436px. The widths below are the page's own width plus what the folds
-give back.
+The page draws as many columns as its width holds. A folded Details gives back 436px,
+its 480px floor less the 44px rail. The widths below are the page's own width plus what
+a folded Details gives back.
 
 | Width | What the page draws |
 |---|---|

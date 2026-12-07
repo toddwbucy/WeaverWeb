@@ -1232,8 +1232,8 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
 /// selection kept, and whose drawer opens it over the board's edge; and
 /// each of the three gaps is a focusable separator naming the column it
 /// resizes. With no cookie the page carries no fold. A cookie kept from
-/// before Details, its objects column and panel folded, draws Details
-/// folded.
+/// before Details with its panel folded draws Details folded (its objects
+/// column's fold, also kept there, draws nothing).
 ///
 /// Perturbation: draw the page's class without the kept folds, and the
 /// page asked with both folded draws none.

@@ -22,8 +22,8 @@ one button. A disabled verb gives its reason in one short line.
    - An object goes in only when its latest version passed its test.
    - An object whose latest card was written for version 1 of the loop contract is left
      out, passed or not, since Assemble refuses that card.
-   - The objects table and each object's panel tell you which objects are left out and
-     why.
+   - The objects list in Details and each object's card tell you which objects are left
+     out and why.
    - Assemble is for a person holding operator on the agent.
 2. **Apply** installs the saved version on the appliance. It does not change a running
    agent until Reload. It asks admin-con for `install-loop` and is offered only when your

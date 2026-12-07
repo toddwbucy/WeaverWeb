@@ -37,8 +37,10 @@ pub(crate) struct Turns {
     next_run: Arc<AtomicU64>,
     pub(crate) refuse_continued: Arc<Mutex<bool>>,
     runs: Arc<Mutex<Runs>>,
-    /// The mode `credential_status` answers.
-    pub(crate) tools: Arc<Mutex<&'static str>>,
+    /// The modes the fake service's config admits.
+    pub(crate) modes: Arc<Mutex<Vec<&'static str>>>,
+    /// The provenance a send's answer carries, where set.
+    pub(crate) provenance: Arc<Mutex<Option<serde_json::Value>>>,
     /// The files an ended run lists.
     pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
     /// While set, a run past its first event answers running, with none.
@@ -60,7 +62,8 @@ impl Turns {
             next_run: Arc::new(AtomicU64::new(1)),
             refuse_continued: Arc::new(Mutex::new(false)),
             runs: Arc::new(Mutex::new(Runs::Kept)),
-            tools: Arc::new(Mutex::new("contained")),
+            modes: Arc::new(Mutex::new(vec!["app"])),
+            provenance: Arc::new(Mutex::new(None)),
             files: Arc::new(Mutex::new(vec!["put_turn.py"])),
             hold: Arc::new(Mutex::new(false)),
             asked: Arc::new(Mutex::new(Vec::new())),
@@ -71,12 +74,21 @@ impl Turns {
         let ask: serde_json::Value = serde_json::from_str(line).unwrap();
         match ask["ask"].as_str().unwrap() {
             "send" => {
+                let mode = ask["mode"].as_str().unwrap_or("app");
+                if !self.modes.lock().unwrap().contains(&mode) {
+                    return json!({"refused": {"word": "mode_not_admitted", "message": "not admitted"}}).to_string();
+                }
                 if ask["continues"] == true && *self.refuse_continued.lock().unwrap() {
                     return json!({"refused": {"word": "session_lost", "message": "gone"}})
                         .to_string();
                 }
                 let run = format!("cr-{:016x}", self.next_run.fetch_add(1, Ordering::SeqCst));
-                json!({"sent": {"run": run}}).to_string()
+                match self.provenance.lock().unwrap().clone() {
+                    Some(provenance) => {
+                        json!({"sent": {"run": run, "provenance": provenance}}).to_string()
+                    }
+                    None => json!({"sent": {"run": run}}).to_string(),
+                }
             }
             "run" => {
                 let run = ask["run"].as_str().unwrap();
@@ -120,8 +132,26 @@ impl Turns {
                 }})
                 .to_string()
             }
+            "memory" => {
+                let agent = if ask["agent"].is_string() {
+                    json!([
+                        {"name": "MEMORY.md", "bytes": 21, "sha256": "c".repeat(64), "text": "<b>kept</b> for karl"},
+                        {"name": "linked.md", "bytes": 9, "sha256": null, "text": null}
+                    ])
+                } else {
+                    json!([])
+                };
+                json!({"memory": {
+                    "shared": {"name": "CLAUDE.md", "bytes": 6, "sha256": "e".repeat(64), "text": "Shared"},
+                    "agent": agent,
+                    "shared_sha256": "e".repeat(64),
+                    "agent_sha256": if ask["agent"].is_string() { json!("d".repeat(64)) } else { json!(null) },
+                    "cut": false,
+                }})
+                .to_string()
+            }
             "credential_status" => json!({"credential": {
-                "state": "not_set", "tools": *self.tools.lock().unwrap(),
+                "state": "not_set", "modes": *self.modes.lock().unwrap(),
             }})
             .to_string(),
             _ => json!({"missing": {"missing": []}}).to_string(),

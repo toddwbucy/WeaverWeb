@@ -112,6 +112,12 @@ pub enum Refusal {
     NoSuchModel,
     /// The repository holds no such choice at the commit (Spec 6.2).
     NoSuchChoice,
+    /// No version of the app prompt of that number stands (Spec 2.16).
+    NoSuchAppPrompt,
+    /// The write would leave the app prompt in use as it stands (Spec 2.16).
+    AppPromptUnchanged,
+    /// The switch would leave Claude Code's mode as it stands (Spec 2.16).
+    ModeUnchanged,
     /// The choice is offered no pick, for the reason given (Spec 6.2).
     Unpickable(String),
     /// The setup is confirmed, and a confirmed setup never changes (Spec
@@ -274,6 +280,15 @@ impl std::fmt::Display for Refusal {
             Refusal::NoSuchModel => write!(
                 f,
                 "Hugging Face holds no such repository at that revision, or none the account may see"
+            ),
+            Refusal::NoSuchAppPrompt => write!(f, "no such version of the app prompt"),
+            Refusal::AppPromptUnchanged => write!(
+                f,
+                "the app prompt in use is already this text, so nothing was saved"
+            ),
+            Refusal::ModeUnchanged => write!(
+                f,
+                "Claude Code is already in that mode, so nothing was switched"
             ),
             Refusal::NoSuchChoice => {
                 write!(f, "the repository holds no such choice at that commit")

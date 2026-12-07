@@ -44,24 +44,82 @@ pub struct ClaudeConfig {
     /// The model the key's token count names.
     #[serde(default = "check_model")]
     pub check_model: String,
-    /// **Claude Code's tools** (Spec 8.4): contained where the member is
-    /// absent, so a release ships contained.
+    /// **The modes this service admits** (Spec 2.16, 8.4): app alone where
+    /// the member is absent, so an install runs app whatever the console's
+    /// switch says; `["app", "development"]` admits development too. The
+    /// console's switch chooses among them; a send naming a mode not
+    /// admitted is refused.
+    #[serde(default = "app_only")]
+    pub modes: Vec<Mode>,
+    /// **The read-only copies of the project's source** (Spec 2.16, 8.4),
+    /// each named and absolute, at most [`SOURCES_BOUND`], none where the
+    /// member is absent. A development run is given each to read and denied
+    /// every write to it; each holds `COMMIT` at its root, the commit it
+    /// was taken from, read at each send. App runs are given none.
     #[serde(default)]
-    pub tools: Tools,
+    pub sources: Vec<Source>,
 }
 
-/// **Claude Code's tools, by the config's `tools` member** (Spec 8.4).
-/// Both modes run under the same unit and the same walls; they differ in
-/// the run's two tool arguments alone ([`super::run::run_args`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// **The most source copies a config names.**
+pub const SOURCES_BOUND: usize = 8;
+
+/// **One source copy**: its name, as the turn's record says it, and its
+/// folder, absolute.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// Whether `name` is a source's name: a letter, then letters, digits, `_`
+/// and `-`, at most 64.
+pub fn is_source_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && b[0].is_ascii_alphabetic()
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+}
+
+/// **Claude Code's mode** (Spec 2.16, 8.4), chosen on the console's switch
+/// and admitted by the config's `modes`. Both run under the same unit and
+/// the same walls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Tools {
-    /// Reading and writing files, writes under the working folder alone.
+pub enum Mode {
+    /// The application an operator gets: safe mode, reading, searching and
+    /// writing files under the working folder alone, no memory.
     #[default]
-    Contained,
-    /// Claude Code's built-in tools, on an explicit allowed list that holds
-    /// commands, search and the task list, and never WebFetch.
+    App,
+    /// The development deployment: Claude Code's full built-in tools, its
+    /// memory, no safe mode, every call allowed but the denials, with the
+    /// operating system as the boundary.
     Development,
+}
+
+impl Mode {
+    /// The mode's word, as the store, the asks and the pages say it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::App => "app",
+            Mode::Development => "development",
+        }
+    }
+
+    /// The mode a word names, or none.
+    pub fn of(word: &str) -> Option<Mode> {
+        match word {
+            "app" => Some(Mode::App),
+            "development" => Some(Mode::Development),
+            _ => None,
+        }
+    }
+}
+
+fn app_only() -> Vec<Mode> {
+    vec![Mode::App]
 }
 
 fn api_base() -> String {
@@ -99,6 +157,11 @@ pub(crate) fn read_owned(path: &Path, own: u32) -> anyhow::Result<String> {
 }
 
 impl ClaudeConfig {
+    /// Whether the config admits `mode`.
+    pub fn admits(&self, mode: Mode) -> bool {
+        self.modes.contains(&mode)
+    }
+
     /// **The config at `path`**, read without following a link, a regular
     /// file owned by root or this process's effective uid that no group or
     /// other may write, of at most 64 KiB.
@@ -137,6 +200,57 @@ impl ClaudeConfig {
             "`check_model` is a model's name: letters, digits, `-`, `.` and `_`"
         );
         self.api_base_url()?;
+        anyhow::ensure!(
+            self.modes.contains(&Mode::App),
+            "`modes` admits app, which a fresh install runs"
+        );
+        anyhow::ensure!(
+            self.modes.len() <= 2 && !(self.modes.len() == 2 && self.modes[0] == self.modes[1]),
+            "`modes` names each mode once"
+        );
+        anyhow::ensure!(
+            self.sources.len() <= SOURCES_BOUND,
+            "`sources` names at most {SOURCES_BOUND} copies"
+        );
+        for (n, source) in self.sources.iter().enumerate() {
+            anyhow::ensure!(
+                is_source_name(&source.name),
+                "a source's name is a letter, then letters, digits, `_` and `-`, at most 64"
+            );
+            anyhow::ensure!(
+                !self.sources[..n].iter().any(|s| s.name == source.name),
+                "a source's name is named once"
+            );
+            anyhow::ensure!(
+                source.path.is_absolute() && source.path.to_str().is_some(),
+                "a source's path is absolute and UTF-8"
+            );
+            anyhow::ensure!(
+                source.path.components().all(|c| matches!(
+                    c,
+                    std::path::Component::RootDir | std::path::Component::Normal(_)
+                )),
+                "a source's path holds no `.` or `..`"
+            );
+            // **Compared as the folders they resolve to**, where they stand:
+            // a drafts folder named through `..` or a link is the folder it
+            // names, and a copy is apart from it only where their resolved
+            // paths are. A path that does not stand yet is compared as
+            // written.
+            let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
+            let copy = resolved(&source.path);
+            for (writable, why) in [(&self.drafts, "drafts"), (&self.state, "state")] {
+                for (copy, writable) in [
+                    (source.path.clone(), writable.clone()),
+                    (copy.clone(), resolved(writable)),
+                ] {
+                    anyhow::ensure!(
+                        !copy.starts_with(&writable) && !writable.starts_with(&copy),
+                        "a source's path is neither within the {why} folder nor holds it"
+                    );
+                }
+            }
+        }
         Ok(())
     }
 

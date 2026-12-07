@@ -81,7 +81,8 @@ prompt's SHA-256 and its length.
 ### The columns
 
 Build and Details are side columns. The board and the Claude column are not. Each
-column's body scrolls on its own, so with every box open you can still reach its foot.
+column's body scrolls on its own, and each open box keeps its full height, so with every box
+open you can still reach every box's foot.
 
 - **Folding.** Each side column folds whole to a 44px rail, using its Fold button at its
   top. The rail shows the word open, a count and the column's name. Its button opens

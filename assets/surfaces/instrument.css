@@ -413,11 +413,14 @@ label { font: var(--type-label); color: var(--dim); }
 /* **A side column is one pane** (the look's walk of 2026-12-07): its header holds its title and
    its Fold, at least the head's height, on the raised ground with a line under it; its body
    scrolls on its own and holds the column's boxes as nested cards, 12px apart. No rule stands
-   between columns: the page's ground shows through the 16px between panes. */
+   between columns: the page's ground shows through the 16px between panes. A card clips, so it
+   is a scroll container whose automatic least height is 0: in `auto` rows the body's height
+   squeezed every open card and left the body nothing to scroll (walk 2, 2026-12-07). Its rows
+   are as tall as their cards. */
 .column-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--head-least); padding: var(--space-2) var(--space-4);
   background: var(--inset); border-bottom: 1px solid var(--line); }
 .column-head h2 { flex: 1; min-width: 0; margin: 0; font: var(--type-pane-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.column-body { overflow-y: auto; min-height: 0; display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); }
+.column-body { overflow-y: auto; min-height: 0; display: grid; grid-auto-rows: max-content; align-content: start; gap: var(--space-3); padding: var(--space-4); }
 .column-body table { font: var(--type-cell); }
 .column-body table th, .column-body table td { padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .column-body table td .note { display: block; }

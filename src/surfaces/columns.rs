@@ -900,8 +900,17 @@ mod tests {
     /// full height. So with every card open, at any window height, the
     /// foot of each panel is reached by its own scroll.
     ///
+    /// A body's rows are as tall as their cards (walk 2, 2026-12-07: the
+    /// Build column still clipped every open card). A card clips, which
+    /// makes it a scroll container, and a grid item that is one has an
+    /// automatic least height of 0: in `auto` rows the body's own height
+    /// squeezed the cards, each clipped its foot, and the body never
+    /// overflowed, so its scroll had nothing to scroll. Both side columns
+    /// hold their cards in a `.column-body`, and no band sizes its rows
+    /// otherwise.
+    ///
     /// Perturbation: take `overflow-y: auto` off `.column-body`, and it
-    /// fails.
+    /// fails; take `grid-auto-rows: max-content` off it, and it fails.
     #[test]
     fn every_panel_scrolls_its_own_body() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -930,6 +939,24 @@ mod tests {
         assert_eq!(top(pane, "overflow").as_deref(), Some("hidden"));
         assert_eq!(top(".column-body", "overflow-y").as_deref(), Some("auto"));
         assert_eq!(top(".column-body", "min-height").as_deref(), Some("0"));
+        let card = top(".loop-box", "overflow");
+        let squeezable = !matches!(card.as_deref(), None | Some("visible") | Some("clip"));
+        assert!(
+            !squeezable || top(".column-body", "grid-auto-rows").as_deref() == Some("max-content"),
+            "a card with overflow {card:?} squeezes in `auto` rows: the body's rows are max-content"
+        );
+        let page = include_str!("templates/agent_board.html");
+        for side in [
+            "<aside class=\"loop-left\"",
+            "<aside class=\"loop-details\"",
+        ] {
+            let at = page.find(side).expect(side);
+            let aside = &page[at..at + page[at..].find("</aside>").expect("its end")];
+            assert!(
+                aside.contains("<div class=\"column-body\">"),
+                "{side} holds a body"
+            );
+        }
         assert_eq!(top(".loop-strip", "display").as_deref(), Some("flex"));
         assert_eq!(
             top(".loop-strip", "flex-direction").as_deref(),
@@ -947,6 +974,12 @@ mod tests {
                     && (selector.contains("column-body")
                         || targets(selector, ".loop-left")
                         || targets(selector, ".loop-details"));
+                let rows = (key == "grid-auto-rows" || key == "grid-template-rows")
+                    && selector.contains("column-body");
+                assert!(
+                    !rows || value == "max-content",
+                    "`{selector}` in `{context}` sets {key}: {value}"
+                );
                 let unbounds = key == "height"
                     && value == "auto"
                     && targets(selector, ".loop-grid")

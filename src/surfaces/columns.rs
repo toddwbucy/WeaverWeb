@@ -3,13 +3,13 @@
 //! conforms: web-an-open-side-column-fills-its-track
 //!
 //! **The Loop page's columns, kept between visits** (Spec 6.3; the unified
-//! design's LoopWide, child 3 of 2026-12-04). Each side column, Build, the
-//! objects and the panel, folds whole to its rail and resizes by the gap
-//! beside it, and the Claude column resizes and never folds. Their widths
-//! and folds are kept per browser in one cookie of their own, and **the
-//! server draws them**: `GET /loop/columns.css` answers the cookie as four
-//! custom properties on the layout grid, `--loop-left-w`,
-//! `--loop-objects-w`, `--loop-panel-w` and `--claude-w`, which the Loop page
+//! design's LoopWide, child 3 of 2026-12-04). Each side column, Build and
+//! Details, folds whole to its rail and resizes by the gap beside it, and
+//! the Claude column resizes and never folds. Their widths and folds are
+//! kept per browser in one cookie of their own, and **the server draws
+//! them**: `GET /loop/columns.css` answers the cookie as three custom
+//! properties on the layout grid, `--loop-left-w`, `--loop-details-w` and
+//! `--claude-w`, which the Loop page
 //! links after the stylesheet, and the page itself is drawn with the folds'
 //! classes. The templates carry no `style` attribute, so a width reaches the
 //! page as a stylesheet's rule, never as markup.
@@ -36,31 +36,33 @@ const ATTRIBUTES: &str = "Secure; HttpOnly; SameSite=Strict; Path=/";
 const KEPT_SECS: u64 = 365 * 24 * 60 * 60;
 
 /// **Each resizable column's floor and ceiling**, in px. The floors are the
-/// design's: Build and the objects at least 360px, the panel its 480px (the
-/// Planner's note of 2026-12-04 after Todd's walk), and the Claude column
+/// design's: Build at least 360px, Details 480px (the panel's floor, the
+/// Planner's note of 2026-12-04 after Todd's walk; Details took the objects
+/// column's and the panel's place on his walk of 2026-12-07), and the Claude column
 /// 892px, below which its 80 characters break. The ceilings keep a stored
 /// width sane; a text column's lines stay under 760px whatever its width,
 /// the rest becoming margin.
 pub const LEFT: (u32, u32) = (360, 960);
-pub const OBJECTS: (u32, u32) = (360, 960);
-pub const PANEL: (u32, u32) = (480, 1200);
+pub const DETAILS: (u32, u32) = (480, 1200);
 pub const CLAUDE: (u32, u32) = (892, 1600);
 
 /// **The side columns**, each folding whole to its rail (Todd's walk of
 /// 2026-12-04, "the columns themselves are supposed to fold"): the word a
 /// write names it by and its fold's cookie member. The board and the
-/// Claude column never fold.
-pub const SIDES: [(&str, &str); 3] = [("left", "fl"), ("objects", "fo"), ("panel", "fp")];
+/// Claude column never fold. **Details keeps the panel's member**, `fp`,
+/// and its width the panel's letter, `p`, so a browser's kept panel reads
+/// as Details; the objects column's `fo` and `o<px>`, from before Details,
+/// are passed over as any member this module does not know.
+pub const SIDES: [(&str, &str); 2] = [("left", "fl"), ("details", "fp")];
 
 /// **A browser's columns**: each stored width, or none for the default,
 /// and whether each side column is folded to its rail, in [`SIDES`]' order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Columns {
     pub left: Option<u32>,
-    pub objects: Option<u32>,
-    pub panel: Option<u32>,
+    pub details: Option<u32>,
     pub claude: Option<u32>,
-    pub folds: [bool; 3],
+    pub folds: [bool; 2],
 }
 
 /// A width held to its column's floor and ceiling.
@@ -68,8 +70,14 @@ fn clamped(width: u32, (floor, ceiling): (u32, u32)) -> u32 {
     width.clamp(floor, ceiling)
 }
 
-/// The side column a word names, by its place in [`SIDES`].
+/// The side column a word names, by its place in [`SIDES`]: `objects` and
+/// `panel`, the two columns Details replaced, name Details, so a page or a
+/// script from before it folds and opens Details.
 fn side(word: &str) -> Option<usize> {
+    let word = match word {
+        "objects" | "panel" => "details",
+        word => word,
+    };
     SIDES.iter().position(|(name, _)| *name == word)
 }
 
@@ -79,11 +87,10 @@ type Width = (char, &'static str, (u32, u32), Option<u32>);
 
 impl Columns {
     /// Each width's cookie letter, custom property, bounds and value.
-    fn widths(&self) -> [Width; 4] {
+    fn widths(&self) -> [Width; 3] {
         [
             ('l', "--loop-left-w", LEFT, self.left),
-            ('o', "--loop-objects-w", OBJECTS, self.objects),
-            ('p', "--loop-panel-w", PANEL, self.panel),
+            ('p', "--loop-details-w", DETAILS, self.details),
             ('c', "--claude-w", CLAUDE, self.claude),
         ]
     }
@@ -92,8 +99,7 @@ impl Columns {
     fn width_mut(&mut self, letter: char) -> &mut Option<u32> {
         match letter {
             'l' => &mut self.left,
-            'o' => &mut self.objects,
-            'p' => &mut self.panel,
+            'p' => &mut self.details,
             _ => &mut self.claude,
         }
     }
@@ -198,6 +204,8 @@ pub struct ColumnsAsk {
     #[serde(default)]
     left: Option<String>,
     #[serde(default)]
+    details: Option<String>,
+    #[serde(default)]
     objects: Option<String>,
     #[serde(default)]
     panel: Option<String>,
@@ -214,7 +222,8 @@ pub struct ColumnsAsk {
 }
 
 /// What the write refuses, in words.
-pub const REFUSED: &str = "a column's write is a width in px, fold or open left, objects or panel, or reset a column or all";
+pub const REFUSED: &str =
+    "a column's write is a width in px, fold or open left or details, or reset a column or all";
 
 /// **The Loop page a form goes back to**: `/agents/<ag->/loop` with an
 /// optional query of plain members, else `/agents`, so the write never
@@ -239,10 +248,17 @@ pub fn back_to(back: Option<&str>) -> String {
 /// The change one write asks, applied to the kept columns, or `None` where
 /// any member is not one this module takes.
 pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
+    // A width named `panel`, the column Details replaced at the same
+    // floor, is Details'; one named `objects`, whose floor Details does not
+    // share, is passed over, so a script from before Details is never
+    // refused.
+    if !matches!(ask.objects.as_deref(), None | Some("")) {
+        ask.objects.as_deref()?.parse::<u32>().ok()?;
+    }
     for (value, letter, bounds) in [
         (&ask.left, 'l', LEFT),
-        (&ask.objects, 'o', OBJECTS),
-        (&ask.panel, 'p', PANEL),
+        (&ask.panel, 'p', DETAILS),
+        (&ask.details, 'p', DETAILS),
         (&ask.claude, 'c', CLAUDE),
     ] {
         match value.as_deref() {
@@ -262,8 +278,7 @@ pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
         Some(word) => {
             let letter = match word {
                 "left" => 'l',
-                "objects" => 'o',
-                "panel" => 'p',
+                "details" | "objects" | "panel" => 'p',
                 "claude" => 'c',
                 _ => return None,
             };
@@ -310,6 +325,7 @@ mod tests {
             let value = Some(value.to_owned());
             match name {
                 "left" => ask.left = value,
+                "details" => ask.details = value,
                 "objects" => ask.objects = value,
                 "panel" => ask.panel = value,
                 "claude" => ask.claude = value,
@@ -339,25 +355,24 @@ mod tests {
     #[test]
     fn the_cookie_is_read_within_each_columns_bounds() {
         let c = kept(&headers(&format!(
-            "other=1; {COOKIE}=l10.o9999.p500.c900.fo.fp.x5.lz.fr; more=2"
+            "other=1; {COOKIE}=l10.p500.c900.fp.x5.lz.fr; more=2"
         )));
         assert_eq!(
             c,
             Columns {
                 left: Some(LEFT.0),
-                objects: Some(OBJECTS.1),
-                panel: Some(500),
+                details: Some(500),
                 claude: Some(900),
-                folds: [false, true, true],
+                folds: [false, true],
             }
         );
-        assert_eq!(c.written(), "l360.o960.p500.c900.fo.fp");
+        assert_eq!(c.written(), "l360.p500.c900.fp");
         assert_eq!(Columns::read(&c.written()), c);
         assert_eq!(kept(&headers("other=1")), Columns::default());
-        assert_eq!(c.classes(), " fold-objects fold-panel");
+        assert_eq!(c.classes(), " fold-details");
         assert_eq!(
             c.stylesheet(),
-            "/* The Loop page's columns as this browser keeps them (surfaces::columns). */\n.loop-grid { --loop-left-w: 360px; --loop-objects-w: 960px; --loop-panel-w: 500px; --claude-w: 900px; }\n"
+            "/* The Loop page's columns as this browser keeps them (surfaces::columns). */\n.loop-grid { --loop-left-w: 360px; --loop-details-w: 500px; --claude-w: 900px; }\n"
         );
         assert_eq!(
             Columns::default().stylesheet().lines().nth(1),
@@ -375,26 +390,17 @@ mod tests {
     fn a_write_applies_one_change_and_refuses_any_other() {
         let ask = asked;
         let base = Columns::default();
-        let c = applied(
-            base.clone(),
-            &ask("left=500&objects=100&panel=2000&claude="),
-        )
-        .unwrap();
-        assert_eq!(
-            (c.left, c.objects, c.panel, c.claude),
-            (Some(500), Some(360), Some(1200), None)
-        );
+        let c = applied(base.clone(), &ask("left=500&details=2000&claude=")).unwrap();
+        assert_eq!((c.left, c.details, c.claude), (Some(500), Some(1200), None));
         let c = applied(c, &ask("fold=left")).unwrap();
-        assert_eq!(c.folds, [true, false, false]);
-        let c = applied(c, &ask("open=left&fold=objects")).unwrap();
-        assert_eq!(c.folds, [false, true, false]);
-        let c = applied(c, &ask("fold=panel")).unwrap();
-        assert_eq!(c.folds, [false, true, true]);
-        assert_eq!(c.classes(), " fold-objects fold-panel");
+        assert_eq!(c.folds, [true, false]);
+        let c = applied(c, &ask("open=left&fold=details")).unwrap();
+        assert_eq!(c.folds, [false, true]);
+        assert_eq!(c.classes(), " fold-details");
         let c = applied(c, &ask("reset=left")).unwrap();
         assert_eq!(c.left, None);
-        let c = applied(c, &ask("reset=panel")).unwrap();
-        assert_eq!(c.panel, None);
+        let c = applied(c, &ask("reset=details")).unwrap();
+        assert_eq!(c.details, None);
         assert_eq!(applied(c, &ask("reset=all")).unwrap(), base);
         for refused in [
             "left=wide",
@@ -405,6 +411,58 @@ mod tests {
         ] {
             assert!(applied(base.clone(), &ask(refused)).is_none(), "{refused}");
         }
+    }
+
+    /// **A browser's columns from before Details still read** (Todd's walk
+    /// of 2026-12-07, the objects column and the panel become Details): a
+    /// kept panel's width and fold are Details', a kept objects column's
+    /// width and fold are passed over, and a write from a page or a script
+    /// from before Details, naming `objects` or `panel`, folds, opens,
+    /// resizes or resets Details and is never refused.
+    ///
+    /// Perturbation: drop the two old words from `side`, and `fold=panel` is
+    /// refused.
+    #[test]
+    fn a_browsers_columns_from_before_details_still_read() {
+        let c = Columns::read("l400.o700.p600.c900.fo.fp");
+        assert_eq!(
+            c,
+            Columns {
+                left: Some(400),
+                details: Some(600),
+                claude: Some(900),
+                folds: [false, true],
+            }
+        );
+        assert_eq!(c.written(), "l400.p600.c900.fp");
+        assert_eq!(Columns::read("fo").folds, [false, false]);
+        let ask = asked;
+        let base = Columns::default();
+        assert_eq!(
+            applied(base.clone(), &ask("fold=panel")).unwrap().folds,
+            [false, true]
+        );
+        assert_eq!(
+            applied(base.clone(), &ask("fold=objects")).unwrap().folds,
+            [false, true]
+        );
+        let folded = applied(base.clone(), &ask("fold=details")).unwrap();
+        assert_eq!(
+            applied(folded.clone(), &ask("open=objects")).unwrap().folds,
+            [false, false]
+        );
+        assert_eq!(
+            applied(folded, &ask("open=panel")).unwrap().folds,
+            [false, false]
+        );
+        assert_eq!(
+            applied(base.clone(), &ask("panel=700")).unwrap().details,
+            Some(700)
+        );
+        assert_eq!(applied(base.clone(), &ask("objects=700")).unwrap(), base);
+        let kept = applied(base.clone(), &ask("details=700")).unwrap();
+        assert_eq!(applied(kept, &ask("reset=objects")).unwrap(), base);
+        assert!(applied(base, &ask("objects=wide")).is_none());
     }
 
     /// **A form goes back to a Loop page alone**: an agent's Loop page,
@@ -515,8 +573,7 @@ mod tests {
     /// own element.
     ///
     /// Perturbation: take `justify-self: stretch` out of the wide grid's
-    /// rule for the objects and the panel, and the objects in the 3072px
-    /// band are named.
+    /// rule for Details, and Details in the 2696px band is named.
     #[test]
     fn an_open_side_column_fills_its_track() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -530,11 +587,7 @@ mod tests {
                 .map(|(_, v)| v.clone())
         };
         let mut placed = 0;
-        for (class, track) in [
-            (".loop-left", "left"),
-            (".loop-objects", "objects"),
-            (".loop-panel", "panel"),
-        ] {
+        for (class, track) in [(".loop-left", "left"), (".loop-details", "details")] {
             for (context, selector, decls) in &all {
                 if !targets(selector, class) {
                     continue;
@@ -567,9 +620,8 @@ mod tests {
                 }
             }
         }
-        // Build in its band, the objects and the panel in theirs, and all
-        // three at 760px.
-        assert_eq!(placed, 6, "the side columns placed in their own tracks");
+        // Build in its band, Details in its own, and both at 760px.
+        assert_eq!(placed, 4, "the side columns placed in their own tracks");
     }
 
     /// **A folded column's open control fills its rail** (#339's review,
@@ -670,7 +722,7 @@ mod tests {
             "the board's row at the laptop floor"
         );
         let wide = floor(
-            decl("@container fit (min-width: 3072px)", "min-height")
+            decl("@container fit (min-width: 2696px)", "min-height")
                 .last()
                 .expect("the wide floor"),
         );
@@ -693,38 +745,33 @@ mod tests {
 
     /// **The bands count the gaps, and the floors are one set** (the
     /// Planner's notes of 2026-12-04): the wide grid starts where Build's
-    /// rail, the board's floor, the objects', the panel's and the Claude
-    /// column's fit with the four 16px gaps and the window's two 16px edges
-    /// (the look's walk of 2026-12-07), and Build stands as a column
-    /// where its floor fits in its rail's place; both are measured against
-    /// the page's width and what a folded objects column (its floor less
-    /// the rail) and a folded panel give back, so a fold lowers each band
-    /// by what it gave. The stylesheet's queries name exactly those widths,
+    /// rail, the board's floor, Details' and the Claude column's fit with
+    /// the three 16px gaps and the window's two 16px edges (the look's walks
+    /// of 2026-12-07), and Build stands as a column where its floor fits in
+    /// its rail's place; both are measured against the page's width and
+    /// what a folded Details (its floor less the rail) gives back, so a fold
+    /// lowers each band by what it gave. The stylesheet's queries name exactly those widths,
     /// its floors are this module's, and `columns.js` holds the same
     /// floors and ceilings, the board's floor and the 16px step.
     ///
-    /// Perturbation: start the wide grid at 3040px, as before the window's
-    /// edges, and the stylesheet names no band at 3072px.
+    /// Perturbation: start the wide grid at 3072px, as before Details, and
+    /// the stylesheet names no band at 2696px.
     #[test]
     fn the_bands_count_the_gaps_and_the_floors_are_one_set() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
         let script = include_str!("../../assets/surfaces/columns.js");
-        let (left, objects, panel, claude, board) = (
+        let (left, details, claude, board) = (
             token("--loop-left-floor"),
-            token("--loop-objects-floor"),
-            token("--loop-panel-floor"),
+            token("--loop-details-floor"),
             token("--claude-floor"),
             token("--board-floor"),
         );
         let (rail, gap) = (token("--rail-w"), token("--gap-w"));
-        assert_eq!(
-            (left, objects, panel, claude),
-            (LEFT.0, OBJECTS.0, PANEL.0, CLAUDE.0)
-        );
+        assert_eq!((left, details, claude), (LEFT.0, DETAILS.0, CLAUDE.0));
         assert_eq!((rail, gap), (44, 16));
-        let wide = rail + board + objects + panel + claude + 4 * gap + 2 * gap;
+        let wide = rail + board + details + claude + 3 * gap + 2 * gap;
         let build = wide - rail + left;
-        assert_eq!((wide, build), (3072, 3388));
+        assert_eq!((wide, build), (2696, 3012));
         for query in [wide, build] {
             assert!(
                 css.contains(&format!("@container fit (min-width: {query}px) {{")),
@@ -732,28 +779,17 @@ mod tests {
             );
         }
         for given in [
-            ".loop-page.fold-objects { --given-objects: calc(var(--loop-objects-floor) - var(--rail-w)); }",
-            ".loop-page.fold-panel { --given-panel: calc(var(--loop-panel-floor) - var(--rail-w)); }",
-            ".loop-fit { container: fit / inline-size; width: calc(100% + var(--given-objects) + var(--given-panel)); }",
-            "width: calc(100% - var(--given-objects) - var(--given-panel));",
+            ".loop-page.fold-details { --given-details: calc(var(--loop-details-floor) - var(--rail-w)); }",
+            ".loop-fit { container: fit / inline-size; width: calc(100% + var(--given-details)); }",
+            "width: calc(100% - var(--given-details));",
         ] {
             assert!(css.contains(given), "{given}");
         }
-        // **The wide grid with each fold**, as the report names them.
-        let given =
-            |o: bool, p: bool| u32::from(o) * (objects - rail) + u32::from(p) * (panel - rail);
-        assert_eq!(
-            [
-                wide - given(true, false),
-                wide - given(false, true),
-                wide - given(true, true)
-            ],
-            [2756, 2636, 2320]
-        );
+        // **The wide grid with Details folded**, as the report names it.
+        assert_eq!(wide - (details - rail), 2260);
         for (name, (floor, ceiling), folds) in [
             ("left", LEFT, true),
-            ("objects", OBJECTS, true),
-            ("panel", PANEL, true),
+            ("details", DETAILS, true),
             ("claude", CLAUDE, false),
         ] {
             let line = format!("floor: {floor}, ceiling: {ceiling}, folds: {folds},");
@@ -775,8 +811,8 @@ mod tests {
     /// floating panel's corner; a gap draws nothing at rest; the grid's
     /// first and last tracks are the window's 16px edges.
     ///
-    /// Perturbation: give the objects column `border-left: 1px solid
-    /// var(--line)`, and it fails.
+    /// Perturbation: give Details `border-left: 1px solid var(--line)`, and
+    /// it fails.
     #[test]
     fn no_rule_stands_between_columns_and_each_column_is_one_pane() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -788,7 +824,7 @@ mod tests {
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v.clone())
         };
-        for class in [".loop-left", ".loop-objects", ".loop-panel", ".loop-strip"] {
+        for class in [".loop-left", ".loop-details", ".loop-strip"] {
             for (context, selector, decls) in &all {
                 if !targets(selector, class) {
                     continue;
@@ -805,7 +841,7 @@ mod tests {
         }
         let pane = all
             .iter()
-            .find(|(c, s, _)| c.is_empty() && s.trim() == ".loop-left, .loop-objects, .loop-panel")
+            .find(|(c, s, _)| c.is_empty() && s.trim() == ".loop-left, .loop-details")
             .map(|(_, _, d)| d.clone())
             .expect("the side columns' rule");
         assert_eq!(
@@ -819,7 +855,7 @@ mod tests {
         let claude = all
             .iter()
             .find(|(c, s, _)| {
-                c == "@container fit (min-width: 3072px)" && s.trim() == ".loop-strip"
+                c == "@container fit (min-width: 2696px)" && s.trim() == ".loop-strip"
             })
             .map(|(_, _, d)| d.clone())
             .expect("the wide Claude column's rule");
@@ -848,6 +884,78 @@ mod tests {
             (Some("var(--gap-w)"), Some("var(--gap-w)")),
             "{grid}"
         );
+    }
+
+    /// **Every panel scrolls its own body** (Todd's walk of release
+    /// bdbde0ca, 2026-12-07: "the pieces column has no vertical scrolling so
+    /// when all the cards are expanded we loose content"). Each link of the
+    /// chain is pinned: the grid's height is the window's, its children may
+    /// shrink below their content, a side panel is its header over a body
+    /// in `auto minmax(0, 1fr)` and clips, and its body scrolls; the Claude
+    /// column is a flex column whose log takes the rest and scrolls. At
+    /// 760px alone the page scrolls instead and every body stands at its
+    /// full height. So with every card open, at any window height, the
+    /// foot of each panel is reached by its own scroll.
+    ///
+    /// Perturbation: take `overflow-y: auto` off `.column-body`, and it
+    /// fails.
+    #[test]
+    fn every_panel_scrolls_its_own_body() {
+        let css = include_str!("../../docs/design/system/components/bundle.css");
+        let all = rules(css);
+        let top = |selector: &str, key: &str| -> Option<String> {
+            all.iter()
+                .filter(|(c, s, _)| c.is_empty() && s.trim() == selector)
+                .filter_map(|(_, _, d)| {
+                    d.iter()
+                        .rev()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.clone())
+                })
+                .next_back()
+        };
+        assert!(
+            top(".loop-grid", "height").is_some_and(|h| h.starts_with("calc(100dvh")),
+            "the grid's height is the window's"
+        );
+        assert_eq!(top(".loop-grid > *", "min-height").as_deref(), Some("0"));
+        let pane = ".loop-left, .loop-details";
+        assert_eq!(
+            top(pane, "grid-template-rows").as_deref(),
+            Some("auto minmax(0, 1fr)")
+        );
+        assert_eq!(top(pane, "overflow").as_deref(), Some("hidden"));
+        assert_eq!(top(".column-body", "overflow-y").as_deref(), Some("auto"));
+        assert_eq!(top(".column-body", "min-height").as_deref(), Some("0"));
+        assert_eq!(top(".loop-strip", "display").as_deref(), Some("flex"));
+        assert_eq!(
+            top(".loop-strip", "flex-direction").as_deref(),
+            Some("column")
+        );
+        assert_eq!(top(".strip-log", "overflow-y").as_deref(), Some("auto"));
+        assert_eq!(top(".strip-log", "min-height").as_deref(), Some("0"));
+        assert_eq!(top(".strip-log", "flex").as_deref(), Some("1"));
+        // No band takes a body's scroll or a pane's bound away, but the
+        // 760px column, where the page scrolls.
+        for (context, selector, decls) in &all {
+            for (key, value) in decls {
+                let lifts = (key == "overflow-y" || key == "overflow")
+                    && value == "visible"
+                    && (selector.contains("column-body")
+                        || targets(selector, ".loop-left")
+                        || targets(selector, ".loop-details"));
+                let unbounds = key == "height"
+                    && value == "auto"
+                    && targets(selector, ".loop-grid")
+                    && selector.trim() == ".loop-grid";
+                if lifts || unbounds {
+                    assert_eq!(
+                        context, "@container loop (max-width: 760px)",
+                        "`{selector}` sets {key}: {value}"
+                    );
+                }
+            }
+        }
     }
 
     /// **`columns.js` has one write and asks nothing else** (child 3): its
@@ -920,12 +1028,12 @@ mod tests {
         let form = |pairs: &str| Form(asked(pairs));
         let mut hx = headers(&format!("{COOKIE}=l400"));
         hx.insert("hx-request", HeaderValue::from_static("true"));
-        let answer = set(hx, form("objects=600")).await;
+        let answer = set(hx, form("details=600")).await;
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
         let cookie = answer.headers()[header::SET_COOKIE].to_str().unwrap();
         assert!(
             cookie.starts_with(&format!(
-                "{COOKIE}=l400.o600; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="
+                "{COOKIE}=l400.p600; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="
             )),
             "{cookie}"
         );

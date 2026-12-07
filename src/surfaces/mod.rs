@@ -351,7 +351,7 @@ pub(crate) fn assert_framed(page: &str) {
 /// by**, which draw nothing of their own. Every other class a page names is
 /// one the stylesheet draws ([`census`]).
 #[cfg(test)]
-pub(crate) const HOOK_CLASSES: [&str; 22] = [
+pub(crate) const HOOK_CLASSES: [&str; 23] = [
     "back",
     "choice",
     "draw-said",
@@ -361,6 +361,7 @@ pub(crate) const HOOK_CLASSES: [&str; 22] = [
     "legs",
     "loop",
     "next",
+    "objects",
     "others",
     "parts",
     "refusal",
@@ -1102,6 +1103,23 @@ mod tests {
         assert_eq!(
             last_value(&css, "svg.flow .staged.selected .label", "font-weight").as_deref(),
             Some("700")
+        );
+        // **The selected trace's label is bold too** (CodeRabbit on #368):
+        // the line macro draws its words as `text.id`, so the trace's own
+        // rule bolds them, and a selected part's sub line, the decoder's
+        // file name, stays as it is.
+        assert_eq!(
+            last_value(
+                &css,
+                "svg.flow .staged.selected [data-end=\"trace\"] .id",
+                "font-weight"
+            )
+            .as_deref(),
+            Some("700")
+        );
+        assert_eq!(
+            last_value(&css, "svg.flow .staged.selected .id", "font-weight"),
+            None
         );
     }
 

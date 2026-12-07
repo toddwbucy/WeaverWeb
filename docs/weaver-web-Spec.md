@@ -6213,13 +6213,20 @@ board in the middle, read and talk on the right.
   with double side bars and state as a cylinder; an object is a line with its flow
   symbol on it. **Under it, one turn's timeline**: what one turn will leave on the trace,
   between the turn's start and its close.
-- **The objects and the panel** stand on the right as two columns: the objects table
-  (400px by default) and, beside it, the panel of whatever is selected. **The panel keeps
-  the template's width** (Todd's walk of 2026-12-04, "most of the content on the right in
-  unreadable"): its floor and its default are 480px. A staged part's facts are
-  two columns, never three: each label beside its value, where it is read from a caption
-  under the value, the value's column at least 260px in the panel's 480px; in a panel
-  under 420px each label stands over its value.
+- **Details** stands on the right, one panel for the objects and the selection (Todd's
+  walk of 2026-12-07, "shoudnt those be a single column/card/panel ... instead of two",
+  in the place of an objects column and a panel beside it). **With nothing selected** its
+  first card is the objects list, a row each (the object, its symbol's word, "not
+  assembled" where it is not, its asks and its test), each row selecting its object.
+  **With something selected** it holds that thing's card (a staged part, the default
+  loop, a saved object or a drawn card, with its Test and its save) under "All objects",
+  a plain link to the page with no selection, the strip's tab kept, so the list is
+  reached with no script. The drawing form stands under either. **Details keeps the
+  template's width** (Todd's walk of 2026-12-04, "most of the content on the right in
+  unreadable"): its floor and its default are 480px. A staged part's facts are two
+  columns, never three: each label beside its value, where it is read from a caption
+  under the value; in a selection under 420px each label stands over its value. A panel
+  is a whole column (Build, Details, the Claude column) and a card a box inside one.
 - **The Claude column** has two tabs: Claude Code, which writes each object and its
   test, and Talk to the agent, the test prompt through the gate. On a wide screen it
   stands at full height and at least 892px, so a line holds 80 characters of the
@@ -6227,10 +6234,10 @@ board in the middle, read and talk on the right.
 
 **Folding, resizing and the bands** (the unified design's child 3, 2026-12-04;
 `src/surfaces/columns.rs`, `assets/surfaces/columns.js`). **Each side column folds whole**
-(Todd's walk of 2026-12-04, "the columns themselves are supposed to fold"): Build, the
-objects and the panel each fold to a 44px rail its column's height, the word open, a count
-on an ink badge (Build's verbs offered, the board's objects, one where something is
-selected) and the column's name set vertically, by a plain form at its head; the rail's
+(Todd's walk of 2026-12-04, "the columns themselves are supposed to fold"): Build and
+Details each fold to a 44px rail its column's height, the word open, a count on an ink
+badge (Build's verbs offered, the board's objects) and the column's name set vertically,
+by a plain form in its header; the rail's
 own form opens it. The board and the Claude column never fold. **Each column resizes** by
 the 16px gap beside it, the board giving or taking the difference: a gap is a focusable
 separator naming its column, showing nothing at rest and, under the pointer, focused or
@@ -6238,35 +6245,43 @@ held, a 2px `ring` line its height, a resize cursor and its word mark ("Resize B
 The served script `columns.js` drags a gap; dragging a side column more than 48px under
 its floor folds it, and dragging the gap beside a rail outward opens it at its floor; the
 arrows move a focused gap 16px, never folding, and Home or a double-click puts the
-column's default back. **The floors**: Build and the objects 360px, the panel 480px, the
-Claude column 892px, the board 1200px; each column has a ceiling (960, 960, 1200 and
-1600px), and a text column's lines stay under 760px whatever its width. **Kept between
+column's default back. **The floors**: Build 360px, Details 480px, the Claude column
+892px, the board 1200px; each column has a ceiling (960, 1200 and 1600px), and a text
+column's lines stay under 760px whatever its width. **Each panel scrolls its own body**
+(Todd's walk of 2026-12-07, "the pieces column has no vertical scrolling so when all the
+cards are expanded we loose content"): the grid's height is the window's, a side panel is
+its header over a body that scrolls within the panel's height, and the Claude column's log
+scrolls under its tabs; at 760px alone the page scrolls instead. **Kept between
 visits in one cookie** of the browser's own, `__Host-weaver_columns` (`Secure`,
 `HttpOnly`, `SameSite=Strict`, a year, naming no person), holding each kept width and fold:
 the one write, `POST /loop/columns`, takes a width, a fold or an opening of a side column,
 or a reset of one column or all, each held to its bounds and anything else refused 400
-with nothing kept; `columns.js` posts it through htmx (204) and the fold and open forms
+with nothing kept. **A browser's columns from before Details still read**: Details keeps
+the panel's cookie members, so a kept panel's width and fold are Details', a kept objects
+column's are passed over, and a write naming `objects` or `panel` folds, opens, resizes
+or resets Details (a width named `objects`, whose floor Details does not share, is passed
+over); `columns.js` posts it through htmx (204) and the fold and open forms
 post it with no script (303 back to the Loop page they name, any other address sending
 the browser to the Agents list). **The server draws it**: `GET /loop/columns.css`, never
-cached, answers the kept widths as four custom properties on the layout grid,
-`--loop-left-w`, `--loop-objects-w`, `--loop-panel-w` and `--claude-w`, which the Loop page
+cached, answers the kept widths as three custom properties on the layout grid,
+`--loop-left-w`, `--loop-details-w` and `--claude-w`, which the Loop page
 links after the shared stylesheet, so no width enters a `style` attribute; and the page
 draws the kept folds as its own classes. A page with no script keeps the kept widths, the
 fold and open forms, and gaps that stand still. **The bands are measured against the
-page's width and what its folds give back**: a folded objects column gives back 316px
-(its floor less the rail) and a folded panel 436px, so a fold lowers each band by what it
-gave, and each band counts the four gaps and the window's two 16px edges (the look's walk
-of 2026-12-07: every column a pane floating 16px from the window's edge):
+page's width and what its folds give back**: a folded Details gives back 436px (its floor
+less the rail), so a fold lowers each band by what it gave, and each band counts the three
+gaps and the window's two 16px edges (the look's walks of 2026-12-07: every column a pane
+floating 16px from the window's edge, and Details one column):
 
-| Page width and what the folds give back | Build | Objects and panel | Claude |
+| Page width and what the folds give back | Build | Details | Claude |
 |---|---|---|---|
-| 3388px and wider (360 + 1200 + 360 + 480 + 892 + 4 x 16 + 2 x 16) | as kept, between its floor and its kept width, or its rail | as kept, each between its floor and its kept width, or its rail; the board the rest, never under 1200px | as kept, from 892px, at full height |
-| 3072px to 3387px (44 in Build's place) | its rail by width, opening over the board's edge, not kept | as above | as above |
-| under 3072px, the laptop pattern | its rail and a drawer over the board's edge | each its rail and a drawer over the board's edge | the bottom strip |
+| 3012px and wider (360 + 1200 + 480 + 892 + 3 x 16 + 2 x 16) | as kept, between its floor and its kept width, or its rail | as kept, between its floor and its kept width, or its rail; the board the rest, never under 1200px | as kept, from 892px, at full height |
+| 2696px to 3011px (44 in Build's place) | its rail by width, opening over the board's edge, not kept | as above | as above |
+| under 2696px, the laptop pattern | its rail and a drawer over the board's edge | its rail and a drawer over the board's edge | the bottom strip |
 
-So the Claude column stands at full height from 2756px with the objects folded, from
-2636px with the panel folded, and from 2320px with both: at 2560px with all three side
-columns folded the page draws three rails, a 1440px board and the 892px Claude column. A
+So the Claude column stands at full height from 2260px with Details folded: at 2560px
+with both side columns folded the page draws two rails, a 1500px board and the 892px
+Claude column. A
 drawer covers the board's row alone, so the timeline and the strip stay clear of it.
 **The page's floor keeps the board's row**: the grid is never shorter than its head, the
 board's row at 240px, a full timeline and the strip (in the wide band, where the strip is
@@ -6329,13 +6344,13 @@ stands under the trace line**, centred in the frame, whose width holds it, and i
 meets no part, line's words, the trace line or drawn row (the Planner's browser check of
 2026-12-04, where it started inside the gate's box and ran into the decoder's). **Each
 object is a link** carrying the query member
-`object` with its `ob-` identity, so it is selected with no script: the panel then
-shows its panel, its version, ends, legs, hash, test and Python in `pre.raw`, under the
-objects table (object and symbol, asks, test); an identity on no object of the board
-selects nothing and says so. **Each staged part is a link too** (Todd's walk of
+`object` with its `ob-` identity, so it is selected with no script: Details then
+shows its card, its version, ends, legs, hash, test and Python in `pre.raw`, in the
+objects list's place (object and symbol, asks, test), under the way back to the list; an
+identity on no object of the board selects nothing and says so. **Each staged part is a link too** (Todd's walk of
 2026-12-04, "when I click on the gate icon nothing is selected"): the gate, the decoder,
 state and the trace each carry the query member `part`, exactly one of those four words
-(`surfaces::loop_parts`), and the panel then holds the facts Weaver Web
+(`surfaces::loop_parts`), and Details then holds the facts Weaver Web
 has of that part, each beside where it is read from, under the page's one grant check:
 the gate's, the loop contract this build writes against (`weaver-loop/3` at WeaverAgent
 `cffb87ef`), what crosses it (the turn in and the reply out, never the loop's asks) and
@@ -6356,8 +6371,8 @@ link cannot. Pan and zoom move the drawing's `viewBox`, so the dot grid moves wi
 and stay inside the board's view: a drag pans, the wheel and a pinch zoom at the pointer
 and never scroll or zoom the page, the bar's buttons zoom out, in and fit, and in the
 focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, on a
-staged part, or on an object's row in the objects table, reads the page its link names with a GET and takes the
-panel and the objects' marks from it, so the view keeps its pan and zoom; where that
+staged part, or on an object's row in the objects list, reads the page its link names with a GET and takes the
+selection in Details and the objects' marks from it, so the view keeps its pan and zoom; where that
 read fails, the link is followed as with no script. A drag's release selects nothing.
 The script's one write is a move (act J3, below); it sends no other request. **The page
 writes the loop by Assemble alone** (act J3, below): its other forms are Apply, which
@@ -6528,7 +6543,7 @@ code yet` for its test. Each is a link carrying the query member `object` with i
 identity, and its panel shows its version, ends, legs, its author and time, and that it
 has no code yet. **A drawn card stands until an object of its name is saved**: from then
 the board's read leaves the name out, and the saved object stands in its place,
-unassembled (act J3, child 3). **The drawing form** stands in the panel for
+unassembled (act J3, child 3). **The drawing form** stands in Details for
 a person holding `operator` alone: with nothing selected, a new card's (its name free,
 version 0); with a drawn card selected, its next version's (its name fixed); with an
 object selected, none. It is a plain form, its legs written one a line as an object's
@@ -6611,8 +6626,8 @@ a to end on the board, a part or a row, fills the drawing form of a new card, re
 page with nothing selected first where something is; the save is the form's own plain
 post, so with no script the form alone makes a card. Escape stops a drawing, and a fill
 still waiting for its read, which a new pick passes too. A selection
-takes the panel and the drawing form together, so a drawn card's next version never
-stands under another's panel.
+takes the selected card and the drawing form together, so a drawn card's next version
+never stands under another's card.
 
 **A selection ties Claude Code to its object** (act J3, child 3; section 2.16). Where
 the `claude_code` switch is on and for a person holding the admin grant, selecting an
@@ -6629,14 +6644,14 @@ person holding `operator` and the admin grant: a plain form to `POST
 the version read, the object's head or 0 for a drawn card, and a field for the run that
 wrote the pair, blank or its `cr-` identity; the save is that route's, in its order, and
 lands 303 on the board with the saved version selected. With the switch on and either
-grant missing, the panel says why no save stands. **A saved object stands on the board**
+grant missing, the card in Details says why no save stands. **A saved object stands on the board**
 before it is assembled, after the assembly's objects, so a drawn card's object takes its
 place, and its panel says whether the loop's head assembles it and, where a later version
 was saved since, that version and its test. **A later version selected reads as
 itself**: the head of a name the assembly names at an older version, which a save or a
-passed test selects, shows its own panel, tie and template, and the board marks its
+passed test selects, shows its own card, tie and template, and the board marks its
 name's row, which stays the assembly's version in calling order. **Test** (`POST
-/agents/{agent}/loop/objects/{object}/test`) stands in the panel as the save does and runs
+/agents/{agent}/loop/objects/{object}/test`) stands in the card as the save does and runs
 the object's latest version's test, a pass landing on the board with it selected.
 **Assemble stands in Build** for a person holding `operator`, whatever the switch, the
 first of its three verbs: a plain form to `POST /agents/{agent}/loop/assemble`, its one
@@ -6644,11 +6659,11 @@ button, with the loop's head version read and the names in the board's order hid
 assembly's objects in calling order and then the objects it does not name, each whose
 latest version has passed its test and whose card is version 2's or version 3's (Todd's
 walk of 2026-12-04 left the order's field and the names left out to the operator's
-documentation; the objects table and each panel say which names are left out and why).
+documentation; the objects list and each card say which names are left out and why).
 Where no name is left, Assemble is disabled with its reason. A latest card written for
 version 1 is left out passed or not, since Assemble refuses it. The route takes each name's latest version, as on the panes. The board's
 script replaces the composer's tie, the strip's tab links and the timeline under the board
-with the panel on a selection, so a send is about the object selected. **A selection keeps the strip's
+with the selection in Details, so a send is about the object selected. **A selection keeps the strip's
 tab**: on Talk to the agent's tab, each link selecting an item, on the board and in the
 table, carries `strip=talk`, and so does the drawing's read of the page with nothing
 selected. **A written card's legs hold no `|`**, which the forms that show a card's
@@ -6672,13 +6687,13 @@ the loop contract's** (`weaver-harness-loop-contract` sections 2.2 and 3.3, at W
 `loop.ask`, the turn's close recording it; an ask of version 1 nothing on version 3's
 seam. It says it is a template and not a record: a leg runs where its condition holds,
 and a pass that halts or breaks leaves less. It is the timeline under the board, the
-region right after the board's, and the board's script replaces it with the panel on a
-selection. **A mark in a panel's cell
-wraps** inside the panel rather than widening the table past it.
+region right after the board's, and the board's script replaces it with the selection in
+Details. **A mark in a card's cell
+wraps** inside the card rather than widening the table past it.
 
 **The Loop page's strip** (act J4, children 1 and 2; sections 2.13 and 2.16), the Claude
 column of the unified design's LoopWide: a column at full height, at least 892px, where
-the wide grid stands, beside the panel, and the bottom strip under the
+the wide grid stands, beside Details, and the bottom strip under the
 timeline at the laptop width (the bands, above). It has two tabs, Claude Code and Talk to the agent, each a plain link to the
 page carrying the query member `strip` (`strip=talk` for Talk to the agent) and the
 selected object, so a tab is chosen with no script; Claude Code's is shown by default.
@@ -11841,11 +11856,14 @@ a local address, through the same seam that sets the API's base.
 | the board's words, where no assembly made the head, stand under the trace line and inside the frame, and each line's box meets neither staged part's box, the state's, a line's words, the trace line nor a drawn card's symbol or words, by the layout's own coordinates (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_boards_words_meet_nothing_it_draws`: draw the words in the first row between the parts, as before, and the first line's box meets the decoder's (measured 2026-12-04) |
 | the Loop page writes the loop by Assemble alone, no form posting the loop's text or a draft as the loop, its other forms Build's Apply, which lays the saved head on the appliance, and Reload, and where Claude Code's switch is on the conversation's composer, posting a turn, beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the drawing form, which saves a drawn card and never the loop, with an object on the board Assemble for a person holding `operator`, and with the switch on and an object selected its Test and the drafts' save, which write an object, beside the columns' six forms (each side column's fold and open), which keep a layout in the browser's cookie, its scripts the site's htmx, the board's module and the columns' module, none inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_writes_the_loop_by_assemble_alone`: draw today's save form on the grid, and the page holds a form that saves the loop's text (measured 2026-12-03, again 2026-12-04); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
 | Build, in the left column after the pieces, holds the loop's three verbs and nothing else, Assemble, Apply and Reload, numbered, each a button on a line of its own, offered or disabled with its reason in one short line: Assemble for a person holding `operator` once an object has passed its test, its version and the board's order hidden; Apply posting today's Install of the saved head by the Install pane's own conditions, its first failing reason beside it; Reload posting today's reload route; every reason Build gives at most 36 characters (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `build_holds_the_loops_three_verbs_and_nothing_else`: offer Apply whatever Install's conditions say, and the page with no loop saved offers it; give Build today's panes' reasons in full, and a reason is longer than one line (each measured 2026-12-04) |
-| the Loop page draws the columns the browser keeps: it links `/loop/columns.css` after the shared stylesheet, so a kept width reaches the grid as a rule and never a `style` attribute; the page carries each kept fold as its class; each of the three side columns, Build, the objects and the panel, has its fold form at its head and its rail with its open form, both going back to the page as it was asked, and its drawer; each of the four gaps is a focusable separator naming the column it resizes; and `columns.js` has one write, htmx posting to `POST /loop/columns`, no other channel and nothing stored in the browser, a drag under a floor folding only a column that folds, the arrows moving a gap a step, Home and a double-click resetting it (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_loop_page_draws_the_columns_the_browser_keeps`: draw the page's class without the kept folds, and the page asked with all three folded draws none; in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: let the Claude column fold, and its line is missing (each measured 2026-12-04) |
+| the Loop page draws the columns the browser keeps: it links `/loop/columns.css` after the shared stylesheet, so a kept width reaches the grid as a rule and never a `style` attribute; the page carries each kept fold as its class; each of the two side columns, Build and Details, has its fold form in its header and its rail with its open form, both going back to the page as it was asked, and its drawer; a kept fold from before Details, of its objects column or panel, draws Details folded; each of the three gaps is a focusable separator naming the column it resizes; and `columns.js` has one write, htmx posting to `POST /loop/columns`, no other channel and nothing stored in the browser, a drag under a floor folding only a column that folds, the arrows moving a gap a step, Home and a double-click resetting it (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_loop_page_draws_the_columns_the_browser_keeps`: draw the page's class without the kept folds, and the page asked with both folded draws none (measured 2026-12-04 and again 2026-12-07); in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: let the Claude column fold, and its line is missing (each measured 2026-12-04) |
 | the Loop page's columns are kept in one cookie, `__Host-weaver_columns`, read member by member, four widths and three folds, each width held to its column's floor and ceiling; its one write applies a width, a fold or an opening of a side column, or a reset, and refuses any other, 400 with nothing kept, answering htmx 204 and a form 303 to the Loop page it names and to the Agents list for any other address; `GET /loop/columns.css` draws the kept widths as four custom properties (section 6.3) | perturbations in `src/surfaces/columns.rs`, `the_cookie_is_read_within_each_columns_bounds`: read a width as given, and `l10` draws a left column of 10px; `a_write_applies_one_change_and_refuses_any_other`: take any word as a fold, and `fold=claude` folds a column; `a_form_goes_back_to_a_loop_page_alone`: keep any address, and `//elsewhere` is kept (each measured 2026-12-04) |
-| the Loop page's bands are measured against the page's width and what its folds give back (a folded objects column its floor less the rail, a folded panel the same), and count the four 16px gaps and the window's two 16px edges: the wide grid from 3072px (Build's rail, the board's floor, the objects', the panel's and the Claude column's), Build standing from 3388px, the stylesheet's queries naming exactly those widths, its floors this tree's, and `columns.js` holding the same floors and ceilings, the board's floor and the 16px step (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_bands_count_the_gaps_and_the_floors_are_one_set`: start the wide grid at 3040px, as before the window's edges, and the stylesheet names no band at 3072px (measured 2026-12-07) |
-| an open side column fills its track: wherever the stylesheet places Build, the objects or the panel in its own track, the same block draws it at `justify-self: stretch` and `width: auto`, so it is the track's width and never its content's; any other `justify-self` on a side column is the drawer's, at the top level over the board's area, in a rule that gives it its own width (section 6.3) | perturbations in `src/surfaces/columns.rs`, `an_open_side_column_fills_its_track`, whose first run named Build in the 3356px band, drawn at the drawer's edge with its width `auto` as the objects and the panel were in the 3040px band (the panel 123px wide in its 480px track in a browser on 2026-12-04): take `justify-self: stretch` out of the wide grid's rule for the objects and the panel, and the objects in the 3072px band are named; take the panel drawer's own width away, and its `justify-self: end` is named (each measured 2026-12-04) |
-| each side column is one pane, its title and its Fold in its header and no fold above it, the Objects pane's body its table with no Objects card inside it, and no rule between columns: every block drawing a side column or the wide Claude column draws a border all round and the floating panel's corner, a gap draws nothing at rest, and the grid's first and last tracks are the window's 16px edges (section 6.3; the look's walk of 2026-12-07) | perturbation in `src/surfaces/columns.rs`, `no_rule_stands_between_columns_and_each_column_is_one_pane`: give the objects column `border-left: 1px solid var(--line)`, and it fails; in `src/loop_grid_tests.rs`, `the_loop_page_draws_the_columns_the_browser_keeps`: put a fold back above its pane's header, or the Objects table back in a box of its own, and it fails (measured 2026-12-07) |
+| the Loop page's bands are measured against the page's width and what its folds give back (a folded Details its floor less the rail), and count the three 16px gaps and the window's two 16px edges: the wide grid from 2696px (Build's rail, the board's floor, Details' and the Claude column's), Build standing from 3012px, the stylesheet's queries naming exactly those widths, its floors this tree's, and `columns.js` holding the same floors and ceilings, the board's floor and the 16px step (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_bands_count_the_gaps_and_the_floors_are_one_set`: start the wide grid at 3072px, as before Details, and the stylesheet names no band at 2696px (measured 2026-12-07) |
+| an open side column fills its track: wherever the stylesheet places Build or Details in its own track, the same block draws it at `justify-self: stretch` and `width: auto`, so it is the track's width and never its content's; any other `justify-self` on a side column is the drawer's, at the top level over the board's area, in a rule that gives it its own width (section 6.3) | perturbations in `src/surfaces/columns.rs`, `an_open_side_column_fills_its_track`, whose first run named Build in the 3356px band, drawn at the drawer's edge with its width `auto` as the objects and the panel were in the 3040px band (the panel 123px wide in its 480px track in a browser on 2026-12-04): take Details' drawer's own width away, and its `justify-self: end` is named; take `justify-self: stretch` out of the wide grid's rule for Details, and Details in the 2696px band is named (each measured 2026-12-07, after Details took the objects column's and the panel's place) |
+| each side column is one pane, its title and its Fold in its header and no fold above it, and no rule between columns: every block drawing a side column or the wide Claude column draws a border all round and the floating panel's corner, a gap draws nothing at rest, and the grid's first and last tracks are the window's 16px edges (section 6.3; the look's walk of 2026-12-07) | perturbation in `src/surfaces/columns.rs`, `no_rule_stands_between_columns_and_each_column_is_one_pane`: give Details `border-left: 1px solid var(--line)`, and it fails; in `src/loop_grid_tests.rs`, `the_loop_page_draws_the_columns_the_browser_keeps`: put a fold back above its pane's header, and it fails (measured 2026-12-07) |
+| the Loop page has two side columns, Build and Details, Details one panel for the objects and the selection: with nothing selected its first card is the objects list, each row selecting its object, and no way back drawn; with something selected, its card under "All objects", a plain link to the page with no selection, the strip's tab kept, and not the list (section 6.3; Todd's walk of 2026-12-07) | perturbations in `src/loop_grid_tests.rs`, `details_is_one_panel_for_the_objects_and_the_selection`: put the panel back as an aside of its own, and a third side column is counted; show the list under a selection, and the selected page holds the table; drop the way back, and it is missed (measured 2026-12-07) |
+| a browser's columns from before Details still read: a kept panel's width and fold are Details', a kept objects column's are passed over, and a write naming `objects` or `panel` folds, opens, resizes or resets Details and is never refused (section 6.3) | perturbation in `src/surfaces/columns.rs`, `a_browsers_columns_from_before_details_still_read`: drop the two old words from `side`, and `fold=panel` is refused (measured 2026-12-07) |
+| every panel of the Loop page scrolls its own body: the grid's height is the window's, its children shrink below their content, a side panel is its header over a body in `auto minmax(0, 1fr)` that scrolls and the panel clips, the Claude column's log takes the rest and scrolls, and only the 760px column lifts a body's scroll, the page scrolling there (section 6.3; Todd's walk of 2026-12-07) | perturbation in `src/surfaces/columns.rs`, `every_panel_scrolls_its_own_body`: take `overflow-y: auto` off `.column-body`, and it fails (measured 2026-12-07) |
 | the page's floor keeps the board's row: in the laptop pattern the grid's least height is its head, the board's row at 240px, the timeline's cap and the strip, and in the wide band the head, the board's row and the timeline (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_pages_floor_keeps_the_boards_row`, the floor worked out from the stylesheet's own terms and the tokens: put back the floor of 560px, and the board's row at the floor is 4px with the head at its least, as the review of 2026-12-05 measured 6px at 1366 x 700 with a 54px head (measured 2026-12-05) |
 | the panels' small fixes of the review of 2026-12-05: a landed selection moves the column forms' way back with the address; a reset draws the page root's default and cancels a key's pending write, as a drag does; a folded column's open control fills its rail; the decoder's panel names the tuple's own source (section 6.3) | perturbations: in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: drop the update of the forms' way back, and its lines are missing; in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: drop `cancelKeep()` from the reset, and it is named; `a_folded_columns_open_control_fills_its_rail`: drop `height: auto` from the rail's rule, and the button keeps the global height; in `src/surfaces/loop_parts.rs`, `the_decoders_panel_names_the_tuples_own_source`: say every tuple is from the last show, and the event's row is red (each measured 2026-12-05) || the board's script is served under `script-src 'self'`, its one read a GET of a page, its one write a move posted through `htmx.ajax` to the address the drawing names, clamped to the board and followed by the board's redraw from a read; every hook it reads stands on the page (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: send the selection as a POST, and the module writes twice (measured 2026-12-03, again 2026-12-04); drop the move's guard on the drawing's address, and its line is missing (measured 2026-12-04) |
 | the board's script lands only the latest selection, takes the panel and the drawing form together, moves an object only where the drawing names the move's address, and a click with a modifier, another button or already taken keeps the browser's own way; a second touch while an object is held makes a pinch with no move sent, a redraw a selection passed reads again, only the latest redraw lands and one waits for a drag's release, moves are sent one at a time, a second drag starts from the place a move sent, and a move not kept is said from its own request's errors alone, only the latest drawing's fill lands, a drawing's read keeps the strip's tab, and a redraw takes the drawing's origin (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`, since no script runtime runs in the suite; perturbation: drop any guard, and its line is missing (measured 2026-12-03, the move's and the review's of 2026-12-04) |

@@ -216,11 +216,9 @@
   --loop-left-w: 360px;
   --loop-strip-h: 260px;
   --loop-timeline-h: 240px;
-  --loop-objects-w: 400px;
-  --loop-panel-w: 480px;
+  --loop-details-w: 480px;
   --loop-left-floor: 360px;
-  --loop-objects-floor: 360px;
-  --loop-panel-floor: 480px;
+  --loop-details-floor: 480px;
   --claude-floor: 892px;
   --board-floor: 1200px;
   --rail-w: 44px;

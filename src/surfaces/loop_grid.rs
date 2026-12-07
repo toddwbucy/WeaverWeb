@@ -369,6 +369,10 @@ struct GridPage {
     steps: Vec<RailStep>,
     mark: String,
     mark_class: &'static str,
+    /// **The two connectors as status marks in the head** (the look of
+    /// 2026-12-07): each its name and its word, in the agent page's hues,
+    /// read once with the page as the gate's panel reads them.
+    planes: Vec<crate::surfaces::reading::PlaneView>,
     chips: Vec<String>,
     reload: ReloadView,
     run_why: &'static str,
@@ -1092,6 +1096,7 @@ pub(crate) async fn page(
         steps: setup.as_ref().map(loop_rail).unwrap_or_default(),
         mark,
         mark_class,
+        planes: crate::surfaces::reading::planes_of(&seams.asker, &row),
         chips: chips(confirmed.as_ref(), head.as_ref().map(|h| h.sha256.as_str())),
         reload,
         run_why: RUN_NOT_YET,

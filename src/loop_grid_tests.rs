@@ -308,9 +308,52 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         ">state</text>",
         "class=\"trace\"",
         "trace: every event, in order",
-        "class=\"harness\"",
+        "class=\"harness prompt\"",
+        "class=\"harness teed\"",
     ] {
         assert!(page.contains(mark), "{mark}: {page}");
+    }
+    // **Each colour beside its word** (the look of 2026-12-07): the
+    // Pieces box names each kind of part and line the board colours, and
+    // the head carries both connectors as status marks, each its name and
+    // its word. Perturbation: drop the head's connector marks, or the
+    // legend's "teed in" swatch, and it fails.
+    for legend in [
+        "class=\"loop-piece kind-route\"",
+        "class=\"loop-piece kind-service\"",
+        "class=\"loop-piece kind-data\"",
+        "class=\"loop-piece kind-external\"",
+        "</svg>an object's call</div>",
+        "</svg>prompt at load</div>",
+        "</svg>teed in</div>",
+    ] {
+        assert!(page.contains(legend), "{legend}: {page}");
+    }
+    let head = page
+        .split("<header class=\"loop-head\">")
+        .nth(1)
+        .and_then(|h| h.split("</header>").next())
+        .unwrap_or_else(|| panic!("no head: {page}"));
+    for connector in ["admin-con", "gate-con"] {
+        let mark = head
+            .split("<span class=\"status ")
+            .skip(1)
+            .find(|m| m.contains(&format!(">{connector} ")))
+            .unwrap_or_else(|| panic!("no {connector} mark in the head: {head}"));
+        let (hue, word) = (
+            mark.split('"').next().unwrap_or(""),
+            mark.split(&format!(">{connector} "))
+                .nth(1)
+                .and_then(|w| w.split('<').next())
+                .unwrap_or(""),
+        );
+        assert!(
+            matches!(
+                (hue, word),
+                ("ok", "connected") | ("ok", "not enrolled") | ("hold", "not connected")
+            ),
+            "{connector}: {hue} {word}: {head}"
+        );
     }
     for line in SAVED_AS_TEXT {
         let drawn = format!(">{line}</text>");

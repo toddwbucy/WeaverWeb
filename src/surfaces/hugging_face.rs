@@ -215,7 +215,8 @@ async fn pull_view(store: &Store, pull: Pull) -> anyhow::Result<PullView> {
     Ok(PullView {
         hue: match pull.state.as_str() {
             "verified" => "ok",
-            "queued" | "running" | "cancelled" => "warn",
+            "queued" | "running" => "warn flight",
+            "cancelled" => "warn",
             _ => "fail",
         },
         // A queued pull is cancelled as a running one is (Spec 2.15).

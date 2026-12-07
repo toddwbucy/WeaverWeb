@@ -66,6 +66,9 @@
   --shadow-card: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
   --shadow-lift: 0 18px 40px -20px rgba(0, 0, 0, 1);
   --shadow-deep: 0 24px 64px -24px rgba(0, 0, 0, .9);
+  /* the kind of a part (n-) and of a line (k-) on the Loop board, hue carrying the kind, each beside its word */
+  --n-route: #7aa7ff; --n-service: #b49cff; --n-data: #63d2b8; --n-external: #e3a6f0; --n-script: #f5a66b;
+  --k-rpc: #8f9bff; --k-data: #63d2b8; --k-event: #f19ac7;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
@@ -104,6 +107,8 @@
     --shadow-card: 0 0 0 1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06), 0 12px 28px -18px rgba(0, 0, 0, .3);
     --shadow-lift: 0 16px 32px -18px rgba(0, 0, 0, .4);
     --shadow-deep: 0 20px 48px -22px rgba(0, 0, 0, .4);
+    --n-route: #2f6fe0; --n-service: #7a5ad8; --n-data: #0f8a76; --n-external: #a24dbb; --n-script: #c06a1d;
+    --k-rpc: #4450cf; --k-data: #0b7f6b; --k-event: #c43a85;
   }
 }
 :root[data-theme="light"] {
@@ -142,6 +147,8 @@
   --shadow-card: 0 0 0 1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06), 0 12px 28px -18px rgba(0, 0, 0, .3);
   --shadow-lift: 0 16px 32px -18px rgba(0, 0, 0, .4);
   --shadow-deep: 0 20px 48px -22px rgba(0, 0, 0, .4);
+  --n-route: #2f6fe0; --n-service: #7a5ad8; --n-data: #0f8a76; --n-external: #a24dbb; --n-script: #c06a1d;
+  --k-rpc: #4450cf; --k-data: #0b7f6b; --k-event: #c43a85;
 }
 
 /* ---- Weaver Web's role names, aliases of the unified tokens under either theme ---- */
@@ -191,8 +198,13 @@
   --space-12: 48px;
   --gutter: 28px;
   --grid-pitch: 24px;
-  --radius-sm: 12px;
-  --radius-md: 10px;
+  /* corners, tokens.json's radius: a control 12px, a card or a pane 20px, a floating panel 24px;
+     the older names are aliases, so every rule naming them takes the new corners */
+  --r-ctl: 12px;
+  --r-card: 20px;
+  --r-panel: 24px;
+  --radius-sm: var(--r-ctl);
+  --radius-md: var(--r-card);
   --radius-pill: 999px;
   --masthead-h: 52px;
   --rail-h: 48px;

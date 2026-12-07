@@ -42,8 +42,8 @@
 <path class="state-rim" d="{{ board.state.rim }}"/>
 <text class="label" x="{{ board.state.cx }}" y="{{ board.state.label_y }}" text-anchor="middle">state</text>
 </g></a>
-{%- call line(board.prompt, "harness") %}
-{%- call line(board.teed, "harness") %}
+{%- call line(board.prompt, "harness prompt") %}
+{%- call line(board.teed, "harness teed") %}
 <a class="{{ parts.trace.class }}" href="{{ parts.trace.href }}" aria-label="{{ parts.trace.aria }}"><g data-end="trace">
 <path class="hit" d="{{ board.trace.d }}"/>
 {%- call line(board.trace, "trace") %}

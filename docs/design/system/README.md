@@ -34,7 +34,7 @@ Weaver Web's role names stay, each an alias of a unified token, so a rule names 
 | `ok`, `hold`, `fail` | `ok`, `sev-medium`, `sev-high` | status, each beside its word |
 | (none) | `blocked` | a blocker, beside the word "Blocked" |
 
-There is no brand hue. The solid action color is the ink itself: a primary button is `on` with `on-text`, `on-hover` under the pointer. Hue carries meaning only. `ok`, `hold` and `fail` belong to status and each always stands beside its word: `connected` in `ok`, `in transition` in `hold`, `revoked` in `fail`. `blocked` is for a blocker and never a failure or a health result: a step waiting on another, as a setup page's pane that waits on a pick, is `Blocked`, not `hold` and not `fail`. A status word is drawn in its word role (`ok-word`, `hold-word`, `fail-word`): the status color in dark, its text color (`ok-text`, `warn-text`, `err-text`) in light, where the status colors sit under 4.5:1 on `surface`. Green and red are never the only difference between two things. `text-3` holds 5.2:1 in dark and may carry text; a test computes every text and status word at 4.5:1 or above in both themes from `tokens.json`.
+There is no brand hue. The solid action color is the ink itself: a primary button is `on` with `on-text`, `on-hover` under the pointer. Hue carries meaning only. `ok`, `hold` and `fail` belong to status and each always stands beside its word: `connected` in `ok`, `in transition` in `hold`, `revoked` in `fail`. `blocked` is for a blocker and never a failure or a health result: a step waiting on another, as a setup page's pane that waits on a pick, is `Blocked`, not `hold` and not `fail`. A status word is drawn in its word role (`ok-word`, `hold-word`, `fail-word`): the status color in dark, its text color (`ok-text`, `warn-text`, `err-text`) in light, where the status colors sit under 4.5:1 on `surface`. Green and red are never the only difference between two things. On the Loop board hue also carries a part's kind (`n-`) and a line's kind (`k-`), the Floorplan design's colours, strokes only and never text, each beside its word: the gate `n-route`, the decoder `n-service`, state `n-data`, the trace `n-external`, an object `n-script`; an object's call `k-rpc`, the prompt at load `k-data`, state teed in `k-event`, legended in the Pieces box. A selected part or line is drawn in `ring` over its kind, 3px wide, with a halo and its label bold. A thing in flight (a turn running, Claude Code replying, an install, a download, an ask being placed) is its `hold` mark with a `hold` border and a dot that breathes, still under reduced motion; no new hue. `text-3` holds 5.2:1 in dark and may carry text; a test computes every text and status word at 4.5:1 or above in both themes from `tokens.json`.
 
 ## Type
 
@@ -51,7 +51,7 @@ Give text room rather than shrinking it: let a pane grow, shorten the copy, or t
 
 ## Spacing, radius, size
 
-Everything sits on the 4px scale. A pane header pads `space-2` `space-4` and stands at least 52px; a pane body pads `space-4`; panes are `space-4` apart; the workspace pads `space-6` at the sides and `space-12` at the bottom. A control is `control-h` (36px) tall, a pill (`radius-pill`); a field takes `radius-sm` (12px); panes take `radius-md` (10px), as every drawing of the unified design draws them; a mark is `mark-h` (28px) and a pill. Panes cast no shadow.
+Everything sits on the 4px scale. A pane header pads `space-2` `space-4` and stands at least 52px; a pane body pads `space-4`; panes are `space-4` apart; the workspace pads `space-6` at the sides and `space-12` at the bottom. A control is `control-h` (36px) tall, a pill (`radius-pill`); a field takes `r-ctl` (12px, also named `radius-sm`); a pane and a card take `r-card` (20px, also named `radius-md`), and a floating panel `r-panel` (24px), tokens.json's radius (the look of 2026-12-07); a mark is `mark-h` (28px) and a pill. Panes cast no shadow.
 
 ## The pane grammar
 
@@ -72,7 +72,7 @@ The Loop page is the one surface with a grid of its own (`components/LoopPage`, 
 - a bottom strip;
 - the objects and the panel, two side columns on the right.
 
-A box there is drawn as a pane, its header the pane's header, and it folds to that header. Each side column, the left column, the objects and the panel, folds whole to a 44px rail, and each column resizes by the 16px gap beside it. Where the page is narrower than its wide grid, each side column is its rail and opens as a drawer over the board's edge, the one place a region overlaps another, and the Claude column is the bottom strip. At 760px the page is one column, as every page is.
+A box there is drawn as a card, its header the pane's header, and it folds to that header; the boxes stand `space-3` apart on the column's ground (the look of 2026-12-07). Each side column, the left column, the objects and the panel, folds whole to a 44px rail, and each column resizes by the 16px gap beside it. Where the page is narrower than its wide grid, each side column is its rail and opens as a drawer over the board's edge, the one place a region overlaps another, and the Claude column is the bottom strip. At 760px the page is one column, as every page is.
 
 ## Navigation across the eight stages
 

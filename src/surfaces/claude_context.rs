@@ -164,11 +164,16 @@ pub async fn agent_context(
         }
     }
     text.push('\n');
-    let heads = store.object_head_cards(id).await?;
-    // **The drawn cards at their heads**, by name: the board's own read,
-    // which leaves out every name an object version bears, so a drawn card
-    // whose object was saved is said once, as the object.
+    // **The drawn cards at their heads, then the objects** (CodeRabbit on
+    // #369): the board's read of the drawn cards leaves out every name an
+    // object version bears, so a drawn card whose object was saved is said
+    // once, as the object. Read in this order, a card that becomes an object
+    // between the two reads stands in both lists and never in neither, and
+    // `said_once` keeps it as the object alone.
     let sketches = store.sketch_heads(id).await?;
+    let heads = store.object_head_cards(id).await?;
+    let objects: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
+    let sketches = said_once(sketches, |k| k.name.as_str(), &objects);
     // **Each name's latest place**, by the board's own read.
     let places = store.places(id).await?;
     let place_of = |name: &str| {
@@ -292,4 +297,31 @@ pub fn bounded(mut text: String, bound: usize) -> String {
     text.truncate(at);
     text.push_str(CUT);
     text
+}
+
+/// **Each name said once**: the drawn cards whose name no object bears, in
+/// their order. A drawn card read before its object was saved, and the
+/// object read after, is said as the object.
+fn said_once<S>(sketches: Vec<S>, name: impl Fn(&S) -> &str, objects: &[&str]) -> Vec<S> {
+    sketches
+        .into_iter()
+        .filter(|k| !objects.contains(&name(k)))
+        .collect()
+}
+
+#[cfg(test)]
+mod said_once_tests {
+    /// **A card that became an object between the two reads is said once,
+    /// as the object**, and every other drawn card stays, in its order.
+    ///
+    /// Perturbation: hand the drawn cards back unfiltered, and
+    /// `check_room` is said twice.
+    #[test]
+    fn a_card_that_became_an_object_between_the_reads_is_said_once() {
+        let sketches = vec!["check_room", "greet", "route"];
+        let kept = super::said_once(sketches, |k| k, &["check_room", "put_turn"]);
+        assert_eq!(kept, ["greet", "route"]);
+        let none: Vec<&str> = super::said_once(vec![], |k: &&str| k, &["x"]);
+        assert!(none.is_empty());
+    }
 }

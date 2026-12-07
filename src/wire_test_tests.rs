@@ -308,10 +308,12 @@ print("FILES", sorted(os.listdir(".")))
 /// contract version 3, rows 8 and 9): the stand-in keeps each write for its
 /// whole run, the newest under a key winning, answers it true, and answers
 /// a read with the value or with none found; a write answered false keeps
-/// nothing, and a read's given answer is sent as it is.
+/// nothing, and a read's given answer is sent as it is, a string among
+/// them, never taken for the default.
 ///
-/// Perturbation: clear the stand-in's state between passes, and the later
-/// pass finds nothing.
+/// Perturbations: clear the stand-in's state between passes, and the later
+/// pass finds nothing; compare a given answer with the default by value, and
+/// a given `"from STATE"` reads the state.
 #[tokio::test]
 async fn a_wire_that_writes_reads_it_back_in_a_later_pass() {
     let rig = Rig::new(limits()).await;
@@ -338,6 +340,8 @@ r = fake_harness.run_pass(wire.on_turn, "keep", number=3, answers={"write": Fals
 assert r.raised is not None, r
 r = fake_harness.run_pass(wire.on_turn, "read", number=4, answers={"read": None})
 assert r.ended_by == "end", r
+r = fake_harness.run_pass(wire.on_turn, "read", number=5, answers={"read": "from STATE"})
+assert r.ended_by == "end", r
 "#;
     rig.plant("wire", wire, test);
     let (state, exit, _, output, _) = tested(rig.test("wire").await);
@@ -347,6 +351,7 @@ assert r.ended_by == "end", r
         "{output}"
     );
     assert!(output.contains("READ None None"), "{output}");
+    assert!(output.contains("READ from STATE from STATE"), "{output}");
     assert!(rig.scratch_empty(), "the test's folder outlived it");
 }
 

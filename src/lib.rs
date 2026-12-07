@@ -27,6 +27,8 @@ mod claude_code_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod claude_column_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod claude_context_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod claude_conversation_tests;
 #[cfg(test)]
 mod claude_tests;

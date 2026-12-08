@@ -99,6 +99,7 @@ use crate::surfaces::loop_board::{
     Sketched, WireEnds, against_said, draw_wires, lay_out_with, say_not_installed, select_href,
     symbol_said, wire_href,
 };
+use crate::surfaces::loop_details;
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
 use crate::surfaces::loop_template;
@@ -508,6 +509,16 @@ struct GridPage {
     /// of 2026-12-08): the board stands for the harness, so its card is
     /// Contract's first, the objects list under it.
     harness_card: Option<PartPanel>,
+    /// **Details** (the operator's walk 3 of 2026-12-08): a saved object's
+    /// script, or the tee's and state's election as declared, read only;
+    /// neither where the selection has nothing to set, and the column then
+    /// stands folded to its rail, saying so.
+    details_script: Option<loop_details::Script>,
+    details_election: Option<loop_details::Election>,
+    details_empty: bool,
+    nothing_to_set: &'static str,
+    under_decision: &'static str,
+    decision_whose: &'static str,
     /// **The selected step's wires and its removal** (child 3).
     wiring: Option<Wiring>,
     /// **The selected step's Contract card** (child 6): its name and each
@@ -1513,6 +1524,30 @@ pub(crate) async fn page(
         || sketch_panel.is_some()
         || panel_said == PANEL_NOT_ON_BOARD;
     let harness_card = (!picked_any).then(|| loop_parts::harness_panel(&row));
+    // **What Details shows** (Spec 6.3; the operator's walk 3 of
+    // 2026-12-08), in Contract's order of the selection: a fixed piece
+    // first, then a saved object. The tee and state show the election as
+    // declared; a saved object its head's script and the version whose
+    // test last passed where that is another; anything else nothing.
+    let details_election = match (part, &part_panel) {
+        (Some(piece @ ("tee" | "state")), Some(_)) => Some(loop_details::election(
+            if piece == "tee" { "tee" } else { "state" },
+            &named,
+        )),
+        _ => None,
+    };
+    let details_script = match (&part_panel, picked) {
+        (None, Some((o, _, _, _))) => {
+            let head = head_of(&o.name).map(|(h, _, _)| h).unwrap_or(o);
+            let last_passed = match store.object_last_passed(&id, &o.name).await {
+                Ok(p) => p,
+                Err(e) => return fault(e),
+            };
+            Some(loop_details::script(head, last_passed.as_ref()))
+        }
+        _ => None,
+    };
+    let details_empty = details_election.is_none() && details_script.is_none();
     let page = GridPage {
         here: "agents",
         who: session.name,
@@ -1564,7 +1599,7 @@ pub(crate) async fn page(
         install,
         install_loop,
         claude_rules: CLAUDE_RULES,
-        columns_class: super::columns::kept(&headers).classes(),
+        columns_class: super::columns::kept(&headers).drawn(details_empty),
         back: match query.as_deref() {
             Some(q) => super::columns::back_to(Some(&format!("{page_href}?{q}"))),
             None => page_href.clone(),
@@ -1587,6 +1622,12 @@ pub(crate) async fn page(
         parts: PartLinks::of(&pick_href, part),
         part_panel,
         harness_card,
+        details_script,
+        details_election,
+        details_empty,
+        nothing_to_set: loop_details::NOTHING_TO_SET,
+        under_decision: loop_details::UNDER_DECISION,
+        decision_whose: loop_details::DECISION_WHOSE,
         wiring,
         step_card,
         wire_panel,

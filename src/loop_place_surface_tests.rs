@@ -499,7 +499,7 @@ async fn a_fixed_piece_carries_no_move_form() {
         let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         let page = decoded(&page);
-        let at = page.find("id=\"loop-details\"").expect("Contract");
+        let at = page.find("id=\"loop-contract\"").expect("Contract");
         let column = &page[at..at + page[at..].find("</aside>").unwrap()];
         assert!(column.contains("id=\"contract\""), "{piece}: {column}");
         assert!(

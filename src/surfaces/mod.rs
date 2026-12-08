@@ -32,6 +32,7 @@ pub mod hugging_face;
 pub mod keys;
 pub mod loop_assemble;
 pub mod loop_board;
+pub mod loop_details;
 pub mod loop_diagram;
 pub mod loop_draft;
 pub mod loop_grid;

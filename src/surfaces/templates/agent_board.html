@@ -69,7 +69,7 @@
     (Assemble, Apply and Reload) and what was declared; the board, nothing
     under it but the strip at the laptop width (the One turn box left on the
     operator's walk 3 of 2026-12-08); Contract, the objects and the
-    selection; and
+    selection; Details, what is set on the selection (the same walk); and
     the Claude column. Assemble alone writes the loop, and
     today's panes are one plain link away. No inline script: `board.js`
     pans, zooms, selects and moves. -#}
@@ -90,8 +90,8 @@
   <span class="note read" id="run-why">{{ run_why }}</span>
 </header>
 {#- **The rails** (the unified design's child 3; Todd's walk of 2026-12-04,
-    "the columns themselves are supposed to fold"): each side column, Build
-    and Contract, folded or drawn as its rail by the page's
+    "the columns themselves are supposed to fold"): each side column, Build,
+    Contract and Details, folded or drawn as its rail by the page's
     width, is a 44px rail the column's height: the word open, a count, the
     column's name. A folded column's rail opens it by a plain form; a rail
     drawn by width opens its column over the board's edge, a checkbox in a
@@ -179,7 +179,8 @@
     giving or taking the difference; `columns.js` drags them and moves them
     by the keys. With no script they stand still. -#}
 <div class="loop-gap gl" data-column="left" data-word="Resize Build" role="separator" aria-orientation="vertical" aria-label="Resize Build" aria-controls="loop-left" tabindex="0"></div>
-<div class="loop-gap gd" data-column="details" data-word="Resize Contract" role="separator" aria-orientation="vertical" aria-label="Resize Contract" aria-controls="loop-details" tabindex="0"></div>
+<div class="loop-gap gk" data-column="contract" data-word="Resize Contract" role="separator" aria-orientation="vertical" aria-label="Resize Contract" aria-controls="loop-contract" tabindex="0"></div>
+<div class="loop-gap gd" data-column="details" data-word="Resize Details" role="separator" aria-orientation="vertical" aria-label="Resize Details" aria-controls="loop-details" tabindex="0"{% if details_empty %} hidden{% endif %}></div>
 <div class="loop-gap gc" data-column="claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="strip" tabindex="0"></div>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
@@ -304,8 +305,8 @@
   {%- endif %}
   {%- endif %}
 </section>
-<div class="loop-rail details">
-  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Contract, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Contract</span></button></form>
+<div class="loop-rail contract">
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="contract"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Contract, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Contract</span></button></form>
   <label class="rail-drawer"><input type="checkbox" aria-label="Open Contract over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Contract</span></label>
 </div>
 {#- **Contract** (Todd's walk of 2026-12-07, "shouldnt those be a single
@@ -318,8 +319,8 @@
     selection. The drawing form stands under the list or a drawn card,
     never under a fixed piece. The board's script replaces `#picked`
     whole, so a selection through it swaps the list for the card. -#}
-<aside class="loop-details" id="loop-details" aria-label="Contract: the objects and the selection">
-  <header class="column-head"><h2>Contract</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Contract">Fold</button></form></header>
+<aside class="loop-contract" id="loop-contract" aria-label="Contract: the objects and the selection">
+  <header class="column-head"><h2>Contract</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="contract"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Contract">Fold</button></form></header>
   <div class="column-body">
   <div id="picked" class="loop-picked">
   {%- if picked_any %}
@@ -579,6 +580,70 @@
   </div>
   </div>
 </aside>
+{#- **Details** (Spec 6.3; the operator's walk 3 of 2026-12-08, "this is
+    why the columns are foldable and resizeable"): what is set on the
+    selection, read only. A saved object's script, the head's Python and
+    test and the version whose test last passed where that is another; the
+    tee's and state's election as declared, with the line that how their
+    schema is set is under decision. Nothing is staged here: no form but
+    the column's own fold (the Planner's hold of 2026-12-08). With nothing
+    to set the column is its rail alone, saying so, with no open form and
+    no drawer, whatever the browser keeps. -#}
+<div class="loop-rail details">
+  {%- if details_empty %}
+  <div class="rail-empty" role="note" aria-label="Details: {{ nothing_to_set }}"><span class="name">Details</span><span class="name said">{{ nothing_to_set }}</span></div>
+  {%- else %}
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Details"><span class="op">open</span><span class="name">Details</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Details over the board"><span class="op">open</span><span class="name">Details</span></label>
+  {%- endif %}
+</div>
+{%- if !details_empty %}
+<aside class="loop-details" id="loop-details" aria-label="Details: what is set on the selection">
+  <header class="column-head"><h2>Details</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Details">Fold</button></form></header>
+  <div class="column-body">
+  {%- if let Some(e) = details_election %}
+  <details class="loop-box" open id="election">
+    <summary>State election <span class="pill">{{ e.piece }}</span></summary>
+    <div class="body flush"><table><tbody>
+      {%- if let Some(said) = e.said %}
+      <tr><th>election</th><td>{{ said }}</td></tr>
+      {%- else %}
+      <tr><th>all_kinds</th><td class="mono">{{ e.all_kinds }}</td></tr>
+      {%- for (kind, paths) in e.kinds %}
+      <tr><th class="mono">{{ kind }}</th><td class="mono">{{ paths }}</td></tr>
+      {%- endfor %}
+      {%- endif %}
+      <tr><th>read from</th><td>{{ e.from }}</td></tr>
+    </tbody></table>
+    <p class="note read body">{{ under_decision }}</p>
+    <p class="note read body">{{ decision_whose }}</p>
+    </div>
+  </details>
+  {%- else if let Some(sc) = details_script %}
+  <details class="loop-box" open id="script">
+    <summary>Script <span class="pill">{{ sc.name }}</span> <span class="pill">version {{ sc.head.version }}, the head</span></summary>
+    <div class="body">
+      <label>its Python, {{ sc.head.object_id }}</label>
+<pre class="raw">{{ sc.head.python }}</pre>
+      <label>its test</label>
+<pre class="raw">{{ sc.head.test }}</pre>
+    </div>
+  </details>
+  {%- if let Some(pv) = sc.passed %}
+  <details class="loop-box" open id="script-passed">
+    <summary>Script <span class="pill">{{ sc.name }}</span> <span class="pill">version {{ pv.version }}, whose test last passed</span></summary>
+    <div class="body">
+      <label>its Python, {{ pv.object_id }}</label>
+<pre class="raw">{{ pv.python }}</pre>
+      <label>its test</label>
+<pre class="raw">{{ pv.test }}</pre>
+    </div>
+  </details>
+  {%- endif %}
+  {%- endif %}
+  </div>
+</aside>
+{%- endif %}
 </div>
 </div>
 </div>

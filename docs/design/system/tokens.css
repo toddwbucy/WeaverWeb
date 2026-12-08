@@ -215,9 +215,11 @@
   --content-w: 1320px;
   --loop-left-w: 360px;
   --loop-strip-h: 260px;
-  --loop-details-w: 480px;
+  --loop-contract-w: 480px;
+  --loop-details-w: 360px;
   --loop-left-floor: 360px;
-  --loop-details-floor: 480px;
+  --loop-contract-floor: 480px;
+  --loop-details-floor: 360px;
   --claude-floor: 892px;
   --board-floor: 1200px;
   --rail-w: 44px;

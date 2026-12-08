@@ -297,7 +297,8 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
 /// **A head saved as text draws the fixed pieces and its line** (the
 /// board as the harness), and no assembled object; a saved object is drawn below the line,
 /// unnumbered and said not assembled (act J3, child 3); with no loop saved
-/// the line says so.
+/// and a step standing, the empty board's words are gone and Build says no
+/// loop is saved.
 ///
 /// Perturbation: draw no line where the head was saved as text, and the
 /// board says nothing of why it holds no object.
@@ -310,10 +311,13 @@ async fn a_text_head_draws_its_line() {
     let karl: AgentId = o.karl.parse().unwrap();
     let _ = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
 
+    // **A step stands, so the empty board's words are gone** (the
+    // Planner's headless drive of 2026-12-08): the saved object's step is
+    // the loop begun. Build still says no loop is saved.
     let page = grid(&o, &o.bea_session, "").await;
     for line in NONE_SAVED {
         let drawn = format!(">{line}</text>");
-        assert!(page.contains(&drawn), "{drawn}: {page}");
+        assert!(!page.contains(&drawn), "{drawn}: {page}");
     }
     assert!(page.contains("no loop saved"), "{page}");
 

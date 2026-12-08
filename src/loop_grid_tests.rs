@@ -2104,7 +2104,9 @@ async fn details_shows_what_is_set_on_the_selection() {
     // rail, its column or none, its gap's hiding and the page's folds, from
     // the page it read.
     let script = include_str!("../assets/surfaces/board.js");
-    let take = &script[script.find("const take = (page, classesBefore) => {").expect("take")..];
+    let take = &script[script
+        .find("const take = (page, classesBefore) => {")
+        .expect("take")..];
     let take = &take[..take.find("\n  };").expect("its end")];
     for line in [
         "if (freshRail && rail) rail.replaceWith(document.importNode(freshRail, true));",

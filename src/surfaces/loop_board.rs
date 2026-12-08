@@ -3286,11 +3286,14 @@ mod tests {
     /// **The first loop's words stand whole after a piece is moved**
     /// (CodeRabbit on #384): with the tee moved to x 100, the loop's room
     /// is too narrow for them, so they start at the gate's side, and the
-    /// board's least x holds their start.
+    /// board's least x holds their start, as their end is held by its
+    /// width.
     ///
-    /// Perturbations: centre them in the room whatever its width, and they
-    /// reach left of the gate; leave their start out of the least x, and
-    /// the drawing cuts it.
+    /// Perturbation: centre them in the room whatever its width, and they
+    /// reach left of the gate. (Their start standing right of the gate, the
+    /// gate's box already holds it; leaving their start out of the least x
+    /// was measured on 2026-12-08 to fail nothing, and the term is kept so
+    /// the words never rest on the gate for their bound.)
     #[test]
     fn the_first_loops_words_stand_whole_after_a_move() {
         let moved = [("tee", 100, 600)];

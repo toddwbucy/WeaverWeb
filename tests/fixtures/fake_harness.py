@@ -35,6 +35,11 @@ import threading
 
 import weaver_board
 
+# The default answer to a read: the newest value in STATE under its key. A private object,
+# compared by identity, so an answer a test gives for "read", a string among them, is sent
+# as it is and never taken for the default.
+FROM_STATE = object()
+
 # One fixed answer per ask of the closed list that is answered, of the contract's form
 # (section 2.2): nothing seated, a first turn, room left, a flush and a recall that find
 # nothing, no shape, a decode completed, a write taken, and a read from STATE. A decode's answer is a generation's members
@@ -50,7 +55,7 @@ ANSWERS = {
     "decode": {"text": "the fake's answer", "finish": "completed", "resident": 0,
                "capacity": 4096, "cut": None},
     "write": True,
-    "read": "from STATE",
+    "read": FROM_STATE,
 }
 
 # The values written, by key, for the stand-in's whole run: the newest write wins.
@@ -101,7 +106,7 @@ def _serve(sock, number, answers, result):
             if name == "write":
                 if value is True:
                     STATE[frame["key"]] = weaver_board.exact(frame["value"])
-            elif name == "read" and value == ANSWERS["read"]:
+            elif name == "read" and value is FROM_STATE:
                 key = frame["key"]
                 value = {"found": True, "value": STATE[key]} if key in STATE else {"found": False}
             elif name == "decode":

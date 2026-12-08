@@ -6,9 +6,23 @@
 //! the store alone: its name, its confirmed deployment record (decoder,
 //! adapter, context length), what it last reported loaded and its load
 //! state, its state declaration, its saved loop and what it was assembled
-//! from, its objects with their legs and tests, and what is selected. It
-//! rides as one named text after the person's own context, within the
-//! run's context bound, and never enters the command line.
+//! from, its objects with their legs and tests, its drawn cards with their
+//! legs (the board's cards with no code yet), where each object and drawn
+//! card stands on the Loop page's board, and what is selected. It rides as
+//! one named text after the person's own context, within the run's context
+//! bound, and never enters the command line.
+//!
+//! **The order of cutting** (the Planner's brief of 2026-12-07): the note is
+//! written in a fixed order and cut from its tail, so when room runs short
+//! the selection's line goes first, then the drawn cards from the last by
+//! name, then the objects from the last by name, then the loop, the state
+//! declaration, the record and the agent's name last of all. An item's
+//! place rides on the item's own lines and goes with it. No object or drawn
+//! card past the bound is written. The objects come before the drawn cards
+//! since an object is what a loop is assembled from and runs, and a drawn
+//! card is only its card; the selection's line goes first since the
+//! selected item's card already rides first in the run's context as a text
+//! of its own.
 
 use std::fmt::Write as _;
 
@@ -29,15 +43,26 @@ pub const NO_RECORD: &str = "No deployment record is confirmed for this agent ye
 /// What the note says where no loop is saved.
 pub const NO_LOOP: &str = "No loop is saved: the agent runs the default loop, which decodes the turn's text and ends the pass with that reply.";
 
+/// **What the board's places mean**, said once before the items where the
+/// board holds any object or drawn card: the units, the origin and which
+/// way each coordinate grows (`src/surfaces/loop_board.rs` draws the board
+/// with the gate's left edge at 0 and the frame's top near it), and that a
+/// place is the centre of the item's symbol (migration `0050`).
+pub const PLACES_SAID: &str = "Places on the Loop page's board are in the board's own drawing units: x counts rightward from the board's left edge, where the gate stands, and y counts downward from its top; each runs from 0 to 8000. A place is the centre of the item's symbol, where a person moved it. An item no person has placed stands where the board lays it out: the assembly's objects in calling order, then the other objects by name, then the drawn cards by name, one row each, top to bottom.";
+
+/// What an item no person has placed says of its place.
+pub const NOT_PLACED: &str =
+    "  On the board: not placed by a person, so it stands where the board lays it out.";
+
 /// **The least room the note is carried in**: where the person's own
 /// context leaves less, the note is left out, and the send goes as the
 /// person wrote it.
 pub const AGENT_FLOOR: usize = 256;
 
-/// **The note for the agent `id`**, `selected` the object the person's
-/// selection names, if any, within `room`: the bytes the run's context
-/// bound leaves beside the person's own context, as the send's bound counts
-/// them (`claude_code::carried`). None where the room is under
+/// **The note for the agent `id`**, `selected` the name of the object or
+/// drawn card the person's selection names, if any, within `room`: the
+/// bytes the run's context bound leaves beside the person's own context,
+/// as the send's bound counts them (`claude_code::carried`). None where the room is under
 /// [`AGENT_FLOOR`] beside the note's name.
 pub async fn agent_context(
     store: &Store,
@@ -139,7 +164,29 @@ pub async fn agent_context(
         }
     }
     text.push('\n');
+    // **The drawn cards at their heads, then the objects** (CodeRabbit on
+    // #369): the board's read of the drawn cards leaves out every name an
+    // object version bears, so a drawn card whose object was saved is said
+    // once, as the object. Read in this order, a card that becomes an object
+    // between the two reads stands in both lists and never in neither, and
+    // `said_once` keeps it as the object alone.
+    let sketches = store.sketch_heads(id).await?;
     let heads = store.object_head_cards(id).await?;
+    let objects: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
+    let sketches = said_once(sketches, |k| k.name.as_str(), &objects);
+    // **Each name's latest place**, by the board's own read.
+    let places = store.places(id).await?;
+    let place_of = |name: &str| {
+        places
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| format!("  On the board: placed at x {}, y {}.", p.x, p.y))
+            .unwrap_or_else(|| NOT_PLACED.to_owned())
+    };
+    if !heads.is_empty() || !sketches.is_empty() {
+        text.push_str(PLACES_SAID);
+        text.push_str("\n\n");
+    }
     if heads.is_empty() {
         text.push_str("Its objects: none yet.\n");
     } else {
@@ -175,10 +222,53 @@ pub async fn agent_context(
                 "  Test: {}",
                 super::loop_page::tested_said(last.as_ref(), passed.as_ref())
             );
+            text.push_str(&place_of(&h.name));
+            text.push('\n');
+        }
+    }
+    text.push('\n');
+    if sketches.is_empty() {
+        text.push_str("Its drawn cards: none.\n");
+    } else {
+        let _ = writeln!(
+            text,
+            "Its drawn cards ({}), each at its newest version: cards drawn on the board with no code yet, no Python and no test, until an object of the name is saved.",
+            sketches.len()
+        );
+        for k in &sketches {
+            // **The note stops at its bound**: no drawn card past it is
+            // written.
+            if text.len() > bound {
+                break;
+            }
+            let _ = writeln!(
+                text,
+                "- {} version {}, {}, from {} to {}, no code yet. Legs (when | verb | noun | ask | keeps):",
+                k.name,
+                k.version,
+                k.card.symbol.word(),
+                k.card.from,
+                k.card.to
+            );
+            for l in &k.card.legs {
+                let _ = writeln!(
+                    text,
+                    "    {} | {} | {} | {} | {}",
+                    l.when, l.verb, l.noun, l.ask, l.keeps
+                );
+            }
+            text.push_str(&place_of(&k.name));
+            text.push('\n');
         }
     }
     text.push('\n');
     match selected {
+        Some(name) if sketches.iter().any(|k| k.name == name) => {
+            let _ = writeln!(
+                text,
+                "Selected on the Loop page: the drawn card {name}, which has no code yet, whose card is in the context above."
+            );
+        }
         Some(object) => {
             let _ = writeln!(
                 text,
@@ -207,4 +297,31 @@ pub fn bounded(mut text: String, bound: usize) -> String {
     text.truncate(at);
     text.push_str(CUT);
     text
+}
+
+/// **Each name said once**: the drawn cards whose name no object bears, in
+/// their order. A drawn card read before its object was saved, and the
+/// object read after, is said as the object.
+fn said_once<S>(sketches: Vec<S>, name: impl Fn(&S) -> &str, objects: &[&str]) -> Vec<S> {
+    sketches
+        .into_iter()
+        .filter(|k| !objects.contains(&name(k)))
+        .collect()
+}
+
+#[cfg(test)]
+mod said_once_tests {
+    /// **A card that became an object between the two reads is said once,
+    /// as the object**, and every other drawn card stays, in its order.
+    ///
+    /// Perturbation: hand the drawn cards back unfiltered, and
+    /// `check_room` is said twice.
+    #[test]
+    fn a_card_that_became_an_object_between_the_reads_is_said_once() {
+        let sketches = vec!["check_room", "greet", "route"];
+        let kept = super::said_once(sketches, |k| k, &["check_room", "put_turn"]);
+        assert_eq!(kept, ["greet", "route"]);
+        let none: Vec<&str> = super::said_once(vec![], |k: &&str| k, &["x"]);
+        assert!(none.is_empty());
+    }
 }

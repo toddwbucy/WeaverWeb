@@ -15,7 +15,7 @@ use crate::verbs_tests::operated;
 
 /// One move as the surface makes it: the identity minted, the first record
 /// naming it, then the write, its refusal's outcome recorded.
-async fn move_to(
+pub(crate) async fn move_to(
     s: &Store,
     person: &str,
     agent: &AgentId,

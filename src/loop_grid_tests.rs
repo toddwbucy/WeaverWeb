@@ -8,6 +8,8 @@
 //! conforms: web-each-step-shows-its-state-against-code-in-words
 //! conforms: web-code-no-step-drew-stands-in-the-lane
 //! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
+//! conforms: web-a-steps-contract-card-names-each-ask-and-its-contract
+//! conforms: web-a-wires-contract-card-says-where-it-crosses
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
@@ -1659,4 +1661,115 @@ async fn details_is_one_panel_for_the_objects_and_the_selection() {
             && details.contains("<summary>put_turn <span class=\"pill\">"),
         "the selected card, not the list: {details}"
     );
+}
+
+/// **A step's Contract card and a wire's** (Spec 6.3, the board as the
+/// business process, child 6): a drawn card selected holds its Contract
+/// card above its own card, each ask with the contract the carried loop
+/// contract puts behind it, what Weaver Web checked with its result and
+/// what it cannot know; an object whose card names an ask outside the
+/// closed list is flagged; each wire on the board and in Details is a
+/// plain link carrying the query member `wire`, and its card says where it
+/// crosses; a `bw-` identity on no wire selects nothing.
+///
+/// Perturbation: drop the step's Contract card from the page, and the
+/// drawn card's selection names no contract.
+#[tokio::test]
+async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
+    use crate::store::loop_diagram::TURN_IN;
+    use crate::store::loop_diagram_tests::wire;
+    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::surfaces::step_contracts::{
+        CANNOT_KNOW, FROM_TURN_IN, INSIDE_THE_LOOP, NOT_IN_LIST,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (put, _, _) = draw(&s, &o.bea, &karl, 0, "put", &card("none")).await;
+    draw(&s, &o.bea, &karl, 0, "reply", &card("none")).await;
+    let (inside, _) = wire(&s, &o.bea, &karl, "put", "reply", Some("yes")).await;
+    let (start, _) = wire(&s, &o.bea, &karl, TURN_IN, "put", None).await;
+    let card_of = |page: &str| -> String {
+        page[page.find("id=\"contract\"").expect("the Contract card")..]
+            .split("</details>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+
+    let page = grid(&o, &o.bea_session, &format!("?object={put}")).await;
+    let contract = page.find("id=\"contract\"").expect("the Contract card");
+    let panel = page.find("id=\"panel\"").expect("the step's card");
+    assert!(contract < panel, "the Contract card above the step's card");
+    let card = card_of(&page);
+    for mark in [
+        "<summary>Contract <span class=\"pill\">put</span></summary>",
+        "<h3 class=\"mono ask\">decode</h3>",
+        "<dd><span>weaver-harness-spu-decode-contract</span></dd>",
+        "<h3 class=\"mono ask\">end</h3>",
+        "<dd><span>weaver-harness-gate-contract</span></dd>",
+        "yes: each of its 2 asks",
+        "not yet: no code is saved for this step",
+        "No loop installed from Weaver Web",
+    ] {
+        assert!(card.contains(mark), "{mark}: {card}");
+    }
+    for (what, why) in CANNOT_KNOW {
+        assert!(
+            card.contains(&format!(
+                "<dt>{what}</dt><dd><span class=\"note read\">{why}</span></dd>"
+            )),
+            "{what}: {card}"
+        );
+    }
+    // Each wire at the step is a link to its card, in Details and on the
+    // board.
+    let link = format!("/agents/{}/loop?wire={inside}#board", o.karl);
+    assert!(
+        page.contains(&format!(
+            "<a class=\"mono\" href=\"{link}\">put to reply</a>"
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("<a class=\"wire\" href=\"{link}\"")),
+        "{page}"
+    );
+
+    let page = grid(&o, &o.bea_session, &format!("?wire={inside}")).await;
+    let card = card_of(&page);
+    assert!(card.contains(INSIDE_THE_LOOP), "{card}");
+    assert!(
+        card.contains("<dd><span>weaver-harness-loop-contract</span></dd>"),
+        "{card}"
+    );
+    assert!(!card.contains("weaver-harness-gate-contract"), "{card}");
+    assert!(
+        page.contains(&format!("<a class=\"wire selected\" href=\"{link}\"")),
+        "{page}"
+    );
+    assert!(
+        !page.contains("id=\"object-table\""),
+        "the card, not the list"
+    );
+
+    let card = card_of(&grid(&o, &o.bea_session, &format!("?wire={start}")).await);
+    assert!(card.contains(FROM_TURN_IN), "{card}");
+    assert!(
+        card.contains("<dd><span>weaver-harness-gate-contract</span></dd>"),
+        "{card}"
+    );
+    assert!(card.contains("turn in to put"), "{card}");
+
+    let page = grid(&o, &o.bea_session, "?wire=bw-0000000000000000").await;
+    assert!(!page.contains("id=\"contract\""), "{page}");
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+
+    // A card stored before version 2 names `turn`, outside the closed list.
+    let old = object_for_version_1(&s, &o.bea, &karl, "put_old").await;
+    let card = card_of(&grid(&o, &o.bea_session, &format!("?object={}", old.object_id)).await);
+    assert!(card.contains(NOT_IN_LIST), "{card}");
+    assert!(card.contains("no: turn is not in it"), "{card}");
 }

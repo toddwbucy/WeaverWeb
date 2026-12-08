@@ -6334,13 +6334,35 @@ draws something the agent does not run as running, and never hides what it runs.
   byte for byte from WeaverAgent's main `28631568` (`surfaces::contracts`), with the
   first twelve of its digest; `weaver-gate-world-contract` alone is named and not
   carried, since it names a box's own accounts and groups, which this repository does
-  not hold, and its card says so beside the digest it was read at; for a step, each ask with the contract
-  behind it; for a wire, "inside the loop" between two steps, or its ask's contract.
-  **What Weaver Web can check** is said as checked: an ask in the loop contract's closed
-  list, the code asking what its drawing says, its test passed against the stand-in, the
-  laid loop the one assembled. **What it cannot know is said so**: the contract version
-  the running agent holds (`show` names none), whether a seam is open on it, and anything
-  of STE100 at run time.
+  not hold, and its card says so beside the digest it was read at. **For a step** (a
+  drawn card or an object selected), the Contract card stands above the step's own card
+  (`surfaces::step_contracts`): each ask its legs name, once each in their order, with
+  what answers it and the contracts behind it, each said as a fixture's is, as the loop
+  contract Weaver Web carries says (`weaver-harness-loop-contract` section 2.2, cited
+  beside it): `seated`, `first_turn` and `fullness` the harness itself, under the loop
+  contract; `flush` and `decode` the SPU's decoder, `weaver-harness-spu-decode-contract`;
+  `recall`, `shape` and `read` the state member, `weaver-harness-state-contract`; `write`
+  the trace record and then the state member through the tee,
+  `weaver-harness-trace-contract` and `weaver-harness-state-contract`; `end` and the frame
+  `refuse` answered by nothing, the harness closing the turn the gate opened, under the
+  loop contract and `weaver-harness-gate-contract`. The closed list is a constant a test
+  holds to the carried copy's table, and each ask's landing cites words a test finds in
+  the copy. An ask outside the list, as a card stored before version 2 names, is flagged
+  "not in the loop contract's closed list"; `classify` and `score` are flagged as the
+  harness's own, never askable (section 2.3). **For a wire**, selected by the query member
+  `wire` naming its `bw-` identity, a plain link on the board and in the step's wire list,
+  the card names its ends, who drew it and where it crosses: between two steps "inside the
+  loop: no contract between them; the loop contract governs the file"; from turn in or to
+  turn ends the gate's side, under `weaver-harness-gate-contract` and the loop contract.
+  A `bw-` identity on no standing wire selects nothing. **What Weaver Web can check** is
+  said as checked, with its result: every ask in the closed list (or which is not); the
+  code asking what its drawing says (the step's state against code, "not yet" for a
+  drawn card with no code); its test passed against the stand-in harness, as its panel
+  says it; and the loop Weaver Web last asked to install against the saved head's digest,
+  or "No loop installed from Weaver Web" where it holds no install record. **What it
+  cannot know is said so**, never guessed: the contract version the running agent holds
+  (`show` names none, and no door carries it), whether each seam is open on it, how the
+  real harness answered each ask until the trace shows it, and STE100 at run time.
 - **Claude Code is the developer** (section 2.16). The page leads with the empty board
   and the pieces. **Weaver Web holds no default loop** (the operator's ruling of
   2026-12-08): with no loop saved, the board draws the platform and an empty frame that
@@ -7635,6 +7657,36 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-an-empty-frame-says-how-to-build-the-first-loop
+```
+
+```graph
+node: web-a-steps-contract-card-names-each-ask-and-its-contract
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-steps-contract-card-names-each-ask-and-its-contract
+```
+
+```graph
+node: web-a-wires-contract-card-says-where-it-crosses
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-wires-contract-card-says-where-it-crosses
+```
+
+```graph
+node: web-the-contract-card-says-what-weaver-web-cannot-know
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-contract-card-says-what-weaver-web-cannot-know
 ```
 
 ```graph
@@ -12191,6 +12243,9 @@ a local address, through the same seam that sets the API's base.
 | the SPU's box holds the model's file name under it, widening to it from its least, which holds STE100's words, up to its most and cutting past that with the whole in a `title` (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_spus_box_holds_the_models_name_under_it`: keep the box at its least width, and the long shard's name runs past its edges (measured 2026-12-04; the decoder's box then, the SPU's since 2026-12-08) |
 | the platform is drawn as WeaverAgent builds it: the gate's seam runs to the harness and stops there, each launched connector's line and the state member's run from the harness's band, no line joins the gate and the SPU, the SPU's four connectors stand in WeaverAgent's order with STE100 dashed, "built, not launched" and unjoined, and the loop's frame ends at the harness (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `the_platform_is_drawn_as_weaveragent_builds_it`: run the gate's seam on to the SPU, and it fails; give STE100 a line, and it fails (measured 2026-12-08) |
 | each contract the board names is carried byte for byte at WeaverAgent's main `28631568`, its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, named and said not carried with why; each piece of the platform names its contracts, and the Contract card shows each beside where it is read from (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails; and in `src/loop_grid_tests.rs`, `the_contract_card_names_each_contract_of_the_selected_piece`: drop the Contract card from the page, and it fails (measured 2026-12-08) |
+| a selected step's Contract card stands above its own card and names each ask its legs name with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged; and in `src/loop_grid_tests.rs`, `a_steps_contract_card_and_a_wires_say_where_each_crosses`: drop the step's Contract card from the page, and it fails (measured 2026-12-08) |
+| a wire is selected by the query member `wire`, a plain link on the board and in the step's wire list, and its Contract card says where it crosses: between two steps inside the loop under the loop contract alone, from turn in or to turn ends the gate's side under the harness-gate contract (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `a_wire_says_where_it_crosses`: give a wire between two steps the harness-gate contract, and it fails (measured 2026-12-08) |
+| the step's Contract card says what Weaver Web checked with its result and what it cannot know as unknown: the running agent's contract version, its seams, the real harness's answers and STE100 at run time, never a version claimed (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `what_weaver_web_cannot_know_is_said_so`: say the running version as the carried copy's `weaver-loop/3`, and it fails (measured 2026-12-08) |
 | the setup's last step is named Loop and opens the agent's loop page in its grid once Confirm stands and the box is paired, the page's rail marking it and its left column holding the deployment record as Confirm locked it (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `the_loop_tab_opens_the_agents_loop_page_in_its_grid`: leave the step on the build page's stub, and the rail's Loop links no loop page (measured 2026-12-03) |
 | the Loop page's deployment record is the agent's latest confirmed setup's, an open `replace box` setup begun since hiding none (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_open_replacement_setup_hides_no_confirmed_record`: read the record from the latest setup begun, and the page says no tuple is confirmed (measured 2026-12-03) |
 | the board draws every object of the assembly that made the saved head, numbered in calling order, then each saved object the assembly does not name, unnumbered and said not assembled, each a link that selects it (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_draws_the_heads_assembly_in_calling_order`: lay the objects out in name order, and the board's order is not the calling order (measured 2026-12-03); leave the heads the assembly does not name off the board, and the saved object is not drawn (measured 2026-12-04) |

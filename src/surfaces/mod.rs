@@ -48,6 +48,7 @@ pub mod record;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
+pub mod step_contracts;
 pub mod theme;
 
 use axum::Router;

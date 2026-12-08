@@ -15,24 +15,30 @@
 // names `data-place`, two acts more. A drag of an object or a drawn card
 // moves it, and its release sends the place, the centre of its symbol,
 // through htmx, then re-reads the page's own address and takes the board
-// from it, so the lines are the server's. Picking a flow symbol in Pieces,
-// then clicking a from end and a to end on the board, a part or an object,
-// fills the drawing form of a new card in the panel: the save is the form's
-// own, a plain post. The move is the script's one write of its own.
+// from it, so the lines are the server's. The move is the script's one
+// write of its own.
 //
-// **The editor** (child 4 of the board as the agent's business process),
-// for the same person, each act also a plain form in Contract, so the page
-// works with no script. A flow symbol dragged from Pieces onto the board,
-// or placed with the keyboard (Enter on the symbol, the arrows, Enter),
-// fills the new card's form with the symbol and the place it was dropped
-// at; its ends are then clicked on the board or typed, and the save is the
-// form's own. A drag from a step's port, or the gate's for turn in, to a
-// step, or to the gate for turn ends, adds a wire; with a step selected, C
-// starts one from it, Tab picks its other end and Enter saves it. The
-// arrows move a selected step a grid step, Delete removes it once
-// confirmed, and Ctrl+Z undoes the person's own last act. The writes are
-// the move and the drawing's three, each to the route its form in Contract
-// posts to, through htmx, and nothing is kept in the browser.
+// **The editor** (child 4 of the board as the agent's business process;
+// Pieces, child 5 of the board as the harness), for the same person, each
+// act also a plain form in Contract, so the page works with no script.
+// **Pieces holds what the operator builds**: the three shapes and the five
+// kinds of wire, each a button, marked while picked. A shape picked and
+// then a click on the board, a shape dragged onto it, or a shape placed
+// with the keyboard (Enter on the shape, the arrows, Enter), fills the new
+// card's form with the shape and the place; the save is the form's own,
+// and a step's ends are its wires, drawn after. A kind of wire picked
+// lights the ends it may start at, then, once one is clicked, the ends it
+// may go to; the second click posts the wire, and a click on an end the
+// kind does not admit takes nothing and says why. A drag from a step's
+// port to a step, the gate for turn ends, the decoder's port or state, from
+// the gate's port (turn in) to a step, from state's port to a step, or from
+// the tee's port to state, adds the wire its ends make; with a step
+// selected, C starts one from it, Tab picks its other end and Enter saves
+// it. Escape lets go of a picked piece and of a wire half drawn. The arrows
+// move a selected step a grid step, Delete removes it once confirmed, and
+// Ctrl+Z undoes the person's own last act. The writes are the move and the
+// drawing's three, each to the route its form in Contract posts to,
+// through htmx, and nothing is kept in the browser.
 
 const view = document.querySelector(".board-view");
 const svg = view && view.querySelector("svg.flow");
@@ -60,12 +66,82 @@ if (svg) {
   // A keyboard move's step, and a keyboard placement's, in the board's
   // units: the dot grid's.
   const GRID = 16;
-  // **A drawing in hand**: the symbol picked in Pieces, its piece's words
-  // and, once clicked, its from end; none while nothing is being drawn.
+  // **A piece in hand**: the shape or the kind of wire picked in Pieces,
+  // its piece and its words and, for a kind once clicked, its from end;
+  // none while nothing is picked.
   let drawing = null;
   const said = document.querySelector(".board-bar .draw-said");
   const say = (words) => {
     if (said) said.textContent = words;
+  };
+
+  // **The ends each kind of wire joins** (Spec 6.3; the board as the
+  // harness, child 3's `store::loop_diagram::kind_of`, which the server
+  // checks again): `step` is any step's name, every other word a fixed
+  // piece's end. A flow never runs from turn in straight to turn ends, and
+  // no wire joins an end to itself.
+  const KINDS = {
+    flow: { from: ["step", "turn-in"], to: ["step", "turn-ends"] },
+    call: { from: ["step"], to: ["spu.decoder"] },
+    write: { from: ["step"], to: ["state"] },
+    read: { from: ["state"], to: ["step"] },
+    keeps: { from: ["tee"], to: ["state"] },
+  };
+  // **What each kind joins, in words**, said where a click takes nothing.
+  const JOINS = {
+    flow: "a flow runs from a step or turn in to a step or turn ends",
+    call: "a call runs from a step to the decoder's port",
+    write: "a write runs from a step to state",
+    read: "a read runs from state to a step",
+    keeps: "the tee's one wire runs from the tee to state",
+  };
+  const FIXED = ["turn-in", "turn-ends", "spu.decoder", "tee", "state"];
+  const roleOf = (end) => (FIXED.includes(end) ? end : "step");
+  const admitsFrom = (kind, from) => KINDS[kind].from.includes(roleOf(from));
+  const admits = (kind, from, to) =>
+    admitsFrom(kind, from) &&
+    KINDS[kind].to.includes(roleOf(to)) &&
+    from !== to &&
+    !(from === "turn-in" && to === "turn-ends");
+  // **The kind two ends make**, or none where no kind admits them.
+  const kindOf = (from, to) => Object.keys(KINDS).find((kind) => admits(kind, from, to)) || null;
+
+  // **The end a node of the drawing stands for**, on the side asked: a
+  // step's name; the gate's turn in as a from end and turn ends as a to
+  // end; the decoder's port; the tee; state where it is elected (its
+  // group carries `data-end` then alone). None for anything else, the SPU's
+  // box and a dashed port among them.
+  const endOf = (node, side) => {
+    const step = node.closest("svg.flow a.object");
+    if (step) return step.dataset.name;
+    const end = node.closest("svg.flow [data-end]");
+    const word = end && end.dataset.end;
+    if (word === "gate") return side === "from" ? "turn-in" : "turn-ends";
+    if (word === "decoder") return "spu.decoder";
+    if (word === "tee" || word === "state") return word;
+    return null;
+  };
+
+  // **The ends a kind in hand may take, lit**: where it starts, until its
+  // from end is clicked, then where it may go.
+  const unlight = () => {
+    for (const was of svg.querySelectorAll(".lit")) was.classList.remove("lit");
+  };
+  const light = () => {
+    unlight();
+    if (!drawing || !drawing.kind) return;
+    const { kind, from } = drawing;
+    for (const node of svg.querySelectorAll("a.object, [data-end]")) {
+      const end = endOf(node, from ? "to" : "from");
+      if (end && (from ? admits(kind, from, end) : admitsFrom(kind, end))) node.classList.add("lit");
+    }
+  };
+
+  // **A piece let go**: none in hand, none marked, nothing lit.
+  const letGo = () => {
+    drawing = null;
+    for (const piece of document.querySelectorAll("#pieces [aria-pressed]")) piece.setAttribute("aria-pressed", "false");
+    unlight();
   };
 
   const scale = () => home.w / box.w;
@@ -270,17 +346,15 @@ if (svg) {
     else node.removeAttribute("transform");
   };
 
-  // **The end a wire dragged to joins**: a step's name, or turn ends where
-  // it is the gate; none elsewhere.
+  // **The end a wire dragged to joins**: a step's name, by its symbol or
+  // its port; turn ends where it is the gate or its port; the decoder's
+  // port; state, by its body or its port; the tee. None elsewhere.
   const endAt = (clientX, clientY) => {
     const hit = document.elementFromPoint(clientX, clientY);
     if (!hit || !svg.contains(hit)) return null;
-    const step = hit.closest("a.object");
-    if (step) return step.dataset.name;
     const port = hit.closest("[data-port]");
-    if (port && port.dataset.port !== "turn-in") return port.dataset.port;
-    if (hit.closest('[data-end="gate"]') || (port && port.dataset.port === "turn-in")) return "turn-ends";
-    return null;
+    if (port) return port.dataset.port === "turn-in" ? "turn-ends" : port.dataset.port;
+    return endOf(hit, "to");
   };
 
   const release = (event) => {
@@ -294,9 +368,11 @@ if (svg) {
         waiting = false;
         redraw();
       }
+      // **The wire its two ends make**, an end no kind admits taking
+      // nothing.
       const to = event.type === "pointercancel" ? null : endAt(event.clientX, event.clientY);
-      if (to && to !== end && !(end === "turn-in" && to === "turn-ends")) wire(end, to);
-      else say("No wire: drag from a port to a step, or to the gate for turn ends.");
+      if (to && kindOf(end, to)) wire(end, to);
+      else say(`No wire from ${end}${to ? ` to ${to}` : ""}: ${Object.values(JOINS).join("; ")}.`);
       return;
     }
     if (moving && event.pointerId === moving.id) {
@@ -401,6 +477,9 @@ if (svg) {
       const mine = drawn.querySelector("[marker-end]");
       if (leg && mine) mine.setAttribute("marker-end", leg.getAttribute("marker-end"));
     }
+    // **The lit ends stand through a selection**, whose marks replace a
+    // step's class.
+    light();
   };
 
   // **A click selects the object**: the link's own page is read with a GET,
@@ -503,6 +582,8 @@ if (svg) {
         node.dataset.dy = String(at.y - Number(node.dataset.y));
         standAt(node, shiftOf(node));
       }
+      // **The lit ends stand through a redraw**, on the new drawing.
+      light();
       const lost = !document.activeElement || document.activeElement === document.body;
       if (had !== null && lost) (nodeOf(had) || view).focus();
     } catch {
@@ -605,15 +686,18 @@ if (svg) {
   // A click another handler took, or one with a modifier or another button,
   // keeps the browser's own way with the link, a new tab among them.
   document.addEventListener("click", (event) => {
-    if (drawing) {
-      const end = event.target.closest("svg.flow [data-end], svg.flow a.object");
-      if (end && svg.contains(end)) {
-        event.preventDefault();
-        const fromDrag = dragged && event.detail !== 0;
-        dragged = false;
-        if (!fromDrag) chosen(end.dataset.end || end.dataset.name);
-        return;
-      }
+    // **A click on the board with a piece in hand** is the piece's: a
+    // shape is dropped where it lands, a kind of wire takes the end it
+    // lands on; never a selection or a link followed. A pan's release is
+    // no click.
+    if (drawing && view.contains(event.target)) {
+      event.preventDefault();
+      const fromDrag = dragged && event.detail !== 0;
+      dragged = false;
+      if (fromDrag) return;
+      if (drawing.kind) chosen(event.target.closest("svg.flow [data-end], svg.flow a.object") || event.target);
+      else dropAt(drawing.piece, inDrawing(event.clientX, event.clientY));
+      return;
     }
     const link = event.target.closest("svg.flow a.object, svg.flow a.staged, #object-table a[href]");
     if (!link) return;
@@ -644,7 +728,7 @@ if (svg) {
   // for its read changes neither the form nor the focus.
   let filling = 0;
   let pending = false;
-  const fill = async (symbol, from, to, spot) => {
+  const fill = async (symbol, spot) => {
     const mine = ++filling;
     let form = document.querySelector("#draw form[data-new]");
     if (!form) {
@@ -662,10 +746,11 @@ if (svg) {
       return;
     }
     for (const radio of form.querySelectorAll('input[name="symbol"]')) radio.checked = radio.value === symbol;
-    // **Both ends set every time** (CodeRabbit on #370): a bare drop clears
-    // the ends an earlier drawing left.
-    form.querySelector('input[name="from"]').value = from || "";
-    form.querySelector('input[name="to"]').value = to || "";
+    // **Both ends cleared every time** (CodeRabbit on #370; child 5 of the
+    // board as the harness): a step's ends are its wires, drawn after, so a
+    // drop clears the ends an earlier card's form left.
+    form.querySelector('input[name="from"]').value = "";
+    form.querySelector('input[name="to"]').value = "";
     // **Its place**, where it was dropped, else none: the card takes its row.
     const x = form.querySelector('input[name="x"]');
     const y = form.querySelector('input[name="y"]');
@@ -674,33 +759,43 @@ if (svg) {
       y.value = spot ? String(spot.y) : "";
     }
     form.querySelector('input[name="name"]').focus();
-    if (from && to) say(`New step from ${from} to ${to}: name it in the panel and save it; its legs can wait.`);
-    else say("New step at its place: name it in the panel and save it. Its ends come from its wires and its legs can wait.");
+    say("New step at its place: name it in Contract and save it. Its ends are its wires, drawn after.");
   };
 
-  // **An end clicked while drawing**: the first is the from end, the second
-  // the to end, which fills the form.
-  const chosen = (end) => {
-    if (!end || !drawing) return;
-    if (!drawing.from) {
+  // **An end clicked with a kind of wire in hand**: the first must be one
+  // the kind starts at, the second one it may go to, which posts the wire;
+  // a click on any other end takes nothing and says why, the kind kept in
+  // hand.
+  const chosen = (node) => {
+    if (!drawing || !drawing.kind) return;
+    const { kind, said: words, from } = drawing;
+    if (!from) {
+      const end = endOf(node, "from");
+      if (!end || !admitsFrom(kind, end)) {
+        say(`${words} does not start there: ${JOINS[kind]}.`);
+        return;
+      }
       drawing.from = end;
-      say(`Drawing ${drawing.said} from ${end}: click its to end.`);
+      light();
+      say(`${words} from ${end}: click its other end, lit. Escape lets go.`);
       return;
     }
-    const { symbol, from, spot } = drawing;
-    drawing = null;
-    fill(symbol, from, end, spot);
+    const end = endOf(node, "to");
+    if (!end || !admits(kind, from, end)) {
+      say(`${words} from ${from} does not go there: ${JOINS[kind]}.`);
+      return;
+    }
+    letGo();
+    wire(from, end);
   };
 
-  // **A symbol dropped at a place** (child 4): the new card's form filled
-  // with it and the place, and a drawing started, so its ends may then be
-  // clicked on the board.
+  // **A shape dropped at a place** (child 4): the new card's form filled
+  // with it and the place, and the shape let go.
   const dropAt = (piece, at) => {
     filling += 1;
     pending = false;
-    const spot = { x: bounded(at.x), y: bounded(at.y) };
-    drawing = { symbol: piece.dataset.draw, said: piece.textContent.trim(), from: null, spot };
-    fill(drawing.symbol, "", "", spot);
+    letGo();
+    fill(piece.dataset.draw, { x: bounded(at.x), y: bounded(at.y) });
   };
 
   // **A symbol carried from Pieces by the pointer**: released over the
@@ -727,12 +822,15 @@ if (svg) {
     node.setAttribute("y", String(at.y - 14));
   };
   const startPlacing = (piece) => {
+    letGo();
+    stopEditing();
     const node = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     node.setAttribute("class", "draw-cursor");
     node.setAttribute("width", "120");
     node.setAttribute("height", "28");
     const c = centre();
     placing = { piece, node, at: { x: Math.round(c.x / GRID) * GRID, y: Math.round(c.y / GRID) * GRID } };
+    piece.setAttribute("aria-pressed", "true");
     cursorAt();
     view.focus();
     say(`Placing ${piece.textContent.trim()}: the arrows move it, Enter drops it, Escape stops.`);
@@ -742,12 +840,18 @@ if (svg) {
   // Shift+Tab pick the end it goes to among the other steps and turn ends,
   // Enter saves it, Escape stops.
   let connecting = null;
-  const ends = (from) => [
-    ...[...svg.querySelectorAll("a.object")].map((a) => a.dataset.name).filter((n) => n && n !== from),
-    "turn-ends",
-  ];
+  // Its ends: every other step, turn ends, and where the board bears them,
+  // the decoder's port for a call and state for a write.
+  const ON_BOARD = { "turn-ends": "gate", "spu.decoder": "decoder", state: "state" };
+  const ends = (from) =>
+    [
+      ...[...svg.querySelectorAll("a.object")].map((a) => a.dataset.name).filter((n) => n && n !== from),
+      ...Object.keys(ON_BOARD),
+    ].filter((end) => marked(end));
   const marked = (end) =>
-    end === "turn-ends" ? svg.querySelector('[data-end="gate"]') : svg.querySelector(`a.object[data-name="${CSS.escape(end)}"]`);
+    ON_BOARD[end]
+      ? svg.querySelector(`[data-end="${ON_BOARD[end]}"]`)
+      : svg.querySelector(`a.object[data-name="${CSS.escape(end)}"]`);
   const markTarget = () => {
     for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
     const { targets, i, from } = connecting;
@@ -756,7 +860,10 @@ if (svg) {
     say(`A wire from ${from} to ${targets[i]}: Tab picks another end, Enter saves it, Escape stops.`);
   };
   const stopEditing = () => {
-    if (placing) placing.node.remove();
+    if (placing) {
+      placing.node.remove();
+      placing.piece.setAttribute("aria-pressed", "false");
+    }
     placing = null;
     connecting = null;
     for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
@@ -857,14 +964,43 @@ if (svg) {
     return true;
   };
 
-  // **A flow symbol picked in Pieces** starts a drawing; Escape stops it.
+  // **A piece picked in Pieces**, marked while in hand: a shape waits for
+  // a click on the board, a kind of wire lights the ends it may start at.
+  // Picked again, or Escape, it is let go.
   const pick = (piece) => {
     filling += 1;
     pending = false;
-    drawing = { symbol: piece.dataset.draw, said: piece.textContent.trim(), from: null };
-    say(`Drawing ${drawing.said}: click its from end on the board, a part or an object. Escape stops.`);
+    if (drawing && drawing.piece === piece) {
+      letGo();
+      say("");
+      return;
+    }
+    stopEditing();
+    letGo();
+    const words = piece.textContent.trim();
+    drawing = piece.dataset.wire
+      ? { piece, kind: piece.dataset.wire, said: words, from: null }
+      : { piece, shape: piece.dataset.draw, said: words };
+    piece.setAttribute("aria-pressed", "true");
+    light();
+    say(
+      drawing.kind
+        ? `${words}: click its from end on the board, lit. Escape lets go.`
+        : `${words}: click a place on the board to put it there. Escape lets go.`,
+    );
   };
   if (placeHref) {
+    // **A kind of wire is picked by a click, or by Enter or Space**; its
+    // ends are then clicked, or reached by Tab and taken by Enter.
+    for (const piece of document.querySelectorAll("#pieces [data-wire]")) {
+      piece.addEventListener("click", () => pick(piece));
+      piece.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          pick(piece);
+        }
+      });
+    }
     for (const piece of document.querySelectorAll("#pieces [data-draw]")) {
       piece.addEventListener("click", () => pick(piece));
       piece.addEventListener("pointerdown", (event) => {
@@ -896,7 +1032,7 @@ if (svg) {
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && (drawing || pending)) {
-        drawing = null;
+        letGo();
         filling += 1;
         pending = false;
         say("");

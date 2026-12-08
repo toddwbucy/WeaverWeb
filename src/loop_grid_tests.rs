@@ -375,22 +375,25 @@ async fn a_text_head_draws_its_line() {
     ] {
         assert!(!page.contains(gone), "{gone}: {page}");
     }
-    // **Each colour beside its word** (the look of 2026-12-07): the
-    // Pieces box names each kind of part and line the board colours, and
-    // the head carries both connectors as status marks, each its name and
-    // its word. Perturbation: drop the head's connector marks, or the
-    // legend's tee, and it fails.
-    for legend in [
-        "class=\"loop-piece kind-route\"",
-        "class=\"loop-piece kind-service\"",
-        "class=\"loop-piece kind-data\"",
-        "</svg>tee</div>",
-        "</svg>an object's call</div>",
-        "</svg>prompt at load</div>",
-        "</svg>a write, to the tee</div>",
+    // **Each colour beside its word** (the look of 2026-12-07; Pieces, the
+    // board as the harness, child 5): Pieces names each kind of wire it
+    // draws with, beside the piece it joins drawn in that piece's colour,
+    // and holds no legend of the fixed pieces; the head carries both
+    // connectors as status marks, each its name and its word.
+    // Perturbation: drop the head's connector marks, or a kind of wire's
+    // words, and it fails.
+    for word in [
+        "</svg>a flow</div>",
+        "</svg>a call</div>",
+        "</svg>a write</div>",
+        "</svg>a read</div>",
+        "</svg>what the tee keeps</div>",
     ] {
-        assert!(page.contains(legend), "{legend}: {page}");
+        assert!(page.contains(word), "{word}: {page}");
     }
+    assert!(page.contains("class=\"loop-piece kind-service\""), "{page}");
+    assert!(page.contains("class=\"loop-piece kind-data\""), "{page}");
+    assert!(!page.contains("class=\"loop-piece kind-route\""), "{page}");
     let head = page
         .split("<header class=\"loop-head\">")
         .nth(1)

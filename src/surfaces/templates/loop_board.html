@@ -114,13 +114,20 @@
 {%- for n in board.notes %}
 <text class="id hold chain-note" x="{{ n.x }}" y="{{ n.y }}" text-anchor="middle">{{ n.text }}</text>
 {%- endfor %}
-{#- **Each step's port, and the gate's** (child 4), for a person holding
-    operator: a drag from a port to a step, or to the gate for turn ends,
-    adds a wire; the gate's port is turn in. -#}
+{#- **Each step's port, the gate's, state's and the tee's** (child 4; the
+    board as the harness, child 5), for a person holding operator: a drag
+    from a step's port to a step or the gate for turn ends draws a flow, to
+    the decoder's port a call, to state a write; from the gate's port, turn
+    in, to a step a flow; from state's port, where state is elected, to a
+    step a read; from the tee's port to state what the tee keeps. -#}
 {%- if place_href.is_some() %}
 <circle class="port" data-port="turn-in" cx="{{ board.gate.at.x + board.gate.at.w }}" cy="{{ board.gate.at.y + board.gate.at.h / 2 }}" r="6"><title>turn in: drag to a step to wire it</title></circle>
+<circle class="port" data-port="tee" cx="{{ board.tee.at.x + board.tee.at.w }}" cy="{{ board.tee.at.mid_y() }}" r="6"><title>the tee: drag to state to draw what it keeps</title></circle>
+{%- if board.state.elected %}
+<circle class="port" data-port="state" cx="{{ board.state.cx }}" cy="{{ board.state.at.y }}" r="6"><title>state: drag to a step to draw a read</title></circle>
+{%- endif %}
 {%- for o in board.objects %}
-<circle class="port" data-port="{{ o.name }}" cx="{{ o.cx + board.half_w }}" cy="{{ o.cy }}" r="6"><title>{{ o.name }}: drag to a step or the gate to wire it</title></circle>
+<circle class="port" data-port="{{ o.name }}" cx="{{ o.cx + board.half_w }}" cy="{{ o.cy }}" r="6"><title>{{ o.name }}: drag to a step, the gate, the decoder's port or state to wire it</title></circle>
 {%- endfor %}
 {%- endif %}
 {%- for w in board.words %}

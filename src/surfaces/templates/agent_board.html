@@ -155,6 +155,23 @@
   <div class="board-view" tabindex="0" aria-label="The board's drawing">
 {% include "loop_board.html" %}
   </div>
+  {#- **Claude Code's proposal** (child 7): drawn hatched over the board
+      as its own, never the drawing; accepting writes the person's own
+      acts, each naming the proposal. Plain forms, an operator's alone. -#}
+  {%- if let Some(p) = proposal %}
+  <div class="proposal-bar" id="proposal" aria-label="{{ p.label }}">
+    <span class="proposal-said">{{ p.label }}: not yet the drawing.</span>
+    {%- if p.operator %}
+    <form method="post" action="{{ p.action }}"><input type="hidden" name="proposal" value="{{ p.proposal_id }}"><input type="hidden" name="piece" value="all"><input type="hidden" name="act" value="accept"><button type="submit" class="verb primary">Accept all</button></form>
+    <form method="post" action="{{ p.action }}"><input type="hidden" name="proposal" value="{{ p.proposal_id }}"><input type="hidden" name="act" value="accept"><label>Accept one piece <select name="piece">
+      {%- for (word, said) in p.pieces %}<option value="{{ word }}">{{ said }}</option>{% endfor %}
+    </select></label><button type="submit" class="verb">Accept it</button></form>
+    <form method="post" action="{{ p.action }}"><input type="hidden" name="proposal" value="{{ p.proposal_id }}"><input type="hidden" name="piece" value="all"><input type="hidden" name="act" value="discard"><button type="submit" class="verb">Discard</button></form>
+    {%- else %}
+    <span class="proposal-said">A person holding operator on this agent accepts or discards it.</span>
+    {%- endif %}
+  </div>
+  {%- endif %}
 </section>
 {#- **One turn on the trace, under the board** (Spec 6.3, act J5; the
   unified design's LoopWide): the selected item's legs, else the
@@ -252,8 +269,12 @@
     <div id="tie" class="tie">
     {%- if let Some(t) = strip.tie %}
     <p class="chips"><span class="chip"><span class="kind">{{ t.kind }}</span> <span class="mono">{{ t.name }}</span><a href="{{ t.clear }}" aria-label="Remove {{ t.name }}: its card no longer goes with the message">x</a></span> <span class="note read">About {{ t.name }}: its card goes with the message.</span></p>
+    {%- if t.part %}
+    <input type="hidden" name="part" value="{{ t.name }}">
+    {%- else %}
     <input type="hidden" name="object" value="{{ t.name }}">
     <input type="hidden" name="card" value="{{ t.card }}">
+    {%- endif %}
     {%- endif %}
     </div>
     {{ strip.composer|safe }}

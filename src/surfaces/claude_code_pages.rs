@@ -1,3 +1,4 @@
+//! conforms: web-a-selected-fixtures-contract-reaches-claude-code
 //! conforms: web-claude-code-pages-make-no-ask-at-their-load
 //! conforms: web-claude-code-answers-are-drawn-in-the-pane-that-asked
 //! conforms: web-claude-code-a-tokens-check-says-it-spends-a-turn
@@ -216,11 +217,37 @@ struct SendForm {
     /// text [`card_text_name`] names.
     #[serde(default)]
     card: String,
+    /// The piece of the platform the send is tied to, by its word, or none.
+    #[serde(default)]
+    part: String,
 }
 
 /// The refusal of a tie: a name not of an object's shape, a card without a
 /// name or a name without a card.
-pub const NOT_A_TIE: &str = "A send tied to an object names the object by an object's rule and carries its card, or carries neither.";
+pub const NOT_A_TIE: &str = "A send tied to an object names the object by an object's rule and carries its card, or carries neither; a send tied to a piece of the platform names one of the board's pieces and no object.";
+
+/// **The name a tied piece of the platform's card goes under**, in the
+/// run's context.
+pub fn part_text_name(part: &str) -> String {
+    format!("{PART_TEXT}{part}")
+}
+
+const PART_TEXT: &str = "the contract card of the platform's ";
+
+/// **The piece of the platform a turn rides with**: the one a tied send's
+/// contract card names, first in its context.
+pub fn part_of(context: &[Context]) -> Option<&'static str> {
+    match context.first()? {
+        Context::Text { name, .. } => {
+            let part = name.strip_prefix(PART_TEXT)?;
+            super::loop_parts::SELECTABLE
+                .iter()
+                .find(|p| **p == part)
+                .copied()
+        }
+        Context::File(_) => None,
+    }
+}
 
 /// **The name a tied send's card goes under**, in the run's context.
 pub fn card_text_name(object: &str) -> String {
@@ -244,11 +271,12 @@ pub fn chip_of(context: &[Context]) -> Option<String> {
 /// **A send as the strip's forms make it**: the message, the drafts
 /// folder's files one a line, and the selection's tie, the card first in
 /// the context; `agent` the agent whose conversation it is a turn of.
-pub(super) fn send_ask(
+pub(crate) fn send_ask(
     message: String,
     files: &str,
     object: &str,
     card: &str,
+    part: &str,
     agent: Option<String>,
 ) -> Result<ConsoleAsk, &'static str> {
     let mut context: Vec<Context> = files
@@ -257,9 +285,24 @@ pub(super) fn send_ask(
         .filter(|line| !line.is_empty())
         .map(|path| Context::File(path.to_owned()))
         .collect();
-    match (object, card) {
-        ("", "") => {}
-        (object, card) if !card.trim().is_empty() => {
+    match (object, card, part) {
+        ("", "", "") => {}
+        // **A piece of the platform**: its contract card is the server's
+        // own, built from the carried copies, never the browser's text.
+        ("", "", part) => {
+            let part = super::loop_parts::SELECTABLE
+                .iter()
+                .find(|p| **p == part)
+                .ok_or(NOT_A_TIE)?;
+            context.insert(
+                0,
+                Context::Text {
+                    name: part_text_name(part),
+                    text: super::claude_context::part_card(part),
+                },
+            );
+        }
+        (object, card, "") if !card.trim().is_empty() => {
             crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
             context.insert(
                 0,
@@ -284,7 +327,14 @@ pub(super) fn send_ask(
 
 impl Asked for SendForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        send_ask(self.message, &self.context, &self.object, &self.card, None)
+        send_ask(
+            self.message,
+            &self.context,
+            &self.object,
+            &self.card,
+            &self.part,
+            None,
+        )
     }
 }
 
@@ -826,6 +876,7 @@ mod tests {
                 context: "notes.md\n".into(),
                 object: object.into(),
                 card: card.into(),
+                part: String::new(),
             }
             .ask()
         };

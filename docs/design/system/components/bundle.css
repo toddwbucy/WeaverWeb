@@ -417,6 +417,22 @@ svg.flow .staged:focus { outline: none; }
 svg.flow .staged:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 svg.flow rect.lane { fill: none; stroke: var(--hold); stroke-width: 1.5; stroke-dasharray: 6 4; }
 svg.flow .hold-mark { fill: var(--hold); }
+/* **Claude Code's proposal** (the board as the business process, child 7): its own layer over
+   the drawing, never the drawing. A hatched field behind it, each proposed step a hatched
+   symbol with a dashed outline and each proposed wire dashed, in hold, its label naming it
+   Claude Code's and its turn; nothing in it takes the pointer. The hatch is the drawing's own
+   pattern, set by the SVG's fill, which no rule here sets. The bar under the board holds its
+   words and an operator's three plain forms. */
+svg.flow .proposed { pointer-events: none; }
+svg.flow .proposal-hatch { stroke: var(--hold); stroke-width: 1; opacity: 0.45; }
+svg.flow .proposal-field { stroke: var(--hold); stroke-width: 1; stroke-dasharray: 6 4; opacity: 0.6; }
+svg.flow .proposed-symbol { stroke: var(--hold); stroke-width: 1.5; }
+svg.flow .wire.proposed { fill: none; stroke: var(--hold); stroke-width: 1.5; }
+.proposal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--line-soft); background: var(--hold-soft); font: var(--type-cell); color: var(--hold-word); }
+.proposal-bar form { display: flex; align-items: center; gap: var(--space-1); }
+.proposal-bar button { height: 32px; font: var(--type-cell); }
+.proposal-said { font: var(--type-cell); }
 /* The loop's frame (act J2): the loop drawn as a frame round its parts and objects, the gate a
    staged part across its left edge, the door; the trace a line along its foot; the harness's own
    work, the stored prompt brought to the front at load and state teed off the trace, thin dotted

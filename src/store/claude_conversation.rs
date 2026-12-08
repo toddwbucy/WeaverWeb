@@ -566,6 +566,22 @@ impl Store {
         dropped: u64,
         files: &[Written],
     ) -> anyhow::Result<bool> {
+        self.claude_turn_end_proposed(open, end, dropped, files, None)
+            .await
+    }
+
+    /// **A turn's end with the diagram its run proposed** (Spec 2.16 and
+    /// 6.3, migration `0061`): as [`Store::claude_turn_end`], the proposal,
+    /// where the run wrote one of its shape, kept in the end's own
+    /// transaction, so a turn ends with its proposal or without either.
+    pub async fn claude_turn_end_proposed(
+        &self,
+        open: &OpenTurn,
+        end: TurnEnd,
+        dropped: u64,
+        files: &[Written],
+        proposed: Option<&crate::store::loop_proposal::Proposed>,
+    ) -> anyhow::Result<bool> {
         let files = serde_json::to_value(end_files(files))?;
         let mut tx = self.pool.begin().await?;
         let events: i64 =
@@ -589,6 +605,10 @@ impl Store {
         if !ended {
             tx.rollback().await?;
             return Ok(false);
+        }
+        if let Some(proposed) = proposed {
+            crate::store::loop_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, proposed)
+                .await?;
         }
         if end == TurnEnd::Lost {
             Store::audit_failed_in(&mut tx, &open.follow_record).await?;

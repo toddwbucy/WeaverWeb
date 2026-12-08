@@ -1,6 +1,7 @@
 //! conforms: web-a-wire-joins-two-standing-ends-of-the-drawing
 //! conforms: web-a-removal-is-a-recorded-act-never-a-deletion
 //! conforms: web-an-undo-reverses-the-persons-own-last-act
+//! conforms: web-an-accepted-proposal-is-the-persons-own-act-naming-it
 //!
 //! **The loop's drawing as records** (Spec 6.3; the board as the agent's
 //! business process, child 3): three routes beside the loop's own, each
@@ -10,7 +11,11 @@
 //! - `POST /agents/{agent}/loop/remove` removes a step, by its name, or a
 //!   wire, by its row, as a recorded act: nothing is deleted;
 //! - `POST /agents/{agent}/loop/undo` reverses the person's own last act on
-//!   the agent's drawing that no undo has reversed.
+//!   the agent's drawing that no undo has reversed;
+//! - `POST /agents/{agent}/loop/proposal` accepts the whole of the diagram
+//!   Claude Code proposed, or one piece of it, or discards the whole
+//!   (child 7): what an accept writes is the person's own drawing, each row
+//!   naming the proposal (`store::loop_proposal`).
 //!
 //! Each takes a save's order:
 //! 1. the agent's identity and the form parsed, with no record (400);
@@ -20,7 +25,8 @@
 //!    is resolved;
 //! 4. the agent resolved (404);
 //! 5. the target checked with no record: a wire's ends standing, the
-//!    removal's target standing, the person holding an act to undo (422);
+//!    removal's target standing, the person holding an act to undo, the
+//!    proposal standing with the piece in it and not yet accepted (422);
 //! 6. the write, its first record naming it, its `ok` outcome committed
 //!    with it (authority gone 403, the target gone 422, an undo stale or
 //!    with nothing to write 409); then 204 to htmx and 303 to the board to
@@ -36,6 +42,7 @@ use crate::store::loop_diagram::{
     Acted, Kind, TURN_ENDS, TURN_IN, Undone, check_from, check_label, check_to,
 };
 use crate::store::loop_object::check_name;
+use crate::store::loop_proposal::{Act, Piece, ProposalActed, Standing};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
 use crate::surfaces::gate::Session;
@@ -48,6 +55,16 @@ pub const WIRES_PATH: &str = "/agents/{agent}/loop/wires";
 pub const REMOVE_PATH: &str = "/agents/{agent}/loop/remove";
 /// The path a person's last act is undone at.
 pub const UNDO_PATH: &str = "/agents/{agent}/loop/undo";
+/// The path an act on Claude Code's proposal is taken at.
+pub const PROPOSAL_PATH: &str = "/agents/{agent}/loop/proposal";
+
+/// The proposal's form refused.
+pub const NOT_THE_PROPOSAL_FORM: &str = "The form names the proposal, the piece (all, step:<name> or wire:<n>) and the act (accept or discard), each once; a discard takes the whole.";
+/// An act on a proposal that no longer stands, or a piece not in it.
+pub const PROPOSAL_NOT_STANDING: &str = "That proposal no longer stands on this board, or holds no such piece not yet accepted. Nothing was written.";
+/// An act on a proposal that changed while it was asked.
+pub const PROPOSAL_STALE: &str =
+    "The proposal was acted on while this was asked. Read the board again.";
 
 /// The wire's form refused: not its fields, each once.
 pub const NOT_THE_WIRE_FORM: &str = "The form names the wire's from-end, its to-end and its label, each once; the label may be empty.";
@@ -200,6 +217,7 @@ enum Writes {
     Wire,
     Removal,
     Undo,
+    Proposal,
 }
 
 impl Writes {
@@ -208,6 +226,7 @@ impl Writes {
             Writes::Wire => "bw",
             Writes::Removal => "br",
             Writes::Undo => "bu",
+            Writes::Proposal => "pa",
         }
     }
 
@@ -216,6 +235,7 @@ impl Writes {
             Writes::Wire => Target::Wire(id),
             Writes::Removal => Target::Removal(id),
             Writes::Undo => Target::Undo(id),
+            Writes::Proposal => Target::Proposal(id),
         }
     }
 
@@ -224,6 +244,7 @@ impl Writes {
             Writes::Wire => "board wire",
             Writes::Removal => "board removal",
             Writes::Undo => "board undo",
+            Writes::Proposal => "board proposal",
         }
     }
 }
@@ -490,6 +511,122 @@ pub async fn undo(
     .await
 }
 
+/// **The proposal's form, parsed with no record**: `proposal`, a `pd-`
+/// identity, `piece`, and `act`, `accept` or `discard`, each once; a
+/// discard takes the whole.
+pub fn parse_proposal(body: &[u8]) -> Result<(String, Piece, Act), String> {
+    let refused = || NOT_THE_PROPOSAL_FORM.to_owned();
+    let [Some(proposal), Some(piece), Some(act)] =
+        fields(body, [b"proposal", b"piece", b"act"], NOT_THE_PROPOSAL_FORM)?
+    else {
+        return Err(refused());
+    };
+    let shaped = proposal.len() == 19
+        && proposal.starts_with("pd-")
+        && proposal[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !shaped {
+        return Err(refused());
+    }
+    let piece = Piece::of(&piece).ok_or_else(refused)?;
+    let act = match act.as_str() {
+        "accept" => Act::Accept,
+        "discard" if piece == Piece::All => Act::Discard,
+        _ => return Err(refused()),
+    };
+    Ok((proposal, piece, act))
+}
+
+/// **Whether a piece is in a standing proposal and not yet accepted.**
+pub fn piece_open(standing: &Standing, piece: &Piece) -> bool {
+    match piece {
+        Piece::All => true,
+        Piece::Step(name) => {
+            standing.proposed.steps.iter().any(|s| &s.name == name)
+                && !standing.accepted_steps.contains(name)
+        }
+        Piece::Wire(n) => {
+            *n <= standing.proposed.wires.len() && !standing.accepted_wires.contains(n)
+        }
+    }
+}
+
+/// **An act on Claude Code's proposal**, in a save's order (the module's).
+pub async fn act_on_proposal(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    if let Some(answer) = misshaped(&agent) {
+        return answer;
+    }
+    let (proposal, piece, act) = match parse_proposal(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let (r, act_id) = match ready(&store, seams, &headers, &agent, Writes::Proposal).await {
+        Ok(ready) => ready,
+        Err(answer) => return answer,
+    };
+    match store.standing_proposal(&r.id).await {
+        Ok(Some(s)) if s.proposal_id == proposal && piece_open(&s, &piece) => {}
+        Ok(_) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, PROPOSAL_NOT_STANDING).into_response();
+        }
+        Err(e) => return fault(e),
+    }
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .proposal_first(&r.session.person_id, &act_id, act, &piece, &proposal)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let acted = store
+            .act_on_proposal(
+                r.session.session_id,
+                &r.session.person_id,
+                &r.id,
+                &act_id,
+                &proposal,
+                &piece,
+                act,
+                &first,
+            )
+            .await;
+        let unknown = crate::store::commit::outcome_unknown(&acted);
+        match acted {
+            Ok(ProposalActed::Done { .. }) => done(&agent, r.htmx),
+            Ok(other) => {
+                let _ = store.audit_outcome(&first, false).await;
+                match other {
+                    ProposalActed::AuthorityGone => (
+                        StatusCode::FORBIDDEN,
+                        "your session or your operator grant ended before the write",
+                    )
+                        .into_response(),
+                    ProposalActed::Stale => (StatusCode::CONFLICT, PROPOSAL_STALE).into_response(),
+                    ProposalActed::Nothing(why) => {
+                        (StatusCode::UNPROCESSABLE_ENTITY, why).into_response()
+                    }
+                    ProposalActed::Done { .. } => unreachable!(),
+                }
+            }
+            Err(e) => {
+                if !unknown {
+                    let _ = store.audit_outcome(&first, false).await;
+                }
+                fault(e)
+            }
+        }
+    })
+    .await
+}
+
 /// The ends a wire's to-end may name in a form, the pass's end first.
 pub fn to_ends<'a>(steps: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
     let mut ends = vec![(TURN_ENDS.to_owned(), "turn ends".to_owned())];
@@ -558,6 +695,32 @@ mod tests {
         ] {
             assert!(
                 parse_removal(body).is_err(),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        assert_eq!(
+            parse_proposal(b"proposal=pd-00000000000000ab&piece=step%3Agreet&act=accept"),
+            Ok((
+                "pd-00000000000000ab".into(),
+                Piece::Step("greet".into()),
+                Act::Accept
+            ))
+        );
+        assert_eq!(
+            parse_proposal(b"proposal=pd-00000000000000ab&piece=all&act=discard").map(|f| f.2),
+            Ok(Act::Discard)
+        );
+        for body in [
+            &b"proposal=pd-00000000000000ab&piece=all"[..],
+            b"proposal=bp-00000000000000ab&piece=all&act=accept",
+            b"proposal=pd-00000000000000ab&piece=wire%3A1&act=discard",
+            b"proposal=pd-00000000000000ab&piece=both&act=accept",
+            b"proposal=pd-00000000000000ab&piece=all&act=edit",
+            b"proposal=pd-00000000000000ab&piece=all&act=accept&x=1",
+        ] {
+            assert!(
+                parse_proposal(body).is_err(),
                 "{}",
                 String::from_utf8_lossy(body)
             );

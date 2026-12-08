@@ -45,6 +45,7 @@ pub(crate) mod loop_object_tests;
 pub mod loop_place;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod loop_place_tests;
+pub mod loop_proposal;
 pub mod loop_sketch;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod loop_sketch_tests;

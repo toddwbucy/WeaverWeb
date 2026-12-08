@@ -1,3 +1,4 @@
+//! conforms: web-a-proposal-is-claude-codes-until-a-person-accepts-it
 //! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
 //! conforms: web-a-step-stands-on-its-name-and-symbol-alone
 //! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
@@ -389,6 +390,188 @@ pub struct Board {
     /// **The chain notes**, one on each decision drawn with two ways out
     /// ([`draw_wires`]).
     pub notes: Vec<Words>,
+    /// **Claude Code's standing proposal** ([`draw_proposal`]), none until
+    /// it is drawn.
+    pub proposal: Option<ProposalLayer>,
+}
+
+/// **Claude Code's proposal, drawn as its own layer** (child 7): a hatched
+/// field behind the steps it proposes, its label naming it Claude Code's
+/// and the turn it came from, each step a hatched symbol and each wire a
+/// dashed line. Nothing in it is the drawing: it is never a link, never a
+/// port, and never a row of `objects`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalLayer {
+    pub field: Rect,
+    /// "proposed by Claude Code, turn N".
+    pub label: String,
+    pub label_x: i32,
+    pub label_y: i32,
+    pub steps: Vec<ProposedDrawn>,
+    pub wires: Vec<WireDrawn>,
+}
+
+/// **A step of the proposal, drawn**: its symbol, its name and its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposedDrawn {
+    pub name: String,
+    pub points: String,
+    pub cx: i32,
+    pub cy: i32,
+    pub name_y: i32,
+    pub aria: String,
+}
+
+/// **The label of a proposal's layer**: whose it is, and its turn.
+pub fn proposed_by(turn: i32) -> String {
+    format!("proposed by Claude Code, turn {turn}")
+}
+
+/// **A symbol's outline** at its centre, its half width `hw`.
+pub fn symbol_points(symbol: Symbol, mid: i32, y: i32, hw: i32) -> String {
+    match symbol {
+        Symbol::Process => format!(
+            "{},{} {},{} {},{} {},{}",
+            mid - hw,
+            y - 12,
+            mid + hw,
+            y - 12,
+            mid + hw,
+            y + 12,
+            mid - hw,
+            y + 12
+        ),
+        Symbol::Decision => format!(
+            "{mid},{} {},{y} {mid},{} {},{y}",
+            y - 14,
+            mid + hw,
+            y + 14,
+            mid - hw
+        ),
+        Symbol::InOut => format!(
+            "{},{} {},{} {},{} {},{}",
+            mid - hw + 8,
+            y - 12,
+            mid + hw,
+            y - 12,
+            mid + hw - 8,
+            y + 12,
+            mid - hw,
+            y + 12
+        ),
+    }
+}
+
+/// **The proposal drawn over the board** (child 7): each step not yet
+/// accepted and no row of the board's, at its proposed place or, where it
+/// gives none, in a row under the board; each wire not yet accepted whose
+/// ends the board or the layer draws. The board grows to hold the layer.
+pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::Standing) {
+    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, end_said};
+    let hw = board.half_w;
+    let mut steps: Vec<ProposedDrawn> = Vec::new();
+    let mut unplaced = 0i32;
+    let under = board.height + 48;
+    for s in &standing.proposed.steps {
+        if standing.accepted_steps.contains(&s.name)
+            || board.objects.iter().any(|o| o.name == s.name)
+        {
+            continue;
+        }
+        let (cx, cy) = s.place().unwrap_or_else(|| {
+            let at = (
+                board.frame.x + 40 + hw + (unplaced % 4) * (2 * hw + 64),
+                under + (unplaced / 4) * ROW,
+            );
+            unplaced += 1;
+            at
+        });
+        steps.push(ProposedDrawn {
+            name: s.name.clone(),
+            points: symbol_points(s.symbol(), cx, cy, hw),
+            cx,
+            cy,
+            name_y: cy + 4,
+            aria: format!(
+                "the step {}, a {}, proposed by Claude Code and not yet accepted",
+                s.name,
+                symbol_said(s.symbol())
+            ),
+        });
+    }
+    let gate_x = board.gate.at.x + board.gate.at.w;
+    let gate_y = board.gate.at.y + board.gate.at.h / 2;
+    let centre = |end: &str| -> Option<(i32, i32)> {
+        if end == TURN_IN || end == TURN_ENDS {
+            return Some((gate_x, gate_y));
+        }
+        steps
+            .iter()
+            .find(|p| p.name == end)
+            .map(|p| (p.cx, p.cy))
+            .or_else(|| {
+                board
+                    .objects
+                    .iter()
+                    .find(|o| o.name == end)
+                    .map(|o| (o.cx, o.cy))
+            })
+    };
+    let mut wires = Vec::new();
+    for (i, w) in standing.proposed.wires.iter().enumerate() {
+        if standing.accepted_wires.contains(&(i + 1)) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (centre(&w.from), centre(&w.to)) else {
+            continue;
+        };
+        let label = w.label.clone().unwrap_or_default();
+        wires.push(WireDrawn {
+            d: format!("M{} {} L{} {}", a.0, a.1, b.0, b.1),
+            aria: format!(
+                "wire {} proposed by Claude Code, from {} to {}",
+                i + 1,
+                end_said(&w.from),
+                end_said(&w.to)
+            ),
+            label_x: (a.0 + b.0) / 2,
+            label_y: (a.1 + b.1) / 2 - 6,
+            label,
+            href: None,
+            selected: false,
+        });
+    }
+    if steps.is_empty() && wires.is_empty() {
+        return;
+    }
+    // **The field** behind the proposed steps, or behind the board's own
+    // steps a proposed wire alone joins.
+    let at: Vec<(i32, i32)> = if steps.is_empty() {
+        board.objects.iter().map(|o| (o.cx, o.cy)).collect()
+    } else {
+        steps.iter().map(|p| (p.cx, p.cy)).collect()
+    };
+    let left = at.iter().map(|p| p.0).min().unwrap_or(board.frame.x) - hw - 16;
+    let right = at.iter().map(|p| p.0).max().unwrap_or(board.frame.x) + hw + 16;
+    let top = at.iter().map(|p| p.1).min().unwrap_or(board.frame.y) - 40;
+    let bottom = at.iter().map(|p| p.1).max().unwrap_or(board.frame.y) + 28;
+    board.min_x = board.min_x.min(left);
+    board.min_y = board.min_y.min(top);
+    board.width = board.width.max(right + 16);
+    board.height = board.height.max(bottom + 16);
+    board.proposal = Some(ProposalLayer {
+        field: Rect {
+            x: left,
+            y: top,
+            w: right - left,
+            h: bottom - top,
+        },
+        label: proposed_by(standing.turn),
+        label_x: left + 8,
+        label_y: top + 16,
+        steps,
+        wires,
+    });
 }
 
 /// **A wire as the board takes it**: its two ends, turn in, turn ends or a
@@ -1280,37 +1463,7 @@ pub fn lay_out(
                     },
                 )
             };
-            let points = match o.symbol {
-                Symbol::Process => format!(
-                    "{},{} {},{} {},{} {},{}",
-                    mid - hw,
-                    y - 12,
-                    mid + hw,
-                    y - 12,
-                    mid + hw,
-                    y + 12,
-                    mid - hw,
-                    y + 12
-                ),
-                Symbol::Decision => format!(
-                    "{mid},{} {},{y} {mid},{} {},{y}",
-                    y - 14,
-                    mid + hw,
-                    y + 14,
-                    mid - hw
-                ),
-                Symbol::InOut => format!(
-                    "{},{} {},{} {},{} {},{}",
-                    mid - hw + 8,
-                    y - 12,
-                    mid + hw,
-                    y - 12,
-                    mid + hw - 8,
-                    y + 12,
-                    mid - hw,
-                    y + 12
-                ),
-            };
+            let points = symbol_points(o.symbol, mid, y, hw);
             let mut class = "object".to_owned();
             if sketch {
                 class.push_str(" sketch");
@@ -1512,6 +1665,7 @@ pub fn lay_out(
         wires: Vec::new(),
         lane,
         notes: Vec::new(),
+        proposal: None,
     }
 }
 

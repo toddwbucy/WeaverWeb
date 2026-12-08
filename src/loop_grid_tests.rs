@@ -1118,6 +1118,17 @@ async fn the_contract_card_names_each_contract_of_the_selected_piece() {
     }
     let page = grid(&o, &o.bea_session, "").await;
     assert!(!page.contains("id=\"contract\""), "{page}");
+    // **A selected fixture shows its contract, no standing drawing form**
+    // (Todd's walk of main, 2026-12-08): for an operator, the form for a
+    // new card stands with nothing selected and under no piece of the
+    // platform. Perturbation: offer the form whatever the selection, and
+    // the gate's page holds it.
+    assert!(page.contains("id=\"draw\""), "{page}");
+    for part in crate::surfaces::loop_parts::SELECTABLE {
+        let page = grid(&o, &o.bea_session, &format!("?part={part}")).await;
+        assert!(!page.contains("id=\"draw\""), "{part}: {page}");
+        assert!(page.contains("id=\"contract\""), "{part}: {page}");
+    }
 }
 
 /// **A board with no loop saved draws the default loop** (Spec 6.3, "the

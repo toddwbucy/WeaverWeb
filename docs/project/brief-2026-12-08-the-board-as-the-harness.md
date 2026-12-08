@@ -37,10 +37,10 @@ and a dashed port for each declared adapter and for STE100, "not callable yet". 
 the operator's**, a flow, a call, a write, a read or the tee's one line to state, and **every
 wire has a number** that never changes and is never reused. **One card for a selection**: the
 Contract card takes a piece's facts and a step's turn facts; the move form and the One turn box
-go; with nothing selected the column shows the harness. **Options** is a third column beside
-Contract, showing the tee's election (and staging a change to it, which reaches the agent only by
-a new declaration and a reload), a step's script, or nothing. **Claude Code reads the ports and
-the numbers.**
+go; with nothing selected the column shows the harness. **Details** is a third column beside
+Contract, showing the tee's election read only, a step's script, or nothing; staging a change to
+the election is held by the planning seat's note of 2026-12-08, pending the operator's decision.
+**Claude Code reads the ports and the numbers.**
 
 ## 1. What WeaverAgent holds (the copies carried in `tests/fixtures/`, at WeaverAgent 28631568)
 
@@ -140,15 +140,14 @@ name the ports, solid and dashed, and why. A difference against code is named wh
 agent has run, the note says so and asks Claude Code to name what a drawn change touches before
 Assemble. The app prompt gains these rules; a proposal may end a wire on `spu.decoder` or `state`.
 
-## 8. Options, the third column
+## 8. Details, the third column
 
-- **Details becomes Contract**, and **Options** stands beside it, foldable and resizable as the
-  other columns, folded where the selection has nothing to show.
-- **The tee's options:** its state election as declared. Options may **stage** a change to it,
-  which reaches the agent only through a new declaration and a reload; the column says so where
-  the field is edited. For an agent that has run, the staged change shows the election as it
-  stands and as staged, kind by kind and key by key, added and removed. **Scoped to the loop**:
-  no warning on a reload that is not a loop change, and no authorization or fork step.
+- **The old Details becomes Contract**, and a new column, **Details**, stands beside it,
+  foldable and resizable as the other columns, folded where the selection has nothing to show.
+- **The tee's and state's Details:** the state election as declared, **read only**, with the
+  line that their schema's setting is under decision. **Staging a change to the election is
+  held** by the planning seat's note of 2026-12-08, pending the operator's decision: no form
+  stages one, and nothing in this act reaches the agent through Details.
 - **A step's script:** its object's head Python and test, and the tested version where it differs.
 
 ## 9. What WeaverAgent would have to add (not built; the planning seat routes them)
@@ -169,9 +168,9 @@ Base `act/the-board-as-the-harness`, this brief its first commit.
 | 3 | Ends and numbers: migration 0063, the routes, the anchors, Details | 2 |
 | 5 | The Pieces editor | 3 |
 | 6 | Claude Code's view | 3 |
-| 7 | Options, the third column | 4 |
+| 7 | Details, the third column | 4 |
 
 Children 2 and 4 go in parallel, then 5 and 6. **The answers** (the planning seat's of
 2026-12-08 with the operator's choices): state's lines as in section 2; no other line between
-fixed pieces; Options as a third column; the One turn box gone; a changed end makes a new wire;
-no tool piece; the adapter's and STE100's ports dashed.
+fixed pieces; Details as a third column, the election read only; the One turn box gone; a
+changed end makes a new wire; no tool piece; the adapter's and STE100's ports dashed.

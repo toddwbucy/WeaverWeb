@@ -480,6 +480,9 @@ svg.flow .draw-cursor { fill: var(--accent-soft); stroke: var(--ring); stroke-wi
 svg.flow .connector, .loop-piece.kind-service .connector { fill: var(--panel); stroke: var(--n-service); stroke-width: 1.5; }
 svg.flow .connector.dormant { stroke: var(--dim); }
 svg.flow [data-end="state"] .state, svg.flow [data-end="state"] .state-rim, .loop-piece.kind-data .state, .loop-piece.kind-data .state-rim { stroke: var(--n-data); stroke-width: 2; }
+/* **The keyboard's target and a lit end on the decoder's port and on state** (CodeRabbit on #384):
+   drawn in the ring over their kind's stroke, after it, so Tab's target is seen on each fixed end. */
+svg.flow .wire-target .connector, svg.flow .wire-target .state, svg.flow .wire-target .state-rim, svg.flow .lit .state, svg.flow .lit .state-rim { stroke: var(--ring); stroke-width: 2.5; }
 svg.flow .symbol { stroke: var(--n-script); stroke-width: 2; }
 svg.flow .leg { stroke: var(--k-rpc); stroke-width: 2; }
 svg.flow .leg.writes, .loop-piece .leg.writes { stroke-dasharray: 2 3; }

@@ -24,10 +24,13 @@ pub(crate) async fn move_to(
     y: i32,
 ) -> (String, Placed) {
     let place_id = s.mint_key("bp").await.unwrap();
-    let first = s.place_first(person, &place_id, name, x, y).await.unwrap();
+    let first = s
+        .place_first(person, &place_id, name, x, y, false)
+        .await
+        .unwrap();
     let session = session_of(s, person).await;
     let placed = s
-        .place(session, person, agent, &place_id, name, x, y, &first)
+        .place(session, person, agent, &place_id, name, x, y, false, &first)
         .await
         .unwrap();
     if placed != Placed::Done {
@@ -187,14 +190,16 @@ async fn a_move_rechecks_the_operator_grant() {
     draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
     let place_id = s.mint_key("bp").await.unwrap();
     let first = s
-        .place_first(&o.bea, &place_id, "put_turn", 1, 2)
+        .place_first(&o.bea, &place_id, "put_turn", 1, 2, false)
         .await
         .unwrap();
     let removed = host::grant_remove(&s, &o.bea, "operator", Some(&o.karl), None).await;
     assert!(removed.ok, "{}", removed.value);
     let session = session_of(&s, &o.bea).await;
     let placed = s
-        .place(session, &o.bea, &karl, &place_id, "put_turn", 1, 2, &first)
+        .place(
+            session, &o.bea, &karl, &place_id, "put_turn", 1, 2, false, &first,
+        )
         .await
         .unwrap();
     assert_eq!(placed, Placed::AuthorityGone);

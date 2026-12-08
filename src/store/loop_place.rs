@@ -26,6 +26,27 @@ use crate::store::{AgentId, Store};
 /// The most a coordinate of a place is, in the board's units.
 pub const PLACE_MOST: i32 = 8000;
 
+/// **The platform's fixtures and connectors a person may move** (child 8 of
+/// the board as the agent's business process, migration `0062`): each a
+/// word its `loop_place` row carries under `kind` `fixture`. A fixture's
+/// place is layout alone; nobody adds or removes one.
+pub const FIXTURES: [&str; 9] = [
+    "gate",
+    "harness",
+    "spu",
+    "residency",
+    "decoder",
+    "classify",
+    "ste100",
+    "tee",
+    "state",
+];
+
+/// **A move's audited action for a fixture**: its word and the coordinates.
+pub fn fixture_action(name: &str, x: i32, y: i32) -> String {
+    format!("board place fixture {name} at {x},{y}")
+}
+
 /// **A move's audited action**: the name and the coordinates.
 pub fn action(name: &str, x: i32, y: i32) -> String {
     format!("board place {name} at {x},{y}")
@@ -60,12 +81,18 @@ impl Store {
         name: &str,
         x: i32,
         y: i32,
+        fixture: bool,
     ) -> anyhow::Result<String> {
         let principal = Principal::Person {
             person_id: person,
             method: PersonMethod::Session,
         };
-        self.audit_first(principal, Target::Place(place_id), &action(name, x, y))
+        let said = if fixture {
+            fixture_action(name, x, y)
+        } else {
+            action(name, x, y)
+        };
+        self.audit_first(principal, Target::Place(place_id), &said)
             .await
     }
 
@@ -84,11 +111,22 @@ impl Store {
     /// **Each name's latest place** on the agent's board, by name: its last
     /// row appended, by the table's own order, never by the clock.
     pub async fn places(&self, agent: &AgentId) -> anyhow::Result<Vec<Place>> {
+        self.places_of(agent, "step").await
+    }
+
+    /// **Each fixture's latest place** on the agent's board (migration
+    /// `0062`), by its word, apart from the steps' places.
+    pub async fn fixture_places(&self, agent: &AgentId) -> anyhow::Result<Vec<Place>> {
+        self.places_of(agent, "fixture").await
+    }
+
+    async fn places_of(&self, agent: &AgentId, kind: &str) -> anyhow::Result<Vec<Place>> {
         let rows = sqlx::query(
             "SELECT DISTINCT ON (name) name, x, y FROM loop_place WHERE agent_id = $1 \
-             ORDER BY name, seq DESC",
+             AND kind = $2 ORDER BY name, seq DESC",
         )
         .bind(agent.as_str())
+        .bind(kind)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -104,8 +142,9 @@ impl Store {
     /// **A person's move of a name to a place**: in one transaction under
     /// the identity exclusion held shared, the session and the `operator`
     /// grant re-checked, the name re-checked as an object's or a drawn
-    /// card's of the agent, then the row inserted, its `ok` outcome
-    /// committed with it.
+    /// card's of the agent, or, a fixture's move, as one of [`FIXTURES`],
+    /// then the row inserted under its kind, its `ok` outcome committed
+    /// with it.
     #[allow(clippy::too_many_arguments)]
     pub async fn place(
         &self,
@@ -116,6 +155,7 @@ impl Store {
         name: &str,
         x: i32,
         y: i32,
+        fixture: bool,
         first: &str,
     ) -> anyhow::Result<Placed> {
         let mut tx = crate::store::access::shared_hold(self).await?;
@@ -135,21 +175,25 @@ impl Store {
             tx.rollback().await?;
             return Ok(Placed::AuthorityGone);
         }
-        let on_board: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
-             OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)",
-        )
-        .bind(agent.as_str())
-        .bind(name)
-        .fetch_one(&mut *tx)
-        .await?;
+        let on_board: bool = if fixture {
+            FIXTURES.contains(&name)
+        } else {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
+                 OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)",
+            )
+            .bind(agent.as_str())
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?
+        };
         if !on_board {
             tx.rollback().await?;
             return Ok(Placed::NotOnBoard);
         }
         sqlx::query(
-            "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by, kind) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(place_id)
         .bind(agent.as_str())
@@ -157,6 +201,7 @@ impl Store {
         .bind(x)
         .bind(y)
         .bind(person)
+        .bind(if fixture { "fixture" } else { "step" })
         .execute(&mut *tx)
         .await?;
         commit_with_outcome(tx, "board place", self, first).await?;

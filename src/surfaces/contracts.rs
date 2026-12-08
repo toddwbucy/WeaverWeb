@@ -46,7 +46,7 @@ pub const GATE_WORLD_NOT_CARRIED: &str =
     "not carried: it names a box's own accounts and groups, which this repository does not hold";
 
 /// **Every contract the board names**, the platform's order.
-pub const CONTRACTS: [Contract; 10] = [
+pub const CONTRACTS: [Contract; 11] = [
     Contract {
         id: "weaver-gate-world-contract",
         path: "docs/crates/contracts/weaver-gate-world-contract.md",
@@ -163,6 +163,40 @@ pub const CONTRACTS: [Contract; 10] = [
         sha256: "c63756516d97a62a2ba355fbb6804c85b816e50122ea851f37a38dbcdca17a35",
         not_carried: None,
     },
+    Contract {
+        id: "weaver-admin-harness-contract",
+        path: "docs/crates/contracts/weaver-admin-harness-contract.md",
+        status: "merged",
+        version: None,
+        crosses: "the coordination seam: enter the run, with the state election the tee applies, and the lifecycle's other exchanges",
+        copy: Some(include_bytes!(
+            "../../tests/fixtures/contracts/weaver-admin-harness-contract.md"
+        )),
+        sha256: "428dbf3c167a95fd3414d3c4fb57942d2990401f6dde3986ad61d7862d7ef052",
+        not_carried: None,
+    },
+];
+
+/// **What the tee's Contract card quotes** (child 8 of the board as the
+/// agent's business process): each passage the card cites, its document,
+/// its section and its words, quoted only as the carried copy says them
+/// (a test finds each in its copy, its line breaks read as spaces).
+pub const TEE_CITES: [(&str, &str, &str); 3] = [
+    (
+        "weaver-harness-loop-contract",
+        "section 2.2",
+        "the state tee carries that event whole under every election",
+    ),
+    (
+        "weaver-harness-loop-contract",
+        "section 2.2",
+        "Nothing enters state except off the tee",
+    ),
+    (
+        "weaver-admin-harness-contract",
+        "section 5",
+        "the state election the tee applies, resolved to the ruled default where the declaration is silent",
+    ),
 ];
 
 /// **The contract by its document ID**.
@@ -176,7 +210,11 @@ pub fn contract(id: &str) -> Option<&'static Contract> {
 pub fn of_part(part: &str) -> Vec<&'static Contract> {
     let ids: &[&str] = match part {
         "gate" => &["weaver-gate-world-contract", "weaver-harness-gate-contract"],
-        "harness" => &["weaver-harness-loop-contract", "weaver-organ-channel"],
+        "harness" => &[
+            "weaver-harness-loop-contract",
+            "weaver-organ-channel",
+            "weaver-harness-trace-contract",
+        ],
         "spu" => &[
             "weaver-harness-spu-contract",
             "weaver-harness-spu-decode-contract",
@@ -188,7 +226,10 @@ pub fn of_part(part: &str) -> Vec<&'static Contract> {
         "classify" => &["weaver-harness-spu-classify-contract"],
         "ste100" => &["weaver-harness-spu-ste100-contract"],
         "state" => &["weaver-harness-state-contract"],
-        "trace" => &["weaver-harness-trace-contract"],
+        "tee" => &[
+            "weaver-harness-loop-contract",
+            "weaver-admin-harness-contract",
+        ],
         _ => &[],
     };
     ids.iter().filter_map(|id| contract(id)).collect()
@@ -280,7 +321,7 @@ mod tests {
                 (None, said) => assert_eq!(said, None, "{}", c.id),
             }
         }
-        assert_eq!(carried, 9);
+        assert_eq!(carried, 10);
         assert_eq!(
             contract("weaver-harness-loop-contract").map(|c| c.sha256),
             Some(fixtures::CONTRACT_SHA256)
@@ -300,7 +341,7 @@ mod tests {
             ids("gate"),
             ["weaver-gate-world-contract", "weaver-harness-gate-contract"]
         );
-        for part in ["gate", "state", "trace", "harness"] {
+        for part in ["gate", "state", "tee", "harness"] {
             assert!(
                 ids(part).iter().all(|id| !id.contains("spu")),
                 "{part}: no contract joins it to the SPU"
@@ -315,6 +356,51 @@ mod tests {
         assert_eq!(ids("spu").len(), 4);
         for part in crate::surfaces::loop_parts::SELECTABLE {
             assert!(!of_part(part).is_empty(), "{part} names a contract");
+        }
+        // **The tee's card names the loop contract and admin's seam**, and
+        // the harness's names the trace's, since every event goes on the
+        // trace (child 8).
+        assert_eq!(
+            ids("tee"),
+            [
+                "weaver-harness-loop-contract",
+                "weaver-admin-harness-contract"
+            ]
+        );
+        assert!(ids("harness").contains(&"weaver-harness-trace-contract"));
+    }
+
+    /// **Every passage the tee's card quotes is in its carried copy**, its
+    /// line breaks read as spaces, under the section the card names (child
+    /// 8 of the board as the agent's business process).
+    ///
+    /// Perturbation: cite a passage the copy does not hold, and it fails.
+    #[test]
+    fn the_tees_card_quotes_its_copies() {
+        let flat = |b: &[u8]| {
+            std::str::from_utf8(b)
+                .expect("a copy is text")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for (id, section, words) in TEE_CITES {
+            let c = contract(id).expect("a cited contract is listed");
+            let copy = flat(c.copy.expect("a cited contract is carried"));
+            let at = copy
+                .find(words)
+                .unwrap_or_else(|| panic!("{id} does not say: {words}"));
+            let number = section.trim_start_matches("section ");
+            let heading = copy[..at]
+                .rfind("## ")
+                .map(|h| &copy[h + 3..])
+                .and_then(|h| h.split_whitespace().next())
+                .unwrap_or_default();
+            assert!(
+                heading.trim_end_matches('.') == number,
+                "{id}: {words} stands under {heading}, not {section}"
+            );
+            assert!(of_part("tee").iter().any(|c| c.id == id), "{id}");
         }
     }
 }

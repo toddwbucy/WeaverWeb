@@ -249,9 +249,11 @@ async fn the_pieces_hold_the_loops_symbols_alone() {
         3,
         "a button each: {pieces}"
     );
-    let legend = &pieces[pieces.find("the platform, fixed").expect("the legend")..];
+    let legend = &pieces[pieces
+        .find("the platform, drawn as built")
+        .expect("the legend")..];
     let legend = &legend[..legend.find("<label>lines</label>").expect("the lines")];
-    for fixture in ["gate", "harness", "SPU", "state"] {
+    for fixture in ["gate", "harness", "SPU", "tee", "state"] {
         assert!(
             legend.contains(&format!("</svg>{fixture}</div>")),
             "{fixture}: {legend}"

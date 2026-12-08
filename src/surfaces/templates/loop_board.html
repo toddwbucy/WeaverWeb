@@ -1,10 +1,13 @@
-{#- **The board, drawn by the server** (Spec 6.3, act J2), in the Board's
-    vocabulary (`docs/design/system/components/Board`): the loop's frame,
-    the gate a staged part across its left edge, the decoder and state
-    inside, the harness's own work as thin dotted lines, the trace along
-    the frame's foot, then each object of the head's assembly in calling
-    order, a link that selects it with no script. Every number is
-    `surfaces::loop_board::lay_out`'s; every word is escaped here. -#}
+{#- **The board, drawn by the server** (Spec 6.3, act J2; walk 2 of the
+    look, 2026-12-07), in the Board's vocabulary
+    (`docs/design/system/components/Board`): the loop's frame, the gate
+    across its left edge and the harness a band across its right, the SPU
+    with its four connectors and the state member beyond the harness, each
+    joined to the harness alone, STE100 dashed and unjoined; the harness's
+    own work as thin dotted lines, the trace along the foot, then each
+    object of the head's assembly in calling order, a link that selects it
+    with no script. Every number is `surfaces::loop_board::lay_out`'s;
+    every word is escaped here. -#}
 {%- macro part(p) %}
 <rect class="part" x="{{ p.at.x }}" y="{{ p.at.y }}" width="{{ p.at.w }}" height="{{ p.at.h }}"/>
 <line class="part-bar" x1="{{ p.bar_left }}" y1="{{ p.at.y }}" x2="{{ p.bar_left }}" y2="{{ p.at.y + p.at.h }}"/><line class="part-bar" x1="{{ p.bar_right }}" y1="{{ p.at.y }}" x2="{{ p.bar_right }}" y2="{{ p.at.y + p.at.h }}"/>
@@ -28,19 +31,41 @@
 <rect x="-2000" y="-2000" width="{{ board.width + 4000 }}" height="{{ board.height + 4000 }}" fill="url(#dots)"/>
 <rect class="loop-frame" x="{{ board.frame.x }}" y="{{ board.frame.y }}" width="{{ board.frame.w }}" height="{{ board.frame.h }}"/>
 <text class="label" x="{{ board.frame_label_x }}" y="{{ board.frame_label_y }}">the loop</text>
-{#- **Each staged part a link** (Todd's walk of 2026-12-04): a plain link
+{#- **Each platform part a link** (Todd's walk of 2026-12-04): a plain link
     carrying the query member `part`, its group inside it keeping the
     `data-end` a drawing picks; the trace's thin line given a hit path. -#}
 <a class="{{ parts.gate.class }}" href="{{ parts.gate.href }}" aria-label="{{ parts.gate.aria }}"><g data-end="gate">
 {%- call part(board.gate) %}
 </g></a>
-<a class="{{ parts.decoder.class }}" href="{{ parts.decoder.href }}" aria-label="{{ parts.decoder.aria }}"><g data-end="decoder">
-{%- call part(board.decoder) %}
+{%- call line(board.gate_seam, "seam") %}
+<a class="{{ parts.harness.class }}" href="{{ parts.harness.href }}" aria-label="{{ parts.harness.aria }}"><g data-end="harness">
+<rect class="harness-band" x="{{ board.harness.at.x }}" y="{{ board.harness.at.y }}" width="{{ board.harness.at.w }}" height="{{ board.harness.at.h }}"/>
+<text class="label" x="{{ board.harness.cx }}" y="{{ board.harness.label_y }}" text-anchor="middle">harness</text>
 </g></a>
+{%- for c in board.spu.connectors %}
+{%- if let Some(d) = c.line %}
+<path class="seam" d="{{ d }}"/>
+{%- endif %}
+{%- endfor %}
+<a class="{{ parts.spu.class }}" href="{{ parts.spu.href }}" aria-label="{{ parts.spu.aria }}"><g data-end="spu">
+<rect class="part" x="{{ board.spu.at.x }}" y="{{ board.spu.at.y }}" width="{{ board.spu.at.w }}" height="{{ board.spu.at.h }}"/>
+<text class="label" x="{{ board.spu.cx }}" y="{{ board.spu.label_y }}" text-anchor="middle">SPU</text>
+<text class="id dim" x="{{ board.spu.cx }}" y="{{ board.spu.sub_y }}" text-anchor="middle">{% if let Some(whole) = board.spu.whole %}<title>{{ whole }}</title>{% endif %}{{ board.spu.sub }}</text>
+</g></a>
+{#- **Each connector a link of its own**, its `data-end` the word a drawing
+    picks; the decoder's keeps `decoder`, the end a card names. -#}
+{%- for c in board.spu.connectors %}
+{%- let link = parts.connector(c.part) %}
+<a class="{{ link.class }}" href="{{ link.href }}" aria-label="{{ link.aria }}"><g data-end="{{ c.part }}">
+<rect class="connector{% if c.dormant %} dormant{% endif %}" x="{{ c.at.x }}" y="{{ c.at.y }}" width="{{ c.at.w }}" height="{{ c.at.h }}"{% if c.dormant %} stroke-dasharray="4 3"{% endif %}/>
+<text class="id" x="{{ c.words_x }}" y="{{ c.words_y }}">{{ c.words }}</text>
+</g></a>
+{%- endfor %}
 <a class="{{ parts.state.class }}" href="{{ parts.state.href }}" aria-label="{{ parts.state.aria }}"><g data-end="state">
 <path class="state" d="{{ board.state.body }}"/>
 <path class="state-rim" d="{{ board.state.rim }}"/>
 <text class="label" x="{{ board.state.cx }}" y="{{ board.state.label_y }}" text-anchor="middle">state</text>
+<text class="id dim" x="{{ board.state.cx }}" y="{{ board.state.label_y + 17 }}" text-anchor="middle">a member</text>
 </g></a>
 {%- call line(board.prompt, "harness prompt") %}
 {%- call line(board.teed, "harness teed") %}

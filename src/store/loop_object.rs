@@ -146,7 +146,7 @@ pub struct Leg {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub symbol: Symbol,
-    /// Where the object's line comes from: a staged part or an object.
+    /// Where the object's line comes from: a platform part or an object.
     pub from: String,
     /// Where it goes.
     pub to: String,

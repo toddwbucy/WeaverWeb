@@ -19,6 +19,7 @@ pub mod claude_code_pages;
 pub mod claude_context;
 pub mod claude_conversation;
 pub mod columns;
+pub mod contracts;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -1014,7 +1015,8 @@ mod tests {
         let css = css();
         for (selector, kind) in [
             (r#"svg.flow [data-end="gate"] .part"#, "n-route"),
-            (r#"svg.flow [data-end="decoder"] .part"#, "n-service"),
+            (r#"svg.flow [data-end="spu"] .part"#, "n-service"),
+            ("svg.flow .connector", "n-service"),
             (r#"svg.flow [data-end="state"] .state"#, "n-data"),
             (r#"svg.flow [data-end="trace"] .trace"#, "n-external"),
             ("svg.flow .symbol", "n-script"),

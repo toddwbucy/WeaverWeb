@@ -67,8 +67,9 @@ the election is held by the planning seat's note of 2026-12-08, pending the oper
   and every line nobody drew: the gate's seam, the harness's lines to the SPU, the harness to the
   tee, the tee to state, "prompt at load".
 - **The gate, the SPU, the tee and state** are drawn from the declaration as today. A piece the
-  declaration does not elect (state with the engine `none`) is drawn dashed, "not elected", and
-  offers no end. They move by dragging and the arrow keys (child 8 of #370), are never added or
+  declaration does not elect is not drawn as one: state is always drawn with its ends, since the
+  store engine `none` was retired on the operator's ruling of 2026-12-02 (as built in round 1;
+  the dashed state first written here was removed). They move by dragging and the arrow keys (child 8 of #370), are never added or
   removed, and leave Pieces.
 - **The gate keeps its two ends**, the turn in and the reply out, where a flow starts and ends;
   every existing wire from `turn-in` and to `turn-ends` lands there.
@@ -126,9 +127,10 @@ A wire ends on the decoder's port, never on the SPU box.
   agent's highest plus one under a per-agent drawing lock, since the wire table refuses every
   update and could not be numbered in place. Existing wires are numbered in order of addition,
   removed ones included. A number never changes and is never reused: a move moves where it is
-  drawn; a changed end is a removal and a new wire with a new number, and Details says which it
-  replaced; a removed wire keeps its number, undrawn; an undo brings it back. It shows on the
-  board, in Details, on the Contract card and in Claude Code's drawing. A proposal's wires take
+  drawn; a changed end is a removal and a new wire with a new number, and the wire's card in
+  Contract says which it replaced; a removed wire keeps its number, undrawn; an undo brings it
+  back. It shows on the board, on the wire's and the step's Contract cards and in Claude Code's
+  drawing. A proposal's wires take
   numbers when accepted.
 
 ## 7. Claude Code's view

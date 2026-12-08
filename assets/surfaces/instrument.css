@@ -511,19 +511,24 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-drop { display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--bg); }
 .loop-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .loop-drop textarea { width: 100%; min-height: 5lh; resize: vertical; }
-/* The pieces box: each staged part and each flow symbol as a swatch. */
+/* The pieces box: what the operator builds, the loop's three shapes and the five kinds of wire. */
 .loop-pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: var(--space-2); }
 .loop-piece { display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm); background: var(--bg); font: var(--type-pill); color: var(--fg); text-align: center; }
 .loop-piece svg { display: block; width: 56px; height: 32px; }
-/* **A flow symbol is a button** (Todd's walk of main, 2026-12-08): for an operator each of the
-   loop's three symbols stands raised on the panel's ground with the line's border and the card's
-   shadow, a hand over it, its border the ring's on hover, the ring round it at keyboard focus, and
-   a grip while carried; the platform's legend beside it stays flat, since nobody places a fixture. */
-.loop-piece[data-draw] { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-card); cursor: grab; user-select: none; touch-action: none; }
-.loop-piece[data-draw]:hover { border-color: var(--ring); background: var(--raise-2); }
-.loop-piece[data-draw]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* **Every piece is a button** (Todd's walk of main, 2026-12-08; the board as the harness, child 5):
+   for an operator each shape and each kind of wire stands raised on the panel's ground with the
+   line's border and the card's shadow, a hand over it, its border the ring's on hover, the ring
+   round it at keyboard focus, and a shape a grip while carried; an observer's pieces stay flat. */
+.loop-piece[data-draw], .loop-piece[data-wire] { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-card); cursor: grab; user-select: none; touch-action: none; }
+.loop-piece[data-draw]:hover, .loop-piece[data-wire]:hover { border-color: var(--ring); background: var(--raise-2); }
+.loop-piece[data-draw]:focus-visible, .loop-piece[data-wire]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .loop-piece[data-draw]:active { cursor: grabbing; box-shadow: none; }
+.loop-piece[data-wire] { cursor: pointer; }
+/* **A piece in hand is marked** (the operator's walk of 2026-12-08: "Every piece is selectable and
+   shows when it is selected"): the accent's ground, its border and an inset line, pressed into the
+   panel, not told by hue alone. */
+.loop-piece[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* Build: the loop's three verbs in their order, each numbered, its words, its form or its reason. */
 .loop-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); counter-reset: step; }
@@ -702,6 +707,11 @@ svg.flow a.wire:hover path.wire, svg.flow a.wire:focus path.wire, svg.flow a.wir
 svg.flow .port { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; cursor: crosshair; }
 svg.flow .port:hover { stroke-width: 2.5; }
 svg.flow .wire-target .symbol, svg.flow .wire-target .part, svg.flow .wire-target.port { stroke: var(--ring); stroke-width: 2.5; }
+/* **The ends a kind of wire in hand may take, lit** (the board as the harness, child 5): a step's
+   symbol, the gate, the decoder's port, the tee or state drawn in the ring with a halo, under a
+   selection's width, so an end is told by more than hue. */
+svg.flow .lit { filter: drop-shadow(0 0 3px var(--ring)); }
+svg.flow .lit .symbol, svg.flow .lit .part, svg.flow .lit .connector, svg.flow .lit .tee, svg.flow .lit .state, svg.flow .lit .state-rim { stroke: var(--ring); stroke-width: 2.5; }
 svg.flow .draw-cursor { fill: var(--accent-soft); stroke: var(--ring); stroke-width: 2; }
 svg.flow .connector, .loop-piece.kind-service .connector { fill: var(--panel); stroke: var(--n-service); stroke-width: 1.5; }
 svg.flow .connector.dormant { stroke: var(--dim); }

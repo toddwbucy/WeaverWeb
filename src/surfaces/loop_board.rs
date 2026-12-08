@@ -145,7 +145,7 @@ pub const CODE_NO_STEP_DREW: &str = "code no step drew";
 /// **What Details says of code no step drew**: the object was saved
 /// before code needed a drawn step, or its step was removed, and it stands
 /// as saved, never removed by the board.
-pub const NO_STEP_SAID: &str = "No standing step bears this name: the object was saved before code needed a drawn step, or its step was removed. It stands as saved, in the lane at the board's edge.";
+pub const NO_STEP_SAID: &str = "No standing step bears this name: the object was saved before code needed a drawn step, or its step was removed. It stands as saved: in the loop's row where the assembly names it, else in the lane at the board's edge.";
 
 /// **A state's words and whether it carries the hold mark.**
 pub fn against_said(against: Option<Against>) -> (&'static str, bool) {
@@ -872,7 +872,10 @@ pub fn lay_out(
         .filter(|o| !o.assembled || made == Made::Assembled)
         .collect();
     // **Code no step drew stands in the lane** at the board's edge (the
-    // board as the business process, child 5), unless a person moved it;
+    // board as the business process, child 5), unless a person moved it or
+    // the assembly that made the head names it: an assembled object keeps
+    // its numbered row with the hold mark, so a loop saved before drawn
+    // cards still reads as a loop (the Planner's answer of 2026-12-08);
     // every other row keeps the frame's order.
     let mut rows_of: Vec<Row<'_>> = Vec::new();
     let mut lane_of: Vec<Row<'_>> = Vec::new();
@@ -896,7 +899,7 @@ pub fn lay_out(
             lane: None,
         };
         let moved = places.iter().any(|(name, _, _)| *name == o.name);
-        if o.against == Against::NoStep && !moved {
+        if o.against == Against::NoStep && !moved && number.is_none() {
             lane_of.push(row);
         } else {
             rows_of.push(row);
@@ -1534,6 +1537,19 @@ mod tests {
         let lone = moved.objects.iter().find(|o| o.name == "lone").unwrap();
         assert_eq!((lone.cx, lone.cy), (300, 120));
         assert!(lone.hold);
+        // **An assembled object keeps its row** (the Planner's answer of
+        // 2026-12-08): a loop saved before drawn cards still reads as a
+        // loop, each object numbered on the line with the hold mark, and no
+        // lane is drawn for it. Perturbation: send every code-only object to
+        // the lane, and the assembled one leaves the line.
+        let mut old = step("put_turn", Symbol::Process, Against::NoStep);
+        old.assembled = true;
+        let board = lay_out(&[old], &[], &[], Made::Assembled, "a model", None, "/p");
+        assert!(board.lane.is_none(), "an assembled object is no lane's");
+        let o = &board.objects[0];
+        assert!(o.cx < board.harness.at.x, "on the line");
+        assert!(o.hold && o.state == CODE_NO_STEP_DREW);
+        assert!(o.ends.starts_with("1."), "numbered: {}", o.ends);
     }
 
     /// **A decision drawn with two ways out says it is a chain** (the

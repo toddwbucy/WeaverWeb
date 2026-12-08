@@ -93,6 +93,8 @@ mod loop_tests;
 mod loop_tie_tests;
 #[cfg(test)]
 mod migration_0038_tests;
+#[cfg(test)]
+mod migration_0063_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]

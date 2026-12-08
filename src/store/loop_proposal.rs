@@ -24,7 +24,7 @@ use sqlx::Row;
 
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::session_stands;
-use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, check_ends, check_label};
+use crate::store::loop_diagram::{check_ends, check_label, is_fixed, number_wire};
 use crate::store::loop_object::{Card, Refused, Symbol, check_name};
 use crate::store::loop_place::PLACE_MOST;
 use crate::store::loop_text::digest;
@@ -141,7 +141,7 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
         }
         check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
         for end in [&w.from, &w.to] {
-            if end != TURN_IN && end != TURN_ENDS && !names.contains(&end.as_str()) {
+            if !is_fixed(end) && !names.contains(&end.as_str()) {
                 return no(format!(
                     "Wire {n} names {end}, which is no step of the proposal."
                 ));
@@ -480,7 +480,7 @@ impl Store {
             for (n, w) in wires {
                 let mut stands = true;
                 for end in [&w.from, &w.to] {
-                    if end == TURN_IN || end == TURN_ENDS {
+                    if is_fixed(end) {
                         continue;
                     }
                     let up: bool = sqlx::query_scalar(STEP_STANDS)
@@ -516,9 +516,9 @@ impl Store {
                     ));
                     continue;
                 }
-                sqlx::query(
+                let wire_id: String = sqlx::query_scalar(
                     "INSERT INTO loop_wire (wire_id, agent_id, from_end, to_end, label, saved_by, proposal_id) \
-                     VALUES (weaver_key('bw'), $1, $2, $3, $4, $5, $6)",
+                     VALUES (weaver_key('bw'), $1, $2, $3, $4, $5, $6) RETURNING wire_id",
                 )
                 .bind(agent.as_str())
                 .bind(&w.from)
@@ -526,8 +526,11 @@ impl Store {
                 .bind(&w.label)
                 .bind(person)
                 .bind(proposal_id)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
+                // **Its number taken now**, as any wire added: the proposal
+                // names none.
+                number_wire(&mut tx, agent, &wire_id, None).await?;
                 written += 1;
             }
             if written == 0 {
@@ -632,9 +635,18 @@ mod tests {
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"a","label":"!no"}]}"#,
             // Turn in straight to turn ends (CodeRabbit on #370).
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"turn-ends"}]}"#,
+            // **A kind its ends do not admit** (the board as the harness,
+            // child 3): the SPU itself, a call from turn in, the tee to a step.
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"spu.decoder"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"tee","to":"a"}]}"#,
         ] {
             assert!(parse(bad.as_bytes()).is_err(), "{bad}");
         }
+        // **A fixed piece's end is no step of the proposal's to hold**: a
+        // call to the decoder's port, a write and a read parse.
+        let fixed = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu.decoder"},{"from":"a","to":"state"},{"from":"state","to":"a"}]}"#;
+        assert_eq!(parse(fixed.as_bytes()).expect("fixed ends").wires.len(), 3);
         let long = format!(
             r#"{{"steps":[{{"name":"a","symbol":"process"}}],"wires":[],"pad":"{}"}}"#,
             "x".repeat(PROPOSAL_MOST)

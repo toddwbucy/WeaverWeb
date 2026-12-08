@@ -1,4 +1,4 @@
-//! conforms: web-a-wire-joins-two-standing-ends-of-the-drawing
+//! conforms: web-a-wire-joins-the-ends-its-kind-admits
 //! conforms: web-a-removal-is-a-recorded-act-never-a-deletion
 //! conforms: web-an-undo-reverses-the-persons-own-last-act
 //! conforms: web-an-accepted-proposal-is-the-persons-own-act-naming-it
@@ -6,8 +6,12 @@
 //! **The loop's drawing as records** (Spec 6.3; the board as the agent's
 //! business process, child 3): three routes beside the loop's own, each
 //! standing whatever Claude Code's switch, since drawing asks no service.
-//! - `POST /agents/{agent}/loop/wires` adds a wire from a step or turn in
-//!   to a step or turn ends, with a way out's label or none;
+//! - `POST /agents/{agent}/loop/wires` adds a wire of one of the five kinds
+//!   (the board as the harness, child 3): a flow from a step or turn in to
+//!   a step or turn ends, a call to the decoder's port, a write to state, a
+//!   read from state, or the tee's wire to state, with a way out's label or
+//!   none, and numbered in its write; naming the wire it `replaces`, a
+//!   changed end, it removes that wire in the same write;
 //! - `POST /agents/{agent}/loop/remove` removes a step, by its name, or a
 //!   wire, by its row, as a recorded act: nothing is deleted;
 //! - `POST /agents/{agent}/loop/undo` reverses the person's own last act on
@@ -40,7 +44,7 @@ use axum::response::{IntoResponse, Response};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_diagram::{
-    Acted, Kind, TURN_ENDS, TURN_IN, Undone, check_ends, check_label,
+    Acted, DECODER, Kind, STATE, TURN_ENDS, TURN_IN, Undone, check_ends, check_label, end_said,
 };
 use crate::store::loop_object::check_name;
 use crate::store::loop_proposal::{Act, Piece, ProposalActed, Standing};
@@ -68,11 +72,11 @@ pub const PROPOSAL_STALE: &str =
     "The proposal was acted on while this was asked. Read the board again.";
 
 /// The wire's form refused: not its fields, each once.
-pub const NOT_THE_WIRE_FORM: &str = "The form names the wire's from-end, its to-end and its label, each once; the label may be empty.";
+pub const NOT_THE_WIRE_FORM: &str = "The form names the wire's from-end, its to-end and its label, each once, the label may be empty, and the wire a changed end replaces at most once, by its identity.";
 /// A wire joining an end to itself.
 pub use crate::store::loop_diagram::WIRE_TO_ITSELF;
 /// A wire refused for an end that stands on no drawing.
-pub const END_NOT_STANDING: &str = "Each end of a wire is turn in, turn ends or a step standing on this agent's drawing. Nothing was drawn.";
+pub const END_NOT_STANDING: &str = "Each end of a wire is a fixed piece's or a step standing on this agent's drawing, and a wire it replaces stands too. Nothing was drawn.";
 /// The removal's form refused.
 pub const NOT_THE_REMOVAL_FORM: &str =
     "The form names what is removed, step or wire, and which, each once.";
@@ -123,15 +127,30 @@ pub struct WireForm {
     pub from: String,
     pub to: String,
     pub label: Option<String>,
+    /// **The wire a changed end replaces**, by its `bw-` identity, or none.
+    pub replaces: Option<String>,
+}
+
+/// **Whether a value is a wire's `bw-` identity's shape.**
+fn is_wire_id(value: &str) -> bool {
+    value.len() == 19
+        && value.starts_with("bw-")
+        && value[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// **The wire's form, parsed with no record**: `from`, `to` and `label`,
-/// each once; the from-end turn in or a step's name, the to-end turn ends
-/// or a step's name, the two different and never turn in straight to turn
-/// ends, the label a way out's or empty.
+/// each once, and `replaces` at most once; the two ends of a kind they
+/// admit (`store::loop_diagram::check_ends`: a flow, a call, a write, a
+/// read or the tee's wire to state), the label a way out's or empty, and
+/// the wire a changed end replaces a `bw-` identity or empty.
 pub fn parse_wire(body: &[u8]) -> Result<WireForm, String> {
-    let [Some(from), Some(to), Some(label)] =
-        fields(body, [b"from", b"to", b"label"], NOT_THE_WIRE_FORM)?
+    let [Some(from), Some(to), Some(label), replaces] = fields(
+        body,
+        [b"from", b"to", b"label", b"replaces"],
+        NOT_THE_WIRE_FORM,
+    )?
     else {
         return Err(NOT_THE_WIRE_FORM.to_owned());
     };
@@ -142,7 +161,18 @@ pub fn parse_wire(body: &[u8]) -> Result<WireForm, String> {
         check_label(&label)?;
         Some(label)
     };
-    Ok(WireForm { from, to, label })
+    let replaces = match replaces {
+        None => None,
+        Some(r) if r.is_empty() => None,
+        Some(r) if is_wire_id(&r) => Some(r),
+        Some(_) => return Err(NOT_THE_WIRE_FORM.to_owned()),
+    };
+    Ok(WireForm {
+        from,
+        to,
+        label,
+        replaces,
+    })
 }
 
 /// **The removal's form, parsed with no record**: `kind`, `step` or
@@ -156,12 +186,7 @@ pub fn parse_removal(body: &[u8]) -> Result<(Kind, String), String> {
     match kind {
         Kind::Step => check_name(&target).map_err(|e| e.0)?,
         Kind::Wire => {
-            let shaped = target.len() == 19
-                && target.starts_with("bw-")
-                && target[3..]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if !shaped {
+            if !is_wire_id(&target) {
                 return Err(NOT_THE_REMOVAL_FORM.to_owned());
             }
         }
@@ -337,6 +362,15 @@ pub async fn add_wire(
         Ok(false) => return (StatusCode::UNPROCESSABLE_ENTITY, END_NOT_STANDING).into_response(),
         Err(e) => return fault(e),
     }
+    if let Some(old) = &form.replaces {
+        match store.removable(&r.id, Kind::Wire, old).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return (StatusCode::UNPROCESSABLE_ENTITY, END_NOT_STANDING).into_response();
+            }
+            Err(e) => return fault(e),
+        }
+    }
     super::admin::step_four(&seams.policy, async move {
         let first = match store
             .wire_first(
@@ -345,6 +379,7 @@ pub async fn add_wire(
                 &form.from,
                 &form.to,
                 form.label.as_deref(),
+                form.replaces.as_deref(),
             )
             .await
         {
@@ -360,6 +395,7 @@ pub async fn add_wire(
                 &form.from,
                 &form.to,
                 form.label.as_deref(),
+                form.replaces.as_deref(),
                 &first,
             )
             .await;
@@ -642,9 +678,24 @@ pub async fn act_on_proposal(
     .await
 }
 
-/// The ends a wire's to-end may name in a form, the pass's end first.
+/// **The ends a wire from a step may go to in a form**: turn ends, the
+/// decoder's port (a call), state (a write), then the other steps.
 pub fn to_ends<'a>(steps: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
-    let mut ends = vec![(TURN_ENDS.to_owned(), "turn ends".to_owned())];
+    let mut ends: Vec<(String, String)> = [TURN_ENDS, DECODER, STATE]
+        .iter()
+        .map(|e| ((*e).to_owned(), end_said(e).to_owned()))
+        .collect();
+    ends.extend(steps.map(|s| (s.to_owned(), s.to_owned())));
+    ends
+}
+
+/// **The ends a wire to a step may come from in a form**: turn in, state
+/// (a read), then the other steps.
+pub fn from_ends<'a>(steps: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut ends: Vec<(String, String)> = [TURN_IN, STATE]
+        .iter()
+        .map(|e| ((*e).to_owned(), end_said(e).to_owned()))
+        .collect();
     ends.extend(steps.map(|s| (s.to_owned(), s.to_owned())));
     ends
 }
@@ -662,13 +713,72 @@ mod tests {
     /// repeated or extra field is refused.
     #[test]
     fn the_drawings_forms_parse_with_no_record() {
+        use crate::store::loop_diagram::{
+            CALL_FROM_A_STEP, NOT_CALLABLE_YET, NOT_THE_HARNESS, NOT_THE_SPU, READ_TO_A_STEP,
+            TEE_TO_STATE, WRITE_FROM_A_STEP,
+        };
+        // **A wire joins the ends its kind admits** (the board as the
+        // harness, child 3): each kind parses; each refusal is its sentence,
+        // before any record.
+        for body in [
+            &b"from=check_room&to=spu.decoder&label="[..],
+            b"from=check_room&to=state&label=",
+            b"from=state&to=check_room&label=",
+            b"from=tee&to=state&label=",
+        ] {
+            assert!(
+                parse_wire(body).is_ok(),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        for (body, said) in [
+            (&b"from=check_room&to=spu&label="[..], NOT_THE_SPU),
+            (b"from=harness&to=check_room&label=", NOT_THE_HARNESS),
+            (b"from=check_room&to=spu.adapter&label=", NOT_CALLABLE_YET),
+            (b"from=check_room&to=spu.ste100&label=", NOT_CALLABLE_YET),
+            (b"from=turn-in&to=spu.decoder&label=", CALL_FROM_A_STEP),
+            (b"from=state&to=spu.decoder&label=", CALL_FROM_A_STEP),
+            (b"from=tee&to=check_room&label=", TEE_TO_STATE),
+            (b"from=tee&to=turn-ends&label=", TEE_TO_STATE),
+            (b"from=turn-in&to=state&label=", WRITE_FROM_A_STEP),
+            (b"from=state&to=turn-ends&label=", READ_TO_A_STEP),
+        ] {
+            assert_eq!(
+                parse_wire(body),
+                Err(said.to_owned()),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        for body in [
+            &b"from=check_room&to=tee&label="[..],
+            b"from=spu.decoder&to=check_room&label=",
+            b"from=state&to=state&label=",
+        ] {
+            assert!(
+                parse_wire(body).is_err(),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
         assert_eq!(
             parse_wire(b"from=turn-in&to=put_turn&label="),
             Ok(WireForm {
                 from: "turn-in".into(),
                 to: "put_turn".into(),
-                label: None
+                label: None,
+                replaces: None,
             })
+        );
+        assert_eq!(
+            parse_wire(b"from=check_room&to=spu.decoder&label=&replaces=bw-00000000000000ab")
+                .map(|f| f.replaces),
+            Ok(Some("bw-00000000000000ab".into()))
+        );
+        assert_eq!(
+            parse_wire(b"from=check_room&to=state&label=&replaces=").map(|f| f.replaces),
+            Ok(None)
         );
         assert_eq!(
             parse_wire(b"from=check_room&to=turn-ends&label=yes").map(|f| f.label),
@@ -678,6 +788,8 @@ mod tests {
             &b"from=turn-in&to=put_turn"[..],
             b"from=turn-in&to=put_turn&label=&label=",
             b"from=turn-in&to=put_turn&label=&x=1",
+            b"from=turn-in&to=put_turn&label=&replaces=put_turn",
+            b"from=turn-in&to=put_turn&label=&replaces=&replaces=",
         ] {
             assert_eq!(parse_wire(body), Err(NOT_THE_WIRE_FORM.to_owned()));
         }

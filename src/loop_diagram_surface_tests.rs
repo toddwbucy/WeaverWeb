@@ -1,4 +1,5 @@
-//! conforms: web-a-wire-joins-two-standing-ends-of-the-drawing
+//! conforms: web-a-wire-joins-the-ends-its-kind-admits
+//! conforms: web-every-wire-has-a-number-never-reused
 //! conforms: web-a-removal-is-a-recorded-act-never-a-deletion
 //! conforms: web-an-undo-reverses-the-persons-own-last-act
 //!
@@ -136,8 +137,12 @@ async fn a_wire_is_added_and_removed_through_details() {
     let page = grid(&o, &o.bea_session, "").await;
     let at = page.find("id=\"history\"").expect("the latest acts");
     let history = &page[at..at + page[at..].find("</details>").unwrap()];
-    let removed = history.find("removed wire check_room to put_turn").unwrap();
-    let wired = history.find("wired check_room to put_turn (yes)").unwrap();
+    let removed = history
+        .find("removed wire 1, check_room to put_turn")
+        .unwrap();
+    let wired = history
+        .find("wired wire 1, check_room to put_turn (yes)")
+        .unwrap();
     assert!(removed < wired, "newest first: {history}");
     assert!(history.contains("by bea"), "{history}");
     assert!(page.contains("Undo my last act"), "{page}");
@@ -432,4 +437,192 @@ async fn a_wire_to_a_removed_step_leaves_details() {
     assert_eq!(body, crate::store::loop_diagram::WIRE_PAST_EVERY_STEP);
     assert_eq!(records(&o).await.len(), before, "no record");
     assert_eq!(s.wires(&karl).await.unwrap().len(), 1);
+}
+
+/// **A wire joins the ends its kind admits, through the route** (Spec 6.3,
+/// the board as the harness, child 3): a call to the decoder's port, a
+/// write to state and the tee's wire to state each land 204; the SPU
+/// itself, the harness, a dashed port, a call from turn in and a tee's wire
+/// to a step are each refused 400 with their sentence and no record; the
+/// selected step offers the decoder's port and state among the ends a wire
+/// from it goes to and state among those a wire to it comes from; the
+/// tee's card offers its wire to state until one stands.
+///
+/// Perturbations: let the parse take any end a name's rule admits, and the
+/// wire to `spu` is written; offer the tee's form whatever stands, and it
+/// stays once the tee's wire is drawn.
+#[tokio::test]
+async fn a_wire_joins_the_ends_its_kind_admits_through_the_route() {
+    use crate::store::loop_diagram::{
+        CALL_FROM_A_STEP, NOT_CALLABLE_YET, NOT_THE_HARNESS, NOT_THE_SPU, TEE_TO_STATE,
+    };
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    for (from, to, said) in [
+        ("check_room", "spu", NOT_THE_SPU),
+        ("harness", "check_room", NOT_THE_HARNESS),
+        ("check_room", "spu.adapter", NOT_CALLABLE_YET),
+        ("turn-in", "spu.decoder", CALL_FROM_A_STEP),
+        ("tee", "check_room", TEE_TO_STATE),
+    ] {
+        let (status, _, body) = send_as(
+            &o.rig.app,
+            "POST",
+            &uri(&o, "wires"),
+            Some(form(&[("from", from), ("to", to), ("label", "")])),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::BAD_REQUEST, said),
+            "{from} to {to}"
+        );
+    }
+    assert!(records(&o).await.is_empty(), "no record for any refusal");
+
+    let tee_page = grid(&o, &o.bea_session, "part=tee").await;
+    assert!(tee_page.contains("id=\"tee-wire\""), "{tee_page}");
+    for (from, to) in [
+        ("check_room", "spu.decoder"),
+        ("check_room", "state"),
+        ("tee", "state"),
+    ] {
+        let (status, _, body) = send_hx(
+            &o.rig.app,
+            "POST",
+            &uri(&o, "wires"),
+            Some(form(&[("from", from), ("to", to), ("label", "")])),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{from} to {to}: {body}");
+    }
+    let tee_page = grid(&o, &o.bea_session, "part=tee").await;
+    assert!(!tee_page.contains("id=\"tee-wire\""), "{tee_page}");
+
+    let check = s.sketch_heads(&karl).await.unwrap().remove(0);
+    let page = grid(&o, &o.bea_session, &format!("object={}", check.sketch_id)).await;
+    let wiring = wiring_of(&page);
+    for option in [
+        "<option value=\"spu.decoder\">the decoder</option>",
+        "<option value=\"state\">state</option>",
+        "<option value=\"turn-in\">turn in</option>",
+    ] {
+        assert!(wiring.contains(option), "{option}: {wiring}");
+    }
+    assert!(
+        wiring.contains("wire 1, from check_room to the decoder"),
+        "{wiring}"
+    );
+    assert!(
+        wiring.contains("wire 2, from check_room to state"),
+        "{wiring}"
+    );
+}
+
+/// **Every wire's number shows on the board and in Contract, and a changed
+/// end names the number it replaced** (Spec 6.3, the board as the harness,
+/// child 3): the board draws each wire's number at its start and names it
+/// in the wire's words, the tee's wire saying what it keeps; the wire's
+/// card is headed by its number and offers its change to an operator; the
+/// change lands a new wire with the next number whose card names the one
+/// it replaced, the old one listed as removed at its step and its number
+/// kept; an observer's card offers no change.
+///
+/// Perturbations: leave the number out of the board's wire, and its words
+/// say none; drop `replaces` from the change's write, and the old wire
+/// still stands beside the new.
+#[tokio::test]
+async fn every_wires_number_shows_and_a_changed_end_names_the_one_it_replaced() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    for (from, to) in [("turn-in", "check_room"), ("tee", "state")] {
+        let (status, _, body) = send_hx(
+            &o.rig.app,
+            "POST",
+            &uri(&o, "wires"),
+            Some(form(&[("from", from), ("to", to), ("label", "")])),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(page.contains("<text class=\"id wire-number\""), "{page}");
+    assert!(
+        page.contains("aria-label=\"wire 1 from turn in to check_room\""),
+        "{page}"
+    );
+    assert!(page.contains("wire 2 from the tee to state"), "{page}");
+    assert!(
+        page.contains(">keeps: "),
+        "the tee's wire says what it keeps: {page}"
+    );
+
+    let first = s.wires(&karl).await.unwrap().remove(0);
+    let page = grid(&o, &o.bea_session, &format!("wire={}", first.wire_id)).await;
+    assert!(
+        page.contains("<summary>Contract <span class=\"pill\">wire 1</span>"),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("name=\"replaces\" value=\"{}\"", first.wire_id)),
+        "{page}"
+    );
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let observed = grid(&o, &cara_session, &format!("wire={}", first.wire_id)).await;
+    assert!(
+        observed.contains("wire 1, from turn in to check_room"),
+        "{observed}"
+    );
+    assert!(!observed.contains("name=\"replaces\""), "{observed}");
+
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "wires"),
+        Some(form(&[
+            ("replaces", &first.wire_id),
+            ("from", "state"),
+            ("to", "check_room"),
+            ("label", ""),
+        ])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let standing = s.wires(&karl).await.unwrap();
+    assert!(
+        standing.iter().all(|w| w.wire_id != first.wire_id),
+        "the old wire is removed"
+    );
+    let new = standing.iter().find(|w| w.number == 3).expect("wire 3");
+    assert_eq!(new.replaced, Some(1));
+    let page = grid(&o, &o.bea_session, &format!("wire={}", new.wire_id)).await;
+    assert!(
+        page.contains("It replaced wire 1, whose end changed."),
+        "{page}"
+    );
+    let check = s.sketch_heads(&karl).await.unwrap().remove(0);
+    let page = grid(&o, &o.bea_session, &format!("object={}", check.sketch_id)).await;
+    let wiring = wiring_of(&page);
+    assert!(
+        wiring.contains("<li class=\"mono\">wire 1, from turn in to check_room</li>"),
+        "{wiring}"
+    );
+    assert!(
+        wiring.contains("wire 3, from state to check_room"),
+        "{wiring}"
+    );
 }

@@ -362,7 +362,7 @@ async fn a_proposal_is_never_drawn_as_the_operators() {
 /// **Accepting writes the person's own acts, each naming the proposal**:
 /// bea accepts one step, then the whole; the step is a drawn card at
 /// version 1 with no ends and no legs, its place the proposal's, every
-/// wire drawn, each row bea's and naming the proposal, each act an audit
+/// wire drawn and numbered, each row bea's and naming the proposal, each act an audit
 /// record of bea's with its `ok` outcome; the proposal then stands no more
 /// and the page draws no layer. ada, an observer, is refused 403 with one
 /// refusal record; a piece already accepted is refused 422 with none; a
@@ -432,6 +432,16 @@ async fn accepting_writes_the_operators_acts_naming_the_proposal() {
             .all(|w| w.3 == p.o.bea && w.4.as_deref() == Some(pd.as_str()))
     );
     assert_eq!(wires[1].2.as_deref(), Some("yes"));
+    // **Its wires take numbers when accepted** (the board as the harness,
+    // child 3), in the order written, the proposal naming none.
+    let numbers: Vec<i32> = sqlx::query_scalar(
+        "SELECT n.number FROM loop_wire w JOIN loop_wire_number n ON n.wire_id = w.wire_id \
+         ORDER BY w.seq",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(numbers, [1, 2, 3]);
 
     let records: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT a.person_id, a.refusal, o.outcome FROM audit a \

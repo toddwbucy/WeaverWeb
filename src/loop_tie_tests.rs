@@ -731,6 +731,95 @@ async fn a_placed_step_takes_its_draft_by_its_wires() {
     );
 }
 
+/// **A card whose wires would take an end from a step named for a fixed
+/// piece is refused** (CodeRabbit on #384, round 5; Spec 6.3): a step
+/// named `gate`, kept from before the rule that refuses the name, wired to
+/// `put_turn`, would give `put_turn`'s card the start `gate`, which the
+/// board draws to the fixed gate and not the step. `put_turn`'s panel
+/// offers no save and says why, a save posted anyway answers 422 with the
+/// same sentence and writes nothing, and the step `gate` itself offers no
+/// save and says its name's sentence.
+///
+/// Perturbation: take every end the wires give, as round 4 did, and the
+/// panel offers the save (measured 2026-12-08).
+#[tokio::test]
+async fn a_card_wired_from_a_step_named_for_a_fixed_piece_is_refused() {
+    use crate::admin_tests::form;
+    use crate::store::loop_object::{fixed_piece_name, wired_end_fixed};
+    use crate::surfaces::loop_grid::SAVE_DRAFT_REFUSED;
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+    let sketches = format!("/agents/{}/loop/sketches", o.karl);
+    let wires = format!("/agents/{}/loop/wires", o.karl);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+    let action = format!("action=\"{objects}\"");
+    let mut sketch = String::new();
+    for (legs, version, x, y) in [("", "0", "300", "120"), (LEGS, "1", "", "")] {
+        let body = form(&[
+            ("name", "put_turn"),
+            ("symbol", "process"),
+            ("from", ""),
+            ("to", ""),
+            ("legs", legs),
+            ("version", version),
+            ("x", x),
+            ("y", y),
+        ]);
+        let (status, headers, said) =
+            send_as(&app, "POST", &sketches, Some(body), &o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+        let location = headers[axum::http::header::LOCATION].to_str().unwrap();
+        let at = location.find("object=dr-").expect("a drawn card") + "object=".len();
+        sketch = location[at..at + 19].to_owned();
+    }
+    // **The step `gate`, kept from before the rule**: a row as the save
+    // wrote one then, its card complete.
+    let gate: String = sqlx::query_scalar(
+        "INSERT INTO loop_sketch (sketch_id, agent_id, name, version, card, card_sha256, saved_by) \
+         SELECT weaver_key('dr'), agent_id, 'gate', 1, card, card_sha256, saved_by \
+         FROM loop_sketch WHERE agent_id = $1 AND name = 'put_turn' AND version = 2 \
+         RETURNING sketch_id",
+    )
+    .bind(karl.as_str())
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    for (from, to) in [("gate", "put_turn"), ("put_turn", "turn-ends")] {
+        let body = form(&[("from", from), ("to", to), ("label", "")]);
+        let (status, _, said) = send_as(&app, "POST", &wires, Some(body), &o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{from} to {to}: {said}");
+    }
+    let refused = wired_end_fixed("start", "gate");
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
+    assert!(!page.contains(&action), "{page}");
+    assert!(page.contains(SAVE_DRAFT_REFUSED), "{page}");
+    assert!(page.contains(&refused), "{page}");
+    let draft = form(&[
+        ("name", "put_turn"),
+        ("symbol", "process"),
+        ("from", ""),
+        ("to", ""),
+        ("legs", LEGS),
+        ("version", "0"),
+        ("run", ""),
+    ]);
+    let (status, _, said) = send_as(&app, "POST", &objects, Some(draft), &o.ada_session).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said.contains(&refused), "{said}");
+    assert!(
+        s.object_heads(&karl).await.unwrap().is_empty(),
+        "nothing saved"
+    );
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={gate}")).await;
+    assert!(!page.contains(&action), "{page}");
+    assert!(page.contains(&fixed_piece_name("gate")), "{page}");
+}
+
 /// **A card too long once its wires fill it is refused as input**
 /// (CodeRabbit on #384, round 4; Spec 6.3): a step whose card is within
 /// the card's bound with its ends empty, wired from and to two steps of

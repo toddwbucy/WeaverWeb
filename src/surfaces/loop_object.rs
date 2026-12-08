@@ -465,7 +465,7 @@ async fn wired(store: &Store, id: &AgentId, form: &ObjectForm) -> Result<Card, R
     } else {
         form.card.clone()
     };
-    match draft_held(&form.name, &filled) {
+    match draft_held(&form.name, &form.card, &filled) {
         DraftHeld::Takes => Ok(filled),
         DraftHeld::Lacks(lacks) => {
             Err(unsaved(format!("{DRAFT_LACKS} {}", lacks.join(" "))).into_response())

@@ -369,7 +369,7 @@ fn offered(
     if !drafts {
         return (None, save_said, Vec::new());
     }
-    match draft_held(name, filled) {
+    match draft_held(name, card, filled) {
         DraftHeld::Takes => (Some(SaveDraft::of(name, card, version)), None, Vec::new()),
         DraftHeld::Lacks(lacks) => (
             None,

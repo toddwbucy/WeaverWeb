@@ -521,10 +521,19 @@ pub fn check_name(name: &str) -> Result<(), Refused> {
     Ok(())
 }
 
-/// **The fixed pieces' words** (CodeRabbit on #384): a wire's end naming
-/// `state` or `tee` is that fixed piece, and one naming `spu` or `harness`
-/// is refused, so a step of one of these names would mean two things.
-pub const FIXED_PIECE_WORDS: [&str; 4] = ["state", "tee", "spu", "harness"];
+/// **The fixed pieces' words** (CodeRabbit on #384, rounds 1 and 5), each
+/// a word the board or a wire reads as a fixed piece, so a step of one of
+/// these names would mean two things: a wire's end naming `state` or `tee`
+/// is that fixed piece, and one naming `spu` or `harness` is refused; an
+/// object's card end naming `gate`, `decoder` or `trace`, the card's older
+/// words, is drawn to the gate, the decoder's port and state, so a card
+/// whose end its wires take from a step of one of those names would meet
+/// the fixed piece and not the step. The gate's two ends as a wire writes
+/// them, `turn-in` and `turn-ends`, and the SPU's ports, `spu.decoder` and
+/// its siblings, fit no step's name by [`check_name`], so need no word
+/// here.
+pub const FIXED_PIECE_WORDS: [&str; 7] =
+    ["state", "tee", "spu", "harness", "gate", "decoder", "trace"];
 
 /// **A step's name as a save writes it**, a drawn card's, an object's or a
 /// proposal's step: an object's name by [`check_name`], and never one of
@@ -563,11 +572,25 @@ pub enum DraftHeld {
     Refused(String),
 }
 
-/// The draft's card read by [`DraftHeld`]'s order.
-pub fn draft_held(name: &str, card: &Card) -> DraftHeld {
+/// The draft's card read by [`DraftHeld`]'s order: `card` as the form or
+/// the step's card writes it, `filled` with each end it leaves empty taken
+/// from its wires. **An end taken from a step named for a fixed piece**
+/// (CodeRabbit on #384, round 5), a step kept from before the rule that
+/// refuses the name, is refused: the card would meet the fixed piece and
+/// not the step. An end the card writes itself is its own, read as before.
+pub fn draft_held(name: &str, card: &Card, filled: &Card) -> DraftHeld {
     if let Err(Refused(said)) = check_step_name(name) {
         return DraftHeld::Refused(said);
     }
+    for (own, end, side) in [
+        (&card.from, &filled.from, "start"),
+        (&card.to, &filled.to, "end"),
+    ] {
+        if own.is_empty() && FIXED_PIECE_WORDS.contains(&end.as_str()) {
+            return DraftHeld::Refused(wired_end_fixed(side, end));
+        }
+    }
+    let card = filled;
     let lacks = card.draft_lacks();
     if !lacks.is_empty() {
         return DraftHeld::Lacks(lacks);
@@ -576,6 +599,14 @@ pub fn draft_held(name: &str, card: &Card) -> DraftHeld {
         Ok(()) => DraftHeld::Takes,
         Err(Refused(said)) => DraftHeld::Refused(said),
     }
+}
+
+/// **What a draft is told where its wires would take an end from a step
+/// named for a fixed piece** (CodeRabbit on #384, round 5).
+pub fn wired_end_fixed(side: &str, step: &str) -> String {
+    format!(
+        "Its {side} would be the step {step}, whose name is a fixed piece's word on the board, so the card would meet that piece and not the step; draw its {side} from another step."
+    )
 }
 
 /// **What a step named for a fixed piece is told**, at a save and as a
@@ -1489,7 +1520,14 @@ mod tests {
                 "{word}"
             );
         }
+        // **The gate's two ends and the SPU's ports** fit no step's name
+        // by their shape (CodeRabbit on #384, round 5).
+        for word in ["turn-in", "turn-ends", "spu.decoder", "spu.adapter"] {
+            assert!(check_name(word).is_err(), "{word}");
+            assert!(check_step_name(word).is_err(), "{word}");
+        }
         assert_eq!(check_step_name("keep_state"), Ok(()));
+        assert_eq!(check_step_name("gate_keeper"), Ok(()));
         assert!(crate::store::loop_diagram::asks_against_wires("keep_state", &[], &[]).is_empty());
     }
 

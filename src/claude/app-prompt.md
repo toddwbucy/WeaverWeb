@@ -130,7 +130,9 @@ no ask of yours reaches them.
   Say in your reply which you followed, the card or the wires.
 - A step's card may leave its ends to its wires. Then write the object's card ends as the
   note gives them from the wires: the from-end of the wire into it and the to-end of the
-  wire out of it, with turn in and turn ends written as `gate`.
+  wire out of it, with turn in and turn ends written `turn-in` and `turn-ends`, as the
+  note gives them. An older card writes `gate` for either; the board still reads it, but
+  write the two ends.
 - A step's card may have no legs yet. Then choose the asks its Python makes, and say which
   in your reply, so the operator can draw them.
 - Where the note says the agent has run, a change you draw reaches a running agent at its

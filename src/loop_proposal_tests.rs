@@ -256,9 +256,10 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
 
 /// **The whole says what it left** (Spec 6.3; CodeRabbit on #370): with
 /// greet drawn by bea before the proposal is accepted, accepting the whole
-/// writes check_room, its place and the wires whose ends stand, leaves
-/// greet, and answers 200 with the rows written and greet's reason, a
-/// success and never a refusal; the accept is recorded.
+/// writes check_room, its place and the wire from turn in, leaves greet
+/// and the two wires naming it (CodeRabbit on #384, round 5), and answers
+/// 200 with the rows written and greet's reason, a success and never a
+/// refusal; the accept is recorded.
 ///
 /// Perturbation: answer the whole as a plain write, and the accept is 204
 /// with nothing said.
@@ -704,4 +705,90 @@ async fn a_kept_wire_from_a_kept_step_state_is_left_with_it() {
         .await
         .unwrap();
     assert_eq!(all_wires, wires_before);
+}
+
+/// **A proposal's step that a step of the board already bears is left
+/// with its wires** (CodeRabbit on #384, round 5): with `alpha` drawn by
+/// bea, a kept proposal of `alpha`, `beta` and the wire `alpha` to `beta`
+/// never joins its wire to bea's `alpha`. Accepting the wire alone is
+/// refused 422 with its sentence and writes nothing; accepting the whole
+/// writes `beta` alone and leaves the proposal's `alpha` and the wire,
+/// each said. **A wire between steps the proposal placed is written**, in
+/// a later act as in the same one: a second proposal's `gamma` accepted
+/// alone, then its wire alone to `delta` refused while `delta` stands
+/// nowhere, then the whole writes `delta` and the wire `gamma` to `delta`.
+///
+/// Perturbation: drop the check of who drew a step, as the stack's head
+/// did, and the wire alone writes `alpha` to `beta` against bea's step
+/// (measured 2026-12-08).
+#[tokio::test]
+async fn a_proposals_step_a_board_step_bears_is_left_with_its_wires() {
+    use crate::store::loop_proposal::{drawn_before, drawn_step_wire};
+    use crate::store::loop_sketch_tests::{card, draw};
+    let Some(p) = proposing(&[MALFORMED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let s = p.o.rig.store().clone();
+    draw(&s, &p.o.bea, &p.karl, 0, "alpha", &card("none")).await;
+    let body = r#"{"steps":[{"name":"alpha","symbol":"process"},{"name":"beta","symbol":"process"}],"wires":[{"from":"alpha","to":"beta"}]}"#;
+    assert!(crate::store::loop_proposal::parse(body.as_bytes()).is_ok());
+    let pd = keep_older(&s, &p.karl, body, 1).await;
+    let wires_of = |from: &'static str, to: &'static str| {
+        let pool = s.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM loop_wire WHERE from_end = $1 AND to_end = $2",
+            )
+            .bind(from)
+            .bind(to)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let said = drawn_step_wire(1, "alpha", "beta", "alpha");
+    let (status, answer) = p.act(&p.o.bea_session, &pd, "wire:1", "accept").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer, said);
+    assert_eq!(wires_of("alpha", "beta").await, 0, "no wire to bea's alpha");
+    let (status, answer) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.contains(&said), "{answer}");
+    assert!(answer.contains(&drawn_before("alpha")), "{answer}");
+    assert_eq!(wires_of("alpha", "beta").await, 0, "no wire to bea's alpha");
+    let beta: Option<String> = sqlx::query_scalar(
+        "SELECT proposal_id FROM loop_sketch WHERE agent_id = $1 AND name = 'beta' AND version = 1",
+    )
+    .bind(p.karl.as_str())
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(beta.as_deref(), Some(pd.as_str()), "beta is written");
+    let alpha: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT proposal_id FROM loop_sketch WHERE agent_id = $1 AND name = 'alpha'",
+    )
+    .bind(p.karl.as_str())
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(alpha, vec![None], "bea's alpha alone");
+
+    p.turn("Propose two more.", 2).await;
+    let placed = r#"{"steps":[{"name":"gamma","symbol":"process"},{"name":"delta","symbol":"process"}],"wires":[{"from":"gamma","to":"delta"}]}"#;
+    let second = keep_older(&s, &p.karl, placed, 2).await;
+    let (status, answer) = p
+        .act(&p.o.bea_session, &second, "step:gamma", "accept")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let (status, answer) = p.act(&p.o.bea_session, &second, "wire:1", "accept").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(answer.contains("an end does not stand"), "{answer}");
+    let (status, answer) = p.act(&p.o.bea_session, &second, "all", "accept").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(
+        wires_of("gamma", "delta").await,
+        1,
+        "the proposal's own steps join"
+    );
 }

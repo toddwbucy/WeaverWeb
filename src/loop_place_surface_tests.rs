@@ -282,7 +282,19 @@ async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "gate", &card("none")).await;
+    // **A step named `gate`, kept from before the rule that refuses the
+    // name** (CodeRabbit on #384, round 5): a row as the save wrote one
+    // then, still moved as any step.
+    draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
+    sqlx::query(
+        "INSERT INTO loop_sketch (sketch_id, agent_id, name, version, card, card_sha256, saved_by) \
+         SELECT weaver_key('dr'), agent_id, 'gate', 1, card, card_sha256, saved_by \
+         FROM loop_sketch WHERE agent_id = $1 AND name = 'put_turn'",
+    )
+    .bind(karl.as_str())
+    .execute(&s.pool)
+    .await
+    .unwrap();
     let before = grid(&o, &o.bea_session).await;
     assert!(
         !fixture_tag(&before, "spu").contains("data-x=\"1400\""),

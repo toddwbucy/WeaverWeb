@@ -348,7 +348,18 @@ async fn a_step_is_named_at_its_drop() {
     // **A refused name writes nothing**: 400 with its sentence, no card,
     // no place and no record.
     let before = audit().await;
-    for (name, said) in [("tee", Some(fixed_piece_name("tee"))), ("Check Room", None)] {
+    // **The gate's words too** (CodeRabbit on #384, round 5): `gate`,
+    // `decoder` and `trace` by the step's rule, `turn-in` and `turn-ends`
+    // by an object's name's shape.
+    for (name, said) in [
+        ("tee", Some(fixed_piece_name("tee"))),
+        ("gate", Some(fixed_piece_name("gate"))),
+        ("decoder", Some(fixed_piece_name("decoder"))),
+        ("trace", Some(fixed_piece_name("trace"))),
+        ("turn-in", None),
+        ("turn-ends", None),
+        ("Check Room", None),
+    ] {
         let (status, _, body) = send_as(
             &o.rig.app,
             "POST",

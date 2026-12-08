@@ -300,9 +300,26 @@ pub fn proposal_action(act: Act, piece: &Piece, proposal_id: &str) -> String {
 /// **A kept wire's words where it names a step no accept writes**
 /// (CodeRabbit on #384, round 4): the step's own sentence after it.
 pub fn refused_step_wire(n: usize, from: &str, to: &str, step: &str) -> String {
+    left_step_wire(
+        n,
+        from,
+        to,
+        step,
+        &crate::store::loop_object::fixed_piece_name(step),
+    )
+}
+
+/// **A wire's words where it names a step of the proposal that a step of
+/// the board's own bears** (CodeRabbit on #384, round 5): the board's step
+/// was drawn otherwise than by this proposal, so the proposal's step is
+/// left and its wire with it, never joined to the board's.
+pub fn drawn_step_wire(n: usize, from: &str, to: &str, step: &str) -> String {
+    left_step_wire(n, from, to, step, &drawn_before(step))
+}
+
+fn left_step_wire(n: usize, from: &str, to: &str, step: &str, why: &str) -> String {
     format!(
-        "Wire {n}, from {from} to {to}: it names the proposal's step {step}, which is left. {}",
-        crate::store::loop_object::fixed_piece_name(step)
+        "Wire {n}, from {from} to {to}: it names the proposal's step {step}, which is left. {why}"
     )
 }
 
@@ -551,13 +568,35 @@ impl Store {
                 .map(|s| s.name.as_str())
                 .filter(|name| check_step_name(name).is_err())
                 .collect();
-            for (n, w) in wires {
+            'wires: for (n, w) in wires {
                 if let Some(end) = [&w.from, &w.to]
                     .into_iter()
                     .find(|end| refused_steps.contains(&end.as_str()))
                 {
                     left.push(refused_step_wire(n, &w.from, &w.to, end));
                     continue;
+                }
+                // **A wire joins only the steps this proposal placed**
+                // (CodeRabbit on #384, round 5): every end of a proposal's
+                // wire that is no fixed piece's is one of its steps, so a
+                // step of the board bearing that name and drawn otherwise
+                // (the proposal's own step left as drawn before) is never
+                // the wire's end. A step this proposal placed, in an
+                // earlier act or in this one, is.
+                for end in [&w.from, &w.to] {
+                    if is_fixed(end) {
+                        continue;
+                    }
+                    let other: bool = sqlx::query_scalar(DRAWN_OTHERWISE)
+                        .bind(agent.as_str())
+                        .bind(end)
+                        .bind(proposal_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                    if other {
+                        left.push(drawn_step_wire(n, &w.from, &w.to, end));
+                        continue 'wires;
+                    }
                 }
                 // **A kept wire at the tee is never written** (CodeRabbit on
                 // #384): the tee's one wire is the operator's to draw.
@@ -655,6 +694,15 @@ impl Store {
 }
 
 /// **Whether a step stands**: as the drawing's own rule (`loop_diagram`).
+/// **Whether a step of the name was drawn otherwise than by the
+/// proposal**: a drawn card or an object bears it, and its first version
+/// is no drawn card this proposal wrote. `$1` the agent, `$2` the name,
+/// `$3` the proposal.
+const DRAWN_OTHERWISE: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
+     OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)) \
+     AND NOT EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2 \
+                     AND version = 1 AND proposal_id = $3)";
+
 const STEP_STANDS: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
      OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)) \
      AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'step' \

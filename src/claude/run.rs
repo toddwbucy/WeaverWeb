@@ -1444,6 +1444,35 @@ mod tests {
         assert!(at("## The board comes first") < at("## The source you may read"));
     }
 
+    /// **The gate's two ends are said as a save writes them** (CodeRabbit
+    /// on #384, round 5): both prompts and the note's wires tell Claude
+    /// Code that an object's card writes `turn-in` and `turn-ends`, as the
+    /// drafts' save takes them from the wires, and that `gate` is the older
+    /// word the board still reads; neither says to write `gate`.
+    ///
+    /// Perturbation: put back the sentence that writes either as `gate`,
+    /// in a prompt or in the note, and the test fails (measured
+    /// 2026-12-08).
+    #[test]
+    fn the_gate_ends_are_said_as_a_save_writes_them() {
+        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let prompt_said = "with turn in and turn ends written `turn-in` and `turn-ends`, as the note gives them. An older card writes `gate` for either; the board still reads it, but write the two ends.";
+        for (which, prompt) in [
+            ("application", APP_PROMPT),
+            ("development", DEVELOPMENT_APP_PROMPT),
+        ] {
+            let text = flat(prompt);
+            assert!(text.contains(prompt_said), "{which}");
+            assert!(!text.contains("written as `gate`"), "{which}");
+        }
+        let note = crate::surfaces::claude_context::WIRES_SAID;
+        assert!(
+            note.contains("an object's card writes them turn-in and turn-ends, as its wires do; an older card writes gate for either, which the board still reads, but write the two ends."),
+            "{note}"
+        );
+        assert!(!note.contains("writes either as gate"), "{note}");
+    }
+
     /// **A run starts in the folder its check held**: the agent's folder
     /// moved aside and another made under its name after the check, the
     /// child's folder is still the checked one.

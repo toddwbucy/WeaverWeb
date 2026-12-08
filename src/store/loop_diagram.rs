@@ -327,8 +327,9 @@ pub fn wire_said(number: i32, from: &str, to: &str) -> String {
 /// the wires with no ask by number.
 pub fn asks_against_wires(name: &str, asks: &[&str], wires: &[Wire]) -> Vec<String> {
     // **A step named for a fixed piece**, saved before the rule that
-    // refuses one (CodeRabbit on #384), stays in the record and is named
-    // here first: its wires read the fixed piece's end, not the step's.
+    // refuses one (CodeRabbit on #384, rounds 1 and 5), stays in the record
+    // and is named here first: its wires, or the cards whose ends name it,
+    // read the fixed piece and not the step.
     let mut said = Vec::new();
     if crate::store::loop_object::FIXED_PIECE_WORDS.contains(&name) {
         said.push(crate::store::loop_object::fixed_piece_name(name));

@@ -29,7 +29,7 @@
 //! - **Details** (Todd's walk of 2026-12-07): with nothing selected the
 //!   objects list, and otherwise, under a link back to the list, the card of
 //!   the object the query member `object` names, where it is one of the board's, or of
-//!   the staged part the member `part` names, its facts beside where each
+//!   the platform part the member `part` names, its facts beside where each
 //!   is read from (`surfaces::loop_parts`); with no loop saved, the default
 //!   loop is drawn and selectable as `object=default`. A
 //!   drawn card (act J3, child 1), a card declared before any Python, is a
@@ -196,7 +196,7 @@ const SYMBOLS: [(&str, &str); 3] = [
     ("decision", "decision, a branch inside its Python"),
     ("in_out", "in or out"),
 ];
-/// The staged parts an end may name, beside the objects and drawn cards.
+/// The platform parts an end may name, beside the objects and drawn cards.
 const PARTS: [&str; 4] = ["gate", "decoder", "state", "trace"];
 
 /// **The form that saves a drawn card**: a new one, its name free and its
@@ -433,9 +433,9 @@ struct GridPage {
     page_href: String,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
-    /// What an end may name: the staged parts, the objects and the cards.
+    /// What an end may name: the platform parts, the objects and the cards.
     ends: Vec<String>,
-    /// **The staged parts' links on the board** (Todd's walk of
+    /// **The platform parts' links on the board** (Todd's walk of
     /// 2026-12-04): each a plain link carrying the query member `part`.
     parts: PartLinks,
     /// The selected part's panel, where the query names one.
@@ -719,7 +719,7 @@ pub(crate) async fn page(
     );
     let install_loop = head.as_ref().map(|h| h.loop_id.clone()).unwrap_or_default();
     let page_href = format!("/agents/{agent}/loop");
-    // **A staged part selected** (Todd's walk of 2026-12-04) stands in place
+    // **A platform part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.
     let part = part_of(query.as_deref());
     let selected = if part.is_some() {
@@ -811,7 +811,7 @@ pub(crate) async fn page(
     let decoder = confirmed
         .as_ref()
         .map(|c| c.tuple.decoder.choice.clone())
-        .unwrap_or_else(|| "staged part".to_owned());
+        .unwrap_or_else(|| "no model reported".to_owned());
     let sketched: Vec<Sketched<'_>> = sketches
         .iter()
         .map(|k| Sketched {
@@ -1017,7 +1017,12 @@ pub(crate) async fn page(
                 None => ("not read", "the register row names no gate plane"),
             }))
         }
+        Some("harness") => Some(loop_parts::harness_panel()),
+        Some("spu") => Some(loop_parts::spu_panel(&record, record_said)),
+        Some("residency") => Some(loop_parts::residency_panel()),
         Some("decoder") => Some(loop_parts::decoder_panel(&record, record_said, &row)),
+        Some("classify") => Some(loop_parts::classify_panel()),
+        Some("ste100") => Some(loop_parts::ste100_panel()),
         Some("state") => {
             let named = store.declaration_named(&row.name).await;
             if let Err(e) = &named {
@@ -1025,7 +1030,8 @@ pub(crate) async fn page(
             }
             Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX))
         }
-        Some(_) => Some(loop_parts::trace_panel(&row)),
+        Some("trace") => Some(loop_parts::trace_panel(&row)),
+        Some(_) => None,
         None => None,
     };
     // **The drawing form**, a person holding `operator`'s alone: the next

@@ -142,7 +142,7 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
 const TALK_BAND: &str = "Nothing here edits the loop. Every turn lands in the trace.";
 
 /// The gate's symbol on Talk to the agent's tab (the unified design's
-/// LoopWide), the staged part's double side bars.
+/// LoopWide), the platform part's double side bars.
 const GATE_MARK: &str = "<svg class=\"gate-mark\" viewBox=\"0 0 26 18\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"24\" height=\"16\"/><path d=\"M5 1v16M21 1v16\"/></svg>";
 
 /// **The strip's tabs are links**: Claude Code's is shown by default, the

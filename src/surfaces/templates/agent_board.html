@@ -73,10 +73,20 @@
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>
     <div class="body">
-      <label>staged parts</label>
+      <label>the loop's symbols</label>
+      <div class="loop-pieces">
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="process" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="decision" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+      </div>
+      {#- **The platform, a legend** (walk 2 of the look, 2026-12-07): drawn
+          on the board as WeaverAgent builds it, so nobody places a fixture;
+          the pieces hold the loop's symbols alone. -#}
+      <label>the platform, fixed</label>
       <div class="loop-pieces">
         <div class="loop-piece kind-route"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
-        <div class="loop-piece kind-service"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="harness-band" x="28" y="4" width="16" height="32"/></svg>harness</div>
+        <div class="loop-piece kind-service"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><rect class="connector" x="10" y="12" width="24" height="7"/><rect class="connector" x="10" y="22" width="24" height="7"/></svg>SPU</div>
         <div class="loop-piece kind-data"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state</div>
       </div>
       {#- **The lines, each beside its word** (the look of 2026-12-07): the
@@ -87,12 +97,6 @@
         <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="leg" d="M6 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>an object's call</div>
         <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness prompt" d="M6 20 H66"/></svg>prompt at load</div>
         <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness teed" d="M6 20 H66"/></svg>teed in</div>
-      </div>
-      <label>flow symbols</label>
-      <div class="loop-pieces">
-        <div class="loop-piece"{% if place_href.is_some() %} data-draw="process" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
-        <div class="loop-piece"{% if place_href.is_some() %} data-draw="decision" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
-        <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
       </div>
     </div>
   </details>
@@ -283,14 +287,29 @@
   {%- if picked_any %}
   <p><a href="{{ all_href }}">All objects</a></p>
   {%- endif %}
-  {#- **A staged part's panel** (Todd's walks of 2026-12-04): each fact
+  {#- **A platform part's panel** (Todd's walks of 2026-12-04): each fact
       Weaver Web holds of the part, its label beside its value and where it
       is read from under the value, so no cell is squeezed to a few
       characters a line; in a narrow panel each label stands over its
       value. A fact it cannot know is said so. -#}
   {%- if let Some(pp) = part_panel %}
+  {#- **The Contract card** (walk 2 of the look, 2026-12-07): each contract
+      governing the selected fixture or connector, by its document ID, its
+      status and version, what crosses it and where Weaver Web read it. -#}
+  <details class="loop-box" open id="contract">
+    <summary>Contract <span class="pill">{{ pp.name }}</span></summary>
+    <div class="body">
+      {%- for c in pp.contracts %}
+      <dl class="facts">
+        {%- for (what, value) in c %}
+        <dt>{{ what }}</dt><dd><span>{{ value }}</span></dd>
+        {%- endfor %}
+      </dl>
+      {%- endfor %}
+    </div>
+  </details>
   <details class="loop-box" open id="panel">
-    <summary>{{ pp.name }} <span class="pill">staged part</span> <span class="backing built">built</span></summary>
+    <summary>{{ pp.name }} <span class="pill">{{ pp.kind }} of the platform</span> <span class="backing built">built</span></summary>
     <div class="body"><dl class="facts">
       {%- for f in pp.facts %}
       <dt>{{ f.what }}</dt><dd>{% if f.known %}<span>{{ f.value }}</span>{% else %}<span class="note read">{{ f.value }}</span>{% endif %}<span class="from">read from {{ f.from }}</span></dd>

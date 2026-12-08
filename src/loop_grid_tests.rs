@@ -267,7 +267,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     assert!(note.contains("from decoder to state"), "{note}");
 }
 
-/// **A head saved as text draws the frame, the staged parts and its
+/// **A head saved as text draws the frame, the platform parts and its
 /// line**, and no assembled object; a saved object is drawn below the line,
 /// unnumbered and said not assembled (act J3, child 3); with no loop saved
 /// the line says so.
@@ -304,8 +304,14 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         "class=\"loop-frame\"",
         ">the loop</text>",
         ">gate</text>",
+        ">harness</text>",
+        ">SPU</text>",
+        ">residency</text>",
         ">decoder</text>",
+        ">classify: the harness's own</text>",
+        ">STE100: built, not launched</text>",
         ">state</text>",
+        ">a member</text>",
         "class=\"trace\"",
         "trace: every event, in order",
         "class=\"harness prompt\"",
@@ -903,31 +909,34 @@ async fn the_board_scripts_one_write_is_a_move() {
     }
 }
 
-/// **Each staged part is selected by its query member** (Todd's walk of
-/// 2026-12-04, "when I click on the gate icon nothing is selected"): the
-/// gate, the decoder, state and the trace are each a plain link carrying
-/// `part`, and the panel then holds that part's facts, each beside where it
-/// is read from, a fact Weaver Web cannot know said so (the gate's loop
-/// runner's version). A part named otherwise selects nothing; a part wins
-/// over an object in the same query; the strip's tabs keep the part.
+/// **Each piece of the platform is selected by its query member** (Todd's
+/// walk of 2026-12-04, "when I click on the gate icon nothing is selected";
+/// walk 2 of the look, 2026-12-07): the gate, the harness, the SPU, each of
+/// its four connectors, state and the trace are each a plain link carrying
+/// `part`, and the panel then holds that piece's facts, each beside where
+/// it is read from, a fact Weaver Web cannot know said so (the loop
+/// runner's version, now the harness's). A part named otherwise selects
+/// nothing; a part wins over an object in the same query; the strip's tabs
+/// keep the part.
 ///
 /// Perturbations: ignore the query's `part`, and no part's panel is shown;
-/// say the runner's version as read, and the gate's panel claims a fact no
-/// door carries.
+/// say the runner's version as read, and the harness's panel claims a fact
+/// no door carries.
 #[tokio::test]
 async fn the_staged_parts_are_selected_by_their_query_member() {
     use crate::surfaces::loop_parts::{
         CONTRACT_BUILT, GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_FROM, RUNNER_UNKNOWN,
-        TEE_WHOLE, TRACE_HOLDS, TRACE_LIVE, TRACE_STAYS,
+        TEE_WHOLE, TRACE_HOLDS, TRACE_LIVE, TRACE_STAYS, part_said,
     };
     let Some(o) = rigged().await else {
         return;
     };
     let page = grid(&o, &o.bea_session, "").await;
-    for part in ["gate", "decoder", "state", "trace"] {
+    for part in crate::surfaces::loop_parts::SELECTABLE {
         let link = format!(
-            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"the {part}, a staged part: select it for its facts\"><g data-end=\"{part}\">",
-            o.karl
+            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\"><g data-end=\"{part}\">",
+            o.karl,
+            part_said(part)
         );
         assert!(page.contains(&link), "{link}: {page}");
     }
@@ -942,20 +951,25 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     let page = grid(&o, &o.bea_session, "?part=gate").await;
     assert!(
         page.contains(&format!(
-            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, a staged part, selected\">",
+            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, of the platform, selected\">",
             o.karl
         )),
         "{page}"
     );
     let panel = panel_of(&page);
     for mark in [
-        "<summary>gate <span class=\"pill\">staged part</span>",
-        CONTRACT_BUILT,
+        "<summary>the gate <span class=\"pill\">fixture of the platform</span>",
         GATE_CROSSES,
         "<dt>its door</dt>",
     ] {
         assert!(panel.contains(mark), "{mark}: {panel}");
     }
+    assert!(
+        !panel.contains(RUNNER_UNKNOWN),
+        "the runner is the harness's: {panel}"
+    );
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=harness").await);
+    assert!(panel.contains(CONTRACT_BUILT), "{panel}");
     assert!(
         panel.contains(&format!(
             "<dt>the version the agent's loop runner speaks</dt><dd><span class=\"note read\">{RUNNER_UNKNOWN}</span><span class=\"from\">read from {RUNNER_FROM}</span></dd>"
@@ -972,7 +986,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=decoder").await);
     for mark in [
-        "<summary>decoder <span class=\"pill\">staged part</span>",
+        "<summary>the SPU's decoder connector <span class=\"pill\">connector of the platform</span>",
         crate::surfaces::loop_grid::RECORD_NOT_ADMIN,
         RECORD_FROM,
         "<dt>what the agent last reported loaded</dt>",
@@ -987,7 +1001,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=state").await);
     for mark in [
-        "<summary>state <span class=\"pill\">staged part</span>",
+        "<summary>the state member <span class=\"pill\">fixture of the platform</span>",
         NO_DECLARATION,
         TEE_WHOLE,
         crate::surfaces::loop_grid::PROMPT_IN_THE_BOX,
@@ -997,7 +1011,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=trace").await);
     for mark in [
-        "<summary>trace <span class=\"pill\">staged part</span>".to_owned(),
+        "<summary>the trace <span class=\"pill\">fixture of the platform</span>".to_owned(),
         TRACE_HOLDS.to_owned(),
         TRACE_STAYS.to_owned(),
         "<dt>the trace door</dt>".to_owned(),
@@ -1010,8 +1024,58 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     assert!(page.contains(PANEL_NONE), "{page}");
     assert!(!page.contains("staged selected"), "{page}");
     let page = grid(&o, &o.bea_session, "?object=ob-ffffffffffffffff&part=state").await;
-    assert!(panel_of(&page).contains("<summary>state "), "{page}");
+    assert!(
+        panel_of(&page).contains("<summary>the state member "),
+        "{page}"
+    );
     assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+}
+
+/// **The Contract card names each contract of the selected piece** (walk
+/// 2 of the look, 2026-12-07; Spec 6.3): STE100's card names its contract,
+/// read from the copy carried at the pin, and its panel says nothing
+/// launches it; classify's says the loop may not ask it; the gate's names
+/// the gate-world contract as not carried and why, and the harness-gate
+/// contract as carried; a page with no piece selected has no Contract card.
+///
+/// Perturbation: drop the Contract card from the page, and it fails.
+#[tokio::test]
+async fn the_contract_card_names_each_contract_of_the_selected_piece() {
+    use crate::surfaces::contracts::{GATE_WORLD_NOT_CARRIED, PINNED_AT};
+    use crate::surfaces::loop_parts::{CLASSIFY_ASKED, STE100_RUNS};
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let card_of = |page: &str| -> String {
+        page[page.find("id=\"contract\"").expect("the Contract card")..]
+            .split("</details>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let page = grid(&o, &o.bea_session, "?part=ste100").await;
+    let card = card_of(&page);
+    for mark in [
+        "<dd><span>weaver-harness-spu-ste100-contract</span></dd>".to_owned(),
+        "the copy Weaver Web carries, WeaverAgent docs/crates/state-management/".to_owned(),
+        format!(" at {}, sha256 ", &PINNED_AT[..8]),
+    ] {
+        assert!(card.contains(&mark), "{mark}: {card}");
+    }
+    assert!(page.contains(STE100_RUNS), "{page}");
+    let page = grid(&o, &o.bea_session, "?part=classify").await;
+    assert!(page.contains(CLASSIFY_ASKED), "{page}");
+    let card = card_of(&grid(&o, &o.bea_session, "?part=gate").await);
+    for mark in [
+        "<dd><span>weaver-gate-world-contract</span></dd>",
+        GATE_WORLD_NOT_CARRIED,
+        "<dd><span>weaver-harness-gate-contract</span></dd>",
+        "the copy Weaver Web carries, WeaverAgent docs/crates/contracts/weaver-harness-gate-contract",
+    ] {
+        assert!(card.contains(mark), "{mark}: {card}");
+    }
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(!page.contains("id=\"contract\""), "{page}");
 }
 
 /// **A board with no loop saved draws the default loop** (Spec 6.3, "the

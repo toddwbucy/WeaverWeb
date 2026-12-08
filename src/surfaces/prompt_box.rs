@@ -76,9 +76,12 @@ pub const NO_SAVE_POINTS: &str = "No save point is kept yet.";
 pub const CUT: &str = "Older save points are left out.";
 /// The last row's mark.
 pub const NEXT_LOAD: &str = "the next load restores it";
-/// **A connection whose service is before version 4** (Spec 7.5): the box
-/// is drawn read only and the list is this line, and nothing is sent.
-pub const BEFORE_FOUR: &str = "admin's service speaks a version of the operator contract before 4, which carries neither the prompt nor the save points, so nothing is asked here.";
+/// **A connection whose service is before version 4** (Spec 7.5; the
+/// operator's walk of 2026-12-08, in plain words): the box is drawn read
+/// only with this line, and nothing is sent.
+pub const BEFORE_FOUR: &str = "This agent's appliance runs an older admin service that cannot take a prompt from Weaver Web. A newer appliance can.";
+/// The list's line on such a connection, in the same plain words.
+pub const BEFORE_FOUR_SAVE_POINTS: &str = "This agent's appliance runs an older admin service that cannot list its save points to Weaver Web. A newer appliance can.";
 /// The page's wait passed with the read unanswered.
 pub const READ_PENDING: &str = "The read runs on past the page's wait; read the box again.";
 
@@ -97,7 +100,7 @@ pub mod why {
     pub const LIST_NOT_GRANTED: &str = "Your grants lack list-save-points.";
     pub const RESTORE_NOT_GRANTED: &str = "Your grants lack restore.";
     pub const NOT_CONNECTED: &str = "admin-con is not connected.";
-    pub const BEFORE_FOUR: &str = "The service is before version 4.";
+    pub const BEFORE_FOUR: &str = "The appliance's admin is older.";
     pub const SEED_NOT_CEILING: &str = "The ceiling lacks seed.";
     pub const READ_NOT_CEILING: &str = "The ceiling lacks read-prompt.";
     pub const LIST_NOT_CEILING: &str = "The ceiling lacks list-save-points.";
@@ -538,7 +541,7 @@ fn drawn(
         Read::Refused(refused) => (Vec::new(), false, Some(format!("Not listed: {refused}"))),
         Read::Pending => (Vec::new(), false, Some(READ_PENDING.to_owned())),
         Read::NotOffered(_) if offers.list == Some(why::BEFORE_FOUR) => {
-            (Vec::new(), false, Some(BEFORE_FOUR.to_owned()))
+            (Vec::new(), false, Some(BEFORE_FOUR_SAVE_POINTS.to_owned()))
         }
         Read::NotOffered(why) => (Vec::new(), false, Some(format!("Not listed: {why}"))),
     };

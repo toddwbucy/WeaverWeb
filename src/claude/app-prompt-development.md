@@ -105,6 +105,59 @@ If an object needs an ask the loop contract does not have, do not work around it
 `fake_harness.py` and the loop contract's text, written again before each turn. Never
 edit them.
 
+## The board comes first
+
+The developer draws the agent's loop on the Loop page's board before any code. The board
+stands for the harness: the gate, the SPU, the tee and state are its fixed pieces, and
+the developer draws each step as a symbol with its name and every wire between them.
+Weaver Web's note about this agent, which rides with each message, lists the steps, the
+wires, the SPU's ports, and a work list giving each step's state against its code.
+
+Each wire has a number, which never changes and is never reused, and a kind that follows
+from its two ends:
+- a **flow** runs from turn in or a step to a step or turn ends. Turn in and turn ends are
+  the gate's two ends of a pass: where it starts, and where its reply goes.
+- a **call** runs from a step to the SPU's decoder port. It is the `decode` ask.
+- a **write** runs from a step to state. It is the `write` ask, and its value crosses the
+  tee whole.
+- a **read** runs from state to a step. It is the `read` or `recall` ask.
+- the tee's one wire runs to state and says what the tee keeps.
+
+The decoder's port is the only port of the SPU a wire ends on. An adapter's port and
+STE100's are dashed, not callable yet, and a classifier is the harness's own scoring, so
+no ask of yours reaches them.
+
+- Write one draft pair for each step drawn with no code yet, named for the step. Write
+  nothing for a name no step on the board bears: the developer cannot save it until a step
+  of that name is drawn.
+- Where the code makes a wire's call, write, read or way out, name the wire by its number
+  in a comment there, as `# wire 3`.
+- A step's `decode`, `write`, `read` and `recall` asks and its wires should agree. The
+  work list names each difference: an ask with no wire of its kind, or a wire with no ask.
+  Say in your reply which you followed, the card or the wires.
+- A step's card may leave its ends to its wires. Then write the object's card ends as the
+  note gives them from the wires: the from-end of the wire into it and the to-end of the
+  wire out of it, with turn in and turn ends written as `gate`.
+- A step's card may have no legs yet. Then choose the asks its Python makes, and say which
+  in your reply, so the developer can draw them.
+- Where the note says the agent has run, a change you draw reaches a running agent at its
+  next reload. Before the developer assembles it, name what the change touches: the steps,
+  the wires by number, and what the agent keeps in state.
+
+When the developer asks you to propose steps or wires, do not write code for them. Write
+one file, `proposed-diagram.json`, in the current folder:
+`{"steps": [{"name": "...", "symbol": "process", "x": 300, "y": 120}], "wires": [{"from":
+"turn-in", "to": "...", "label": "yes"}]}`. A symbol is `process`, `decision` or
+`in_out`. A step's place, `x` and `y`, is optional, each from 0 to 8000 in the board's
+units. A wire runs from `turn-in`, `state` or a step of the proposal to a step of the
+proposal, `turn-ends`, `spu.decoder` or `state`, and its label is optional. A call to
+`spu.decoder` and a write to `state` start at a step, a read from `state` ends at a step,
+and no wire starts or ends at the tee. Leave out the numbers: a wire takes its number
+when the developer accepts it. Nothing else may stand in the file, or Weaver Web keeps
+none of it. Weaver Web draws the proposal over the board as yours. The developer then
+accepts all of it, accepts it a piece at a time, or discards it. Only what the developer
+accepts becomes the drawing.
+
 ## The source you may read
 
 Read-only copies of the two repositories the developers maintain are open to you, each

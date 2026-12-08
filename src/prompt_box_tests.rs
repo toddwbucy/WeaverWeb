@@ -589,7 +589,9 @@ async fn restore_names_a_loadable_save_point() {
 ///
 /// Perturbations: draw Install prompt offered whatever its reason, and the
 /// observer's page carries an enabled button; let Restore ignore the
-/// agent's state, and the running agent's page names one reason.
+/// agent's state, and the running agent's page names one reason; say the
+/// box's line on the list too, and the older service's page names the
+/// prompt twice and the save points never.
 #[tokio::test]
 async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     let Some(mut o) = rigged().await else {
@@ -660,7 +662,19 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = decoded(&page);
-    assert_eq!(page.matches(BEFORE_FOUR).count(), 2, "{page}");
+    // **In plain words** (the operator's walk of 2026-12-08): the box's
+    // line says the appliance's admin service is older and a newer one
+    // can take a prompt, the box read only; the list's says so of the save
+    // points.
+    assert_eq!(page.matches(BEFORE_FOUR).count(), 1, "{page}");
+    assert_eq!(
+        page.matches(crate::surfaces::prompt_box::BEFORE_FOUR_SAVE_POINTS)
+            .count(),
+        1,
+        "{page}"
+    );
+    assert!(page.contains(" readonly>"), "the box read only: {page}");
+    assert!(!page.contains("operator contract"), "{page}");
     assert_eq!(page.matches(why::BEFORE_FOUR).count(), 2, "{page}");
     nothing_asked(&mut older.admin_con).await;
 }

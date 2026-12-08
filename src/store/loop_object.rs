@@ -504,6 +504,34 @@ pub fn check_name(name: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **The fixed pieces' words** (CodeRabbit on #384): a wire's end naming
+/// `state` or `tee` is that fixed piece, and one naming `spu` or `harness`
+/// is refused, so a step of one of these names would mean two things.
+pub const FIXED_PIECE_WORDS: [&str; 4] = ["state", "tee", "spu", "harness"];
+
+/// **A step's name as a save writes it**, a drawn card's, an object's or a
+/// proposal's step: an object's name by [`check_name`], and never one of
+/// [`FIXED_PIECE_WORDS`]. A step saved under one before this rule stays
+/// in the record: it may still be moved, removed and assembled, which
+/// check its name by [`check_name`] alone, and its Contract card and
+/// Claude Code's work list name it as a difference
+/// (`loop_diagram::asks_against_wires`).
+pub fn check_step_name(name: &str) -> Result<(), Refused> {
+    check_name(name)?;
+    if FIXED_PIECE_WORDS.contains(&name) {
+        return refused(fixed_piece_name(name));
+    }
+    Ok(())
+}
+
+/// **What a step named for a fixed piece is told**, at a save and as a
+/// difference.
+pub fn fixed_piece_name(name: &str) -> String {
+    format!(
+        "The name {name} is a fixed piece's word on the board, so no step is named so; name the step otherwise."
+    )
+}
+
 /// **The object's hash**: the SHA-256, lowercase hex, of the card's, the
 /// Python's and the test's digests, each followed by a line feed, in that
 /// order. The schema checks it.
@@ -539,7 +567,7 @@ impl NewObject<'_> {
     /// [`TEST_MOST`], neither empty, and a prompt digest, where given,
     /// 64 lowercase hex.
     pub fn check(&self) -> Result<String, Refused> {
-        check_name(self.name)?;
+        check_step_name(self.name)?;
         let card = self.card.text()?;
         if self.python.is_empty() {
             return refused("The object's Python is empty.");
@@ -1369,6 +1397,46 @@ mod tests {
         for module in crate::claude::tester::FIXTURE_MODULES {
             assert!(RESERVED.contains(&module), "{module}");
         }
+    }
+
+    /// **A step is never named for a fixed piece** (CodeRabbit on #384): a
+    /// save of a drawn card, an object or a proposal's step named `state`,
+    /// `tee`, `spu` or `harness` is refused with its sentence, while the
+    /// name by an object's rule, which a move, a removal and an assembly
+    /// check, still admits it, so a step saved under one before stays in
+    /// reach to move, remove and rename; and it is named as a difference
+    /// against its wires.
+    ///
+    /// Perturbations: drop the fixed words from the step's rule, and a
+    /// drawn card named `state` is checked; name no difference, and the
+    /// step named `tee` agrees with its wires.
+    #[test]
+    fn a_step_is_never_named_for_a_fixed_piece() {
+        for word in FIXED_PIECE_WORDS {
+            assert_eq!(check_name(word), Ok(()), "{word} by an object's rule");
+            assert_eq!(
+                check_step_name(word),
+                Err(Refused(fixed_piece_name(word))),
+                "{word}"
+            );
+            let card = Card {
+                symbol: Symbol::Process,
+                from: "gate".to_owned(),
+                to: "gate".to_owned(),
+                legs: Vec::new(),
+            };
+            assert!(
+                crate::store::loop_sketch::checked(word, &card).is_err(),
+                "{word}"
+            );
+            assert_eq!(
+                crate::store::loop_diagram::asks_against_wires(word, &[], &[]),
+                vec![fixed_piece_name(word)],
+                "{word}"
+            );
+        }
+        assert_eq!(check_step_name("keep_state"), Ok(()));
+        assert!(crate::store::loop_diagram::asks_against_wires("keep_state", &[], &[]).is_empty());
     }
 
     /// **The object's hash covers every part**: a change to a leg's keeps

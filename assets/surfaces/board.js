@@ -108,13 +108,26 @@ if (svg) {
 
   // **The end a node of the drawing stands for**, on the side asked: a
   // step's name; the gate's turn in as a from end and turn ends as a to
-  // end; the decoder's port; the tee; state where it is elected (its
-  // group carries `data-end` then alone). None for anything else, the SPU's
-  // box and a dashed port among them.
+  // end; the decoder's port; the tee; state. None for anything else, the
+  // SPU's box and a dashed port among them.
   const endOf = (node, side) => {
     const step = node.closest("svg.flow a.object");
     if (step) return step.dataset.name;
-    const end = node.closest("svg.flow [data-end]");
+    // **A port clicked** (CodeRabbit on #384): a step's by its name, the
+    // gate's as turn in or turn ends by the side asked, the tee's and
+    // state's by their word, as a drag from it reads it.
+    const port = node.closest("svg.flow [data-port]");
+    if (port) {
+      const said = port.dataset.port;
+      if (said === "turn-in") return side === "from" ? "turn-in" : "turn-ends";
+      return said;
+    }
+    // **A fixed piece's link taken from the keyboard** (CodeRabbit on
+    // #384): Enter clicks the link, whose group inside it carries the end;
+    // a dashed port's group carries none.
+    const end =
+      node.closest("svg.flow [data-end]") ||
+      (node.matches && node.matches("svg.flow a") ? node.querySelector(":scope > [data-end]") : null);
     const word = end && end.dataset.end;
     if (word === "gate") return side === "from" ? "turn-in" : "turn-ends";
     if (word === "decoder") return "spu.decoder";
@@ -244,7 +257,10 @@ if (svg) {
       placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest("svg.flow [data-port]");
     if (port) {
       event.preventDefault();
-      const from = { x: Number(port.getAttribute("cx")), y: Number(port.getAttribute("cy")) };
+      // A fixed piece's port stands where its piece was moved to.
+      const owner = port.dataset.with && svg.querySelector(`a[data-fixture="${CSS.escape(port.dataset.with)}"]`);
+      const shift = owner ? shiftOf(owner) : { x: 0, y: 0 };
+      const from = { x: Number(port.getAttribute("cx")) + shift.x, y: Number(port.getAttribute("cy")) + shift.y };
       const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
       line.setAttribute("class", "wire");
       line.setAttribute("d", `M${from.x} ${from.y} L${from.x} ${from.y}`);
@@ -341,9 +357,17 @@ if (svg) {
   // drag before the redraw starts from the place shown and sends that
   // place plus its own way, never the drawn place plus it.
   const shiftOf = (node) => ({ x: Number(node.dataset.dx || 0), y: Number(node.dataset.dy || 0) });
+  // **A fixed piece's own marks move with it** (CodeRabbit on #384): the
+  // SPU's port links and a piece's port, each marked `data-with` its word,
+  // stand where the piece stands through a drag, a cancel and a pending
+  // save, each port keeping its own link.
   const standAt = (node, shift) => {
-    if (shift.x || shift.y) node.setAttribute("transform", `translate(${shift.x} ${shift.y})`);
-    else node.removeAttribute("transform");
+    const word = node.dataset.fixture;
+    const marks = word ? [...svg.querySelectorAll(`[data-with="${CSS.escape(word)}"]`)] : [];
+    for (const one of [node, ...marks]) {
+      if (shift.x || shift.y) one.setAttribute("transform", `translate(${shift.x} ${shift.y})`);
+      else one.removeAttribute("transform");
+    }
   };
 
   // **The end a wire dragged to joins**: a step's name, by its symbol or
@@ -437,7 +461,7 @@ if (svg) {
   // standing on its Contract card inside the panel; Details, what is set
   // on the selection (the operator's walk 3 of 2026-12-08); and each
   // object's marks.
-  const take = (page) => {
+  const take = (page, classesBefore) => {
     const picked = page.getElementById("picked");
     const here = document.getElementById("picked");
     if (!picked || !here) throw new Error("no selection");
@@ -459,7 +483,19 @@ if (svg) {
     if (freshGap && gap) gap.hidden = freshGap.hidden;
     const freshPage = page.querySelector(".loop-page");
     const loopPage = document.querySelector(".loop-page");
-    if (freshPage && loopPage) loopPage.className = freshPage.className;
+    // **A fold made while the read was in flight stands** (CodeRabbit on
+    // #384): a class the person changed since the read began keeps their
+    // change; every other takes the page read's, and Details' own fold, the
+    // selection's, always does.
+    if (freshPage && loopPage) {
+      const before = new Set(classesBefore || []);
+      const now = new Set(loopPage.classList);
+      const fresh = new Set(freshPage.classList);
+      const kept = [...new Set([...before, ...now, ...fresh])].filter((c) =>
+        c !== "fold-details" && before.has(c) !== now.has(c) ? now.has(c) : fresh.has(c),
+      );
+      loopPage.className = kept.join(" ");
+    }
     for (const id of ["tie", "strip-tabs"]) {
       const fresh = page.getElementById(id);
       const stale = document.getElementById(id);
@@ -493,10 +529,12 @@ if (svg) {
   let landed = 0;
   const select = async (href) => {
     const ticket = ++latest;
+    const pageNow = document.querySelector(".loop-page");
+    const classesBefore = pageNow ? [...pageNow.classList] : [];
     try {
       const page = await read(href);
       if (ticket !== latest) return;
-      take(page);
+      take(page, classesBefore);
       history.replaceState(null, "", href);
       // **The column forms go back to the address the page now shows**, so
       // a fold or an opening after a selection keeps the selection.
@@ -983,6 +1021,12 @@ if (svg) {
       : { piece, shape: piece.dataset.draw, said: words };
     piece.setAttribute("aria-pressed", "true");
     light();
+    // **A call with no step standing** (the operator's walk of 2026-12-08):
+    // only a step's call reaches the decoder, so the line says to place one.
+    if (drawing.kind === "call" && !svg.querySelector("a.object")) {
+      say("place a step first: a call runs from a step to the decoder");
+      return;
+    }
     say(
       drawing.kind
         ? `${words}: click its from end on the board, lit. Escape lets go.`

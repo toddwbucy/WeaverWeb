@@ -331,14 +331,15 @@ async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
     let tag = fixture_tag(&page, "spu");
     assert!(tag.contains("data-x=\"1400\" data-y=\"300\""), "{tag}");
     // **Its ports follow**: the SPU, 300 wide, centred at x 1400, from
-    // 1250; each port inset 12 inside it.
+    // 1250; each port's round connector on its left side (the operator's
+    // walk of 2026-12-08).
     assert!(page.contains("<rect class=\"part\" x=\"1250\""), "{page}");
     assert!(
-        page.contains("<rect class=\"connector\" x=\"1262\""),
+        page.contains("<circle class=\"connector\" cx=\"1250\""),
         "{page}"
     );
     assert!(
-        page.contains("<rect class=\"connector dormant\" x=\"1262\""),
+        page.contains("<circle class=\"connector dormant\" cx=\"1250\""),
         "{page}"
     );
 

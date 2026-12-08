@@ -4,14 +4,14 @@
     stands for the harness, so no band, frame or box draws it or the loop.
     The fixed pieces: the gate on the left and, right of the loop's room,
     the SPU with its ports (the decoder's solid, each adapter's and
-    STE100's dashed, "not callable yet"), the tee and state, dashed and
-    "not elected" where the declaration elects no store; no line joins two
-    of them. Then each object of the head's assembly in calling order, a
+    STE100's dashed, "not callable yet"), the tee and state; no line joins
+    two of them. Then each object of the head's assembly in calling order, a
     link that selects it with no script. **Each fixed piece carries its
     word and its centre** (`data-fixture`, `data-x`, `data-y`), which a
     move by an operator sends, as a step's name and centre are; a port
-    moves with the SPU. Every number is `surfaces::loop_board::lay_out`'s;
-    every word is escaped here. -#}
+    moves with its piece, each marked `data-with` the piece's word. Every
+    number is `surfaces::loop_board::lay_out`'s; every word is escaped
+    here. -#}
 {%- macro part(p) %}
 <rect class="part" x="{{ p.at.x }}" y="{{ p.at.y }}" width="{{ p.at.w }}" height="{{ p.at.h }}"/>
 <line class="part-bar" x1="{{ p.bar_left }}" y1="{{ p.at.y }}" x2="{{ p.bar_left }}" y2="{{ p.at.y + p.at.h }}"/><line class="part-bar" x1="{{ p.bar_right }}" y1="{{ p.at.y }}" x2="{{ p.bar_right }}" y2="{{ p.at.y + p.at.h }}"/>
@@ -46,11 +46,13 @@
 </g></a>
 {#- **Each port a link of its own** (the board as the harness): the
     decoder's solid, its `data-end` the `decoder` a card names; a dashed
-    port, "not callable yet", takes no end. -#}
+    port, "not callable yet", takes no end. **Each a round connector on
+    the SPU's edge** (the operator's walk of 2026-12-08), as the tee's and
+    state's ports are, its words inside the SPU beside it. -#}
 {%- for c in board.spu.ports %}
 {%- let link = parts.port(c.part) %}
-<a class="{{ link.class }}" href="{{ link.href }}" aria-label="{{ link.aria }}"><g{% if !c.dashed %} data-end="{{ c.part }}"{% endif %}>
-<rect class="connector{% if c.dashed %} dormant{% endif %}" x="{{ c.at.x }}" y="{{ c.at.y }}" width="{{ c.at.w }}" height="{{ c.at.h }}"{% if c.dashed %} stroke-dasharray="4 3"{% endif %}/>
+<a class="{{ link.class }}" href="{{ link.href }}" aria-label="{{ link.aria }}" data-with="spu"><g{% if !c.dashed %} data-end="{{ c.part }}"{% endif %}>
+<circle class="connector{% if c.dashed %} dormant{% endif %}" cx="{{ c.knob.mid_x() }}" cy="{{ c.knob.mid_y() }}" r="{{ c.knob.w / 2 }}"{% if c.dashed %} stroke-dasharray="3 2"{% endif %}/>
 <text class="id" x="{{ c.words_x }}" y="{{ c.words_y }}">{% if let Some(whole) = c.whole %}<title>{{ whole }}</title>{% endif %}{{ c.words }}</text>
 </g></a>
 {%- endfor %}
@@ -60,11 +62,11 @@
 <rect class="tee" x="{{ board.tee.at.x }}" y="{{ board.tee.at.y }}" width="{{ board.tee.at.w }}" height="{{ board.tee.at.h }}"/>
 <text class="id" x="{{ board.tee.at.mid_x() }}" y="{{ board.tee.label_y }}" text-anchor="middle">tee</text>
 </g></a>
-<a class="{{ parts.state.class }}" href="{{ parts.state.href }}" aria-label="{{ parts.state.aria }}" data-fixture="state" data-x="{{ board.state.at.mid_x() }}" data-y="{{ board.state.at.mid_y() }}"><g{% if board.state.elected %} data-end="state"{% endif %}>
-<path class="state" d="{{ board.state.body }}"{% if !board.state.elected %} stroke-dasharray="4 3"{% endif %}/>
-<path class="state-rim" d="{{ board.state.rim }}"{% if !board.state.elected %} stroke-dasharray="4 3"{% endif %}/>
+<a class="{{ parts.state.class }}" href="{{ parts.state.href }}" aria-label="{{ parts.state.aria }}" data-fixture="state" data-x="{{ board.state.at.mid_x() }}" data-y="{{ board.state.at.mid_y() }}"><g data-end="state">
+<path class="state" d="{{ board.state.body }}"/>
+<path class="state-rim" d="{{ board.state.rim }}"/>
 <text class="label" x="{{ board.state.cx }}" y="{{ board.state.label_y }}" text-anchor="middle">state</text>
-<text class="id dim" x="{{ board.state.cx }}" y="{{ board.state.label_y + 17 }}" text-anchor="middle">{% if board.state.elected %}a member{% else %}not elected{% endif %}</text>
+<text class="id dim" x="{{ board.state.cx }}" y="{{ board.state.label_y + 17 }}" text-anchor="middle">a member</text>
 </g></a>
 {#- **The lane at the board's edge** (child 5): code no step drew stands
     in it, never removed, until a step of its name is drawn. -#}
@@ -118,14 +120,12 @@
     board as the harness, child 5), for a person holding operator: a drag
     from a step's port to a step or the gate for turn ends draws a flow, to
     the decoder's port a call, to state a write; from the gate's port, turn
-    in, to a step a flow; from state's port, where state is elected, to a
-    step a read; from the tee's port to state what the tee keeps. -#}
+    in, to a step a flow; from state's port to a step a read; from the
+    tee's port to state what the tee keeps. -#}
 {%- if place_href.is_some() %}
-<circle class="port" data-port="turn-in" cx="{{ board.gate.at.x + board.gate.at.w }}" cy="{{ board.gate.at.y + board.gate.at.h / 2 }}" r="6"><title>turn in: drag to a step to wire it</title></circle>
-<circle class="port" data-port="tee" cx="{{ board.tee.at.x + board.tee.at.w }}" cy="{{ board.tee.at.mid_y() }}" r="6"><title>the tee: drag to state to draw what it keeps</title></circle>
-{%- if board.state.elected %}
-<circle class="port" data-port="state" cx="{{ board.state.cx }}" cy="{{ board.state.at.y }}" r="6"><title>state: drag to a step to draw a read</title></circle>
-{%- endif %}
+<circle class="port" data-port="turn-in" data-with="gate" cx="{{ board.gate.at.x + board.gate.at.w }}" cy="{{ board.gate.at.y + board.gate.at.h / 2 }}" r="6"><title>turn in: drag to a step to wire it</title></circle>
+<circle class="port" data-port="tee" data-with="tee" cx="{{ board.tee.at.x + board.tee.at.w }}" cy="{{ board.tee.at.mid_y() }}" r="6"><title>the tee: drag to state to draw what it keeps</title></circle>
+<circle class="port" data-port="state" data-with="state" cx="{{ board.state.cx }}" cy="{{ board.state.at.y }}" r="6"><title>state: drag to a step to draw a read</title></circle>
 {%- for o in board.objects %}
 <circle class="port" data-port="{{ o.name }}" cx="{{ o.cx + board.half_w }}" cy="{{ o.cy }}" r="6"><title>{{ o.name }}: drag to a step, the gate, the decoder's port or state to wire it</title></circle>
 {%- endfor %}

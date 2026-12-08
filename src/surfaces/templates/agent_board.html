@@ -103,6 +103,27 @@
 <aside class="loop-left" id="loop-left" aria-label="Pieces, Build and what was declared">
   <header class="column-head"><h2>Build</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Build">Fold</button></form></header>
   <div class="column-body">
+  {#- **The column's order** (the operator's walk of 2026-12-08), top to
+      bottom: the Deployment record, the System prompt, Pieces, Build. -#}
+  <details class="loop-box" open id="deployment-record">
+    <summary>Deployment record <span class="backing built">built</span></summary>
+    {%- if record.is_empty() %}
+    <div class="body"><p class="note read">{{ record_said }}</p></div>
+    {%- else %}
+    <div class="body flush"><table><tbody>
+      {%- for row in record %}
+      <tr><th>{{ row.0 }}</th><td class="mono">{{ row.1 }}</td></tr>
+      {%- endfor %}
+    </tbody></table></div>
+    {%- endif %}
+  </details>
+  <details class="loop-box" open id="system-prompt">
+    <summary>System prompt <span class="backing built">built</span></summary>
+    {#- **The box and the save points** (Spec 6.3, 7.5), loaded through htmx
+        from their own address, each read asked there; with no script, the
+        link draws them on a page of their own. -#}
+    <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/loop/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/loop/prompt">{{ prompt_said }}</a></p></div>
+  </details>
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>
     <div class="body">
@@ -147,25 +168,6 @@
       {%- if !reload.offered %}<span class="why" id="reload-why">{{ reload_why }}</span>{% endif %}</li>
       </ol>
     </div>
-  </details>
-  <details class="loop-box" open id="system-prompt">
-    <summary>System prompt <span class="backing built">built</span></summary>
-    {#- **The box and the save points** (Spec 6.3, 7.5), loaded through htmx
-        from their own address, each read asked there; with no script, the
-        link draws them on a page of their own. -#}
-    <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/loop/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/loop/prompt">{{ prompt_said }}</a></p></div>
-  </details>
-  <details class="loop-box" open id="deployment-record">
-    <summary>Deployment record <span class="backing built">built</span></summary>
-    {%- if record.is_empty() %}
-    <div class="body"><p class="note read">{{ record_said }}</p></div>
-    {%- else %}
-    <div class="body flush"><table><tbody>
-      {%- for row in record %}
-      <tr><th>{{ row.0 }}</th><td class="mono">{{ row.1 }}</td></tr>
-      {%- endfor %}
-    </tbody></table></div>
-    {%- endif %}
   </details>
   </div>
 </aside>

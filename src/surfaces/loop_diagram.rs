@@ -429,6 +429,10 @@ async fn answer_acted(
             let _ = store.audit_outcome(first, false).await;
             (StatusCode::UNPROCESSABLE_ENTITY, gone).into_response()
         }
+        Ok(Acted::Refused(said)) => {
+            let _ = store.audit_outcome(first, false).await;
+            (StatusCode::BAD_REQUEST, said).into_response()
+        }
         Err(e) => {
             if !unknown {
                 let _ = store.audit_outcome(first, false).await;

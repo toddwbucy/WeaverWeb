@@ -1004,6 +1004,42 @@ mod tests {
             .next_back()
     }
 
+    /// **The keyboard's target on the decoder's port and on state is
+    /// ringed** (CodeRabbit on #384): Tab's target on either fixed end is
+    /// drawn in the ring, by a rule after their kinds' strokes of equal or
+    /// lesser weight, so the ring is what the cascade leaves.
+    ///
+    /// Perturbation: drop the rule, and the decoder's port keeps its kind's
+    /// stroke under Tab.
+    #[test]
+    fn the_keyboards_target_is_ringed_on_the_fixed_ends() {
+        let css = css();
+        let at = |selector: &str| {
+            rules(&css)
+                .iter()
+                .rposition(|(_, s, _)| s.split(',').any(|one| one.trim() == selector))
+                .unwrap_or_else(|| panic!("{selector} has a rule"))
+        };
+        for (target, kind) in [
+            ("svg.flow .wire-target .connector", "svg.flow .connector"),
+            (
+                "svg.flow .wire-target .state",
+                r#"svg.flow [data-end="state"] .state"#,
+            ),
+            (
+                "svg.flow .wire-target .state-rim",
+                r#"svg.flow [data-end="state"] .state-rim"#,
+            ),
+        ] {
+            assert_eq!(
+                last_value(&css, target, "stroke").as_deref(),
+                Some("var(--ring)"),
+                "{target}"
+            );
+            assert!(at(target) > at(kind), "{target} stands after {kind}");
+        }
+    }
+
     /// **The board's kinds, each a stroke beside its word** (the look of
     /// 2026-12-07): each part and line of the Loop board is drawn in the
     /// Floorplan design's colour for its kind, as the brand book's table

@@ -466,6 +466,63 @@ async fn a_wire_joins_the_ends_its_kind_admits() {
     );
 }
 
+/// **The tee keeps one wire** (Spec 6.3; CodeRabbit on #384): a second
+/// tee wire while one stands is refused with its sentence and no row; a
+/// changed end of the first takes its place, and once it is removed a new
+/// one is drawn.
+///
+/// Perturbation: drop the standing tee wire's check, and the second tee
+/// wire is drawn.
+#[tokio::test]
+async fn the_tee_keeps_one_wire() {
+    use crate::store::loop_diagram::{ONE_TEE_WIRE, STATE, TEE};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (first, acted) = wire(&s, &o.bea, &karl, TEE, STATE, None).await;
+    assert_eq!(acted, Acted::Done);
+    assert_eq!(
+        wire(&s, &o.bea, &karl, TEE, STATE, None).await.1,
+        Acted::Refused(ONE_TEE_WIRE)
+    );
+    assert_eq!(wires_of(&s, &karl).await.len(), 1, "no second row");
+    // A changed end replaces it.
+    let changed = s.mint_key("bw").await.unwrap();
+    let audit = s
+        .wire_first(&o.bea, &changed, TEE, STATE, None, Some(&first))
+        .await
+        .unwrap();
+    let session = session_of(&s, &o.bea).await;
+    assert_eq!(
+        s.add_wire(
+            session,
+            &o.bea,
+            &karl,
+            &changed,
+            TEE,
+            STATE,
+            None,
+            Some(&first),
+            &audit
+        )
+        .await
+        .unwrap(),
+        Acted::Done
+    );
+    assert_eq!(wires_of(&s, &karl).await.len(), 1);
+    assert_eq!(
+        remove(&s, &o.bea, &karl, Kind::Wire, &changed).await,
+        Acted::Done
+    );
+    assert_eq!(
+        wire(&s, &o.bea, &karl, TEE, STATE, None).await.1,
+        Acted::Done
+    );
+    assert_eq!(wires_of(&s, &karl).await.len(), 1);
+}
+
 /// **Every wire has a number, never changed and never reused** (Spec 6.3,
 /// the board as the harness, child 3): numbers run 1, 2, 3 per agent, each
 /// agent its own; a removed wire keeps its number, undrawn and listed as

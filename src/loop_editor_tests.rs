@@ -231,7 +231,7 @@ async fn a_card_dropped_on_the_board_is_saved_at_its_place() {
 /// holding operator, the three shapes and the five kinds of wire, each a
 /// button, none pressed before it is picked; no fixed piece, no legend and
 /// no tool; the board marks the decoder's port as an end and carries a
-/// port on the tee and, where elected, on state. An observer sees the same
+/// port on the tee and on state. An observer sees the same
 /// pieces and no button, and the board no port.
 ///
 /// Perturbations: put the platform's legend back, and it fails; make a
@@ -751,8 +751,37 @@ fn the_boards_gestures_keep_apart() {
         "if (had !== null && lost) (nodeOf(had) || view).focus();",
         // A selection's marks for every selectable drawing.
         "svg.querySelectorAll(\"a.object, a.staged, a.wire, a[data-fixture]\")",
+        // A fixed piece's own marks move with it, and a drag from its port
+        // starts where the port is drawn (CodeRabbit on #384).
+        "    for (const one of [node, ...marks]) {",
+        "const shift = owner ? shiftOf(owner) : { x: 0, y: 0 };",
+        // A port clicked with a kind in hand is its end, the gate's by the
+        // side asked (CodeRabbit on #384).
+        "const port = node.closest(\"svg.flow [data-port]\");",
+        "if (said === \"turn-in\") return side === \"from\" ? \"turn-in\" : \"turn-ends\";",
+        // A fixed piece's link taken from the keyboard is its end; a dashed
+        // port carries none (CodeRabbit on #384).
+        "node.querySelector(\":scope > [data-end]\")",
+        // A fold made while a selection's read was in flight stands, and
+        // Details' own fold is the selection's (CodeRabbit on #384).
+        "c !== \"fold-details\" && before.has(c) !== now.has(c) ? now.has(c) : fresh.has(c),",
+        "take(page, classesBefore);",
+        // A call picked with no step standing says to place one (the
+        // operator's walk of 2026-12-08).
+        "if (drawing.kind === \"call\" && !svg.querySelector(\"a.object\")) {\n      say(\"place a step first: a call runs from a step to the decoder\");",
     ] {
         assert!(BOARD_JS.contains(line), "{line}");
+    }
+    // **Each fixed piece's marks name it** (CodeRabbit on #384): the SPU's
+    // port links, the gate's, the tee's and state's ports.
+    let template = include_str!("surfaces/templates/loop_board.html");
+    for mark in [
+        "aria-label=\"{{ link.aria }}\" data-with=\"spu\">",
+        "data-port=\"turn-in\" data-with=\"gate\"",
+        "data-port=\"tee\" data-with=\"tee\"",
+        "data-port=\"state\" data-with=\"state\"",
+    ] {
+        assert!(template.contains(mark), "{mark}");
     }
     assert!(
         !BOARD_JS.contains("if (from) form.querySelector"),

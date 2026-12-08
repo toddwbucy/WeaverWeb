@@ -1415,6 +1415,35 @@ fn stand_in_only(cfg: &ClaudeConfig) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// **The board's section of a prompt**: from its heading to the next.
+    fn board_section(prompt: &str) -> Option<&str> {
+        let at = prompt.find("\n## The board comes first\n")?;
+        let rest = &prompt[at + 1..];
+        let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 3);
+        Some(&rest[..end])
+    }
+
+    /// **Both modes' prompts carry the board's rules** (Spec 2.16): the
+    /// development prompt carries the application's section whole, after
+    /// its drafts and before the source it may read, the person named the
+    /// developer, as this deployment names them, and nothing else changed.
+    ///
+    /// Perturbation: remove the section from the development prompt, and
+    /// it is missing.
+    #[test]
+    fn both_prompts_carry_the_boards_rules() {
+        let app = board_section(APP_PROMPT).expect("the application's prompt carries it");
+        let development =
+            board_section(DEVELOPMENT_APP_PROMPT).expect("the development prompt carries it");
+        let changed = app
+            .replace("The operator", "The developer")
+            .replace("the operator", "the developer");
+        assert_eq!(development, changed);
+        let at = |heading: &str| DEVELOPMENT_APP_PROMPT.find(heading).expect(heading);
+        assert!(at("## Drafts, as in the application") < at("## The board comes first"));
+        assert!(at("## The board comes first") < at("## The source you may read"));
+    }
+
     /// **A run starts in the folder its check held**: the agent's folder
     /// moved aside and another made under its name after the check, the
     /// child's folder is still the checked one.

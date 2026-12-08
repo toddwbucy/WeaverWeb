@@ -27,7 +27,7 @@ use sqlx::Row;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::session_stands;
-use crate::store::loop_object::{Card, Refused, check_name};
+use crate::store::loop_object::{Card, Refused, check_step_name};
 use crate::store::loop_text::{Saved, digest};
 use crate::store::{AgentId, Store};
 
@@ -47,11 +47,11 @@ pub fn action(name: &str, card_sha256: &str, bytes: usize) -> String {
     format!("drawn card {name} sha256 {card_sha256}, {bytes} bytes")
 }
 
-/// **A drawn card's save, checked**: the name by an object's rule and the
+/// **A drawn card's save, checked**: the name by a step's rule and the
 /// card by a step's grammar ([`Card::check_step`]: its ends and legs may be
 /// left for later), giving the card's one spelling.
 pub fn checked(name: &str, card: &Card) -> Result<String, Refused> {
-    check_name(name)?;
+    check_step_name(name)?;
     card.step_text()
 }
 

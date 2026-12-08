@@ -1102,7 +1102,7 @@ pub(crate) async fn page(
     }
     let keeps = loop_parts::tee_keeps(&named);
     // **What the declaration says of the fixed pieces** (the board as the
-    // harness): its decoders, its adapters and whether a store is elected.
+    // harness): its decoders and its adapters.
     let declared = crate::surfaces::loop_board::Declared::of(&named);
     let platform = Platform {
         fixtures: &fixtures,

@@ -326,6 +326,13 @@ pub fn wire_said(number: i32, from: &str, to: &str) -> String {
 /// no wire first, in the order `decode`, `write`, `read`, `recall`, then
 /// the wires with no ask by number.
 pub fn asks_against_wires(name: &str, asks: &[&str], wires: &[Wire]) -> Vec<String> {
+    // **A step named for a fixed piece**, saved before the rule that
+    // refuses one (CodeRabbit on #384), stays in the record and is named
+    // here first: its wires read the fixed piece's end, not the step's.
+    let mut said = Vec::new();
+    if crate::store::loop_object::FIXED_PIECE_WORDS.contains(&name) {
+        said.push(crate::store::loop_object::fixed_piece_name(name));
+    }
     let wires_of = |kind: WireKind| -> Vec<&Wire> {
         wires
             .iter()
@@ -359,7 +366,6 @@ pub fn asks_against_wires(name: &str, asks: &[&str], wires: &[Wire]) -> Vec<Stri
             "its card asks no read or recall",
         ),
     ];
-    let mut said = Vec::new();
     for (kind, of, no_wire, _) in KINDS {
         if wires_of(kind).is_empty() {
             for ask in of.iter().filter(|a| asks.contains(a)) {
@@ -450,7 +456,15 @@ pub enum Acted {
     AuthorityGone,
     /// An end, or the removal's target, is not standing on the drawing.
     NotStanding,
+    /// The drawing refuses the wire as it stands, said in one sentence.
+    Refused(&'static str),
 }
+
+/// **A second tee wire, refused** (Spec 6.3; CodeRabbit on #384): the tee
+/// keeps one wire to state, so a second is refused while one stands; a
+/// changed end, or a wire drawn after the first is removed, takes its place.
+pub const ONE_TEE_WIRE: &str =
+    "The tee already has its wire to state; remove it or change its end to draw another.";
 
 /// **The outcome of an undo.**
 #[derive(Debug, PartialEq, Eq)]
@@ -607,6 +621,25 @@ impl Store {
             if !stands {
                 tx.rollback().await?;
                 return Ok(Acted::NotStanding);
+            }
+        }
+        // **One tee wire standing**, read under the drawing lock, the wire
+        // this one replaces not counted.
+        if from == TEE {
+            let another: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM loop_wire w WHERE w.agent_id = $1 \
+                   AND w.from_end = 'tee' AND w.wire_id IS DISTINCT FROM $2 \
+                   AND coalesce((SELECT r.act FROM loop_removal r WHERE r.agent_id = w.agent_id \
+                     AND r.kind = 'wire' AND r.target = w.wire_id ORDER BY r.seq DESC LIMIT 1), \
+                     'restored') <> 'removed')",
+            )
+            .bind(agent.as_str())
+            .bind(replaces)
+            .fetch_one(&mut *tx)
+            .await?;
+            if another {
+                tx.rollback().await?;
+                return Ok(Acted::Refused(ONE_TEE_WIRE));
             }
         }
         let replaced = match replaces {

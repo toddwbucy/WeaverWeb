@@ -24,8 +24,8 @@ use sqlx::Row;
 
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::session_stands;
-use crate::store::loop_diagram::{check_ends, check_label, is_fixed, number_wire};
-use crate::store::loop_object::{Card, Refused, Symbol, check_name};
+use crate::store::loop_diagram::{TEE, check_ends, check_label, is_fixed, number_wire};
+use crate::store::loop_object::{Card, Refused, Symbol, check_name, check_step_name};
 use crate::store::loop_place::PLACE_MOST;
 use crate::store::loop_text::digest;
 use crate::store::{AgentId, Store};
@@ -38,6 +38,10 @@ pub const PROPOSAL_MOST: usize = 16 << 10;
 pub const STEPS_MOST: usize = 32;
 /// The most wires a proposal holds.
 pub const WIRES_MOST: usize = 64;
+/// **A proposal's wire at the tee, refused** (Spec 2.16): the tee's one
+/// wire, to state, is the operator's to draw, never Claude Code's.
+pub const PROPOSAL_NO_TEE: &str =
+    "A proposal draws no wire from or to the tee; the tee's one wire is the operator's to draw.";
 
 /// One step of a proposal, as its file writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,7 +115,7 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
     }
     let mut names: Vec<&str> = Vec::new();
     for s in &proposed.steps {
-        check_name(&s.name)?;
+        check_step_name(&s.name)?;
         if names.contains(&s.name.as_str()) {
             return no(format!("The proposal names the step {} twice.", s.name));
         }
@@ -140,6 +144,11 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
             return no(format!("Wire {n} joins an end to itself."));
         }
         check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+        // **No proposal wire at the tee** (Spec 2.16; CodeRabbit on #384):
+        // the tee's one wire is the operator's to draw.
+        if w.from == TEE || w.to == TEE {
+            return no(format!("Wire {n}: {PROPOSAL_NO_TEE}"));
+        }
         for end in [&w.from, &w.to] {
             if !is_fixed(end) && !names.contains(&end.as_str()) {
                 return no(format!(
@@ -652,6 +661,35 @@ mod tests {
             "x".repeat(PROPOSAL_MOST)
         );
         assert!(parse(long.as_bytes()).is_err());
+    }
+
+    /// **A proposal draws no wire at the tee and names no step for a fixed
+    /// piece** (Spec 2.16; CodeRabbit on #384): the tee's one wire to
+    /// state is refused with its sentence, the tee being the operator's to
+    /// wire, and a step named `state`, `tee`, `spu` or `harness` is refused
+    /// as a save of one is; a call, a write and a read still parse.
+    ///
+    /// Perturbations: drop the tee's refusal, and the tee's wire to state
+    /// parses; check a proposal's step by an object's rule alone, and the
+    /// step named `state` parses.
+    #[test]
+    fn a_proposal_draws_no_tee_wire_and_names_no_step_for_a_fixed_piece() {
+        let tee =
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"tee","to":"state"}]}"#;
+        assert_eq!(
+            parse(tee.as_bytes()).unwrap_err().0,
+            format!("Wire 1: {PROPOSAL_NO_TEE}")
+        );
+        for word in crate::store::loop_object::FIXED_PIECE_WORDS {
+            let named = format!(r#"{{"steps":[{{"name":"{word}","symbol":"process"}}]}}"#);
+            assert_eq!(
+                parse(named.as_bytes()).unwrap_err().0,
+                crate::store::loop_object::fixed_piece_name(word),
+                "{word}"
+            );
+        }
+        let fixed = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu.decoder"},{"from":"a","to":"state"},{"from":"state","to":"a"}]}"#;
+        assert!(parse(fixed.as_bytes()).is_ok());
     }
 
     /// **A piece's word reads back**, and a word not of a piece is none.

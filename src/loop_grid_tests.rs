@@ -1039,7 +1039,9 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
             if fixture {
                 format!(" data-fixture=\"{part}\" data-x=\"")
             } else {
-                "><g".to_owned()
+                // A port's link marks the SPU it moves with (CodeRabbit on
+                // #384).
+                " data-with=\"spu\"><g".to_owned()
             }
         );
         if part == "adapter" {
@@ -1481,8 +1483,12 @@ fn build_of(page: &str) -> &str {
 /// conditions, its first failing reason beside it; Reload posting today's
 /// reload route. Every reason Build can give holds one line.
 ///
-/// Perturbation: offer Apply whatever Install's conditions say, and the
-/// page with no loop saved offers it.
+/// **The column stands in the operator's order** (the operator's walk of
+/// 2026-12-08): the Deployment record, the System prompt, Pieces, Build.
+///
+/// Perturbations: offer Apply whatever Install's conditions say, and the
+/// page with no loop saved offers it; put Pieces first again, and the order
+/// fails.
 #[tokio::test]
 async fn build_holds_the_loops_three_verbs_and_nothing_else() {
     use crate::surfaces::loop_grid::{
@@ -1496,6 +1502,14 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
     let pieces = page.find("id=\"pieces\"").expect("the pieces");
     let build = build_of(&page);
     assert!(pieces < page.find(build).unwrap(), "after the pieces");
+    // **The column's order** (the operator's walk of 2026-12-08): the
+    // Deployment record, the System prompt, Pieces, Build.
+    let record = page.find("id=\"deployment-record\"").expect("the record");
+    let prompt = page.find("id=\"system-prompt\"").expect("the prompt");
+    assert!(
+        record < prompt && prompt < pieces,
+        "record, prompt, pieces, build"
+    );
     let lines: Vec<&str> = build
         .split("<li>")
         .skip(1)
@@ -2090,14 +2104,16 @@ async fn details_shows_what_is_set_on_the_selection() {
     // rail, its column or none, its gap's hiding and the page's folds, from
     // the page it read.
     let script = include_str!("../assets/surfaces/board.js");
-    let take = &script[script.find("const take = (page) => {").expect("take")..];
+    let take = &script[script.find("const take = (page, classesBefore) => {").expect("take")..];
     let take = &take[..take.find("\n  };").expect("its end")];
     for line in [
         "if (freshRail && rail) rail.replaceWith(document.importNode(freshRail, true));",
         "if (details) details.remove();",
         "if (freshDetails && railNow) railNow.after(document.importNode(freshDetails, true));",
         "if (freshGap && gap) gap.hidden = freshGap.hidden;",
-        "if (freshPage && loopPage) loopPage.className = freshPage.className;",
+        // The page's folds from the read, but a fold the person changed
+        // while it was in flight (CodeRabbit on #384).
+        "loopPage.className = kept.join(\" \");",
     ] {
         assert!(take.contains(line), "{line}");
     }

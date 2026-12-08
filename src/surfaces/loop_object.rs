@@ -58,7 +58,7 @@ use crate::claude::asks::{Answer, Ask, ConsoleAsk, TestAsk, TestState};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_object::{
-    Card, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_name, scan,
+    Card, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_step_name, scan,
 };
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
@@ -203,7 +203,7 @@ pub fn parse_object(body: &[u8]) -> Result<ObjectForm, String> {
     else {
         return Err(NOT_THE_OBJECT_FORM.to_owned());
     };
-    check_name(&name).map_err(|e| e.0)?;
+    check_step_name(&name).map_err(|e| e.0)?;
     let Some(symbol) = Symbol::of(&symbol) else {
         return Err("The symbol is not process, decision or in_out.".to_owned());
     };

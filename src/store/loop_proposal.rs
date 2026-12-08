@@ -162,7 +162,15 @@ fn parse_as(bytes: &[u8], fresh: bool) -> Result<Proposed, Refused> {
         if w.from == w.to {
             return no(format!("Wire {n} joins an end to itself."));
         }
-        check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+        // **A kept file's ends by either rule** (CodeRabbit on #384): a
+        // proposal kept before the wire kinds holds what that rule took, a
+        // step's name or a pass's end, and still stands; accepting it leaves
+        // each wire today's rule refuses, with its sentence.
+        match check_ends(&w.from, &w.to) {
+            Ok(_) => {}
+            Err(_) if !fresh && kept_ends(&w.from, &w.to) => {}
+            Err(e) => return no(format!("Wire {n}: {e}")),
+        }
         // **No proposal wire at the tee** (Spec 2.16; CodeRabbit on #384):
         // the tee's one wire is the operator's to draw.
         if fresh && (w.from == TEE || w.to == TEE) {
@@ -180,6 +188,18 @@ fn parse_as(bytes: &[u8], fresh: bool) -> Result<Proposed, Refused> {
         }
     }
     Ok(proposed)
+}
+
+/// **A wire's ends by the rule before the wire kinds** (the merge base
+/// of #384): turn in only as a from, turn ends only as a to, every other
+/// end a step's name, the two different and never turn in straight to turn
+/// ends. Whether each name is one of the proposal's steps or a fixed piece
+/// is checked beside it, as for a new file.
+fn kept_ends(from: &str, to: &str) -> bool {
+    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN};
+    let from_ok = from == TURN_IN || (from != TURN_ENDS && check_name(from).is_ok());
+    let to_ok = to == TURN_ENDS || (to != TURN_IN && check_name(to).is_ok());
+    from_ok && to_ok && from != to && !(from == TURN_IN && to == TURN_ENDS)
 }
 
 impl Proposed {
@@ -517,6 +537,12 @@ impl Store {
                 // #384): the tee's one wire is the operator's to draw.
                 if w.from == TEE || w.to == TEE {
                     left.push(format!("Wire {n}: {PROPOSAL_NO_TEE}"));
+                    continue;
+                }
+                // **A kept wire today's rule refuses is never written**
+                // (CodeRabbit on #384): it is left with its sentence.
+                if let Err(e) = check_ends(&w.from, &w.to) {
+                    left.push(format!("Wire {n}: {e}"));
                     continue;
                 }
                 let mut stands = true;

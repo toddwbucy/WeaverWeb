@@ -1,4 +1,5 @@
 //! conforms: web-a-selection-ties-claude-code-to-its-object
+//! conforms: web-a-drawn-cards-empty-ends-are-its-wires
 //!
 //! **A selection on the Loop page ties Claude Code to its object** (Spec
 //! 6.3; act J3, child 3), against the real router with the switch on and
@@ -576,4 +577,123 @@ async fn a_bare_step_offers_no_drafts_save() {
     let page = grid(&app, &o, &o.ada_session, &format!("?object={whole}")).await;
     assert!(page.contains(&objects), "{page}");
     assert!(!page.contains(SAVE_DRAFT_CARD_INCOMPLETE), "{page}");
+}
+
+/// **A step placed by the name box takes its draft by its wires**
+/// (CodeRabbit on #384, round 3; Spec 6.3): a step placed with no ends,
+/// then its asks drawn in its next version, offers no drafts' save and says
+/// it lacks its start and its end, and a save posted anyway is refused with
+/// both, before any read; a flow wire from turn in into it gives its start,
+/// and its panel then says it lacks its end alone; a flow wire out of it to
+/// turn ends gives its end, and its panel offers the save, its form still
+/// carrying the card's own empty ends, which the save reads from the wires
+/// standing: the object lands with its ends from turn in to turn ends.
+///
+/// Perturbations: offer the save by the card's own ends, as before, and
+/// the wired step's panel holds no form; take no end from the wires at the
+/// save, and the save the panel offers is refused.
+#[tokio::test]
+async fn a_placed_step_takes_its_draft_by_its_wires() {
+    use crate::admin_tests::form;
+    use crate::store::loop_object::{LACKS_END, LACKS_START};
+    use crate::surfaces::loop_grid::SAVE_DRAFT_CARD_INCOMPLETE;
+    use crate::surfaces::loop_object::DRAFT_LACKS;
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+    let sketches = format!("/agents/{}/loop/sketches", o.karl);
+    let wires = format!("/agents/{}/loop/wires", o.karl);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+    let action = format!("action=\"{objects}\"");
+    let mut sketch = String::new();
+    for (legs, version, x, y) in [("", "0", "300", "120"), (LEGS, "1", "", "")] {
+        let body = form(&[
+            ("name", "put_turn"),
+            ("symbol", "process"),
+            ("from", ""),
+            ("to", ""),
+            ("legs", legs),
+            ("version", version),
+            ("x", x),
+            ("y", y),
+        ]);
+        let (status, headers, said) =
+            send_as(&app, "POST", &sketches, Some(body), &o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+        let location = headers[axum::http::header::LOCATION].to_str().unwrap();
+        let at = location.find("object=dr-").expect("a drawn card") + "object=".len();
+        sketch = location[at..at + 19].to_owned();
+    }
+    let draft = |from: &str, to: &str| {
+        form(&[
+            ("name", "put_turn"),
+            ("symbol", "process"),
+            ("from", from),
+            ("to", to),
+            ("legs", LEGS),
+            ("version", "0"),
+            ("run", ""),
+        ])
+    };
+
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
+    assert!(page.contains(SAVE_DRAFT_CARD_INCOMPLETE), "{page}");
+    assert!(
+        page.contains(LACKS_START) && page.contains(LACKS_END),
+        "{page}"
+    );
+    assert!(!page.contains(&action), "{page}");
+    let (status, _, said) =
+        send_as(&app, "POST", &objects, Some(draft("", "")), &o.ada_session).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said.starts_with(DRAFT_LACKS), "{said}");
+    assert!(
+        said.contains(LACKS_START) && said.contains(LACKS_END),
+        "{said}"
+    );
+
+    for (from, to, lacks) in [
+        ("turn-in", "put_turn", Some(LACKS_END)),
+        ("put_turn", "turn-ends", None),
+    ] {
+        let body = form(&[("from", from), ("to", to), ("label", "")]);
+        let (status, _, said) = send_as(&app, "POST", &wires, Some(body), &o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+        let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
+        assert!(!page.contains(LACKS_START), "{page}");
+        match lacks {
+            Some(lack) => {
+                assert!(page.contains(lack), "{page}");
+                assert!(!page.contains(&action), "{page}");
+            }
+            None => {
+                assert!(!page.contains(SAVE_DRAFT_CARD_INCOMPLETE), "{page}");
+                assert!(page.contains(&action), "{page}");
+                assert_eq!(field(&page, &objects, "from"), "");
+                assert_eq!(field(&page, &objects, "to"), "");
+            }
+        }
+    }
+    let (status, headers, said) =
+        send_as(&app, "POST", &objects, Some(draft("", "")), &o.ada_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let saved = object_in(headers[axum::http::header::LOCATION].to_str().unwrap());
+    let heads = s.object_heads(&karl).await.unwrap();
+    let put = heads
+        .iter()
+        .find(|h| h.object_id == saved)
+        .expect("the object");
+    assert_eq!(
+        (put.card.from.as_str(), put.card.to.as_str()),
+        ("turn-in", "turn-ends")
+    );
+    let step: Vec<_> = s.sketch_heads(&karl).await.unwrap();
+    assert!(
+        step.iter().all(|k| k.card.no_ends()),
+        "the step's card keeps its ends empty"
+    );
 }

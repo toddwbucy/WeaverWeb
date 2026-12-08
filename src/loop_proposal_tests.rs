@@ -515,11 +515,20 @@ async fn keep_older(s: &crate::store::Store, karl: &AgentId, body: &str, sequenc
 /// rule it was kept under, the Loop page draws it and a discard takes it;
 /// accepting its step named `tee` alone, or its wire at the tee alone, is
 /// refused with the piece's sentence and writes nothing; accepting the
-/// whole writes every other piece and leaves those two, each said.
+/// whole writes every other piece and leaves those two, each said. **A
+/// proposal kept before the wire kinds stands too** (CodeRabbit on #384,
+/// round 3): a step named `harness` wired from turn in, and one named
+/// `state` wired from turn in, each refused by today's rule, are each drawn
+/// on the Loop page and discarded; accepting either's wire alone is refused
+/// with today's sentence and writes nothing, and accepting the second whole
+/// writes its other step and wire and leaves the step and the wire today's
+/// rule refuses, each said.
 ///
 /// Perturbations: read a kept proposal by the new file's rule, and the
 /// page answers 500; write a kept step named for a fixed piece, and a card
-/// named `tee` is drawn.
+/// named `tee` is drawn; read a kept file's ends by today's rule alone, and
+/// the page with the `harness` proposal answers 500; write a kept wire
+/// today's rule refuses, and the wire from turn in to `state` is written.
 #[tokio::test]
 async fn a_kept_proposal_of_the_older_rule_still_stands() {
     let Some(p) = proposing(&[MALFORMED]).await else {
@@ -527,6 +536,9 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     };
     p.turn("Propose the steps.", 1).await;
     p.turn("Propose again.", 2).await;
+    p.turn("Propose a third time.", 3).await;
+    p.turn("Propose a fourth time.", 4).await;
+    p.turn("Propose a fifth time.", 5).await;
     let s = p.o.rig.store().clone();
     let older = r#"{"steps":[{"name":"tee","symbol":"process"},{"name":"greet","symbol":"process"}],"wires":[{"from":"tee","to":"state"},{"from":"turn-in","to":"greet"}]}"#;
     assert!(crate::store::loop_proposal::parse(older.as_bytes()).is_err());
@@ -571,4 +583,67 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     assert!(status.is_success(), "{status}: {body}");
     let page = p.page(&p.o.bea_session).await;
     assert!(!page.contains("id=\"proposal\""), "{page}");
+
+    // **Kept before the wire kinds**: an end today's rule refuses, each
+    // body read and discarded, and the second accepted whole once.
+    let harness = r#"{"steps":[{"name":"harness","symbol":"process"}],"wires":[{"from":"turn-in","to":"harness"}]}"#;
+    let state = r#"{"steps":[{"name":"state","symbol":"process"},{"name":"hello","symbol":"process"}],"wires":[{"from":"turn-in","to":"state"},{"from":"turn-in","to":"hello"}]}"#;
+    let to_harness = crate::store::loop_diagram::check_ends("turn-in", "harness").unwrap_err();
+    let to_state = crate::store::loop_diagram::check_ends("turn-in", "state").unwrap_err();
+    for older in [harness, state] {
+        assert!(crate::store::loop_proposal::parse(older.as_bytes()).is_err());
+    }
+    let wires_before: i64 = sqlx::query_scalar("SELECT count(*) FROM loop_wire")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    for (older, sequence) in [(harness, 3), (state, 4)] {
+        let kept = keep_older(&s, &p.karl, older, sequence).await;
+        let page = p.page(&p.o.bea_session).await;
+        assert!(page.contains("id=\"proposal\""), "{older}: {page}");
+        let (status, body) = p.act(&p.o.bea_session, &kept, "wire:1", "accept").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let refused = if older == harness {
+            &to_harness
+        } else {
+            &to_state
+        };
+        assert_eq!(body, format!("Wire 1: {refused}"));
+        let (status, body) = p.act(&p.o.bea_session, &kept, "all", "discard").await;
+        assert!(status.is_success(), "{older}: {status}: {body}");
+        let page = p.page(&p.o.bea_session).await;
+        assert!(!page.contains("id=\"proposal\""), "{older}: {page}");
+        assert!(
+            s.standing_proposal(&p.karl).await.unwrap().is_none(),
+            "{older}"
+        );
+    }
+    let fifth = keep_older(&s, &p.karl, state, 5).await;
+    let (status, body) = p.act(&p.o.bea_session, &fifth, "all", "accept").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("Wire 1: {to_state}")), "{body}");
+    assert!(
+        body.contains(&crate::store::loop_object::fixed_piece_name("state")),
+        "{body}"
+    );
+    let mut names: Vec<String> = s
+        .sketch_heads(&p.karl)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|k| k.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["greet", "hello"]);
+    let wires: Vec<(String, String)> =
+        sqlx::query_as("SELECT from_end, to_end FROM loop_wire ORDER BY seq DESC LIMIT 1")
+            .fetch_all(&s.pool)
+            .await
+            .unwrap();
+    assert_eq!(wires, [("turn-in".to_owned(), "hello".to_owned())]);
+    let wires_after: i64 = sqlx::query_scalar("SELECT count(*) FROM loop_wire")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(wires_after, wires_before + 1);
 }

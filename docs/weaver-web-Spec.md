@@ -3837,11 +3837,15 @@ the proposal), `to` (a step of the proposal, `turn-ends`, `spu.decoder` or `stat
 different, of a kind section 6.3 admits (a call and a write from a step alone, a read to a
 step alone, no wire from or to the tee) and never `turn-in` straight to `turn-ends`, and
 optionally
-`label`, a way out's; at most 16 KiB. **A proposal kept before** the fixed pieces' words and
-the tee's wire were refused (CodeRabbit on #384) is read by the rule it was kept under, so
-it is still drawn and can be discarded; accepting it never writes a step named for a fixed
-piece or a wire at the tee: each is left with its sentence, so that piece alone is refused
-and the whole writes the rest. **The server reads it when the turn ends**: where the
+`label`, a way out's; at most 16 KiB. **A proposal kept before** the fixed pieces' words,
+the tee's wire and the wire kinds were refused (CodeRabbit on #384) is read by the rule it
+was kept under, so it is still drawn and can be discarded: a step's name by an object's
+rule, and a wire's ends either as above or as before the wire kinds, `turn-in` only as a
+`from`, `turn-ends` only as a `to`, every other end a step's name, the two different and
+never `turn-in` straight to `turn-ends`, so a step named `harness` or `state` wired from
+`turn-in` still stands. Accepting it never writes a step named for a fixed piece, a wire at
+the tee or a wire whose ends the rule above refuses: each is left with its sentence, so
+that piece alone is refused and the whole writes the rest. **The server reads it when the turn ends**: where the
 run's files list the file, the follow asks weaver-claude's `read` for it, the follow's own
 read and unrecorded, before the turn's end is written, and keeps it, where it is of the
 shape and of the size and SHA-256 the run's files listed for it, in its one spelling (`loop_proposal`, one row for the turn, its digest checked by
@@ -7240,9 +7244,20 @@ person holding `operator` and the admin grant: a plain form to `POST
 the version read, the object's head or 0 for a drawn card, and a field for the run that
 wrote the pair, blank or its `cr-` identity; the save is that route's, in its order, and
 lands 303 on the board with the saved version selected. With the switch on and either
-grant missing, the card in Contract says why no save stands; **a drawn card not complete as
-an object's**, its ends or legs not drawn, offers no save either, its card saying to draw
-them in its next version first. **A saved object stands on the board**
+grant missing, the card in Contract says why no save stands. **An end a drawn card leaves
+empty is its wires'** (CodeRabbit on #384, round 3): a step placed by the name box or the
+plain form writes no ends, and its flow wires give them. Its start is the from end of the
+lowest-numbered flow wire into it, and its end is the to end of the lowest-numbered flow
+wire out of it, each written as the wire writes it, `turn-in` and `turn-ends` for the
+gate's two ends; a call, a write or a read is one of its asks, never its line. Only wires
+standing whose ends stand count. The ends are read where the save is offered and again at
+the save itself, after the pair is read and before its first record, which names the
+object's hash; they are never stored on the step's card, whose form still carries its own
+empty ends, and an end the card writes is kept. **A drawn card not complete as an
+object's** once its wires give what they give, its start, its end or a leg missing,
+offers no save, and its card says it is not complete and names each part it lacks,
+each a line; a save posted anyway is refused 422 with the same parts before either read.
+A saved object's card is checked whole as before, both ends and a leg. **A saved object stands on the board**
 before it is assembled, after the assembly's objects, so a drawn card's object takes its
 place, and its card says whether the loop's head assembles it and, where a later version
 was saved since, that version and its test. **A later version selected reads as
@@ -8242,6 +8257,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-selection-ties-claude-code-to-its-object
+```
+
+```graph
+node: web-a-drawn-cards-empty-ends-are-its-wires
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-drawn-cards-empty-ends-are-its-wires
 ```
 
 ```graph
@@ -12822,7 +12847,8 @@ a local address, through the same seam that sets the API's base.
 | a drawn card changes on its Contract card, and no drawing form stands in Contract: with nothing selected Contract holds no form for a new card and no link to one, and `draw=new` selects nothing, as any member the page does not read; a step is placed with no script by the plain form in Pieces inside `noscript`, its name and its symbol alone, never in Contract; a selected drawn card's Contract card carries its next version's form, its symbol and its legs, its name fixed and its written ends carried; each form an operator's alone (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `a_drawn_card_changes_on_its_contract_card`: drop the next version's form, and the card holds none; offer the forms whatever the grant, the next version's or the plain one, and the observer's page holds it; write an end as a field of the plain form, and its fields are more than its name and its symbol; drop the carried ends, and the next version's form loses them (each measured 2026-12-08, #384 round 2) |
 | the whole step is the grab target, the board's quiet words letting the pointer pass (section 6.3) | perturbation in `src/loop_editor_tests.rs`, `the_whole_step_is_the_grab_target`: drop the quiet words' rule, and it fails (measured 2026-12-08) |
 | only a standing step is an end: code no step drew, or whose step was removed, stays drawn with no standing step's mark and no port, and the script resolves, lights, offers to Tab and starts by C only from a standing step; the tee takes one wire, its port marked once its wire to state stands, and with it marked the script lights nothing for "what the tee keeps" and starts no drag from the tee's port, saying where its ends change (section 6.3) | perturbations in `src/loop_editor_tests.rs`, `only_a_standing_step_is_an_end`: mark every drawn object as standing, and the code's link carries the mark; resolve a step's end without the mark, and its pin is red; `the_tee_takes_one_wire`: never mark the tee's port, and the wired page lacks the mark; drop the pick's guard, and its pin is red (each measured 2026-12-08, CodeRabbit on #384) |
-| a proposal kept before the fixed pieces' words and the tee's wire were refused is read by the rule it was kept under, drawn on the Loop page and discarded; accepting its step named for a fixed piece or its wire at the tee alone is refused 422 with the piece's sentence and writes nothing, and accepting the whole writes every other piece and leaves those, each said (section 2.16) | perturbations in `src/loop_proposal_tests.rs`, `a_kept_proposal_of_the_older_rule_still_stands`: read a kept proposal by the new file's rule, and the page fails; write a kept step named for a fixed piece, and a card named `tee` is drawn (each measured 2026-12-08, CodeRabbit on #384) |
+| a proposal kept before the fixed pieces' words, the tee's wire and the wire kinds were refused is read by the rule it was kept under, drawn on the Loop page and discarded, a step named `harness` or `state` wired from `turn-in` among them; accepting its step named for a fixed piece, its wire at the tee or its wire the wire kinds refuse alone is refused 422 with the piece's sentence and writes nothing, and accepting the whole writes every other piece and leaves those, each said (section 2.16) | perturbations in `src/loop_proposal_tests.rs`, `a_kept_proposal_of_the_older_rule_still_stands`: read a kept proposal by the new file's rule, and the page fails; write a kept step named for a fixed piece, and a card named `tee` is drawn (each measured 2026-12-08, CodeRabbit on #384); read a kept file's ends by today's rule alone, and the test fails, as it does on the stack's head before the fix; write a kept wire the wire kinds refuse, and the test fails (each measured 2026-12-08, CodeRabbit on #384, round 3) |
+| an end a drawn card leaves empty is its wires': the lowest-numbered flow wire into it gives its start and the lowest-numbered flow wire out of it its end, read where the drafts' save is offered and at the save, never stored on the card; a card its wires do not complete offers no save and names each part it lacks, a save posted anyway refused 422 before either read; a step placed with no ends, its asks then drawn, wired from `turn-in` and to `turn-ends`, takes the save and lands an object from `turn-in` to `turn-ends` (section 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_placed_step_takes_its_draft_by_its_wires`: offer the save by the card's own ends, and the wired step's panel holds no form; take no end from the wires at the save, and the save the panel offers fails (each measured 2026-12-08, CodeRabbit on #384, round 3) |
 | every wire's number and label find a line no other's takes, however many wires share a start, and the board's foot holds the lowest; each SPU port's round connector, centred on the SPU's side, counts in the drawing's bounds (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `every_wires_words_find_a_free_line`: stop the search after eight lines, and the tenth stands on the ninth's; hold the words' width alone, and the lowest number is under the foot; `the_spus_connectors_count_in_the_bounds`: leave the connectors out of the fixed pieces' boxes, and the least x cuts them (each measured 2026-12-08, CodeRabbit on #384) |
 | a selected step's Contract card stands above its own card and names each ask its legs name with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged; and in `src/loop_grid_tests.rs`, `a_steps_contract_card_and_a_wires_say_where_each_crosses`: drop the step's Contract card from the page, and it fails (measured 2026-12-08) |
 | a wire is selected by the query member `wire`, a plain link on the board and in the step's wire list, and its Contract card, headed by its number, says where it crosses: between two steps inside the loop under the loop contract alone, from turn in or to turn ends the gate's side under the harness-gate contract, a call the decoder's seam under the decode contract, a write and a read the state member, a write's value crossing the tee whole, and the tee's wire to state what it keeps (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `a_wire_says_where_it_crosses`: give a wire between two steps the harness-gate contract, and it fails (measured 2026-12-08); say a call as a read, and it fails (measured 2026-12-08, by child 3 of the board as the harness) |

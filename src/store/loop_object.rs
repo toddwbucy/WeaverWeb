@@ -204,6 +204,34 @@ impl Card {
         self.check_shape(false, true)
     }
 
+    /// **A draft's card as its form carries it** (CodeRabbit on #384,
+    /// round 3): as [`Card::check`], one leg at least, but either end may
+    /// be empty, since the save takes an empty end from the step's wires
+    /// standing at the save and then checks the whole.
+    pub fn check_draft(&self) -> Result<(), Refused> {
+        if self.legs.is_empty() {
+            return refused("The object has no leg.");
+        }
+        self.check_shape(false, true)
+    }
+
+    /// **What a draft's card lacks to be an object's**, once its empty ends
+    /// are taken from its wires: its start, its end, a leg, each said; none
+    /// where it lacks nothing.
+    pub fn draft_lacks(&self) -> Vec<&'static str> {
+        let mut lacks = Vec::new();
+        if self.from.is_empty() {
+            lacks.push(LACKS_START);
+        }
+        if self.to.is_empty() {
+            lacks.push(LACKS_END);
+        }
+        if self.legs.is_empty() {
+            lacks.push(LACKS_LEG);
+        }
+        lacks
+    }
+
     /// **Whether the step draws no ends of its own**: both empty.
     pub fn no_ends(&self) -> bool {
         self.from.is_empty() && self.to.is_empty()
@@ -523,6 +551,13 @@ pub fn check_step_name(name: &str) -> Result<(), Refused> {
     }
     Ok(())
 }
+
+/// **What a draft's card lacks**, each said (CodeRabbit on #384, round 3).
+pub const LACKS_START: &str =
+    "Its start: no flow wire runs into it, from turn in or a step; draw one.";
+pub const LACKS_END: &str =
+    "Its end: no flow wire runs out of it, to turn ends or a step; draw one.";
+pub const LACKS_LEG: &str = "A leg: draw at least one in its next version.";
 
 /// **What a step named for a fixed piece is told**, at a save and as a
 /// difference.

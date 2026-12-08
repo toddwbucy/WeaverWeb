@@ -494,6 +494,9 @@
     {%- call save_draft(d, agent_id, save_draft_said) %}
     {%- else if let Some(said) = k.save_said %}
     <p class="note read body">{{ said }}</p>
+    {%- for lack in k.lacks %}
+    <p class="note read body">{{ lack }}</p>
+    {%- endfor %}
     {%- endif %}
     </div>
   </details>

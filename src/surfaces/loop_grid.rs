@@ -176,7 +176,7 @@ pub const PLACE_SAID: &str = "With no script, a step is placed by its name and i
 /// What a drawn card's panel says of its code.
 /// **Why a drawn card's panel offers no drafts' save** where its card is
 /// not yet an object's (CodeRabbit on #370): its ends or legs are not drawn.
-pub const SAVE_DRAFT_CARD_INCOMPLETE: &str = "Its card is not complete as an object's: draw its two ends and at least one leg in its next version, then save a draft as its object.";
+pub const SAVE_DRAFT_CARD_INCOMPLETE: &str = "Its card is not complete as an object's, so no draft is saved as its object yet. Its ends are its flow wires', the wire into it and the wire out of it. It lacks:";
 
 /// **What a step's panel says where its card draws no ask yet** (the
 /// Planner's headless drive of 2026-12-08): placed and wired first, its
@@ -287,6 +287,9 @@ struct SketchPanel {
     /// stands.
     save: Option<SaveDraft>,
     save_said: Option<&'static str>,
+    /// **What its card lacks to take a draft**, its empty ends taken from
+    /// its wires (CodeRabbit on #384, round 3), each said under the line.
+    lacks: Vec<&'static str>,
 }
 
 /// One row of the objects table.
@@ -1225,6 +1228,15 @@ pub(crate) async fn page(
             },
         );
     let sketch = selected.and_then(|sel| sketches.iter().find(|k| k.sketch_id == sel));
+    let standing_wires: Vec<crate::store::loop_diagram::Wire> = drawing
+        .wires
+        .iter()
+        .filter(|w| !drawing.removed.iter().any(|r| *r == w.from || *r == w.to))
+        .cloned()
+        .collect();
+    let wired_card = |k: &crate::store::loop_sketch::Sketch| {
+        crate::store::loop_diagram::with_wired_ends(&k.card, &k.name, &standing_wires)
+    };
     let sketch_panel = sketch.map(|k| SketchPanel {
         name: k.name.clone(),
         symbol: symbol_said(k.card.symbol),
@@ -1241,12 +1253,19 @@ pub(crate) async fn page(
         // **A card that is not yet an object's** (CodeRabbit on #370): a
         // step saved on its name and symbol alone cannot take a draft as its
         // object, so the save stands only once its ends and legs are drawn,
-        // and the panel says so.
-        save: (drafts && k.card.check().is_ok()).then(|| SaveDraft::of(&k.name, &k.card, 0)),
-        save_said: if drafts && k.card.check().is_err() {
+        // and the panel says what it lacks. **An end it leaves empty is its
+        // wires'** (CodeRabbit on #384, round 3): read from the wires
+        // standing, never stored on the card, and read again at the save.
+        save: (drafts && wired_card(k).check().is_ok()).then(|| SaveDraft::of(&k.name, &k.card, 0)),
+        save_said: if drafts && wired_card(k).check().is_err() {
             Some(SAVE_DRAFT_CARD_INCOMPLETE)
         } else {
             save_said
+        },
+        lacks: if drafts {
+            wired_card(k).draft_lacks()
+        } else {
+            Vec::new()
         },
     });
     // **The selected step's Contract card** (child 6): each ask on its

@@ -508,6 +508,96 @@ const STEP_STANDS: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent
      AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'step' \
                    AND target = $2 ORDER BY seq DESC LIMIT 1), 'restored') <> 'removed'";
 
+/// **The agent's wires standing**, in the order they were drawn, each with
+/// its number; `$1` the agent.
+const WIRES_STANDING: &str = "SELECT w.wire_id, n.number, n.replaced, w.from_end, w.to_end, w.label, \
+            p.name AS saved_by \
+     FROM loop_wire w JOIN person p ON p.person_id = w.saved_by \
+     JOIN loop_wire_number n ON n.wire_id = w.wire_id \
+     WHERE w.agent_id = $1 AND coalesce((SELECT r.act FROM loop_removal r \
+       WHERE r.agent_id = w.agent_id AND r.kind = 'wire' AND r.target = w.wire_id \
+       ORDER BY r.seq DESC LIMIT 1), 'restored') <> 'removed' \
+     ORDER BY w.seq";
+
+fn wire_of(r: &sqlx::postgres::PgRow) -> Wire {
+    Wire {
+        wire_id: r.get("wire_id"),
+        number: r.get("number"),
+        replaced: r.get("replaced"),
+        from: r.get("from_end"),
+        to: r.get("to_end"),
+        label: r.get("label"),
+        saved_by: r.get("saved_by"),
+    }
+}
+
+/// **The agent's wires standing whose ends stand**, read on `conn`: each
+/// wire standing, and each of its ends a fixed piece's or a step that
+/// stands, as the board draws it.
+async fn wires_standing_on(
+    conn: &mut sqlx::PgConnection,
+    agent: &AgentId,
+) -> anyhow::Result<Vec<Wire>> {
+    let rows = sqlx::query(WIRES_STANDING)
+        .bind(agent.as_str())
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut out = Vec::new();
+    'wires: for w in rows.iter().map(wire_of) {
+        for end in [&w.from, &w.to] {
+            if is_fixed(end) {
+                continue;
+            }
+            let stands: bool = sqlx::query_scalar(STEP_STANDS)
+                .bind(agent.as_str())
+                .bind(end)
+                .fetch_one(&mut *conn)
+                .await?;
+            if !stands {
+                continue 'wires;
+            }
+        }
+        out.push(w);
+    }
+    Ok(out)
+}
+
+/// **A step's ends by its wires** (CodeRabbit on #384, round 3; Spec 6.3):
+/// its start, the from end of the lowest-numbered flow wire into it, and
+/// its end, the to end of the lowest-numbered flow wire out of it, each
+/// written as the wire writes it, `turn-in` and `turn-ends` for the gate's
+/// two ends; none where no such wire stands. A call, a write or a read is
+/// one of its asks, never its line.
+pub fn wired_ends(name: &str, wires: &[Wire]) -> (Option<String>, Option<String>) {
+    let mut flows: Vec<&Wire> = wires
+        .iter()
+        .filter(|w| kind_of(&w.from, &w.to) == Ok(WireKind::Flow))
+        .collect();
+    flows.sort_by_key(|w| w.number);
+    let from = flows.iter().find(|w| w.to == name).map(|w| w.from.clone());
+    let to = flows.iter().find(|w| w.from == name).map(|w| w.to.clone());
+    (from, to)
+}
+
+/// **A card with each end it leaves empty taken from its step's wires**
+/// ([`wired_ends`]); an end it writes is kept. The card itself is never
+/// changed: the ends are read where a draft is offered and saved.
+pub fn with_wired_ends(
+    card: &crate::store::loop_object::Card,
+    name: &str,
+    wires: &[Wire],
+) -> crate::store::loop_object::Card {
+    let (from, to) = wired_ends(name, wires);
+    let mut out = card.clone();
+    if out.from.is_empty() {
+        out.from = from.unwrap_or_default();
+    }
+    if out.to.is_empty() {
+        out.to = to.unwrap_or_default();
+    }
+    out
+}
+
 /// **Whether a wire stands**: a wire of the agent, its latest removal act
 /// not a removal.
 const WIRE_STANDS: &str = "SELECT EXISTS (SELECT 1 FROM loop_wire WHERE agent_id = $1 AND wire_id = $2) \
@@ -693,31 +783,17 @@ impl Store {
     /// **The agent's wires standing**, in the order they were drawn, each
     /// with its number.
     pub async fn wires(&self, agent: &AgentId) -> anyhow::Result<Vec<Wire>> {
-        let rows = sqlx::query(
-            "SELECT w.wire_id, n.number, n.replaced, w.from_end, w.to_end, w.label, \
-                    p.name AS saved_by \
-             FROM loop_wire w JOIN person p ON p.person_id = w.saved_by \
-             JOIN loop_wire_number n ON n.wire_id = w.wire_id \
-             WHERE w.agent_id = $1 AND coalesce((SELECT r.act FROM loop_removal r \
-               WHERE r.agent_id = w.agent_id AND r.kind = 'wire' AND r.target = w.wire_id \
-               ORDER BY r.seq DESC LIMIT 1), 'restored') <> 'removed' \
-             ORDER BY w.seq",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .iter()
-            .map(|r| Wire {
-                wire_id: r.get("wire_id"),
-                number: r.get("number"),
-                replaced: r.get("replaced"),
-                from: r.get("from_end"),
-                to: r.get("to_end"),
-                label: r.get("label"),
-                saved_by: r.get("saved_by"),
-            })
-            .collect())
+        let rows = sqlx::query(WIRES_STANDING)
+            .bind(agent.as_str())
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.iter().map(wire_of).collect())
+    }
+
+    /// **The agent's wires standing whose ends stand** ([`wires_standing_on`]).
+    pub async fn wires_whose_ends_stand(&self, agent: &AgentId) -> anyhow::Result<Vec<Wire>> {
+        let mut conn = self.pool.acquire().await?;
+        wires_standing_on(&mut conn, agent).await
     }
 
     /// **The agent's wires removed**, by number: each wire whose latest

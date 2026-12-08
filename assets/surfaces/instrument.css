@@ -215,7 +215,6 @@
   --content-w: 1320px;
   --loop-left-w: 360px;
   --loop-strip-h: 260px;
-  --loop-timeline-h: 240px;
   --loop-details-w: 480px;
   --loop-left-floor: 360px;
   --loop-details-floor: 480px;
@@ -368,33 +367,35 @@ label { font: var(--type-label); color: var(--dim); }
    each step side by side. Its grid fills the window under the masthead's two rows and
    the rail, and the side columns scroll within themselves (LoopPage). */
 /* The bands are measured against the page's width and what its folds give back: a folded
-   Details gives back 436px (480 - 44), so `.loop-fit`,
+   Contract gives back 436px (480 - 44), so `.loop-fit`,
    the bands' container, is that much wider than the page and the grid inside it the page's own
    width. The page clips what `.loop-fit` holds past its edge, which is nothing drawn. */
 .loop-page { container: loop / inline-size; overflow-x: clip; --given-details: 0px; }
 .loop-page.fold-details { --given-details: calc(var(--loop-details-floor) - var(--rail-w)); }
 .loop-fit { container: fit / inline-size; width: calc(100% + var(--given-details)); }
-/* Nine tracks: the window's edge, Build, its gap, the board, Details' gap, Details, the Claude
-   column's gap, the Claude column and the window's edge (Details took the objects column's and
+/* Nine tracks: the window's edge, Build, its gap, the board, Contract's gap, Contract, the Claude
+   column's gap, the Claude column and the window's edge (Contract took the objects column's and
    the panel's place on Todd's walk of 2026-12-07); under
    the head and at the foot a 16px row, so every pane floats 16px from the window's edge and from
    its neighbours on the page's ground (the look's walk of 2026-12-07). By default, the laptop pattern, each
    side column is its rail, the gaps and the Claude column take nothing, and the Claude column
    is the strip under the board; the bands below widen what the page holds. The page's floor
-   holds the head, the board's row at its least, a full timeline and the strip, so a populated
-   timeline never takes the board's row, nor the drawers opened over it; below the floor the
-   page scrolls (the review of 2026-12-05: at 1366 x 700 the board's row stood 6px). */
+   holds the head, the board's row at its least and the strip, so the strip never takes the
+   board's row, nor the drawers opened over it; below the floor the page scrolls (the review of
+   2026-12-05: at 1366 x 700 the board's row stood 6px). No timeline stands under the board:
+   the One turn box left it on the operator's walk 3 of 2026-12-08, a step's turn standing on
+   its Contract card. */
 .loop-grid { position: relative; display: grid; width: calc(100% - var(--given-details));
   --head-least: 56px; --board-row-least: 240px;
   height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h));
-  min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--loop-timeline-h) + var(--loop-strip-h) + var(--gap-w));
+  min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--loop-strip-h) + var(--gap-w));
   --track-left: var(--rail-w); --track-details: var(--rail-w);
   --gap-track: 0px; --board-least: 0px; --claude-track: 0px;
   grid-template-columns: var(--gap-w) var(--track-left) var(--gap-track) minmax(var(--board-least), 1fr) var(--gap-track) var(--track-details)
     var(--gap-track) var(--claude-track) var(--gap-w);
-  grid-template-rows: auto var(--gap-w) minmax(0, 1fr) auto auto var(--gap-w);
+  grid-template-rows: auto var(--gap-w) minmax(0, 1fr) auto var(--gap-w);
   grid-template-areas: "head head head head head head head head head" ". . . . . . . . ."
-    ". left gl board gd details gc claude ." ". left gl timeline gd details gc claude ."
+    ". left gl board gd details gc claude ."
     ". left gl strip gd details gc claude ." ". . . . . . . . ."; }
 .loop-grid > * { min-width: 0; min-height: 0; }
 .loop-head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
@@ -405,7 +406,7 @@ label { font: var(--type-label); color: var(--dim); }
 /* A side column's one track is its own width, never its content's, so a wide table cannot
    widen the column past its frame and clip its boxes' right edges (LoopPage). By default it
    is a drawer: closed, and opened by its rail over the board's edge, covering the board's row
-   alone, so the timeline and the strip stay clear of it. */
+   alone, so the strip stays clear of it. */
 .loop-left, .loop-details { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; grid-area: board; z-index: 2; }
 .loop-left { justify-self: start; width: min(var(--loop-left-floor), 85%); }
@@ -519,7 +520,7 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-steps form { margin: 0; display: flex; }
 .loop-steps .why { grid-column: 2; font: var(--type-caption); color: var(--dim); }
 
-/* The selection in Details is a container, so its facts take its own width. A fact is its label
+/* The selection in Contract is a container, so its facts take its own width. A fact is its label
    beside its value, where it is read from a caption under the value: two columns, never three.
    Under 420px each label stands over its value. */
 .loop-picked { container: picked / inline-size; }
@@ -531,17 +532,6 @@ label { font: var(--type-label); color: var(--dim); }
   .facts { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); }
   .facts dd { padding-bottom: var(--space-2); border-bottom: 1px solid var(--line-soft); }
 }
-
-/* One turn's timeline, under the board: the turn's legs between its opening and its close. */
-.loop-timeline { grid-area: timeline; display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: var(--loop-timeline-h);
-  background: var(--panel); border-top: 1px solid var(--line); }
-.loop-timeline > header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--inset);
-  border-bottom: 1px solid var(--line-soft); }
-.loop-timeline h2 { margin: 0; font: var(--type-pane-title); }
-.loop-timeline > .body { overflow: auto; display: grid; align-content: start; gap: var(--space-2); }
-.loop-timeline table { font: var(--type-cell); }
-.loop-timeline th, .loop-timeline td { padding: var(--space-1) var(--space-3); }
-.loop-timeline .note { margin: 0; padding: 0 var(--space-3) var(--space-2); }
 
 /* The Claude column: Claude Code and Talk to the agent, two tabs over one log and one composer.
    The bottom strip under the board at the laptop width; a column at full height on a wide page. */
@@ -711,20 +701,20 @@ svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id
 /* ---- the Loop page's bands (LoopWide; child 3 of 2026-12-04), measured against the page's width
    and what its folds give back, each counting the three 16px gaps and the window's two edges:
    - from 2696px (44 + 1200 + 480 + 892 + 3 x 16 + 2 x 16: Build's rail, the board's floor,
-     Details' and the Claude column's, the three gaps and the window's two edges), the wide
-     grid: Details as kept, between its floor and its kept width or folded to its rail, the
+     Contract's and the Claude column's, the three gaps and the window's two edges), the wide
+     grid: Contract as kept, between its floor and its kept width or folded to its rail, the
      board the rest and never under 1200px, and the Claude column at full height;
    - from 3012px (360 in Build's rail's place), Build as kept too; under it, Build is its rail
      by width, opening over the board's edge, and nothing is kept;
    - under 2696px, the laptop pattern: each side column its rail and a drawer over the
      board's edge, the Claude column the strip under the board.
-   With Details folded the wide grid starts at 2260px. The width goes to more columns, never
+   With Contract folded the wide grid starts at 2260px. The width goes to more columns, never
    to longer lines. ---- */
 @container fit (min-width: 2696px) {
   .loop-grid { --gap-track: var(--gap-w); --board-least: var(--board-floor); --claude-track: minmax(var(--claude-floor), var(--claude-w));
     --track-details: minmax(var(--loop-details-floor), var(--loop-details-w));
-    grid-template-rows: auto var(--gap-w) minmax(0, 1fr) auto 0px var(--gap-w);
-    min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--loop-timeline-h) + var(--gap-w)); }
+    grid-template-rows: auto var(--gap-w) minmax(0, 1fr) 0px var(--gap-w);
+    min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--gap-w)); }
   .loop-gap { display: block; }
   .loop-strip { grid-area: claude; height: auto; border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
   .loop-strip .strip-log pre { font: var(--type-terminal); }
@@ -751,12 +741,12 @@ svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id
 }
 
 /* One column at 760px, as every served page: the head, Build's boxes, the board at a fixed
-   height, the timeline, the strip and Details; the page scrolls, the side
+   height, the strip and Contract; the page scrolls, the side
    columns are blocks and the rails and gaps go. */
 @container loop (max-width: 760px) {
   .loop-grid { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "head" "left" "board" "timeline" "strip" "details";
-    grid-template-rows: auto auto minmax(360px, 60vh) auto auto auto; }
+    grid-template-areas: "head" "left" "board" "strip" "details";
+    grid-template-rows: auto auto minmax(360px, 60vh) auto auto; }
   .loop-grid > .loop-left, .loop-grid > .loop-details { display: grid; width: auto; justify-self: stretch; z-index: auto;
     overflow: visible; }
   .loop-grid > * > .column-body { overflow-y: visible; }

@@ -7,6 +7,10 @@
 //! conforms: web-each-step-shows-its-state-against-code-in-words
 //! conforms: web-code-no-step-drew-stands-in-the-lane
 //! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
+//! conforms: web-one-contract-card-holds-a-pieces-facts
+//! conforms: web-a-fixed-piece-carries-no-move-form
+//! conforms: web-the-harness-card-stands-with-nothing-selected
+//! conforms: web-a-steps-turn-stands-on-its-contract-card
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2; the design system's
 //! `LoopPage` and `Board`): `GET /agents/{agent}/loop`, for every person
@@ -33,13 +37,15 @@
 //!   **Drawing against code** (the board as the business process, child
 //!   5): each step in one of four states, its words beside its mark: drawn,
 //!   no code yet; drawn and coded; coded, but the code says otherwise, each
-//!   difference named in Details; and code no step drew, in the lane at the
+//!   difference named in Contract; and code no step drew, in the lane at the
 //!   board's edge with a hold mark, never removed.
-//! - **Details** (Todd's walk of 2026-12-07): with nothing selected the
-//!   objects list, and otherwise, under a link back to the list, the card of
+//! - **Contract** (Todd's walk of 2026-12-07, named Contract since the
+//!   operator's walk 3 of 2026-12-08): with nothing selected the
+//!   harness's card and the objects list under it, and otherwise, under a link back to the list, the card of
 //!   the object the query member `object` names, where it is one of the board's, or of
-//!   the platform part the member `part` names, its facts beside where each
-//!   is read from (`surfaces::loop_parts`); with no loop saved, the frame
+//!   the platform part the member `part` names, one Contract card holding
+//!   its contracts and then its facts beside where each is read from
+//!   (`surfaces::loop_parts`), and no move form; with no loop saved, the frame
 //!   is empty and says how to build the first loop, and that no loop was
 //!   installed from Weaver Web where no install record stands. A
 //!   drawn card (act J3, child 1), a card declared before any Python, is a
@@ -51,8 +57,9 @@
 //!   holding `operator` and the admin grant, a selected item's panel saves
 //!   Claude Code's drafts as it with its card, and an object's runs its
 //!   latest version's Test (act J3, child 3).
-//! - **One turn's timeline** under the board (act J5): the selected item's
-//!   legs, else the assembled loop's, between the turn's opening and close.
+//! - **A step's turn** on its Contract card (act J5; the operator's walk 3
+//!   of 2026-12-08, where the One turn box under the board left): the
+//!   selected item's legs between the turn's opening and close.
 //! - **The Claude column** (act J4; LoopWide), at full height on a wide
 //!   screen and the bottom strip on a narrower one: two tabs, Claude Code
 //!   and Talk to the agent, each a link carrying the query member `strip`,
@@ -159,15 +166,6 @@ pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.
 /// **What the drawing form says**, for a person holding `operator`.
 pub const DRAW_SAID: &str = "Draw a step: its name and its symbol are enough. Its ends come from its wires unless you write them, and its legs can wait for its next version. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
 /// What a drawn card's panel says of its code.
-/// **A fixture's move as a plain form**: its word, the centre it is drawn
-/// at, and the most a coordinate may be.
-struct FixtureMove {
-    word: String,
-    x: i32,
-    y: i32,
-    most: i32,
-}
-
 /// **Why a drawn card's panel offers no drafts' save** where its card is
 /// not yet an object's (CodeRabbit on #370): its ends or legs are not drawn.
 pub const SAVE_DRAFT_CARD_INCOMPLETE: &str = "Its card is not complete as an object's: draw its two ends and at least one leg in its next version, then save a draft as its object.";
@@ -444,12 +442,14 @@ struct GridPage {
     draw_href: Option<String>,
     draw_said: &'static str,
     sketch_no_code: &'static str,
-    /// What a step's panel says with no asks drawn, and what Details says
+    /// What a step's panel says with no asks drawn, and what Contract says
     /// of code no step drew.
     no_asks_said: &'static str,
     no_step_said: &'static str,
-    /// One turn's trace template (act J5), and its rows' words.
-    template: loop_template::Template,
+    /// **A step's turn** (act J5, on the step's Contract card since the
+    /// operator's walk 3 of 2026-12-08), and its rows' words; none with
+    /// nothing selected.
+    template: Option<loop_template::Template>,
     template_opens: &'static str,
     template_closes: &'static str,
     template_said: &'static str,
@@ -473,7 +473,7 @@ struct GridPage {
     back: String,
     left_count: usize,
     objects_count: usize,
-    /// **Something is selected**, found or not: Details shows its card, or
+    /// **Something is selected**, found or not: Contract shows its card, or
     /// the note that the board holds no such thing, under the way back to
     /// the objects list, and not the list.
     picked_any: bool,
@@ -485,14 +485,9 @@ struct GridPage {
     /// the script re-reads the board after a move. Presentation alone: the
     /// move checks the grant again.
     place_href: Option<String>,
-    /// **A fixture's move with no script** (CodeRabbit on #370): for a
-    /// person holding `operator` with a fixture selected, its word and
-    /// the centre it is drawn at, posted as a plain form to the move's
-    /// route as the board's drag posts it.
-    fixture_move: Option<FixtureMove>,
     /// **The drawing's three writes**, for the script's editor (child 4):
     /// where a wire is added, a step or a wire removed, and the person's
-    /// last act undone; each a plain form in Details too.
+    /// last act undone; each a plain form in Contract too.
     wires_href: String,
     remove_href: String,
     undo_href: String,
@@ -509,6 +504,10 @@ struct GridPage {
     parts: PartLinks,
     /// The selected part's panel, where the query names one.
     part_panel: Option<PartPanel>,
+    /// **The harness's card with nothing selected** (the operator's walk 3
+    /// of 2026-12-08): the board stands for the harness, so its card is
+    /// Contract's first, the objects list under it.
+    harness_card: Option<PartPanel>,
     /// **The selected step's wires and its removal** (child 3).
     wiring: Option<Wiring>,
     /// **The selected step's Contract card** (child 6): its name and each
@@ -587,7 +586,7 @@ impl ProposalView {
     }
 }
 
-/// The most acts of the drawing's history Details lists.
+/// The most acts of the drawing's history Contract lists.
 const HISTORY_MOST: i64 = 10;
 
 /// **A selected step's wiring**: its name, whether it was removed, its
@@ -602,7 +601,7 @@ struct Wiring {
     operator: bool,
 }
 
-/// One wire at a selected step, as Details lists it.
+/// One wire at a selected step, as Contract lists it.
 struct WireRow {
     /// Its selection, a plain link (child 6).
     href: String,
@@ -1296,7 +1295,7 @@ pub(crate) async fn page(
     let wiring = step_name.map(|name| Wiring {
         name: name.to_owned(),
         removed: drawing.removed.iter().any(|r| r == name),
-        // **A wire with an end on a removed step** leaves Details as it
+        // **A wire with an end on a removed step** leaves Contract as it
         // leaves the board (CodeRabbit on #370); its record stands, so an
         // undo of the removal brings it back.
         wires: drawing
@@ -1393,18 +1392,13 @@ pub(crate) async fn page(
         version: head.as_ref().map_or(0, |h| h.version),
         order: order.join(" "),
     });
-    // **One turn's trace template** (act J5): the selected object's or
-    // drawn card's legs, else the assembled loop's in calling order.
+    // **A step's turn** (act J5, on its Contract card since the
+    // operator's walk 3 of 2026-12-08): the selected object's or drawn
+    // card's legs; with nothing selected no turn is drawn.
     let template = match (picked, sketch) {
-        (Some((o, _, _, _)), _) => loop_template::of_item(&o.name, &o.card),
-        (None, Some(k)) => loop_template::of_item(&k.name, &k.card),
-        (None, None) => {
-            let assembled: Vec<(&str, &Card)> = objects
-                .iter()
-                .map(|(o, _, _)| (o.name.as_str(), &o.card))
-                .collect();
-            loop_template::of_loop((made == Made::Assembled).then_some(&assembled[..]))
-        }
+        (Some((o, _, _, _)), _) => Some(loop_template::of_item(&o.name, &o.card)),
+        (None, Some(k)) => Some(loop_template::of_item(&k.name, &k.card)),
+        (None, None) => None,
     };
     // **The selected wire's Contract card** (child 6): where it crosses
     // and the contracts behind that; a `bw-` identity no standing wire of
@@ -1458,16 +1452,6 @@ pub(crate) async fn page(
     // card for now and show the contract"); a pick in Pieces reads the page
     // with no selection for the form. Presentation alone: the save checks
     // the grant again.
-    let fixture_move = part
-        .filter(|p| operator && crate::store::loop_place::FIXTURES.contains(p))
-        .and_then(|p| {
-            board.fixture_centre(p).map(|(x, y)| FixtureMove {
-                word: p.to_owned(),
-                x,
-                y,
-                most: crate::store::loop_place::PLACE_MOST,
-            })
-        });
     let draw = match (operator, selected, sketch, part) {
         (true, _, Some(k), _) => Some(DrawForm::of(k)),
         (true, None, None, None) if drawing_of(query.as_deref()) => Some(DrawForm::new()),
@@ -1533,6 +1517,7 @@ pub(crate) async fn page(
         || panel.is_some()
         || sketch_panel.is_some()
         || panel_said == PANEL_NOT_ON_BOARD;
+    let harness_card = (!picked_any).then(|| loop_parts::harness_panel(&row));
     let page = GridPage {
         here: "agents",
         who: session.name,
@@ -1596,7 +1581,6 @@ pub(crate) async fn page(
         no_asks_said: NO_ASKS_SAID,
         no_step_said: crate::surfaces::loop_board::NO_STEP_SAID,
         place_href: operator.then(|| format!("{page_href}/place")),
-        fixture_move,
         wires_href: format!("{page_href}/wires"),
         remove_href: format!("{page_href}/remove"),
         undo_href: format!("{page_href}/undo"),
@@ -1607,6 +1591,7 @@ pub(crate) async fn page(
         ends,
         parts: PartLinks::of(&pick_href, part),
         part_panel,
+        harness_card,
         wiring,
         step_card,
         wire_panel,

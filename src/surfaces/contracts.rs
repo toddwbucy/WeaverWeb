@@ -3,7 +3,7 @@
 //! **The contracts the board names** (Spec 6.3, the board as the agent's
 //! business process; the brief of 2026-12-08): each fixture and connector
 //! of the platform carries the WeaverAgent contracts that govern it, and
-//! the Contract card in Details says each one's document ID, status,
+//! its one Contract card says each one's document ID, status,
 //! version, what crosses it and where Weaver Web read it.
 //!
 //! **Read from copies Weaver Web carries**, taken byte for byte from

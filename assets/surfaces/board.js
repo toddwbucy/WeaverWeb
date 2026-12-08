@@ -21,7 +21,7 @@
 // own, a plain post. The move is the script's one write of its own.
 //
 // **The editor** (child 4 of the board as the agent's business process),
-// for the same person, each act also a plain form in Details, so the page
+// for the same person, each act also a plain form in Contract, so the page
 // works with no script. A flow symbol dragged from Pieces onto the board,
 // or placed with the keyboard (Enter on the symbol, the arrows, Enter),
 // fills the new card's form with the symbol and the place it was dropped
@@ -31,7 +31,7 @@
 // starts one from it, Tab picks its other end and Enter saves it. The
 // arrows move a selected step a grid step, Delete removes it once
 // confirmed, and Ctrl+Z undoes the person's own last act. The writes are
-// the move and the drawing's three, each to the route its form in Details
+// the move and the drawing's three, each to the route its form in Contract
 // posts to, through htmx, and nothing is kept in the browser.
 
 const view = document.querySelector(".board-view");
@@ -357,14 +357,15 @@ if (svg) {
   // **The selection taken from a page read**: the panel and the drawing
   // form together, so a drawn card's next version never stands under
   // another's panel; the Claude column's chip and its tabs' links, so a
-  // send is about the object selected (act J3, child 3); the timeline under
-  // the board, the selection's turn; and each object's marks.
+  // send is about the object selected (act J3, child 3), the step's turn
+  // standing on its Contract card inside the panel; and each object's
+  // marks.
   const take = (page) => {
     const picked = page.getElementById("picked");
     const here = document.getElementById("picked");
     if (!picked || !here) throw new Error("no selection");
     here.replaceWith(document.importNode(picked, true));
-    for (const id of ["tie", "strip-tabs", "template"]) {
+    for (const id of ["tie", "strip-tabs"]) {
       const fresh = page.getElementById(id);
       const stale = document.getElementById(id);
       if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));
@@ -549,7 +550,7 @@ if (svg) {
 
   // **The drawing's other writes** (child 4): a wire added, a step
   // removed, the person's last act undone, each to its own route with the
-  // values its form in Details posts, sent in turn with the moves; then the
+  // values its form in Contract posts, sent in turn with the moves; then the
   // selection read again and the board redrawn, so both are the server's.
   // A write to any other address is never sent.
   const WRITES = [wiresHref, removeHref, undoHref];

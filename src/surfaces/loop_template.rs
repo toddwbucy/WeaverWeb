@@ -1,11 +1,11 @@
-//! conforms: web-the-turns-trace-template-is-the-cards-reading
+//! conforms: web-a-steps-turn-stands-on-its-contract-card
 //!
-//! **What one turn leaves on the trace** (Spec 6.3; act J5): the Loop
-//! page's right column draws, above the panel, the template of one turn's
-//! record as the cards declare it, derived on the server from the cards
-//! alone, with no store and no ask. With nothing selected it is the
-//! assembled loop's, its objects in calling order; with an object or a
-//! drawn card selected, that item's legs alone.
+//! **A step's turn** (Spec 6.3; act J5, moved onto the step's Contract card
+//! by the operator's walk 3 of 2026-12-08, where the One turn box under the
+//! board left it): what one turn leaves on the trace of the selected
+//! object's or drawn card's legs, as its card declares them, derived on
+//! the server from the card alone, with no store and no ask. With nothing
+//! selected no turn is drawn: the harness's card stands there.
 //!
 //! **The events are the loop contract's** (`weaver-harness-loop-contract`
 //! sections 2.2 and 3.3, at WeaverAgent `cffb87ef`), read in this
@@ -47,75 +47,41 @@ pub const OPENS: &str = "turn.started: the pass opens its turn, before any event
 pub const CLOSES: &str =
     "turn.closed: end or refuse closes the turn once, after every event it authors";
 
-/// What the template says where no loop is assembled and nothing is
-/// selected.
-pub const NOT_ASSEMBLED: &str = "No loop is assembled, so the board cannot read what a turn asks: a loop saved as text, or none, leaves what its own Python asks. Select a drawn card or an object to read its legs.";
-
 /// What the template says of itself.
 pub const A_TEMPLATE: &str = "A template, not a record: each leg runs where its condition holds, a pass that halts or breaks leaves less, and the trace holds what a turn left.";
 
-/// **One leg's row**: the object it is a leg of, where the template is a
-/// loop's; its condition, its ask, the events it leaves and what it keeps.
+/// **One leg's row**: its condition, its ask, the events it leaves and
+/// what it keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
-    pub object: Option<String>,
     pub when: String,
     pub ask: String,
     pub events: &'static str,
     pub keeps: String,
 }
 
-/// **One turn's template**: its heading, its legs in order between the
-/// turn's opening and close, or the reason it holds none.
+/// **A step's turn**: its heading and its legs in order between the
+/// turn's opening and close.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
     pub heading: String,
-    /// Whether its rows name their object: a loop's, of many objects.
-    pub whole: bool,
     pub steps: Vec<Step>,
-    pub said: Option<&'static str>,
 }
 
-fn steps_of<'a>(object: Option<&'a str>, card: &'a Card) -> impl Iterator<Item = Step> + 'a {
-    let object = object.map(str::to_owned);
-    card.legs.iter().map(move |leg| Step {
-        object: object.clone(),
-        when: leg.when.clone(),
-        ask: leg.ask.clone(),
-        events: events_of(&leg.ask).unwrap_or(NOT_ON_THE_SEAM),
-        keeps: leg.keeps.clone(),
-    })
-}
-
-/// **The assembled loop's template**: each object's legs, in calling
-/// order; with no assembly, none, and why.
-pub fn of_loop(objects: Option<&[(&str, &Card)]>) -> Template {
-    match objects {
-        Some(objects) => Template {
-            heading: "One turn of the assembled loop".to_owned(),
-            whole: true,
-            steps: objects
-                .iter()
-                .flat_map(|&(name, card)| steps_of(Some(name), card))
-                .collect(),
-            said: None,
-        },
-        None => Template {
-            heading: "One turn".to_owned(),
-            whole: true,
-            steps: Vec::new(),
-            said: Some(NOT_ASSEMBLED),
-        },
-    }
-}
-
-/// **One item's template**: the selected object's or drawn card's legs.
+/// **One step's turn**: the selected object's or drawn card's legs.
 pub fn of_item(name: &str, card: &Card) -> Template {
     Template {
-        heading: format!("What {name}'s legs leave in a turn"),
-        whole: false,
-        steps: steps_of(None, card).collect(),
-        said: None,
+        heading: format!("A step's turn: what {name}'s legs leave"),
+        steps: card
+            .legs
+            .iter()
+            .map(|leg| Step {
+                when: leg.when.clone(),
+                ask: leg.ask.clone(),
+                events: events_of(&leg.ask).unwrap_or(NOT_ON_THE_SEAM),
+                keeps: leg.keeps.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -172,39 +138,18 @@ mod tests {
         }
     }
 
-    /// **The loop's template is its objects' legs in calling order**, each
-    /// naming its object; an item's is its legs alone; with no assembly the
-    /// template holds no leg and says why.
-    ///
-    /// Perturbation: lay the objects' legs out by name, and the order is
-    /// not the calling order.
+    /// **A step's turn is its legs in their order**, each with its ask's
+    /// events and what it keeps; a leg of version 1's ask leaves nothing
+    /// on version 3's seam.
     #[test]
-    fn a_loops_template_is_its_objects_legs_in_calling_order() {
-        let (room, put) = (card(&["fullness", "flush"]), card(&["decode", "end"]));
-        let whole = of_loop(Some(&[("put_turn", &put), ("check_room", &room)][..]));
-        assert!(whole.whole && whole.said.is_none());
-        let read: Vec<(Option<&str>, &str)> = whole
-            .steps
-            .iter()
-            .map(|s| (s.object.as_deref(), s.ask.as_str()))
-            .collect();
-        assert_eq!(
-            read,
-            [
-                (Some("put_turn"), "decode"),
-                (Some("put_turn"), "end"),
-                (Some("check_room"), "fullness"),
-                (Some("check_room"), "flush"),
-            ]
-        );
-        assert_eq!(whole.steps[3].keeps, "flush kept");
+    fn a_steps_turn_is_its_legs_in_order() {
+        let room = card(&["fullness", "flush"]);
         let one = of_item("check_room", &room);
-        assert!(!one.whole && one.steps.iter().all(|s| s.object.is_none()));
-        assert_eq!(one.steps.len(), 2);
+        let read: Vec<&str> = one.steps.iter().map(|s| s.ask.as_str()).collect();
+        assert_eq!(read, ["fullness", "flush"]);
+        assert_eq!(one.steps[1].keeps, "flush kept");
+        assert!(one.heading.contains("check_room"), "{}", one.heading);
         let old = of_item("old", &card(&["turn"]));
         assert_eq!(old.steps[0].events, NOT_ON_THE_SEAM);
-        let none = of_loop(None);
-        assert!(none.steps.is_empty());
-        assert_eq!(none.said, Some(NOT_ASSEMBLED));
     }
 }

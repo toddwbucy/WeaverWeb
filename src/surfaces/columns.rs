@@ -4,7 +4,7 @@
 //!
 //! **The Loop page's columns, kept between visits** (Spec 6.3; the unified
 //! design's LoopWide, child 3 of 2026-12-04). Each side column, Build and
-//! Details, folds whole to its rail and resizes by the gap beside it, and
+//! Contract, folds whole to its rail and resizes by the gap beside it, and
 //! the Claude column resizes and never folds. Their widths and folds are
 //! kept per browser in one cookie of their own, and **the server draws
 //! them**: `GET /loop/columns.css` answers the cookie as three custom
@@ -36,8 +36,8 @@ const ATTRIBUTES: &str = "Secure; HttpOnly; SameSite=Strict; Path=/";
 const KEPT_SECS: u64 = 365 * 24 * 60 * 60;
 
 /// **Each resizable column's floor and ceiling**, in px. The floors are the
-/// design's: Build at least 360px, Details 480px (the panel's floor, the
-/// Planner's note of 2026-12-04 after Todd's walk; Details took the objects
+/// design's: Build at least 360px, Contract 480px (the panel's floor, the
+/// Planner's note of 2026-12-04 after Todd's walk; Contract took the objects
 /// column's and the panel's place on his walk of 2026-12-07), and the Claude column
 /// 892px, below which its 80 characters break. The ceilings keep a stored
 /// width sane; a text column's lines stay under 760px whatever its width,
@@ -49,9 +49,9 @@ pub const CLAUDE: (u32, u32) = (892, 1600);
 /// **The side columns**, each folding whole to its rail (Todd's walk of
 /// 2026-12-04, "the columns themselves are supposed to fold"): the word a
 /// write names it by and its fold's cookie member. The board and the
-/// Claude column never fold. **Details keeps the panel's member**, `fp`,
+/// Claude column never fold. **Contract keeps the panel's member**, `fp`,
 /// and its width the panel's letter, `p`, so a browser's kept panel reads
-/// as Details; the objects column's `fo` and `o<px>`, from before Details,
+/// as Contract; the objects column's `fo` and `o<px>`, from before Contract,
 /// are passed over as any member this module does not know.
 pub const SIDES: [(&str, &str); 2] = [("left", "fl"), ("details", "fp")];
 
@@ -71,8 +71,8 @@ fn clamped(width: u32, (floor, ceiling): (u32, u32)) -> u32 {
 }
 
 /// The side column a word names, by its place in [`SIDES`]: `objects` and
-/// `panel`, the two columns Details replaced, name Details, so a page or a
-/// script from before it folds and opens Details.
+/// `panel`, the two columns Contract replaced, name Contract, so a page or a
+/// script from before it folds and opens Contract.
 fn side(word: &str) -> Option<usize> {
     let word = match word {
         "objects" | "panel" => "details",
@@ -248,10 +248,10 @@ pub fn back_to(back: Option<&str>) -> String {
 /// The change one write asks, applied to the kept columns, or `None` where
 /// any member is not one this module takes.
 pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
-    // A width named `panel`, the column Details replaced at the same
-    // floor, is Details'; one named `objects`, whose floor Details does not
+    // A width named `panel`, the column Contract replaced at the same
+    // floor, is Contract's; one named `objects`, whose floor Contract does not
     // share, is passed over where it is a number, so a script from before
-    // Details is not refused for it, and refused where it is not, as any
+    // Contract is not refused for it, and refused where it is not, as any
     // width.
     if !matches!(ask.objects.as_deref(), None | Some("")) {
         ask.objects.as_deref()?.parse::<u32>().ok()?;
@@ -414,12 +414,13 @@ mod tests {
         }
     }
 
-    /// **A browser's columns from before Details still read** (Todd's walk
-    /// of 2026-12-07, the objects column and the panel become Details): a
-    /// kept panel's width and fold are Details', a kept objects column's
+    /// **A browser's columns from before Contract still read** (Todd's walk
+    /// of 2026-12-07, the objects column and the panel became Details, named
+    /// Contract since the operator's walk 3 of 2026-12-08): a
+    /// kept panel's width and fold are Contract's, a kept objects column's
     /// width and fold are passed over, and a write from a page or a script
-    /// from before Details folds, opens or resets Details by either word,
-    /// and resizes it by `panel`; a width named `objects` leaves Details as
+    /// from before Contract folds, opens or resets Contract by either word,
+    /// and resizes it by `panel`; a width named `objects` leaves Contract as
     /// it was where it is a number and is refused where it is not.
     ///
     /// Perturbation: drop the two old words from `side`, and `fold=panel` is
@@ -575,7 +576,7 @@ mod tests {
     /// own element.
     ///
     /// Perturbation: take `justify-self: stretch` out of the wide grid's
-    /// rule for Details, and Details in the 2696px band is named.
+    /// rule for Contract, and Contract in the 2696px band is named.
     #[test]
     fn an_open_side_column_fills_its_track() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -622,7 +623,7 @@ mod tests {
                 }
             }
         }
-        // Build in its band, Details in its own, and both at 760px.
+        // Build in its band, Contract in its own, and both at 760px.
         assert_eq!(placed, 4, "the side columns placed in their own tracks");
     }
 
@@ -663,13 +664,17 @@ mod tests {
     /// the head, a timeline at its 240px cap and the 260px strip left the
     /// board's row 6px, and the drawers opened over it no taller). In the
     /// laptop pattern the floor is the head, the board's row at its least,
-    /// the timeline's cap, the strip and the window's two 16px edge rows; in
-    /// the wide band, where the strip is a column, the head, the board's
-    /// row, the timeline and the two edge rows. With the
-    /// head at its least, the board's row keeps 240px at the floor.
+    /// the strip and the window's two 16px edge rows; in the wide band,
+    /// where the strip is a column, the head, the board's row and the two
+    /// edge rows. No timeline row stands: the One turn box left the board
+    /// on the operator's walk 3 of 2026-12-08. With the head at its least,
+    /// the board's row keeps 240px at the floor.
     ///
     /// Perturbation (measured 2026-12-05): put back `min-height: 560px`,
     /// and the board's row at the floor is 4px with the head at its least.
+    /// Perturbation (child 4 of the board as the harness, 2026-12-08): put
+    /// the timeline's row back in the grid's rows, and the grid holds a row
+    /// the floor does not count.
     #[test]
     fn the_pages_floor_keeps_the_boards_row() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -695,7 +700,7 @@ mod tests {
                 .expect("a px")
         };
         let (head, row) = (px("--head-least"), px("--board-row-least"));
-        let (timeline, strip) = (token("--loop-timeline-h"), token("--loop-strip-h"));
+        let strip = token("--loop-strip-h");
         let floor = |v: &str| -> u32 {
             if let Some(n) = v.strip_suffix("px").and_then(|n| n.parse().ok()) {
                 return n;
@@ -707,7 +712,6 @@ mod tests {
                 .map(|term| match term {
                     "var(--head-least)" => head,
                     "var(--board-row-least)" => row,
-                    "var(--loop-timeline-h)" => timeline,
                     "var(--loop-strip-h)" => strip,
                     "var(--gap-w)" => token("--gap-w"),
                     other => panic!("{other}"),
@@ -720,7 +724,7 @@ mod tests {
         // look's walk of 2026-12-07).
         let edges = 2 * token("--gap-w");
         assert_eq!(
-            laptop - head - timeline - strip - edges,
+            laptop - head - strip - edges,
             row,
             "the board's row at the laptop floor"
         );
@@ -730,10 +734,24 @@ mod tests {
                 .expect("the wide floor"),
         );
         assert_eq!(
-            wide - head - timeline - edges,
+            wide - head - edges,
             row,
             "the board's row at the wide floor"
         );
+        // **No timeline row stands** (child 4 of the board as the harness):
+        // the grid's rows are the head, its edge, the board's, the strip's
+        // and the foot's, each the floor counts.
+        assert_eq!(
+            decl("", "grid-template-rows").last().map(String::as_str),
+            Some("auto var(--gap-w) minmax(0, 1fr) auto var(--gap-w)")
+        );
+        assert_eq!(
+            decl("@container fit (min-width: 2696px)", "grid-template-rows")
+                .last()
+                .map(String::as_str),
+            Some("auto var(--gap-w) minmax(0, 1fr) 0px var(--gap-w)")
+        );
+        assert!(!css.contains("timeline\""), "no grid area named timeline");
     }
 
     /// A length token's px from `tokens.css`.
@@ -748,16 +766,16 @@ mod tests {
 
     /// **The bands count the gaps, and the floors are one set** (the
     /// Planner's notes of 2026-12-04): the wide grid starts where Build's
-    /// rail, the board's floor, Details' and the Claude column's fit with
+    /// rail, the board's floor, Contract's and the Claude column's fit with
     /// the three 16px gaps and the window's two 16px edges (the look's walks
     /// of 2026-12-07), and Build stands as a column where its floor fits in
     /// its rail's place; both are measured against the page's width and
-    /// what a folded Details (its floor less the rail) gives back, so a fold
+    /// what a folded Contract (its floor less the rail) gives back, so a fold
     /// lowers each band by what it gave. The stylesheet's queries name exactly those widths,
     /// its floors are this module's, and `columns.js` holds the same
     /// floors and ceilings, the board's floor and the 16px step.
     ///
-    /// Perturbation: start the wide grid at 3072px, as before Details, and
+    /// Perturbation: start the wide grid at 3072px, as before Contract, and
     /// the stylesheet names no band at 2696px.
     #[test]
     fn the_bands_count_the_gaps_and_the_floors_are_one_set() {
@@ -788,7 +806,7 @@ mod tests {
         ] {
             assert!(css.contains(given), "{given}");
         }
-        // **The wide grid with Details folded**, as the report names it.
+        // **The wide grid with Contract folded**, as the report names it.
         assert_eq!(wide - (details - rail), 2260);
         for (name, (floor, ceiling), folds) in [
             ("left", LEFT, true),
@@ -814,7 +832,7 @@ mod tests {
     /// floating panel's corner; a gap draws nothing at rest; the grid's
     /// first and last tracks are the window's 16px edges.
     ///
-    /// Perturbation: give Details `border-left: 1px solid var(--line)`, and
+    /// Perturbation: give Contract `border-left: 1px solid var(--line)`, and
     /// it fails.
     #[test]
     fn no_rule_stands_between_columns_and_each_column_is_one_pane() {

@@ -1,6 +1,8 @@
 //! conforms: web-a-staged-part-is-selected-by-its-query-member
 //! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
 //! conforms: web-the-tee-stands-between-the-harness-and-state
+//! conforms: web-one-contract-card-holds-a-pieces-facts
+//! conforms: web-the-harness-card-stands-with-nothing-selected
 //!
 //! **The platform's panels** (Spec 6.3; Todd's walk
 //! of 2026-12-04, "when I click on the gate icon nothing is selected. I
@@ -11,8 +13,8 @@
 //! the board (the tee replacing the trace's line, child 8 of the board as
 //! the agent's business process, faithful to WeaverAgent's main at
 //! 28631568: every event goes on the trace, which the harness's card says), with no script, carrying the query member `part`, and
-//! Details then holds the part's Contract card (`surfaces::contracts`) and
-//! the facts Weaver Web has of it, each beside where it is read from. A
+//! the Contract column then holds the part's one card, its contracts
+//! (`surfaces::contracts`) and then the facts Weaver Web has of it, each beside where it is read from. A
 //! fact Weaver Web cannot know is said so, never guessed. Every read is
 //! the Loop page's own, under its one grant check; nothing here writes.
 
@@ -190,7 +192,7 @@ impl PartPanel {
 }
 
 /// What the harness is.
-pub const HARNESS_IS: &str = "the hub: the gate, the SPU and the tee before the state member each meet the harness alone, and no line joins two of them";
+pub const HARNESS_IS: &str = "the board itself: the loop is the harness's business logic, drawn as steps and wires, and the gate, the SPU, the tee and state are its fixed pieces";
 /// **The trace, in the harness's one line** (child 8): no line of its own
 /// on the board, since every event goes on it.
 pub const HARNESS_TRACE: &str =
@@ -227,10 +229,24 @@ pub const STE100_RUNS_FROM: &str =
 /// Whether the loop may ask STE100.
 pub const STE100_ASKED: &str = "no: the loop contract's eleven asks hold none for it";
 
-/// **The harness's panel**: what it is, that every event goes on the
-/// trace (with the trace's door and its live view, which the trace's own
-/// part carried before child 8), the loop's asks, the loop contract this
-/// build writes against, and the runner's version said as unknown.
+/// **The prompt at load**: seated by the harness when the agent loads.
+pub const PROMPT_AT_LOAD: &str =
+    "seated at load: the system prompt is read in Build's System prompt box, from the agent";
+/// **Residency**, on the harness's card since the board stands for it.
+pub const RESIDENCY_AT_LOAD: &str = "the harness admits the model at the load's enter and releases it at its leave, on the SPU's organ channel; never a step's call";
+/// Where that is read from.
+pub const RESIDENCY_FROM: &str = "weaver-harness-spu-contract section 2, the copy carried";
+/// **The harness's own classifier scoring**.
+pub const CLASSIFIER_SCORING: &str =
+    "the harness's own: it opens classify and score for itself, and no ask of the loop names them";
+
+/// **The harness's card**, Contract's first with nothing selected (the
+/// operator's walk 3 of 2026-12-08: the board stands for the harness):
+/// what it is, that every event goes on the trace (with the trace's door
+/// and its live view), the loop's asks, the loop contract this build
+/// writes against, the runner's version said as unknown, the prompt
+/// seated at load, residency's admit and release, and its own classifier
+/// scoring.
 pub fn harness_panel(row: &Agent) -> PartPanel {
     PartPanel::of(
         "harness",
@@ -251,6 +267,13 @@ pub fn harness_panel(row: &Agent) -> PartPanel {
                 from: RUNNER_FROM.to_owned(),
                 known: false,
             },
+            fact("the prompt at load", PROMPT_AT_LOAD, PROMPT_FROM),
+            fact("residency", RESIDENCY_AT_LOAD, RESIDENCY_FROM),
+            fact(
+                "classifier scoring",
+                CLASSIFIER_SCORING,
+                CLASSIFY_ASKED_FROM,
+            ),
         ],
         Some((
             format!("/agents/{}/trace", row.agent_id.as_str()),
@@ -373,7 +396,7 @@ pub const LOADED_NONE: &str = "not reported: no show has answered with the agent
 /// What a write carries across the tee.
 pub const TEE_WHOLE: &str = "a write's value crosses the tee whole, whatever the election";
 /// Where that is read from.
-pub const TEE_FROM: &str = "the state contract, in words";
+pub const TEE_FROM: &str = "weaver-harness-loop-contract section 2.2, the copy carried";
 /// Where the store and the election are read from.
 pub const DECLARED_FROM: &str = "the declaration saved under this name";
 /// What the state panel says where no declaration is saved under the name.
@@ -613,6 +636,7 @@ pub fn tee_panel(named: &anyhow::Result<Option<Saved>>) -> PartPanel {
         from: DECLARED_FROM.to_owned(),
         known: declared,
     });
+    facts.push(fact("what crosses the tee", TEE_WHOLE, TEE_FROM));
     facts.push(Fact {
         what: "what it does on the running agent",
         value: TEE_UNKNOWN.to_owned(),

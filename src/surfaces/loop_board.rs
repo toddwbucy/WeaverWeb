@@ -360,6 +360,12 @@ pub struct Drawn {
     pub hold_cx: i32,
     /// Whether its symbol is a decision, which a chain note may stand on.
     pub decision: bool,
+    /// **Whether a standing step bears its name** (CodeRabbit on #384): a
+    /// drawn card's always, a saved object's unless no step drew it or its
+    /// step was removed. Only a standing step is an end the editor lights,
+    /// takes and offers a port on; code no step drew stays drawn, and no
+    /// wire reaches it.
+    pub stands: bool,
 }
 
 /// **The lane at the board's edge** where code no step drew stands, its
@@ -718,8 +724,6 @@ const NUMBER_ALONG: f64 = 18.0;
 /// **A wire's words' line**: how far a number and its label move down where
 /// they would meet another wire's, and how near two lines may stand.
 const WIRE_WORDS_LINE: i32 = 16;
-/// The most lines a wire's words move down before they stand anyway.
-const WIRE_WORDS_TRIES: usize = 8;
 
 /// **The saved wires drawn on the board** (Spec 6.3, the board as the
 /// agent's business process, child 4; the board as the harness, child 3).
@@ -818,15 +822,13 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
         } else {
             label_x + width_of(&label) / 2
         };
-        // A span meeting one taken moves down a line until it meets none, a
-        // wire with no overlap keeping its place.
-        for _ in 0..WIRE_WORDS_TRIES {
-            let meets = taken.iter().any(|&(l, r, y)| {
-                left < r + 4 && l < right + 4 && (number_y - y).abs() < WIRE_WORDS_LINE
-            });
-            if !meets {
-                break;
-            }
+        // A span meeting one taken moves down a line until it meets none,
+        // however many wires share its start (CodeRabbit on #384), a wire
+        // with no overlap keeping its place. The taken spans are finite and
+        // each line moves past one, so the search ends.
+        while taken.iter().any(|&(l, r, y)| {
+            left < r + 4 && l < right + 4 && (number_y - y).abs() < WIRE_WORDS_LINE
+        }) {
             number_y += WIRE_WORDS_LINE;
         }
         taken.push((left, right, number_y));
@@ -894,6 +896,9 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             board.width = board.width.max(x + width_of(text) / 2 + 24);
             board.min_x = board.min_x.min(x - width_of(text) / 2 - 24);
         }
+        // **Its words' height held too** (CodeRabbit on #384): a number
+        // moved down a line past the board's foot stays on the board.
+        board.height = board.height.max(w.number_y + 24).max(w.keeps_y + 24);
     }
     // **A decision drawn with two ways out says it is a chain**: the
     // assembler calls each step in the board's order, so the branch is
@@ -1169,6 +1174,9 @@ struct Fixtures {
     decoder: Option<Rect>,
     tee: Rect,
     state: Rect,
+    /// **Each port's round connector** (CodeRabbit on #384), centred on the
+    /// SPU's left side, which reaches past it and is held in the bounds.
+    knobs: Vec<Rect>,
 }
 
 /// **A port's round connector's box**: centred on the SPU's left side at
@@ -1254,6 +1262,7 @@ fn fixtures_at(
         .iter()
         .position(|solid| *solid)
         .map(|i| knob_of(&spu, &port_boxes[i]));
+    let knobs = port_boxes.iter().map(|r| knob_of(&spu, r)).collect();
     Fixtures {
         gate,
         spu,
@@ -1261,6 +1270,7 @@ fn fixtures_at(
         decoder,
         tee,
         state,
+        knobs,
     }
 }
 
@@ -1288,10 +1298,12 @@ impl Fixtures {
         }
     }
 
-    /// Every fixed piece's box, state's rim to rim, and each port's.
+    /// Every fixed piece's box, state's rim to rim, each port's and each
+    /// port's round connector's.
     fn boxes(&self) -> Vec<&Rect> {
         let mut all = vec![&self.gate, &self.spu, &self.tee, &self.state];
         all.extend(self.ports.iter());
+        all.extend(self.knobs.iter());
         all
     }
 }
@@ -1971,6 +1983,7 @@ pub fn lay_out_with(
                 hold,
                 hold_cx: state_at.0 - width_of(state) / 2 - 10,
                 decision: o.symbol == Symbol::Decision,
+                stands: o.against != Some(Against::NoStep),
             }
         })
         .collect::<Vec<Drawn>>();
@@ -3693,6 +3706,70 @@ mod tests {
             start.1 + NUMBER_ALONG as i32 - 8,
             "the first keeps its place"
         );
+    }
+
+    /// **Every wire's words find a free line, however many share a start**
+    /// (CodeRabbit on #384): twenty wires from one decision to one step
+    /// each stand their number a line apart from every other's, and the
+    /// board's foot holds the lowest.
+    ///
+    /// Perturbations: stop the search after eight lines, and the tenth
+    /// stands on the ninth's; hold the words' width alone, and the lowest
+    /// number is under the foot.
+    #[test]
+    fn every_wires_words_find_a_free_line() {
+        let cards = [drawn("choose", "", ""), drawn("other_way", "", "")];
+        let places = [("choose", 400, 900), ("other_way", 400, 1000)];
+        let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        let ends: Vec<WireEnds<'_>> = (1..=20)
+            .map(|number| WireEnds {
+                number,
+                from: "choose",
+                to: "other_way",
+                label: Some("yes"),
+                href: None,
+                selected: false,
+            })
+            .collect();
+        draw_wires(&mut board, &ends);
+        let mut ys: Vec<i32> = board.wires.iter().map(|w| w.number_y).collect();
+        ys.sort_unstable();
+        assert_eq!(ys.len(), 20);
+        for pair in ys.windows(2) {
+            assert!(pair[1] - pair[0] >= WIRE_WORDS_LINE, "{ys:?}");
+        }
+        let lowest = *ys.last().unwrap();
+        assert!(
+            board.height >= lowest + 24,
+            "{} against {lowest}",
+            board.height
+        );
+    }
+
+    /// **The SPU's connectors count in the board's bounds** (CodeRabbit on
+    /// #384): the SPU moved to the board's left edge leaves each port's
+    /// round connector centred on its left side, reaching past it, and the
+    /// board's least x holds each connector whole with the margin.
+    ///
+    /// Perturbation: leave the connectors out of the fixed pieces' boxes,
+    /// and the least x stops at the SPU's side, cutting them.
+    #[test]
+    fn the_spus_connectors_count_in_the_bounds() {
+        let decl = declared(&[("m.gguf", None)]);
+        let w = under(&[], &[], &[], &decl).spu.at.w;
+        let moved = [("spu", w / 2, 300)];
+        let board = under(&[], &[], &moved, &decl);
+        assert!(board.spu.at.x <= 0, "{:?}", board.spu.at);
+        assert!(!board.spu.ports.is_empty());
+        for port in &board.spu.ports {
+            assert_eq!(port.knob.x + KNOB_R, board.spu.at.x, "centred on the side");
+            assert!(
+                board.min_x <= port.knob.x - 24,
+                "{} against {:?}",
+                board.min_x,
+                port.knob
+            );
+        }
     }
 
     /// **A wire's words are held whole on the left as on the right**

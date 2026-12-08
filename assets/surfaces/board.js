@@ -24,9 +24,14 @@
 // **Pieces holds what the operator builds**: the three shapes and the five
 // kinds of wire, each a button, marked while picked. A shape picked and
 // then a click on the board, a shape dragged onto it, or a shape placed
-// with the keyboard (Enter on the shape, the arrows, Enter), fills the new
-// card's form with the shape and the place; the save is the form's own,
-// and a step's ends are its wires, drawn after. A kind of wire picked
+// with the keyboard (Enter on the shape, the arrows, Enter), stands the
+// shape pending at its place and opens the name box beside it, focused
+// (#384, round 2): Enter saves the step under the name typed, at that
+// place, through the drawn card's route, and selects its Contract card; a
+// refused name keeps the box open with the refusal's sentence; Escape, or
+// the box left empty, takes the pending shape away and writes nothing. No
+// rename exists: a wrong name is a removal and a new step, which Undo
+// covers. A step's ends are its wires, drawn after. A kind of wire picked
 // lights the ends it may start at, then, once one is clicked, the ends it
 // may go to; the second click posts the wire, and a click on an end the
 // kind does not admit takes nothing and says why. A drag from a step's
@@ -36,9 +41,10 @@
 // selected, C starts one from it, Tab picks its other end and Enter saves
 // it. Escape lets go of a picked piece and of a wire half drawn. The arrows
 // move a selected step a grid step, Delete removes it once confirmed, and
-// Ctrl+Z undoes the person's own last act. The writes are the move and the
-// drawing's three, each to the route its form in Contract posts to,
-// through htmx, and nothing is kept in the browser.
+// Ctrl+Z undoes the person's own last act. The writes are the move, the
+// drawing's three, each to the route its form in Contract posts to, and the
+// name box's, to the route its form names, each through htmx, and nothing
+// is kept in the browser.
 
 const view = document.querySelector(".board-view");
 const svg = view && view.querySelector("svg.flow");
@@ -70,6 +76,15 @@ if (svg) {
   // its piece and its words and, for a kind once clicked, its from end;
   // none while nothing is picked.
   let drawing = null;
+  // **The name box** (#384, round 2), on the page for an operator alone:
+  // its form, the route its form names and its field; and **a step
+  // pending**, its symbol, its place, its shape drawn on the board and
+  // whether its save is in flight; none while no box is open.
+  const nameForm = placeHref ? document.querySelector(".board form.name-box") : null;
+  const sketchesHref = nameForm ? nameForm.getAttribute("action") : null;
+  const nameField = nameForm ? nameForm.querySelector('input[name="name"]') : null;
+  const nameSaid = nameForm ? nameForm.querySelector(".name-said") : null;
+  let naming = null;
   const said = document.querySelector(".board-bar .draw-said");
   const say = (words) => {
     if (said) said.textContent = words;
@@ -111,8 +126,10 @@ if (svg) {
   // end; the decoder's port; the tee; state. None for anything else, the
   // SPU's box and a dashed port among them.
   const endOf = (node, side) => {
+    // **Only a standing step is an end** (CodeRabbit on #384): code whose
+    // step was removed, or that no step drew, stays drawn and is none.
     const step = node.closest("svg.flow a.object");
-    if (step) return step.dataset.name;
+    if (step) return step.hasAttribute("data-stands") ? step.dataset.name : null;
     // **A port clicked** (CodeRabbit on #384): a step's by its name, the
     // gate's as turn in or turn ends by the side asked, the tee's and
     // state's by their word, as a drag from it reads it.
@@ -134,6 +151,11 @@ if (svg) {
     if (word === "tee" || word === "state") return word;
     return null;
   };
+
+  // **Whether the tee's one wire stands** (CodeRabbit on #384): its port
+  // marked so on the drawing, read again at each redraw.
+  const TEE_WIRED = "The tee has its wire: change its ends on its card.";
+  const teeWired = () => Boolean(svg.querySelector('[data-port="tee"][data-wired]'));
 
   // **The ends a kind in hand may take, lit**: where it starts, until its
   // from end is clicked, then where it may go.
@@ -162,6 +184,8 @@ if (svg) {
   const draw = () => {
     svg.setAttribute("viewBox", `${box.x} ${box.y} ${box.w} ${box.h}`);
     if (readout) readout.textContent = `${Math.round(scale() * 100)}%`;
+    // **The name box follows its step** through a pan or a zoom.
+    if (naming) boxAt();
   };
 
   // The drawing's units per pixel of the view, the larger of the two since
@@ -257,6 +281,12 @@ if (svg) {
       placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest("svg.flow [data-port]");
     if (port) {
       event.preventDefault();
+      // **No second tee wire** (CodeRabbit on #384): its card changes the
+      // one standing.
+      if (port.dataset.port === "tee" && teeWired()) {
+        say(TEE_WIRED);
+        return;
+      }
       // A fixed piece's port stands where its piece was moved to.
       const owner = port.dataset.with && svg.querySelector(`a[data-fixture="${CSS.escape(port.dataset.with)}"]`);
       const shift = owner ? shiftOf(owner) : { x: 0, y: 0 };
@@ -454,9 +484,9 @@ if (svg) {
     return new DOMParser().parseFromString(await answer.text(), "text/html");
   };
 
-  // **The selection taken from a page read**: the panel and the drawing
-  // form together, so a drawn card's next version never stands under
-  // another's panel; the Claude column's chip and its tabs' links, so a
+  // **The selection taken from a page read**: the panel with its Contract
+  // card, a drawn card's next version inside it, so that form never stands
+  // under another's panel; the Claude column's chip and its tabs' links, so a
   // send is about the object selected (act J3, child 3), the step's turn
   // standing on its Contract card inside the panel; Details, what is set
   // on the selection (the operator's walk 3 of 2026-12-08); and each
@@ -594,7 +624,7 @@ if (svg) {
       }
       // **A redraw waits for a wire in hand too** (CodeRabbit on #370),
       // so its preview stands until it is let go.
-      if (moving || wiring) {
+      if (moving || wiring || naming) {
         waiting = true;
         return;
       }
@@ -757,47 +787,122 @@ if (svg) {
     select(link.getAttribute("href"));
   });
 
-  // **The drawing form of a new card, filled**: where something is
-  // selected, the page's own address with no selection, the strip's tab
-  // kept, is read first, so the panel holds the form for a new card. The
-  // symbol and the two ends are set, and the name is focused; the save is
-  // the form's own. **Only the latest drawing's fill lands**: each takes a
-  // number, and a new pick or Escape passes it, so a fill still waiting
-  // for its read changes neither the form nor the focus.
-  let filling = 0;
-  let pending = false;
-  const fill = async (symbol, spot) => {
-    const mine = ++filling;
-    let form = document.querySelector("#draw form[data-new]");
-    if (!form) {
-      const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
-      const plain = window.location.pathname + "?draw=new" + (talk ? "&strip=talk" : "");
-      pending = true;
-      const taken = await select(plain);
-      if (mine !== filling) return;
-      pending = false;
-      if (!taken) return;
-      form = document.querySelector("#draw form[data-new]");
+  // **A step pending at its place** (#384, round 2): its symbol's shape,
+  // dashed, the size of a step's, drawn on the board until it is named or
+  // taken away; no record is written for it.
+  const SHAPES = {
+    process: (x, y) => `${x - 60},${y - 12} ${x + 60},${y - 12} ${x + 60},${y + 12} ${x - 60},${y + 12}`,
+    decision: (x, y) => `${x},${y - 14} ${x + 60},${y} ${x},${y + 14} ${x - 60},${y}`,
+    in_out: (x, y) => `${x - 52},${y - 12} ${x + 60},${y - 12} ${x + 52},${y + 12} ${x - 60},${y + 12}`,
+  };
+  // **The box beside its step**: right of the shape, inside the view.
+  const boxAt = () => {
+    const m = svg.getScreenCTM();
+    if (!naming || !m) return;
+    const p = new DOMPoint(naming.at.x + 64, naming.at.y - 14).matrixTransform(m);
+    const v = view.getBoundingClientRect();
+    const b = nameForm.parentElement.getBoundingClientRect();
+    const x = Math.max(v.left, Math.min(p.x, v.right - nameForm.offsetWidth));
+    const y = Math.max(v.top, Math.min(p.y, v.bottom - nameForm.offsetHeight));
+    nameForm.style.setProperty("--name-x", `${Math.round(x - b.left)}px`);
+    nameForm.style.setProperty("--name-y", `${Math.round(y - b.top)}px`);
+  };
+  // **The pending step taken away**, writing nothing, and a redraw held
+  // for it run. Never while its save is in flight: that save's answer
+  // closes it.
+  const unname = () => {
+    if (!naming || naming.saving) return false;
+    naming.node.remove();
+    naming = null;
+    nameForm.hidden = true;
+    nameSaid.textContent = "";
+    if (waiting) {
+      waiting = false;
+      redraw();
     }
-    if (!form) {
-      say("Drawing needs the form for a new card, which this page does not offer.");
+    return true;
+  };
+  // **A shape put at a place at once**, drawn pending, and the name box
+  // opened beside it, focused. An earlier pending step goes first.
+  const pendAt = (symbol, words, at) => {
+    if (naming && !unname()) {
+      say("A step's name is being saved: wait for its answer.");
       return;
     }
-    for (const radio of form.querySelectorAll('input[name="symbol"]')) radio.checked = radio.value === symbol;
-    // **Both ends cleared every time** (CodeRabbit on #370; child 5 of the
-    // board as the harness): a step's ends are its wires, drawn after, so a
-    // drop clears the ends an earlier card's form left.
-    form.querySelector('input[name="from"]').value = "";
-    form.querySelector('input[name="to"]').value = "";
-    // **Its place**, where it was dropped, else none: the card takes its row.
-    const x = form.querySelector('input[name="x"]');
-    const y = form.querySelector('input[name="y"]');
-    if (x && y) {
-      x.value = spot ? String(spot.x) : "";
-      y.value = spot ? String(spot.y) : "";
+    if (!nameForm || !SHAPES[symbol]) {
+      say("This page offers no name box, so no step is placed here.");
+      return;
     }
-    form.querySelector('input[name="name"]').focus();
-    say("New step at its place: name it in Contract and save it. Its ends are its wires, drawn after.");
+    const node = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+    node.setAttribute("class", "pending-step");
+    node.setAttribute("points", SHAPES[symbol](at.x, at.y));
+    svg.append(node);
+    naming = { symbol, at, node, saving: false };
+    for (const [field, value] of [
+      ["symbol", symbol],
+      ["x", String(at.x)],
+      ["y", String(at.y)],
+    ]) {
+      nameForm.querySelector(`input[name="${field}"]`).value = value;
+    }
+    nameField.value = "";
+    nameSaid.textContent = "";
+    nameForm.hidden = false;
+    boxAt();
+    nameField.focus();
+    say(`A ${words} at its place: type its name, Enter saves it, Escape takes it away.`);
+  };
+  // **A pending step named**: the box's form posted as its fields stand,
+  // through htmx, to the route the form names and no other. Saved, the box
+  // closes, the new step's Contract card is selected and the board redrawn
+  // from the server; refused, the box stays open with the refusal's
+  // sentence; empty, it is taken away and nothing is written.
+  const TAKEN = "A step of that name is drawn already: name this one otherwise. Nothing was saved.";
+  const NOT_SENT = "The name was not sent: try again, or Escape takes the step away.";
+  const nameIt = async () => {
+    if (!naming || naming.saving) return;
+    const name = nameField.value.trim();
+    if (!name) {
+      unname();
+      view.focus();
+      say("");
+      return;
+    }
+    nameField.value = name;
+    const mine = naming;
+    mine.saving = true;
+    const values = {};
+    for (const input of nameForm.querySelectorAll("input[name]")) values[input.name] = input.value;
+    let answer = null;
+    const heard = (event) => {
+      const info = event.detail && event.detail.pathInfo;
+      if (event.target !== document.body || !info || info.requestPath !== sketchesHref) return;
+      answer = event.detail.xhr;
+    };
+    document.body.addEventListener("htmx:afterRequest", heard);
+    try {
+      if (sketchesHref && sketchesHref === nameForm.getAttribute("action")) {
+        await window.htmx.ajax("POST", sketchesHref, { values, swap: "none" });
+      }
+    } catch {
+      answer = null;
+    }
+    document.body.removeEventListener("htmx:afterRequest", heard);
+    mine.saving = false;
+    const status = answer ? answer.status : 0;
+    if (status >= 200 && status < 300) {
+      unname();
+      const landed = new URL(answer.responseURL || window.location.href, window.location.href);
+      const object = landed.searchParams.get("object");
+      const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
+      const here = window.location.pathname + (object ? `?object=${encodeURIComponent(object)}` : "");
+      await select(here + (talk ? `${object ? "&" : "?"}strip=talk` : ""));
+      redraw();
+      say(`The step ${name}: saved at its place.`);
+      return;
+    }
+    nameSaid.textContent = status === 409 ? TAKEN : status === 0 ? NOT_SENT : answer.responseText.trim();
+    nameField.focus();
   };
 
   // **An end clicked with a kind of wire in hand**: the first must be one
@@ -827,13 +932,11 @@ if (svg) {
     wire(from, end);
   };
 
-  // **A shape dropped at a place** (child 4): the new card's form filled
-  // with it and the place, and the shape let go.
+  // **A shape dropped at a place** (child 4; #384, round 2): the shape let
+  // go and put there at once, pending its name.
   const dropAt = (piece, at) => {
-    filling += 1;
-    pending = false;
     letGo();
-    fill(piece.dataset.draw, { x: bounded(at.x), y: bounded(at.y) });
+    pendAt(piece.dataset.draw, piece.textContent.trim(), { x: bounded(at.x), y: bounded(at.y) });
   };
 
   // **A symbol carried from Pieces by the pointer**: released over the
@@ -860,6 +963,7 @@ if (svg) {
     node.setAttribute("y", String(at.y - 14));
   };
   const startPlacing = (piece) => {
+    unname();
     letGo();
     stopEditing();
     const node = document.createElementNS("http://www.w3.org/2000/svg", "rect");
@@ -883,13 +987,13 @@ if (svg) {
   const ON_BOARD = { "turn-ends": "gate", "spu.decoder": "decoder", state: "state" };
   const ends = (from) =>
     [
-      ...[...svg.querySelectorAll("a.object")].map((a) => a.dataset.name).filter((n) => n && n !== from),
+      ...[...svg.querySelectorAll("a.object[data-stands]")].map((a) => a.dataset.name).filter((n) => n && n !== from),
       ...Object.keys(ON_BOARD),
     ].filter((end) => marked(end));
   const marked = (end) =>
     ON_BOARD[end]
       ? svg.querySelector(`[data-end="${ON_BOARD[end]}"]`)
-      : svg.querySelector(`a.object[data-name="${CSS.escape(end)}"]`);
+      : svg.querySelector(`a.object[data-stands][data-name="${CSS.escape(end)}"]`);
   const markTarget = () => {
     for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
     const { targets, i, from } = connecting;
@@ -989,8 +1093,12 @@ if (svg) {
     if (by) {
       nudge(step, by[0] * GRID, by[1] * GRID);
     } else if (event.key === "c" || event.key === "C") {
-      connecting = { from: step.dataset.name, targets: ends(step.dataset.name), i: 0 };
-      markTarget();
+      if (!step.hasAttribute("data-stands")) {
+        say(`No step stands at ${step.dataset.name}: a wire reaches a standing step alone.`);
+      } else {
+        connecting = { from: step.dataset.name, targets: ends(step.dataset.name), i: 0 };
+        markTarget();
+      }
     } else if (event.key === "Delete") {
       const name = step.dataset.name;
       const sure = window.confirm(
@@ -1006,8 +1114,7 @@ if (svg) {
   // a click on the board, a kind of wire lights the ends it may start at.
   // Picked again, or Escape, it is let go.
   const pick = (piece) => {
-    filling += 1;
-    pending = false;
+    unname();
     if (drawing && drawing.piece === piece) {
       letGo();
       say("");
@@ -1016,6 +1123,13 @@ if (svg) {
     stopEditing();
     letGo();
     const words = piece.textContent.trim();
+    // **No second tee wire** (CodeRabbit on #384): with the tee's one wire
+    // standing, its kind lights nothing and the line says where its ends
+    // change.
+    if (piece.dataset.wire === "keeps" && teeWired()) {
+      say(TEE_WIRED);
+      return;
+    }
     drawing = piece.dataset.wire
       ? { piece, kind: piece.dataset.wire, said: words, from: null }
       : { piece, shape: piece.dataset.draw, said: words };
@@ -1023,7 +1137,7 @@ if (svg) {
     light();
     // **A call with no step standing** (the operator's walk of 2026-12-08):
     // only a step's call reaches the decoder, so the line says to place one.
-    if (drawing.kind === "call" && !svg.querySelector("a.object")) {
+    if (drawing.kind === "call" && !svg.querySelector("a.object[data-stands]")) {
       say("place a step first: a call runs from a step to the decoder");
       return;
     }
@@ -1075,13 +1189,34 @@ if (svg) {
       }
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && (drawing || pending)) {
+      if (event.key === "Escape" && drawing) {
         letGo();
-        filling += 1;
-        pending = false;
         say("");
       }
     });
+    // **The name box's keys and its leaving** (#384, round 2): Enter names
+    // the pending step, never the browser's own sending of the form;
+    // Escape takes it away; the box left empty, as the focus goes elsewhere
+    // in the page, takes it away too.
+    if (nameForm) {
+      nameField.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          nameIt();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (unname()) {
+            view.focus();
+            say("");
+          }
+        }
+      });
+      nameField.addEventListener("blur", () => {
+        if (!document.hasFocus() || nameField.value.trim()) return;
+        if (unname()) say("");
+      });
+    }
   }
 
   draw();

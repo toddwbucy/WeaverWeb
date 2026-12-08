@@ -75,7 +75,7 @@
 <text class="id hold" x="{{ lane.label_x }}" y="{{ lane.label_y }}" text-anchor="middle">code no step drew</text></g>
 {%- endif %}
 {%- for o in board.objects %}
-<a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}" data-name="{{ o.name }}" data-x="{{ o.cx }}" data-y="{{ o.cy }}">
+<a class="{{ o.class }}" href="{{ o.href }}" aria-label="{{ o.aria }}" data-name="{{ o.name }}" data-x="{{ o.cx }}" data-y="{{ o.cy }}"{% if o.stands %} data-stands{% endif %}>
 <path class="hit" d="{{ o.hit }}"/>
 {#- A drawn card with no code yet is dashed, by the SVG attribute, which
     no rule of the design's stylesheet sets for a symbol, its state in its
@@ -124,10 +124,12 @@
     tee's port to state what the tee keeps. -#}
 {%- if place_href.is_some() %}
 <circle class="port" data-port="turn-in" data-with="gate" cx="{{ board.gate.at.x + board.gate.at.w }}" cy="{{ board.gate.at.y + board.gate.at.h / 2 }}" r="6"><title>turn in: drag to a step to wire it</title></circle>
-<circle class="port" data-port="tee" data-with="tee" cx="{{ board.tee.at.x + board.tee.at.w }}" cy="{{ board.tee.at.mid_y() }}" r="6"><title>the tee: drag to state to draw what it keeps</title></circle>
+<circle class="port" data-port="tee" data-with="tee"{% if tee_wired %} data-wired{% endif %} cx="{{ board.tee.at.x + board.tee.at.w }}" cy="{{ board.tee.at.mid_y() }}" r="6"><title>the tee: drag to state to draw what it keeps</title></circle>
 <circle class="port" data-port="state" data-with="state" cx="{{ board.state.cx }}" cy="{{ board.state.at.y }}" r="6"><title>state: drag to a step to draw a read</title></circle>
 {%- for o in board.objects %}
+{%- if o.stands %}
 <circle class="port" data-port="{{ o.name }}" cx="{{ o.cx + board.half_w }}" cy="{{ o.cy }}" r="6"><title>{{ o.name }}: drag to a step, the gate, the decoder's port or state to wire it</title></circle>
+{%- endif %}
 {%- endfor %}
 {%- endif %}
 {%- for w in board.words %}

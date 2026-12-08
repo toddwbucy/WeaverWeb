@@ -593,7 +593,16 @@ label { font: var(--type-label); color: var(--dim); }
    are the drawing's viewBox, moved by the board's script. The view keeps touch's drag and
    pinch from the browser here and the script cancels the wheel's default in it, so nothing
    outside it scrolls or zooms (Board). */
-.board { grid-area: board; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); }
+.board { grid-area: board; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); position: relative; }
+/* **The name box** (#384, round 2): a small form over the board beside a pending step, placed by
+   the board's script through two custom properties; hidden until a step is dropped, and its
+   refusal's sentence under the field in the hold word's colour. */
+.board .name-box { --name-x: 0px; --name-y: 0px; position: absolute; left: var(--name-x); top: var(--name-y); z-index: 2; display: grid;
+  gap: var(--space-1); width: 16rem; padding: var(--space-2); background: var(--panel); border: 1px solid var(--ring);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lift); font: var(--type-cell); }
+.board .name-box[hidden] { display: none; }
+.board .name-box .name-said { margin: 0; color: var(--hold-word); }
+.board .name-box .name-said:empty { display: none; }
 .board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-soft); background: var(--panel); font: var(--type-cell); color: var(--dim); }
 .board-bar button { height: 32px; font: var(--type-cell); }
@@ -705,6 +714,7 @@ svg.flow .wire-target .symbol, svg.flow .wire-target .part, svg.flow .wire-targe
 svg.flow .lit { filter: drop-shadow(0 0 3px var(--ring)); }
 svg.flow .lit .symbol, svg.flow .lit .part, svg.flow .lit .connector, svg.flow .lit .tee, svg.flow .lit .state, svg.flow .lit .state-rim { stroke: var(--ring); stroke-width: 2.5; }
 svg.flow .draw-cursor { fill: var(--accent-soft); stroke: var(--ring); stroke-width: 2; }
+svg.flow .pending-step { fill: var(--accent-soft); stroke: var(--ring); stroke-width: 2; stroke-dasharray: 4 3; }
 svg.flow .connector, .loop-piece.kind-service .connector { fill: var(--panel); stroke: var(--n-service); stroke-width: 1.5; }
 svg.flow .connector.dormant { stroke: var(--dim); }
 svg.flow [data-end="state"] .state, svg.flow [data-end="state"] .state-rim, .loop-piece.kind-data .state, .loop-piece.kind-data .state-rim { stroke: var(--n-data); stroke-width: 2; }

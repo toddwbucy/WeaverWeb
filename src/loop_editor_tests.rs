@@ -1,5 +1,5 @@
 //! conforms: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
-//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
+//! conforms: web-a-step-is-named-at-its-drop
 //! conforms: web-each-editor-act-has-a-keyboard-path
 //! conforms: web-pieces-hold-what-the-operator-builds
 //! conforms: web-a-card-dropped-on-the-board-is-saved-at-its-place
@@ -8,7 +8,8 @@
 //! **The board's editor on the Loop page** (Spec 6.3; the board as the
 //! agent's business process, child 4), against the real router: the saved
 //! wires drawn on the board and a removed one or a removed step's not; a
-//! drawn card saved with the place a symbol was dropped at; Pieces holding
+//! drawn card saved with the place a symbol was dropped at, its name typed
+//! in the box beside it and a refused name writing nothing; Pieces holding
 //! what the operator builds, the shapes and the kinds of wire, and no fixed
 //! piece; the ends a kind of wire lights being the ones the server admits;
 //! and each act of the editor's script with its keyboard path and its write
@@ -22,6 +23,8 @@ use crate::host;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
+use crate::store::loop_object::{Card, Leg, NewObject, Symbol, fixed_piece_name};
+use crate::store::loop_object_tests::save as save_object;
 use crate::store::loop_sketch_tests::{card, draw};
 use crate::surfaces::loop_board::WIRED_SAID;
 use crate::surfaces::loop_sketch::NOT_THE_SKETCH_FORM;
@@ -147,8 +150,8 @@ async fn a_saved_wire_is_drawn_and_a_removed_one_is_not() {
 /// The legs a dropped card is saved with.
 const LEGS: &str = "always | put | turn | decode | none\nalways | end | pass | end | none";
 
-/// **A card dropped on the board is saved at its place**: the new card's
-/// form carries the place the script filled, and the card is saved and
+/// **A card dropped on the board is saved at its place**: the name box's
+/// form carries the place the script fills, and the card is saved and
 /// then placed there by a move of its own, drawn at that place; the form
 /// with its place empty saves the card in its row and places nothing; a
 /// form with one coordinate and not the other is refused with no record.
@@ -162,10 +165,10 @@ async fn a_card_dropped_on_the_board_is_saved_at_its_place() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let page = grid(&o, &o.bea_session, "draw=new").await;
+    let page = grid(&o, &o.bea_session, "").await;
     assert!(
         page.contains("<input type=\"hidden\" name=\"x\" value=\"\"><input type=\"hidden\" name=\"y\" value=\"\">"),
-        "the new card's place: {page}"
+        "the name box's place: {page}"
     );
     let card_form = |name: &'static str, place: &[(&'static str, &'static str)]| {
         let mut pairs = vec![
@@ -224,6 +227,267 @@ async fn a_card_dropped_on_the_board_is_saved_at_its_place() {
             .iter()
             .any(|k| k.name == "half_card")
     );
+}
+
+/// The name box's form on a page, from its tag to its end.
+fn name_box(page: &str) -> Option<&str> {
+    let mark = page.find("class=\"name-box\"")?;
+    let at = page[..mark].rfind("<form")?;
+    Some(&page[at..at + page[at..].find("</form>")?])
+}
+
+/// The names of a form's fields, in order.
+fn fields(form: &str) -> Vec<&str> {
+    form.split(" name=\"")
+        .skip(1)
+        .map(|f| &f[..f.find('"').unwrap()])
+        .collect()
+}
+
+/// **A step is named at its drop** (Spec 6.3; #384, round 2): the name
+/// box stands over the board for an operator alone, hidden until the
+/// board's script opens it, a form posting to the drawn card's route with
+/// the name and the six fields the route reads, its place's two among
+/// them; posted as the script fills it, the step is saved under the name
+/// typed and lands at the dropped place, answered 303 to the board with
+/// its Contract card selected; a refused name (a fixed piece's word, a
+/// name of no Python shape) answers 400 with its sentence and writes
+/// nothing, no card, no place and no record.
+///
+/// Perturbations: drop the place after the card's save, and the step
+/// stands in its row; offer the box whatever the grant, and the
+/// observer's page holds it; record a refused name before checking it,
+/// and the audit grows.
+#[tokio::test]
+async fn a_step_is_named_at_its_drop() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let page = grid(&o, &o.bea_session, "").await;
+    let form = name_box(&page).unwrap_or_else(|| panic!("the name box: {page}"));
+    assert!(
+        form.starts_with(&format!(
+            "<form method=\"post\" action=\"/agents/{}/loop/sketches\" class=\"name-box\" hidden",
+            o.karl
+        )),
+        "{form}"
+    );
+    assert_eq!(
+        fields(form),
+        ["name", "symbol", "from", "to", "legs", "version", "x", "y"],
+        "{form}"
+    );
+    assert!(
+        form.contains("<input type=\"text\" name=\"name\" class=\"mono\" required"),
+        "{form}"
+    );
+    assert!(
+        form.contains("<input type=\"hidden\" name=\"version\" value=\"0\">"),
+        "{form}"
+    );
+    // The form as the script posts it: the name typed, the symbol and the
+    // place filled, the rest as they stand.
+    let named = |name: &'static str| {
+        crate::admin_tests::form(&[
+            ("name", name),
+            ("symbol", "decision"),
+            ("from", ""),
+            ("to", ""),
+            ("legs", ""),
+            ("version", "0"),
+            ("x", "512"),
+            ("y", "208"),
+        ])
+    };
+    let audit = || async {
+        let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM audit")
+            .fetch_one(&o.rig.store().pool)
+            .await
+            .unwrap();
+        n
+    };
+    let (status, headers, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "sketches"),
+        Some(named("check_room")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let location = headers
+        .get(axum::http::header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let prefix = format!("/agents/{}/loop?object=dr-", o.karl);
+    assert!(location.starts_with(&prefix), "{location}");
+    let places: Vec<(String, i32, i32)> = s
+        .places(&karl)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.name, p.x, p.y))
+        .collect();
+    assert_eq!(places, vec![("check_room".to_owned(), 512, 208)]);
+    let id = &location
+        ["/agents/".len() + o.karl.len() + "/loop?object=".len()..location.len() - "#board".len()];
+    let selected = grid(&o, &o.bea_session, &format!("object={id}")).await;
+    assert!(
+        board_of(&selected).contains("data-name=\"check_room\" data-x=\"512\" data-y=\"208\""),
+        "{selected}"
+    );
+    assert!(
+        selected.contains("<span class=\"pill\">check_room</span>"),
+        "its Contract card: {selected}"
+    );
+
+    // **A refused name writes nothing**: 400 with its sentence, no card,
+    // no place and no record.
+    let before = audit().await;
+    for (name, said) in [("tee", Some(fixed_piece_name("tee"))), ("Check Room", None)] {
+        let (status, _, body) = send_as(
+            &o.rig.app,
+            "POST",
+            &uri(&o, "sketches"),
+            Some(named(name)),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        if let Some(said) = said {
+            assert_eq!(body, said);
+        }
+        assert!(
+            !s.sketch_heads(&karl)
+                .await
+                .unwrap()
+                .iter()
+                .any(|k| k.name == name),
+            "{name}"
+        );
+    }
+    assert_eq!(audit().await, before, "no record for a refused name");
+    assert_eq!(s.places(&karl).await.unwrap().len(), 1, "no place");
+
+    // **An observer is offered no box.**
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = grid(&o, &cara_session, "").await;
+    assert!(name_box(&page).is_none(), "{page}");
+}
+
+/// The whole opening tag of the step link named `name` on a board.
+fn step_tag<'b>(board: &'b str, name: &str) -> &'b str {
+    let mark = board
+        .find(&format!("data-name=\"{name}\""))
+        .unwrap_or_else(|| panic!("{name}: {board}"));
+    let at = board[..mark].rfind("<a ").unwrap();
+    &board[at..at + board[at..].find('>').unwrap()]
+}
+
+/// **Only a standing step is an end** (CodeRabbit on #384): code no step
+/// drew stays drawn, its link carrying no mark of a standing step and no
+/// port; a drawn step carries both. The board's script reads the mark at
+/// every end it resolves, lights, offers to Tab or starts a wire from by C,
+/// and a call's "place a step first" counts only standing steps.
+///
+/// Perturbations: mark every drawn object as standing, and the code's link
+/// carries the mark; resolve a step's end without the mark, and its pin is
+/// red.
+#[tokio::test]
+async fn only_a_standing_step_is_an_end() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "greet", &card("none")).await;
+    let lone = Card {
+        symbol: Symbol::Process,
+        from: "gate".into(),
+        to: "decoder".into(),
+        legs: vec![Leg {
+            when: "always".into(),
+            verb: "put".into(),
+            noun: "turn".into(),
+            ask: "decode".into(),
+            keeps: "none".into(),
+        }],
+    };
+    let object = NewObject {
+        name: "lone_code",
+        card: &lone,
+        python: "def lone_code(board, text):\n    board.decode([])\n",
+        test: "import lone_code\n",
+        prompt_sha256: None,
+    };
+    save_object(&s, &o.bea, &karl, 0, &object).await;
+    let page = grid(&o, &o.bea_session, "").await;
+    let board = board_of(&page);
+    assert!(
+        step_tag(board, "greet").ends_with(" data-stands"),
+        "{board}"
+    );
+    assert!(
+        !step_tag(board, "lone_code").contains("data-stands"),
+        "{board}"
+    );
+    assert!(board.contains("data-port=\"greet\""), "{board}");
+    assert!(!board.contains("data-port=\"lone_code\""), "{board}");
+    for line in [
+        "    if (step) return step.hasAttribute(\"data-stands\") ? step.dataset.name : null;",
+        "...[...svg.querySelectorAll(\"a.object[data-stands]\")].map((a) => a.dataset.name)",
+        ": svg.querySelector(`a.object[data-stands][data-name=\"${CSS.escape(end)}\"]`);",
+        "      if (!step.hasAttribute(\"data-stands\")) {\n        say(`No step stands at ${step.dataset.name}: a wire reaches a standing step alone.`);",
+        "if (drawing.kind === \"call\" && !svg.querySelector(\"a.object[data-stands]\")) {",
+    ] {
+        assert!(BOARD_JS.contains(line), "{line}");
+    }
+}
+
+/// **The tee takes one wire** (CodeRabbit on #384): the tee's port carries
+/// the mark of its wire once its wire to state stands and none before;
+/// with it marked, the board's script lights nothing for "what the tee
+/// keeps" and starts no drag from the tee's port, saying where its ends
+/// change, while a wire's change of ends and its removal keep their paths.
+///
+/// Perturbations: never mark the tee's port, and the wired page lacks the
+/// mark; drop the pick's guard, and its pin is red.
+#[tokio::test]
+async fn the_tee_takes_one_wire() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let port = "data-port=\"tee\" data-with=\"tee\"";
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(board_of(&page).contains(&format!("{port} cx=")), "{page}");
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "wires"),
+        Some(form(&[("from", "tee"), ("to", "state"), ("label", "")])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(
+        board_of(&page).contains(&format!("{port} data-wired cx=")),
+        "{page}"
+    );
+    for line in [
+        "const teeWired = () => Boolean(svg.querySelector('[data-port=\"tee\"][data-wired]'));",
+        "const TEE_WIRED = \"The tee has its wire: change its ends on its card.\";",
+        "    if (piece.dataset.wire === \"keeps\" && teeWired()) {\n      say(TEE_WIRED);\n      return;\n    }",
+        "      if (port.dataset.port === \"tee\" && teeWired()) {\n        say(TEE_WIRED);\n        return;\n      }",
+    ] {
+        assert!(BOARD_JS.contains(line), "{line}");
+    }
 }
 
 /// **Pieces holds what the operator builds** (Spec 6.3; the board as the
@@ -351,7 +615,7 @@ fn the_lit_ends_are_the_ends_the_server_admits() {
         "  const admits = (kind, from, to) =>\n    admitsFrom(kind, from) &&\n    KINDS[kind].to.includes(roleOf(to)) &&\n    from !== to &&\n    !(from === \"turn-in\" && to === \"turn-ends\");",
         "const kindOf = (from, to) => Object.keys(KINDS).find((kind) => admits(kind, from, to)) || null;",
         // The end a node stands for.
-        "    if (step) return step.dataset.name;",
+        "    if (step) return step.hasAttribute(\"data-stands\") ? step.dataset.name : null;",
         "    if (word === \"gate\") return side === \"from\" ? \"turn-in\" : \"turn-ends\";",
         "    if (word === \"decoder\") return \"spu.decoder\";",
         "    if (word === \"tee\" || word === \"state\") return word;\n    return null;",
@@ -585,7 +849,11 @@ fn each_editor_act_has_a_keyboard_path() {
         // A shape picked, then a click on the board.
         "else dropAt(drawing.piece, inDrawing(event.clientX, event.clientY));",
         // Escape lets go of a picked piece and a wire half drawn.
-        "if (event.key === \"Escape\" && (drawing || pending)) {\n        letGo();",
+        "if (event.key === \"Escape\" && drawing) {\n        letGo();",
+        // A shape dropped, by the keyboard or the pointer, opens the name
+        // box, focused, whose Enter names it (#384, round 2).
+        "    pendAt(piece.dataset.draw, piece.textContent.trim(), { x: bounded(at.x), y: bounded(at.y) });",
+        "        if (event.key === \"Enter\") {\n          event.preventDefault();\n          nameIt();",
         // C reaches the decoder's port and state too.
         "const ON_BOARD = { \"turn-ends\": \"gate\", \"spu.decoder\": \"decoder\", state: \"state\" };",
         // The guarded write and its three addresses.
@@ -707,8 +975,15 @@ fn a_flow_symbol_looks_and_acts_a_button() {
 /// **The board's gestures keep apart and its moves build on each other**
 /// (CodeRabbit on #370), pinned as the script's own lines, since the suite
 /// runs no script: a press on a port starts no second wire while one is in
-/// hand; a redraw waits while a wire is in hand and runs once it is let
-/// go; a drop clears both ends an earlier card's form left; one piece is
+/// hand; a redraw waits while a wire is in hand, or a step is pending its
+/// name, and runs once it is let go; a drop puts the shape pending at its
+/// place and opens the name box beside it, focused, following it through
+/// a pan or a zoom, one pending step at a time; Enter names it through the
+/// box's form, the box closing and the step's Contract card selected only
+/// once the save is answered 2xx; a refused name keeps the box open with
+/// the refusal's sentence; Escape, or the box left empty at Enter or as
+/// the focus leaves, takes the pending shape away and writes nothing, never
+/// while its save is in flight (#384, round 2); one piece is
 /// in hand at a time, a click on the board with one in hand being its own,
 /// and the lit ends stand through a redraw and a selection; each node's
 /// latest place sent is kept outside the nodes a redraw replaces, an arrow
@@ -723,11 +998,32 @@ fn the_boards_gestures_keep_apart() {
         // One wire in hand.
         "placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest(\"svg.flow [data-port]\");",
         // A redraw waits for the wire, and runs once it is let go.
-        "      if (moving || wiring) {\n        waiting = true;\n        return;\n      }",
+        "      if (moving || wiring || naming) {\n        waiting = true;\n        return;\n      }",
         "      // **A redraw held for the wire** runs now that it is let go.\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }",
-        // A drop clears both ends.
-        "form.querySelector('input[name=\"from\"]').value = \"\";",
-        "form.querySelector('input[name=\"to\"]').value = \"\";",
+        // **The name typed at the drop** (#384, round 2). The pending
+        // shape, drawn on the board and held through a redraw.
+        "    node.setAttribute(\"class\", \"pending-step\");",
+        "    svg.append(node);\n    naming = { symbol, at, node, saving: false };",
+        // One pending step at a time.
+        "    if (naming && !unname()) {",
+        // The box opened beside it, focused, and following it.
+        "    nameForm.hidden = false;\n    boxAt();\n    nameField.focus();",
+        "    if (naming) boxAt();",
+        // Enter names it.
+        "        if (event.key === \"Enter\") {\n          event.preventDefault();\n          nameIt();",
+        // Escape takes it away, never during its save.
+        "        } else if (event.key === \"Escape\") {\n          event.preventDefault();\n          event.stopPropagation();\n          if (unname()) {",
+        "  const unname = () => {\n    if (!naming || naming.saving) return false;\n    naming.node.remove();",
+        // Empty at Enter, or as the focus leaves, takes it away.
+        "    if (!name) {\n      unname();",
+        "        if (!document.hasFocus() || nameField.value.trim()) return;\n        if (unname()) say(\"\");",
+        // Saved: closed, its card selected, the board redrawn.
+        "    if (status >= 200 && status < 300) {\n      unname();",
+        "      await select(here + (talk ? `${object ? \"&\" : \"?\"}strip=talk` : \"\"));\n      redraw();",
+        // Refused: the box stays open with the refusal's sentence.
+        "    nameSaid.textContent = status === 409 ? TAKEN : status === 0 ? NOT_SENT : answer.responseText.trim();\n    nameField.focus();",
+        // A redraw held for the pending step runs once it is gone.
+        "    nameSaid.textContent = \"\";\n    if (waiting) {\n      waiting = false;\n      redraw();\n    }\n    return true;",
         // One piece in hand: a pick lets the last go, and a piece picked
         // again is let go.
         "    stopEditing();\n    letGo();\n    const words = piece.textContent.trim();",
@@ -768,7 +1064,7 @@ fn the_boards_gestures_keep_apart() {
         "take(page, classesBefore);",
         // A call picked with no step standing says to place one (the
         // operator's walk of 2026-12-08).
-        "if (drawing.kind === \"call\" && !svg.querySelector(\"a.object\")) {\n      say(\"place a step first: a call runs from a step to the decoder\");",
+        "if (drawing.kind === \"call\" && !svg.querySelector(\"a.object[data-stands]\")) {\n      say(\"place a step first: a call runs from a step to the decoder\");",
     ] {
         assert!(BOARD_JS.contains(line), "{line}");
     }

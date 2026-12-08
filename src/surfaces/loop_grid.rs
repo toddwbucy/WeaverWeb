@@ -1,5 +1,5 @@
 //! conforms: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
-//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
+//! conforms: web-a-drawn-card-changes-on-its-contract-card
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-an-object-is-selected-by-its-query-member
 //! conforms: web-build-holds-the-loops-three-verbs-in-order
@@ -79,7 +79,8 @@
 //!
 //! **Assemble alone writes the loop here**: the page's other forms are
 //! Apply, which lays the saved head on the appliance, Reload, the strip's
-//! asks, a turn, the drawing form, and an object's Test and the drafts'
+//! asks, a turn, the name box, the plain form that places a step, a drawn
+//! card's next version, and an object's Test and the drafts'
 //! save, none of which writes the loop; no form posts the loop's text.
 //! Today's panes, where the wire file and Read back stand, are one plain
 //! link away at `loop_page::PANES_PATH`.
@@ -165,8 +166,13 @@ pub const PANEL_NONE: &str =
     "Select an object on the board or in the table to see its legs, hash, test and Python.";
 /// The panel where the query names no object of the board.
 pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.";
-/// **What the drawing form says**, for a person holding `operator`.
-pub const DRAW_SAID: &str = "Draw a step: its name and its symbol are enough. Its ends come from its wires unless you write them, and its legs can wait for its next version. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
+/// **What a drawn card's next version says** on its Contract card, for a
+/// person holding `operator` (#384, round 2): its symbol and its legs change,
+/// and its name never does.
+pub const NEXT_VERSION_SAID: &str = "Its symbol and its legs, each save its next version. Its name stays: a wrong name is a removal and a new step, which Undo brings back. Its ends are its wires.";
+/// **What the plain form that places a step says** (#384, round 2), shown
+/// only where no script runs.
+pub const PLACE_SAID: &str = "With no script, a step is placed by its name and its symbol: it takes its row on the board, dashed, with no code yet, and its ends are its wires.";
 /// What a drawn card's panel says of its code.
 /// **Why a drawn card's panel offers no drafts' save** where its card is
 /// not yet an object's (CodeRabbit on #370): its ends or legs are not drawn.
@@ -225,17 +231,12 @@ const SYMBOLS: [(&str, &str); 3] = [
     ("decision", "decision, a branch inside its Python"),
     ("in_out", "in or out"),
 ];
-/// The platform parts an end may name, beside the objects and drawn cards.
-/// **The tee replaces the trace** (child 8): a card's end names the tee
-/// where its step writes state; a card stored before naming `trace` reads
-/// back as it was and is drawn to the tee.
-const PARTS: [&str; 4] = ["gate", "decoder", "tee", "state"];
-
-/// **The form that saves a drawn card**: a new one, its name free and its
-/// version 0, or the next version of one, its name fixed.
+/// **The form that saves a drawn card's next version** on its Contract
+/// card (#384, round 2): its symbol and its legs, its name fixed, its
+/// written ends carried as they stand, since its ends are its wires and no
+/// field writes them.
 struct DrawForm {
     name: String,
-    fixed: bool,
     symbol: &'static str,
     from: String,
     to: String,
@@ -244,22 +245,9 @@ struct DrawForm {
 }
 
 impl DrawForm {
-    fn new() -> DrawForm {
-        DrawForm {
-            name: String::new(),
-            fixed: false,
-            symbol: "process",
-            from: String::new(),
-            to: String::new(),
-            legs: String::new(),
-            version: 0,
-        }
-    }
-
     fn of(sketch: &Sketch) -> DrawForm {
         DrawForm {
             name: sketch.name.clone(),
-            fixed: true,
             symbol: sketch.card.symbol.word(),
             from: sketch.card.from.clone(),
             to: sketch.card.to.clone(),
@@ -434,15 +422,11 @@ struct GridPage {
     panel: Option<Panel>,
     panel_said: &'static str,
     sketch_panel: Option<SketchPanel>,
-    /// The drawing form, where the person holds `operator` and either no
-    /// object is selected or a drawn card is.
+    /// **The selected drawn card's next version**, on its Contract card,
+    /// where the person holds `operator`.
     draw: Option<DrawForm>,
-    /// **The way to the drawing form with no script** (CodeRabbit on
-    /// #370): where the person holds `operator` and no form is shown, a
-    /// plain link to the page at `draw=new`, so a step is drawn by a link
-    /// as by a drop.
-    draw_href: Option<String>,
-    draw_said: &'static str,
+    next_version_said: &'static str,
+    place_said: &'static str,
     sketch_no_code: &'static str,
     /// What a step's panel says with no asks drawn, and what Contract says
     /// of code no step drew.
@@ -499,8 +483,6 @@ struct GridPage {
     proposal: Option<ProposalView>,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
-    /// What an end may name: the platform parts, the objects and the cards.
-    ends: Vec<String>,
     /// **The platform parts' links on the board** (Todd's walk of
     /// 2026-12-04): each a plain link carrying the query member `part`.
     parts: PartLinks,
@@ -533,6 +515,8 @@ struct GridPage {
     /// **The tee's wire to state drawn** from its card (child 3), where
     /// none stands, for an operator.
     tee_wire: bool,
+    /// Whether the tee's one wire stands, marked on its port.
+    tee_wired: bool,
     /// **The drawing's latest acts**, what, by whom and when, newest first.
     history: Vec<(String, String, String)>,
     /// Whether the person may undo: a person holding `operator`.
@@ -811,13 +795,6 @@ fn tab_of(query: Option<&str>) -> Option<&str> {
     query?
         .split('&')
         .find_map(|member| member.strip_prefix("strip="))
-}
-
-/// **Whether a drawing is in hand**: the query member `draw=new`, which the
-/// board's script reads after a drop or a pick in Pieces (the Planner's
-/// headless drive of 2026-12-08: no drawing form with nothing selected).
-fn drawing_of(query: Option<&str>) -> bool {
-    query.is_some_and(|q| q.split('&').any(|member| member == "draw=new"))
 }
 
 /// The `ob-` identity the query's `object` member names, if any.
@@ -1478,9 +1455,10 @@ pub(crate) async fn page(
     });
     // **The tee's wire to state** (child 3), drawn from the tee's card
     // where none stands, for a person holding `operator` alone.
-    let tee_wire = operator
-        && part == Some("tee")
-        && !drawing.wires.iter().any(|w| w.from == TEE && w.to == STATE);
+    // **Whether the tee's one wire stands** (CodeRabbit on #384), marked on
+    // its port so the board's script offers no second one.
+    let tee_wired = drawing.wires.iter().any(|w| w.from == TEE && w.to == STATE);
+    let tee_wire = operator && part == Some("tee") && !tee_wired;
     let panel_said = match (selected, &panel, &sketch_panel, wire_sel, &wire_panel) {
         (Some(_), None, None, _, _) | (_, _, _, Some(_), None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
@@ -1511,34 +1489,16 @@ pub(crate) async fn page(
         Some(_) => None,
         None => None,
     };
-    // **The drawing form**, a person holding `operator`'s alone: the next
-    // version of the selected drawn card, or a new one while a drawing is
-    // in hand (`draw=new`, after a drop or a pick), never with nothing
-    // selected and nothing in hand (Todd, through the Planner's headless
-    // drive of 2026-12-08). A selected piece of the platform shows its Contract card
-    // and facts alone (Todd's walk of main, 2026-12-08: "remove the draw
-    // card for now and show the contract"); a pick in Pieces reads the page
-    // with no selection for the form. Presentation alone: the save checks
-    // the grant again.
-    let draw = match (operator, selected, sketch, part) {
-        (true, _, Some(k), _) => Some(DrawForm::of(k)),
-        (true, None, None, None) if drawing_of(query.as_deref()) => Some(DrawForm::new()),
+    // **The selected drawn card's next version** (#384, round 2), a person
+    // holding `operator`'s alone, on its Contract card: its symbol and its
+    // legs. No form draws a new card in Contract: a step is placed on the
+    // board and named there, or by the plain form in Pieces with no script.
+    // `draw=new` is no query member any more and selects nothing, as any
+    // unknown member. Presentation alone: the save checks the grant again.
+    let draw = match (operator, sketch) {
+        (true, Some(k)) => Some(DrawForm::of(k)),
         _ => None,
     };
-    let draw_href = (operator && draw.is_none()).then(|| {
-        let joint = if pick_href.contains('?') { '&' } else { '?' };
-        format!("{pick_href}{joint}draw=new#draw")
-    });
-    let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
-    for name in shown
-        .iter()
-        .map(|(o, _, _, _)| &o.name)
-        .chain(sketches.iter().map(|k| &k.name))
-    {
-        if !ends.contains(name) {
-            ends.push(name.clone());
-        }
-    }
     let objects_said = match made {
         Made::Assembled => String::new(),
         Made::Text => SAVED_AS_TEXT.join(" "),
@@ -1666,9 +1626,9 @@ pub(crate) async fn page(
             Some(q) => super::columns::back_to(Some(&format!("{page_href}?{q}"))),
             None => page_href.clone(),
         },
-        draw_href,
         draw,
-        draw_said: DRAW_SAID,
+        next_version_said: NEXT_VERSION_SAID,
+        place_said: PLACE_SAID,
         sketch_no_code: SKETCH_NO_CODE,
         no_asks_said: NO_ASKS_SAID,
         no_step_said: crate::surfaces::loop_board::NO_STEP_SAID,
@@ -1680,7 +1640,6 @@ pub(crate) async fn page(
         proposal,
         symbols: &SYMBOLS,
         asks: ASKS.join(", "),
-        ends,
         parts: PartLinks::of(&pick_href, part),
         part_panel,
         harness_card,
@@ -1695,6 +1654,7 @@ pub(crate) async fn page(
         wire_panel,
         wire_change,
         tee_wire,
+        tee_wired,
         history,
         undo: operator,
     };

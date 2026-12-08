@@ -174,6 +174,7 @@ struct BoardAlone {
     undo_href: String,
     page_href: String,
     parts: crate::surfaces::loop_parts::PartLinks,
+    tee_wired: bool,
 }
 
 /// **An object with no passed test is drawn untested**: its link's class
@@ -211,6 +212,7 @@ fn an_untested_object_is_drawn_untested() {
         undo_href: "/p/undo".into(),
         page_href: "/p".into(),
         parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
+        tee_wired: false,
     }
     .render()
     .unwrap();
@@ -271,6 +273,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         undo_href: "/p/undo".into(),
         page_href: "/p".into(),
         parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
+        tee_wired: false,
     }
     .render()
     .unwrap();
@@ -536,8 +539,9 @@ async fn a_version_1_object_on_the_board_carries_the_mark_in_its_panel() {
 /// link away, where the wire file stands; and Run end to end is drawn
 /// disabled with its reason.
 ///
-/// The drawing form (act J3, child 1) stands beside them in each view for
-/// a person holding operator: it saves a drawn card, never the loop. With
+/// The name box over the board and the plain form in Pieces, shown only
+/// where no script runs (#384, round 2), stand beside them in each view for
+/// a person holding operator: each saves a drawn card, never the loop. With
 /// an object on the board (act J3, child 3), Assemble is the one form that
 /// writes the loop, and with the switch on and the object selected its
 /// Test and the drafts' save, which write an object, stand beside it; no
@@ -550,13 +554,12 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let Some(o) = rigged().await else {
         return;
     };
-    // A drawing in hand, so the drawing form stands (the Planner's headless
-    // drive of 2026-12-08).
-    let page = grid(&o, &o.ada_session, "?draw=new").await;
+    let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
     let actions = members(main, "<form ", "action=\"");
-    // **The drawing form** (act J3, child 1) stands beside Apply and Reload
-    // for a person holding operator: it saves a drawn card, never the loop.
+    // **The plain form in Pieces and the name box over the board** (#384,
+    // round 2) stand beside Apply and Reload for a person holding operator:
+    // each saves a drawn card, never the loop.
     let sketches = format!("/agents/{}/loop/sketches", o.karl);
     let install = format!("/agents/{}/loop/install", o.karl);
     // **Undo my last act** (the board as the business process, child 3)
@@ -571,12 +574,13 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         [
             columns,
             columns,
+            sketches.as_str(),
             install.as_str(),
             format!("/agents/{}/loop/reload", o.karl).as_str(),
+            sketches.as_str(),
             columns,
             columns,
-            undo.as_str(),
-            sketches.as_str()
+            undo.as_str()
         ],
         "{main}"
     );
@@ -635,7 +639,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let (_, _, page) = send_as(
         &app,
         "GET",
-        &format!("/agents/{}/loop?draw=new", o.karl),
+        &format!("/agents/{}/loop", o.karl),
         None,
         &o.ada_session,
     )
@@ -649,7 +653,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         format!("/admin/claude-code/memory/{}", o.karl),
     ];
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 10, "{main}");
+    assert_eq!(actions.len(), 11, "{main}");
     for action in actions {
         assert!(
             action == columns
@@ -696,8 +700,8 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        17,
-        "six columns' forms (Details' fold and open with an object selected), Assemble, Apply, Reload, the composer, the memory's read, Test, the save, two wires, the removal, the undo: {main}"
+        19,
+        "six columns' forms (Details' fold and open with an object selected), the plain form in Pieces, Assemble, Apply, Reload, the name box, the composer, the memory's read, Test, the save, two wires, the removal, the undo: {main}"
     );
     for action in &actions {
         assert!(
@@ -710,6 +714,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
                 || *action == wires
                 || *action == remove
                 || *action == undo
+                || *action == sketches
                 || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
@@ -738,9 +743,10 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     // **On Talk to the agent's tab**, with gate-con connected, the turn's
     // composer stands beside Build's three (act J4, child 2): a turn,
     // which writes no loop, and nothing else but Assemble, the object put
-    // above standing on the board, Apply, Reload and the drawing form.
+    // above standing on the board, Apply, Reload, the plain form in Pieces
+    // and the name box.
     let mut gate = crate::verbs_tests::dial_gate(&o).await;
-    let page = grid(&o, &o.ada_session, "?strip=talk&draw=new").await;
+    let page = grid(&o, &o.ada_session, "?strip=talk").await;
     let main = main_of(&page);
     let turn = format!("/agents/{}/turn", o.karl);
     assert_eq!(
@@ -748,14 +754,15 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         [
             columns,
             columns,
+            sketches.as_str(),
             assemble.as_str(),
             install.as_str(),
             reload.as_str(),
+            sketches.as_str(),
             turn.as_str(),
             columns,
             columns,
-            undo.as_str(),
-            sketches.as_str()
+            undo.as_str()
         ],
         "{main}"
     );
@@ -788,19 +795,22 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// move and the drawing's three** (act J3, child 2; the editor, child 4 of
 /// the board as the business process): it is served as a script under
 /// `script-src 'self'`; its one read is a GET of a page, sent with no
-/// method, body or form; its writes are two `htmx.ajax` posts: the move,
+/// method, body or form; its writes are three `htmx.ajax` posts: the move,
 /// posting the name and place to the address the drawing names for an
 /// operator alone, clamped to the board, then the board redrawn from a
-/// read; and the drawing's guarded write, which posts to the wire's, the
+/// read; the drawing's guarded write, which posts to the wire's, the
 /// removal's or the undo's address the drawing names and no other, then
-/// reads the selection and redraws; nothing in it stores, submits or opens
-/// another channel; it moves the drawing's viewBox; a selection a
-/// later click has passed changes nothing, a selection takes the panel and
-/// the drawing form together, and a click with a modifier, another button
+/// reads the selection and redraws; and the name box's (#384, round 2),
+/// which posts the box's form as its fields stand to the route that form
+/// names and no other; nothing in it stores, submits or opens another
+/// channel; it moves the drawing's viewBox; a selection a
+/// later click has passed changes nothing, a selection takes the panel
+/// with its Contract card, and a click with a modifier, another button
 /// or already taken keeps the browser's own way; and every hook it reads
 /// stands on the page: the view, the bar's three buttons, the zoom's
 /// readout, the selection, the objects table, and for an operator the
-/// move's address, the pieces to draw and the drawing's status line.
+/// move's address, the pieces to draw, the drawing's status line and the
+/// name box.
 ///
 /// Perturbations: send the selection as a POST, and the module writes
 /// three times; let the drawing's write send to any address, and its guard
@@ -809,7 +819,8 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// held object, the redraw a selection passed, the move not kept, the
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
 /// errors, the redraw waiting for a drag, the moves sent in turn, the place
-/// a second drag starts from), and its line is missing.
+/// a second drag starts from), and its line is missing; let the name box
+/// post anywhere but its form's route, and its guard is missing.
 #[tokio::test]
 async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
@@ -839,7 +850,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         module.contains("fetch(href, { credentials: \"same-origin\" })"),
         "{module}"
     );
-    assert_eq!(module.matches("POST").count(), 2, "{module}");
+    assert_eq!(module.matches("POST").count(), 3, "{module}");
     assert!(
         module.contains("await window.htmx.ajax(\"POST\", href, { values, swap: \"none\" });"),
         "{module}"
@@ -866,10 +877,25 @@ async fn the_board_scripts_one_write_is_a_move() {
         ),
         "{module}"
     );
+    // **The name box's write** (#384, round 2): its form's fields as they
+    // stand, to the route its form names alone.
+    assert!(
+        module.contains(
+            "      if (sketchesHref && sketchesHref === nameForm.getAttribute(\"action\")) {\n        await window.htmx.ajax(\"POST\", sketchesHref, { values, swap: \"none\" });"
+        ),
+        "{module}"
+    );
+    assert!(
+        module.contains(
+            "for (const input of nameForm.querySelectorAll(\"input[name]\")) values[input.name] = input.value;"
+        ),
+        "{module}"
+    );
     assert_eq!(
         module.matches("htmx").count(),
-        8,
-        "the three comments, the note, the two error events and the two calls: {module}"
+        12,
+        "the four comments, the note, the two error events, the name box's \
+         answer heard and dropped and the three calls: {module}"
     );
     for write in [
         "method",
@@ -897,7 +923,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     let karl: AgentId = o.karl.parse().unwrap();
     object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
     assembled(&o, "put_turn").await;
-    let page = grid(&o, &o.ada_session, "?draw=new").await;
+    let page = grid(&o, &o.ada_session, "").await;
     let main = main_of(&page);
     for hook in [
         "<div class=\"board-view\" tabindex=\"0\"",
@@ -912,10 +938,11 @@ async fn the_board_scripts_one_write_is_a_move() {
         "data-draw=\"process\"",
         "class=\"draw-said\"",
         "<form method=\"post\" action=\"",
+        "class=\"name-box\" hidden",
+        "<p class=\"name-said\" aria-live=\"polite\"></p>",
     ] {
         assert!(main.contains(hook), "{hook}: {main}");
     }
-    assert!(main.contains(" data-new>"), "the new card's form: {main}");
     // **The drawing's three writes' addresses** (child 4), each the route
     // its form in Contract posts to.
     for route in ["wires", "remove", "undo"] {
@@ -945,19 +972,15 @@ async fn the_board_scripts_one_write_is_a_move() {
         click_guard,
         // **The review of 2026-12-04**: a second touch while an object is
         // held makes a pinch, the object back and no move sent; a redraw a
-        // selection passed reads again; a move not kept is said; only the
-        // latest drawing's fill lands, Escape passing a fill in flight; a
-        // drawing's read keeps the strip's tab; a redraw takes the
-        // drawing's origin.
+        // selection passed reads again; a move not kept is said; Escape
+        // lets go of a piece in hand; a redraw takes the drawing's origin.
         "if (moving && event.pointerId !== moving.id) {",
         "held.set(id, { x: now.x, y: now.y, from: { x: now.x, y: now.y } });",
         "landed += 1;",
         "if (seen !== landed) {",
         "const NOT_KEPT = [\"htmx:responseError\", \"htmx:sendError\"];",
         "if (!kept) say(",
-        "if (mine !== filling) return;",
-        "if (event.key === \"Escape\" && (drawing || pending)) {",
-        "const plain = window.location.pathname + \"?draw=new\" + (talk ? \"&strip=talk\" : \"\");",
+        "if (event.key === \"Escape\" && drawing) {",
         "home.x = size.x;",
         "home.y = size.y;",
         // Its second pass: only the latest redraw lands, and only the
@@ -965,7 +988,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (mine !== drawn) return;",
         "if (mine === drawn) window.location.reload();",
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
-        "      if (moving || wiring) {\n        waiting = true;\n        return;\n      }",
+        "      if (moving || wiring || naming) {\n        waiting = true;\n        return;\n      }",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the
         // last has settled, so no move is dropped from the queue and each
@@ -995,7 +1018,9 @@ async fn the_board_scripts_one_write_is_a_move() {
         "svg.flow a.object",
         "\".board-bar .draw-said\"",
         "\"#pieces [data-draw]\"",
-        "\"#draw form[data-new]\"",
+        "\".board form.name-box\"",
+        "'input[name=\"name\"]'",
+        "\".name-said\"",
         "svg.flow [data-end]",
         "\".board-view svg.flow\"",
     ] {
@@ -1225,17 +1250,12 @@ async fn the_contract_card_names_each_contract_of_the_selected_piece() {
         card_of(&page).contains("<span class=\"pill\">the harness</span>"),
         "{page}"
     );
-    // **A selected fixture shows its contract, no standing drawing form**
-    // (Todd's walk of main, 2026-12-08): for an operator, the form for a
-    // new card stands with a drawing in hand and under no piece of the
-    // platform, even with one in hand. Perturbation: offer the form
-    // whatever the selection, and the gate's page holds it.
-    assert!(!page.contains("id=\"draw\""), "nothing in hand: {page}");
-    let page = grid(&o, &o.bea_session, "?draw=new").await;
-    assert!(page.contains("id=\"draw\""), "{page}");
+    // **A selected fixture shows its contract, and no drawing form**
+    // (Todd's walk of main, 2026-12-08; #384, round 2): no card's form
+    // stands in Contract under a piece of the platform.
     for part in crate::surfaces::loop_parts::SELECTABLE {
-        let page = grid(&o, &o.bea_session, &format!("?part={part}&draw=new")).await;
-        assert!(!page.contains("id=\"draw\""), "{part}: {page}");
+        let page = grid(&o, &o.bea_session, &format!("?part={part}")).await;
+        assert!(!page.contains("id=\"next-version\""), "{part}: {page}");
         assert!(page.contains("id=\"contract\""), "{part}: {page}");
     }
 }
@@ -1728,7 +1748,7 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
 /// harness's and the objects list under it, each row selecting its object,
 /// and no way back is drawn; with an object selected, Contract holds its
 /// card under a plain link to the page with no selection, the strip's tab
-/// kept, and not the list. The drawing form stands under either.
+/// kept, and not the list.
 ///
 /// Perturbations: put the panel back as an aside of its own, and a fourth
 /// side column is counted (a third with nothing selected); show the list under a selection, and the

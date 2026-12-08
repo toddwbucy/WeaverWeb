@@ -132,14 +132,32 @@
           five kinds of wire, each a button for an operator, marked while
           picked (`aria-pressed`); no fixed piece, no legend and no tool. A
           shape is placed by a click on it and then on the board, or by a
-          drag; a kind of wire by two clicks on the ends it lights. An
-          observer sees the pieces and no button. -#}
+          drag, and named in the box that opens beside it; a kind of wire by
+          two clicks on the ends it lights. An observer sees the pieces and
+          no button. -#}
       <label>shapes</label>
       <div class="loop-pieces">
         <div class="loop-piece"{% if place_href.is_some() %} data-draw="process" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
         <div class="loop-piece"{% if place_href.is_some() %} data-draw="decision" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
         <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
       </div>
+      {#- **A step placed with no script** (Spec 6.3; #384, round 2): its
+          name and its symbol alone, posted to the drawn card's route; it
+          takes its row on the board. Shown only where no script runs, so it
+          never stands as a card beside the board's own placing. -#}
+      {%- if place_href.is_some() %}
+      <noscript><form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field" id="place-step">
+        <p class="note read">{{ place_said }}</p>
+        <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
+        <fieldset><legend>Its symbol</legend>
+        {%- for (word, said) in symbols %}
+        <label><input type="radio" name="symbol" value="{{ word }}" required{% if loop.first %} checked{% endif %}> {{ said }}</label>
+        {%- endfor %}
+        </fieldset>
+        <input type="hidden" name="from" value=""><input type="hidden" name="to" value=""><input type="hidden" name="legs" value=""><input type="hidden" name="version" value="0">
+        <div class="row"><button type="submit" class="verb">Place the step</button></div>
+      </form></noscript>
+      {%- endif %}
       <label>wires</label>
       <div class="loop-pieces">
         <div class="loop-piece"{% if place_href.is_some() %} data-wire="flow" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="wire" d="M6 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>a flow</div>
@@ -180,13 +198,26 @@
 <div class="loop-gap gc" data-column="claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="strip" tabindex="0"></div>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
-    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag a step or a fixed piece to move it; pick a shape in Pieces and click the board to place it, or a kind of wire and click its two ends, lit{% endif %}</span>
+    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag a step or a fixed piece to move it; pick a shape in Pieces and click the board to place it and name it, or a kind of wire and click its two ends, lit{% endif %}</span>
     <span class="draw-said" aria-live="polite"></span>
     <span class="right"><button type="button" data-zoom="out">zoom out</button><span class="zoom">100%</span><button type="button" data-zoom="in">zoom in</button><button type="button" data-zoom="fit">fit</button></span>
   </div>
   <div class="board-view" tabindex="0" aria-label="The board's drawing">
 {% include "loop_board.html" %}
   </div>
+  {#- **The name box** (Spec 6.3; #384, round 2): a step dropped on the
+      board, or picked and clicked there, stands pending at its place, and
+      the board's script opens this form beside it, focused. Enter posts it
+      to the drawn card's route, its place with it; Escape, or the box left
+      empty, takes the pending shape away and writes nothing. Hidden with no
+      script, where the plain form in Pieces places a step. -#}
+  {%- if place_href.is_some() %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="name-box" hidden aria-label="The new step's name">
+    <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
+    <input type="hidden" name="symbol" value=""><input type="hidden" name="from" value=""><input type="hidden" name="to" value=""><input type="hidden" name="legs" value=""><input type="hidden" name="version" value="0"><input type="hidden" name="x" value=""><input type="hidden" name="y" value="">
+    <p class="name-said" aria-live="polite"></p>
+  </form>
+  {%- endif %}
   {#- **Claude Code's proposal** (child 7): drawn hatched over the board
       as its own, never the drawing; accepting writes the person's own
       acts, each naming the proposal. Plain forms, an operator's alone. -#}
@@ -312,8 +343,8 @@
     the board stands for it, and the objects list under it, a row selecting
     the thing; with something selected, that thing's one Contract card
     under a plain link back to the list, which names the page with no
-    selection. The drawing form stands under the list or a drawn card,
-    never under a fixed piece. The board's script replaces `#picked`
+    selection. No form for a new card stands here; a drawn card's next
+    version is a form on its own Contract card (#384, round 2). The board's script replaces `#picked`
     whole, so a selection through it swaps the list for the card. -#}
 <aside class="loop-contract" id="loop-contract" aria-label="Contract: the objects and the selection">
   <header class="column-head"><h2>Contract</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="contract"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Contract">Fold</button></form></header>
@@ -376,6 +407,26 @@
           <tr><td colspan="3" class="mono">{{ template_closes }}</td></tr>
         </tbody></table>
       <p class="note read">{{ template_said }}</p>
+      {%- endif %}
+      {#- **A drawn card's next version** (Spec 6.3; #384, round 2): its
+          symbol and its legs, for an operator, each save its own version of
+          the card; its name fixed, since no rename exists, and its written
+          ends carried as they stand, since its ends are its wires. -#}
+      {%- if let Some(d) = draw %}
+      <h3 id="next-version">Its next version</h3>
+      <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field">
+        <p class="note read">{{ next_version_said }}</p>
+        <input type="hidden" name="name" value="{{ d.name }}">
+        <fieldset><legend>Its symbol</legend>
+        {%- for (word, said) in symbols %}
+        <label><input type="radio" name="symbol" value="{{ word }}" required{% if d.symbol == *word %} checked{% endif %}> {{ said }}</label>
+        {%- endfor %}
+        </fieldset>
+        <label>Its legs, one a line, or none yet: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
+        <input type="hidden" name="from" value="{{ d.from }}"><input type="hidden" name="to" value="{{ d.to }}">
+        <input type="hidden" name="version" value="{{ d.version }}">
+        <div class="row"><button type="submit" class="verb primary">Save its next version</button></div>
+      </form>
       {%- endif %}
     </div>
   </details>
@@ -572,42 +623,6 @@
   {%- endif %}
   {%- if undo %}
   <form method="post" action="/agents/{{ agent_id }}/loop/undo" class="row body" id="undo"><button type="submit" class="verb">Undo my last act</button></form>
-  {%- endif %}
-  {#- **The drawing form** (Spec 6.3, act J3, child 1): a card saved before
-      any Python, for a person holding operator, the next version of the
-      selected drawn card or a new one where nothing is selected; a plain
-      form, answered 303 to the board with the new version selected. -#}
-  {%- if let Some(d) = draw %}
-  <details class="loop-box" open id="draw">
-    <summary>{% if d.fixed %}Its next version{% else %}Draw an object{% endif %} <span class="backing built">built</span></summary>
-    <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field body"{% if !d.fixed %} data-new{% endif %}>
-      <p class="note read">{{ draw_said }}</p>
-      {%- if d.fixed %}
-      <input type="hidden" name="name" value="{{ d.name }}">
-      {%- else %}
-      <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
-      {%- endif %}
-      <fieldset><legend>Its symbol</legend>
-      {%- for (word, said) in symbols %}
-      <label><input type="radio" name="symbol" value="{{ word }}" required{% if d.symbol == *word %} checked{% endif %}> {{ said }}</label>
-      {%- endfor %}
-      </fieldset>
-      <label>From, or empty for its wires <input type="text" name="from" class="mono" list="draw-ends" value="{{ d.from }}" maxlength="256" spellcheck="false" autocomplete="off"></label>
-      <label>To, or empty for its wires <input type="text" name="to" class="mono" list="draw-ends" value="{{ d.to }}" maxlength="256" spellcheck="false" autocomplete="off"></label>
-      <datalist id="draw-ends">{% for e in ends %}<option value="{{ e }}">{% endfor %}</datalist>
-      <label>Its legs, one a line, or none yet: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
-      <input type="hidden" name="version" value="{{ d.version }}">
-      {%- if !d.fixed %}
-      {#- **Its place**, empty unless the board's script fills it from a
-          symbol dropped on the board (child 4); with no script the card
-          takes its row. -#}
-      <input type="hidden" name="x" value=""><input type="hidden" name="y" value="">
-      {%- endif %}
-      <div class="row"><button type="submit" class="verb primary">Save the drawn card</button></div>
-    </form>
-  </details>
-  {%- else if let Some(href) = draw_href %}
-  <p class="row body" id="draw-link"><a href="{{ href }}">Draw a step</a></p>
   {%- endif %}
   </div>
   </div>

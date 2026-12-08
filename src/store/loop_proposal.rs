@@ -93,8 +93,23 @@ pub struct Proposed {
 /// object's rule and said once, its symbol one of the three, its place both
 /// coordinates or neither, each from 0 to [`PLACE_MOST`]; each wire's ends
 /// a wire's, different, and a step's end one of the proposal's steps; a
-/// label a way out's. Anything else is refused whole.
+/// label a way out's; no step named for a fixed piece and no wire at the
+/// tee. Anything else is refused whole. This is the rule for a new file.
 pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
+    parse_as(bytes, true)
+}
+
+/// **A kept proposal, read** (CodeRabbit on #384): the rule a file was
+/// kept under before a step named for a fixed piece and a wire at the tee
+/// were refused, so a proposal kept then still stands, is drawn and can be
+/// discarded. Accepting it refuses those pieces with their sentences
+/// ([`Store::act_on_proposal`]), never writing them.
+pub fn parse_kept(bytes: &[u8]) -> Result<Proposed, Refused> {
+    parse_as(bytes, false)
+}
+
+/// The proposal's rule, `fresh` for a new file.
+fn parse_as(bytes: &[u8], fresh: bool) -> Result<Proposed, Refused> {
     let no = |said: String| Err(Refused(said));
     if bytes.len() > PROPOSAL_MOST {
         return no(format!(
@@ -115,7 +130,11 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
     }
     let mut names: Vec<&str> = Vec::new();
     for s in &proposed.steps {
-        check_step_name(&s.name)?;
+        if fresh {
+            check_step_name(&s.name)?;
+        } else {
+            check_name(&s.name)?;
+        }
         if names.contains(&s.name.as_str()) {
             return no(format!("The proposal names the step {} twice.", s.name));
         }
@@ -146,7 +165,7 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
         check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
         // **No proposal wire at the tee** (Spec 2.16; CodeRabbit on #384):
         // the tee's one wire is the operator's to draw.
-        if w.from == TEE || w.to == TEE {
+        if fresh && (w.from == TEE || w.to == TEE) {
             return no(format!("Wire {n}: {PROPOSAL_NO_TEE}"));
         }
         for end in [&w.from, &w.to] {
@@ -294,7 +313,7 @@ impl Store {
         {
             return Ok(None);
         }
-        let proposed = parse(body.as_bytes())
+        let proposed = parse_kept(body.as_bytes())
             .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
         let mut accepted_steps = Vec::new();
         let mut accepted_wires = Vec::new();
@@ -397,7 +416,7 @@ impl Store {
             tx.rollback().await?;
             return Ok(ProposalActed::Stale);
         }
-        let proposed = parse(body.as_bytes())
+        let proposed = parse_kept(body.as_bytes())
             .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
         let mut written = 0usize;
         let mut left = Vec::new();
@@ -437,6 +456,13 @@ impl Store {
                 },
             };
             for s in steps {
+                // **A kept step named for a fixed piece is never written**
+                // (CodeRabbit on #384): it is left with its sentence, so one
+                // piece refuses and the whole writes the rest.
+                if let Err(Refused(said)) = check_step_name(&s.name) {
+                    left.push(said);
+                    continue;
+                }
                 let drawn: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2) \
                      OR EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2)",
@@ -487,6 +513,12 @@ impl Store {
                 }
             }
             for (n, w) in wires {
+                // **A kept wire at the tee is never written** (CodeRabbit on
+                // #384): the tee's one wire is the operator's to draw.
+                if w.from == TEE || w.to == TEE {
+                    left.push(format!("Wire {n}: {PROPOSAL_NO_TEE}"));
+                    continue;
+                }
                 let mut stands = true;
                 for end in [&w.from, &w.to] {
                     if is_fixed(end) {

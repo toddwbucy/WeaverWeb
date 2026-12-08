@@ -489,3 +489,86 @@ async fn accepting_writes_the_operators_acts_naming_the_proposal() {
     assert_eq!(wave, 0);
     assert!(s.standing_proposal(&p.karl).await.unwrap().is_none());
 }
+
+/// The older proposal kept as karl's latest on the turn of `sequence`,
+/// its identity answered.
+async fn keep_older(s: &crate::store::Store, karl: &AgentId, body: &str, sequence: i32) -> String {
+    sqlx::query(
+        "INSERT INTO loop_proposal (proposal_id, agent_id, turn_id, body, body_sha256) \
+         SELECT weaver_key('pd'), $1, turn_id, $2, encode(sha256(convert_to($2, 'UTF8')), 'hex') \
+         FROM claude_turn WHERE sequence = $3",
+    )
+    .bind(karl.as_str())
+    .bind(body)
+    .bind(sequence)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    sqlx::query_scalar("SELECT proposal_id FROM loop_proposal ORDER BY seq DESC LIMIT 1")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+}
+
+/// **A proposal kept before a step named for a fixed piece and a wire at
+/// the tee were refused still stands** (CodeRabbit on #384): read by the
+/// rule it was kept under, the Loop page draws it and a discard takes it;
+/// accepting its step named `tee` alone, or its wire at the tee alone, is
+/// refused with the piece's sentence and writes nothing; accepting the
+/// whole writes every other piece and leaves those two, each said.
+///
+/// Perturbations: read a kept proposal by the new file's rule, and the
+/// page answers 500; write a kept step named for a fixed piece, and a card
+/// named `tee` is drawn.
+#[tokio::test]
+async fn a_kept_proposal_of_the_older_rule_still_stands() {
+    let Some(p) = proposing(&[MALFORMED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    p.turn("Propose again.", 2).await;
+    let s = p.o.rig.store().clone();
+    let older = r#"{"steps":[{"name":"tee","symbol":"process"},{"name":"greet","symbol":"process"}],"wires":[{"from":"tee","to":"state"},{"from":"turn-in","to":"greet"}]}"#;
+    assert!(crate::store::loop_proposal::parse(older.as_bytes()).is_err());
+    let first = keep_older(&s, &p.karl, older, 1).await;
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains("id=\"proposal\""), "{page}");
+    let (status, body) = p.act(&p.o.bea_session, &first, "step:tee", "accept").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body, crate::store::loop_object::fixed_piece_name("tee"));
+    let (status, body) = p.act(&p.o.bea_session, &first, "wire:1", "accept").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body,
+        format!("Wire 1: {}", crate::store::loop_proposal::PROPOSAL_NO_TEE)
+    );
+    let (status, body) = p.act(&p.o.bea_session, &first, "all", "accept").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&crate::store::loop_object::fixed_piece_name("tee")),
+        "{body}"
+    );
+    let names: Vec<String> = s
+        .sketch_heads(&p.karl)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|k| k.name)
+        .collect();
+    assert_eq!(names, ["greet"]);
+    let tee_wires: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM loop_wire WHERE from_end = 'tee' OR to_end = 'tee'",
+    )
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(tee_wires, 0);
+
+    let second = keep_older(&s, &p.karl, older, 2).await;
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains("id=\"proposal\""), "{page}");
+    let (status, body) = p.act(&p.o.bea_session, &second, "all", "discard").await;
+    assert!(status.is_success(), "{status}: {body}");
+    let page = p.page(&p.o.bea_session).await;
+    assert!(!page.contains("id=\"proposal\""), "{page}");
+}

@@ -3,7 +3,7 @@
 //! **The contracts the board names** (Spec 6.3, the board as the agent's
 //! business process; the brief of 2026-12-08): each fixture and connector
 //! of the platform carries the WeaverAgent contracts that govern it, and
-//! the Contract card in Details says each one's document ID, status,
+//! its one Contract card says each one's document ID, status,
 //! version, what crosses it and where Weaver Web read it.
 //!
 //! **Read from copies Weaver Web carries**, taken byte for byte from
@@ -223,6 +223,10 @@ pub fn of_part(part: &str) -> Vec<&'static Contract> {
         ],
         "residency" => &["weaver-harness-spu-contract", "weaver-organ-channel"],
         "decoder" => &["weaver-harness-spu-decode-contract"],
+        "adapter" => &[
+            "weaver-harness-loop-contract",
+            "weaver-harness-spu-decode-contract",
+        ],
         "classify" => &["weaver-harness-spu-classify-contract"],
         "ste100" => &["weaver-harness-spu-ste100-contract"],
         "state" => &["weaver-harness-state-contract"],

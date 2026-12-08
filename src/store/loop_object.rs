@@ -204,6 +204,23 @@ impl Card {
         self.check_shape(false, true)
     }
 
+    /// **What a draft's card lacks to be an object's**, once its empty ends
+    /// are taken from its wires: its start, its end, a leg, each said; none
+    /// where it lacks nothing.
+    pub fn draft_lacks(&self) -> Vec<&'static str> {
+        let mut lacks = Vec::new();
+        if self.from.is_empty() {
+            lacks.push(LACKS_START);
+        }
+        if self.to.is_empty() {
+            lacks.push(LACKS_END);
+        }
+        if self.legs.is_empty() {
+            lacks.push(LACKS_LEG);
+        }
+        lacks
+    }
+
     /// **Whether the step draws no ends of its own**: both empty.
     pub fn no_ends(&self) -> bool {
         self.from.is_empty() && self.to.is_empty()
@@ -504,6 +521,102 @@ pub fn check_name(name: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **The fixed pieces' words** (CodeRabbit on #384, rounds 1 and 5), each
+/// a word the board or a wire reads as a fixed piece, so a step of one of
+/// these names would mean two things: a wire's end naming `state` or `tee`
+/// is that fixed piece, and one naming `spu` or `harness` is refused; an
+/// object's card end naming `gate`, `decoder` or `trace`, the card's older
+/// words, is drawn to the gate, the decoder's port and state, so a card
+/// whose end its wires take from a step of one of those names would meet
+/// the fixed piece and not the step. The gate's two ends as a wire writes
+/// them, `turn-in` and `turn-ends`, and the SPU's ports, `spu.decoder` and
+/// its siblings, fit no step's name by [`check_name`], so need no word
+/// here.
+pub const FIXED_PIECE_WORDS: [&str; 7] =
+    ["state", "tee", "spu", "harness", "gate", "decoder", "trace"];
+
+/// **A step's name as a save writes it**, a drawn card's, an object's or a
+/// proposal's step: an object's name by [`check_name`], and never one of
+/// [`FIXED_PIECE_WORDS`]. A step saved under one before this rule stays
+/// in the record: it may still be moved, removed and assembled, which
+/// check its name by [`check_name`] alone, and its Contract card and
+/// Claude Code's work list name it as a difference
+/// (`loop_diagram::asks_against_wires`).
+pub fn check_step_name(name: &str) -> Result<(), Refused> {
+    check_name(name)?;
+    if FIXED_PIECE_WORDS.contains(&name) {
+        return refused(fixed_piece_name(name));
+    }
+    Ok(())
+}
+
+/// **What a draft's card lacks**, each said (CodeRabbit on #384, round 3).
+pub const LACKS_START: &str =
+    "Its start: no flow wire runs into it, from turn in or a step; draw one.";
+pub const LACKS_END: &str =
+    "Its end: no flow wire runs out of it, to turn ends or a step; draw one.";
+pub const LACKS_LEG: &str = "A leg: draw at least one in its next version.";
+
+/// **Whether a draft's card takes the drafts' save** (CodeRabbit on
+/// #384, rounds 3 and 4; Spec 6.3), its empty ends already taken from its
+/// wires: the name by a step's rule first, then every part it lacks said
+/// together, then the whole card checked as an object's, [`CARD_MOST`]
+/// among it, so a card its wires make too long is refused as the person's
+/// input and never reaches the save's hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftHeld {
+    Takes,
+    /// Its start, its end or a leg, each said.
+    Lacks(Vec<&'static str>),
+    /// The first rule it fails, said.
+    Refused(String),
+}
+
+/// The draft's card read by [`DraftHeld`]'s order: `card` as the form or
+/// the step's card writes it, `filled` with each end it leaves empty taken
+/// from its wires. **An end taken from a step named for a fixed piece**
+/// (CodeRabbit on #384, round 5), a step kept from before the rule that
+/// refuses the name, is refused: the card would meet the fixed piece and
+/// not the step. An end the card writes itself is its own, read as before.
+pub fn draft_held(name: &str, card: &Card, filled: &Card) -> DraftHeld {
+    if let Err(Refused(said)) = check_step_name(name) {
+        return DraftHeld::Refused(said);
+    }
+    for (own, end, side) in [
+        (&card.from, &filled.from, "start"),
+        (&card.to, &filled.to, "end"),
+    ] {
+        if own.is_empty() && FIXED_PIECE_WORDS.contains(&end.as_str()) {
+            return DraftHeld::Refused(wired_end_fixed(side, end));
+        }
+    }
+    let card = filled;
+    let lacks = card.draft_lacks();
+    if !lacks.is_empty() {
+        return DraftHeld::Lacks(lacks);
+    }
+    match card.check() {
+        Ok(()) => DraftHeld::Takes,
+        Err(Refused(said)) => DraftHeld::Refused(said),
+    }
+}
+
+/// **What a draft is told where its wires would take an end from a step
+/// named for a fixed piece** (CodeRabbit on #384, round 5).
+pub fn wired_end_fixed(side: &str, step: &str) -> String {
+    format!(
+        "Its {side} would be the step {step}, whose name is a fixed piece's word on the board, so the card would meet that piece and not the step; draw its {side} from another step."
+    )
+}
+
+/// **What a step named for a fixed piece is told**, at a save and as a
+/// difference.
+pub fn fixed_piece_name(name: &str) -> String {
+    format!(
+        "The name {name} is a fixed piece's word on the board, so no step is named so; name the step otherwise."
+    )
+}
+
 /// **The object's hash**: the SHA-256, lowercase hex, of the card's, the
 /// Python's and the test's digests, each followed by a line feed, in that
 /// order. The schema checks it.
@@ -539,7 +652,7 @@ impl NewObject<'_> {
     /// [`TEST_MOST`], neither empty, and a prompt digest, where given,
     /// 64 lowercase hex.
     pub fn check(&self) -> Result<String, Refused> {
-        check_name(self.name)?;
+        check_step_name(self.name)?;
         let card = self.card.text()?;
         if self.python.is_empty() {
             return refused("The object's Python is empty.");
@@ -1021,6 +1134,32 @@ impl Store {
         Ok((last, passed))
     }
 
+    /// **The version of a name whose test last passed** (Spec 6.3,
+    /// Details; the operator's walk 3 of 2026-12-08): among the agent's
+    /// versions of `name`, the one with the latest passed test, by the
+    /// test's time and then its ask, as [`Store::object_tested`] orders a
+    /// version's tests; none where no version of the name has passed.
+    pub async fn object_last_passed(
+        &self,
+        agent: &AgentId,
+        name: &str,
+    ) -> anyhow::Result<Option<LoopObject>> {
+        let row = sqlx::query(
+            "SELECT o.object_id, o.name, o.version, o.card, o.card_sha256, o.python, \
+             o.python_sha256, o.test, o.test_sha256, o.prompt_sha256, o.sha256, \
+             p.name AS saved_by, o.saved_at \
+             FROM loop_object o JOIN person p ON p.person_id = o.saved_by \
+             JOIN loop_object_test t ON t.object_id = o.object_id AND t.state = 'passed' \
+             WHERE o.agent_id = $1 AND o.name = $2 \
+             ORDER BY t.tested_at DESC, t.ask_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(object_of).transpose()
+    }
+
     /// **A person's save of an object** at the version of it they read (0
     /// for a new name): in one transaction under the identity exclusion
     /// held shared, the session and the `operator` grant re-checked, then
@@ -1343,6 +1482,53 @@ mod tests {
         for module in crate::claude::tester::FIXTURE_MODULES {
             assert!(RESERVED.contains(&module), "{module}");
         }
+    }
+
+    /// **A step is never named for a fixed piece** (CodeRabbit on #384): a
+    /// save of a drawn card, an object or a proposal's step named `state`,
+    /// `tee`, `spu` or `harness` is refused with its sentence, while the
+    /// name by an object's rule, which a move, a removal and an assembly
+    /// check, still admits it, so a step saved under one before stays in
+    /// reach to move, remove and rename; and it is named as a difference
+    /// against its wires.
+    ///
+    /// Perturbations: drop the fixed words from the step's rule, and a
+    /// drawn card named `state` is checked; name no difference, and the
+    /// step named `tee` agrees with its wires.
+    #[test]
+    fn a_step_is_never_named_for_a_fixed_piece() {
+        for word in FIXED_PIECE_WORDS {
+            assert_eq!(check_name(word), Ok(()), "{word} by an object's rule");
+            assert_eq!(
+                check_step_name(word),
+                Err(Refused(fixed_piece_name(word))),
+                "{word}"
+            );
+            let card = Card {
+                symbol: Symbol::Process,
+                from: "gate".to_owned(),
+                to: "gate".to_owned(),
+                legs: Vec::new(),
+            };
+            assert!(
+                crate::store::loop_sketch::checked(word, &card).is_err(),
+                "{word}"
+            );
+            assert_eq!(
+                crate::store::loop_diagram::asks_against_wires(word, &[], &[]),
+                vec![fixed_piece_name(word)],
+                "{word}"
+            );
+        }
+        // **The gate's two ends and the SPU's ports** fit no step's name
+        // by their shape (CodeRabbit on #384, round 5).
+        for word in ["turn-in", "turn-ends", "spu.decoder", "spu.adapter"] {
+            assert!(check_name(word).is_err(), "{word}");
+            assert!(check_step_name(word).is_err(), "{word}");
+        }
+        assert_eq!(check_step_name("keep_state"), Ok(()));
+        assert_eq!(check_step_name("gate_keeper"), Ok(()));
+        assert!(crate::store::loop_diagram::asks_against_wires("keep_state", &[], &[]).is_empty());
     }
 
     /// **The object's hash covers every part**: a change to a leg's keeps

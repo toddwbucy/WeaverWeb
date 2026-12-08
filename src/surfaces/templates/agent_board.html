@@ -16,6 +16,37 @@
       <div class="row"><button type="submit" class="verb">Save {{ d.name }}.py and test_{{ d.name }}.py as {{ d.name }}</button></div>
     </form>
 {% endmacro %}
+{#- **A piece's one Contract card** (Spec 6.3; the operator's walk 3 of
+    2026-12-08: "the gate card, the first part of it belongs with the
+    contract card and the second part of it we dont need"): each contract
+    governing it, by its document ID, its status and version, what crosses
+    it and where Weaver Web read it; then the piece's own facts, each label
+    beside its value and where it is read from under the value, a fact it
+    cannot know said so; no other box stands for it, and no move form, a
+    piece moving by its drag and the arrows. -#}
+{% macro part_card(pp) %}
+  <details class="loop-box" open id="contract">
+    <summary>Contract <span class="pill">{{ pp.name }}</span> <span class="pill">{{ pp.kind }} of the platform</span> <span class="backing built">built</span></summary>
+    <div class="body">
+      {%- for c in pp.contracts %}
+      <dl class="facts">
+        {%- for (what, value) in c %}
+        <dt>{{ what }}</dt><dd><span>{{ value }}</span></dd>
+        {%- endfor %}
+      </dl>
+      {%- endfor %}
+      <h3>What Weaver Web holds of it</h3>
+      <dl class="facts" id="part-facts">
+        {%- for f in pp.facts %}
+        <dt>{{ f.what }}</dt><dd>{% if f.known %}<span>{{ f.value }}</span>{% else %}<span class="note read">{{ f.value }}</span>{% endif %}<span class="from">read from {{ f.from }}</span></dd>
+        {%- endfor %}
+      </dl>
+      {%- if let Some((href, words)) = pp.link %}
+      <p><a href="{{ href }}">{{ words }}</a></p>
+      {%- endif %}
+    </div>
+  </details>
+{% endmacro %}
 {% block title %}the loop of {{ name }} - weaver-web{% endblock %}
 {% block head %}<link rel="stylesheet" href="/loop/columns.css">{% endblock %}
 {% block rail %}
@@ -35,8 +66,10 @@
 {% block body %}
 {#- **The Loop page in its grid** (Spec 6.3, act J2; the unified design's
     LoopWide of 2026-12-04): the head; the left column, the pieces, Build
-    (Assemble, Apply and Reload) and what was declared; the board with one
-    turn's timeline under it; Details, the objects and the selection; and
+    (Assemble, Apply and Reload) and what was declared; the board, nothing
+    under it but the strip at the laptop width (the One turn box left on the
+    operator's walk 3 of 2026-12-08); Contract, the objects and the
+    selection; Details, what is set on the selection (the same walk); and
     the Claude column. Assemble alone writes the loop, and
     today's panes are one plain link away. No inline script: `board.js`
     pans, zooms, selects and moves. -#}
@@ -57,8 +90,8 @@
   <span class="note read" id="run-why">{{ run_why }}</span>
 </header>
 {#- **The rails** (the unified design's child 3; Todd's walk of 2026-12-04,
-    "the columns themselves are supposed to fold"): each side column, Build
-    and Details, folded or drawn as its rail by the page's
+    "the columns themselves are supposed to fold"): each side column, Build,
+    Contract and Details, folded or drawn as its rail by the page's
     width, is a 44px rail the column's height: the word open, a count, the
     column's name. A folded column's rail opens it by a plain form; a rail
     drawn by width opens its column over the board's edge, a checkbox in a
@@ -70,35 +103,68 @@
 <aside class="loop-left" id="loop-left" aria-label="Pieces, Build and what was declared">
   <header class="column-head"><h2>Build</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Build">Fold</button></form></header>
   <div class="column-body">
+  {#- **The column's order** (the operator's walk of 2026-12-08), top to
+      bottom: the Deployment record, the System prompt, Pieces, Build. -#}
+  <details class="loop-box" open id="deployment-record">
+    <summary>Deployment record <span class="backing built">built</span></summary>
+    {%- if record.is_empty() %}
+    <div class="body"><p class="note read">{{ record_said }}</p></div>
+    {%- else %}
+    <div class="body flush"><table><tbody>
+      {%- for row in record %}
+      <tr><th>{{ row.0 }}</th><td class="mono">{{ row.1 }}</td></tr>
+      {%- endfor %}
+    </tbody></table></div>
+    {%- endif %}
+  </details>
+  <details class="loop-box" open id="system-prompt">
+    <summary>System prompt <span class="backing built">built</span></summary>
+    {#- **The box and the save points** (Spec 6.3, 7.5), loaded through htmx
+        from their own address, each read asked there; with no script, the
+        link draws them on a page of their own. -#}
+    <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/loop/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/loop/prompt">{{ prompt_said }}</a></p></div>
+  </details>
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>
     <div class="body">
-      <label>the loop's symbols</label>
+      {#- **Pieces holds only what the operator builds** (Spec 6.3; the
+          operator's walk 3 of 2026-12-08): the loop's three shapes and the
+          five kinds of wire, each a button for an operator, marked while
+          picked (`aria-pressed`); no fixed piece, no legend and no tool. A
+          shape is placed by a click on it and then on the board, or by a
+          drag, and named in the box that opens beside it; a kind of wire by
+          two clicks on the ends it lights. An observer sees the pieces and
+          no button. -#}
+      <label>shapes</label>
       <div class="loop-pieces">
-        <div class="loop-piece"{% if place_href.is_some() %} data-draw="process" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
-        <div class="loop-piece"{% if place_href.is_some() %} data-draw="decision" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
-        <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="process" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="symbol" x="12" y="10" width="48" height="20"/></svg>process</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="decision" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="36,6 60,20 36,34 12,20"/></svg>decision</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
       </div>
-      {#- **The platform, a legend** (walk 2 of the look, 2026-12-07): drawn
-          on the board as WeaverAgent builds it, so nobody adds or removes a
-          fixture; an operator may move one on the board as a step is moved,
-          its place layout alone (child 8). The pieces hold the loop's
-          symbols alone. -#}
-      <label>the platform, drawn as built</label>
+      {#- **A step placed with no script** (Spec 6.3; #384, round 2): its
+          name and its symbol alone, posted to the drawn card's route; it
+          takes its row on the board. Shown only where no script runs, so it
+          never stands as a card beside the board's own placing. -#}
+      {%- if place_href.is_some() %}
+      <noscript><form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field" id="place-step">
+        <p class="note read">{{ place_said }}</p>
+        <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
+        <fieldset><legend>Its symbol</legend>
+        {%- for (word, said) in symbols %}
+        <label><input type="radio" name="symbol" value="{{ word }}" required{% if loop.first %} checked{% endif %}> {{ said }}</label>
+        {%- endfor %}
+        </fieldset>
+        <input type="hidden" name="from" value=""><input type="hidden" name="to" value=""><input type="hidden" name="legs" value=""><input type="hidden" name="version" value="0">
+        <div class="row"><button type="submit" class="verb">Place the step</button></div>
+      </form></noscript>
+      {%- endif %}
+      <label>wires</label>
       <div class="loop-pieces">
-        <div class="loop-piece kind-route"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="harness-band" x="28" y="4" width="16" height="32"/></svg>harness</div>
-        <div class="loop-piece kind-service"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><rect class="connector" x="10" y="12" width="24" height="7"/><rect class="connector" x="10" y="22" width="24" height="7"/></svg>SPU</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="tee" x="20" y="10" width="32" height="20"/></svg>tee</div>
-        <div class="loop-piece kind-data"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state</div>
-      </div>
-      {#- **The lines, each beside its word** (the look of 2026-12-07): the
-          board's legend for the kind each line's colour carries. -#}
-      <label>lines</label>
-      <div class="loop-pieces">
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="leg" d="M6 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>an object's call</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness prompt" d="M6 20 H66"/></svg>prompt at load</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="leg writes" d="M6 20 H66"/></svg>a write, to the tee</div>
+        <div class="loop-piece"{% if place_href.is_some() %} data-wire="flow" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="wire" d="M6 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>a flow</div>
+        <div class="loop-piece kind-service"{% if place_href.is_some() %} data-wire="call" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="wire" d="M6 20 H44"/><path class="arrow" d="M44 15 L53 20 L44 25 z"/><rect class="connector" x="54" y="13" width="14" height="14"/></svg>a call</div>
+        <div class="loop-piece kind-data"{% if place_href.is_some() %} data-wire="write" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="wire" d="M4 20 H36"/><path class="arrow" d="M36 15 L45 20 L36 25 z"/><path class="state" d="M48 12 v16 a10 3 0 0 0 20 0 v-16 a10 3 0 0 0 -20 0 z"/><path class="state-rim" d="M48 12 a10 3 0 0 0 20 0"/></svg>a write</div>
+        <div class="loop-piece kind-data"{% if place_href.is_some() %} data-wire="read" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M4 12 v16 a10 3 0 0 0 20 0 v-16 a10 3 0 0 0 -20 0 z"/><path class="state-rim" d="M4 12 a10 3 0 0 0 20 0"/><path class="wire" d="M26 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>a read</div>
+        <div class="loop-piece kind-data"{% if place_href.is_some() %} data-wire="keeps" role="button" tabindex="0" aria-pressed="false"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="tee" x="4" y="13" width="16" height="14"/><path class="wire" d="M22 20 H36"/><path class="arrow" d="M36 15 L45 20 L36 25 z"/><path class="state" d="M48 12 v16 a10 3 0 0 0 20 0 v-16 a10 3 0 0 0 -20 0 z"/><path class="state-rim" d="M48 12 a10 3 0 0 0 20 0"/></svg>what the tee keeps</div>
       </div>
     </div>
   </details>
@@ -121,42 +187,37 @@
       </ol>
     </div>
   </details>
-  <details class="loop-box" open id="system-prompt">
-    <summary>System prompt <span class="backing built">built</span></summary>
-    {#- **The box and the save points** (Spec 6.3, 7.5), loaded through htmx
-        from their own address, each read asked there; with no script, the
-        link draws them on a page of their own. -#}
-    <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/loop/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/loop/prompt">{{ prompt_said }}</a></p></div>
-  </details>
-  <details class="loop-box" open id="deployment-record">
-    <summary>Deployment record <span class="backing built">built</span></summary>
-    {%- if record.is_empty() %}
-    <div class="body"><p class="note read">{{ record_said }}</p></div>
-    {%- else %}
-    <div class="body flush"><table><tbody>
-      {%- for row in record %}
-      <tr><th>{{ row.0 }}</th><td class="mono">{{ row.1 }}</td></tr>
-      {%- endfor %}
-    </tbody></table></div>
-    {%- endif %}
-  </details>
   </div>
 </aside>
 {#- **The gaps** (child 3): each resizes the column beside it, the board
     giving or taking the difference; `columns.js` drags them and moves them
     by the keys. With no script they stand still. -#}
 <div class="loop-gap gl" data-column="left" data-word="Resize Build" role="separator" aria-orientation="vertical" aria-label="Resize Build" aria-controls="loop-left" tabindex="0"></div>
-<div class="loop-gap gd" data-column="details" data-word="Resize Details" role="separator" aria-orientation="vertical" aria-label="Resize Details" aria-controls="loop-details" tabindex="0"></div>
+<div class="loop-gap gk" data-column="contract" data-word="Resize Contract" role="separator" aria-orientation="vertical" aria-label="Resize Contract" aria-controls="loop-contract" tabindex="0"></div>
+<div class="loop-gap gd" data-column="details" data-word="Resize Details" role="separator" aria-orientation="vertical" aria-label="Resize Details" aria-controls="loop-details" tabindex="0"{% if details_empty %} hidden{% endif %}></div>
 <div class="loop-gap gc" data-column="claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="strip" tabindex="0"></div>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
-    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag a step or a fixture to move it, or pick a flow symbol in Pieces and click its two ends to draw one{% endif %}</span>
+    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag a step or a fixed piece to move it; pick a shape in Pieces and click the board to place it and name it, or a kind of wire and click its two ends, lit{% endif %}</span>
     <span class="draw-said" aria-live="polite"></span>
     <span class="right"><button type="button" data-zoom="out">zoom out</button><span class="zoom">100%</span><button type="button" data-zoom="in">zoom in</button><button type="button" data-zoom="fit">fit</button></span>
   </div>
   <div class="board-view" tabindex="0" aria-label="The board's drawing">
 {% include "loop_board.html" %}
   </div>
+  {#- **The name box** (Spec 6.3; #384, round 2): a step dropped on the
+      board, or picked and clicked there, stands pending at its place, and
+      the board's script opens this form beside it, focused. Enter posts it
+      to the drawn card's route, its place with it; Escape, or the box left
+      empty, takes the pending shape away and writes nothing. Hidden with no
+      script, where the plain form in Pieces places a step. -#}
+  {%- if place_href.is_some() %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="name-box" hidden aria-label="The new step's name">
+    <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
+    <input type="hidden" name="symbol" value=""><input type="hidden" name="from" value=""><input type="hidden" name="to" value=""><input type="hidden" name="legs" value=""><input type="hidden" name="version" value="0"><input type="hidden" name="x" value=""><input type="hidden" name="y" value="">
+    <p class="name-said" aria-live="polite"></p>
+  </form>
+  {%- endif %}
   {#- **Claude Code's proposal** (child 7): drawn hatched over the board
       as its own, never the drawing; accepting writes the person's own
       acts, each naming the proposal. Plain forms, an operator's alone. -#}
@@ -174,27 +235,6 @@
     {%- endif %}
   </div>
   {%- endif %}
-</section>
-{#- **One turn on the trace, under the board** (Spec 6.3, act J5; the
-  unified design's LoopWide): the selected item's legs, else the
-  assembled loop's, between the turn's opening and its close, derived
-  from the cards; the board's script takes it with a selection. -#}
-<section class="loop-timeline" id="template" aria-label="One turn on the trace">
-  <header><h2>{{ template.heading }}</h2><span class="backing built">built</span></header>
-  <div class="body"><table>
-    <thead><tr>{% if template.whole %}<th>object</th>{% endif %}<th>leg</th><th>on the trace</th><th>keeps</th></tr></thead>
-    <tbody>
-      <tr><td colspan="{% if template.whole %}4{% else %}3{% endif %}" class="mono">{{ template_opens }}</td></tr>
-      {%- for step in template.steps %}
-      <tr>{% if template.whole %}<td class="mono">{% if let Some(o) = step.object %}{{ o }}{% endif %}</td>{% endif %}<td class="mono">{{ step.when }}: {{ step.ask }}</td><td>{{ step.events }}</td><td class="mono">{{ step.keeps }}</td></tr>
-      {%- endfor %}
-      <tr><td colspan="{% if template.whole %}4{% else %}3{% endif %}" class="mono">{{ template_closes }}</td></tr>
-    </tbody></table>
-  {%- if let Some(said) = template.said %}
-  <p class="note read body">{{ said }}</p>
-  {%- endif %}
-  <p class="note read body">{{ template_said }}</p>
-  </div>
 </section>
 {#- **The Claude column** (Spec 6.3, act J4; the unified design's
     LoopWide): at full height on a wide screen and the bottom strip on a
@@ -292,30 +332,27 @@
   {%- endif %}
   {%- endif %}
 </section>
-<div class="loop-rail details">
-  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Details, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Details</span></button></form>
-  <label class="rail-drawer"><input type="checkbox" aria-label="Open Details over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Details</span></label>
+<div class="loop-rail contract">
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="contract"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Contract, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Contract</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Contract over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Contract</span></label>
 </div>
-{#- **Details** (Todd's walk of 2026-12-07, "shouldnt those be a single
-    column/card/panel ... instead of two"): one panel for the objects and the
-    selection. With nothing selected its first card is the objects list, a
-    row selecting the thing; with something selected, that thing's card under
-    a plain link back to the list, which names the page with no selection.
-    The drawing form stands under the list or a drawn card, never under a
-    piece of the platform. The board's script replaces
-    `#picked` whole, so a selection through it swaps the list for the card. -#}
-<aside class="loop-details" id="loop-details" aria-label="Details: the objects and the selection">
-  <header class="column-head"><h2>Details</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Details">Fold</button></form></header>
+{#- **Contract** (Todd's walk of 2026-12-07, "shouldnt those be a single
+    column/card/panel ... instead of two"; named Contract since the
+    operator's walk 3 of 2026-12-08): one panel for the objects and the
+    selection. With nothing selected its first card is the harness's, since
+    the board stands for it, and the objects list under it, a row selecting
+    the thing; with something selected, that thing's one Contract card
+    under a plain link back to the list, which names the page with no
+    selection. No form for a new card stands here; a drawn card's next
+    version is a form on its own Contract card (#384, round 2). The board's script replaces `#picked`
+    whole, so a selection through it swaps the list for the card. -#}
+<aside class="loop-contract" id="loop-contract" aria-label="Contract: the objects and the selection">
+  <header class="column-head"><h2>Contract</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="contract"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Contract">Fold</button></form></header>
   <div class="column-body">
   <div id="picked" class="loop-picked">
   {%- if picked_any %}
   <p><a href="{{ all_href }}">All objects</a></p>
   {%- endif %}
-  {#- **A platform part's panel** (Todd's walks of 2026-12-04): each fact
-      Weaver Web holds of the part, its label beside its value and where it
-      is read from under the value, so no cell is squeezed to a few
-      characters a line; in a narrow panel each label stands over its
-      value. A fact it cannot know is said so. -#}
   {#- **A step's Contract card** (Spec 6.3, the board as the business
       process, child 6): above the step's own card, each ask on its legs
       with what answers it and the contract behind it, as the loop contract
@@ -354,48 +391,53 @@
         <dt>{{ what }}</dt><dd><span class="note read">{{ why }}</span></dd>
         {%- endfor %}
       </dl>
+      {#- **A step's turn** (Spec 6.3, act J5; on the step's Contract card
+          since the operator's walk 3 of 2026-12-08, where the One turn box
+          under the board left it): its legs between the turn's opening and
+          its close, derived from its card, a template and not a record. -#}
+      {%- if let Some(t) = template %}
+      <h3 id="turn">{{ t.heading }}</h3>
+      <table>
+        <thead><tr><th>leg</th><th>on the trace</th><th>keeps</th></tr></thead>
+        <tbody>
+          <tr><td colspan="3" class="mono">{{ template_opens }}</td></tr>
+          {%- for step in t.steps %}
+          <tr><td class="mono">{{ step.when }}: {{ step.ask }}</td><td>{{ step.events }}</td><td class="mono">{{ step.keeps }}</td></tr>
+          {%- endfor %}
+          <tr><td colspan="3" class="mono">{{ template_closes }}</td></tr>
+        </tbody></table>
+      <p class="note read">{{ template_said }}</p>
+      {%- endif %}
+      {#- **A drawn card's next version** (Spec 6.3; #384, round 2): its
+          symbol and its legs, for an operator, each save its own version of
+          the card; its name fixed, since no rename exists, and its written
+          ends carried as they stand, since its ends are its wires. -#}
+      {%- if let Some(d) = draw %}
+      <h3 id="next-version">Its next version</h3>
+      <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field">
+        <p class="note read">{{ next_version_said }}</p>
+        <input type="hidden" name="name" value="{{ d.name }}">
+        <fieldset><legend>Its symbol</legend>
+        {%- for (word, said) in symbols %}
+        <label><input type="radio" name="symbol" value="{{ word }}" required{% if d.symbol == *word %} checked{% endif %}> {{ said }}</label>
+        {%- endfor %}
+        </fieldset>
+        <label>Its legs, one a line, or none yet: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
+        <input type="hidden" name="from" value="{{ d.from }}"><input type="hidden" name="to" value="{{ d.to }}">
+        <input type="hidden" name="version" value="{{ d.version }}">
+        <div class="row"><button type="submit" class="verb primary">Save its next version</button></div>
+      </form>
+      {%- endif %}
     </div>
   </details>
   {%- endif %}
   {%- if let Some(pp) = part_panel %}
-  {#- **The Contract card** (walk 2 of the look, 2026-12-07): each contract
-      governing the selected fixture or connector, by its document ID, its
-      status and version, what crosses it and where Weaver Web read it. -#}
-  <details class="loop-box" open id="contract">
-    <summary>Contract <span class="pill">{{ pp.name }}</span></summary>
-    <div class="body">
-      {%- for c in pp.contracts %}
-      <dl class="facts">
-        {%- for (what, value) in c %}
-        <dt>{{ what }}</dt><dd><span>{{ value }}</span></dd>
-        {%- endfor %}
-      </dl>
-      {%- endfor %}
-    </div>
-  </details>
-  <details class="loop-box" open id="panel">
-    <summary>{{ pp.name }} <span class="pill">{{ pp.kind }} of the platform</span> <span class="backing built">built</span></summary>
-    <div class="body"><dl class="facts">
-      {%- for f in pp.facts %}
-      <dt>{{ f.what }}</dt><dd>{% if f.known %}<span>{{ f.value }}</span>{% else %}<span class="note read">{{ f.value }}</span>{% endif %}<span class="from">read from {{ f.from }}</span></dd>
-      {%- endfor %}
-    </dl>
-    {%- if let Some((href, words)) = pp.link %}
-    <p><a href="{{ href }}">{{ words }}</a></p>
-    {%- endif %}
-    {#- **Its move with no script** (CodeRabbit on #370): the place the
-        board's drag sends, as a plain form, for a person holding operator. -#}
-    {%- if let Some(m) = fixture_move %}{% if let Some(place) = place_href %}
-    <form method="post" action="{{ place }}" class="row" id="fixture-move">
-      <input type="hidden" name="fixture" value="{{ m.word }}">
-      <label>x <input type="text" name="x" class="mono" inputmode="numeric" pattern="[0-9]+" maxlength="4" value="{{ m.x }}" required aria-describedby="fixture-move-most"></label>
-      <label>y <input type="text" name="y" class="mono" inputmode="numeric" pattern="[0-9]+" maxlength="4" value="{{ m.y }}" required aria-describedby="fixture-move-most"></label>
-      <button type="submit" class="verb">Move it here</button>
-      <span class="note read" id="fixture-move-most">each from 0 to {{ m.most }}</span>
-    </form>
-    {%- endif %}{% endif %}
-    </div>
-  </details>
+  {%- call part_card(pp) %}
+  {#- **The tee's one wire** (the board as the harness, child 3), drawn
+      from its card where none stands, for an operator. -#}
+  {%- if tee_wire %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="row" id="tee-wire"><input type="hidden" name="from" value="tee"><input type="hidden" name="to" value="state"><input type="hidden" name="label" value=""><button type="submit" class="verb">Draw the tee's wire to state</button></form>
+  {%- endif %}
   {%- else if let Some(p) = panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>
@@ -430,6 +472,9 @@
     {%- call save_draft(d, agent_id, save_draft_said) %}
     {%- else if let Some(said) = p.save_said %}
     <p class="note read body">{{ said }}</p>
+    {%- for lack in p.lacks %}
+    <p class="note read body">{{ lack }}</p>
+    {%- endfor %}
     {%- endif %}
     </div>
   </details>
@@ -452,6 +497,9 @@
     {%- call save_draft(d, agent_id, save_draft_said) %}
     {%- else if let Some(said) = k.save_said %}
     <p class="note read body">{{ said }}</p>
+    {%- for lack in k.lacks %}
+    <p class="note read body">{{ lack }}</p>
+    {%- endfor %}
     {%- endif %}
     </div>
   </details>
@@ -459,10 +507,16 @@
       crosses and the contracts behind that. -#}
   {%- else if let Some(wc) = wire_panel %}
   <details class="loop-box" open id="contract">
-    <summary>Contract <span class="pill">wire</span></summary>
+    <summary>Contract <span class="pill">wire {{ wc.number }}</span></summary>
     <div class="body">
-      <p><span class="mono">{{ wc.from }} to {{ wc.to }}</span>{% if !wc.label.is_empty() %} <span class="pill">{{ wc.label }}</span>{% endif %} <span class="note read">drawn by {{ wc.by }}</span></p>
+      <p><span class="mono">wire {{ wc.number }}, from {{ wc.from }} to {{ wc.to }}</span>{% if !wc.label.is_empty() %} <span class="pill">{{ wc.label }}</span>{% endif %} <span class="note read">drawn by {{ wc.by }}</span></p>
+      {%- if let Some(r) = wc.replaced %}
+      <p class="note read">It replaced wire {{ r }}, whose end changed.</p>
+      {%- endif %}
       <p class="status">{{ wc.crosses }}</p>
+      {%- if !wc.keeps.is_empty() %}
+      <p class="mono">{{ wc.keeps }}</p>
+      {%- endif %}
       {%- for c in wc.contracts %}
       <dl class="facts">
         {%- for (what, value) in c %}
@@ -470,6 +524,18 @@
         {%- endfor %}
       </dl>
       {%- endfor %}
+      {#- **A changed end** (the board as the harness, child 3): the wire's
+          removal and a new wire with a new number, which names this one. -#}
+      {%- if let Some(c) = wire_change %}
+      <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="field">
+        <input type="hidden" name="replaces" value="{{ c.wire_id }}">
+        <label>From <select name="from">{% for (v, said) in c.from %}<option value="{{ v }}"{% if *v == c.at_from %} selected{% endif %}>{{ said }}</option>{% endfor %}</select></label>
+        <label>To <select name="to">{% for (v, said) in c.to %}<option value="{{ v }}"{% if *v == c.at_to %} selected{% endif %}>{{ said }}</option>{% endfor %}</select></label>
+        <label>Its way out's label, for a decision, or none <input type="text" name="label" value="{{ c.label }}" maxlength="32" spellcheck="false" autocomplete="off"></label>
+        <p class="note read">A changed end removes wire {{ c.number }} and draws a new wire with a new number.</p>
+        <div class="row"><button type="submit" class="verb">Change its ends</button></div>
+      </form>
+      {%- endif %}
     </div>
   </details>
   {%- else if picked_any %}
@@ -478,6 +544,9 @@
     <div class="body"><p class="note read">{{ panel_said }}</p></div>
   </details>
   {%- else %}
+  {%- if let Some(hc) = harness_card %}
+  {%- call part_card(hc) %}
+  {%- endif %}
   <details class="loop-box" open id="objects">
     <summary>Objects <span class="backing built">built</span></summary>
     <div class="body flush" id="object-table">
@@ -513,8 +582,16 @@
     {%- else %}
     <ul>
     {%- for x in w.wires %}
-      <li><a class="mono" href="{{ x.href }}">{{ x.from }} to {{ x.to }}</a>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
+      <li><a class="mono" href="{{ x.href }}">{{ x.said }}</a>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
       {%- if w.operator %}<form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="wire"><input type="hidden" name="target" value="{{ x.wire_id }}"><button type="submit" class="verb">Remove the wire</button></form>{% endif %}</li>
+    {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- if !w.removed_wires.is_empty() %}
+    <p class="note read">Removed, each number kept and undrawn:</p>
+    <ul>
+    {%- for r in w.removed_wires %}
+      <li class="mono">{{ r }}</li>
     {%- endfor %}
     </ul>
     {%- endif %}
@@ -525,7 +602,12 @@
       <label>Its way out's label, for a decision, or none <input type="text" name="label" maxlength="32" spellcheck="false" autocomplete="off"></label>
       <div class="row"><button type="submit" class="verb">Add the wire</button></div>
     </form>
-    <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="row"><input type="hidden" name="from" value="{{ w.turn_in }}"><input type="hidden" name="to" value="{{ w.name }}"><input type="hidden" name="label" value=""><button type="submit" class="verb">Wire turn in to {{ w.name }}</button></form>
+    <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="field">
+      <input type="hidden" name="to" value="{{ w.name }}">
+      <label>A wire to {{ w.name }} from <select name="from">{% for (v, said) in w.from %}<option value="{{ v }}">{{ said }}</option>{% endfor %}</select></label>
+      <input type="hidden" name="label" value="">
+      <div class="row"><button type="submit" class="verb">Wire it to {{ w.name }}</button></div>
+    </form>
     <form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="step"><input type="hidden" name="target" value="{{ w.name }}"><button type="submit" class="verb">Remove this step</button></form>
     {%- endif %}
     </div>
@@ -548,45 +630,73 @@
   {%- if undo %}
   <form method="post" action="/agents/{{ agent_id }}/loop/undo" class="row body" id="undo"><button type="submit" class="verb">Undo my last act</button></form>
   {%- endif %}
-  {#- **The drawing form** (Spec 6.3, act J3, child 1): a card saved before
-      any Python, for a person holding operator, the next version of the
-      selected drawn card or a new one where nothing is selected; a plain
-      form, answered 303 to the board with the new version selected. -#}
-  {%- if let Some(d) = draw %}
-  <details class="loop-box" open id="draw">
-    <summary>{% if d.fixed %}Its next version{% else %}Draw an object{% endif %} <span class="backing built">built</span></summary>
-    <form method="post" action="/agents/{{ agent_id }}/loop/sketches" class="field body"{% if !d.fixed %} data-new{% endif %}>
-      <p class="note read">{{ draw_said }}</p>
-      {%- if d.fixed %}
-      <input type="hidden" name="name" value="{{ d.name }}">
-      {%- else %}
-      <label>Its name, its function's in Python <input type="text" name="name" class="mono" required maxlength="64" spellcheck="false" autocomplete="off"></label>
-      {%- endif %}
-      <fieldset><legend>Its symbol</legend>
-      {%- for (word, said) in symbols %}
-      <label><input type="radio" name="symbol" value="{{ word }}" required{% if d.symbol == *word %} checked{% endif %}> {{ said }}</label>
-      {%- endfor %}
-      </fieldset>
-      <label>From, or empty for its wires <input type="text" name="from" class="mono" list="draw-ends" value="{{ d.from }}" maxlength="256" spellcheck="false" autocomplete="off"></label>
-      <label>To, or empty for its wires <input type="text" name="to" class="mono" list="draw-ends" value="{{ d.to }}" maxlength="256" spellcheck="false" autocomplete="off"></label>
-      <datalist id="draw-ends">{% for e in ends %}<option value="{{ e }}">{% endfor %}</datalist>
-      <label>Its legs, one a line, or none yet: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
-      <input type="hidden" name="version" value="{{ d.version }}">
-      {%- if !d.fixed %}
-      {#- **Its place**, empty unless the board's script fills it from a
-          symbol dropped on the board (child 4); with no script the card
-          takes its row. -#}
-      <input type="hidden" name="x" value=""><input type="hidden" name="y" value="">
-      {%- endif %}
-      <div class="row"><button type="submit" class="verb primary">Save the drawn card</button></div>
-    </form>
-  </details>
-  {%- else if let Some(href) = draw_href %}
-  <p class="row body" id="draw-link"><a href="{{ href }}">Draw a step</a></p>
-  {%- endif %}
   </div>
   </div>
 </aside>
+{#- **Details** (Spec 6.3; the operator's walk 3 of 2026-12-08, "this is
+    why the columns are foldable and resizeable"): what is set on the
+    selection, read only. A saved object's script, the head's Python and
+    test and the version whose test last passed where that is another; the
+    tee's and state's election as declared, with the line that how their
+    schema is set is under decision. Nothing is staged here: no form but
+    the column's own fold (the Planner's hold of 2026-12-08). With nothing
+    to set the column is its rail alone, saying so, with no open form and
+    no drawer, whatever the browser keeps. -#}
+<div class="loop-rail details">
+  {%- if details_empty %}
+  <div class="rail-empty" role="note" aria-label="Details: {{ nothing_to_set }}"><span class="name">Details</span><span class="name said">{{ nothing_to_set }}</span></div>
+  {%- else %}
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Details"><span class="op">open</span><span class="name">Details</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Details over the board"><span class="op">open</span><span class="name">Details</span></label>
+  {%- endif %}
+</div>
+{%- if !details_empty %}
+<aside class="loop-details" id="loop-details" aria-label="Details: what is set on the selection">
+  <header class="column-head"><h2>Details</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Details">Fold</button></form></header>
+  <div class="column-body">
+  {%- if let Some(e) = details_election %}
+  <details class="loop-box" open id="election">
+    <summary>State election <span class="pill">{{ e.piece }}</span></summary>
+    <div class="body flush"><table><tbody>
+      {%- if let Some(said) = e.said %}
+      <tr><th>election</th><td>{{ said }}</td></tr>
+      {%- else %}
+      <tr><th>all_kinds</th><td class="mono">{{ e.all_kinds }}</td></tr>
+      {%- for (kind, paths) in e.kinds %}
+      <tr><th class="mono">{{ kind }}</th><td class="mono">{{ paths }}</td></tr>
+      {%- endfor %}
+      {%- endif %}
+      <tr><th>read from</th><td>{{ e.from }}</td></tr>
+    </tbody></table>
+    <p class="note read body">{{ under_decision }}</p>
+    <p class="note read body">{{ decision_whose }}</p>
+    </div>
+  </details>
+  {%- else if let Some(sc) = details_script %}
+  <details class="loop-box" open id="script">
+    <summary>Script <span class="pill">{{ sc.name }}</span> <span class="pill">version {{ sc.head.version }}, the head</span></summary>
+    <div class="body">
+      <label>its Python, {{ sc.head.object_id }}</label>
+<pre class="raw">{{ sc.head.python }}</pre>
+      <label>its test</label>
+<pre class="raw">{{ sc.head.test }}</pre>
+    </div>
+  </details>
+  {%- if let Some(pv) = sc.passed %}
+  <details class="loop-box" open id="script-passed">
+    <summary>Script <span class="pill">{{ sc.name }}</span> <span class="pill">version {{ pv.version }}, whose test last passed</span></summary>
+    <div class="body">
+      <label>its Python, {{ pv.object_id }}</label>
+<pre class="raw">{{ pv.python }}</pre>
+      <label>its test</label>
+<pre class="raw">{{ pv.test }}</pre>
+    </div>
+  </details>
+  {%- endif %}
+  {%- endif %}
+  </div>
+</aside>
+{%- endif %}
 </div>
 </div>
 </div>

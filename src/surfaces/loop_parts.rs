@@ -1,6 +1,7 @@
-//! conforms: web-a-staged-part-is-selected-by-its-query-member
-//! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
-//! conforms: web-the-tee-stands-between-the-harness-and-state
+//! conforms: web-a-fixed-piece-or-port-is-selected-by-its-query-member
+//! conforms: web-the-spus-ports-are-drawn-as-the-contracts-allow
+//! conforms: web-one-contract-card-holds-a-pieces-facts
+//! conforms: web-the-harness-card-stands-with-nothing-selected
 //!
 //! **The platform's panels** (Spec 6.3; Todd's walk
 //! of 2026-12-04, "when I click on the gate icon nothing is selected. I
@@ -11,8 +12,8 @@
 //! the board (the tee replacing the trace's line, child 8 of the board as
 //! the agent's business process, faithful to WeaverAgent's main at
 //! 28631568: every event goes on the trace, which the harness's card says), with no script, carrying the query member `part`, and
-//! Details then holds the part's Contract card (`surfaces::contracts`) and
-//! the facts Weaver Web has of it, each beside where it is read from. A
+//! the Contract column then holds the part's one card, its contracts
+//! (`surfaces::contracts`) and then the facts Weaver Web has of it, each beside where it is read from. A
 //! fact Weaver Web cannot know is said so, never guessed. Every read is
 //! the Loop page's own, under its one grant check; nothing here writes.
 
@@ -22,46 +23,39 @@ use crate::link::register::Agent;
 use crate::store::declarations::Saved;
 use crate::surfaces::reading::when;
 
-/// The platform's fixtures and connectors a selection may name, in the
-/// board's order.
-pub const SELECTABLE: [&str; 9] = [
-    "gate",
-    "harness",
-    "spu",
-    "residency",
-    "decoder",
-    "classify",
-    "ste100",
-    "tee",
-    "state",
+/// **The fixed pieces and ports a selection may name**, in the board's
+/// order (the board as the harness): the gate, the SPU and its ports (the
+/// decoder's, an adapter's and STE100's), the tee and state. A word this
+/// board does not draw, the harness's or an old connector's among them,
+/// selects nothing.
+pub const SELECTABLE: [&str; 7] = [
+    "gate", "spu", "decoder", "adapter", "ste100", "tee", "state",
 ];
 
-/// **A fixture or connector in words**, as its link and its card say it.
+/// **A fixed piece or port in words**, as its link and its card say it.
 pub fn part_said(part: &str) -> &'static str {
     match part {
         "gate" => "the gate",
         "harness" => "the harness",
         "spu" => "the SPU",
-        "residency" => "the SPU's residency connector",
-        "decoder" => "the SPU's decoder connector",
-        "classify" => "the SPU's classify connector",
-        "ste100" => "the SPU's STE100 connector",
+        "decoder" => "the SPU's decoder port",
+        "adapter" => "an adapter's port on the SPU",
+        "ste100" => "the SPU's STE100 port",
         "state" => "the state member",
         "tee" => "the tee",
         _ => "a part",
     }
 }
 
-/// **What kind of platform piece a part is**: a connector of the SPU, else
-/// a fixture.
+/// **What kind of piece a part is**: a port of the SPU, else a fixture.
 pub fn part_kind(part: &str) -> &'static str {
     match part {
-        "residency" | "decoder" | "classify" | "ste100" => "connector",
+        "decoder" | "adapter" | "ste100" => "port",
         _ => "fixture",
     }
 }
 
-/// **The platform part the query's `part` member names**: exactly one of
+/// **The piece or port the query's `part` member names**: exactly one of
 /// [`SELECTABLE`], else none.
 pub fn part_of(query: Option<&str>) -> Option<&'static str> {
     let named = query?
@@ -78,7 +72,7 @@ pub fn part_href(page: &str, part: &str) -> String {
     format!("{page}{join}part={part}#board")
 }
 
-/// **A platform part's link on the board**: its address, its class
+/// **A fixed piece's or port's link on the board**: its address, its class
 /// (`staged`, and `selected` where it is the one selected) and its label.
 pub struct PartLink {
     pub href: String,
@@ -86,27 +80,24 @@ pub struct PartLink {
     pub aria: String,
 }
 
-/// **The platform's links**, in the board's order.
+/// **The fixed pieces' and ports' links**, in the board's order.
 pub struct PartLinks {
     pub gate: PartLink,
-    pub harness: PartLink,
     pub spu: PartLink,
-    pub residency: PartLink,
     pub decoder: PartLink,
-    pub classify: PartLink,
+    pub adapter: PartLink,
     pub ste100: PartLink,
     pub tee: PartLink,
     pub state: PartLink,
 }
 
 impl PartLinks {
-    /// **A connector's link**, by its `part` word; the SPU's own link for
-    /// a word that names no connector.
-    pub fn connector(&self, part: &str) -> &PartLink {
+    /// **A port's link**, by its `part` word; the SPU's own link for a
+    /// word that names no port.
+    pub fn port(&self, part: &str) -> &PartLink {
         match part {
-            "residency" => &self.residency,
             "decoder" => &self.decoder,
-            "classify" => &self.classify,
+            "adapter" => &self.adapter,
             "ste100" => &self.ste100,
             _ => &self.spu,
         }
@@ -130,11 +121,9 @@ impl PartLinks {
         };
         PartLinks {
             gate: link("gate"),
-            harness: link("harness"),
             spu: link("spu"),
-            residency: link("residency"),
             decoder: link("decoder"),
-            classify: link("classify"),
+            adapter: link("adapter"),
             ste100: link("ste100"),
             tee: link("tee"),
             state: link("state"),
@@ -190,7 +179,7 @@ impl PartPanel {
 }
 
 /// What the harness is.
-pub const HARNESS_IS: &str = "the hub: the gate, the SPU and the tee before the state member each meet the harness alone, and no line joins two of them";
+pub const HARNESS_IS: &str = "the board itself: the loop is the harness's business logic, drawn as steps and wires, and the gate, the SPU, the tee and state are its fixed pieces";
 /// **The trace, in the harness's one line** (child 8): no line of its own
 /// on the board, since every event goes on it.
 pub const HARNESS_TRACE: &str =
@@ -209,14 +198,9 @@ pub const SPU_IS_FROM: &str = "WeaverAgent's weaver-spu crate at 28631568, in wo
 pub const SEAM_UNKNOWN: &str = "Weaver Web cannot know it: admin's show names no seams and no contract versions, and no door carries them to this server.";
 /// Where that is said from.
 pub const SEAM_UNKNOWN_FROM: &str = "not read: no door carries it";
-/// What residency does.
-pub const RESIDENCY_DOES: &str = "admits the model and releases it, on the SPU's organ channel";
 /// What the decoder does.
 pub const DECODER_DOES: &str =
     "generates: the loop's decode and flush asks are answered through it, by the harness";
-/// Whether the loop may ask classify.
-pub const CLASSIFY_ASKED: &str =
-    "no: classify and score are the harness's own, and an ask naming one is a break";
 /// Where that is read from.
 pub const CLASSIFY_ASKED_FROM: &str = "weaver-harness-loop-contract section 2.3, the copy carried";
 /// **Whether STE100 runs**: nothing launches it today.
@@ -227,10 +211,24 @@ pub const STE100_RUNS_FROM: &str =
 /// Whether the loop may ask STE100.
 pub const STE100_ASKED: &str = "no: the loop contract's eleven asks hold none for it";
 
-/// **The harness's panel**: what it is, that every event goes on the
-/// trace (with the trace's door and its live view, which the trace's own
-/// part carried before child 8), the loop's asks, the loop contract this
-/// build writes against, and the runner's version said as unknown.
+/// **The prompt at load**: seated by the harness when the agent loads.
+pub const PROMPT_AT_LOAD: &str =
+    "seated at load: the system prompt is read in Build's System prompt box, from the agent";
+/// **Residency**, on the harness's card since the board stands for it.
+pub const RESIDENCY_AT_LOAD: &str = "the harness admits the model at the load's enter and releases it at its leave, on the SPU's organ channel; never a step's call";
+/// Where that is read from.
+pub const RESIDENCY_FROM: &str = "weaver-harness-spu-contract section 2, the copy carried";
+/// **The harness's own classifier scoring**.
+pub const CLASSIFIER_SCORING: &str =
+    "the harness's own: it opens classify and score for itself, and no ask of the loop names them";
+
+/// **The harness's card**, Contract's first with nothing selected (the
+/// operator's walk 3 of 2026-12-08: the board stands for the harness):
+/// what it is, that every event goes on the trace (with the trace's door
+/// and its live view), the loop's asks, the loop contract this build
+/// writes against, the runner's version said as unknown, the prompt
+/// seated at load, residency's admit and release, and its own classifier
+/// scoring.
 pub fn harness_panel(row: &Agent) -> PartPanel {
     PartPanel::of(
         "harness",
@@ -251,6 +249,13 @@ pub fn harness_panel(row: &Agent) -> PartPanel {
                 from: RUNNER_FROM.to_owned(),
                 known: false,
             },
+            fact("the prompt at load", PROMPT_AT_LOAD, PROMPT_FROM),
+            fact("residency", RESIDENCY_AT_LOAD, RESIDENCY_FROM),
+            fact(
+                "classifier scoring",
+                CLASSIFIER_SCORING,
+                CLASSIFY_ASKED_FROM,
+            ),
         ],
         Some((
             format!("/agents/{}/trace", row.agent_id.as_str()),
@@ -294,30 +299,6 @@ pub fn spu_panel(record: &[(&'static str, String)], record_said: &str) -> PartPa
     )
 }
 
-/// **The residency connector's panel.**
-pub fn residency_panel() -> PartPanel {
-    PartPanel::of(
-        "residency",
-        vec![
-            fact("what it does", RESIDENCY_DOES, SPU_IS_FROM),
-            seam_unknown(),
-        ],
-        None,
-    )
-}
-
-/// **The classify connector's panel**: the harness's own.
-pub fn classify_panel() -> PartPanel {
-    PartPanel::of(
-        "classify",
-        vec![
-            fact("may the loop ask it", CLASSIFY_ASKED, CLASSIFY_ASKED_FROM),
-            seam_unknown(),
-        ],
-        None,
-    )
-}
-
 /// **The STE100 connector's panel**: built, not launched.
 pub fn ste100_panel() -> PartPanel {
     PartPanel::of(
@@ -325,6 +306,31 @@ pub fn ste100_panel() -> PartPanel {
         vec![
             fact("does it run", STE100_RUNS, STE100_RUNS_FROM),
             fact("may the loop ask it", STE100_ASKED, ASKS_FROM),
+        ],
+        None,
+    )
+}
+
+/// **What an adapter's port is** (the board as the harness).
+pub const ADAPTER_IS: &str =
+    "a LoRA adapter the declaration names on a model, drawn as a dashed port: not callable yet";
+/// **Whether the loop may name an adapter for a decode**, in the loop
+/// contract's words at its pin.
+pub const ADAPTER_ASKED: &str = "not yet: a decode naming an adapter is refused until per-decode selection lands, so a decode runs under the load's adapter, or the base where none is declared, and no wire ends on this port";
+/// Where the adapter's rule is read from.
+pub const ADAPTER_ASKED_FROM: &str =
+    "weaver-harness-loop-contract section 2.2, A step's adapter, the copy carried";
+/// Where the adapter's port is read from.
+pub const ADAPTER_IS_FROM: &str = "the declaration saved under this name, its models' adapters";
+
+/// **An adapter's port's panel** (the board as the harness): what it is
+/// and why no wire ends on it.
+pub fn adapter_panel() -> PartPanel {
+    PartPanel::of(
+        "adapter",
+        vec![
+            fact("what it is", ADAPTER_IS, ADAPTER_IS_FROM),
+            fact("may the loop ask it", ADAPTER_ASKED, ADAPTER_ASKED_FROM),
         ],
         None,
     )
@@ -373,7 +379,7 @@ pub const LOADED_NONE: &str = "not reported: no show has answered with the agent
 /// What a write carries across the tee.
 pub const TEE_WHOLE: &str = "a write's value crosses the tee whole, whatever the election";
 /// Where that is read from.
-pub const TEE_FROM: &str = "the state contract, in words";
+pub const TEE_FROM: &str = "weaver-harness-loop-contract section 2.2, the copy carried";
 /// Where the store and the election are read from.
 pub const DECLARED_FROM: &str = "the declaration saved under this name";
 /// What the state panel says where no declaration is saved under the name.
@@ -613,6 +619,7 @@ pub fn tee_panel(named: &anyhow::Result<Option<Saved>>) -> PartPanel {
         from: DECLARED_FROM.to_owned(),
         known: declared,
     });
+    facts.push(fact("what crosses the tee", TEE_WHOLE, TEE_FROM));
     facts.push(Fact {
         what: "what it does on the running agent",
         value: TEE_UNKNOWN.to_owned(),
@@ -642,8 +649,7 @@ mod tests {
     }
 
     /// **The SPU's panel says its seams are unknown** (Spec 6.3; CodeRabbit
-    /// on #370), with the model read and without it, as the residency and
-    /// classify connectors' panels do.
+    /// on #370), with the model read and without it.
     ///
     /// Perturbation: leave the seams out of the SPU's facts, and both
     /// readings are red.
@@ -660,16 +666,25 @@ mod tests {
             assert_eq!(seam.from, SEAM_UNKNOWN_FROM);
             assert!(panel.facts.iter().any(|f| f.what == "the model"));
         }
-        for panel in [residency_panel(), classify_panel()] {
-            assert!(panel.facts.iter().any(|f| f.value == SEAM_UNKNOWN));
-        }
     }
 
-    /// **A part is named by its query member, exactly**: one of the four
-    /// words, else none.
+    /// **A part is named by its query member, exactly**: one of the seven
+    /// words, the four fixed pieces and the three ports, else none; a word
+    /// the board as the harness no longer draws selects nothing.
+    ///
+    /// Perturbation: keep the nine words of the board before, and
+    /// `part=harness` selects the harness.
     #[test]
     fn the_query_names_its_part_exactly() {
         assert_eq!(part_of(None), None);
+        for word in [
+            "gate", "spu", "decoder", "adapter", "ste100", "tee", "state",
+        ] {
+            assert_eq!(part_of(Some(&format!("part={word}"))), Some(word));
+        }
+        for retired in ["harness", "residency", "classify"] {
+            assert_eq!(part_of(Some(&format!("part={retired}"))), None, "{retired}");
+        }
         assert_eq!(part_of(Some("part=gate")), Some("gate"));
         assert_eq!(part_of(Some("strip=talk&part=tee")), Some("tee"));
         assert_eq!(part_of(Some("part=trace")), None);

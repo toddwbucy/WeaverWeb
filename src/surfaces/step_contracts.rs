@@ -1,6 +1,7 @@
 //! conforms: web-a-steps-contract-card-names-each-ask-and-its-contract
 //! conforms: web-a-wires-contract-card-says-where-it-crosses
 //! conforms: web-the-contract-card-says-what-weaver-web-cannot-know
+//! conforms: web-a-cards-asks-and-its-wires-agree
 //!
 //! **The Contract card for a step and a wire** (Spec 6.3, the board as the
 //! agent's business process, child 6). A step's card names each of its
@@ -211,6 +212,25 @@ pub struct Laid<'a> {
     pub assembled: bool,
 }
 
+/// **What Weaver Web checked of a step's asks against its wires** (Spec
+/// 6.3, a card's asks and its wires agree; the board as the harness, child
+/// 6): each difference `loop_diagram::asks_against_wires` names, or that
+/// they agree.
+pub const WIRES_AGREE: &str = "its asks and its wires agree";
+
+/// **The check of a step's asks against its wires**, as its card holds it.
+pub fn wires_checked(differences: &[String]) -> Checked {
+    Checked {
+        what: WIRES_AGREE,
+        result: if differences.is_empty() {
+            "yes: each decode, write and read has its wire, and each call, write and read wire its ask".to_owned()
+        } else {
+            format!("no: {}", differences.join(" "))
+        },
+        ok: differences.is_empty(),
+    }
+}
+
 /// **A step's card** from its legs' asks, its code against the drawing,
 /// its test's words where it has code, and the laid loop.
 pub fn step_card(
@@ -324,47 +344,82 @@ pub const INSIDE_THE_LOOP: &str =
 pub const FROM_TURN_IN: &str = "the gate's side: a pass starts with the turn the gate opened, which reaches the loop as its pass";
 /// A wire to turn ends.
 pub const TO_TURN_ENDS: &str = "the gate's side: the pass ends with end or refuse, and the harness closes the turn the gate opened";
+/// A call, to the decoder's port.
+pub const A_CALL: &str =
+    "a call: the decoder's token seam, the decode ask of the loop contract's row 7";
+/// A write, to state.
+pub const A_WRITE: &str = "a write: the state member, the write ask; its value crosses the tee whole, whatever the election";
+/// A read, from state.
+pub const A_READ: &str = "a read: the state member, the read and recall asks";
+/// The tee's wire to state.
+pub const THE_TEE_KEEPS: &str =
+    "what the tee keeps: the trace's split toward state, by the agent's state election";
 
-/// **A wire's Contract card**: its ends, its way out's label, who drew it,
-/// where it crosses and the contracts behind that.
+/// **A wire's Contract card**: its number, its ends, its way out's label,
+/// who drew it, the number it replaced where a changed end made it, where
+/// it crosses and the contracts behind that, and on the tee's wire what it
+/// keeps.
 pub struct WireCard {
+    pub number: i32,
+    pub replaced: Option<i32>,
     pub from: String,
     pub to: String,
     pub label: String,
     pub by: String,
     pub crosses: &'static str,
+    /// What the tee keeps, on the tee's wire alone, else empty.
+    pub keeps: String,
     pub contracts: Vec<Vec<(&'static str, String)>>,
 }
 
-/// **A wire's card** from its two ends (`turn-in`, `turn-ends` or a step's
-/// name), its label and who drew it.
-pub fn wire_card(from: &str, to: &str, label: Option<&str>, by: &str) -> WireCard {
-    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, end_said};
-    let (crosses, ids): (&'static str, &[&str]) = if from == TURN_IN {
-        (
-            FROM_TURN_IN,
+/// **A wire's card** from the wire and what the tee keeps, in words (the
+/// agent's state election as declared, or the ruled default).
+pub fn wire_card(w: &crate::store::loop_diagram::Wire, tee_keeps: &str) -> WireCard {
+    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, WireKind, end_said, kind_of};
+    let gate: &[&str] = &[
+        "weaver-harness-gate-contract",
+        "weaver-harness-loop-contract",
+    ];
+    let (crosses, ids): (&'static str, &[&str]) = match kind_of(&w.from, &w.to) {
+        Ok(WireKind::Call) => (
+            A_CALL,
             &[
-                "weaver-harness-gate-contract",
+                "weaver-harness-spu-decode-contract",
                 "weaver-harness-loop-contract",
             ],
-        )
-    } else if to == TURN_ENDS {
-        (
-            TO_TURN_ENDS,
+        ),
+        Ok(WireKind::Write) => (
+            A_WRITE,
             &[
-                "weaver-harness-gate-contract",
+                "weaver-harness-state-contract",
                 "weaver-harness-loop-contract",
             ],
-        )
-    } else {
-        (INSIDE_THE_LOOP, &["weaver-harness-loop-contract"])
+        ),
+        Ok(WireKind::Read) => (
+            A_READ,
+            &[
+                "weaver-harness-state-contract",
+                "weaver-harness-loop-contract",
+            ],
+        ),
+        Ok(WireKind::Keeps) => (THE_TEE_KEEPS, &["weaver-harness-state-contract"]),
+        _ if w.from == TURN_IN => (FROM_TURN_IN, gate),
+        _ if w.to == TURN_ENDS => (TO_TURN_ENDS, gate),
+        _ => (INSIDE_THE_LOOP, &["weaver-harness-loop-contract"]),
     };
     WireCard {
-        from: end_said(from).to_owned(),
-        to: end_said(to).to_owned(),
-        label: label.unwrap_or("").to_owned(),
-        by: by.to_owned(),
+        number: w.number,
+        replaced: w.replaced,
+        from: end_said(&w.from).to_owned(),
+        to: end_said(&w.to).to_owned(),
+        label: w.label.clone().unwrap_or_default(),
+        by: w.saved_by.clone(),
         crosses,
+        keeps: if crosses == THE_TEE_KEEPS {
+            tee_keeps.to_owned()
+        } else {
+            String::new()
+        },
         contracts: lines_of(ids),
     }
 }
@@ -516,23 +571,54 @@ mod tests {
         assert!(card.checked[3].ok, "{}", card.checked[3].result);
     }
 
+    fn wire(n: i32, from: &str, to: &str, label: Option<&str>) -> crate::store::loop_diagram::Wire {
+        crate::store::loop_diagram::Wire {
+            wire_id: format!("bw-{n:016x}"),
+            number: n,
+            replaced: None,
+            from: from.into(),
+            to: to.into(),
+            label: label.map(Into::into),
+            saved_by: "pe-1".into(),
+        }
+    }
+
     /// **A wire says where it crosses** (Spec 6.3): between two steps it is
     /// inside the loop, under the loop contract alone; from turn in or to
-    /// turn ends it is the gate's side, with the harness-gate contract.
+    /// turn ends it is the gate's side, with the harness-gate contract; a
+    /// call the decoder's seam, a write and a read the state member, and
+    /// the tee's wire to state what it keeps (the board as the harness,
+    /// child 3), each headed by its number.
     ///
     /// Perturbation: give a wire between two steps the gate's contract,
     /// and it fails.
     #[test]
     fn a_wire_says_where_it_crosses() {
-        let inside = wire_card("check_room", "reply", Some("yes"), "pe-1");
+        let inside = wire_card(&wire(1, "check_room", "reply", Some("yes")), "keeps: x");
         assert_eq!(inside.crosses, INSIDE_THE_LOOP);
+        assert_eq!(inside.number, 1);
         assert_eq!(inside.contracts.len(), 1);
         assert_eq!(inside.contracts[0][0].1, "weaver-harness-loop-contract");
-        let start = wire_card("turn-in", "check_room", None, "pe-1");
+        let start = wire_card(&wire(2, "turn-in", "check_room", None), "keeps: x");
         assert_eq!(start.crosses, FROM_TURN_IN);
         assert_eq!(start.contracts[0][0].1, "weaver-harness-gate-contract");
-        let close = wire_card("reply", "turn-ends", None, "pe-1");
+        let close = wire_card(&wire(3, "reply", "turn-ends", None), "keeps: x");
         assert_eq!(close.crosses, TO_TURN_ENDS);
         assert_eq!(close.contracts[0][0].1, "weaver-harness-gate-contract");
+        let call = wire_card(&wire(4, "check_room", "spu.decoder", None), "keeps: x");
+        assert_eq!((call.crosses, call.to.as_str()), (A_CALL, "the decoder"));
+        assert_eq!(call.contracts[0][0].1, "weaver-harness-spu-decode-contract");
+        let write = wire_card(&wire(5, "check_room", "state", None), "keeps: x");
+        assert_eq!(write.crosses, A_WRITE);
+        assert!(write.crosses.contains("crosses the tee whole"));
+        assert_eq!(write.contracts[0][0].1, "weaver-harness-state-contract");
+        let read = wire_card(&wire(6, "state", "check_room", None), "keeps: x");
+        assert_eq!(read.crosses, A_READ);
+        let tee = wire_card(&wire(7, "tee", "state", None), "keeps: x");
+        assert_eq!(
+            (tee.crosses, tee.keeps.as_str()),
+            (THE_TEE_KEEPS, "keeps: x")
+        );
+        assert!(write.keeps.is_empty());
     }
 }

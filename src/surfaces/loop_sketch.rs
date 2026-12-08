@@ -36,7 +36,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
-use crate::store::loop_object::{Card, Symbol, check_name};
+use crate::store::loop_object::{Card, Symbol, check_step_name};
 use crate::store::loop_sketch::SketchSaved;
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
@@ -127,7 +127,7 @@ pub fn parse_sketch(body: &[u8]) -> Result<SketchForm, String> {
         }
         _ => return Err(NOT_THE_SKETCH_FORM.to_owned()),
     };
-    check_name(&name).map_err(|e| e.0)?;
+    check_step_name(&name).map_err(|e| e.0)?;
     let Some(symbol) = Symbol::of(&symbol) else {
         return Err("The symbol is not process, decision or in_out.".to_owned());
     };

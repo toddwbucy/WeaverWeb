@@ -1,5 +1,6 @@
 //! conforms: web-a-move-on-the-board-is-a-place-the-layout-takes
 //! conforms: web-a-fixture-is-moved-as-a-step-is
+//! conforms: web-a-fixed-piece-carries-no-move-form
 //!
 //! **A move on the Loop page's board** (Spec 6.3; act J3, child 2), against
 //! the real router with Claude Code's switch off: a move sent through htmx
@@ -260,18 +261,20 @@ fn fixture_tag<'p>(page: &'p str, word: &str) -> &'p str {
     &page[from..=to]
 }
 
-/// **A fixture is moved as a step is, and its lines follow** (child 8 of
-/// the board as the agent's business process): an operator's move of the
-/// harness, named under `fixture`, answers 204 through htmx; the board then
-/// draws the harness's band centred at its place, the gate's seam running
-/// over to it, each connector's seam from its side facing the SPU, the
-/// tee's seam from it, and the loop's frame ending at it. A fixture's
+/// **A fixed piece is moved as a step is, and its lines follow** (child 8
+/// of the board as the agent's business process; the board as the
+/// harness): an operator's move of the SPU, named under `fixture`, answers
+/// 204 through htmx; the board then draws the SPU centred at its place,
+/// its ports with it. **A retired word is refused**: a move naming the
+/// harness, or an old connector, is 400 with no record, and a place stored
+/// for one before this act stays in the record, unread. A fixed piece's
 /// place is kept apart from a step's of the same word, audited as a move,
 /// said in the latest acts, and undone as a step's move is.
 ///
-/// Perturbations: ignore a fixture's stored place in the layout, and the
-/// harness stands at its fixed place; read the steps' and the fixtures'
-/// places together, and the step named gate moves the gate.
+/// Perturbations: ignore a fixed piece's stored place in the layout, and
+/// the SPU stands at its fixed place; read the steps' and the fixtures'
+/// places together, and the step named gate moves the gate; admit the
+/// nine words of the board before, and the harness's move is taken.
 #[tokio::test]
 async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
     let Some(o) = operated(&["show"]).await else {
@@ -279,53 +282,78 @@ async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "gate", &card("none")).await;
+    // **A step named `gate`, kept from before the rule that refuses the
+    // name** (CodeRabbit on #384, round 5): a row as the save wrote one
+    // then, still moved as any step.
+    draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
+    sqlx::query(
+        "INSERT INTO loop_sketch (sketch_id, agent_id, name, version, card, card_sha256, saved_by) \
+         SELECT weaver_key('dr'), agent_id, 'gate', 1, card, card_sha256, saved_by \
+         FROM loop_sketch WHERE agent_id = $1 AND name = 'put_turn'",
+    )
+    .bind(karl.as_str())
+    .execute(&s.pool)
+    .await
+    .unwrap();
     let before = grid(&o, &o.bea_session).await;
     assert!(
-        !fixture_tag(&before, "harness").contains("data-x=\"1400\""),
+        !fixture_tag(&before, "spu").contains("data-x=\"1400\""),
         "{before}"
     );
+    for retired in ["harness", "residency", "decoder", "classify", "ste100"] {
+        let (status, _, body) = send_hx(
+            &o.rig.app,
+            "POST",
+            &place_uri(&o),
+            Some(form(&[("fixture", retired), ("x", "1400"), ("y", "300")])),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::BAD_REQUEST, NOT_A_FIXTURE),
+            "{retired}"
+        );
+    }
+    assert!(place_records(&o).await.is_empty(), "no record");
+    // **A place stored before this act stays, unread**: migration 0062
+    // still admits the harness's word in the record.
+    sqlx::query(
+        "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by, kind) \
+         VALUES ('bp-00000000000000aa', $1, 'harness', 1400, 300, $2, 'fixture')",
+    )
+    .bind(o.karl.as_str())
+    .bind(o.bea.as_str())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let kept = grid(&o, &o.bea_session).await;
+    assert!(!kept.contains("data-fixture=\"harness\""), "{kept}");
 
     let (status, _, body) = send_hx(
         &o.rig.app,
         "POST",
         &place_uri(&o),
-        Some(form(&[("fixture", "harness"), ("x", "1400"), ("y", "300")])),
+        Some(form(&[("fixture", "spu"), ("x", "1400"), ("y", "300")])),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let page = grid(&o, &o.bea_session).await;
-    let tag = fixture_tag(&page, "harness");
+    let tag = fixture_tag(&page, "spu");
     assert!(tag.contains("data-x=\"1400\" data-y=\"300\""), "{tag}");
-    // The band, 36 wide, centred at x 1400: from 1382 to 1418.
+    // **Its ports follow**: the SPU, 300 wide, centred at x 1400, from
+    // 1250; each port's round connector on its left side (the operator's
+    // walk of 2026-12-08).
+    assert!(page.contains("<rect class=\"part\" x=\"1250\""), "{page}");
     assert!(
-        page.contains("<rect class=\"harness-band\" x=\"1382\""),
+        page.contains("<circle class=\"connector\" cx=\"1250\""),
         "{page}"
     );
-    // **Its lines follow**: the gate's seam over to its centre, the SPU's
-    // connectors (now left of it) from its left side, the tee's seam from
-    // its left side, and the frame's right edge at its centre.
-    let gate_seam = page
-        .split("<path class=\"seam\" d=\"")
-        .nth(1)
-        .and_then(|p| p.split('"').next())
-        .unwrap();
-    assert!(gate_seam.contains(" H1400 V"), "{gate_seam}");
-    assert!(page.contains("<path class=\"seam\" d=\"M1382 "), "{page}");
-    let frame = page
-        .split("<rect class=\"loop-frame\" x=\"")
-        .nth(1)
-        .unwrap();
-    let x: i32 = frame.split('"').next().unwrap().parse().unwrap();
-    let w: i32 = frame
-        .split("width=\"")
-        .nth(1)
-        .and_then(|t| t.split('"').next())
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(x + w, 1400, "{frame}");
+    assert!(
+        page.contains("<circle class=\"connector dormant\" cx=\"1250\""),
+        "{page}"
+    );
 
     // **A step of the same word is kept apart**: the step named gate moves
     // the step, and the gate stays where it stood.
@@ -356,16 +384,16 @@ async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
             .iter()
             .map(|p| (p.name.as_str(), p.x, p.y))
             .collect::<Vec<_>>(),
-        [("harness", 1400, 300)]
+        [("harness", 1400, 300), ("spu", 1400, 300)]
     );
 
     // **Audited and said as a move, and undone as one**: a second move of
-    // the harness, then the person's undo, brings it back to the first.
+    // the SPU, then the person's undo, brings it back to the first.
     let (status, _, body) = send_hx(
         &o.rig.app,
         "POST",
         &place_uri(&o),
-        Some(form(&[("fixture", "harness"), ("x", "1500"), ("y", "320")])),
+        Some(form(&[("fixture", "spu"), ("x", "1500"), ("y", "320")])),
         &o.bea_session,
     )
     .await;
@@ -373,7 +401,7 @@ async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
     let acts = s.history(&karl, 10).await.unwrap();
     assert!(
         acts.iter()
-            .any(|a| a.what == "moved the fixture harness to 1500,320"),
+            .any(|a| a.what == "moved the fixture spu to 1500,320"),
         "{:?}",
         acts.iter().map(|a| &a.what).collect::<Vec<_>>()
     );
@@ -391,11 +419,11 @@ async fn an_operators_move_of_a_fixture_moves_it_and_its_lines_follow() {
     );
     let page = grid(&o, &o.bea_session).await;
     assert!(
-        fixture_tag(&page, "harness").contains("data-x=\"1400\" data-y=\"300\""),
+        fixture_tag(&page, "spu").contains("data-x=\"1400\" data-y=\"300\""),
         "{page}"
     );
     let records: Vec<(Option<String>,)> = sqlx::query_as(
-        "SELECT refusal FROM audit WHERE target_kind = 'place' AND action LIKE 'board place fixture harness at %' ORDER BY at, audit_id",
+        "SELECT refusal FROM audit WHERE target_kind = 'place' AND action LIKE 'board place fixture spu at %' ORDER BY at, audit_id",
     )
     .fetch_all(&s.pool)
     .await
@@ -462,66 +490,42 @@ async fn an_observer_cannot_move_a_fixture() {
     assert_eq!(s.fixture_places(&karl).await.unwrap().len(), 1);
 }
 
-/// **A fixture is moved with no script** (CodeRabbit on #370): with the
-/// gate selected, bea, holding `operator`, is offered a plain form naming
-/// the gate and the centre it is drawn at; posted with a new place it is
-/// answered 303 to the board and the gate's place is kept; cara, an
-/// observer, is offered no form.
+/// **A fixed piece's card carries no move form** (the operator's walk 3 of
+/// 2026-12-08: "if we need to move a piece then we just grab and move it
+/// where we need it to be"): with each piece selected, bea, holding
+/// `operator`, reads its one Contract card and no form posting to the move's
+/// route; the drag and the arrows remain, the script's hooks on the board
+/// naming the route, and a move posted as the drag posts it is kept.
 ///
-/// Perturbation: offer no form, and the selected fixture's panel has no
-/// way to move it.
+/// Perturbation (child 4 of the board as the harness, 2026-12-08): put the
+/// move form back on a piece's card, and the selected page posts to the
+/// move's route.
 #[tokio::test]
-async fn a_fixture_is_moved_by_a_plain_form() {
+async fn a_fixed_piece_carries_no_move_form() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let page_of = |session: String| {
-        let app = o.rig.app.clone();
-        let uri = format!("/agents/{}/loop?part=gate", o.karl);
-        async move {
-            let (status, _, page) = send_as(&app, "GET", &uri, None, &session).await;
-            assert_eq!(status, StatusCode::OK, "{page}");
-            decoded(&page)
-        }
-    };
-    let page = page_of(o.bea_session.clone()).await;
-    let at = page
-        .find("id=\"fixture-move\"")
-        .unwrap_or_else(|| panic!("the form: {page}"));
-    let form_of =
-        &page[page[..at].rfind("<form").unwrap()..at + page[at..].find("</form>").unwrap()];
-    assert!(
-        form_of.contains(&format!("action=\"{}\"", place_uri(&o))),
-        "{form_of}"
-    );
-    assert!(
-        form_of.contains("<input type=\"hidden\" name=\"fixture\" value=\"gate\">"),
-        "{form_of}"
-    );
-    let value = |name: &str| {
-        let at = form_of.find(&format!("name=\"{name}\"")).unwrap();
-        let v = at + form_of[at..].find("value=\"").unwrap() + 7;
-        form_of[v..v + form_of[v..].find('"').unwrap()]
-            .parse::<i32>()
-            .unwrap()
-    };
-    let board = crate::surfaces::loop_board::lay_out(
-        &[],
-        &[],
-        &[],
-        crate::surfaces::loop_board::Made::Unsaved,
-        "a model",
-        None,
-        "/p",
-    );
-    assert_eq!(
-        (value("x"), value("y")),
-        board.fixture_centre("gate").unwrap()
-    );
-
-    let (status, headers, body) = send_as(
+    for piece in ["gate", "spu", "tee", "state"] {
+        let uri = format!("/agents/{}/loop?part={piece}", o.karl);
+        let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let page = decoded(&page);
+        let at = page.find("id=\"loop-contract\"").expect("Contract");
+        let column = &page[at..at + page[at..].find("</aside>").unwrap()];
+        assert!(column.contains("id=\"contract\""), "{piece}: {column}");
+        assert!(
+            !column.contains(&format!("action=\"{}\"", place_uri(&o))),
+            "{piece}: no move form: {column}"
+        );
+        assert!(!column.contains("name=\"fixture\""), "{piece}: {column}");
+        assert!(
+            page.contains(&format!("data-place=\"{}\"", place_uri(&o))),
+            "the drag's hook stays: {piece}"
+        );
+    }
+    let (status, _, body) = send_as(
         &o.rig.app,
         "POST",
         &place_uri(&o),
@@ -530,10 +534,6 @@ async fn a_fixture_is_moved_by_a_plain_form() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(
-        headers.get(axum::http::header::LOCATION).unwrap(),
-        &format!("/agents/{}/loop#board", o.karl)
-    );
     let kept = s.fixture_places(&karl).await.unwrap();
     assert_eq!(
         kept.iter()
@@ -541,10 +541,4 @@ async fn a_fixture_is_moved_by_a_plain_form() {
             .collect::<Vec<_>>(),
         [("gate", 80, 200)]
     );
-
-    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
-    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
-    assert!(granted.ok, "{}", granted.value);
-    let page = page_of(cara_session).await;
-    assert!(!page.contains("id=\"fixture-move\""), "{page}");
 }

@@ -3,13 +3,14 @@
 //! conforms: web-an-open-side-column-fills-its-track
 //!
 //! **The Loop page's columns, kept between visits** (Spec 6.3; the unified
-//! design's LoopWide, child 3 of 2026-12-04). Each side column, Build and
-//! Details, folds whole to its rail and resizes by the gap beside it, and
+//! design's LoopWide, child 3 of 2026-12-04). Each side column, Build,
+//! Contract and Details (the operator's walk 3 of 2026-12-08), folds whole
+//! to its rail and resizes by the gap beside it, and
 //! the Claude column resizes and never folds. Their widths and folds are
 //! kept per browser in one cookie of their own, and **the server draws
-//! them**: `GET /loop/columns.css` answers the cookie as three custom
-//! properties on the layout grid, `--loop-left-w`, `--loop-details-w` and
-//! `--claude-w`, which the Loop page
+//! them**: `GET /loop/columns.css` answers the cookie as four custom
+//! properties on the layout grid, `--loop-left-w`, `--loop-contract-w`,
+//! `--loop-details-w` and `--claude-w`, which the Loop page
 //! links after the stylesheet, and the page itself is drawn with the folds'
 //! classes. The templates carry no `style` attribute, so a width reaches the
 //! page as a stylesheet's rule, never as markup.
@@ -36,33 +37,40 @@ const ATTRIBUTES: &str = "Secure; HttpOnly; SameSite=Strict; Path=/";
 const KEPT_SECS: u64 = 365 * 24 * 60 * 60;
 
 /// **Each resizable column's floor and ceiling**, in px. The floors are the
-/// design's: Build at least 360px, Details 480px (the panel's floor, the
-/// Planner's note of 2026-12-04 after Todd's walk; Details took the objects
-/// column's and the panel's place on his walk of 2026-12-07), and the Claude column
+/// design's: Build at least 360px, Contract 480px (the panel's floor, the
+/// Planner's note of 2026-12-04 after Todd's walk; Contract took the objects
+/// column's and the panel's place on his walk of 2026-12-07), Details 360px
+/// (the operator's walk 3 of 2026-12-08, its default too), and the Claude column
 /// 892px, below which its 80 characters break. The ceilings keep a stored
 /// width sane; a text column's lines stay under 760px whatever its width,
 /// the rest becoming margin.
 pub const LEFT: (u32, u32) = (360, 960);
-pub const DETAILS: (u32, u32) = (480, 1200);
+pub const CONTRACT: (u32, u32) = (480, 1200);
+pub const DETAILS: (u32, u32) = (360, 960);
 pub const CLAUDE: (u32, u32) = (892, 1600);
 
 /// **The side columns**, each folding whole to its rail (Todd's walk of
 /// 2026-12-04, "the columns themselves are supposed to fold"): the word a
 /// write names it by and its fold's cookie member. The board and the
-/// Claude column never fold. **Details keeps the panel's member**, `fp`,
+/// Claude column never fold. **Contract keeps the panel's member**, `fp`,
 /// and its width the panel's letter, `p`, so a browser's kept panel reads
-/// as Details; the objects column's `fo` and `o<px>`, from before Details,
-/// are passed over as any member this module does not know.
-pub const SIDES: [(&str, &str); 2] = [("left", "fl"), ("details", "fp")];
+/// as Contract; the objects column's `fo` and `o<px>`, from before Contract,
+/// are passed over as any member this module does not know. **Details**,
+/// the third, is `fd` and its width `d<px>`.
+pub const SIDES: [(&str, &str); 3] = [("left", "fl"), ("contract", "fp"), ("details", "fd")];
+
+/// Details' place in [`SIDES`].
+const DETAILS_AT: usize = 2;
 
 /// **A browser's columns**: each stored width, or none for the default,
 /// and whether each side column is folded to its rail, in [`SIDES`]' order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Columns {
     pub left: Option<u32>,
+    pub contract: Option<u32>,
     pub details: Option<u32>,
     pub claude: Option<u32>,
-    pub folds: [bool; 2],
+    pub folds: [bool; 3],
 }
 
 /// A width held to its column's floor and ceiling.
@@ -71,11 +79,11 @@ fn clamped(width: u32, (floor, ceiling): (u32, u32)) -> u32 {
 }
 
 /// The side column a word names, by its place in [`SIDES`]: `objects` and
-/// `panel`, the two columns Details replaced, name Details, so a page or a
-/// script from before it folds and opens Details.
+/// `panel`, the two columns Contract replaced, name Contract, so a page or a
+/// script from before it folds and opens Contract.
 fn side(word: &str) -> Option<usize> {
     let word = match word {
-        "objects" | "panel" => "details",
+        "objects" | "panel" => "contract",
         word => word,
     };
     SIDES.iter().position(|(name, _)| *name == word)
@@ -87,10 +95,11 @@ type Width = (char, &'static str, (u32, u32), Option<u32>);
 
 impl Columns {
     /// Each width's cookie letter, custom property, bounds and value.
-    fn widths(&self) -> [Width; 3] {
+    fn widths(&self) -> [Width; 4] {
         [
             ('l', "--loop-left-w", LEFT, self.left),
-            ('p', "--loop-details-w", DETAILS, self.details),
+            ('p', "--loop-contract-w", CONTRACT, self.contract),
+            ('d', "--loop-details-w", DETAILS, self.details),
             ('c', "--claude-w", CLAUDE, self.claude),
         ]
     }
@@ -99,14 +108,15 @@ impl Columns {
     fn width_mut(&mut self, letter: char) -> &mut Option<u32> {
         match letter {
             'l' => &mut self.left,
-            'p' => &mut self.details,
+            'p' => &mut self.contract,
+            'd' => &mut self.details,
             _ => &mut self.claude,
         }
     }
 
     /// **The cookie's value read**: dot-separated members, a width each as
-    /// `l<px>`, `o<px>`, `p<px>` or `c<px>`, and a fold each as `fl`, `fo`
-    /// or `fp`. A member it does not know is passed over, and a width is
+    /// `l<px>`, `p<px>`, `d<px>` or `c<px>`, and a fold each as `fl`, `fp`
+    /// or `fd` (the objects column's `o<px>` and `fo` passed over). A member it does not know is passed over, and a width is
     /// held to its column's bounds, so a hand edited cookie draws nothing
     /// this module would not.
     pub fn read(value: &str) -> Self {
@@ -159,6 +169,16 @@ impl Columns {
         rule
     }
 
+    /// **The folds' classes as the page draws them** (the Planner's answer
+    /// of 2026-12-08): Details stands folded where the selection has
+    /// nothing to set, whatever is kept, and the kept fold and width stand
+    /// for the next selection that has something.
+    pub fn drawn(&self, nothing_to_set: bool) -> String {
+        let mut drawn = self.clone();
+        drawn.folds[DETAILS_AT] |= nothing_to_set;
+        drawn.classes()
+    }
+
     /// The folds' classes on the layout grid, each with its leading space.
     pub fn classes(&self) -> String {
         SIDES
@@ -204,6 +224,8 @@ pub struct ColumnsAsk {
     #[serde(default)]
     left: Option<String>,
     #[serde(default)]
+    contract: Option<String>,
+    #[serde(default)]
     details: Option<String>,
     #[serde(default)]
     objects: Option<String>,
@@ -222,8 +244,7 @@ pub struct ColumnsAsk {
 }
 
 /// What the write refuses, in words.
-pub const REFUSED: &str =
-    "a column's write is a width in px, fold or open left or details, or reset a column or all";
+pub const REFUSED: &str = "a column's write is a width in px, fold or open left, contract or details, or reset a column or all";
 
 /// **The Loop page a form goes back to**: `/agents/<ag->/loop` with an
 /// optional query of plain members, else `/agents`, so the write never
@@ -248,18 +269,19 @@ pub fn back_to(back: Option<&str>) -> String {
 /// The change one write asks, applied to the kept columns, or `None` where
 /// any member is not one this module takes.
 pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
-    // A width named `panel`, the column Details replaced at the same
-    // floor, is Details'; one named `objects`, whose floor Details does not
+    // A width named `panel`, the column Contract replaced at the same
+    // floor, is Contract's; one named `objects`, whose floor Contract does not
     // share, is passed over where it is a number, so a script from before
-    // Details is not refused for it, and refused where it is not, as any
+    // Contract is not refused for it, and refused where it is not, as any
     // width.
     if !matches!(ask.objects.as_deref(), None | Some("")) {
         ask.objects.as_deref()?.parse::<u32>().ok()?;
     }
     for (value, letter, bounds) in [
         (&ask.left, 'l', LEFT),
-        (&ask.panel, 'p', DETAILS),
-        (&ask.details, 'p', DETAILS),
+        (&ask.panel, 'p', CONTRACT),
+        (&ask.contract, 'p', CONTRACT),
+        (&ask.details, 'd', DETAILS),
         (&ask.claude, 'c', CLAUDE),
     ] {
         match value.as_deref() {
@@ -279,7 +301,8 @@ pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
         Some(word) => {
             let letter = match word {
                 "left" => 'l',
-                "details" | "objects" | "panel" => 'p',
+                "contract" | "objects" | "panel" => 'p',
+                "details" => 'd',
                 "claude" => 'c',
                 _ => return None,
             };
@@ -326,6 +349,7 @@ mod tests {
             let value = Some(value.to_owned());
             match name {
                 "left" => ask.left = value,
+                "contract" => ask.contract = value,
                 "details" => ask.details = value,
                 "objects" => ask.objects = value,
                 "panel" => ask.panel = value,
@@ -356,29 +380,52 @@ mod tests {
     #[test]
     fn the_cookie_is_read_within_each_columns_bounds() {
         let c = kept(&headers(&format!(
-            "other=1; {COOKIE}=l10.p500.c900.fp.x5.lz.fr; more=2"
+            "other=1; {COOKIE}=l10.p500.d2000.c900.fp.fd.x5.lz.fr; more=2"
         )));
         assert_eq!(
             c,
             Columns {
                 left: Some(LEFT.0),
-                details: Some(500),
+                contract: Some(500),
+                details: Some(DETAILS.1),
                 claude: Some(900),
-                folds: [false, true],
+                folds: [false, true, true],
             }
         );
-        assert_eq!(c.written(), "l360.p500.c900.fp");
+        assert_eq!(c.written(), "l360.p500.d960.c900.fp.fd");
         assert_eq!(Columns::read(&c.written()), c);
         assert_eq!(kept(&headers("other=1")), Columns::default());
-        assert_eq!(c.classes(), " fold-details");
+        assert_eq!(c.classes(), " fold-contract fold-details");
         assert_eq!(
             c.stylesheet(),
-            "/* The Loop page's columns as this browser keeps them (surfaces::columns). */\n.loop-grid { --loop-left-w: 360px; --loop-details-w: 500px; --claude-w: 900px; }\n"
+            "/* The Loop page's columns as this browser keeps them (surfaces::columns). */\n.loop-grid { --loop-left-w: 360px; --loop-contract-w: 500px; --loop-details-w: 960px; --claude-w: 900px; }\n"
         );
         assert_eq!(
             Columns::default().stylesheet().lines().nth(1),
             Some(".loop-grid { }")
         );
+    }
+
+    /// **Details stands folded where the selection has nothing to set**
+    /// (the Planner's answer of 2026-12-08): the page draws Details folded
+    /// with nothing to set whatever is kept, and as kept where something is;
+    /// the kept columns themselves are not changed, so the kept fold and
+    /// width stand for the next selection that has something.
+    ///
+    /// Perturbation: draw the kept folds alone, and a page with nothing to
+    /// set draws Details open.
+    #[test]
+    fn details_stands_folded_where_nothing_is_set() {
+        let open = Columns {
+            details: Some(500),
+            ..Columns::default()
+        };
+        assert_eq!(open.drawn(true), " fold-details");
+        assert_eq!(open.drawn(false), "");
+        assert_eq!(open.written(), "d500", "nothing kept is changed");
+        let folded = Columns::read("fp.fd");
+        assert_eq!(folded.drawn(false), " fold-contract fold-details");
+        assert_eq!(folded.drawn(true), " fold-contract fold-details");
     }
 
     /// **A write applies one change and refuses any other**: a width
@@ -391,15 +438,28 @@ mod tests {
     fn a_write_applies_one_change_and_refuses_any_other() {
         let ask = asked;
         let base = Columns::default();
-        let c = applied(base.clone(), &ask("left=500&details=2000&claude=")).unwrap();
-        assert_eq!((c.left, c.details, c.claude), (Some(500), Some(1200), None));
+        let c = applied(
+            base.clone(),
+            &ask("left=500&contract=2000&details=100&claude="),
+        )
+        .unwrap();
+        assert_eq!(
+            (c.left, c.contract, c.details, c.claude),
+            (Some(500), Some(1200), Some(360), None)
+        );
         let c = applied(c, &ask("fold=left")).unwrap();
-        assert_eq!(c.folds, [true, false]);
-        let c = applied(c, &ask("open=left&fold=details")).unwrap();
-        assert_eq!(c.folds, [false, true]);
-        assert_eq!(c.classes(), " fold-details");
+        assert_eq!(c.folds, [true, false, false]);
+        let c = applied(c, &ask("open=left&fold=contract")).unwrap();
+        assert_eq!(c.folds, [false, true, false]);
+        assert_eq!(c.classes(), " fold-contract");
+        let c = applied(c, &ask("fold=details")).unwrap();
+        assert_eq!(c.classes(), " fold-contract fold-details");
+        let c = applied(c, &ask("open=details")).unwrap();
+        assert_eq!(c.folds, [false, true, false]);
         let c = applied(c, &ask("reset=left")).unwrap();
         assert_eq!(c.left, None);
+        let c = applied(c, &ask("reset=contract")).unwrap();
+        assert_eq!(c.contract, None);
         let c = applied(c, &ask("reset=details")).unwrap();
         assert_eq!(c.details, None);
         assert_eq!(applied(c, &ask("reset=all")).unwrap(), base);
@@ -414,12 +474,13 @@ mod tests {
         }
     }
 
-    /// **A browser's columns from before Details still read** (Todd's walk
-    /// of 2026-12-07, the objects column and the panel become Details): a
-    /// kept panel's width and fold are Details', a kept objects column's
+    /// **A browser's columns from before Contract still read** (Todd's walk
+    /// of 2026-12-07, the objects column and the panel became one column,
+    /// named Contract since the operator's walk 3 of 2026-12-08): a
+    /// kept panel's width and fold are Contract's, a kept objects column's
     /// width and fold are passed over, and a write from a page or a script
-    /// from before Details folds, opens or resets Details by either word,
-    /// and resizes it by `panel`; a width named `objects` leaves Details as
+    /// from before Contract folds, opens or resets Contract by either word,
+    /// and resizes it by `panel`; a width named `objects` leaves Contract as
     /// it was where it is a number and is refused where it is not.
     ///
     /// Perturbation: drop the two old words from `side`, and `fold=panel` is
@@ -431,38 +492,39 @@ mod tests {
             c,
             Columns {
                 left: Some(400),
-                details: Some(600),
+                contract: Some(600),
+                details: None,
                 claude: Some(900),
-                folds: [false, true],
+                folds: [false, true, false],
             }
         );
         assert_eq!(c.written(), "l400.p600.c900.fp");
-        assert_eq!(Columns::read("fo").folds, [false, false]);
+        assert_eq!(Columns::read("fo").folds, [false, false, false]);
         let ask = asked;
         let base = Columns::default();
         assert_eq!(
             applied(base.clone(), &ask("fold=panel")).unwrap().folds,
-            [false, true]
+            [false, true, false]
         );
         assert_eq!(
             applied(base.clone(), &ask("fold=objects")).unwrap().folds,
-            [false, true]
+            [false, true, false]
         );
-        let folded = applied(base.clone(), &ask("fold=details")).unwrap();
+        let folded = applied(base.clone(), &ask("fold=contract")).unwrap();
         assert_eq!(
             applied(folded.clone(), &ask("open=objects")).unwrap().folds,
-            [false, false]
+            [false, false, false]
         );
         assert_eq!(
             applied(folded, &ask("open=panel")).unwrap().folds,
-            [false, false]
+            [false, false, false]
         );
         assert_eq!(
-            applied(base.clone(), &ask("panel=700")).unwrap().details,
+            applied(base.clone(), &ask("panel=700")).unwrap().contract,
             Some(700)
         );
         assert_eq!(applied(base.clone(), &ask("objects=700")).unwrap(), base);
-        let kept = applied(base.clone(), &ask("details=700")).unwrap();
+        let kept = applied(base.clone(), &ask("contract=700")).unwrap();
         assert_eq!(applied(kept, &ask("reset=objects")).unwrap(), base);
         assert!(applied(base, &ask("objects=wide")).is_none());
     }
@@ -575,7 +637,7 @@ mod tests {
     /// own element.
     ///
     /// Perturbation: take `justify-self: stretch` out of the wide grid's
-    /// rule for Details, and Details in the 2696px band is named.
+    /// rule for Details, and Details in the 3072px band is named.
     #[test]
     fn an_open_side_column_fills_its_track() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -589,7 +651,11 @@ mod tests {
                 .map(|(_, v)| v.clone())
         };
         let mut placed = 0;
-        for (class, track) in [(".loop-left", "left"), (".loop-details", "details")] {
+        for (class, track) in [
+            (".loop-left", "left"),
+            (".loop-contract", "contract"),
+            (".loop-details", "details"),
+        ] {
             for (context, selector, decls) in &all {
                 if !targets(selector, class) {
                     continue;
@@ -622,8 +688,9 @@ mod tests {
                 }
             }
         }
-        // Build in its band, Details in its own, and both at 760px.
-        assert_eq!(placed, 4, "the side columns placed in their own tracks");
+        // Build in its band, Contract and Details in theirs, and all three
+        // at 760px.
+        assert_eq!(placed, 6, "the side columns placed in their own tracks");
     }
 
     /// **A folded column's open control fills its rail** (#339's review,
@@ -663,13 +730,17 @@ mod tests {
     /// the head, a timeline at its 240px cap and the 260px strip left the
     /// board's row 6px, and the drawers opened over it no taller). In the
     /// laptop pattern the floor is the head, the board's row at its least,
-    /// the timeline's cap, the strip and the window's two 16px edge rows; in
-    /// the wide band, where the strip is a column, the head, the board's
-    /// row, the timeline and the two edge rows. With the
-    /// head at its least, the board's row keeps 240px at the floor.
+    /// the strip and the window's two 16px edge rows; in the wide band,
+    /// where the strip is a column, the head, the board's row and the two
+    /// edge rows. No timeline row stands: the One turn box left the board
+    /// on the operator's walk 3 of 2026-12-08. With the head at its least,
+    /// the board's row keeps 240px at the floor.
     ///
     /// Perturbation (measured 2026-12-05): put back `min-height: 560px`,
     /// and the board's row at the floor is 4px with the head at its least.
+    /// Perturbation (child 4 of the board as the harness, 2026-12-08): put
+    /// the timeline's row back in the grid's rows, and the grid holds a row
+    /// the floor does not count.
     #[test]
     fn the_pages_floor_keeps_the_boards_row() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
@@ -695,7 +766,7 @@ mod tests {
                 .expect("a px")
         };
         let (head, row) = (px("--head-least"), px("--board-row-least"));
-        let (timeline, strip) = (token("--loop-timeline-h"), token("--loop-strip-h"));
+        let strip = token("--loop-strip-h");
         let floor = |v: &str| -> u32 {
             if let Some(n) = v.strip_suffix("px").and_then(|n| n.parse().ok()) {
                 return n;
@@ -707,7 +778,6 @@ mod tests {
                 .map(|term| match term {
                     "var(--head-least)" => head,
                     "var(--board-row-least)" => row,
-                    "var(--loop-timeline-h)" => timeline,
                     "var(--loop-strip-h)" => strip,
                     "var(--gap-w)" => token("--gap-w"),
                     other => panic!("{other}"),
@@ -720,20 +790,34 @@ mod tests {
         // look's walk of 2026-12-07).
         let edges = 2 * token("--gap-w");
         assert_eq!(
-            laptop - head - timeline - strip - edges,
+            laptop - head - strip - edges,
             row,
             "the board's row at the laptop floor"
         );
         let wide = floor(
-            decl("@container fit (min-width: 2696px)", "min-height")
+            decl("@container fit (min-width: 3072px)", "min-height")
                 .last()
                 .expect("the wide floor"),
         );
         assert_eq!(
-            wide - head - timeline - edges,
+            wide - head - edges,
             row,
             "the board's row at the wide floor"
         );
+        // **No timeline row stands** (child 4 of the board as the harness):
+        // the grid's rows are the head, its edge, the board's, the strip's
+        // and the foot's, each the floor counts.
+        assert_eq!(
+            decl("", "grid-template-rows").last().map(String::as_str),
+            Some("auto var(--gap-w) minmax(0, 1fr) auto var(--gap-w)")
+        );
+        assert_eq!(
+            decl("@container fit (min-width: 3072px)", "grid-template-rows")
+                .last()
+                .map(String::as_str),
+            Some("auto var(--gap-w) minmax(0, 1fr) 0px var(--gap-w)")
+        );
+        assert!(!css.contains("timeline\""), "no grid area named timeline");
     }
 
     /// A length token's px from `tokens.css`.
@@ -748,33 +832,50 @@ mod tests {
 
     /// **The bands count the gaps, and the floors are one set** (the
     /// Planner's notes of 2026-12-04): the wide grid starts where Build's
-    /// rail, the board's floor, Details' and the Claude column's fit with
-    /// the three 16px gaps and the window's two 16px edges (the look's walks
-    /// of 2026-12-07), and Build stands as a column where its floor fits in
+    /// rail, the board's floor, Contract's, Details' and the Claude
+    /// column's fit with the four 16px gaps and the window's two 16px edges
+    /// (the look's walks of 2026-12-07; Details by the operator's walk 3 of
+    /// 2026-12-08), and Build stands as a column where its floor fits in
     /// its rail's place; both are measured against the page's width and
-    /// what a folded Details (its floor less the rail) gives back, so a fold
-    /// lowers each band by what it gave. The stylesheet's queries name exactly those widths,
-    /// its floors are this module's, and `columns.js` holds the same
-    /// floors and ceilings, the board's floor and the 16px step.
+    /// what a folded Contract and a folded or empty Details (each its floor
+    /// less the rail) give back, so a fold lowers each band by what it gave.
+    /// The stylesheet's queries name exactly those widths, its floors are
+    /// this module's, each column's default width is its floor, and
+    /// `columns.js` holds the same floors and ceilings, the board's floor
+    /// and the 16px step.
     ///
-    /// Perturbation: start the wide grid at 3072px, as before Details, and
-    /// the stylesheet names no band at 2696px.
+    /// Perturbation: start the wide grid at 2696px, as before Details, and
+    /// the stylesheet names no band at 3072px.
     #[test]
     fn the_bands_count_the_gaps_and_the_floors_are_one_set() {
         let css = include_str!("../../docs/design/system/components/bundle.css");
         let script = include_str!("../../assets/surfaces/columns.js");
-        let (left, details, claude, board) = (
+        let (left, contract, details, claude, board) = (
             token("--loop-left-floor"),
+            token("--loop-contract-floor"),
             token("--loop-details-floor"),
             token("--claude-floor"),
             token("--board-floor"),
         );
         let (rail, gap) = (token("--rail-w"), token("--gap-w"));
-        assert_eq!((left, details, claude), (LEFT.0, DETAILS.0, CLAUDE.0));
+        assert_eq!(
+            (left, contract, details, claude),
+            (LEFT.0, CONTRACT.0, DETAILS.0, CLAUDE.0)
+        );
+        assert_eq!(
+            (
+                token("--loop-left-w"),
+                token("--loop-contract-w"),
+                token("--loop-details-w"),
+                token("--claude-w")
+            ),
+            (left, contract, details, claude),
+            "each default its floor"
+        );
         assert_eq!((rail, gap), (44, 16));
-        let wide = rail + board + details + claude + 3 * gap + 2 * gap;
+        let wide = rail + board + contract + details + claude + 4 * gap + 2 * gap;
         let build = wide - rail + left;
-        assert_eq!((wide, build), (2696, 3012));
+        assert_eq!((wide, build), (3072, 3388));
         for query in [wide, build] {
             assert!(
                 css.contains(&format!("@container fit (min-width: {query}px) {{")),
@@ -782,16 +883,22 @@ mod tests {
             );
         }
         for given in [
+            ".loop-page.fold-contract { --given-contract: calc(var(--loop-contract-floor) - var(--rail-w)); }",
             ".loop-page.fold-details { --given-details: calc(var(--loop-details-floor) - var(--rail-w)); }",
-            ".loop-fit { container: fit / inline-size; width: calc(100% + var(--given-details)); }",
-            "width: calc(100% - var(--given-details));",
+            ".loop-fit { container: fit / inline-size; width: calc(100% + var(--given-contract) + var(--given-details)); }",
+            "width: calc(100% - var(--given-contract) - var(--given-details));",
         ] {
             assert!(css.contains(given), "{given}");
         }
-        // **The wide grid with Details folded**, as the report names it.
-        assert_eq!(wide - (details - rail), 2260);
+        // **The wide grid with Details folded or empty, and with Contract
+        // folded too**, as Spec 6.3 names them; at 2560px with every side
+        // column folded, a 1440px board.
+        assert_eq!(wide - (details - rail), 2756);
+        assert_eq!(wide - (details - rail) - (contract - rail), 2320);
+        assert_eq!(2560 - (3 * rail + claude + 4 * gap + 2 * gap), 1440);
         for (name, (floor, ceiling), folds) in [
             ("left", LEFT, true),
+            ("contract", CONTRACT, true),
             ("details", DETAILS, true),
             ("claude", CLAUDE, false),
         ] {
@@ -814,7 +921,7 @@ mod tests {
     /// floating panel's corner; a gap draws nothing at rest; the grid's
     /// first and last tracks are the window's 16px edges.
     ///
-    /// Perturbation: give Details `border-left: 1px solid var(--line)`, and
+    /// Perturbation: give Contract `border-left: 1px solid var(--line)`, and
     /// it fails.
     #[test]
     fn no_rule_stands_between_columns_and_each_column_is_one_pane() {
@@ -827,7 +934,12 @@ mod tests {
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v.clone())
         };
-        for class in [".loop-left", ".loop-details", ".loop-strip"] {
+        for class in [
+            ".loop-left",
+            ".loop-contract",
+            ".loop-details",
+            ".loop-strip",
+        ] {
             for (context, selector, decls) in &all {
                 if !targets(selector, class) {
                     continue;
@@ -844,7 +956,9 @@ mod tests {
         }
         let pane = all
             .iter()
-            .find(|(c, s, _)| c.is_empty() && s.trim() == ".loop-left, .loop-details")
+            .find(|(c, s, _)| {
+                c.is_empty() && s.trim() == ".loop-left, .loop-contract, .loop-details"
+            })
             .map(|(_, _, d)| d.clone())
             .expect("the side columns' rule");
         assert_eq!(
@@ -858,7 +972,7 @@ mod tests {
         let claude = all
             .iter()
             .find(|(c, s, _)| {
-                c == "@container fit (min-width: 2696px)" && s.trim() == ".loop-strip"
+                c == "@container fit (min-width: 3072px)" && s.trim() == ".loop-strip"
             })
             .map(|(_, _, d)| d.clone())
             .expect("the wide Claude column's rule");
@@ -931,7 +1045,7 @@ mod tests {
             "the grid's height is the window's"
         );
         assert_eq!(top(".loop-grid > *", "min-height").as_deref(), Some("0"));
-        let pane = ".loop-left, .loop-details";
+        let pane = ".loop-left, .loop-contract, .loop-details";
         assert_eq!(
             top(pane, "grid-template-rows").as_deref(),
             Some("auto minmax(0, 1fr)")
@@ -948,6 +1062,7 @@ mod tests {
         let page = include_str!("templates/agent_board.html");
         for side in [
             "<aside class=\"loop-left\"",
+            "<aside class=\"loop-contract\"",
             "<aside class=\"loop-details\"",
         ] {
             let at = page.find(side).expect(side);
@@ -973,6 +1088,7 @@ mod tests {
                     && value == "visible"
                     && (selector.contains("column-body")
                         || targets(selector, ".loop-left")
+                        || targets(selector, ".loop-contract")
                         || targets(selector, ".loop-details"));
                 let rows = (key == "grid-auto-rows" || key == "grid-template-rows")
                     && selector.contains("column-body");
@@ -1064,12 +1180,12 @@ mod tests {
         let form = |pairs: &str| Form(asked(pairs));
         let mut hx = headers(&format!("{COOKIE}=l400"));
         hx.insert("hx-request", HeaderValue::from_static("true"));
-        let answer = set(hx, form("details=600")).await;
+        let answer = set(hx, form("contract=600&details=400")).await;
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
         let cookie = answer.headers()[header::SET_COOKIE].to_str().unwrap();
         assert!(
             cookie.starts_with(&format!(
-                "{COOKIE}=l400.p600; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="
+                "{COOKIE}=l400.p600.d400; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="
             )),
             "{cookie}"
         );

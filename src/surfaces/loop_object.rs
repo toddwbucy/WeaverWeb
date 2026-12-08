@@ -58,7 +58,7 @@ use crate::claude::asks::{Answer, Ask, ConsoleAsk, TestAsk, TestState};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_object::{
-    Card, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_name, scan,
+    Card, DraftHeld, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_step_name, draft_held, scan,
 };
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
@@ -82,6 +82,10 @@ pub const TEST_PATH: &str = "/agents/{agent}/loop/objects/{object}/test";
 pub const DRAFT_CARRIAGE_RETURN: &str = "holds a carriage return; an object's test runs the drafts as they stand, so a draft is saved only with line feeds alone. Have Claude Code write it again with line feeds.";
 
 pub const NOT_THE_OBJECT_FORM: &str = "The form names the object, its symbol, its two ends, its legs, the version you read and the run that wrote it, each once.";
+
+/// **What a save is told where its card's wires leave it incomplete**,
+/// before what it lacks.
+pub const DRAFT_LACKS: &str = "The step's card is not complete as an object's, so no draft is saved as its object yet. It lacks:";
 
 /// A save refused before the pair is read: its hash is not yet known.
 pub const OBJECT_REFUSED_ACTION: &str = "object save from a draft";
@@ -203,7 +207,7 @@ pub fn parse_object(body: &[u8]) -> Result<ObjectForm, String> {
     else {
         return Err(NOT_THE_OBJECT_FORM.to_owned());
     };
-    check_name(&name).map_err(|e| e.0)?;
+    check_step_name(&name).map_err(|e| e.0)?;
     let Some(symbol) = Symbol::of(&symbol) else {
         return Err("The symbol is not process, decision or in_out.".to_owned());
     };
@@ -216,7 +220,11 @@ pub fn parse_object(body: &[u8]) -> Result<ObjectForm, String> {
         to,
         legs: legs_of(&legs.replace("\r\n", "\n"))?,
     };
-    card.check().map_err(|e| e.0)?;
+    // **Its shape alone** (CodeRabbit on #384, round 4; Spec 6.3): each
+    // part it writes is a field, but an end or a leg may be missing, since
+    // the save reports what it lacks together once the person's grant
+    // stands and the wires have given what they give.
+    card.check_step().map_err(|e| e.0)?;
     let version = version_of(version.as_bytes())?;
     let run = match run.as_str() {
         "" => None,
@@ -358,6 +366,12 @@ async fn save(
         Ok(false) => return unsaved(NO_STEP_DRAWN).into_response(),
         Err(e) => return fault(e),
     }
+    // **A card its wires do not complete is refused before the reads**
+    // (CodeRabbit on #384, round 3), each lack said; the save reads the
+    // wires again when the pair is in hand.
+    if let Err(answer) = wired(&store, &id, &form).await {
+        return answer;
+    }
     let ask = ConsoleAsk::Claude(Ask::Read {
         path: format!("{}.py", form.name),
         agent: Some(id.as_str().to_owned()),
@@ -438,6 +452,28 @@ async fn save(
 
 /// **Whether code may be saved under the name**: an object of the agent
 /// bears it already, saved before and standing, or a standing step does.
+/// **The form's card with each end it leaves empty taken from its step's
+/// wires** (CodeRabbit on #384, rounds 3 and 4; Spec 6.3): the wires
+/// standing whose ends stand, read now, never stored on the step's card;
+/// then the card read whole ([`draft_held`]): 422 with every part it
+/// lacks together, or with the first rule the filled card fails, its
+/// length among them, never a fault.
+async fn wired(store: &Store, id: &AgentId, form: &ObjectForm) -> Result<Card, Response> {
+    let filled = if form.card.from.is_empty() || form.card.to.is_empty() {
+        let wires = store.wires_whose_ends_stand(id).await.map_err(fault)?;
+        crate::store::loop_diagram::with_wired_ends(&form.card, &form.name, &wires)
+    } else {
+        form.card.clone()
+    };
+    match draft_held(&form.name, &form.card, &filled) {
+        DraftHeld::Takes => Ok(filled),
+        DraftHeld::Lacks(lacks) => {
+            Err(unsaved(format!("{DRAFT_LACKS} {}", lacks.join(" "))).into_response())
+        }
+        DraftHeld::Refused(said) => Err(unsaved(said).into_response()),
+    }
+}
+
 async fn drawn(store: &Store, id: &AgentId, name: &str) -> anyhow::Result<bool> {
     Ok(store.object_named(id, name).await? || store.step_stands(id, name).await?)
 }
@@ -508,12 +544,19 @@ async fn landed(
         Ok(text) => text,
         Err(why) => return unsaved(format!("The test: {why}")).into_response(),
     };
-    if let Err(why) = scan(&form.name, &python, &form.card) {
+    // **The ends read at the save** (CodeRabbit on #384, round 3): the
+    // step's wires standing now give each end its card leaves empty, before
+    // the first record, which names the object's hash.
+    let card = match wired(&store, &id, &form).await {
+        Ok(card) => card,
+        Err(answer) => return answer,
+    };
+    if let Err(why) = scan(&form.name, &python, &card) {
         return unsaved(why.0).into_response();
     }
     let object = NewObject {
         name: &form.name,
-        card: &form.card,
+        card: &card,
         python: &python,
         test: &test,
         prompt_sha256: prompt.as_deref(),
@@ -709,11 +752,23 @@ mod tests {
         .unwrap();
         assert_eq!(form.card.legs.len(), 2);
         assert_eq!(form.run, Some(run));
+        // **A card missing a part is of the form's shape** (CodeRabbit on
+        // #384, round 4): no leg and no ends parse, and the save says what
+        // it lacks, together, once the grant stands.
+        let bare = parse_object(
+            body("", "")
+                .replace("from=gate", "from=")
+                .replace("to=decoder", "to=")
+                .as_bytes(),
+        )
+        .expect("a card missing its parts is of the shape");
+        assert!(bare.card.legs.is_empty() && bare.card.no_ends());
         for bad in [
             body("always|put|turn|decode", ""),
             body("always|put|turn|send|none", ""),
             body("always|put|turn|decode|none", "cr-xyz"),
-            body("", ""),
+            body("always|put|turn|decode|none", "").replace("from=gate", "from=+gate"),
+            body("always|put|turn|decode|none", "").replace("from=gate", "from=a%09b"),
             format!("{}&name=other", body("always|put|turn|decode|none", "")),
             body("always|put|turn|decode|none", "").replace("name=put_turn", "name=on_turn"),
             body("always|put|turn|decode|none", "").replace("symbol=process", "symbol=fork"),

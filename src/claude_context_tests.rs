@@ -1,5 +1,7 @@
 //! conforms: web-the-note-carries-the-wires-and-the-work-list
 //! conforms: web-a-selected-fixtures-contract-reaches-claude-code
+//! conforms: web-the-note-carries-the-wires-numbers-and-ports
+//! conforms: web-a-cards-asks-and-its-wires-agree
 //!
 //! **The board reaches Claude Code** (`src/surfaces/claude_context.rs`;
 //! Spec 2.16; the Planner's brief of 2026-12-07): the agent's facts carry
@@ -9,7 +11,10 @@
 //! object, and the note within its bound, cut from its tail, the drawn
 //! cards cut before the objects; the drawing's wires and its work list,
 //! a drawn card's asks with their contracts and the ends its wires give
-//! it, and a selected piece of the platform with its contracts (child 7).
+//! it, and a selected piece of the platform with its contracts (child 7);
+//! each wire by its number and kind, the SPU's ports, whether the agent has
+//! run, and each difference between a card's asks and its wires (the board
+//! as the harness, child 6).
 //! Each test runs on a store of its own with the
 //! verbs' rig: an admin, the agent `karl`, and `bea` holding `operator` on
 //! it, and reads the note as a send fills it. No name is a real one.
@@ -26,7 +31,8 @@ use crate::store::loop_sketch_tests::{card, draw};
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
 use crate::surfaces::claude_context::{
-    AGENT_TEXT, ENDS_BY_WIRES_SAID, NO_WIRES, NO_WORK, NOT_PLACED, PLACES_SAID, WIRES_SAID,
+    ADAPTER_NOT_YET, AGENT_TEXT, ENDS_BY_WIRES_SAID, HAS_RUN, NO_WIRES, NO_WORK, NOT_PLACED,
+    NOT_RUN, PLACES_SAID, PORTS_SAID, STE100_NOT_YET, WIRE_COMMENT, WIRES_DIFFER, WIRES_SAID,
     WORK_SAID, agent_context,
 };
 use crate::verbs_tests::operated;
@@ -302,11 +308,16 @@ fn bare(symbol: Symbol) -> Card {
 /// each step in its state against its code, the steps drawn and not coded
 /// first, with the order to write one pair each; a drawn card's asks with
 /// what answers each and its contracts; and for a bare step, the ends its
-/// wires give it, turn in and turn ends written as gate; code no step drew
+/// wires give it by the drafts' save's own rule (CodeRabbit on #384, round
+/// 4): the lowest-numbered flow wire in and out, written as the saved card
+/// writes them, `turn-in` and `turn-ends`, a read wire from state drawn
+/// before its flow wire in never its start; code no step drew
 /// said to save its next version under its own name. With nothing drawn
 /// the note says there are no wires and nothing to code.
 ///
-/// Perturbation: read no wires and no states, and the note holds neither.
+/// Perturbations: read no wires and no states, and the note holds
+/// neither; take the first wire of any kind in drawn order, the gate
+/// written `gate`, as before, and the bare step's ends read from state.
 #[tokio::test]
 async fn the_note_carries_the_wires_and_the_states() {
     let Some(o) = operated(&["show"]).await else {
@@ -322,17 +333,26 @@ async fn the_note_carries_the_wires_and_the_states() {
     draw(&s, &o.bea, &karl, 0, "keep_state", &card("none")).await;
     object(&s, &o.bea, &karl, "put_turn").await;
     for (from, to, label) in [
+        ("state", "check_room", None),
         ("turn-in", "check_room", None),
         ("check_room", "keep_state", Some("yes")),
         ("check_room", "turn-ends", Some("no")),
     ] {
-        wire(&s, &o.bea, &karl, from, to, label).await;
+        let (_, acted) = wire(&s, &o.bea, &karl, from, to, label).await;
+        assert_eq!(
+            acted,
+            crate::store::loop_diagram::Acted::Done,
+            "{from} to {to}"
+        );
     }
     let said = whole(&s, &karl, None).await;
     assert!(said.contains(WIRES_SAID), "{said}");
-    assert!(said.contains("- from turn in to check_room\n"), "{said}");
     assert!(
-        said.contains("- from check_room to keep_state, labelled yes\n"),
+        said.contains("- wire 2, a flow: from turn in to check_room\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- wire 3, a flow: from check_room to keep_state, labelled yes\n"),
         "{said}"
     );
     assert!(said.contains(WORK_SAID), "{said}");
@@ -356,7 +376,7 @@ async fn the_note_carries_the_wires_and_the_states() {
     let check_lines = item(&said, "check_room");
     assert!(check_lines.contains(&"  Asks: none drawn yet."), "{said}");
     assert!(
-        check_lines.contains(&format!("{ENDS_BY_WIRES_SAID} from gate to keep_state. Its wires in: gate; out: keep_state, gate.").as_str()),
+        check_lines.contains(&format!("{ENDS_BY_WIRES_SAID} from turn-in to keep_state. Its flow wires in: turn-in; out: keep_state, turn-ends.").as_str()),
         "{said}"
     );
     let keep_lines = item(&said, "keep_state");
@@ -420,4 +440,272 @@ async fn a_selected_fixtures_contract_reaches_the_facts() {
         crate::surfaces::claude_code_pages::send_ask("x".to_owned(), "", "", "", "kitchen", None)
             .is_err()
     );
+}
+
+/// A declaration saved under the name `karl`: a decoder carrying an
+/// adapter, a classifier, and a store elected.
+async fn declared(s: &Store) {
+    let body = serde_json::json!({
+        "name": "karl",
+        "boxes": [{
+            "models": [
+                {"function": "decoder", "artifact": "dec.gguf", "format": "gguf",
+                 "adapter": {
+                    "artifact": "style.gguf",
+                    "sha256": "0123456789abcdef".repeat(4),
+                    "base_blake3": "f".repeat(64),
+                    "scale": 0.5,
+                 }},
+                {"function": "classifier", "artifact": "cls.gguf", "format": "gguf"},
+            ],
+            "gpu": {"card": "card-0"},
+        }],
+        "sampler": {
+            "temperature": 0.7,
+            "top_k": 40,
+            "top_p": 0.95,
+            "seed": 1,
+            "repetition_penalty": 1.1,
+            "repetition_window": 64,
+            "max_tokens_per_turn": 512,
+            "context_capacity": 4096,
+        },
+        "store": "sqlite",
+        "gate": {"tools": []},
+        "prompt": null,
+        "turn_context": "continuous",
+        "residual_readout_election": false,
+        "surprisal_election": false,
+    });
+    sqlx::query(
+        "INSERT INTO declaration (declaration_ref, name, body, corpus_commit, \
+         parent_declaration_id, lineage_root_id, version, what_moved, \
+         the_one_thing_that_moved, author) \
+         VALUES ('de-00000000000000ab', 'karl', $1, $2, NULL, NULL, 1, '{}', NULL, NULL)",
+    )
+    .bind(body)
+    .bind(crate::declaration::render::CORPUS_COMMIT)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
+/// The lines under the SPU's ports' heading in `note`.
+fn ports_of(note: &str) -> Vec<&str> {
+    note.lines()
+        .skip_while(|l| *l != PORTS_SAID)
+        .skip(1)
+        .take_while(|l| l.starts_with("- "))
+        .collect()
+}
+
+/// **The note carries each wire by its number, its kind and its ends, and
+/// the SPU's ports** (Spec 2.16; the board as the harness, child 6): a
+/// flow, a call to the decoder's port, a write to state, a read from it and
+/// the tee's wire, each with its number and the ask it is, and the order to
+/// name each wire by its number in the code; the SPU's ports as the
+/// declaration gives them, the decoder's solid with its adapter, the
+/// adapter's and STE100's dashed with why, the classifier and residency
+/// with no port; with no declaration, the decoder's and STE100's.
+///
+/// Perturbations: drop the wire's number, and no line names wire 2; say
+/// every model's port solid, and the adapter's port is not dashed; leave
+/// out the order to comment, and the note holds none.
+#[tokio::test]
+async fn the_note_carries_the_wires_numbers_and_ports() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let said = whole(&s, &karl, None).await;
+    assert!(!said.contains(WIRE_COMMENT), "no wire, no order: {said}");
+    assert_eq!(
+        ports_of(&said),
+        [
+            "- the decoder's port, solid: the one port a call ends on, the decode ask. No declaration is read under the agent's name, so the board draws the decoder the record names.",
+            format!("- STE100's port, dashed, not callable yet: {STE100_NOT_YET}.").as_str(),
+            format!(
+                "- residency, no port: {}.",
+                crate::surfaces::loop_parts::RESIDENCY_AT_LOAD
+            )
+            .as_str(),
+        ],
+        "{said}"
+    );
+
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    for (from, to) in [
+        ("turn-in", "check_room"),
+        ("check_room", "spu.decoder"),
+        ("check_room", "state"),
+        ("state", "check_room"),
+        ("tee", "state"),
+        ("check_room", "turn-ends"),
+    ] {
+        wire(&s, &o.bea, &karl, from, to, None).await;
+    }
+    declared(&s).await;
+    let said = whole(&s, &karl, None).await;
+    let wires = &said[said.find(WIRES_SAID).expect("the wires") + WIRES_SAID.len()..];
+    for line in [
+        "- wire 1, a flow: from turn in to check_room\n",
+        "- wire 2, a call, the decode ask: from check_room to the decoder\n",
+        "- wire 3, a write, the write ask: from check_room to state\n",
+        "- wire 4, a read, the read or recall ask: from state to check_room\n",
+        "- wire 5, what the tee keeps: from the tee to state\n",
+        "- wire 6, a flow: from check_room to turn ends\n",
+    ] {
+        assert!(wires.contains(line), "{line}: {said}");
+    }
+    assert!(wires.contains(WIRE_COMMENT), "{said}");
+    assert_eq!(
+        ports_of(&said),
+        [
+            "- the decoder's port, dec.gguf, solid: the one port a call ends on, the decode ask, under its adapter style.gguf.",
+            format!(
+                "- the adapter style.gguf's port, dashed, not callable yet: {ADAPTER_NOT_YET}."
+            )
+            .as_str(),
+            format!("- STE100's port, dashed, not callable yet: {STE100_NOT_YET}.").as_str(),
+            format!(
+                "- the classifier cls.gguf, no port: {}.",
+                crate::surfaces::loop_parts::CLASSIFIER_SCORING
+            )
+            .as_str(),
+            format!(
+                "- residency, no port: {}.",
+                crate::surfaces::loop_parts::RESIDENCY_AT_LOAD
+            )
+            .as_str(),
+        ],
+        "{said}"
+    );
+}
+
+/// **The note says where the agent has run** (Spec 2.16; the Planner's
+/// answer of 2026-12-08): one the register's row has ever seen loaded, by a
+/// load's loop or a tuple a load wrote, says so and asks Claude Code to
+/// name what a drawn change touches before Assemble; one never seen loaded
+/// says it has not run.
+///
+/// Perturbation: read the loop that ran alone and not the tuple, and the
+/// agent with a tuple and no load's loop is said not to have run.
+#[tokio::test]
+async fn the_note_says_where_the_agent_has_run() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    // The rig's hello may have landed a tuple: start from a row that has
+    // seen no load.
+    sqlx::query(
+        "UPDATE agent SET tuple = NULL, loop_ran = NULL, loop_ran_at = NULL WHERE agent_id = $1",
+    )
+    .bind(karl.as_str())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let said = whole(&s, &karl, None).await;
+    assert!(said.contains(NOT_RUN), "{said}");
+    assert!(!said.contains(HAS_RUN), "{said}");
+
+    sqlx::query("UPDATE agent SET tuple = $1 WHERE agent_id = $2")
+        .bind(serde_json::json!({"decoder": "dec.gguf"}))
+        .bind(karl.as_str())
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let said = whole(&s, &karl, None).await;
+    assert!(said.contains(HAS_RUN), "a tuple a load wrote: {said}");
+
+    sqlx::query(
+        "UPDATE agent SET tuple = NULL, loop_ran = 'compiled', loop_ran_at = now() WHERE agent_id = $1",
+    )
+    .bind(karl.as_str())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let said = whole(&s, &karl, None).await;
+    assert!(said.contains(HAS_RUN), "unloaded since: {said}");
+    assert!(!said.contains(NOT_RUN), "{said}");
+}
+
+/// **A card's asks and its wires agree, or the work list names each
+/// difference** (Spec 6.3 and 2.16; the board as the harness, child 6): a
+/// drawn card asking `decode` with no call wire is said with its step, and
+/// a write wire from a step whose card asks no `write`; once a call wire
+/// stands and the write wire's step asks `write`, nothing is said.
+///
+/// Perturbation: build the work list with no wires, and the call wire
+/// drawn still leaves the step's `decode` said as unwired.
+#[tokio::test]
+async fn the_work_list_names_where_a_cards_asks_and_its_wires_differ() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    draw(&s, &o.bea, &karl, 0, "keep_state", &card("none")).await;
+    wire(&s, &o.bea, &karl, "keep_state", "state", None).await;
+    let said = whole(&s, &karl, None).await;
+    let work = &said[said.find(WORK_SAID).expect("the work list")..];
+    let line = |name: &str| -> String {
+        work.lines()
+            .find(|l| l.starts_with(&format!("- {name}: ")))
+            .unwrap_or_else(|| panic!("{name}: {said}"))
+            .to_owned()
+    };
+    assert_eq!(
+        line("check_room"),
+        format!(
+            "- check_room: drawn, no code yet; write its Python pair. {WIRES_DIFFER} check_room asks decode, but no call wire runs from it to the decoder's port."
+        ),
+        "{said}"
+    );
+    assert_eq!(
+        line("keep_state"),
+        format!(
+            "- keep_state: drawn, no code yet; write its Python pair. {WIRES_DIFFER} keep_state asks decode, but no call wire runs from it to the decoder's port. wire 1, from keep_state to state is a write, but its card asks no write."
+        ),
+        "{said}"
+    );
+
+    wire(&s, &o.bea, &karl, "check_room", "spu.decoder", None).await;
+    let said = whole(&s, &karl, None).await;
+    let work = &said[said.find(WORK_SAID).expect("the work list")..];
+    assert!(
+        work.contains("- check_room: drawn, no code yet; write its Python pair.\n"),
+        "agreed: {said}"
+    );
+}
+
+/// **The app prompt carries the board's rules** (Spec 2.16; the board as
+/// the harness, child 6): each wire's kind and number, the order to name a
+/// wire by its number in a comment at its call, the SPU's one callable
+/// port, the asks and the wires agreeing, the order where the agent has run
+/// to name what a drawn change touches before Assemble, and a proposal's
+/// wire ending on `spu.decoder` or `state`.
+///
+/// Perturbation: leave the proposal's fixed ends out of the prompt, and it
+/// names no `spu.decoder` end.
+#[test]
+fn the_app_prompt_carries_the_boards_rules() {
+    let prompt = crate::claude::run::APP_PROMPT;
+    for rule in [
+        "Each wire has a number, which never changes and is never reused",
+        "a **call** runs from a step to the SPU's decoder port. It is the `decode` ask.",
+        "a **write** runs from a step to state.",
+        "a **read** runs from state to a step.",
+        "in a comment there, as `# wire 3`.",
+        "The decoder's port is the only port of the SPU a wire ends on.",
+        "The\n  work list names each difference",
+        "Where the note says the agent has run",
+        "proposal, `turn-ends`, `spu.decoder` or `state`",
+        "Leave out the numbers: a wire takes its number\nwhen the operator accepts it.",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
 }

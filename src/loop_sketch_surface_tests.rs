@@ -1,13 +1,14 @@
 //! conforms: web-a-drawn-card-is-saved-before-any-python
-//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
+//! conforms: web-a-drawn-card-changes-on-its-contract-card
 //! conforms: web-a-step-stands-on-its-name-and-symbol-alone
 //!
 //! **A drawn card saved from the Loop page's panel** (Spec 6.3; act J3,
 //! child 1), against the real router with Claude Code's switch off, since
 //! drawing asks no service: an operator's card saved before any Python and
 //! drawn on the board dashed with no code yet, in the table, its panel
-//! showing its card and the form for its next version; the form for a new
-//! one with nothing selected, an operator's alone; the save's refusals in
+//! showing its card and, on its Contract card, the form for its next
+//! version; the plain form that places a step with no script, in Pieces, an
+//! operator's alone; the save's refusals in
 //! an object save's order, each a grant refusal one record and every other
 //! none; a name an object bears refused.
 
@@ -21,13 +22,13 @@ use crate::store::AgentId;
 use crate::store::loop_object::{Card, Leg, NewObject, Symbol};
 use crate::store::loop_object_tests::save as save_object;
 use crate::surfaces::loop_board::{DRAWN_NO_ASKS, ENDS_BY_WIRES, NO_CODE_YET};
-use crate::surfaces::loop_grid::{DRAW_SAID, NO_ASKS_SAID, SKETCH_NO_CODE};
+use crate::surfaces::loop_grid::{NEXT_VERSION_SAID, NO_ASKS_SAID, PLACE_SAID, SKETCH_NO_CODE};
 use crate::surfaces::loop_sketch::{NAME_IS_AN_OBJECT, NOT_THE_SKETCH_FORM};
 use crate::verbs_tests::{Operated, operated};
 
 const LEGS: &str = "always | put | turn | decode | none\nalways | end | pass | end | none";
 
-/// The drawing form as the panel posts it, the version read `version`.
+/// A drawn card's form as it posts, the version read `version`.
 fn drawn(name: &str, legs: &str, version: &str) -> String {
     form(&[
         ("name", name),
@@ -208,86 +209,197 @@ async fn a_step_is_saved_on_its_name_and_symbol_alone() {
     );
 }
 
-/// **The drawing form stands for an operator alone**, while a drawing is in
-/// hand (`draw=new`): a person holding `operator` is offered the form for a
-/// new card, posting to the drawn cards' route; an observer is not; a
-/// selection that is no drawn card offers none; and **with nothing selected
-/// and nothing in hand there is none** (the Planner's headless drive of
-/// 2026-12-08), but a plain link to it, "Draw a step", for the operator
-/// alone. Its ends and legs are not required, in their whole tags.
+/// The part of `page` from `start` to the first `end` after it.
+fn between<'p>(page: &'p str, start: &str, end: &str) -> &'p str {
+    let at = page
+        .find(start)
+        .unwrap_or_else(|| panic!("{start}: {page}"));
+    &page[at..at + page[at..].find(end).expect("its end")]
+}
+
+/// **A drawn card changes on its Contract card, and no drawing form stands
+/// in Contract** (Spec 6.3; #384, round 2): with nothing selected Contract
+/// holds no form for a new card and no link to one, and `draw=new` selects
+/// nothing, as any query member the page does not read; a step is placed
+/// with no script by the plain form in Pieces, shown only where no script
+/// runs, its name and its symbol alone posting to the drawn cards' route,
+/// and never in Contract; a drawn card selected carries on its Contract
+/// card its next version's form, its symbol and its legs, its name fixed
+/// and its written ends carried as they stand, no field writing either;
+/// that form's save is the card's next version, its ends kept. An observer
+/// is offered neither form, and a selected object no drawn card's form.
 ///
-/// Perturbations: offer the form whatever the grant, and the observer's
-/// page holds it; offer it with nothing in hand, and the plain page holds
-/// it; offer no link, and the plain page has no way to it.
+/// Perturbations: put the form for a new card back in Contract, and the
+/// plain page holds it; move the next version's form off the Contract
+/// card, and the card holds none; offer either form whatever the grant,
+/// and the observer's page holds it; write the plain form's ends as fields,
+/// and its fields are more than its name and its symbol.
 #[tokio::test]
-async fn the_drawing_form_stands_for_an_operator_alone() {
+async fn a_drawn_card_changes_on_its_contract_card() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
     let action = format!("action=\"/agents/{}/loop/sketches\"", o.karl);
-    let plain = grid(&o, &o.bea_session, "").await;
-    assert!(
-        !plain.contains(&action) && !plain.contains(DRAW_SAID),
-        "{plain}"
-    );
-    // **The way to the form with no script** (CodeRabbit on #370): a plain
-    // link to the page at `draw=new`, where no form is shown.
-    let link = format!(
-        "<a href=\"/agents/{}/loop?draw=new#draw\">Draw a step</a>",
-        o.karl
-    );
-    assert!(plain.contains(&link), "{plain}");
-    let page = grid(&o, &o.bea_session, "?draw=new").await;
-    assert!(page.contains(&action) && page.contains(DRAW_SAID), "{page}");
-    assert!(!page.contains("Draw a step</a>"), "the form stands: {page}");
-    // **Each whole tag carries no `required`** (CodeRabbit on #370), not
-    // only its first attributes.
-    for field in [
-        "<input type=\"text\" name=\"from\"",
-        "<input type=\"text\" name=\"to\"",
-        "<textarea name=\"legs\"",
-    ] {
-        let at = page
-            .find(field)
-            .unwrap_or_else(|| panic!("{field}: {page}"));
-        let tag = &page[at..at + page[at..].find('>').expect("its end")];
-        assert!(!tag.contains("required"), "not required: {tag}");
-    }
-    assert!(
-        page.contains("name=\"name\" class=\"mono\" required"),
-        "{page}"
-    );
-    assert!(
-        page.contains("<input type=\"hidden\" name=\"version\" value=\"0\">"),
-        "{page}"
-    );
-    for symbol in ["process", "decision", "in_out"] {
+    for query in ["", "?draw=new"] {
+        let page = grid(&o, &o.bea_session, query).await;
+        let contract = between(&page, "id=\"loop-contract\"", "</aside>");
+        assert!(!contract.contains(&action), "{query}: {contract}");
+        for gone in [
+            "Draw a step",
+            "Draw an object",
+            "id=\"draw\"",
+            "name=\"from\" class",
+        ] {
+            assert!(!page.contains(gone), "{query} {gone}: {page}");
+        }
+        if query.is_empty() {
+            assert!(!page.contains("draw=new"), "no link to it: {page}");
+        }
+        // **The plain form with no script**, in Pieces.
+        let pieces = between(&page, "id=\"pieces\"", "</details>");
+        let plain = between(pieces, "<noscript>", "</noscript>");
         assert!(
-            page.contains(&format!("name=\"symbol\" value=\"{symbol}\"")),
-            "{symbol}: {page}"
+            plain.starts_with(&format!(
+                "<noscript><form method=\"post\" {action} class=\"field\" id=\"place-step\">"
+            )),
+            "{plain}"
+        );
+        assert!(plain.contains(PLACE_SAID), "{plain}");
+        let fields: Vec<&str> = plain
+            .split(" name=\"")
+            .skip(1)
+            .map(|f| &f[..f.find('"').unwrap()])
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "name", "symbol", "symbol", "symbol", "from", "to", "legs", "version"
+            ],
+            "{plain}"
+        );
+        for hidden in ["from", "to", "legs"] {
+            assert!(
+                plain.contains(&format!(
+                    "<input type=\"hidden\" name=\"{hidden}\" value=\"\">"
+                )),
+                "{hidden}: {plain}"
+            );
+        }
+        assert!(
+            plain.contains("<input type=\"hidden\" name=\"version\" value=\"0\">"),
+            "{plain}"
+        );
+        assert!(
+            plain.contains("name=\"name\" class=\"mono\" required"),
+            "{plain}"
         );
     }
-    assert!(
-        page.contains("decode, write, read, end"),
-        "version 3's asks: {page}"
-    );
+    // **The plain form's post**, with no place: 303 to the board with the
+    // step selected, and no place written.
+    let (status, location, body) = post(
+        &o,
+        &o.bea_session,
+        form(&[
+            ("name", "put_turn"),
+            ("symbol", "process"),
+            ("from", ""),
+            ("to", ""),
+            ("legs", ""),
+            ("version", "0"),
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let karl: AgentId = o.karl.parse().unwrap();
+    assert!(o.rig.store().places(&karl).await.unwrap().is_empty());
+    let location = location.expect("the board");
+    let id = &location["/agents/".len() + o.karl.len() + "/loop?object=".len()..location.len() - 6];
 
+    // **Its next version on its Contract card**: its symbol and its legs,
+    // its name and its ends carried.
+    let page = grid(&o, &o.bea_session, &format!("?object={id}")).await;
+    let card = between(
+        &page,
+        "<details class=\"loop-box\" open id=\"contract\">",
+        "</details>",
+    );
+    let next = between(card, "<h3 id=\"next-version\">", "</form>");
+    assert!(
+        next.contains(&action) && next.contains(NEXT_VERSION_SAID),
+        "{next}"
+    );
+    for kept in [
+        "<input type=\"hidden\" name=\"name\" value=\"put_turn\">",
+        "<input type=\"hidden\" name=\"from\" value=\"\"><input type=\"hidden\" name=\"to\" value=\"\">",
+        "<input type=\"hidden\" name=\"version\" value=\"1\">",
+        "name=\"symbol\" value=\"process\" required checked",
+        "<textarea name=\"legs\"",
+    ] {
+        assert!(next.contains(kept), "{kept}: {next}");
+    }
+    for symbol in ["process", "decision", "in_out"] {
+        assert!(
+            next.contains(&format!("name=\"symbol\" value=\"{symbol}\"")),
+            "{symbol}: {next}"
+        );
+    }
+    for written in [
+        "type=\"text\" name=\"from\"",
+        "type=\"text\" name=\"to\"",
+        "type=\"text\" name=\"name\"",
+    ] {
+        assert!(!next.contains(written), "{written}: {next}");
+    }
+    assert!(
+        next.contains("decode, write, read, end"),
+        "version 3's asks: {next}"
+    );
+    let (status, _, body) = post(
+        &o,
+        &o.bea_session,
+        form(&[
+            ("name", "put_turn"),
+            ("symbol", "decision"),
+            ("legs", LEGS),
+            ("from", ""),
+            ("to", ""),
+            ("version", "1"),
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let heads = o.rig.store().sketch_heads(&karl).await.unwrap();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(
+        (heads[0].version, heads[0].card.symbol),
+        (2, Symbol::Decision)
+    );
+    assert_eq!(heads[0].card.legs.len(), 2);
+    assert!(heads[0].card.from.is_empty() && heads[0].card.to.is_empty());
+
+    // **An observer is offered neither form**, the card selected at its
+    // head.
+    let head = heads[0].sketch_id.clone();
+    let page = grid(&o, &o.bea_session, &format!("?object={head}")).await;
+    assert!(
+        page.contains("id=\"next-version\""),
+        "the head selected: {page}"
+    );
     let s = o.rig.store().clone();
     let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
     let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let page = grid(&o, &cara_session, "?draw=new").await;
-    assert!(
-        !page.contains(&action) && !page.contains(DRAW_SAID),
-        "{page}"
-    );
-    assert!(
-        !page.contains("Draw a step</a>"),
-        "an observer draws nothing: {page}"
-    );
+    for query in [String::new(), format!("?object={head}")] {
+        let page = grid(&o, &cara_session, &query).await;
+        assert!(!page.contains(&action), "{query}: {page}");
+        assert!(
+            !page.contains(NEXT_VERSION_SAID) && !page.contains(PLACE_SAID),
+            "{page}"
+        );
+    }
 
     let page = grid(&o, &o.bea_session, "?object=ob-0000000000000001").await;
-    assert!(!page.contains(&action), "{page}");
+    assert!(!page.contains("id=\"next-version\""), "{page}");
 }
 
 /// **A save's refusals take an object save's order**: a malformed form is

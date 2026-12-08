@@ -24,8 +24,8 @@ use sqlx::Row;
 
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::session_stands;
-use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, check_ends, check_label};
-use crate::store::loop_object::{Card, Refused, Symbol, check_name};
+use crate::store::loop_diagram::{TEE, check_ends, check_label, is_fixed, number_wire};
+use crate::store::loop_object::{Card, Refused, Symbol, check_name, check_step_name};
 use crate::store::loop_place::PLACE_MOST;
 use crate::store::loop_text::digest;
 use crate::store::{AgentId, Store};
@@ -38,6 +38,10 @@ pub const PROPOSAL_MOST: usize = 16 << 10;
 pub const STEPS_MOST: usize = 32;
 /// The most wires a proposal holds.
 pub const WIRES_MOST: usize = 64;
+/// **A proposal's wire at the tee, refused** (Spec 2.16): the tee's one
+/// wire, to state, is the operator's to draw, never Claude Code's.
+pub const PROPOSAL_NO_TEE: &str =
+    "A proposal draws no wire from or to the tee; the tee's one wire is the operator's to draw.";
 
 /// One step of a proposal, as its file writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,8 +93,23 @@ pub struct Proposed {
 /// object's rule and said once, its symbol one of the three, its place both
 /// coordinates or neither, each from 0 to [`PLACE_MOST`]; each wire's ends
 /// a wire's, different, and a step's end one of the proposal's steps; a
-/// label a way out's. Anything else is refused whole.
+/// label a way out's; no step named for a fixed piece and no wire at the
+/// tee. Anything else is refused whole. This is the rule for a new file.
 pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
+    parse_as(bytes, true)
+}
+
+/// **A kept proposal, read** (CodeRabbit on #384): the rule a file was
+/// kept under before a step named for a fixed piece and a wire at the tee
+/// were refused, so a proposal kept then still stands, is drawn and can be
+/// discarded. Accepting it refuses those pieces with their sentences
+/// ([`Store::act_on_proposal`]), never writing them.
+pub fn parse_kept(bytes: &[u8]) -> Result<Proposed, Refused> {
+    parse_as(bytes, false)
+}
+
+/// The proposal's rule, `fresh` for a new file.
+fn parse_as(bytes: &[u8], fresh: bool) -> Result<Proposed, Refused> {
     let no = |said: String| Err(Refused(said));
     if bytes.len() > PROPOSAL_MOST {
         return no(format!(
@@ -111,7 +130,11 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
     }
     let mut names: Vec<&str> = Vec::new();
     for s in &proposed.steps {
-        check_name(&s.name)?;
+        if fresh {
+            check_step_name(&s.name)?;
+        } else {
+            check_name(&s.name)?;
+        }
         if names.contains(&s.name.as_str()) {
             return no(format!("The proposal names the step {} twice.", s.name));
         }
@@ -139,9 +162,22 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
         if w.from == w.to {
             return no(format!("Wire {n} joins an end to itself."));
         }
-        check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+        // **A kept file's ends by either rule** (CodeRabbit on #384): a
+        // proposal kept before the wire kinds holds what that rule took, a
+        // step's name or a pass's end, and still stands; accepting it leaves
+        // each wire today's rule refuses, with its sentence.
+        match check_ends(&w.from, &w.to) {
+            Ok(_) => {}
+            Err(_) if !fresh && kept_ends(&w.from, &w.to) => {}
+            Err(e) => return no(format!("Wire {n}: {e}")),
+        }
+        // **No proposal wire at the tee** (Spec 2.16; CodeRabbit on #384):
+        // the tee's one wire is the operator's to draw.
+        if fresh && (w.from == TEE || w.to == TEE) {
+            return no(format!("Wire {n}: {PROPOSAL_NO_TEE}"));
+        }
         for end in [&w.from, &w.to] {
-            if end != TURN_IN && end != TURN_ENDS && !names.contains(&end.as_str()) {
+            if !is_fixed(end) && !names.contains(&end.as_str()) {
                 return no(format!(
                     "Wire {n} names {end}, which is no step of the proposal."
                 ));
@@ -152,6 +188,18 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
         }
     }
     Ok(proposed)
+}
+
+/// **A wire's ends by the rule before the wire kinds** (the merge base
+/// of #384): turn in only as a from, turn ends only as a to, every other
+/// end a step's name, the two different and never turn in straight to turn
+/// ends. Whether each name is one of the proposal's steps or a fixed piece
+/// is checked beside it, as for a new file.
+fn kept_ends(from: &str, to: &str) -> bool {
+    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN};
+    let from_ok = from == TURN_IN || (from != TURN_ENDS && check_name(from).is_ok());
+    let to_ok = to == TURN_ENDS || (to != TURN_IN && check_name(to).is_ok());
+    from_ok && to_ok && from != to && !(from == TURN_IN && to == TURN_ENDS)
 }
 
 impl Proposed {
@@ -249,6 +297,32 @@ pub fn proposal_action(act: Act, piece: &Piece, proposal_id: &str) -> String {
     )
 }
 
+/// **A kept wire's words where it names a step no accept writes**
+/// (CodeRabbit on #384, round 4): the step's own sentence after it.
+pub fn refused_step_wire(n: usize, from: &str, to: &str, step: &str) -> String {
+    left_step_wire(
+        n,
+        from,
+        to,
+        step,
+        &crate::store::loop_object::fixed_piece_name(step),
+    )
+}
+
+/// **A wire's words where it names a step of the proposal that a step of
+/// the board's own bears** (CodeRabbit on #384, round 5): the board's step
+/// was drawn otherwise than by this proposal, so the proposal's step is
+/// left and its wire with it, never joined to the board's.
+pub fn drawn_step_wire(n: usize, from: &str, to: &str, step: &str) -> String {
+    left_step_wire(n, from, to, step, &drawn_before(step))
+}
+
+fn left_step_wire(n: usize, from: &str, to: &str, step: &str, why: &str) -> String {
+    format!(
+        "Wire {n}, from {from} to {to}: it names the proposal's step {step}, which is left. {why}"
+    )
+}
+
 /// The step's words where a name was drawn before.
 pub fn drawn_before(name: &str) -> String {
     format!(
@@ -285,7 +359,7 @@ impl Store {
         {
             return Ok(None);
         }
-        let proposed = parse(body.as_bytes())
+        let proposed = parse_kept(body.as_bytes())
             .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
         let mut accepted_steps = Vec::new();
         let mut accepted_wires = Vec::new();
@@ -388,7 +462,7 @@ impl Store {
             tx.rollback().await?;
             return Ok(ProposalActed::Stale);
         }
-        let proposed = parse(body.as_bytes())
+        let proposed = parse_kept(body.as_bytes())
             .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
         let mut written = 0usize;
         let mut left = Vec::new();
@@ -428,6 +502,13 @@ impl Store {
                 },
             };
             for s in steps {
+                // **A kept step named for a fixed piece is never written**
+                // (CodeRabbit on #384): it is left with its sentence, so one
+                // piece refuses and the whole writes the rest.
+                if let Err(Refused(said)) = check_step_name(&s.name) {
+                    left.push(said);
+                    continue;
+                }
                 let drawn: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2) \
                      OR EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2)",
@@ -477,10 +558,61 @@ impl Store {
                     written += 1;
                 }
             }
-            for (n, w) in wires {
+            // **The proposal's steps no accept writes** (CodeRabbit on #384,
+            // round 4): a kept step named for a fixed piece. A kept wire
+            // naming one named that step, by the rule it was kept under,
+            // never the fixed piece or a step of the board of the name.
+            let refused_steps: Vec<&str> = proposed
+                .steps
+                .iter()
+                .map(|s| s.name.as_str())
+                .filter(|name| check_step_name(name).is_err())
+                .collect();
+            'wires: for (n, w) in wires {
+                if let Some(end) = [&w.from, &w.to]
+                    .into_iter()
+                    .find(|end| refused_steps.contains(&end.as_str()))
+                {
+                    left.push(refused_step_wire(n, &w.from, &w.to, end));
+                    continue;
+                }
+                // **A wire joins only the steps this proposal placed**
+                // (CodeRabbit on #384, round 5): every end of a proposal's
+                // wire that is no fixed piece's is one of its steps, so a
+                // step of the board bearing that name and drawn otherwise
+                // (the proposal's own step left as drawn before) is never
+                // the wire's end. A step this proposal placed, in an
+                // earlier act or in this one, is.
+                for end in [&w.from, &w.to] {
+                    if is_fixed(end) {
+                        continue;
+                    }
+                    let other: bool = sqlx::query_scalar(DRAWN_OTHERWISE)
+                        .bind(agent.as_str())
+                        .bind(end)
+                        .bind(proposal_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                    if other {
+                        left.push(drawn_step_wire(n, &w.from, &w.to, end));
+                        continue 'wires;
+                    }
+                }
+                // **A kept wire at the tee is never written** (CodeRabbit on
+                // #384): the tee's one wire is the operator's to draw.
+                if w.from == TEE || w.to == TEE {
+                    left.push(format!("Wire {n}: {PROPOSAL_NO_TEE}"));
+                    continue;
+                }
+                // **A kept wire today's rule refuses is never written**
+                // (CodeRabbit on #384): it is left with its sentence.
+                if let Err(e) = check_ends(&w.from, &w.to) {
+                    left.push(format!("Wire {n}: {e}"));
+                    continue;
+                }
                 let mut stands = true;
                 for end in [&w.from, &w.to] {
-                    if end == TURN_IN || end == TURN_ENDS {
+                    if is_fixed(end) {
                         continue;
                     }
                     let up: bool = sqlx::query_scalar(STEP_STANDS)
@@ -516,9 +648,9 @@ impl Store {
                     ));
                     continue;
                 }
-                sqlx::query(
+                let wire_id: String = sqlx::query_scalar(
                     "INSERT INTO loop_wire (wire_id, agent_id, from_end, to_end, label, saved_by, proposal_id) \
-                     VALUES (weaver_key('bw'), $1, $2, $3, $4, $5, $6)",
+                     VALUES (weaver_key('bw'), $1, $2, $3, $4, $5, $6) RETURNING wire_id",
                 )
                 .bind(agent.as_str())
                 .bind(&w.from)
@@ -526,8 +658,11 @@ impl Store {
                 .bind(&w.label)
                 .bind(person)
                 .bind(proposal_id)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
+                // **Its number taken now**, as any wire added: the proposal
+                // names none.
+                number_wire(&mut tx, agent, &wire_id, None).await?;
                 written += 1;
             }
             if written == 0 {
@@ -559,6 +694,15 @@ impl Store {
 }
 
 /// **Whether a step stands**: as the drawing's own rule (`loop_diagram`).
+/// **Whether a step of the name was drawn otherwise than by the
+/// proposal**: a drawn card or an object bears it, and its first version
+/// is no drawn card this proposal wrote. `$1` the agent, `$2` the name,
+/// `$3` the proposal.
+const DRAWN_OTHERWISE: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
+     OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)) \
+     AND NOT EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2 \
+                     AND version = 1 AND proposal_id = $3)";
+
 const STEP_STANDS: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
      OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)) \
      AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'step' \
@@ -632,14 +776,52 @@ mod tests {
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"a","label":"!no"}]}"#,
             // Turn in straight to turn ends (CodeRabbit on #370).
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"turn-ends"}]}"#,
+            // **A kind its ends do not admit** (the board as the harness,
+            // child 3): the SPU itself, a call from turn in, the tee to a step.
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"spu.decoder"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"tee","to":"a"}]}"#,
         ] {
             assert!(parse(bad.as_bytes()).is_err(), "{bad}");
         }
+        // **A fixed piece's end is no step of the proposal's to hold**: a
+        // call to the decoder's port, a write and a read parse.
+        let fixed = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu.decoder"},{"from":"a","to":"state"},{"from":"state","to":"a"}]}"#;
+        assert_eq!(parse(fixed.as_bytes()).expect("fixed ends").wires.len(), 3);
         let long = format!(
             r#"{{"steps":[{{"name":"a","symbol":"process"}}],"wires":[],"pad":"{}"}}"#,
             "x".repeat(PROPOSAL_MOST)
         );
         assert!(parse(long.as_bytes()).is_err());
+    }
+
+    /// **A proposal draws no wire at the tee and names no step for a fixed
+    /// piece** (Spec 2.16; CodeRabbit on #384): the tee's one wire to
+    /// state is refused with its sentence, the tee being the operator's to
+    /// wire, and a step named `state`, `tee`, `spu` or `harness` is refused
+    /// as a save of one is; a call, a write and a read still parse.
+    ///
+    /// Perturbations: drop the tee's refusal, and the tee's wire to state
+    /// parses; check a proposal's step by an object's rule alone, and the
+    /// step named `state` parses.
+    #[test]
+    fn a_proposal_draws_no_tee_wire_and_names_no_step_for_a_fixed_piece() {
+        let tee =
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"tee","to":"state"}]}"#;
+        assert_eq!(
+            parse(tee.as_bytes()).unwrap_err().0,
+            format!("Wire 1: {PROPOSAL_NO_TEE}")
+        );
+        for word in crate::store::loop_object::FIXED_PIECE_WORDS {
+            let named = format!(r#"{{"steps":[{{"name":"{word}","symbol":"process"}}]}}"#);
+            assert_eq!(
+                parse(named.as_bytes()).unwrap_err().0,
+                crate::store::loop_object::fixed_piece_name(word),
+                "{word}"
+            );
+        }
+        let fixed = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu.decoder"},{"from":"a","to":"state"},{"from":"state","to":"a"}]}"#;
+        assert!(parse(fixed.as_bytes()).is_ok());
     }
 
     /// **A piece's word reads back**, and a word not of a piece is none.

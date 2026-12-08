@@ -278,7 +278,8 @@
     selection. With nothing selected its first card is the objects list, a
     row selecting the thing; with something selected, that thing's card under
     a plain link back to the list, which names the page with no selection.
-    The drawing form stands under either. The board's script replaces
+    The drawing form stands under the list or a drawn card, never under a
+    piece of the platform. The board's script replaces
     `#picked` whole, so a selection through it swaps the list for the card. -#}
 <aside class="loop-details" id="loop-details" aria-label="Details: the objects and the selection">
   <header class="column-head"><h2>Details</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Details">Fold</button></form></header>

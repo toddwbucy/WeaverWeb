@@ -1120,10 +1120,14 @@ pub(crate) async fn page(
     };
     // **The drawing form**, a person holding `operator`'s alone: the next
     // version of the selected drawn card, or a new one where nothing is
-    // selected. Presentation alone: the save checks the grant again.
-    let draw = match (operator, selected, sketch) {
-        (true, _, Some(k)) => Some(DrawForm::of(k)),
-        (true, None, None) => Some(DrawForm::new()),
+    // selected. A selected piece of the platform shows its Contract card
+    // and facts alone (Todd's walk of main, 2026-12-08: "remove the draw
+    // card for now and show the contract"); a pick in Pieces reads the page
+    // with no selection for the form. Presentation alone: the save checks
+    // the grant again.
+    let draw = match (operator, selected, sketch, part) {
+        (true, _, Some(k), _) => Some(DrawForm::of(k)),
+        (true, None, None, None) => Some(DrawForm::new()),
         _ => None,
     };
     let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
@@ -1143,17 +1147,17 @@ pub(crate) async fn page(
     };
     let board_aria = match made {
         Made::Assembled => format!(
-            "The loop of {}: the gate on its edge, the decoder, state and the trace, and {} object{} in calling order",
+            "The loop of {}: the platform, the gate, the harness, the SPU, state and the trace, and {} object{} in calling order",
             row.name,
             objects.len(),
             if objects.len() == 1 { "" } else { "s" }
         ),
         Made::Text => format!(
-            "The loop of {}: the gate on its edge, the decoder, state and the trace; the loop was saved as text",
+            "The loop of {}: the platform, the gate, the harness, the SPU, state and the trace; the loop was saved as text",
             row.name
         ),
         Made::Unsaved => format!(
-            "The loop of {}: the gate on its edge, the decoder, state and the trace; no loop is saved",
+            "The loop of {}: the platform, the gate, the harness, the SPU, state and the trace; no loop is saved",
             row.name
         ),
     };

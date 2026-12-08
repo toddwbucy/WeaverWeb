@@ -32,7 +32,7 @@ pub const HARNESS: &[u8] = include_bytes!("../../tests/fixtures/fake_harness.py"
 /// Its name beside a draft: the module a wire's test imports.
 pub const HARNESS_NAME: &str = "fake_harness.py";
 /// Its pin.
-pub const HARNESS_SHA256: &str = "4b0602a9c892d4028fa7d818f431a628f6881e1f4db0e2e2146d33ab2679cf88";
+pub const HARNESS_SHA256: &str = "0c0cb6c5739f2d4aaff9af47086509bb917a18d26519f35560076ade63b5a07b";
 
 /// The pin of `tests/fixtures/loop-frames.json`: WeaverAgent's
 /// `crates/weaver-harness/tests/fixtures/loop-frames.json` at `cffb87ef`.

@@ -30,6 +30,7 @@
 <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
 <marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
 <marker id="arrow-selected" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow selected" d="M0 0 L8 4 L0 8 z"/></marker>
+<pattern id="proposal-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="proposal-hatch" x1="0" y1="0" x2="0" y2="8"/></pattern>
 </defs>
 <rect x="-2000" y="-2000" width="{{ board.width + 4000 }}" height="{{ board.height + 4000 }}" fill="url(#dots)"/>
 <rect class="loop-frame" x="{{ board.frame.x }}" y="{{ board.frame.y }}" width="{{ board.frame.w }}" height="{{ board.frame.h }}"/>
@@ -132,4 +133,21 @@
 {%- for w in board.words %}
 <text class="id dim" x="{{ w.x }}" y="{{ w.y }}" text-anchor="middle">{{ w.text }}</text>
 {%- endfor %}
+{#- **Claude Code's proposal** (child 7): its own layer, hatched, its
+    label naming it Claude Code's and its turn; never a link, a port or a
+    row of the drawing. -#}
+{%- if let Some(p) = board.proposal %}
+<g class="proposed" role="group" aria-label="{{ p.label }}" data-proposed="claude-code">
+<rect class="proposal-field" x="{{ p.field.x }}" y="{{ p.field.y }}" width="{{ p.field.w }}" height="{{ p.field.h }}" rx="6" fill="url(#proposal-hatch)"/>
+<text class="id hold" x="{{ p.label_x }}" y="{{ p.label_y }}">{{ p.label }}</text>
+{%- for w in p.wires %}
+<g role="img" aria-label="{{ w.aria }}"><path class="wire proposed" d="{{ w.d }}" marker-end="url(#arrow)" stroke-dasharray="6 4"/>
+{%- if !w.label.is_empty() %}<text class="id" x="{{ w.label_x }}" y="{{ w.label_y }}" text-anchor="middle">{{ w.label }}</text>{% endif %}</g>
+{%- endfor %}
+{%- for s in p.steps %}
+<g role="img" aria-label="{{ s.aria }}"><polygon class="proposed-symbol" points="{{ s.points }}" fill="url(#proposal-hatch)" stroke-dasharray="6 4"/>
+<text class="id" x="{{ s.cx }}" y="{{ s.name_y }}" text-anchor="middle">{{ s.name }}</text></g>
+{%- endfor %}
+</g>
+{%- endif %}
 </svg>

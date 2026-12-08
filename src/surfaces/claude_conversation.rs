@@ -1013,6 +1013,10 @@ pub(super) struct TurnForm {
     object: String,
     #[serde(default)]
     card: String,
+    /// **The piece of the platform the send is tied to** (Todd's walk of
+    /// main, 2026-12-08, item 4), by its word, or none.
+    #[serde(default)]
+    part: String,
 }
 
 /// **The words of a turn the composer could not place**, drawn where the
@@ -1062,6 +1066,7 @@ async fn post_turn(
             &f.context,
             &f.object,
             &f.card,
+            &f.part,
             Some(agent.clone()),
         ),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),

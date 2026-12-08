@@ -1,0 +1,356 @@
+//! conforms: web-a-proposal-is-claude-codes-until-a-person-accepts-it
+//! conforms: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
+//! conforms: web-an-accepted-proposal-is-the-persons-own-act-naming-it
+//!
+//! **A diagram Claude Code proposes** (`src/store/loop_proposal.rs`, the
+//! proposal's route in `src/surfaces/loop_diagram.rs`, the follow's read in
+//! `src/claude/follow.rs`; Spec 2.16 and 6.3, migration `0061`; the board as
+//! the agent's business process, child 7). Each test runs on the verbs'
+//! rig, an admin `ada`, the agent `karl` and `bea` holding `operator` on
+//! it, with Claude Code's surface mounted over a fake weaver-claude whose
+//! runs list the proposal file and whose reads answer it; no test starts a
+//! service or Claude Code. No name is a real one.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use base64::Engine as _;
+use serde_json::json;
+
+use crate::admin_tests::{form, send_as};
+use crate::claude::client::Client;
+use crate::claude_code_tests::{Fake, ask, policy};
+use crate::claude_conversation_tests::{Turns, ended};
+use crate::host;
+use crate::loop_tests::decoded;
+use crate::store::AgentId;
+use crate::store::loop_proposal::PROPOSAL_FILE;
+use crate::surfaces::claude_code::{Seams, routes};
+use crate::surfaces::gate;
+use crate::surfaces::loop_board::proposed_by;
+use crate::verbs_tests::{Operated, operated, send_hx};
+
+/// A wire's row as the test reads it: ends, label, author, proposal.
+type Row5 = (String, String, Option<String>, String, Option<String>);
+/// A drawn card's row as the test reads it: name, version, card, author,
+/// proposal.
+type SketchRow = (String, i32, String, String, Option<String>);
+
+/// A proposal of the shape: two steps, the first placed, and three wires.
+const PROPOSED: &str = r#"{"steps":[{"name":"check_room","symbol":"decision","x":420,"y":160},{"name":"greet","symbol":"process"}],"wires":[{"from":"turn-in","to":"check_room"},{"from":"check_room","to":"greet","label":"yes"},{"from":"greet","to":"turn-ends"}]}"#;
+
+/// A proposal not of the shape, though JSON: a wire to a step it does not
+/// hold.
+const MALFORMED: &str =
+    r#"{"steps":[{"name":"wave","symbol":"process"}],"wires":[{"from":"wave","to":"nowhere"}]}"#;
+
+/// **The rig with Claude Code's surface**: the verbs' rig, its app with
+/// the surface mounted over a fake weaver-claude whose runs end listing the
+/// proposal file, and whose reads answer `files` in turn, the last again.
+struct Proposing {
+    o: Operated,
+    karl: AgentId,
+    surface: axum::Router,
+    _claude: Fake,
+    _wire_test: Fake,
+}
+
+async fn proposing(files: &[&'static str]) -> Option<Proposing> {
+    let o = operated(&["show"]).await?;
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec![PROPOSAL_FILE];
+    let bodies: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(files.to_vec()));
+    let read = Arc::new(AtomicUsize::new(0));
+    let claude = Fake::start(move |line| {
+        let asked: serde_json::Value = serde_json::from_str(line).unwrap();
+        if asked["ask"] == "read" {
+            assert_eq!(asked["path"], PROPOSAL_FILE);
+            let bodies = bodies.lock().unwrap();
+            let n = read.fetch_add(1, Ordering::SeqCst).min(bodies.len() - 1);
+            let bytes = bodies[n].as_bytes();
+            return json!({"file": {
+                "path": PROPOSAL_FILE,
+                "size": bytes.len(),
+                "bytes": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }})
+            .to_string();
+        }
+        turns.answer(line)
+    })
+    .await;
+    let wire_test = Fake::start(|_| json!({"missing": {"missing": []}}).to_string()).await;
+    let store = o.rig.store().clone();
+    let surface = o.rig.app.clone().merge(gate::guard(
+        crate::surfaces::script_policy(routes(Seams {
+            policy: policy(),
+            client: Client::new(claude.socket.clone(), wire_test.socket.clone()),
+        }))
+        .with_state(store),
+        policy(),
+    ));
+    let karl = o.karl.parse().unwrap();
+    Some(Proposing {
+        o,
+        karl,
+        surface,
+        _claude: claude,
+        _wire_test: wire_test,
+    })
+}
+
+impl Proposing {
+    /// One turn of karl's conversation, sent by the admin, waited until
+    /// `count` turns have ended.
+    async fn turn(&self, message: &str, count: i64) {
+        let send = json!({"ask": "send", "message": message, "agent": self.o.karl});
+        let (status, _, body) = ask(&self.surface, &send.to_string(), &self.o.ada_session).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        ended(self.o.rig.store(), count).await;
+    }
+
+    /// The proposals kept, oldest first: their identity, their turn's
+    /// sequence and their body.
+    async fn kept(&self) -> Vec<(String, i32, String)> {
+        sqlx::query_as(
+            "SELECT p.proposal_id, t.sequence, p.body FROM loop_proposal p \
+             JOIN claude_turn t ON t.turn_id = p.turn_id ORDER BY p.seq",
+        )
+        .fetch_all(&self.o.rig.store().pool)
+        .await
+        .unwrap()
+    }
+
+    /// The Loop page for `session`, decoded.
+    async fn page(&self, session: &str) -> String {
+        let uri = format!("/agents/{}/loop", self.o.karl);
+        let (status, _, page) = send_as(&self.o.rig.app, "GET", &uri, None, session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        decoded(&page)
+    }
+
+    /// An act on a proposal, posted by htmx.
+    async fn act(
+        &self,
+        session: &str,
+        proposal: &str,
+        piece: &str,
+        act: &str,
+    ) -> (StatusCode, String) {
+        let (status, _, body) = send_hx(
+            &self.o.rig.app,
+            "POST",
+            &format!("/agents/{}/loop/proposal", self.o.karl),
+            Some(form(&[
+                ("proposal", proposal),
+                ("piece", piece),
+                ("act", act),
+            ])),
+            session,
+        )
+        .await;
+        (status, body)
+    }
+}
+
+/// **A proposal file of its shape is kept with its turn's end, and one not
+/// of its shape is kept as nothing**: the follow reads the one named file
+/// a run's files list, keeps the first turn's proposal in its one spelling
+/// naming its turn, and keeps nothing of the second's, whose wire names a
+/// step it does not hold; the first still stands, "turn 1".
+///
+/// Perturbation: take any JSON as a proposal, and the second turn's file
+/// is kept.
+#[tokio::test]
+async fn a_proposal_file_not_of_its_shape_is_kept_as_nothing() {
+    let Some(p) = proposing(&[PROPOSED, MALFORMED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    p.turn("Propose another.", 2).await;
+    let kept = p.kept().await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].1, 1, "the first turn's");
+    let spelled = crate::store::loop_proposal::parse(PROPOSED.as_bytes())
+        .unwrap()
+        .body();
+    assert_eq!(kept[0].2, spelled);
+    let standing =
+        p.o.rig
+            .store()
+            .standing_proposal(&p.karl)
+            .await
+            .unwrap()
+            .expect("it stands");
+    assert_eq!(standing.turn, 1);
+    assert_eq!(standing.proposed.steps.len(), 2);
+}
+
+/// **A proposal is drawn as Claude Code's, never as the drawing**: the
+/// board draws it as its own layer, marked `proposed` and labelled
+/// "proposed by Claude Code, turn 1", each proposed step inside it and none
+/// a step of the drawing (no link, no `data-name`, no port); the bar under
+/// the board offers accept all, accept one piece and discard as plain forms
+/// to bea, holding `operator`, and none to ada, holding `observer` alone.
+///
+/// Perturbation: draw the layer with no mark and no label, and the page
+/// holds neither.
+#[tokio::test]
+async fn a_proposal_is_never_drawn_as_the_operators() {
+    let Some(p) = proposing(&[PROPOSED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let page = p.page(&p.o.bea_session).await;
+    let label = proposed_by(1);
+    let at = page
+        .find(&format!(
+            "<g class=\"proposed\" role=\"group\" aria-label=\"{label}\""
+        ))
+        .unwrap_or_else(|| panic!("the layer, marked: {page}"));
+    let layer = &page[at..at + page[at..].find("</svg>").unwrap()];
+    assert!(layer.contains(&format!(">{label}</text>")), "{layer}");
+    for name in ["check_room", "greet"] {
+        assert!(layer.contains(&format!(">{name}</text>")), "{layer}");
+        assert!(
+            !page.contains(&format!("data-name=\"{name}\"")),
+            "{name} is no step of the drawing: {page}"
+        );
+        assert!(!page.contains(&format!("data-port=\"{name}\"")), "{page}");
+    }
+    assert!(layer.contains("class=\"proposed-symbol\""), "{layer}");
+    assert!(!layer.contains("<a "), "nothing in it is a link: {layer}");
+    assert!(page.contains("value=\"accept\""), "{page}");
+    assert!(page.contains("value=\"discard\""), "{page}");
+    assert!(page.contains("<option value=\"step:greet\">"), "{page}");
+    assert!(page.contains("<option value=\"wire:2\">"), "{page}");
+
+    let granted =
+        host::grant_add(p.o.rig.store(), &p.o.ada, "observer", Some(&p.o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = p.page(&p.o.ada_session).await;
+    assert!(page.contains(&label), "an observer sees it: {page}");
+    assert!(!page.contains("value=\"discard\""), "{page}");
+    assert!(!page.contains("/loop/proposal\""), "{page}");
+}
+
+/// **Accepting writes the person's own acts, each naming the proposal**:
+/// bea accepts one step, then the whole; the step is a drawn card at
+/// version 1 with no ends and no legs, its place the proposal's, every
+/// wire drawn, each row bea's and naming the proposal, each act an audit
+/// record of bea's with its `ok` outcome; the proposal then stands no more
+/// and the page draws no layer. ada, an observer, is refused 403 with one
+/// refusal record; a piece already accepted is refused 422 with none; a
+/// later proposal is discarded as a record, and nothing is drawn of it.
+///
+/// Perturbation: write the drawn card with no link to the proposal, and its
+/// row names none.
+#[tokio::test]
+async fn accepting_writes_the_operators_acts_naming_the_proposal() {
+    let Some(p) = proposing(&[PROPOSED, r#"{"steps":[{"name":"wave","symbol":"in_out"}]}"#]).await
+    else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let s = p.o.rig.store().clone();
+    let pd = p.kept().await.remove(0).0;
+
+    let granted = host::grant_add(&s, &p.o.ada, "observer", Some(&p.o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (status, body) = p.act(&p.o.ada_session, &pd, "all", "accept").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body) = p
+        .act(&p.o.bea_session, &pd, "step:check_room", "accept")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = p
+        .act(&p.o.bea_session, &pd, "step:check_room", "accept")
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let sketches: Vec<SketchRow> = sqlx::query_as(
+        "SELECT name, version, card, saved_by, proposal_id FROM loop_sketch ORDER BY name",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(sketches.len(), 2, "{sketches:?}");
+    for (name, version, card, saved_by, proposal) in &sketches {
+        assert_eq!(*version, 1, "{name}");
+        assert_eq!(saved_by, &p.o.bea, "{name}");
+        assert_eq!(proposal.as_deref(), Some(pd.as_str()), "{name}");
+        let parsed = crate::store::loop_object::Card::parse(card).unwrap();
+        assert!(parsed.from.is_empty() && parsed.to.is_empty() && parsed.legs.is_empty());
+    }
+    let places: Vec<(String, i32, i32, Option<String>)> =
+        sqlx::query_as("SELECT name, x, y, proposal_id FROM loop_place")
+            .fetch_all(&s.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        places,
+        vec![("check_room".to_owned(), 420, 160, Some(pd.clone()))]
+    );
+    let wires: Vec<Row5> = sqlx::query_as(
+        "SELECT from_end, to_end, label, saved_by, proposal_id FROM loop_wire ORDER BY seq",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(wires.len(), 3, "{wires:?}");
+    assert!(
+        wires
+            .iter()
+            .all(|w| w.3 == p.o.bea && w.4.as_deref() == Some(pd.as_str()))
+    );
+    assert_eq!(wires[1].2.as_deref(), Some("yes"));
+
+    let records: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT a.person_id, a.refusal, o.outcome FROM audit a \
+         LEFT JOIN audit o ON o.answers = a.audit_id \
+         WHERE a.target_kind = 'proposal' AND a.answers IS NULL ORDER BY a.at, a.audit_id",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        records.len(),
+        3,
+        "the refusal and the two acts: {records:?}"
+    );
+    assert_eq!(records[0].0.as_deref(), Some(p.o.ada.as_str()));
+    assert!(records[0].1.is_some(), "a refusal");
+    for r in &records[1..] {
+        assert_eq!(r.0.as_deref(), Some(p.o.bea.as_str()));
+        assert_eq!(r.2.as_deref(), Some("ok"));
+    }
+    assert!(s.standing_proposal(&p.karl).await.unwrap().is_none());
+    let page = p.page(&p.o.bea_session).await;
+    assert!(!page.contains("class=\"proposed\""), "{page}");
+    assert!(
+        page.contains("data-name=\"greet\""),
+        "now the drawing's: {page}"
+    );
+
+    // **A discard is a record**, and draws nothing.
+    p.turn("Propose one more.", 2).await;
+    let later = p.kept().await.remove(1).0;
+    let (status, body) = p.act(&p.o.bea_session, &later, "all", "discard").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let discarded: Vec<(String, String)> =
+        sqlx::query_as("SELECT piece, act FROM loop_proposal_act WHERE proposal_id = $1")
+            .bind(&later)
+            .fetch_all(&s.pool)
+            .await
+            .unwrap();
+    assert_eq!(discarded, vec![("all".to_owned(), "discarded".to_owned())]);
+    let wave: i64 = sqlx::query_scalar("SELECT count(*) FROM loop_sketch WHERE name = 'wave'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(wave, 0);
+    assert!(s.standing_proposal(&p.karl).await.unwrap().is_none());
+}

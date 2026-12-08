@@ -375,6 +375,10 @@ struct AssembleView {
 struct Tie {
     name: String,
     card: String,
+    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
+    /// 4): the send names it alone, and the server carries its contract
+    /// card.
+    part: bool,
     /// The chip's word: an object, or a drawn card.
     kind: &'static str,
     /// The chip's removal: the page's address with no selection, so it
@@ -467,6 +471,9 @@ struct GridPage {
     remove_href: String,
     undo_href: String,
     page_href: String,
+    /// **Claude Code's standing proposal** (child 7), its acts an
+    /// operator's alone.
+    proposal: Option<ProposalView>,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
     /// What an end may name: the platform parts, the objects and the cards.
@@ -495,6 +502,63 @@ struct Drawing {
     wires: Vec<crate::store::loop_diagram::Wire>,
     removed: Vec<String>,
     history: Vec<crate::store::loop_diagram::Act>,
+    /// **Claude Code's standing proposal** (child 7), drawn as its own
+    /// layer and never as the drawing.
+    proposal: Option<crate::store::loop_proposal::Standing>,
+}
+
+/// **Claude Code's proposal in words, beside the board** (child 7): whose
+/// it is and its turn, each piece not yet accepted, and the three acts, as
+/// plain forms for a person holding `operator` alone.
+struct ProposalView {
+    proposal_id: String,
+    label: String,
+    action: String,
+    operator: bool,
+    pieces: Vec<(String, String)>,
+}
+
+impl ProposalView {
+    fn of(
+        standing: &crate::store::loop_proposal::Standing,
+        page_href: &str,
+        operator: bool,
+    ) -> ProposalView {
+        use crate::store::loop_proposal::Piece;
+        let mut pieces = Vec::new();
+        for s in &standing.proposed.steps {
+            if !standing.accepted_steps.contains(&s.name) {
+                pieces.push((
+                    Piece::Step(s.name.clone()).word(),
+                    format!("the step {}, a {}", s.name, symbol_said(s.symbol())),
+                ));
+            }
+        }
+        for (i, w) in standing.proposed.wires.iter().enumerate() {
+            if !standing.accepted_wires.contains(&(i + 1)) {
+                pieces.push((
+                    Piece::Wire(i + 1).word(),
+                    format!(
+                        "wire {}, from {} to {}{}",
+                        i + 1,
+                        end_said(&w.from),
+                        end_said(&w.to),
+                        w.label
+                            .as_deref()
+                            .map(|l| format!(", labelled {l}"))
+                            .unwrap_or_default()
+                    ),
+                ));
+            }
+        }
+        ProposalView {
+            proposal_id: standing.proposal_id.clone(),
+            label: crate::surfaces::loop_board::proposed_by(standing.turn),
+            action: format!("{page_href}/proposal"),
+            operator,
+            pieces,
+        }
+    }
 }
 
 /// The most acts of the drawing's history Details lists.
@@ -793,6 +857,7 @@ pub(crate) async fn page(
             wires: store.wires(&id).await?,
             removed: store.removed_steps(&id).await?,
             history: store.history(&id, HISTORY_MOST).await?,
+            proposal: store.standing_proposal(&id).await?,
         };
         // **Every object at its head** with its test (act J3, child 3):
         // the version a save reads and Assemble takes.
@@ -970,6 +1035,15 @@ pub(crate) async fn page(
         })
         .collect();
     draw_wires(&mut board, &wire_ends);
+    // **Claude Code's proposal over the drawing** (child 7), hatched and
+    // labelled as its own.
+    if let Some(standing) = &drawing.proposal {
+        crate::surfaces::loop_board::draw_proposal(&mut board, standing);
+    }
+    let proposal = drawing
+        .proposal
+        .as_ref()
+        .map(|s| ProposalView::of(s, &page_href, operator));
     // **What Weaver Web knows of what is laid** (the Planner's note of
     // 2026-12-08): with no install record of its own, a loop saved here
     // or none, the frame says so, and never that the agent runs nothing.
@@ -1184,14 +1258,35 @@ pub(crate) async fn page(
                 (&k.name, &k.card)
             }
         };
+        // A drawn card's card is a step's, its ends and legs left for
+        // later where it says so (child 5).
+        let card = if picked.is_some() {
+            card.text().ok()?
+        } else {
+            card.step_text().ok()?
+        };
         Some(Tie {
             name: name.clone(),
-            card: card.text().ok()?,
+            card,
+            part: false,
             kind: if picked.is_some() {
                 "Object"
             } else {
                 "Drawn card"
             },
+            clear: format!("{page_href}#strip"),
+        })
+    });
+    // **A piece of the platform selected ties too** (Todd's walk of main,
+    // 2026-12-08, item 4): the send names the piece, and its contract card
+    // goes with the message from the server's own copies.
+    let tie = tie.or_else(|| {
+        let part = part?;
+        Some(Tie {
+            name: part.to_owned(),
+            card: String::new(),
+            part: true,
+            kind: "Platform",
             clear: format!("{page_href}#strip"),
         })
     });
@@ -1414,6 +1509,7 @@ pub(crate) async fn page(
         remove_href: format!("{page_href}/remove"),
         undo_href: format!("{page_href}/undo"),
         page_href: page_href.clone(),
+        proposal,
         symbols: &SYMBOLS,
         asks: ASKS.join(", "),
         ends,

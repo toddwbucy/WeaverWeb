@@ -105,6 +105,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (panes_seams, sketch_seams) = (seams.clone(), seams.clone());
     let place_seams = seams.clone();
     let (wire_seams, remove_seams, undo_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let proposal_seams = seams.clone();
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
@@ -253,6 +254,21 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = undo_seams.clone();
                     async move { super::loop_diagram::undo(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_diagram::PROPOSAL_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = proposal_seams.clone();
+                    async move {
+                        super::loop_diagram::act_on_proposal(store, &seams, headers, agent, body)
+                            .await
+                    }
                 },
             ),
         )

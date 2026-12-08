@@ -3733,19 +3733,38 @@ carries, after the person's own context and before the last turn's tests, one na
 and identity, its load state, its confirmed deployment record (decoder, adapter, context
 length and turn context) or that none is confirmed, what it last reported loaded, its
 state declaration or none, its saved loop and what it was assembled from or that none is
-saved, each object at its head with its legs and its tests, each drawn card at its newest
-version with its symbol, its two ends and its legs and the words that it has no code yet
+saved, the drawing's wires standing (each from turn in or a step to a step or turn ends,
+with its way out's label, turn in and turn ends said as the gate's two ends of a pass), the
+work list (each standing step and object in its state against its code as the board shows
+it, section 6.3: the steps drawn with no code yet first, each with the order to write its
+one Python pair, then code that says otherwise with its differences, then code no step
+drew, then the steps drawn and coded; with no step drawn, that there is nothing to code),
+each object at its head with its legs, the asks its legs name with what answers each and
+the contracts behind it (`surfaces::step_contracts::landing`, the step's Contract card's
+words) or its flag where the loop contract's closed list holds it not, and its tests, each
+drawn card at its newest version with its symbol, its two ends or the words for an end its
+wires rule, its legs or that none is drawn yet, its asks the same way, and the words that it
+has no code yet, **and for a card leaving an end empty the ends its wires give it**: the
+from-end of the first wire into it and the to-end of the first wire out of it, in the order
+they were drawn, turn in and turn ends written as `gate`, an object's card's word for
+either, every other wire in and out named, since an object's card holds one end each way
 (a drawn card whose name an object bears is said once, as the object), where each object
 and drawn card stands on the Loop page's board (its name's latest place, the centre of its
 symbol in the board's units, x rightward from the board's left edge and y downward from its
 top, each 0 to 8000, those words said once before the items; an item no person placed said
-to stand where the board lays it out), and the object or drawn card selected, said as which
-it is, at most 32 KiB and never more than the room the person's own context leaves in the
+to stand where the board lays it out), and what is selected: the object or drawn card, said
+as which it is, or **a piece of the platform** (a fixture or a connector, the page's `part`,
+section 6.3), said by its name and kind with each contract behind it by its document ID and
+what crosses it (Todd's walk of main, 2026-12-08, item 4). A send tied to a piece names the
+piece alone, one of the board's selectable pieces or refused, and the server carries the
+piece's contract card first in the context, "the contract card of the platform's" and the
+piece, built from the contracts' carried copies (`surfaces::contracts::card_lines`), never
+from the browser's text. The note is at most 32 KiB and never more than the room the person's own context leaves in the
 run's bound, as the send counts it, cut saying so; under 256 bytes of room it is left out
 and the send goes as the person wrote it. **It is cut from its tail**: the selection's line
 first, since the selected item's card already rides first in the context, then the drawn
 cards from the last, then the objects from the last, an item's place going with it, then
-the loop and the facts above it. The objects stand before the drawn cards, since an object
+the work list and the wires, then the loop and the facts above it. The objects stand before the drawn cards, since an object
 is what a loop is assembled from and a drawn card is only its card. No object or drawn
 card past the bound is written. **The reference folder**: before each run `weaver-claude` lays
 `reference/` in the run's folder, walked without following a link, holding read-only
@@ -3787,6 +3806,24 @@ by walking that same directory before and after it, never by the path again. **T
 is a list of objects each holding `primitive` and `why`, both strings; a file of any
 other shape is answered as unreadable, never as an empty list. This is this document's
 election of 2026-11-30, and the Loop act may widen it.
+
+**A proposed diagram** (the board as the agent's business process, child 7; migration
+`0061`, `src/store/loop_proposal.rs`). Claude Code's way to the drawing is a proposal, never
+a write: a run may write the one file `proposed-diagram.json` at the agent's folder's root,
+one JSON object of exactly the members `steps`, a list of one to 32 objects each holding
+`name` (an object's name, said once), `symbol` (`process`, `decision` or `in_out`) and
+optionally `x` and `y` together, each 0 to 8000 in the board's units, and optionally
+`wires`, a list of at most 64 objects each holding `from` (`turn-in` or a step of the
+proposal), `to` (a step of the proposal or `turn-ends`), the two different, and optionally
+`label`, a way out's; at most 16 KiB. **The server reads it when the turn ends**: where the
+run's files list the file, the follow asks weaver-claude's `read` for it, the follow's own
+read and unrecorded, before the turn's end is written, and keeps it, where it is of the
+shape, in its one spelling (`loop_proposal`, one row for the turn, its digest checked by
+the store) in the end's own transaction, so a turn ends with its proposal or without
+either. **A file not of the shape is kept as nothing**, refused whole and logged, as is one
+the service does not answer; the drawing never sees it. The app prompt says the file's
+shape and that only what the operator accepts becomes the drawing. What a person does with a
+proposal is section 6.3's.
 
 **The conversation is the agent's, kept** (the Planner's rulings of 2026-12-04; migration
 `0052`, `src/store/claude_conversation.rs`, `src/claude/follow.rs`). An agent has one
@@ -6903,9 +6940,47 @@ its wires, each with a form removing it, a form adding a wire from it to a step 
 ends with a label or none, a form wiring turn in to it, and its removal; "Undo my last
 act" stands below, for a person holding `operator` alone.
 
+**Claude Code's proposal on the board** (the board as the agent's business process, child
+7; section 2.16, migration `0061`). **A proposal stands** while it is the agent's latest and
+no act has discarded it or accepted the whole of it. The board draws a standing proposal
+**as its own layer, never as the drawing**: a hatched field behind it, labelled "proposed
+by Claude Code, turn N" (N the turn's place in the agent's conversation), each step it
+proposes and no act has accepted, and that no row of the board bears, a hatched symbol with
+a dashed outline at its proposed place or, where it gives none, in a row under the board,
+and each wire not yet accepted whose ends the board or the layer draws, a dashed line;
+nothing in it is a link, a port, a `data-name` or a row of the drawing, and the layer takes
+no pointer. Every grant holder sees it. A bar under the board says it is not yet the
+drawing and, for a person holding `operator` alone, offers three plain forms: **accept
+all**, **accept one piece** (a select of each step and wire not yet accepted) and
+**discard**. No "edit" stands: a person accepts, then edits the drawing as any other.
+
+**The proposal's route**, `POST /agents/{agent}/loop/proposal`, takes the drawing's
+routes' order (above), with `proposal` (a `pd-` identity), `piece` (`all`, `step:<name>`
+or `wire:<n>`, n its place in the proposal from 1) and `act` (`accept`, or `discard`, which
+takes `all` alone), each once, else 400 with no record. The target checked with no record is
+the proposal standing as the agent's latest with the piece in it and not yet accepted
+(422). Inside the transaction the proposal's row is locked and checked again (409 where an
+act took it since). **What an accept writes is the person's own acts, each naming the
+proposal** in its new `proposal_id`: each step a drawn card at version 1 with a step's
+card, its symbol and no ends and no legs (above), where no drawn card or object of the
+agent has ever borne its name, else left and said; its place where the proposal gives one;
+then each wire whose ends stand on the drawing and that no standing wire already joins, its
+label kept, else left and said. One piece is all or nothing: a piece that cannot be written
+whole is 422 and writes nothing; the whole writes what it can and says what it left, and a
+whole that writes nothing is 422. **A discard is a record**, writing nothing of the
+drawing. Each act is a row of `loop_proposal_act` (the piece, the act, the person), and the
+proposal and its acts are never changed or removed (by trigger). The record's target kind
+is `proposal`, naming the act's `pa-` row, its action `board proposal <accepted|discarded>
+<piece> of <pd->`. An undo walks the rows an accept wrote back one by one, as any of the
+person's acts. **No default loop** is offered by a proposal or anywhere: the board stands
+empty until a person draws or accepts.
+
 **A selection ties Claude Code to its object** (act J3, child 3; section 2.16). Where
 the `claude_code` switch is on and for a person holding the admin grant, selecting an
-object or a drawn card ties the strip's composer to it: the composer says so, the
+object, a drawn card or a piece of the platform (a fixture or a connector, the page's
+`part`; Todd's walk of main, 2026-12-08, item 4) ties the strip's composer to it, a piece
+carrying its name alone, whose contract card the server builds and sends first (section
+2.16): the composer says so, the
 selection riding as a chip above its input (Object or Drawn card, and the name) whose
 removal is a plain link to the page with no selection, so it needs no script, and carries
 the name and the card, the object's latest version's or the drawn card's, in the card's
@@ -7976,6 +8051,56 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-loop-page-seeds-reads-and-restores-by-name
+```
+
+```graph
+node: web-the-note-carries-the-wires-and-the-work-list
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-note-carries-the-wires-and-the-work-list
+```
+
+```graph
+node: web-a-selected-fixtures-contract-reaches-claude-code
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-selected-fixtures-contract-reaches-claude-code
+```
+
+```graph
+node: web-a-proposal-is-claude-codes-until-a-person-accepts-it
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-proposal-is-claude-codes-until-a-person-accepts-it
+```
+
+```graph
+node: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
+```
+
+```graph
+node: web-an-accepted-proposal-is-the-persons-own-act-naming-it
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-accepted-proposal-is-the-persons-own-act-naming-it
 ```
 
 ## 7. The seams
@@ -12272,6 +12397,11 @@ a local address, through the same seam that sets the API's base.
 | the app prompt on every run, the agent's facts after the person's context, the reference folder readable and never written, Glob and Grep within the working folder (section 2.16, 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `a_run_is_sent_and_answers_what_it_wrote`: drop the app prompt's flag, and the line carries none; `the_reference_folder_is_laid_before_every_run_and_never_a_draft`: lay nothing, and the copies are not there; write a copy only where it is missing, and the changed stand-in stands at the run; in `src/claude_column_tests.rs`, `a_turn_carries_the_agents_facts`: push no facts, and the send's context holds none; in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: pin the contract wrongly, and its copy fails it |
 | the stack's third review of 2026-12-05: a matching reference copy read-only again, each laying staged under its own name with its mode set on the descriptor, and the agent's facts within the room the person's context leaves (section 2.16) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `the_reference_folder_is_laid_before_every_run_and_never_a_draft`: leave a matching copy's mode, and the writable copy stays writable; in `src/claude_column_tests.rs`, `the_agents_facts_take_the_room_the_persons_context_leaves`: give the facts their whole bound whatever the room, and the context sent passes the run's. Two concurrent layings and a narrow umask have no test: the first needs two sends racing to the same folder, and the second changes the process's umask under every test thread |
 | the agent's facts carry each drawn card at its newest version with its legs and that it has no code yet, a drawn card whose name an object bears said once as the object, each object's and drawn card's latest place on the board in the board's units, a selected drawn card said as a drawn card, and the note cut from its tail within its bound, the drawn cards cut before the objects (section 2.16) | perturbations, each measured 2026-12-07, in `src/claude_context_tests.rs`: `a_drawn_card_reaches_the_note`: write no drawn card's lines, and the note holds none; `a_placed_item_says_its_place`: read no places, and every item is said as not placed; `a_drawn_card_that_became_an_object_is_said_once`: drop `Store::sketch_heads`' leaving out of a name an object bears, and the name is said twice; `a_selected_drawn_card_is_said_as_selected`: say every selection as an object, and the drawn card is said as an object; `the_bound_holds_with_drawn_cards_and_places`: hand the note back unbounded, and it passes its room; write the drawn cards before the objects, and the object is cut |
+| the agent's facts carry the drawing's wires standing with their labels and the work list, each step's state against its code with the steps drawn and not coded first and the order to write one pair each, each drawn card's and object's asks with what answers each and their contracts, and for a card leaving an end empty the ends its wires give it, turn in and turn ends written as gate (section 2.16) | perturbation in `src/claude_context_tests.rs`, `the_note_carries_the_wires_and_the_states`, measured 2026-12-08: read no wires and no states, and the note holds neither |
+| a selected fixture or connector reaches Claude Code's facts with its contracts, and a send tied to it carries its contract card first, built by the server from the carried copies, a piece not on the board refused (sections 2.16, 6.3) | perturbation in `src/claude_context_tests.rs`, `a_selected_fixtures_contract_reaches_the_facts`, measured 2026-12-08: say nothing selected for a piece, and the note names no contract |
+| a proposed diagram is drawn as Claude Code's own layer, marked and labelled "proposed by Claude Code, turn N", none of it a step, a link or a port of the drawing, its acts plain forms for a person holding `operator` alone (section 6.3) | perturbation in `src/loop_proposal_tests.rs`, `a_proposal_is_never_drawn_as_the_operators`, measured 2026-12-08: draw the layer with no mark and no label, and the page holds neither |
+| a proposal file not of its shape is refused whole and kept as nothing, and one of its shape is kept with its turn's end in its one spelling (section 2.16) | perturbations, each measured 2026-12-08: in `src/store/loop_proposal.rs`, `a_proposal_not_of_its_shape_is_refused_whole`, and in `src/loop_proposal_tests.rs`, `a_proposal_file_not_of_its_shape_is_kept_as_nothing`: take any JSON as a proposal, and the malformed files parse and the second turn's is kept |
+| accepting a proposal, whole or one piece, writes the person's own drawn cards, places and wires, each naming the proposal, each act audited as the person's, an observer refused with one record, a piece accepted twice refused, and a discard a record that draws nothing (section 6.3) | perturbation in `src/loop_proposal_tests.rs`, `accepting_writes_the_operators_acts_naming_the_proposal`, measured 2026-12-08: write the drawn card with no link to the proposal, and its row names none |
 | the app prompt edited on IAM's Claude Code page in append-only audited versions, sent with every send in use at its start, its digest on the turn, given to a run in a file of its own and never on the line (section 2.16, 8.4) | perturbations, each measured 2026-12-05: in `src/claude_code_tests.rs`, `the_app_prompt_is_edited_on_the_page_in_audited_versions`: skip the version check, and the stale save lands; keep the text the browser sent, and the stored text holds its carriage returns; in `src/claude_column_tests.rs`, `every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest`: send no app prompt, and the send carries none; in `src/claude_tests.rs`, `a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own`: give every run the shipped text, and the file holds it, not the text sent; `a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own` too: follow a link where the app prompts' folder stands, and the sweep removes the file it names; draw the editor's text in use from a read of its own apart from its versions' (`in_use_of` answering the shipped text always), and the page test's saved text is not in the field |
 | Claude Code's two modes: switched on IAM's Claude Code page in append-only audited versions for an admin alone, app in a fresh install; each mode's own app prompt, numbered and restored within it; each send carrying the mode in use and its app prompt, a switch beginning a fresh session said in the transcript; each mode's command line, development's with no safe mode, `bypassPermissions` and the denials, app's denying WebSearch; a mode the config does not admit refused before any program runs, and a config admitting app alone where it names none (sections 2.16, 6.3 and 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `each_mode_runs_its_own_command_line`: admit every mode, and the development send runs under an app-only config; keep safe mode in development, and its line holds `--safe-mode`; `a_config_naming_no_modes_admits_app_alone`: drop the check that `modes` admits app, and a config admitting development alone passes; in `src/claude_code_tests.rs`, `the_mode_is_switched_on_the_page_and_each_mode_keeps_its_app_prompt`: skip the switch's version check, and the stale switch lands; number the versions across modes, and the development mode's first save is not version 1; in `src/claude_column_tests.rs`, `every_send_carries_the_mode_and_a_switch_begins_a_fresh_session`: continue the latest session whatever its mode, and the turn after the switch continues the app session; say the lost-session notice at every new session, and the switch's notice is missing; send no mode, and the send after the switch carries app; in `src/claude_column_tests.rs`, `a_send_refused_in_a_mode_not_admitted_opens_no_session`: open the switch's session before the send, and the turn after the switch back begins an empty session's next; `a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named`: keep the mode and app prompt the ask named, at the core's reset and its fill alike, and the send carries development; a session's mode recorded on it and one opening order (migration `0057`): `first_turns_in_two_modes_never_share_a_session` (give every send that opens a session one fixed session), `a_refused_first_send_opens_no_session` (open the first session with the conversation, as app), `a_session_whose_answer_was_lost_is_never_resumed` (held by two guards: open the first session with the conversation in the mode in use and resume a session where no turn ran whatever its mode), the send's mode and app prompt read in one statement (`claude_send_start`; read app mode's prompt whatever the mode, and the switch test's development send carries app's), a provenance not readable (decode it strictly, and a send answered with a number writes no turn), a provenance not named and an app turn's memory (draw no line for one not named; bind the digests in every mode), `a_stop_never_depends_on_the_mode` (read the send's start for every ask), `two_sends_after_one_switch_each_record_the_session_they_ran_in` (send a session other than the one the turn opens), `a_lost_sessions_next_and_a_turns_opening_never_deadlock` (insert the lost session's next without the conversation's lock: deadlock detected; the turn opens only once the recovery is seen waiting), and the switch test (record every session as app, and the turn after the switch opens yet another) |
 | a development run given each source copy the config names to read and denied every write to it by `//` and its absolute path, an app run given none; the copies named, absolute and apart from the writable folders; what a run knew taken at its send and answered with it, the memory's digests and the copies' commits in development alone; the console landing it on the turn where it is of its shape and the turn's mode, and drawing it in one line; the unit's `ReadOnlyPaths=` naming the copies and its address lines one each (sections 2.16, 6.3 and 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `a_development_run_reads_the_sources_and_its_answer_says_what_it_knew`: deny the copies with one `/`, and the denials name no absolute path; key the memory by the folder's name alone, and the agent memory's digest is none; take any `COMMIT` text as a commit, and the copy whose `COMMIT` is not one names it; `a_configs_source_copies_are_named_absolute_and_apart`: drop the check that a copy stands apart, and a copy within the drafts passes; in `src/claude_column_tests.rs`, `a_turn_records_what_its_run_knew_and_draws_it_in_one_line`: land the provenance unchecked, and the malformed one fails the turn's write; draw no line, and the box says nothing of what the run knew; in `src/claude_units_tests.rs`, `weaver_claudes_unit_carries_every_directive_spec_8_4_names`: drop `ReadOnlyPaths=@SOURCE_COPIES@`, and it fails; `a_configs_source_copies_are_named_absolute_and_apart` too: compare the paths as written alone, and a copy linked to the drafts passes |

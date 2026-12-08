@@ -18,11 +18,14 @@
 <path class="{{ class }}" d="{{ l.d }}"/>
 <text class="id dim" x="{{ l.x }}" y="{{ l.y }}" text-anchor="{{ l.anchor }}">{{ l.words }}</text>
 {%- endmacro %}
-{#- **The script's hooks** (act J3, child 2): where a move is sent and the
-    page's own address, on the drawing for a person holding operator alone;
-    each end the board draws marked `data-end`; each row its name and its
-    symbol's centre. -#}
-<svg class="flow" viewBox="{{ board.min_x }} {{ board.min_y }} {{ board.width - board.min_x }} {{ board.height - board.min_y }}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{ board_aria }}"{% if let Some(href) = place_href %} data-place="{{ href }}" data-page="{{ page_href }}"{% endif %}>
+{#- **The script's hooks** (act J3, child 2; the editor, child 4 of the
+    board as the business process): where a move is sent, where a wire is
+    added, where a step or a wire is removed, where the person's last act is
+    undone, and the page's own address, on the drawing for a person holding
+    operator alone; each end the board draws marked `data-end`; each row its
+    name and its symbol's centre; each step's port, and the gate's for turn
+    in, marked `data-port`. -#}
+<svg class="flow" viewBox="{{ board.min_x }} {{ board.min_y }} {{ board.width - board.min_x }} {{ board.height - board.min_y }}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{{ board_aria }}"{% if let Some(href) = place_href %} data-place="{{ href }}" data-wires="{{ wires_href }}" data-remove="{{ remove_href }}" data-undo="{{ undo_href }}" data-page="{{ page_href }}"{% endif %}>
 <defs>
 <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
 <marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
@@ -89,6 +92,24 @@
 {%- endif %}
 </a>
 {%- endfor %}
+{#- **The saved wires** (child 4): each a line from its from end to its to
+    end, an arrow at the to end, its way out's label at its middle; a step
+    a wire names is drawn with its wires, no longer its card's lines. -#}
+{%- for w in board.wires %}
+<g class="wire" role="img" aria-label="{{ w.aria }}"><path class="wire" d="{{ w.d }}" marker-end="url(#arrow)"/>
+{%- if !w.label.is_empty() %}<text class="id" x="{{ w.label_x }}" y="{{ w.label_y }}" text-anchor="middle">{{ w.label }}</text>{% endif %}</g>
+{%- endfor %}
+{#- **Each step's port, and the gate's** (child 4), for a person holding
+    operator: a drag from a port to a step, or to the gate for turn ends,
+    adds a wire; the gate's port is turn in. -#}
+{%- if place_href.is_some() %}
+<circle class="port" data-port="turn-in" cx="{{ board.gate.at.x + board.gate.at.w }}" cy="{{ board.gate.at.y + board.gate.at.h / 2 }}" r="6"><title>turn in: drag to a step to wire it</title></circle>
+{%- for o in board.objects %}
+{%- if !o.class.contains("default") %}
+<circle class="port" data-port="{{ o.name }}" cx="{{ o.cx + board.half_w }}" cy="{{ o.cy }}" r="6"><title>{{ o.name }}: drag to a step or the gate to wire it</title></circle>
+{%- endif %}
+{%- endfor %}
+{%- endif %}
 {%- for w in board.words %}
 <text class="id dim" x="{{ w.x }}" y="{{ w.y }}" text-anchor="middle">{{ w.text }}</text>
 {%- endfor %}

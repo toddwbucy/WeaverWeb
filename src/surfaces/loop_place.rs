@@ -59,7 +59,7 @@ pub struct PlaceForm {
 
 /// One coordinate: a whole number of decimal digits alone, 0 to
 /// [`PLACE_MOST`].
-fn coordinate(text: &str) -> Option<i32> {
+pub(crate) fn coordinate(text: &str) -> Option<i32> {
     if text.is_empty() || text.len() > 4 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }

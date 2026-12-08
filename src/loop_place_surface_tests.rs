@@ -137,7 +137,7 @@ async fn the_boards_hooks_for_a_move_are_an_operators_alone() {
     let karl: AgentId = o.karl.parse().unwrap();
     draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
     let hook = format!(
-        "data-place=\"/agents/{k}/loop/place\" data-page=\"/agents/{k}/loop\"",
+        "data-place=\"/agents/{k}/loop/place\" data-wires=\"/agents/{k}/loop/wires\" data-remove=\"/agents/{k}/loop/remove\" data-undo=\"/agents/{k}/loop/undo\" data-page=\"/agents/{k}/loop\"",
         k = o.karl
     );
     let page = grid(&o, &o.bea_session).await;
@@ -155,6 +155,11 @@ async fn the_boards_hooks_for_a_move_are_an_operators_alone() {
     assert!(granted.ok, "{}", granted.value);
     let page = grid(&o, &cara_session).await;
     assert!(!page.contains("data-place="), "{page}");
+    // **Nor the editor's** (child 4 of the board as the business
+    // process): no write's address and no port to drag a wire from.
+    for hook in ["data-wires=", "data-remove=", "data-undo=", "data-port="] {
+        assert!(!page.contains(hook), "{hook}: {page}");
+    }
     assert!(
         !page.contains("data-draw="),
         "no piece to draw with: {page}"

@@ -18,7 +18,21 @@
 // from it, so the lines are the server's. Picking a flow symbol in Pieces,
 // then clicking a from end and a to end on the board, a part or an object,
 // fills the drawing form of a new card in the panel: the save is the form's
-// own, a plain post. The move is the script's one write.
+// own, a plain post. The move is the script's one write of its own.
+//
+// **The editor** (child 4 of the board as the agent's business process),
+// for the same person, each act also a plain form in Details, so the page
+// works with no script. A flow symbol dragged from Pieces onto the board,
+// or placed with the keyboard (Enter on the symbol, the arrows, Enter),
+// fills the new card's form with the symbol and the place it was dropped
+// at; its ends are then clicked on the board or typed, and the save is the
+// form's own. A drag from a step's port, or the gate's for turn in, to a
+// step, or to the gate for turn ends, adds a wire; with a step selected, C
+// starts one from it, Tab picks its other end and Enter saves it. The
+// arrows move a selected step a grid step, Delete removes it once
+// confirmed, and Ctrl+Z undoes the person's own last act. The writes are
+// the move and the drawing's three, each to the route its form in Details
+// posts to, through htmx, and nothing is kept in the browser.
 
 const view = document.querySelector(".board-view");
 const svg = view && view.querySelector("svg.flow");
@@ -37,6 +51,15 @@ if (svg) {
   // most a coordinate of a place is (`loop_place::PLACE_MOST`).
   const placeHref = svg.dataset.place;
   const PLACE_MOST = 8000;
+  // **Where the drawing's three writes go** (child 4), on the drawing for
+  // an operator alone, beside the move's: a wire added, a step or a wire
+  // removed, the person's last act undone.
+  const wiresHref = svg.dataset.wires;
+  const removeHref = svg.dataset.remove;
+  const undoHref = svg.dataset.undo;
+  // A keyboard move's step, and a keyboard placement's, in the board's
+  // units: the dot grid's.
+  const GRID = 16;
   // **A drawing in hand**: the symbol picked in Pieces, its piece's words
   // and, once clicked, its from end; none while nothing is being drawn.
   let drawing = null;
@@ -133,8 +156,24 @@ if (svg) {
   // pointer is now and the centre it began from.
   let moving = null;
 
+  // **A wire in hand** (child 4): the port it started at, its pointer and
+  // the line drawn to the pointer; none while no wire is being dragged.
+  let wiring = null;
+
   view.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    const port = placeHref && !drawing && held.size === 0 && !moving && event.target.closest("svg.flow [data-port]");
+    if (port) {
+      event.preventDefault();
+      const from = { x: Number(port.getAttribute("cx")), y: Number(port.getAttribute("cy")) };
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      line.setAttribute("class", "wire");
+      line.setAttribute("d", `M${from.x} ${from.y} L${from.x} ${from.y}`);
+      svg.append(line);
+      wiring = { end: port.dataset.port, id: event.pointerId, from, line };
+      view.setPointerCapture(event.pointerId);
+      return;
+    }
     // **A second touch while an object is held makes a pinch**: the object
     // goes back to its place, no move is sent, and both pointers zoom.
     if (moving && event.pointerId !== moving.id) {
@@ -172,6 +211,11 @@ if (svg) {
   });
 
   view.addEventListener("pointermove", (event) => {
+    if (wiring && event.pointerId === wiring.id) {
+      const at = inDrawing(event.clientX, event.clientY);
+      wiring.line.setAttribute("d", `M${wiring.from.x} ${wiring.from.y} L${at.x} ${at.y}`);
+      return;
+    }
     if (moving && event.pointerId === moving.id) {
       moving.now = { x: event.clientX, y: event.clientY };
       if (!dragged && Math.hypot(event.clientX - moving.press.x, event.clientY - moving.press.y) < STILL) return;
@@ -221,7 +265,30 @@ if (svg) {
     else node.removeAttribute("transform");
   };
 
+  // **The end a wire dragged to joins**: a step's name, or turn ends where
+  // it is the gate; none elsewhere.
+  const endAt = (clientX, clientY) => {
+    const hit = document.elementFromPoint(clientX, clientY);
+    if (!hit || !svg.contains(hit)) return null;
+    const step = hit.closest("a.object:not(.default)");
+    if (step) return step.dataset.name;
+    const port = hit.closest("[data-port]");
+    if (port && port.dataset.port !== "turn-in") return port.dataset.port;
+    if (hit.closest('[data-end="gate"]') || (port && port.dataset.port === "turn-in")) return "turn-ends";
+    return null;
+  };
+
   const release = (event) => {
+    if (wiring && event.pointerId === wiring.id) {
+      const { end, line } = wiring;
+      wiring = null;
+      line.remove();
+      if (view.hasPointerCapture(event.pointerId)) view.releasePointerCapture(event.pointerId);
+      const to = event.type === "pointercancel" ? null : endAt(event.clientX, event.clientY);
+      if (to && to !== end && !(end === "turn-in" && to === "turn-ends")) wire(end, to);
+      else say("No wire: drag from a port to a step, or to the gate for turn ends.");
+      return;
+    }
     if (moving && event.pointerId === moving.id) {
       const { node, at, base, by } = moving;
       moving = null;
@@ -251,6 +318,7 @@ if (svg) {
   // The keyboard inside the view: the arrows pan, + and - zoom, 0 fits.
   view.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (editKey(event)) return;
     const step = 0.1;
     const keys = {
       ArrowLeft: () => pan(-box.w * step, 0),
@@ -412,6 +480,39 @@ if (svg) {
     if (!kept) say(`The move of ${name} was not saved: the board shows the place the server kept.`);
   };
 
+  // **The drawing's other writes** (child 4): a wire added, a step
+  // removed, the person's last act undone, each to its own route with the
+  // values its form in Details posts, sent in turn with the moves; then the
+  // selection read again and the board redrawn, so both are the server's.
+  // A write to any other address is never sent.
+  const WRITES = [wiresHref, removeHref, undoHref];
+  const act = (href, values, what) => {
+    const turn = moves.then(() => write(href, values, what));
+    moves = turn.catch(() => {});
+    return turn;
+  };
+  const write = async (href, values, what) => {
+    if (!href || !WRITES.includes(href)) return;
+    let kept = true;
+    const lost = (event) => {
+      const info = event.detail && event.detail.pathInfo;
+      if (event.target !== document.body || !info || info.requestPath !== href) return;
+      kept = false;
+    };
+    for (const kind of NOT_KEPT) document.body.addEventListener(kind, lost);
+    try {
+      await window.htmx.ajax("POST", href, { values, swap: "none" });
+    } catch {
+      kept = false;
+    } finally {
+      await select(window.location.pathname + window.location.search);
+      redraw();
+    }
+    for (const kind of NOT_KEPT) document.body.removeEventListener(kind, lost);
+    say(kept ? `${what}: saved.` : `${what} was not saved: the board shows what the server kept.`);
+  };
+  const wire = (from, to) => act(wiresHref, { from, to, label: "" }, `The wire from ${from} to ${to}`);
+
   // An object on the board, or its row in the objects table. A drag's
   // release is no click; a click from the keyboard (`detail` 0) always is.
   // A click another handler took, or one with a modifier or another button,
@@ -456,7 +557,7 @@ if (svg) {
   // for its read changes neither the form nor the focus.
   let filling = 0;
   let pending = false;
-  const fill = async (symbol, from, to) => {
+  const fill = async (symbol, from, to, spot) => {
     const mine = ++filling;
     let form = document.querySelector("#draw form[data-new]");
     if (!form) {
@@ -474,10 +575,18 @@ if (svg) {
       return;
     }
     for (const radio of form.querySelectorAll('input[name="symbol"]')) radio.checked = radio.value === symbol;
-    form.querySelector('input[name="from"]').value = from;
-    form.querySelector('input[name="to"]').value = to;
+    if (from) form.querySelector('input[name="from"]').value = from;
+    if (to) form.querySelector('input[name="to"]').value = to;
+    // **Its place**, where it was dropped, else none: the card takes its row.
+    const x = form.querySelector('input[name="x"]');
+    const y = form.querySelector('input[name="y"]');
+    if (x && y) {
+      x.value = spot ? String(spot.x) : "";
+      y.value = spot ? String(spot.y) : "";
+    }
     form.querySelector('input[name="name"]').focus();
-    say(`New card from ${from} to ${to}: name it and give its legs in the panel, then save it.`);
+    if (from && to) say(`New card from ${from} to ${to}: name it and give its legs in the panel, then save it.`);
+    else say("New card at its place: click its from end and its to end on the board, or type them; name it, give its legs, then save it.");
   };
 
   // **An end clicked while drawing**: the first is the from end, the second
@@ -489,9 +598,160 @@ if (svg) {
       say(`Drawing ${drawing.said} from ${end}: click its to end.`);
       return;
     }
-    const { symbol, from } = drawing;
+    const { symbol, from, spot } = drawing;
     drawing = null;
-    fill(symbol, from, end);
+    fill(symbol, from, end, spot);
+  };
+
+  // **A symbol dropped at a place** (child 4): the new card's form filled
+  // with it and the place, and a drawing started, so its ends may then be
+  // clicked on the board.
+  const dropAt = (piece, at) => {
+    filling += 1;
+    pending = false;
+    const spot = { x: bounded(at.x), y: bounded(at.y) };
+    drawing = { symbol: piece.dataset.draw, said: piece.textContent.trim(), from: null, spot };
+    fill(drawing.symbol, "", "", spot);
+  };
+
+  // **A symbol carried from Pieces by the pointer**: released over the
+  // board, it is dropped there; released on its piece, it is a click.
+  let carrying = null;
+  document.addEventListener("pointerup", (event) => {
+    if (!carrying || event.pointerId !== carrying.id) return;
+    const { piece } = carrying;
+    carrying = null;
+    const r = view.getBoundingClientRect();
+    const over =
+      event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom;
+    if (over) dropAt(piece, inDrawing(event.clientX, event.clientY));
+  });
+
+  // **A symbol placed by the keyboard**: a cursor the size of a symbol on
+  // the board, at its centre, moved by the arrows a grid step at a time;
+  // Enter drops it there, Escape stops.
+  let placing = null;
+  const cursorAt = () => {
+    const { node, at } = placing;
+    if (!node.isConnected) svg.append(node);
+    node.setAttribute("x", String(at.x - 60));
+    node.setAttribute("y", String(at.y - 14));
+  };
+  const startPlacing = (piece) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    node.setAttribute("class", "draw-cursor");
+    node.setAttribute("width", "120");
+    node.setAttribute("height", "28");
+    const c = centre();
+    placing = { piece, node, at: { x: Math.round(c.x / GRID) * GRID, y: Math.round(c.y / GRID) * GRID } };
+    cursorAt();
+    view.focus();
+    say(`Placing ${piece.textContent.trim()}: the arrows move it, Enter drops it, Escape stops.`);
+  };
+
+  // **A wire started by the keyboard**: from the selected step, Tab and
+  // Shift+Tab pick the end it goes to among the other steps and turn ends,
+  // Enter saves it, Escape stops.
+  let connecting = null;
+  const ends = (from) => [
+    ...[...svg.querySelectorAll("a.object:not(.default)")].map((a) => a.dataset.name).filter((n) => n && n !== from),
+    "turn-ends",
+  ];
+  const marked = (end) =>
+    end === "turn-ends" ? svg.querySelector('[data-end="gate"]') : svg.querySelector(`a.object[data-name="${CSS.escape(end)}"]`);
+  const markTarget = () => {
+    for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
+    const { targets, i, from } = connecting;
+    const node = marked(targets[i]);
+    if (node) node.classList.add("wire-target");
+    say(`A wire from ${from} to ${targets[i]}: Tab picks another end, Enter saves it, Escape stops.`);
+  };
+  const stopEditing = () => {
+    if (placing) placing.node.remove();
+    placing = null;
+    connecting = null;
+    for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
+  };
+
+  // **The selected step**, the selection's or the focused one's; none for
+  // the default loop, which no store holds.
+  const selectedStep = () => {
+    const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest("svg.flow a.object");
+    const step = svg.querySelector("a.object.selected:not(.default)") || focused;
+    return step && !step.classList.contains("default") ? step : null;
+  };
+
+  // **A step moved by the keyboard**: from where it stands, a grid step,
+  // sent as a move.
+  const nudge = (node, dx, dy) => {
+    const shift = shiftOf(node);
+    const sent = {
+      x: bounded(Number(node.dataset.x) + shift.x + dx),
+      y: bounded(Number(node.dataset.y) + shift.y + dy),
+    };
+    node.dataset.dx = String(sent.x - Number(node.dataset.x));
+    node.dataset.dy = String(sent.y - Number(node.dataset.y));
+    standAt(node, shiftOf(node));
+    place(node.dataset.name, sent.x, sent.y);
+  };
+
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+  // **The editor's keys inside the view**, for an operator: a placement's
+  // arrows, Enter and Escape; a keyboard wire's Tab, Enter and Escape; and
+  // on a selected step C, the arrows and Delete. Answers whether it took
+  // the key, so the view's own keys do not.
+  const editKey = (event) => {
+    if (!placeHref) return false;
+    if (placing) {
+      const by = ARROWS[event.key];
+      if (by) {
+        placing.at = { x: placing.at.x + by[0] * GRID, y: placing.at.y + by[1] * GRID };
+        cursorAt();
+      } else if (event.key === "Enter") {
+        const { piece, at } = placing;
+        stopEditing();
+        dropAt(piece, at);
+      } else if (event.key === "Escape") {
+        stopEditing();
+        say("");
+      } else return false;
+      event.preventDefault();
+      return true;
+    }
+    if (connecting) {
+      if (event.key === "Tab") {
+        const n = connecting.targets.length;
+        connecting.i = (connecting.i + (event.shiftKey ? n - 1 : 1)) % n;
+        markTarget();
+      } else if (event.key === "Enter") {
+        const { from, targets, i } = connecting;
+        stopEditing();
+        wire(from, targets[i]);
+      } else if (event.key === "Escape") {
+        stopEditing();
+        say("");
+      } else return false;
+      event.preventDefault();
+      return true;
+    }
+    const step = selectedStep();
+    if (!step) return false;
+    const by = ARROWS[event.key];
+    if (by) {
+      nudge(step, by[0] * GRID, by[1] * GRID);
+    } else if (event.key === "c" || event.key === "C") {
+      connecting = { from: step.dataset.name, targets: ends(step.dataset.name), i: 0 };
+      markTarget();
+    } else if (event.key === "Delete") {
+      const name = step.dataset.name;
+      const sure = window.confirm(
+        `Remove the step ${name}? It leaves the board and stays in the history; Undo brings it back.`,
+      );
+      if (sure) act(removeHref, { kind: "step", target: name }, `The removal of ${name}`);
+    } else return false;
+    event.preventDefault();
+    return true;
   };
 
   // **A flow symbol picked in Pieces** starts a drawing; Escape stops it.
@@ -504,13 +764,33 @@ if (svg) {
   if (placeHref) {
     for (const piece of document.querySelectorAll("#pieces [data-draw]")) {
       piece.addEventListener("click", () => pick(piece));
+      piece.addEventListener("pointerdown", (event) => {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        event.preventDefault();
+        carrying = { piece, id: event.pointerId };
+      });
       piece.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          pick(piece);
+          startPlacing(piece);
         }
       });
     }
+    // **Ctrl+Z undoes the person's own last act** on the agent's drawing,
+    // anywhere on the page but a field being typed in.
+    document.addEventListener("keydown", (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key !== "z" && event.key !== "Z") return;
+      if (event.target.closest && event.target.closest("input, textarea, select")) return;
+      event.preventDefault();
+      act(undoHref, {}, "The undo of your last act");
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && (placing || connecting)) {
+        stopEditing();
+        say("");
+      }
+    });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && (drawing || pending)) {
         drawing = null;

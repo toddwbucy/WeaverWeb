@@ -6341,9 +6341,39 @@ draws something the agent does not run as running, and never hides what it runs.
   and caller; a version line on every contract; `show` naming the seams and contract
   versions in force) is not built here.
 
-The passages below that still describe an object's two ends as its only connection are
-replaced, each by the child of the stack that builds its replacement, so each stands for
-the page as it is until then.
+**What the wires draw** (the board as the business process, child 4; `draw_wires` in
+`surfaces::loop_board`). Each saved wire is a line from end to end with its arrow, its
+words "a wire from" its from end "to" its to end and its way out's label where it has one,
+the label standing at the line's middle. A step's end is the side of its symbol facing the
+other end; "turn in" leaves the gate's side facing the loop, and "turn ends" meets that
+side a little under it. A removed wire is not drawn, nor a wire either of whose ends is a
+removed step, nor one naming a step no row bears. **A step a wire names is drawn by its
+wires**: its card's own lines are not drawn and its ends' words say "its wires drawn".
+Where any wire is drawn, a step none names keeps its card's lines, said in its label to be
+its card's ends; a board with no wire draws every step by its card, as the passages below
+describe. For an operator each step carries a **port** at its symbol's right side, and
+the gate one for turn in; a drag from a port to a step, or to the gate
+for turn ends, posts the wire. An observer's board carries no port.
+
+**The editor's script** (`assets/surfaces/board.js`) writes through the drawing's own
+routes alone, the ones its forms in Details post to, each address on the drawing for an
+operator alone (`data-wires`, `data-remove`, `data-undo`, beside the move's
+`data-place`): a wire (`POST /agents/{agent}/loop/wires`, its from end, its to end and an
+empty label, which the form in Details then names), a step's removal once confirmed
+(`/loop/remove`, kind `step`), and an undo (`/loop/undo`), each sent in turn with the
+moves, then the selection read again and the board redrawn, so both are the server's; a
+write to any other address is never sent, and nothing is kept in the browser. **A symbol
+dropped on the board**, by the pointer or by the keyboard's cursor, fills the new card's
+form with the symbol and the place it was dropped at, and starts a drawing so its ends may
+be clicked on the board; the save is the form's own. **The drawing form carries an
+optional place**, `x` and `y`, both or neither, each a whole number from 0 to 8000, empty
+from the plain form: a card saved with a place is then placed there by a move of its own,
+audited as a move (section 6.3, act J3), and a card saved without one takes its row. **Each
+flow symbol in the pieces is a button** for an operator (Todd's walk of main, 2026-12-08):
+raised on the panel's ground with the line's border and the card's shadow, a hand over it,
+the ring's border on hover, the ring round it at keyboard focus, a grip while carried;
+the platform's legend stays flat. Ctrl+Z undoes anywhere on the page but a field being
+typed in.
 
 **Folding, resizing and the bands** (the unified design's child 3, 2026-12-04;
 `src/surfaces/columns.rs`, `assets/surfaces/columns.js`). **Each side column folds whole**
@@ -6452,7 +6482,8 @@ its line toward its end, its name, its ends and the first twelve of its hash. **
 object from the gate to the decoder, or back, is drawn as a line between them**; one
 whose end names another part, the state among them, is drawn as its symbol with its ends
 in words and no line, since no connection the card does not declare is drawn (a moved
-row's lines to the other parts are act J3's, below). An object
+row's lines to the other parts are act J3's, below). **Where a wire is saved for a step,
+the wires rule it** (what the wires draw, above): its card's lines are not drawn. An object
 with no passed test is drawn untested (no assembled object lacks one today, by migration
 `0048`). A head saved as text is drawn as the frame and the platform with one line
 saying the loop was saved as text, any saved object drawn unassembled in the rows, and
@@ -7730,6 +7761,56 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-an-undo-reverses-the-persons-own-last-act
+```
+
+```graph
+node: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
+```
+
+```graph
+node: web-each-editor-act-has-a-keyboard-path
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-each-editor-act-has-a-keyboard-path
+```
+
+```graph
+node: web-the-pieces-hold-the-loops-symbols-alone
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-pieces-hold-the-loops-symbols-alone
+```
+
+```graph
+node: web-a-card-dropped-on-the-board-is-saved-at-its-place
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-card-dropped-on-the-board-is-saved-at-its-place
+```
+
+```graph
+node: web-a-flow-symbol-looks-and-acts-a-button
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-flow-symbol-looks-and-acts-a-button
 ```
 
 ```graph
@@ -12098,13 +12179,18 @@ a local address, through the same seam that sets the API's base.
 | a browser's columns from before Details still read: a kept panel's width and fold are Details', a kept objects column's are passed over, and a write naming `panel` folds, opens, resizes or resets Details, and one naming `objects` folds, opens or resets it; a width named `objects`, whose floor Details does not share, leaves Details as it was where it is a number and is refused 400 where it is not, as any width (section 6.3) | perturbation in `src/surfaces/columns.rs`, `a_browsers_columns_from_before_details_still_read`: drop the two old words from `side`, and `fold=panel` is refused (measured 2026-12-07) |
 | every panel of the Loop page scrolls its own body: the grid's height is the window's, its children shrink below their content, a side panel is its header over a body in `auto minmax(0, 1fr)` that scrolls and the panel clips, the body's rows are `max-content` wherever a card is a scroll container, so no open card is squeezed and cut (Todd's walk 2 of 2026-12-07), both side columns hold their cards in that body, no band sizes its rows otherwise, the Claude column's log takes the rest and scrolls, and only the 760px column lifts a body's scroll, the page scrolling there (section 6.3; Todd's walk of 2026-12-07) | perturbation in `src/surfaces/columns.rs`, `every_panel_scrolls_its_own_body`: take `overflow-y: auto` off `.column-body`, and it fails (measured 2026-12-07); take `grid-auto-rows: max-content` off it, set its rows to `auto` in the 760px band, or take Details' cards out of a `.column-body`, and it fails each time (measured 2026-12-07) |
 | the page's floor keeps the board's row: in the laptop pattern the grid's least height is its head, the board's row at 240px, the timeline's cap, the strip and the window's two 16px edge rows, and in the wide band the head, the board's row, the timeline and the two edge rows (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_pages_floor_keeps_the_boards_row`, the floor worked out from the stylesheet's own terms and the tokens: put back the floor of 560px, and the board's row at the floor is 4px with the head at its least, as the review of 2026-12-05 measured 6px at 1366 x 700 with a 54px head (measured 2026-12-05) |
-| the panels' small fixes of the review of 2026-12-05: a landed selection moves the column forms' way back with the address; a reset draws the page root's default and cancels a key's pending write, as a drag does; a folded column's open control fills its rail; the decoder's card names the tuple's own source (section 6.3) | perturbations: in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: drop the update of the forms' way back, and its lines are missing; in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: drop `cancelKeep()` from the reset, and it is named; `a_folded_columns_open_control_fills_its_rail`: drop `height: auto` from the rail's rule, and the button keeps the global height; in `src/surfaces/loop_parts.rs`, `the_decoders_panel_names_the_tuples_own_source`: say every tuple is from the last show, and the event's row is red (each measured 2026-12-05) || the board's script is served under `script-src 'self'`, its one read a GET of a page, its one write a move posted through `htmx.ajax` to the address the drawing names, clamped to the board and followed by the board's redraw from a read; every hook it reads stands on the page (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: send the selection as a POST, and the module writes twice (measured 2026-12-03, again 2026-12-04); drop the move's guard on the drawing's address, and its line is missing (measured 2026-12-04) |
+| the panels' small fixes of the review of 2026-12-05: a landed selection moves the column forms' way back with the address; a reset draws the page root's default and cancels a key's pending write, as a drag does; a folded column's open control fills its rail; the decoder's card names the tuple's own source (section 6.3) | perturbations: in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: drop the update of the forms' way back, and its lines are missing; in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: drop `cancelKeep()` from the reset, and it is named; `a_folded_columns_open_control_fills_its_rail`: drop `height: auto` from the rail's rule, and the button keeps the global height; in `src/surfaces/loop_parts.rs`, `the_decoders_panel_names_the_tuples_own_source`: say every tuple is from the last show, and the event's row is red (each measured 2026-12-05) || the board's script is served under `script-src 'self'`, its one read a GET of a page, its writes a move posted through `htmx.ajax` to the address the drawing names, clamped to the board and followed by the board's redraw from a read, and the drawing's guarded write to the wire's, the removal's or the undo's address the drawing names and no other (child 4 of the board as the business process); every hook it reads stands on the page (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: send the selection as a POST, and the module writes twice (measured 2026-12-03, again 2026-12-04); drop the move's guard on the drawing's address, and its line is missing (measured 2026-12-04) |
 | the board's script lands only the latest selection, takes the selected card and the drawing form together, moves an object only where the drawing names the move's address, and a click with a modifier, another button or already taken keeps the browser's own way; a second touch while an object is held makes a pinch with no move sent, a redraw a selection passed reads again, only the latest redraw lands and one waits for a drag's release, moves are sent one at a time, a second drag starts from the place a move sent, and a move not kept is said from its own request's errors alone, only the latest drawing's fill lands, a drawing's read keeps the strip's tab, and a redraw takes the drawing's origin (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`, since no script runtime runs in the suite; perturbation: drop any guard, and its line is missing (measured 2026-12-03, the move's and the review's of 2026-12-04) |
 | a move keeps the name's place, the last appended standing whatever the clock, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the board bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the board stands the name at its first place; read by the time, and a row ahead of the clock stands over a later move; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
 | an operator's move answers 204 to htmx and 303 otherwise, and the board then draws the row at its place with a line from each end it declares that the board draws, and no line where an end names nothing it draws; the script's hooks an operator's alone; the move's refusals in a save's order, a grant refusal one record and a malformed form or a name nothing on the board bears none (section 6.3) | perturbations in `src/loop_place_surface_tests.rs`, `a_move_places_the_item_and_the_board_draws_it_there`: draw a placed row on its fixed row, and its centre is not its place; answer htmx 303, and the script's move is not 204; `the_boards_hooks_for_a_move_are_an_operators_alone`: name the move's address whatever the grant, and the observer's drawing carries it; `a_move_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the move's transaction, with no refusal record; drop the route's check of the name, and the refusal leaves a record. In `src/surfaces/loop_board.rs`, `a_placed_row_is_drawn_at_its_place_with_its_lines`: anchor a row's end at the row itself, and its line does not reach the row it names (each measured 2026-12-04) |
 | a wire joins two ends standing on the agent's drawing, turn in or a step to a step or turn ends, a way out's label kept, and an end no step bears, or a removed step, is refused; the wire's route refuses an end that does not stand with no record (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `a_wire_joins_two_standing_ends`: skip the write's check of the ends, and the wire to a name no step bears is kept. In `src/loop_diagram_surface_tests.rs`, `the_drawings_routes_refuse_in_a_saves_order`: drop the route's check of the ends, and the refused wire leaves a record (each measured 2026-12-08) |
 | a removal is a recorded act, never a deletion: a removed drawn card leaves the board's rows and the objects list and comes back once restored, a removed object's code stays with its Details saying its step was removed, every wire, removal and undo is never changed or removed, each write re-checks the `operator` grant inside its transaction, and a person without `operator` is refused before the agent is resolved with one record (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_code_stays`: let the drawn cards' read ignore removals, and the removed card stays on the board; `the_drawings_records_are_never_changed_or_removed`: let `0060`'s row trigger refuse a delete alone, and the removal's update lands; `each_drawing_write_rechecks_the_operator_grant`: let the re-check pass whatever the person's grants, and the wire lands after the grant is removed. In `src/loop_diagram_surface_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_undo_restores_it`: let the drawn cards' read ignore removals, and the removed card's row stays on the board; `the_drawings_routes_refuse_in_a_saves_order`: drop the route's `operator` check, and the observer's undo is answered 422 as having no act, the wire and the removal refused only inside their transactions; `a_wire_is_added_and_removed_through_details`: answer htmx 303, and the wire's addition is not 204 (each measured 2026-12-08) |
 | an undo reverses the person's own last act on the drawing and undoing again walks back: a wire added is removed, a removal restored, a move answered by the place before it and a first move refused, a drawn card's first version removed as a step and a later one given way to the version before it saved as the next (section 6.3) | perturbation in `src/store/loop_diagram_tests.rs`, `an_undo_reverses_the_persons_own_last_act`: let a row an undo wrote be the act a later undo takes, and the second undo reverses the first instead of walking back (measured 2026-12-08) |
+| a saved wire is drawn from end to end with its arrow, its words and its way out's label at its middle, turn in leaving the gate's side and turn ends meeting it; a removed wire, a wire to a removed step and a wire to a name no row bears are not drawn; a step a wire names drops its card's lines and says its wires are drawn, and where any wire is drawn a step none names says its ends are its card's; each step carries a port for an operator and an observer's board none (section 6.3) | perturbations in `src/loop_editor_tests.rs`, `a_saved_wire_is_drawn_and_a_removed_one_is_not`: draw the removed wires too, and the removed wire is still drawn; in `src/surfaces/loop_board.rs`, `a_wire_runs_from_end_to_end_and_rules_its_steps`: keep a wired step's card's lines, and its legs are still drawn (each measured 2026-12-08) |
+| each act of the board's editor has a keyboard path: a symbol placed by Enter on its piece, the arrows and Enter; a wire by C on a selected step, Tab and Enter; a move by the arrows; a removal by Delete, confirmed; an undo by Ctrl+Z but in a field; Escape stopping a placement or a wire; and the script's writes are the move and one guarded write to the wire's, the removal's or the undo's address the drawing names, the routes its forms in Details post to, nothing stored (section 6.3) | the script read as written in `src/loop_editor_tests.rs`, `each_editor_act_has_a_keyboard_path`, since no script runtime runs in the suite; perturbation: drop the C that starts a wire, and its line is missing. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: open a second channel (`localStorage`), and it is named (each measured 2026-12-08) |
+| the pieces hold the loop's three symbols alone, each a button for an operator, and the platform stands under them as a legend no piece of which is placeable (section 6.3) | perturbation in `src/loop_editor_tests.rs`, `the_pieces_hold_the_loops_symbols_alone`: make the gate's legend piece placeable, and it fails (measured 2026-12-08) |
+| a flow symbol looks and acts a button: raised on the panel's ground with the line's border and the card's shadow, a hand over it, the ring's border on hover, the ring at keyboard focus, a grip while carried, each a token of the design system, and the legend flat (section 6.3) | perturbation in `src/loop_editor_tests.rs`, `a_flow_symbol_looks_and_acts_a_button`: drop the hover rule, and it fails (measured 2026-12-08) |
+| a drawn card saved with a place, both coordinates or neither, is placed there by a move of its own after its save, a card with its place empty takes its row, and one coordinate without the other is refused with no record (section 6.3) | perturbation in `src/loop_editor_tests.rs`, `a_card_dropped_on_the_board_is_saved_at_its_place`: drop the place after the card's save, and the card stands in its row (measured 2026-12-08) |
 | a selection ties the strip's send to the selected object's or drawn card's card, riding as a chip above the composer whose removal is a plain link to the page with no selection, Talk to the agent's tab carrying none, which a send carries first in the run's context under its name, and a send with a name and no card, or a card and no name, is refused with no ask; the selected item's card saves Claude Code's drafts as it with its card and the head's version, landing the object selected and drawn unassembled with its Test, and a passed test brings it into the Assemble form in the board's order; the save and Test stand for a person holding `operator` and the admin grant with the switch on, Assemble for `operator` whatever the switch (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_selection_ties_the_strips_send_to_its_card`: leave the card out of the composer, and the tie carries no card; point the chip's removal at the page's own anchor, and it keeps the selection; `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: answer an object's save 303 to the board with nothing selected, and the save does not land on its panel; let Assemble take every head whether its test passed, and the untested object is not left out; `the_drafts_save_test_and_assemble_stand_by_grant`: offer the save whatever the admin grant, and the operator without it is offered a save its asks would refuse; carry the panel's own version rather than the latest's, and the save is stale; run Test on the panel's version, and the later version is never tested from it. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the tie out of what a selection replaces, and its line is missing. In `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
 | the timeline under the board, the region right after the board's, draws one turn's trace template for every grant holder, and a selection through the board's script takes it: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the timeline out of what a selection replaces, and its line is missing. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask; give `write` no `state.write`, and a write reads as leaving the answered ask alone (each measured 2026-12-04) |
 | a placed row's words stand clear of the platform's boxes and the board's own words, and a row nobody has moved passes over a row a placed card stands on or a placed card's line crosses, up to four, keeping its own where none is clear; a mark in a card's cell wraps inside the table's right column (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `a_placed_rows_words_stand_clear_of_the_parts`: draw a placed row's words at its centre, and its ends cross the harness's band; `a_free_row_stands_clear_of_a_placed_cards_line`: give each free row its index, and the card's name lies on the placed card's line; where no row is clear, take the last one passed over, and the card runs down the board. In `src/loop_template_tests.rs`, `a_mark_in_a_panels_cell_wraps_inside_the_column`: drop the rule, and the mark keeps every pill's `nowrap` (each measured 2026-12-04) |

@@ -1,6 +1,7 @@
 //! conforms: web-a-steps-contract-card-names-each-ask-and-its-contract
 //! conforms: web-a-wires-contract-card-says-where-it-crosses
 //! conforms: web-the-contract-card-says-what-weaver-web-cannot-know
+//! conforms: web-a-cards-asks-and-its-wires-agree
 //!
 //! **The Contract card for a step and a wire** (Spec 6.3, the board as the
 //! agent's business process, child 6). A step's card names each of its
@@ -209,6 +210,25 @@ pub struct Laid<'a> {
     pub head: Option<&'a str>,
     /// Whether the step's object is in the head's assembly.
     pub assembled: bool,
+}
+
+/// **What Weaver Web checked of a step's asks against its wires** (Spec
+/// 6.3, a card's asks and its wires agree; the board as the harness, child
+/// 6): each difference `loop_diagram::asks_against_wires` names, or that
+/// they agree.
+pub const WIRES_AGREE: &str = "its asks and its wires agree";
+
+/// **The check of a step's asks against its wires**, as its card holds it.
+pub fn wires_checked(differences: &[String]) -> Checked {
+    Checked {
+        what: WIRES_AGREE,
+        result: if differences.is_empty() {
+            "yes: each decode, write and read has its wire, and each call, write and read wire its ask".to_owned()
+        } else {
+            format!("no: {}", differences.join(" "))
+        },
+        ok: differences.is_empty(),
+    }
 }
 
 /// **A step's card** from its legs' asks, its code against the drawing,

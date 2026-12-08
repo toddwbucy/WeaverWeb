@@ -10,6 +10,7 @@
 //! conforms: web-each-step-shows-its-state-against-code-in-words
 //! conforms: web-code-no-step-drew-stands-in-the-lane
 //! conforms: web-an-empty-board-says-how-to-build-the-first-loop
+//! conforms: web-a-cards-asks-and-its-wires-agree
 //! conforms: web-a-steps-contract-card-names-each-ask-and-its-contract
 //! conforms: web-a-wires-contract-card-says-where-it-crosses
 //! conforms: web-one-contract-card-holds-a-pieces-facts
@@ -2097,4 +2098,46 @@ async fn details_shows_what_is_set_on_the_selection() {
     ] {
         assert!(take.contains(line), "{line}");
     }
+}
+
+/// **A step's Contract card says whether its asks and its wires agree**
+/// (Spec 6.3, the board as the harness, child 6): a drawn card asking
+/// `decode` with no call wire holds the check in hold with the difference
+/// named; once a call wire runs from it to the decoder's port, the check
+/// is ok.
+///
+/// Perturbation: leave the check off a drawn card's Contract card, and
+/// the card names no difference.
+#[tokio::test]
+async fn a_steps_contract_card_says_whether_its_asks_and_its_wires_agree() {
+    use crate::store::loop_diagram_tests::wire;
+    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::surfaces::step_contracts::WIRES_AGREE;
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (put, _, _) = draw(&s, &o.bea, &karl, 0, "put", &card("none")).await;
+    let checked = |page: &str| -> String {
+        let at = page.find("id=\"contract-checked\"").expect("the checks");
+        page[at..].split("</dl>").next().unwrap().to_owned()
+    };
+    let page = grid(&o, &o.bea_session, &format!("?object={put}")).await;
+    let said = checked(&page);
+    assert!(
+        said.contains(&format!(
+            "<dt>{WIRES_AGREE}</dt><dd><span class=\"status hold\">no: put asks decode, but no call wire runs from it to the decoder's port.</span></dd>"
+        )),
+        "{said}"
+    );
+    wire(&s, &o.bea, &karl, "put", "spu.decoder", None).await;
+    let page = grid(&o, &o.bea_session, &format!("?object={put}")).await;
+    let said = checked(&page);
+    assert!(
+        said.contains(&format!(
+            "<dt>{WIRES_AGREE}</dt><dd><span class=\"status ok\">yes: "
+        )),
+        "{said}"
+    );
 }

@@ -1295,18 +1295,26 @@ pub(crate) async fn page(
             };
             let asks = asks_of(&o.card);
             let asks: Vec<&str> = asks.iter().map(String::as_str).collect();
-            Some((
-                o.name.clone(),
-                step_contracts::step_card(&asks, code, Some((tested, passed)), laid_of(assembled)),
-            ))
+            let mut card =
+                step_contracts::step_card(&asks, code, Some((tested, passed)), laid_of(assembled));
+            // **Its asks against its wires** (the board as the harness,
+            // child 6), where a step of its name stands to hold them to.
+            if against != Against::NoStep {
+                card.checked.push(step_contracts::wires_checked(
+                    &crate::store::loop_diagram::asks_against_wires(&o.name, &asks, &drawing.wires),
+                ));
+            }
+            Some((o.name.clone(), card))
         }
         (None, Some(k)) => {
             let asks = asks_of(&k.card);
             let asks: Vec<&str> = asks.iter().map(String::as_str).collect();
-            Some((
-                k.name.clone(),
-                step_contracts::step_card(&asks, CodeAgainst::NoCode, None, laid_of(false)),
-            ))
+            let mut card =
+                step_contracts::step_card(&asks, CodeAgainst::NoCode, None, laid_of(false));
+            card.checked.push(step_contracts::wires_checked(
+                &crate::store::loop_diagram::asks_against_wires(&k.name, &asks, &drawing.wires),
+            ));
+            Some((k.name.clone(), card))
         }
         (None, None) => None,
     };

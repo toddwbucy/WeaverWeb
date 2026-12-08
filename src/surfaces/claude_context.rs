@@ -1,4 +1,6 @@
 //! conforms: web-the-note-carries-the-wires-and-the-work-list
+//! conforms: web-the-note-carries-the-wires-numbers-and-ports
+//! conforms: web-a-cards-asks-and-its-wires-agree
 //! conforms: web-a-selected-fixtures-contract-reaches-claude-code
 //!
 //! **This agent's facts, as each turn carries them to Claude Code** (Spec
@@ -9,9 +11,13 @@
 //! the store alone: its name, its confirmed deployment record (decoder,
 //! adapter, context length), what it last reported loaded and its load
 //! state, its state declaration, its saved loop and what it was assembled
-//! from, the drawing's wires and its work list (each step's state against
-//! its code, the steps still to code first; the board as the business
-//! process, child 7), its objects with their legs, the asks they name with
+//! from, the drawing's wires, each by its number with its kind and ends
+//! and the order to name it in the code (the board as the harness, child
+//! 6), the SPU's ports solid and dashed with why, whether the agent has run
+//! and, where it has, the order to name what a drawn change touches before
+//! Assemble, and its work list (each step's state against its code, the
+//! steps still to code first, each difference between a card's asks and
+//! its wires named; the board as the business process, child 7), its objects with their legs, the asks they name with
 //! the contracts behind each, and their tests, its drawn cards with their
 //! legs and asks (the board's cards with no code yet) and, where a card
 //! leaves its ends to its wires, the ends its wires give it, where each
@@ -39,7 +45,9 @@ use std::fmt::Write as _;
 use crate::claude::asks::Context;
 use crate::store::AgentId;
 use crate::store::Store;
-use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, Wire, end_said};
+use crate::store::loop_diagram::{
+    TURN_ENDS, TURN_IN, Wire, WireKind, asks_against_wires, end_said, kind_of,
+};
 use crate::store::loop_object::Card;
 use crate::surfaces::loop_board::{
     CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_ASKS, DRAWN_NO_CODE,
@@ -69,8 +77,38 @@ pub const PLACES_SAID: &str = "Places on the Loop page's board are in the board'
 pub const NOT_PLACED: &str =
     "  On the board: not placed by a person, so it stands where the board lays it out.";
 
-/// **What heads the drawing's wires**: what a wire is and its two pass ends.
-pub const WIRES_SAID: &str = "Its wires on the board, each from turn in or a step to a step or turn ends, a way out's label where a decision has one. Turn in and turn ends are the gate's two ends of a pass: an object's card writes either as gate.";
+/// **What heads the drawing's wires** (Spec 2.16; the board as the
+/// harness, child 6): each wire by its number, what each kind of wire is,
+/// the gate's two ends, and the order to name a wire by its number in the
+/// code where it makes the call.
+pub const WIRES_SAID: &str = "Its wires on the board, each by its number, which never changes and is never reused, with its kind, its two ends and a way out's label where a decision has one. A flow runs from turn in or a step to a step or turn ends: turn in and turn ends are the gate's two ends of a pass, where it starts and where its reply goes, and an object's card writes either as gate. A call runs from a step to the SPU's decoder port: it is the decode ask. A write runs from a step to state: it is the write ask, and its value crosses the tee whole. A read runs from state to a step: it is the read or recall ask. The tee's one wire runs to state and says what the tee keeps.";
+
+/// **What heads a step's differences between its asks and its wires**
+/// (Spec 6.3, a card's asks and its wires agree).
+pub const WIRES_DIFFER: &str = "Its asks and its wires differ:";
+
+/// **The order to name each wire in the code** where it makes the call.
+pub const WIRE_COMMENT: &str = "In the code, name each wire by its number in a comment where the step makes its call, write, read or way out, as `# wire 3`.";
+
+/// **What heads the SPU's ports** (Spec 6.3's table, the board as the
+/// harness): the decoder's solid, the dashed ones and why each is not
+/// callable yet, and what has no port.
+pub const PORTS_SAID: &str = "The SPU's ports on the board, as WeaverAgent's contracts allow them:";
+
+/// **Why an adapter's port is not callable yet** (the loop contract's "A
+/// step's adapter").
+pub const ADAPTER_NOT_YET: &str = "a decode naming an adapter is refused until WeaverAgent lands per-decode adapter selection, so a decode runs under the load's adapter, or the base where none is declared (weaver-harness-loop-contract section 2.2)";
+
+/// **Why STE100's port is not callable yet**.
+pub const STE100_NOT_YET: &str = "its caller is the compiled loop WeaverAgent has retired, and no ask of the loop contract reaches it (weaver-harness-spu-ste100-contract section 0)";
+
+/// **Where the agent has run** (the Planner's answer of 2026-12-08): the
+/// register's row has seen it loaded, so a drawn change reaches a running
+/// agent's loop at its next reload.
+pub const HAS_RUN: &str = "This agent has run: the register has seen it loaded. Before Assemble, name what a drawn change touches: the steps, the wires by number, and what the agent keeps in state.";
+
+/// Where the register has never seen the agent loaded.
+pub const NOT_RUN: &str = "This agent has not run yet: the register has never seen it loaded.";
 
 /// What the note says where the drawing holds no wire.
 pub const NO_WIRES: &str = "Its wires on the board: none yet.";
@@ -158,7 +196,8 @@ pub async fn agent_context(
         None => text.push_str("What it last reported loaded: nothing reported yet.\n"),
     }
     text.push('\n');
-    match store.declaration_named(&row.name).await? {
+    let named = store.declaration_named(&row.name).await?;
+    match &named {
         Some(saved) => {
             let _ = writeln!(
                 text,
@@ -168,6 +207,9 @@ pub async fn agent_context(
         }
         None => text.push_str("State: no state declaration is saved under the agent's name.\n"),
     }
+    let declared = named
+        .as_ref()
+        .and_then(|saved| crate::declaration::Document::read_saved(&saved.body).ok());
     text.push('\n');
     match store.loop_head(id).await? {
         Some(head) => {
@@ -199,8 +241,9 @@ pub async fn agent_context(
     }
     text.push('\n');
     // **The drawing's wires and its work list** (child 7): the wires
-    // standing, in the order they were drawn, and each step's state
-    // against its code, as the board reads them.
+    // standing, in the order they were drawn, each by its number (the
+    // board as the harness, child 6), and each step's state against its
+    // code, as the board reads them.
     let wires = store.wires(id).await?;
     if wires.is_empty() {
         text.push_str(NO_WIRES);
@@ -214,15 +257,30 @@ pub async fn agent_context(
             }
             let _ = writeln!(text, "{}", wire_said(w));
         }
+        text.push_str(WIRE_COMMENT);
+        text.push('\n');
     }
     text.push('\n');
+    // **The SPU's ports** (Spec 6.3's table), from the declaration saved
+    // under the agent's name, as the board draws them.
+    text.push_str(&ports_said(declared.as_ref()));
+    text.push('\n');
+    // **Where the agent has run**: the register's row has seen it loaded,
+    // a load's loop or a tuple written by a load.
+    let (_, loop_ran_at) = store.loop_ran(id).await?;
+    text.push_str(if has_run(loop_ran_at.is_some(), row.tuple.is_some()) {
+        HAS_RUN
+    } else {
+        NOT_RUN
+    });
+    text.push_str("\n\n");
     // **One snapshot of the objects** (CodeRabbit on #370): the work list
     // and the objects below are built from the same read, taken after the
     // drawn cards' (the order `said_once` needs), and with no test bodies.
     let steps = store.drawn_steps(id).await?;
     let sketches = store.sketch_heads(id).await?;
     let heads = store.object_head_codes(id).await?;
-    let work = work_list(&steps, &heads);
+    let work = work_list(&steps, &heads, &wires);
     if work.is_empty() {
         text.push_str(NO_WORK);
         text.push('\n');
@@ -366,16 +424,88 @@ pub async fn agent_context(
     }))
 }
 
-/// **A wire in words**: its ends as the page says them, and its label.
+/// **A wire in words**: its number, its kind, its ends as the page says
+/// them, and its label; a call, write or read with the ask it is.
 fn wire_said(w: &Wire) -> String {
-    match &w.label {
-        Some(label) => format!(
-            "- from {} to {}, labelled {label}",
-            end_said(&w.from),
-            end_said(&w.to)
-        ),
-        None => format!("- from {} to {}", end_said(&w.from), end_said(&w.to)),
+    let kind = match kind_of(&w.from, &w.to) {
+        Ok(WireKind::Call) => "a call, the decode ask",
+        Ok(WireKind::Write) => "a write, the write ask",
+        Ok(WireKind::Read) => "a read, the read or recall ask",
+        Ok(kind) => kind.word(),
+        Err(_) => "a wire",
+    };
+    let mut said = format!(
+        "- wire {}, {kind}: from {} to {}",
+        w.number,
+        end_said(&w.from),
+        end_said(&w.to)
+    );
+    if let Some(label) = &w.label {
+        let _ = write!(said, ", labelled {label}");
     }
+    said
+}
+
+/// **Whether the agent has run**: the register's row has seen it loaded,
+/// by the loop a load named (migration `0043`, both members none where no
+/// load event landed) or a tuple a load wrote and no unload cleared.
+pub fn has_run(load_landed: bool, tuple_reported: bool) -> bool {
+    load_landed || tuple_reported
+}
+
+/// **The SPU's ports in words** (Spec 6.3's table): each declared decoder's
+/// port solid, the one a call ends on, its adapter named; each declared
+/// adapter's port and STE100's dashed, each with why it is not callable
+/// yet; a declared classifier and residency with no port. With no
+/// declaration read, the decoder's port and STE100's, as the board draws
+/// them from the record.
+pub fn ports_said(declared: Option<&crate::declaration::Document>) -> String {
+    use crate::declaration::Function;
+    use crate::surfaces::loop_parts::{CLASSIFIER_SCORING, RESIDENCY_AT_LOAD};
+    let mut text = format!("{PORTS_SAID}\n");
+    let models: Vec<&crate::declaration::Model> = declared
+        .map(|d| d.boxes.iter().flat_map(|b| b.models.iter()).collect())
+        .unwrap_or_default();
+    let decoders: Vec<_> = models
+        .iter()
+        .filter(|m| m.function == Function::Decoder)
+        .collect();
+    if declared.is_none() {
+        text.push_str("- the decoder's port, solid: the one port a call ends on, the decode ask. No declaration is read under the agent's name, so the board draws the decoder the record names.\n");
+    }
+    for m in &decoders {
+        let _ = writeln!(
+            text,
+            "- the decoder's port, {}, solid: the one port a call ends on, the decode ask{}.",
+            m.artifact,
+            match &m.adapter {
+                Some(a) => format!(", under its adapter {}", a.artifact),
+                None => String::new(),
+            }
+        );
+    }
+    for m in &models {
+        if let Some(a) = &m.adapter {
+            let _ = writeln!(
+                text,
+                "- the adapter {}'s port, dashed, not callable yet: {ADAPTER_NOT_YET}.",
+                a.artifact
+            );
+        }
+    }
+    let _ = writeln!(
+        text,
+        "- STE100's port, dashed, not callable yet: {STE100_NOT_YET}."
+    );
+    for m in models.iter().filter(|m| m.function == Function::Classifier) {
+        let _ = writeln!(
+            text,
+            "- the classifier {}, no port: {CLASSIFIER_SCORING}.",
+            m.artifact
+        );
+    }
+    let _ = writeln!(text, "- residency, no port: {RESIDENCY_AT_LOAD}.");
+    text
 }
 
 /// **The asks a card names, each once in leg order, with where each
@@ -474,11 +604,23 @@ pub fn ends_by_wires(name: &str, card: &Card, wires: &[Wire]) -> String {
 /// **The work list**: each standing step and each object in its state
 /// against its code, as the board reads it (child 5): the steps drawn and
 /// not coded first, then the code that says otherwise, then code no step
-/// drew, then the steps drawn and coded, each group by name.
+/// drew, then the steps drawn and coded, each group by name. A step whose
+/// card's asks and its wires disagree (Spec 6.3, the board as the harness)
+/// says each difference after its state, a drawn card's as an object's.
 pub fn work_list(
     steps: &[crate::store::loop_sketch::Sketch],
     objects: &[crate::store::loop_object::ObjectCode],
+    wires: &[Wire],
 ) -> Vec<String> {
+    let against = |name: &str, card: &Card| -> String {
+        let asks: Vec<&str> = card.legs.iter().map(|l| l.ask.as_str()).collect();
+        let differences = asks_against_wires(name, &asks, wires);
+        if differences.is_empty() {
+            String::new()
+        } else {
+            format!(" {WIRES_DIFFER} {}", differences.join(" "))
+        }
+    };
     let mut lines: Vec<(u8, String)> = Vec::new();
     for k in steps {
         if objects.iter().any(|o| o.name == k.name) {
@@ -489,7 +631,14 @@ pub fn work_list(
         } else {
             DRAWN_NO_CODE
         };
-        lines.push((0, format!("- {}: {state}; write its Python pair.", k.name)));
+        lines.push((
+            0,
+            format!(
+                "- {}: {state}; write its Python pair.{}",
+                k.name,
+                against(&k.name, &k.card)
+            ),
+        ));
     }
     for o in objects {
         let line = match steps.iter().find(|k| k.name == o.name) {
@@ -503,13 +652,14 @@ pub fn work_list(
             Some(k) => {
                 let differences =
                     crate::store::loop_object::differences(&o.name, &o.python, &o.card, &k.card);
+                let wired = against(&o.name, &o.card);
                 if differences.is_empty() {
-                    (3, format!("- {}: {DRAWN_AND_CODED}.", o.name))
+                    (3, format!("- {}: {DRAWN_AND_CODED}.{wired}", o.name))
                 } else {
                     (
                         1,
                         format!(
-                            "- {}: {CODE_SAYS_OTHERWISE}: {}",
+                            "- {}: {CODE_SAYS_OTHERWISE}: {}{wired}",
                             o.name,
                             differences.join(" ")
                         ),

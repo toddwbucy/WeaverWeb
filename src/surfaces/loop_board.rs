@@ -398,6 +398,10 @@ pub struct WireEnds<'a> {
     pub from: &'a str,
     pub to: &'a str,
     pub label: Option<&'a str>,
+    /// Its selection's address, a plain link (child 6), else none.
+    pub href: Option<String>,
+    /// Whether it is the wire selected.
+    pub selected: bool,
 }
 
 /// **A wire drawn**: its line from end to end with an arrow at its to end,
@@ -409,6 +413,9 @@ pub struct WireDrawn {
     pub label: String,
     pub label_x: i32,
     pub label_y: i32,
+    /// Its selection's address, where the board links it (child 6).
+    pub href: Option<String>,
+    pub selected: bool,
 }
 
 /// What a step's ends say once its wires rule it: its card's ends are no
@@ -490,6 +497,8 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             label_x: (from_at.0 + to_at.0) / 2,
             label_y: (from_at.1 + to_at.1) / 2 - 6,
             label,
+            href: w.href.clone(),
+            selected: w.selected,
         });
     }
     // **Said only where a wire is drawn**: a board with none draws every
@@ -865,6 +874,14 @@ struct Row<'a> {
 pub fn select_href(page: &str, id: &str) -> String {
     let join = if page.contains('?') { '&' } else { '?' };
     format!("{page}{join}object={id}#board")
+}
+
+/// **A wire's link on the board and in Details** (child 6): the page's
+/// address with the query member `wire` naming its `bw-` identity, so
+/// Details holds its Contract card.
+pub fn wire_href(page: &str, id: &str) -> String {
+    let join = if page.contains('?') { '&' } else { '?' };
+    format!("{page}{join}wire={id}#board")
 }
 
 /// **The board for these objects**, in calling order, then these drawn
@@ -1660,7 +1677,13 @@ mod tests {
             step("ask_more", Symbol::Decision, Against::Coded),
         ];
         let mut board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
-        let wire = |from, to, label| WireEnds { from, to, label };
+        let wire = |from, to, label| WireEnds {
+            from,
+            to,
+            label,
+            href: None,
+            selected: false,
+        };
         draw_wires(
             &mut board,
             &[
@@ -2171,21 +2194,29 @@ mod tests {
                     from: "turn-in",
                     to: "check_room",
                     label: None,
+                    href: None,
+                    selected: false,
                 },
                 WireEnds {
                     from: "check_room",
                     to: "put_turn",
                     label: Some("yes"),
+                    href: None,
+                    selected: false,
                 },
                 WireEnds {
                     from: "put_turn",
                     to: "turn-ends",
                     label: None,
+                    href: None,
+                    selected: false,
                 },
                 WireEnds {
                     from: "check_room",
                     to: "gone_step",
                     label: None,
+                    href: None,
+                    selected: false,
                 },
             ],
         );

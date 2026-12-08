@@ -90,12 +90,14 @@ use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
     Against, Board, DRAWN_NO_CODE, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched,
     WireEnds, against_said, draw_wires, lay_out, say_not_installed, select_href, symbol_said,
+    wire_href,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
 use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, when};
 use crate::surfaces::setup::{RailStep, loop_rail};
+use crate::surfaces::step_contracts::{self, CodeAgainst, Laid, StepCard, WireCard};
 
 /// Why Run end to end is drawn disabled.
 pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.";
@@ -476,6 +478,12 @@ struct GridPage {
     part_panel: Option<PartPanel>,
     /// **The selected step's wires and its removal** (child 3).
     wiring: Option<Wiring>,
+    /// **The selected step's Contract card** (child 6): its name and each
+    /// ask with the contract behind it, what Weaver Web checked and what
+    /// it cannot know; above the step's own card.
+    step_card: Option<(String, StepCard)>,
+    /// **The selected wire's Contract card** (child 6).
+    wire_panel: Option<WireCard>,
     /// **The drawing's latest acts**, what, by whom and when, newest first.
     history: Vec<(String, String, String)>,
     /// Whether the person may undo: a person holding `operator`.
@@ -506,6 +514,8 @@ struct Wiring {
 
 /// One wire at a selected step, as Details lists it.
 struct WireRow {
+    /// Its selection, a plain link (child 6).
+    href: String,
     wire_id: String,
     from: String,
     to: String,
@@ -639,7 +649,10 @@ impl Strip {
         // object.
         let kept = match part_of(query) {
             Some(part) => Some(format!("part={part}")),
-            None => selected_of(query).map(|id| format!("object={id}")),
+            None => match wire_of(query) {
+                Some(id) => Some(format!("wire={id}")),
+                None => selected_of(query).map(|id| format!("object={id}")),
+            },
         };
         let claude_href = match &kept {
             Some(member) => format!("{page}?{member}#strip"),
@@ -688,6 +701,14 @@ fn selected_of(query: Option<&str>) -> Option<&str> {
     query?
         .split('&')
         .find_map(|member| member.strip_prefix("object="))
+        .filter(|id| !id.is_empty())
+}
+
+/// The `bw-` identity the query's `wire` member names, if any (child 6).
+fn wire_of(query: Option<&str>) -> Option<&str> {
+    query?
+        .split('&')
+        .find_map(|member| member.strip_prefix("wire="))
         .filter(|id| !id.is_empty())
 }
 
@@ -757,7 +778,13 @@ pub(crate) async fn page(
         let steps = store.drawn_steps(&id).await?;
         // **Whether Weaver Web installed any loop** on this agent, which
         // says what the empty frame may claim.
-        let installed = !store.loop_installs(&id).await?.is_empty();
+        // The latest install's digest, which the step's Contract card holds
+        // the head against (child 6).
+        let laid = store
+            .loop_installs(&id)
+            .await?
+            .last()
+            .map(|r| r.sha256.clone());
         let places = store.places(&id).await?;
         // **The drawing's records** (the board as the business process,
         // child 3): the wires standing, the steps removed and the latest
@@ -776,15 +803,15 @@ pub(crate) async fn page(
             heads.push((object, passed.is_some(), tested));
         }
         Ok::<_, anyhow::Error>((
-            head, made, objects, setup, confirmed, sketches, places, heads, drawing, steps,
-            installed,
+            head, made, objects, setup, confirmed, sketches, places, heads, drawing, steps, laid,
         ))
     };
-    let (head, made, objects, setup, confirmed, sketches, places, heads, drawing, steps, installed) =
+    let (head, made, objects, setup, confirmed, sketches, places, heads, drawing, steps, laid) =
         match read.await {
             Ok(read) => read,
             Err(e) => return fault(e),
         };
+    let installed = laid.is_some();
     // **Each object against its drawn step** (Spec 6.3, drawing against
     // code): no standing step of its name, the step removed among them, is
     // code no step drew; else the differences of its code from the step.
@@ -831,7 +858,14 @@ pub(crate) async fn page(
     // **A platform part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.
     let part = part_of(query.as_deref());
-    let selected = if part.is_some() {
+    // **A wire selected** (child 6) stands in place of any object, a part
+    // winning over it.
+    let wire_sel = if part.is_some() {
+        None
+    } else {
+        wire_of(query.as_deref())
+    };
+    let selected = if part.is_some() || wire_sel.is_some() {
         None
     } else {
         selected_of(query.as_deref())
@@ -931,6 +965,8 @@ pub(crate) async fn page(
             from: &w.from,
             to: &w.to,
             label: w.label.as_deref(),
+            href: Some(wire_href(&pick_href, &w.wire_id)),
+            selected: wire_sel == Some(w.wire_id.as_str()),
         })
         .collect();
     draw_wires(&mut board, &wire_ends);
@@ -1059,6 +1095,44 @@ pub(crate) async fn page(
         save: drafts.then(|| SaveDraft::of(&k.name, &k.card, 0)),
         save_said,
     });
+    // **The selected step's Contract card** (child 6): each ask on its
+    // legs with the contract behind it, what Weaver Web checks of it with
+    // the result held, and what it cannot know. A drawn card has no code
+    // yet; an object's code is held against its drawn step, its test said
+    // as its panel says it, and the loop last asked to install against the
+    // saved head.
+    let laid_of = |assembled: bool| Laid {
+        installed: laid.as_deref(),
+        head: head.as_ref().map(|h| h.sha256.as_str()),
+        assembled,
+    };
+    let asks_of =
+        |card: &Card| -> Vec<String> { card.legs.iter().map(|l| l.ask.clone()).collect() };
+    let step_card = match (picked, sketch) {
+        (Some((o, passed, tested, assembled)), _) => {
+            let (against, differences) = against_of(o);
+            let code = match against {
+                Against::Coded => CodeAgainst::Coded,
+                Against::Otherwise => CodeAgainst::Otherwise(differences.len()),
+                Against::NoStep => CodeAgainst::NoStep,
+            };
+            let asks = asks_of(&o.card);
+            let asks: Vec<&str> = asks.iter().map(String::as_str).collect();
+            Some((
+                o.name.clone(),
+                step_contracts::step_card(&asks, code, Some((tested, passed)), laid_of(assembled)),
+            ))
+        }
+        (None, Some(k)) => {
+            let asks = asks_of(&k.card);
+            let asks: Vec<&str> = asks.iter().map(String::as_str).collect();
+            Some((
+                k.name.clone(),
+                step_contracts::step_card(&asks, CodeAgainst::NoCode, None, laid_of(false)),
+            ))
+        }
+        (None, None) => None,
+    };
     // **The selected step's wires and its removal** (child 3): the wires
     // standing at either end of it, each removable, and a wire to add from
     // it or from turn in to it, for a person holding `operator` alone.
@@ -1080,6 +1154,7 @@ pub(crate) async fn page(
             .iter()
             .filter(|w| w.from == name || w.to == name)
             .map(|w| WireRow {
+                href: wire_href(&pick_href, &w.wire_id),
                 wire_id: w.wire_id.clone(),
                 from: end_said(&w.from).to_owned(),
                 to: end_said(&w.to).to_owned(),
@@ -1155,8 +1230,18 @@ pub(crate) async fn page(
             loop_template::of_loop((made == Made::Assembled).then_some(&assembled[..]))
         }
     };
-    let panel_said = match (selected, &panel, &sketch_panel) {
-        (Some(_), None, None) => PANEL_NOT_ON_BOARD,
+    // **The selected wire's Contract card** (child 6): where it crosses
+    // and the contracts behind that; a `bw-` identity no standing wire of
+    // the agent bears selects nothing.
+    let wire_panel = wire_sel.and_then(|sel| {
+        drawing
+            .wires
+            .iter()
+            .find(|w| w.wire_id == sel)
+            .map(|w| step_contracts::wire_card(&w.from, &w.to, w.label.as_deref(), &w.saved_by))
+    });
+    let panel_said = match (selected, &panel, &sketch_panel, wire_sel, &wire_panel) {
+        (Some(_), None, None, _, _) | (_, _, _, Some(_), None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
     };
     let record = confirmed.as_ref().map(record_rows).unwrap_or_default();
@@ -1259,6 +1344,7 @@ pub(crate) async fn page(
         + usize::from(reload.offered);
     let objects_count = rows.len();
     let picked_any = part_panel.is_some()
+        || wire_panel.is_some()
         || panel.is_some()
         || sketch_panel.is_some()
         || panel_said == PANEL_NOT_ON_BOARD;
@@ -1334,6 +1420,8 @@ pub(crate) async fn page(
         parts: PartLinks::of(&pick_href, part),
         part_panel,
         wiring,
+        step_card,
+        wire_panel,
         history,
         undo: operator,
     };

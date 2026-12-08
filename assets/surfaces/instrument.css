@@ -673,6 +673,10 @@ svg.flow .seam { fill: none; stroke: var(--fg); stroke-width: 1.5; }
    small ring where a drag starts a wire; the end a keyboard connection would join, and the cursor a
    keyboard placement moves, drawn in the focus ring. */
 svg.flow path.wire { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+/* A wire is a link to its Contract card (child 6): a wider stroke takes the
+   pointer, and the selected one is ringed. */
+svg.flow a.wire path.wire { stroke-width: 2.5; cursor: pointer; }
+svg.flow a.wire:hover path.wire, svg.flow a.wire:focus path.wire, svg.flow a.wire.selected path.wire { stroke: var(--ring); stroke-width: 3; }
 svg.flow .port { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; cursor: crosshair; }
 svg.flow .port:hover { stroke-width: 2.5; }
 svg.flow .wire-target .symbol, svg.flow .wire-target .part, svg.flow .wire-target.port { stroke: var(--ring); stroke-width: 2.5; }

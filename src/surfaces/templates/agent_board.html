@@ -293,6 +293,47 @@
       is read from under the value, so no cell is squeezed to a few
       characters a line; in a narrow panel each label stands over its
       value. A fact it cannot know is said so. -#}
+  {#- **A step's Contract card** (Spec 6.3, the board as the business
+      process, child 6): above the step's own card, each ask on its legs
+      with what answers it and the contract behind it, as the loop contract
+      Weaver Web carries says; an ask outside its closed list flagged; then
+      what Weaver Web checked, with its result, and what it cannot know. -#}
+  {%- if let Some((step, sc)) = step_card %}
+  <details class="loop-box" open id="contract">
+    <summary>Contract <span class="pill">{{ step }}</span></summary>
+    <div class="body">
+      {%- if sc.asks.is_empty() %}
+      <p class="note read">Its legs name no ask yet.</p>
+      {%- endif %}
+      {%- for a in sc.asks %}
+      <h3 class="mono">{{ a.ask }}</h3>
+      {%- if let Some(flag) = a.flag %}
+      <p class="status hold">{{ flag }}</p>
+      {%- endif %}
+      <p class="note read">answered by {{ a.answered_by }}; read from {{ a.cited }}</p>
+      {%- for c in a.contracts %}
+      <dl class="facts">
+        {%- for (what, value) in c %}
+        <dt>{{ what }}</dt><dd><span>{{ value }}</span></dd>
+        {%- endfor %}
+      </dl>
+      {%- endfor %}
+      {%- endfor %}
+      <h3>Weaver Web can check</h3>
+      <dl class="facts" id="contract-checked">
+        {%- for c in sc.checked %}
+        <dt>{{ c.what }}</dt><dd><span class="status {% if c.ok %}ok{% else %}hold{% endif %}">{{ c.result }}</span></dd>
+        {%- endfor %}
+      </dl>
+      <h3>Weaver Web cannot know</h3>
+      <dl class="facts" id="contract-unknown">
+        {%- for (what, why) in sc.unknown %}
+        <dt>{{ what }}</dt><dd><span class="note read">{{ why }}</span></dd>
+        {%- endfor %}
+      </dl>
+    </div>
+  </details>
+  {%- endif %}
   {%- if let Some(pp) = part_panel %}
   {#- **The Contract card** (walk 2 of the look, 2026-12-07): each contract
       governing the selected fixture or connector, by its document ID, its
@@ -380,6 +421,23 @@
     {%- endif %}
     </div>
   </details>
+  {#- **A wire's Contract card** (child 6): its ends, who drew it, where it
+      crosses and the contracts behind that. -#}
+  {%- else if let Some(wc) = wire_panel %}
+  <details class="loop-box" open id="contract">
+    <summary>Contract <span class="pill">wire</span></summary>
+    <div class="body">
+      <p><span class="mono">{{ wc.from }} to {{ wc.to }}</span>{% if !wc.label.is_empty() %} <span class="pill">{{ wc.label }}</span>{% endif %} <span class="note read">drawn by {{ wc.by }}</span></p>
+      <p class="status">{{ wc.crosses }}</p>
+      {%- for c in wc.contracts %}
+      <dl class="facts">
+        {%- for (what, value) in c %}
+        <dt>{{ what }}</dt><dd><span>{{ value }}</span></dd>
+        {%- endfor %}
+      </dl>
+      {%- endfor %}
+    </div>
+  </details>
   {%- else if picked_any %}
   <details class="loop-box" open id="panel">
     <summary>Selected <span class="backing built">built</span></summary>
@@ -421,7 +479,7 @@
     {%- else %}
     <ul>
     {%- for x in w.wires %}
-      <li><span class="mono">{{ x.from }} to {{ x.to }}</span>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
+      <li><a class="mono" href="{{ x.href }}">{{ x.from }} to {{ x.to }}</a>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
       {%- if w.operator %}<form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="wire"><input type="hidden" name="target" value="{{ x.wire_id }}"><button type="submit" class="verb">Remove the wire</button></form>{% endif %}</li>
     {%- endfor %}
     </ul>

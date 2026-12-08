@@ -41,7 +41,7 @@ pub const AGENT_BOUND: usize = 32 << 10;
 pub const NO_RECORD: &str = "No deployment record is confirmed for this agent yet, so its decoder, adapter and context length are not known here.";
 
 /// What the note says where no loop is saved.
-pub const NO_LOOP: &str = "No loop is saved: the agent runs the default loop, which decodes the turn's text and ends the pass with that reply.";
+pub const NO_LOOP: &str = "No loop is saved: this agent's first loop is still to be built, from the steps drawn on the board.";
 
 /// **What the board's places mean**, said once before the items where the
 /// board holds any object or drawn card: the units, the origin and which

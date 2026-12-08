@@ -13,7 +13,7 @@
 //
 // **For a person holding operator** (act J3, child 2), where the drawing
 // names `data-place`, two acts more. A drag of an object or a drawn card
-// moves it, never the default loop, which no store holds, and its release sends the place, the centre of its symbol,
+// moves it, and its release sends the place, the centre of its symbol,
 // through htmx, then re-reads the page's own address and takes the board
 // from it, so the lines are the server's. Picking a flow symbol in Pieces,
 // then clicking a from end and a to end on the board, a part or an object,
@@ -186,7 +186,7 @@ if (svg) {
         redraw();
       }
     }
-    const node = placeHref && !drawing && event.target.closest("svg.flow a.object:not(.default)");
+    const node = placeHref && !drawing && event.target.closest("svg.flow a.object");
     if (node && held.size === 0) {
       const base = shiftOf(node);
       moving = {
@@ -270,7 +270,7 @@ if (svg) {
   const endAt = (clientX, clientY) => {
     const hit = document.elementFromPoint(clientX, clientY);
     if (!hit || !svg.contains(hit)) return null;
-    const step = hit.closest("a.object:not(.default)");
+    const step = hit.closest("a.object");
     if (step) return step.dataset.name;
     const port = hit.closest("[data-port]");
     if (port && port.dataset.port !== "turn-in") return port.dataset.port;
@@ -562,7 +562,7 @@ if (svg) {
     let form = document.querySelector("#draw form[data-new]");
     if (!form) {
       const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
-      const plain = window.location.pathname + (talk ? "?strip=talk" : "");
+      const plain = window.location.pathname + "?draw=new" + (talk ? "&strip=talk" : "");
       pending = true;
       const taken = await select(plain);
       if (mine !== filling) return;
@@ -585,8 +585,8 @@ if (svg) {
       y.value = spot ? String(spot.y) : "";
     }
     form.querySelector('input[name="name"]').focus();
-    if (from && to) say(`New card from ${from} to ${to}: name it and give its legs in the panel, then save it.`);
-    else say("New card at its place: click its from end and its to end on the board, or type them; name it, give its legs, then save it.");
+    if (from && to) say(`New step from ${from} to ${to}: name it in the panel and save it; its legs can wait.`);
+    else say("New step at its place: name it in the panel and save it. Its ends come from its wires and its legs can wait.");
   };
 
   // **An end clicked while drawing**: the first is the from end, the second
@@ -654,7 +654,7 @@ if (svg) {
   // Enter saves it, Escape stops.
   let connecting = null;
   const ends = (from) => [
-    ...[...svg.querySelectorAll("a.object:not(.default)")].map((a) => a.dataset.name).filter((n) => n && n !== from),
+    ...[...svg.querySelectorAll("a.object")].map((a) => a.dataset.name).filter((n) => n && n !== from),
     "turn-ends",
   ];
   const marked = (end) =>
@@ -673,12 +673,10 @@ if (svg) {
     for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
   };
 
-  // **The selected step**, the selection's or the focused one's; none for
-  // the default loop, which no store holds.
+  // **The selected step**, the selection's or the focused one's.
   const selectedStep = () => {
     const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest("svg.flow a.object");
-    const step = svg.querySelector("a.object.selected:not(.default)") || focused;
-    return step && !step.classList.contains("default") ? step : null;
+    return svg.querySelector("a.object.selected") || focused || null;
   };
 
   // **A step moved by the keyboard**: from where it stands, a grid step,

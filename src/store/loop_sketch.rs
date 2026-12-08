@@ -1,6 +1,7 @@
 //! **A drawn card, before any Python exists** (Spec 6.3, migration `0049`;
 //! act J3, child 1). Drawing an object on the Loop page's board declares
-//! its card first: its flow symbol, its two ends and its legs. An object
+//! its card first: its flow symbol, its ends and its legs, the ends and
+//! legs a step may leave empty ([`Card::check_step`]). An object
 //! version needs its Python and its test, so a card drawn before them is a
 //! row of its own, one row per version of a name, never changed or
 //! removed. The card is [`Card`], the object's own grammar, so the card a
@@ -47,10 +48,11 @@ pub fn action(name: &str, card_sha256: &str, bytes: usize) -> String {
 }
 
 /// **A drawn card's save, checked**: the name by an object's rule and the
-/// card by its grammar, giving the card's one spelling.
+/// card by a step's grammar ([`Card::check_step`]: its ends and legs may be
+/// left for later), giving the card's one spelling.
 pub fn checked(name: &str, card: &Card) -> Result<String, Refused> {
     check_name(name)?;
-    card.text()
+    card.step_text()
 }
 
 /// A stored version of a drawn card, as a page reads it.
@@ -108,6 +110,41 @@ impl Store {
              FROM loop_sketch s JOIN person p ON p.person_id = s.saved_by \
              WHERE s.agent_id = $1 AND NOT EXISTS ( \
                SELECT 1 FROM loop_object o WHERE o.agent_id = s.agent_id AND o.name = s.name) \
+             AND coalesce((SELECT r.act FROM loop_removal r WHERE r.agent_id = s.agent_id \
+               AND r.kind = 'step' AND r.target = s.name ORDER BY r.seq DESC LIMIT 1), \
+               'restored') <> 'removed' \
+             ORDER BY s.name, s.version DESC",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                let card: String = r.get("card");
+                Ok(Sketch {
+                    sketch_id: r.get("sketch_id"),
+                    name: r.get("name"),
+                    version: r.get("version"),
+                    card: Card::parse(&card)
+                        .map_err(|e| anyhow::anyhow!("a stored drawn card: {e}"))?,
+                    card_sha256: r.get("card_sha256"),
+                    saved_by: r.get("saved_by"),
+                    saved_at: r.get("saved_at"),
+                })
+            })
+            .collect()
+    }
+
+    /// **Every step the agent has drawn and not removed**, each name's
+    /// latest drawn card, an object of the name saved or not (the board as
+    /// the business process, child 5): what the board holds an object's
+    /// code against.
+    pub async fn drawn_steps(&self, agent: &AgentId) -> anyhow::Result<Vec<Sketch>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (s.name) s.sketch_id, s.name, s.version, s.card, s.card_sha256, \
+             p.name AS saved_by, s.saved_at \
+             FROM loop_sketch s JOIN person p ON p.person_id = s.saved_by \
+             WHERE s.agent_id = $1 \
              AND coalesce((SELECT r.act FROM loop_removal r WHERE r.agent_id = s.agent_id \
                AND r.kind = 'step' AND r.target = s.name ORDER BY r.seq DESC LIMIT 1), \
                'restored') <> 'removed' \

@@ -1,8 +1,12 @@
 //! conforms: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
+//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-an-object-is-selected-by-its-query-member
 //! conforms: web-build-holds-the-loops-three-verbs-in-order
 //! conforms: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
+//! conforms: web-each-step-shows-its-state-against-code-in-words
+//! conforms: web-code-no-step-drew-stands-in-the-lane
+//! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2; the design system's
 //! `LoopPage` and `Board`): `GET /agents/{agent}/loop`, for every person
@@ -26,12 +30,18 @@
 //!   server as SVG: the objects of the assembly that made the saved head,
 //!   in calling order, then each saved object it does not name (act J3,
 //!   child 3), each a link that selects it.
+//!   **Drawing against code** (the board as the business process, child
+//!   5): each step in one of four states, its words beside its mark: drawn,
+//!   no code yet; drawn and coded; coded, but the code says otherwise, each
+//!   difference named in Details; and code no step drew, in the lane at the
+//!   board's edge with a hold mark, never removed.
 //! - **Details** (Todd's walk of 2026-12-07): with nothing selected the
 //!   objects list, and otherwise, under a link back to the list, the card of
 //!   the object the query member `object` names, where it is one of the board's, or of
 //!   the platform part the member `part` names, its facts beside where each
-//!   is read from (`surfaces::loop_parts`); with no loop saved, the default
-//!   loop is drawn and selectable as `object=default`. A
+//!   is read from (`surfaces::loop_parts`); with no loop saved, the frame
+//!   is empty and says how to build the first loop, and that no loop was
+//!   installed from Weaver Web where no install record stands. A
 //!   drawn card (act J3, child 1), a card declared before any Python, is a
 //!   row of the board and of the table, dashed and marked no code yet; its
 //!   panel shows its card and, for a person holding `operator`, the form
@@ -78,13 +88,11 @@ use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
-    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, WireEnds, draw_wires,
-    lay_out, select_href, symbol_said,
+    Against, Board, DRAWN_NO_CODE, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched,
+    WireEnds, against_said, draw_wires, lay_out, say_not_installed, select_href, symbol_said,
 };
-use crate::surfaces::loop_page::{FIRST_DRAFT_SHA256, ReloadView, reload_view, tested_said};
-use crate::surfaces::loop_parts::{
-    self, DEFAULT_ID, DEFAULT_NAME, DEFAULT_SAID, DefaultPanel, PartLinks, PartPanel, part_of,
-};
+use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
+use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
 use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, when};
 use crate::surfaces::setup::{RailStep, loop_rail};
@@ -147,8 +155,13 @@ pub const PANEL_NONE: &str =
 /// The panel where the query names no object of the board.
 pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.";
 /// **What the drawing form says**, for a person holding `operator`.
-pub const DRAW_SAID: &str = "Draw an object: declare its card first, its symbol, its two ends and its legs. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
+pub const DRAW_SAID: &str = "Draw a step: its name and its symbol are enough. Its ends come from its wires unless you write them, and its legs can wait for its next version. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
 /// What a drawn card's panel says of its code.
+/// **What a step's panel says where its card draws no ask yet** (the
+/// Planner's headless drive of 2026-12-08): placed and wired first, its
+/// asks drawn in its next version.
+pub const NO_ASKS_SAID: &str =
+    "No asks drawn yet: add its legs in its next version, before Claude Code writes its Python.";
 pub const SKETCH_NO_CODE: &str = "No code yet: this card was drawn before any Python. Its object is saved from Claude Code's drafts under its name.";
 /// **Why a panel holds no draft's save** where the switch is on (act J3,
 /// child 3): the save reads Claude Code's drafts, an ask of the admin's,
@@ -258,9 +271,11 @@ struct SketchPanel {
     symbol: &'static str,
     sketch_id: String,
     version: i32,
-    from: String,
-    to: String,
+    /// Its ends in words, an end left to its wires said so.
+    ends: String,
     legs: Vec<String>,
+    /// Its state against the drawing: no code yet, or no asks nor code.
+    state: &'static str,
     saved: String,
     /// The draft's save as its first object, version 0, as a panel's
     /// stands.
@@ -278,6 +293,8 @@ struct ObjectRow {
     test_class: &'static str,
     /// A saved object the head's assembly does not name.
     loose: bool,
+    /// **Its state against the drawing** in words (child 5).
+    state: &'static str,
 }
 
 /// **The selected object's panel**: its legs, its hash, its test and its
@@ -298,6 +315,12 @@ struct Panel {
     version_mark: Option<&'static str>,
     /// Whether the head's assembly names it (act J3, child 3).
     assembled: bool,
+    /// **Its state against the drawing** in words, with each way the code
+    /// says otherwise than the drawn step (child 5).
+    state: &'static str,
+    differences: Vec<String>,
+    /// Whether no step drew it, which says how to draw one.
+    no_step: bool,
     /// Its latest version and that version's test, where a later version
     /// than the one drawn was saved since the assembly.
     newer: Option<String>,
@@ -394,6 +417,10 @@ struct GridPage {
     draw: Option<DrawForm>,
     draw_said: &'static str,
     sketch_no_code: &'static str,
+    /// What a step's panel says with no asks drawn, and what Details says
+    /// of code no step drew.
+    no_asks_said: &'static str,
+    no_step_said: &'static str,
     /// One turn's trace template (act J5), and its rows' words.
     template: loop_template::Template,
     template_opens: &'static str,
@@ -447,8 +474,6 @@ struct GridPage {
     parts: PartLinks,
     /// The selected part's panel, where the query names one.
     part_panel: Option<PartPanel>,
-    /// The default loop's panel, where no loop is saved and it is selected.
-    default_panel: Option<DefaultPanel>,
     /// **The selected step's wires and its removal** (child 3).
     wiring: Option<Wiring>,
     /// **The drawing's latest acts**, what, by whom and when, newest first.
@@ -651,6 +676,13 @@ fn tab_of(query: Option<&str>) -> Option<&str> {
         .find_map(|member| member.strip_prefix("strip="))
 }
 
+/// **Whether a drawing is in hand**: the query member `draw=new`, which the
+/// board's script reads after a drop or a pick in Pieces (the Planner's
+/// headless drive of 2026-12-08: no drawing form with nothing selected).
+fn drawing_of(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.split('&').any(|member| member == "draw=new"))
+}
+
 /// The `ob-` identity the query's `object` member names, if any.
 fn selected_of(query: Option<&str>) -> Option<&str> {
     query?
@@ -720,6 +752,12 @@ pub(crate) async fn page(
             (None, None) => Made::Unsaved,
         };
         let sketches = store.sketch_heads(&id).await?;
+        // **The steps drawn and standing**, an object of the name saved or
+        // not (child 5): what each object's code is held against.
+        let steps = store.drawn_steps(&id).await?;
+        // **Whether Weaver Web installed any loop** on this agent, which
+        // says what the empty frame may claim.
+        let installed = !store.loop_installs(&id).await?.is_empty();
         let places = store.places(&id).await?;
         // **The drawing's records** (the board as the business process,
         // child 3): the wires standing, the steps removed and the latest
@@ -738,13 +776,31 @@ pub(crate) async fn page(
             heads.push((object, passed.is_some(), tested));
         }
         Ok::<_, anyhow::Error>((
-            head, made, objects, setup, confirmed, sketches, places, heads, drawing,
+            head, made, objects, setup, confirmed, sketches, places, heads, drawing, steps,
+            installed,
         ))
     };
-    let (head, made, objects, setup, confirmed, sketches, places, heads, drawing) = match read.await
-    {
-        Ok(read) => read,
-        Err(e) => return fault(e),
+    let (head, made, objects, setup, confirmed, sketches, places, heads, drawing, steps, installed) =
+        match read.await {
+            Ok(read) => read,
+            Err(e) => return fault(e),
+        };
+    // **Each object against its drawn step** (Spec 6.3, drawing against
+    // code): no standing step of its name, the step removed among them, is
+    // code no step drew; else the differences of its code from the step.
+    let against_of = |o: &LoopObject| -> (Against, Vec<String>) {
+        match steps.iter().find(|k| k.name == o.name) {
+            None => (Against::NoStep, Vec::new()),
+            Some(k) => {
+                let differences =
+                    crate::store::loop_object::differences(&o.name, &o.python, &o.card, &k.card);
+                if differences.is_empty() {
+                    (Against::Coded, differences)
+                } else {
+                    (Against::Otherwise, differences)
+                }
+            }
+        }
     };
     let operator = roles.iter().any(|r| r == "operator");
     // **The agent's conversation with Claude Code** (child 5c), from the
@@ -827,30 +883,12 @@ pub(crate) async fn page(
             .map(|(s, _, _, _)| s.object_id.as_str()),
         None => selected,
     };
-    // **The default loop** (Spec 6.3): where no loop is saved, WeaverAgent's
-    // one-line loop drawn as one object, read from its file on each request
-    // and stored nowhere. Its name, `on_turn`, is reserved
-    // (`loop_object::RESERVED`), so no saved object or drawn card bears it.
-    let default_card = (made == Made::Unsaved)
-        .then(loop_parts::default_card)
-        .flatten();
-    let default_selected = default_card.is_some() && selected == Some(DEFAULT_ID);
     let on = seams.cfg.claude_code;
     let drafts = on && admin && operator;
     let save_said = (on && !drafts).then_some(SAVE_DRAFT_NEEDS);
-    let default_placed = default_card.as_ref().map(|card| Placed {
-        object_id: DEFAULT_ID,
-        name: DEFAULT_NAME,
-        symbol: card.symbol,
-        from: &card.from,
-        to: &card.to,
-        sha256: FIRST_DRAFT_SHA256,
-        passed: true,
-        assembled: false,
-    });
-    let placed: Vec<Placed<'_>> = default_placed
-        .into_iter()
-        .chain(shown.iter().map(|(o, passed, _, assembled)| Placed {
+    let placed: Vec<Placed<'_>> = shown
+        .iter()
+        .map(|(o, passed, _, assembled)| Placed {
             object_id: &o.object_id,
             name: &o.name,
             symbol: o.card.symbol,
@@ -859,7 +897,8 @@ pub(crate) async fn page(
             sha256: &o.sha256,
             passed: *passed,
             assembled: *assembled,
-        }))
+            against: against_of(o).0,
+        })
         .collect();
     let decoder = confirmed
         .as_ref()
@@ -873,6 +912,7 @@ pub(crate) async fn page(
             symbol: k.card.symbol,
             from: &k.card.from,
             to: &k.card.to,
+            no_asks: k.card.legs.is_empty(),
         })
         .collect();
     let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
@@ -894,23 +934,15 @@ pub(crate) async fn page(
         })
         .collect();
     draw_wires(&mut board, &wire_ends);
-    let default_row = default_card.as_ref().map(|card| ObjectRow {
-        name: DEFAULT_NAME.to_owned(),
-        href: select_href(&pick_href, DEFAULT_ID),
-        symbol: "process, the default loop",
-        asks: card
-            .legs
-            .iter()
-            .map(|l| l.ask.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
-        test: DEFAULT_SAID,
-        test_class: "",
-        loose: false,
-    });
-    let rows: Vec<ObjectRow> = default_row
-        .into_iter()
-        .chain(shown.iter().map(|(o, passed, _, assembled)| {
+    // **What Weaver Web knows of what is laid** (the Planner's note of
+    // 2026-12-08): with no install record of its own, a loop saved here
+    // or none, the frame says so, and never that the agent runs nothing.
+    if !installed {
+        say_not_installed(&mut board);
+    }
+    let rows: Vec<ObjectRow> = shown
+        .iter()
+        .map(|(o, passed, _, assembled)| {
             let mut asks: Vec<&str> = Vec::new();
             for leg in &o.card.legs {
                 if !asks.contains(&leg.ask.as_str()) {
@@ -925,8 +957,9 @@ pub(crate) async fn page(
                 test: if *passed { "passed" } else { "not passed" },
                 test_class: if *passed { "ok" } else { "hold" },
                 loose: !*assembled,
+                state: against_said(Some(against_of(o).0)).0,
             }
-        }))
+        })
         .chain(sketches.iter().map(|k| {
             let mut asks: Vec<&str> = Vec::new();
             for leg in &k.card.legs {
@@ -942,6 +975,11 @@ pub(crate) async fn page(
                 test: NO_CODE_YET,
                 test_class: "hold",
                 loose: false,
+                state: if k.card.legs.is_empty() {
+                    crate::surfaces::loop_board::DRAWN_NO_ASKS
+                } else {
+                    DRAWN_NO_CODE
+                },
             }
         }))
         .collect();
@@ -953,49 +991,70 @@ pub(crate) async fn page(
                 .unwrap_or((o, false, tested));
             (o, tested, assembled, latest, latest_tested)
         })
-        .map(|(o, tested, assembled, latest, latest_tested)| Panel {
-            name: o.name.clone(),
-            symbol: symbol_said(o.card.symbol),
-            object_id: o.object_id.clone(),
-            version: o.version,
-            from: o.card.from.clone(),
-            to: o.card.to.clone(),
-            legs: o
-                .card
-                .legs
-                .iter()
-                .map(|l| {
+        .map(|(o, tested, assembled, latest, latest_tested)| {
+            let (against, differences) = against_of(o);
+            (
+                o,
+                tested,
+                assembled,
+                latest,
+                latest_tested,
+                against,
+                differences,
+            )
+        })
+        .map(
+            |(o, tested, assembled, latest, latest_tested, against, differences)| Panel {
+                state: against_said(Some(against)).0,
+                differences,
+                no_step: against == Against::NoStep,
+                name: o.name.clone(),
+                symbol: symbol_said(o.card.symbol),
+                object_id: o.object_id.clone(),
+                version: o.version,
+                from: o.card.from.clone(),
+                to: o.card.to.clone(),
+                legs: o
+                    .card
+                    .legs
+                    .iter()
+                    .map(|l| {
+                        format!(
+                            "{} | {} | {} | {} | {}",
+                            l.when, l.verb, l.noun, l.ask, l.keeps
+                        )
+                    })
+                    .collect(),
+                sha256: o.sha256.clone(),
+                tested: tested.to_string(),
+                python: o.python.clone(),
+                version_mark: super::loop_page::version_mark(&o.card),
+                assembled,
+                newer: (latest.version != o.version).then(|| {
                     format!(
-                        "{} | {} | {} | {} | {}",
-                        l.when, l.verb, l.noun, l.ask, l.keeps
+                        "Version {}, saved since the loop was assembled, is its latest: {}",
+                        latest.version, latest_tested
                     )
-                })
-                .collect(),
-            sha256: o.sha256.clone(),
-            tested: tested.to_string(),
-            python: o.python.clone(),
-            version_mark: super::loop_page::version_mark(&o.card),
-            assembled,
-            newer: (latest.version != o.version).then(|| {
-                format!(
-                    "Version {}, saved since the loop was assembled, is its latest: {}",
-                    latest.version, latest_tested
-                )
-            }),
-            test_href: drafts
-                .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
-            save: drafts.then(|| SaveDraft::of(&o.name, &latest.card, latest.version)),
-            save_said,
-        });
+                }),
+                test_href: drafts
+                    .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
+                save: drafts.then(|| SaveDraft::of(&o.name, &latest.card, latest.version)),
+                save_said,
+            },
+        );
     let sketch = selected.and_then(|sel| sketches.iter().find(|k| k.sketch_id == sel));
     let sketch_panel = sketch.map(|k| SketchPanel {
         name: k.name.clone(),
         symbol: symbol_said(k.card.symbol),
         sketch_id: k.sketch_id.clone(),
         version: k.version,
-        from: k.card.from.clone(),
-        to: k.card.to.clone(),
+        ends: crate::surfaces::loop_board::step_ends_said(&k.card.from, &k.card.to),
         legs: legs_said(&k.card),
+        state: if k.card.legs.is_empty() {
+            crate::surfaces::loop_board::DRAWN_NO_ASKS
+        } else {
+            DRAWN_NO_CODE
+        },
         saved: format!("by {}, {}", k.saved_by, when(k.saved_at)),
         save: drafts.then(|| SaveDraft::of(&k.name, &k.card, 0)),
         save_said,
@@ -1085,11 +1144,10 @@ pub(crate) async fn page(
     });
     // **One turn's trace template** (act J5): the selected object's or
     // drawn card's legs, else the assembled loop's in calling order.
-    let template = match (picked, sketch, default_card.as_ref()) {
-        (Some((o, _, _, _)), _, _) => loop_template::of_item(&o.name, &o.card),
-        (None, Some(k), _) => loop_template::of_item(&k.name, &k.card),
-        (None, None, Some(card)) if default_selected => loop_template::of_item(DEFAULT_NAME, card),
-        (None, None, _) => {
+    let template = match (picked, sketch) {
+        (Some((o, _, _, _)), _) => loop_template::of_item(&o.name, &o.card),
+        (None, Some(k)) => loop_template::of_item(&k.name, &k.card),
+        (None, None) => {
             let assembled: Vec<(&str, &Card)> = objects
                 .iter()
                 .map(|(o, _, _)| (o.name.as_str(), &o.card))
@@ -1098,13 +1156,9 @@ pub(crate) async fn page(
         }
     };
     let panel_said = match (selected, &panel, &sketch_panel) {
-        (Some(_), None, None) if !default_selected => PANEL_NOT_ON_BOARD,
+        (Some(_), None, None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
     };
-    let default_panel = default_card
-        .as_ref()
-        .filter(|_| default_selected)
-        .map(|card| loop_parts::default_panel(&agent, card, operator));
     let record = confirmed.as_ref().map(record_rows).unwrap_or_default();
     let record_said = if admin { RECORD_NONE } else { RECORD_NOT_ADMIN };
     // **The selected part's panel**, from the page's own reads; state's
@@ -1140,15 +1194,17 @@ pub(crate) async fn page(
         None => None,
     };
     // **The drawing form**, a person holding `operator`'s alone: the next
-    // version of the selected drawn card, or a new one where nothing is
-    // selected. A selected piece of the platform shows its Contract card
+    // version of the selected drawn card, or a new one while a drawing is
+    // in hand (`draw=new`, after a drop or a pick), never with nothing
+    // selected and nothing in hand (Todd, through the Planner's headless
+    // drive of 2026-12-08). A selected piece of the platform shows its Contract card
     // and facts alone (Todd's walk of main, 2026-12-08: "remove the draw
     // card for now and show the contract"); a pick in Pieces reads the page
     // with no selection for the form. Presentation alone: the save checks
     // the grant again.
     let draw = match (operator, selected, sketch, part) {
         (true, _, Some(k), _) => Some(DrawForm::of(k)),
-        (true, None, None, None) => Some(DrawForm::new()),
+        (true, None, None, None) if drawing_of(query.as_deref()) => Some(DrawForm::new()),
         _ => None,
     };
     let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
@@ -1205,7 +1261,6 @@ pub(crate) async fn page(
     let picked_any = part_panel.is_some()
         || panel.is_some()
         || sketch_panel.is_some()
-        || default_panel.is_some()
         || panel_said == PANEL_NOT_ON_BOARD;
     let page = GridPage {
         here: "agents",
@@ -1266,6 +1321,8 @@ pub(crate) async fn page(
         draw,
         draw_said: DRAW_SAID,
         sketch_no_code: SKETCH_NO_CODE,
+        no_asks_said: NO_ASKS_SAID,
+        no_step_said: crate::surfaces::loop_board::NO_STEP_SAID,
         place_href: operator.then(|| format!("{page_href}/place")),
         wires_href: format!("{page_href}/wires"),
         remove_href: format!("{page_href}/remove"),
@@ -1276,7 +1333,6 @@ pub(crate) async fn page(
         ends,
         parts: PartLinks::of(&pick_href, part),
         part_panel,
-        default_panel,
         wiring,
         history,
         undo: operator,

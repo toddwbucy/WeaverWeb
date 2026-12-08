@@ -37,4 +37,4 @@ Every color is a token. The board draws in both themes, Dark and Light, as the r
 
 What the Declare diagram drew that the board does not draw yet (the diagram's preview and rules left the tree on 2026-12-04, its screen retired on 2026-11-28): the agent's edge, its two sockets, the connectors outside it, and a wire the contracts refuse. Those stay in DeclareDiagram's preview until an act places them on the board.
 
-The parts, the objects and the model's name in the preview are sample data. The sample is the bare loop's in and out, with two more objects to show every symbol and state, and the folded library box as a style proof; the Loop page draws no library box in January. It is not the shape of any box or the default loop's content.
+The parts, the objects and the model's name in the preview are sample data. The sample is the bare loop's in and out, with two more objects to show every symbol and state, and the folded library box as a style proof; the Loop page draws no library box in January. It is not the shape of any box or of any agent's loop.

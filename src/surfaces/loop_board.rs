@@ -1,10 +1,14 @@
 //! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
+//! conforms: web-a-step-stands-on-its-name-and-symbol-alone
 //! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
 //! conforms: web-an-untested-object-is-drawn-untested
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-a-placed-rows-words-and-the-free-rows-stand-clear
 //! conforms: web-the-boards-words-meet-nothing-it-draws
 //! conforms: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
+//! conforms: web-code-no-step-drew-stands-in-the-lane
+//! conforms: web-a-decision-with-two-ways-out-says-it-is-a-chain
+//! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
 //!
 //! **The board, laid out by the server** (Spec 6.3, act J2; walk 2 of the
 //! look, 2026-12-07, the platform drawn as WeaverAgent builds it): the
@@ -15,7 +19,10 @@
 //! and the state member under it, each joined to the harness alone; the
 //! trace along the foot; and the objects of the assembly that made the
 //! saved head, one row each in calling order, then the drawn cards that
-//! have no code yet (act J3, child 1), one row each by name, dashed. The layout is fixed and
+//! have no code yet (act J3, child 1), one row each by name, dashed; each
+//! step in its state against the code, in words, and code no step drew in
+//! the lane at the board's edge (the board as the business process, child
+//! 5). The layout is fixed and
 //! computed here from the objects alone, so the same objects give the same drawing; stored
 //! positions are act J3's. Nothing here is markup: the board is numbers and
 //! words, which the page's template draws in the Board's vocabulary
@@ -109,7 +116,55 @@ pub struct Placed<'a> {
     /// Whether the head's assembly names it: numbered in calling order
     /// where it does, else drawn after the assembly's objects, unnumbered.
     pub assembled: bool,
+    /// **The object against its drawing** (the board as the business
+    /// process, child 5): a step drew it and the code agrees, a step drew
+    /// it and the code says otherwise, or no step drew it.
+    pub against: Against,
 }
+
+/// **An object against the drawing** (Spec 6.3, drawing against code):
+/// the three states of a step with code; a drawn card with no code is the
+/// fourth, [`DRAWN_NO_CODE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Against {
+    /// A standing step bears its name and the code asks what it draws.
+    Coded,
+    /// A standing step bears its name and the code says otherwise, each
+    /// difference named in Details.
+    Otherwise,
+    /// No standing step bears its name: drawn in the lane at the board's
+    /// edge with a hold mark, never removed.
+    NoStep,
+}
+
+/// **Each state in its own words**, beside its mark on the board.
+pub const DRAWN_NO_CODE: &str = "drawn, no code yet";
+/// **A drawn card with no ask drawn yet** (the Planner's headless drive of
+/// 2026-12-08): the first state, said with what the step still lacks.
+pub const DRAWN_NO_ASKS: &str = "drawn, no asks or code yet";
+pub const DRAWN_AND_CODED: &str = "drawn and coded";
+pub const CODE_SAYS_OTHERWISE: &str = "coded, but the code says otherwise";
+pub const CODE_NO_STEP_DREW: &str = "code no step drew";
+
+/// **What Details says of code no step drew**: the object was saved
+/// before code needed a drawn step, or its step was removed, and it stands
+/// as saved, never removed by the board.
+pub const NO_STEP_SAID: &str = "No standing step bears this name: the object was saved before code needed a drawn step, or its step was removed. It stands as saved: in the loop's row where the assembly names it, else in the lane at the board's edge.";
+
+/// **A state's words and whether it carries the hold mark.**
+pub fn against_said(against: Option<Against>) -> (&'static str, bool) {
+    match against {
+        None => (DRAWN_NO_CODE, false),
+        Some(Against::Coded) => (DRAWN_AND_CODED, false),
+        Some(Against::Otherwise) => (CODE_SAYS_OTHERWISE, true),
+        Some(Against::NoStep) => (CODE_NO_STEP_DREW, true),
+    }
+}
+
+/// **The chain note** on a decision drawn with two ways out: the loop is
+/// assembled as a chain in the board's order, so the branch is the step's
+/// own code (the Planner's answer 3 of 2026-12-08).
+pub const CHAIN_NOTE: &str = "assembled as a chain: this branch is inside the step's own code";
 
 /// **A drawn card as the board takes it**: its `dr-` identity, its name,
 /// its symbol and its ends, with no Python, test or hash yet.
@@ -120,6 +175,10 @@ pub struct Sketched<'a> {
     pub symbol: Symbol,
     pub from: &'a str,
     pub to: &'a str,
+    /// **Whether its card draws no ask yet**: a step placed and wired
+    /// before its asks (the Planner's headless drive of 2026-12-08), its
+    /// state then [`DRAWN_NO_ASKS`].
+    pub no_asks: bool,
 }
 
 /// **An object the head's assembly does not name** (act J3, child 3), said
@@ -269,8 +328,27 @@ pub struct Drawn {
     pub untested_x: i32,
     pub untested_y: i32,
     /// **A drawn card with no code yet**: its symbol and legs dashed, and
-    /// [`NO_CODE_YET`] in its hash's place.
+    /// [`DRAWN_NO_CODE`], its state, in its hash's place.
     pub sketch: bool,
+    /// **Its state against the drawing**, in words, and their place.
+    pub state: &'static str,
+    pub state_x: i32,
+    pub state_y: i32,
+    /// **The hold mark**, a dot before the state's words, where the code
+    /// says otherwise or no step drew it.
+    pub hold: bool,
+    pub hold_cx: i32,
+    /// Whether its symbol is a decision, which a chain note may stand on.
+    pub decision: bool,
+}
+
+/// **The lane at the board's edge** where code no step drew stands, its
+/// box and its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lane {
+    pub at: Rect,
+    pub label_x: i32,
+    pub label_y: i32,
 }
 
 /// **The board laid out**: the drawing's size, the frame, the platform
@@ -306,6 +384,11 @@ pub struct Board {
     pub half_w: i32,
     /// **The wires drawn** ([`draw_wires`]), none until they are.
     pub wires: Vec<WireDrawn>,
+    /// **The lane** of code no step drew, where any is unplaced.
+    pub lane: Option<Lane>,
+    /// **The chain notes**, one on each decision drawn with two ways out
+    /// ([`draw_wires`]).
+    pub notes: Vec<Words>,
 }
 
 /// **A wire as the board takes it**: its two ends, turn in, turn ends or a
@@ -352,7 +435,7 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
         board
             .objects
             .iter()
-            .find(|o| o.name == name && !o.class.contains("default"))
+            .find(|o| o.name == name)
             .map(|o| (o.cx, o.cy))
     };
     let edge = |at: (i32, i32), toward: (i32, i32)| -> (i32, i32) {
@@ -412,9 +495,6 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
     // **Said only where a wire is drawn**: a board with none draws every
     // step by its card, as before the wires, and says nothing more.
     for o in board.objects.iter_mut().filter(|_| !drawn.is_empty()) {
-        if o.class.contains("default") {
-            continue;
-        }
         if wired.contains(&o.name.as_str()) {
             o.spans = false;
             o.leg_in.clear();
@@ -428,7 +508,49 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
     for w in &drawn {
         board.width = board.width.max(w.label_x + width_of(&w.label) / 2 + 24);
     }
+    // **A decision drawn with two ways out says it is a chain**: the
+    // assembler calls each step in the board's order, so the branch is
+    // inside the step's own code.
+    let notes: Vec<Words> = board
+        .objects
+        .iter()
+        .filter(|o| o.decision && wires.iter().filter(|w| w.from == o.name).count() >= 2)
+        .map(|o| Words {
+            x: o.cx,
+            y: o.cy - 36,
+            text: CHAIN_NOTE,
+        })
+        .collect();
+    for n in &notes {
+        board.width = board.width.max(n.x + width_of(n.text) / 2 + 24);
+        board.min_x = board.min_x.min(n.x - width_of(n.text) / 2 - 24);
+    }
+    board.notes = notes;
     board.wires = drawn;
+}
+
+/// **What the frame says where Weaver Web has laid no loop** (the Planner's
+/// note of 2026-12-08): an agent laid before Weaver Web held no default
+/// may still carry one on the appliance, so the board never says the agent
+/// runs nothing; it says what Weaver Web knows.
+pub const NOT_INSTALLED: &str = "No loop installed from Weaver Web";
+
+/// **The line said where no install record of Weaver Web's stands**, under
+/// the board's other words inside the frame, which grows to hold it.
+pub fn say_not_installed(board: &mut Board) {
+    let trace_y = board.trace.y + 8;
+    let y = board
+        .words
+        .last()
+        .map_or(trace_y + WORDS_UNDER, |w| w.y + 18);
+    board.words.push(Words {
+        x: board.frame.x + board.frame.w / 2,
+        y,
+        text: NOT_INSTALLED,
+    });
+    let bottom = y + 20;
+    board.frame.h = board.frame.h.max(bottom - board.frame.y);
+    board.height = board.height.max(bottom + 24);
 }
 
 /// What the board says where the head was saved as text.
@@ -436,12 +558,11 @@ pub const SAVED_AS_TEXT: [&str; 2] = [
     "The loop was saved as text.",
     "Its objects appear once it is assembled.",
 ];
-/// What it says where no loop is saved: the default loop is drawn under it
-/// (Spec 6.3), and the objects once a loop is assembled.
-pub const NONE_SAVED: [&str; 2] = [
-    "No loop is saved for this agent: the default loop is drawn.",
-    "Its objects appear once a loop is assembled.",
-];
+/// **What the empty frame says where no loop is saved** (the operator's
+/// ruling of 2026-12-08): Weaver Web holds no default loop, so the frame
+/// is the place the first one is built.
+pub const NONE_SAVED: [&str; 1] =
+    ["No loop yet: drag a step from Pieces to build this agent's first loop."];
 
 /// The width `text` takes in the `id` type, rounded up.
 fn width_of(text: &str) -> i32 {
@@ -700,6 +821,21 @@ fn ends_said(n: usize, from: &str, to: &str) -> String {
     format!("{n}. {from} to {to}")
 }
 
+/// **A drawn card's ends in words**: "from to to" where it writes both,
+/// else the words for an end its wires rule.
+pub(crate) fn step_ends_said(from: &str, to: &str) -> String {
+    match (from.is_empty(), to.is_empty()) {
+        (false, false) => format!("{from} to {to}"),
+        (true, true) => ENDS_BY_WIRES.to_owned(),
+        (true, false) => format!("to {to}, its start by its wires"),
+        (false, true) => format!("from {from}, its end by its wires"),
+    }
+}
+
+/// **The words for a step whose card writes no ends**: its wires rule its
+/// connections (the Planner's headless drive of 2026-12-08).
+pub const ENDS_BY_WIRES: &str = "ends by its wires";
+
 /// One row of the board: an object, numbered in calling order and with
 /// its hash, or a drawn card, with neither.
 struct Row<'a> {
@@ -714,6 +850,13 @@ struct Row<'a> {
     passed: bool,
     /// The row's place on the board, from 0.
     at: usize,
+    /// An object's state against the drawing; none for a drawn card.
+    against: Option<Against>,
+    /// **Its place in the lane**, from 0, where no step drew it and no
+    /// person has moved it.
+    lane: Option<usize>,
+    /// A drawn card drawing no ask yet.
+    no_asks: bool,
 }
 
 /// **A selection's link**: `page`, the page's own address with any query
@@ -753,49 +896,73 @@ pub fn lay_out(
         .iter()
         .filter(|o| !o.assembled || made == Made::Assembled)
         .collect();
-    let first_sketch = drawn.len();
-    let mut rows_of: Vec<Row<'_>> = drawn
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let number = o.assembled.then_some(i + 1);
-            Row {
-                id: o.object_id,
-                name: o.name,
-                symbol: o.symbol,
-                from: o.from,
-                to: o.to,
-                ends: match number {
-                    Some(n) => ends_said(n, o.from, o.to),
-                    None => format!("{} to {}", o.from, o.to),
-                },
-                number,
-                sha256: Some(o.sha256),
-                passed: o.passed,
-                at: i,
-            }
-        })
-        .collect();
+    // **Code no step drew stands in the lane** at the board's edge (the
+    // board as the business process, child 5), unless a person moved it or
+    // the assembly that made the head names it: an assembled object keeps
+    // its numbered row with the hold mark, so a loop saved before drawn
+    // cards still reads as a loop (the Planner's answer of 2026-12-08);
+    // every other row keeps the frame's order.
+    let mut rows_of: Vec<Row<'_>> = Vec::new();
+    let mut lane_of: Vec<Row<'_>> = Vec::new();
+    for (i, o) in drawn.iter().enumerate() {
+        let number = o.assembled.then_some(i + 1);
+        let row = Row {
+            id: o.object_id,
+            name: o.name,
+            symbol: o.symbol,
+            from: o.from,
+            to: o.to,
+            ends: match number {
+                Some(n) => ends_said(n, o.from, o.to),
+                None => format!("{} to {}", o.from, o.to),
+            },
+            number,
+            sha256: Some(o.sha256),
+            passed: o.passed,
+            at: 0,
+            against: Some(o.against),
+            lane: None,
+            no_asks: false,
+        };
+        let moved = places.iter().any(|(name, _, _)| *name == o.name);
+        if o.against == Against::NoStep && !moved && number.is_none() {
+            lane_of.push(row);
+        } else {
+            rows_of.push(row);
+        }
+    }
+    for (k, r) in rows_of.iter_mut().enumerate() {
+        r.at = k;
+    }
+    for (k, r) in lane_of.iter_mut().enumerate() {
+        r.lane = Some(k);
+    }
+    let first_sketch = rows_of.len();
     rows_of.extend(sketches.iter().enumerate().map(|(j, k)| Row {
         id: k.sketch_id,
         name: k.name,
         symbol: k.symbol,
         from: k.from,
         to: k.to,
-        ends: format!("{} to {}", k.from, k.to),
+        ends: step_ends_said(k.from, k.to),
         number: None,
         sha256: None,
         passed: false,
         at: first_sketch + j,
+        against: None,
+        lane: None,
+        no_asks: k.no_asks,
     }));
     let symbol_w = rows_of
         .iter()
+        .chain(lane_of.iter())
         .map(|o| width_of(o.name) + 24)
         .max()
         .unwrap_or(0)
         .max(72);
     let ends_w = rows_of
         .iter()
+        .chain(lane_of.iter())
         .map(|o| width_of(&o.ends) + 16)
         .max()
         .unwrap_or(0)
@@ -810,6 +977,8 @@ pub fn lay_out(
         (x0 + line_w / 2, symbol_w / 2),
     );
     let rows = rows_of.last().map(|r| r.at + 1).unwrap_or(0).max(1) as i32;
+    let lane_n = lane_of.len() as i32;
+    rows_of.extend(lane_of);
     let at = stations(rows);
     let parts_y = at.parts_y;
     let parts_h = at.parts_h;
@@ -937,12 +1106,26 @@ pub fn lay_out(
     };
     let hw = symbol_w / 2;
     let mid = x0 + line_w / 2;
+    // **The lane** stands past everything the platform draws on the right.
+    let lane_x = right_edge + 32 + hw;
+    let lane = (lane_n > 0).then(|| Lane {
+        at: Rect {
+            x: lane_x - hw - 16,
+            y: ROWS_TOP - 4,
+            w: 2 * hw + 32,
+            h: lane_n * ROW + 8,
+        },
+        label_x: lane_x,
+        label_y: ROWS_TOP - 12,
+    });
     // **Each row's centre**: its stored place where it has one (act J3,
-    // child 2), else its fixed row's on the line between the parts.
+    // child 2), else its place in the lane, else its fixed row's on the
+    // line between the parts.
     let centre = |o: &Row<'_>| -> (i32, i32, bool) {
-        match places.iter().find(|(name, _, _)| *name == o.name) {
-            Some((_, x, y)) => (*x, *y, true),
-            None => (mid, ROWS_TOP + o.at as i32 * ROW + ROW / 2, false),
+        match (places.iter().find(|(name, _, _)| *name == o.name), o.lane) {
+            (Some((_, x, y)), _) => (*x, *y, true),
+            (None, Some(k)) => (lane_x, ROWS_TOP + k as i32 * ROW + ROW / 2, false),
+            (None, None) => (mid, ROWS_TOP + o.at as i32 * ROW + ROW / 2, false),
         }
     };
     let parts_mid = parts_y + parts_h / 2;
@@ -983,8 +1166,8 @@ pub fn lay_out(
     };
     let said = match made {
         Made::Assembled => None,
-        Made::Text => Some(SAVED_AS_TEXT),
-        Made::Unsaved => Some(NONE_SAVED),
+        Made::Text => Some(&SAVED_AS_TEXT[..]),
+        Made::Unsaved => Some(&NONE_SAVED[..]),
     };
     // **The board's words**: under the trace line, centred in the frame,
     // whose width holds them where the line between the parts does not.
@@ -1024,9 +1207,6 @@ pub fn lay_out(
         .iter()
         .map(|o| {
             let sketch = o.sha256.is_none();
-            // **The default loop** (Spec 6.3): read from its file, stored
-            // nowhere, so marked as the default and not saved, and dashed.
-            let default = o.id == crate::surfaces::loop_parts::DEFAULT_ID;
             let (mid, y, placed) = centre(o);
             let is_selected = selected == Some(o.id);
             // **Its legs**: placed, a line from each end it declares that the
@@ -1052,6 +1232,17 @@ pub fn lay_out(
                         format!("M{} {y} H{}", mid - hw, mid + hw),
                     ),
                 }
+            } else if o.lane.is_some() || o.from.is_empty() || o.to.is_empty() {
+                // **In the lane** no step's line is drawn: its ends are said
+                // in words alone. **A step with an end left empty** (the
+                // Planner's headless drive of 2026-12-08) draws no card's
+                // line either: its wires draw its connections.
+                (
+                    false,
+                    String::new(),
+                    String::new(),
+                    format!("M{} {y} H{}", mid - hw, mid + hw),
+                )
             } else {
                 let leftward = o.to == "gate";
                 let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
@@ -1104,9 +1295,7 @@ pub fn lay_out(
                 ),
             };
             let mut class = "object".to_owned();
-            if default {
-                class.push_str(" default");
-            } else if sketch {
+            if sketch {
                 class.push_str(" sketch");
             } else if !o.passed {
                 class.push_str(" untested");
@@ -1115,14 +1304,6 @@ pub fn lay_out(
                 class.push_str(" selected");
             }
             let mut aria = match o.number {
-                None if default => format!(
-                    "the default loop {}, {}, from {} to {}, {}",
-                    o.name,
-                    symbol_said(o.symbol),
-                    o.from,
-                    o.to,
-                    crate::surfaces::loop_parts::DEFAULT_SAID
-                ),
                 Some(n) => format!(
                     "object {n}, {}, {}, from {} to {}",
                     o.name,
@@ -1138,23 +1319,39 @@ pub fn lay_out(
                     o.to
                 ),
                 None => format!(
-                    "drawn card {}, {}, from {} to {}, {NO_CODE_YET}",
+                    "drawn card {}, {}, {}, {}",
                     o.name,
                     symbol_said(o.symbol),
-                    o.from,
-                    o.to
+                    if o.from.is_empty() || o.to.is_empty() {
+                        o.ends.clone()
+                    } else {
+                        format!("from {} to {}", o.from, o.to)
+                    },
+                    if o.no_asks {
+                        DRAWN_NO_ASKS
+                    } else {
+                        NO_CODE_YET
+                    }
                 ),
             };
             if !sketch && !o.passed {
                 aria.push_str(", its test not passed");
             }
+            // **A state that holds the eye is said in the label too**; a
+            // drawn card says no code yet, and drawn and coded is the rest.
+            let (state, hold) = against_said(o.against);
+            if hold {
+                aria.push_str(", ");
+                aria.push_str(state);
+            }
             if is_selected {
                 aria.push_str(", selected");
             }
             let hash = match o.sha256 {
-                Some(_) if default => crate::surfaces::loop_parts::DEFAULT_SAID.to_owned(),
                 Some(sha256) => format!("sha256 {}", sha256.get(..12).unwrap_or(sha256)),
-                None => NO_CODE_YET.to_owned(),
+                // A drawn card's state stands in its hash's place.
+                None if o.no_asks => DRAWN_NO_ASKS.to_owned(),
+                None => DRAWN_NO_CODE.to_owned(),
             };
             let untested = !sketch && !o.passed;
             // **A placed row's words stand clear** of the parts: its ends
@@ -1166,14 +1363,31 @@ pub fn lay_out(
                 if untested {
                     texts.push(UNTESTED_SAID);
                 }
+                if !sketch {
+                    texts.push(state);
+                }
                 let n = texts.len();
-                let low = vec![(mid, y + 28), (mid, y + 42)][..n].to_vec();
-                let high = vec![(mid, y - 34), (mid, y - 48)][..n].to_vec();
+                let low = vec![(mid, y + 28), (mid, y + 42), (mid, y + 56)][..n].to_vec();
+                let high = vec![(mid, y - 34), (mid, y - 48), (mid, y - 62)][..n].to_vec();
                 (ends_at, clear_of(&obstacles, &texts, &[low, high]))
+            } else if untested {
+                (
+                    (mid, y - 20),
+                    vec![(mid, y + 28), (mid, y + 42), (mid, y + 56)],
+                )
             } else {
                 ((mid, y - 20), vec![(mid, y + 28), (mid, y + 42)])
             };
-            let untested_at = under.get(1).copied().unwrap_or((mid, y + 42));
+            let untested_at = if untested {
+                under.get(1).copied().unwrap_or((mid, y + 42))
+            } else {
+                (mid, y + 42)
+            };
+            let state_at = if sketch {
+                under[0]
+            } else {
+                under.last().copied().unwrap_or((mid, y + 42))
+            };
             Drawn {
                 href: select_href(page, o.id),
                 class,
@@ -1201,7 +1415,13 @@ pub fn lay_out(
                 untested,
                 untested_x: untested_at.0,
                 untested_y: untested_at.1,
-                sketch: sketch || default,
+                sketch,
+                state,
+                state_x: state_at.0,
+                state_y: state_at.1,
+                hold,
+                hold_cx: state_at.0 - width_of(state) / 2 - 10,
+                decision: o.symbol == Symbol::Decision,
             }
         })
         .collect::<Vec<Drawn>>();
@@ -1213,13 +1433,16 @@ pub fn lay_out(
             (o.cx + hw)
                 .max(o.ends_x + width_of(&o.ends) / 2)
                 .max(o.hash_x + width_of(&o.hash) / 2)
+                .max(o.state_x + width_of(o.state) / 2)
                 + 24
         })
-        .fold(right_edge, i32::max);
+        .fold(right_edge, i32::max)
+        .max(lane.as_ref().map_or(0, |l| l.at.x + l.at.w + 24));
     let height = objects
         .iter()
-        .map(|o| (o.cy + 42).max(o.hash_y).max(o.untested_y) + 24)
-        .fold(frame_bottom + 24, i32::max);
+        .map(|o| (o.cy + 42).max(o.hash_y).max(o.untested_y).max(o.state_y) + 24)
+        .fold(frame_bottom + 24, i32::max)
+        .max(lane.as_ref().map_or(0, |l| l.at.y + l.at.h + 24));
     // **And its least extents**, past the origin where a row is placed near
     // the top or the left edge: its symbol's half width and height, and its
     // words, each with the margin the far edges take.
@@ -1229,6 +1452,7 @@ pub fn lay_out(
             (o.cx - hw)
                 .min(o.ends_x - width_of(&o.ends) / 2)
                 .min(o.hash_x - width_of(&o.hash) / 2)
+                .min(o.hold_cx - 6)
                 - 24
         })
         .fold(0, i32::min);
@@ -1239,6 +1463,7 @@ pub fn lay_out(
                 .min(o.ends_y - 10)
                 .min(o.hash_y - 10)
                 .min(o.untested_y - 10)
+                .min(o.state_y - 10)
                 - 24
         })
         .fold(0, i32::min);
@@ -1268,12 +1493,198 @@ pub fn lay_out(
         words,
         half_w: hw,
         wires: Vec::new(),
+        lane,
+        notes: Vec::new(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A placed object of the tests: gate to decoder, passed, unassembled.
+    fn step<'a>(name: &'a str, symbol: Symbol, against: Against) -> Placed<'a> {
+        Placed {
+            object_id: name,
+            name,
+            symbol,
+            from: "gate",
+            to: "decoder",
+            sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
+            passed: true,
+            assembled: false,
+            against,
+        }
+    }
+
+    /// **Code no step drew stands in the lane** at the board's edge (Spec
+    /// 6.3, drawing against code): right of everything the platform draws,
+    /// one column, under the lane's box, with the hold mark and its words;
+    /// a step drawn and coded stays on the line with its own words and no
+    /// hold mark. A code-only object a person has moved stands where they
+    /// put it, still marked.
+    ///
+    /// Perturbation: drop the lane, and the code-only object stands on the
+    /// line between the parts.
+    #[test]
+    fn code_no_step_drew_stands_in_the_lane() {
+        let objects = [
+            step("agreed", Symbol::Process, Against::Coded),
+            step("lone", Symbol::Process, Against::NoStep),
+            step("other", Symbol::Process, Against::Otherwise),
+        ];
+        let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
+        let lane = board.lane.as_ref().expect("the lane");
+        let named = |name: &str| board.objects.iter().find(|o| o.name == name).unwrap();
+        let (agreed, lone, other) = (named("agreed"), named("lone"), named("other"));
+        let platform_right = board.spu.at.x + board.spu.at.w;
+        assert!(
+            lone.cx > platform_right,
+            "{} beside {platform_right}",
+            lone.cx
+        );
+        assert!(
+            lane.at.x < lone.cx - board.half_w && lone.cx + board.half_w < lane.at.x + lane.at.w
+        );
+        assert!(agreed.cx < board.harness.at.x, "on the line");
+        assert_eq!(agreed.cx, other.cx, "both on the line");
+        assert!(board.width >= lane.at.x + lane.at.w);
+        assert_eq!(
+            [
+                (agreed.state, agreed.hold),
+                (lone.state, lone.hold),
+                (other.state, other.hold)
+            ],
+            [
+                (DRAWN_AND_CODED, false),
+                (CODE_NO_STEP_DREW, true),
+                (CODE_SAYS_OTHERWISE, true),
+            ]
+        );
+        assert!(lone.aria.ends_with(CODE_NO_STEP_DREW), "{}", lone.aria);
+        let moved = lay_out(
+            &objects,
+            &[],
+            &[("lone", 300, 120)],
+            Made::Assembled,
+            "a model",
+            None,
+            "/p",
+        );
+        assert!(moved.lane.is_none(), "no code-only object left unplaced");
+        let lone = moved.objects.iter().find(|o| o.name == "lone").unwrap();
+        assert_eq!((lone.cx, lone.cy), (300, 120));
+        assert!(lone.hold);
+        // **An assembled object keeps its row** (the Planner's answer of
+        // 2026-12-08): a loop saved before drawn cards still reads as a
+        // loop, each object numbered on the line with the hold mark, and no
+        // lane is drawn for it. Perturbation: send every code-only object to
+        // the lane, and the assembled one leaves the line.
+        let mut old = step("put_turn", Symbol::Process, Against::NoStep);
+        old.assembled = true;
+        let board = lay_out(&[old], &[], &[], Made::Assembled, "a model", None, "/p");
+        assert!(board.lane.is_none(), "an assembled object is no lane's");
+        let o = &board.objects[0];
+        assert!(o.cx < board.harness.at.x, "on the line");
+        assert!(o.hold && o.state == CODE_NO_STEP_DREW);
+        assert!(o.ends.starts_with("1."), "numbered: {}", o.ends);
+    }
+
+    /// **A step with no ends and no asks draws no card's line** (the
+    /// Planner's headless drive of 2026-12-08): unplaced or placed, its
+    /// ends are said as its wires' and its state as no asks or code yet,
+    /// where a step with both ends keeps its card's lines.
+    ///
+    /// Perturbation: draw the card's lines whatever its ends, and the bare
+    /// step's run from the gate across the board.
+    #[test]
+    fn a_step_with_no_ends_draws_no_cards_line() {
+        let bare = Sketched {
+            sketch_id: "dr-1",
+            name: "check_room",
+            symbol: Symbol::Decision,
+            from: "",
+            to: "",
+            no_asks: true,
+        };
+        let full = Sketched {
+            sketch_id: "dr-2",
+            name: "keep_note",
+            from: "gate",
+            to: "decoder",
+            no_asks: false,
+            ..bare
+        };
+        let board = lay_out(
+            &[],
+            &[bare, full],
+            &[],
+            Made::Unsaved,
+            "a model",
+            None,
+            "/p",
+        );
+        let named = |name: &str| board.objects.iter().find(|o| o.name == name).unwrap();
+        let (b, f) = (named("check_room"), named("keep_note"));
+        assert!(
+            b.leg_in.is_empty() && b.leg_out.is_empty(),
+            "{} {}",
+            b.leg_in,
+            b.leg_out
+        );
+        assert!(!f.leg_in.is_empty() && !f.leg_out.is_empty());
+        assert_eq!(
+            (b.ends.as_str(), b.hash.as_str()),
+            (ENDS_BY_WIRES, DRAWN_NO_ASKS)
+        );
+        assert_eq!(f.hash, DRAWN_NO_CODE);
+        assert!(
+            b.aria
+                .ends_with(&format!("{ENDS_BY_WIRES}, {DRAWN_NO_ASKS}")),
+            "{}",
+            b.aria
+        );
+    }
+
+    /// **A decision drawn with two ways out says it is a chain** (the
+    /// Planner's answer 3 of 2026-12-08): the note stands over the decision
+    /// alone, not over a decision with one way out or a process with two.
+    ///
+    /// Perturbation: drop the chain note, and the board holds none.
+    #[test]
+    fn a_decision_with_two_ways_out_says_it_is_a_chain() {
+        let objects = [
+            step("check_room", Symbol::Decision, Against::Coded),
+            step("put_turn", Symbol::Process, Against::Coded),
+            step("reply", Symbol::Process, Against::Coded),
+            step("ask_more", Symbol::Decision, Against::Coded),
+        ];
+        let mut board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
+        let wire = |from, to, label| WireEnds { from, to, label };
+        draw_wires(
+            &mut board,
+            &[
+                wire("check_room", "put_turn", Some("room")),
+                wire("check_room", "reply", Some("full")),
+                wire("put_turn", "reply", None),
+                wire("put_turn", "ask_more", None),
+                wire("ask_more", "reply", Some("done")),
+            ],
+        );
+        let decision = &board.objects[0];
+        assert_eq!(
+            board.notes,
+            vec![Words {
+                x: decision.cx,
+                y: decision.cy - 36,
+                text: CHAIN_NOTE,
+            }]
+        );
+        assert_eq!(
+            CHAIN_NOTE,
+            "assembled as a chain: this branch is inside the step's own code"
+        );
+    }
 
     /// **A row placed at the board's edge is held whole in the drawing**
     /// (the review of 2026-12-04): a row moved to the top or the left edge
@@ -1294,6 +1705,7 @@ mod tests {
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed: false,
             assembled: true,
+            against: Against::Coded,
         }];
         let unplaced = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
         assert_eq!(
@@ -1365,6 +1777,7 @@ mod tests {
                 sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
                 passed: true,
                 assembled: true,
+                against: Against::Coded,
             },
             Placed {
                 object_id: "ob-2",
@@ -1375,6 +1788,7 @@ mod tests {
                 sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
                 passed: true,
                 assembled: true,
+                against: Against::Coded,
             },
         ];
         let places = [("put_turn", 300, 120), ("check_room", 2600, 900)];
@@ -1426,6 +1840,7 @@ mod tests {
             symbol: Symbol::Decision,
             from: "gate",
             to: "state",
+            no_asks: false,
         }];
         let board = lay_out(
             &objects,
@@ -1440,7 +1855,7 @@ mod tests {
         let (object, drawn) = (&board.objects[0], &board.objects[1]);
         assert!(!object.sketch && drawn.sketch && !drawn.untested);
         assert_eq!(drawn.class, "object sketch selected");
-        assert_eq!(drawn.hash, NO_CODE_YET);
+        assert_eq!(drawn.hash, DRAWN_NO_CODE);
         assert_eq!(drawn.ends, "gate to state");
         assert_eq!(drawn.href, "/p?object=dr-1#board");
         assert_eq!(drawn.name_y - object.name_y, ROW);
@@ -1493,6 +1908,7 @@ mod tests {
             symbol: Symbol::Decision,
             from: "gate",
             to: "state",
+            no_asks: false,
         }];
         for (made, cards) in [
             (Made::Unsaved, &[][..]),
@@ -1501,7 +1917,11 @@ mod tests {
             (Made::Text, &sketches[..]),
         ] {
             let board = lay_out(&[], cards, &[], made, "a model", None, "/p");
-            assert_eq!(board.words.len(), 2, "{made:?}");
+            let lines = match made {
+                Made::Unsaved => NONE_SAVED.len(),
+                _ => SAVED_AS_TEXT.len(),
+            };
+            assert_eq!(board.words.len(), lines, "{made:?}");
             let state = Rect {
                 x: board.state.cx - 50,
                 y: board.state.label_y - 42,
@@ -1583,6 +2003,7 @@ mod tests {
             symbol: Symbol::Decision,
             from: "gate",
             to: "decoder",
+            no_asks: false,
         }];
         let bare = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
         let decoder = bare.harness.at.clone();
@@ -1595,7 +2016,7 @@ mod tests {
             &decoder
         ));
         assert!(overlaps(
-            &words_box(over.0, over.1 + 28, NO_CODE_YET, "middle"),
+            &words_box(over.0, over.1 + 28, DRAWN_NO_CODE, "middle"),
             &prompt
         ));
         for (x, y) in [beside, over] {
@@ -1635,6 +2056,7 @@ mod tests {
             symbol: Symbol::Decision,
             from: "gate",
             to: "elsewhere",
+            no_asks: false,
         };
         let cards = [card("check_room"), card("keep_note")];
         let bare = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
@@ -1686,6 +2108,7 @@ mod tests {
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed,
             assembled: true,
+            against: Against::Coded,
         }
     }
 
@@ -1710,6 +2133,7 @@ mod tests {
                 symbol: Symbol::Decision,
                 from: "gate",
                 to: "decoder",
+                no_asks: false,
             },
             Sketched {
                 sketch_id: "dr-2",
@@ -1717,6 +2141,7 @@ mod tests {
                 symbol: Symbol::Process,
                 from: "gate",
                 to: "decoder",
+                no_asks: false,
             },
             Sketched {
                 sketch_id: "dr-3",
@@ -1724,6 +2149,7 @@ mod tests {
                 symbol: Symbol::Process,
                 from: "gate",
                 to: "decoder",
+                no_asks: false,
             },
         ];
         let places = [

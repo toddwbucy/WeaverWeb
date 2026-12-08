@@ -9,7 +9,7 @@
 <p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}; <a href="/agents/{{ agent_id }}">back to the agent</a></p>
 <div class="stack">
 <section class="pane" id="wire-file">
-  <header><span class="stage"><b>1</b> Declare</span><h2>The wire file</h2><span class="backing built">built</span>{% if head.is_some() %}<span class="status ok">saved</span>{% else %}<span class="status hold">first draft</span>{% endif %}<span class="source">{% if head.is_some() %}the version saved here{% else %}the default loop{% endif %}</span></header>
+  <header><span class="stage"><b>1</b> Declare</span><h2>The wire file</h2><span class="backing built">built</span>{% if head.is_some() %}<span class="status ok">saved</span>{% else %}<span class="status hold">none saved</span>{% endif %}<span class="source">{% if head.is_some() %}the version saved here{% else %}nothing saved yet{% endif %}</span></header>
   <div class="body">
   {%- if let Some(head) = head %}
   <p class="saved">Version {{ head.version }}, saved {{ head.saved_at }} by {{ head.saved_by }}: {{ head.bytes }} bytes, sha256 <span class="mono">{{ head.sha256 }}</span>.</p>

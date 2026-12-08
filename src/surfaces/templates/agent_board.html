@@ -303,10 +303,10 @@
     <summary>Contract <span class="pill">{{ step }}</span></summary>
     <div class="body">
       {%- if sc.asks.is_empty() %}
-      <p class="note read">Its legs name no ask.</p>
+      <p class="note read">Its legs name no ask yet.</p>
       {%- endif %}
       {%- for a in sc.asks %}
-      <h3 class="mono ask">{{ a.ask }}</h3>
+      <h3 class="mono">{{ a.ask }}</h3>
       {%- if let Some(flag) = a.flag %}
       <p class="status hold">{{ flag }}</p>
       {%- endif %}

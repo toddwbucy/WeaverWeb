@@ -1721,9 +1721,9 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
     let card = card_of(&page);
     for mark in [
         "<summary>Contract <span class=\"pill\">put</span></summary>",
-        "<h3 class=\"mono ask\">decode</h3>",
+        "<h3 class=\"mono\">decode</h3>",
         "<dd><span>weaver-harness-spu-decode-contract</span></dd>",
-        "<h3 class=\"mono ask\">end</h3>",
+        "<h3 class=\"mono\">end</h3>",
         "<dd><span>weaver-harness-gate-contract</span></dd>",
         "yes: each of its 2 asks",
         "not yet: no code is saved for this step",

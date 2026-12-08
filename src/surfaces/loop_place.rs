@@ -1,4 +1,5 @@
 //! conforms: web-a-move-on-the-board-is-a-place-the-layout-takes
+//! conforms: web-a-fixture-is-moved-as-a-step-is
 //!
 //! **A move on the Loop page's board** (Spec 6.3; act J3, child 2): `POST
 //! /agents/{agent}/loop/place` stores the place a person holding
@@ -7,8 +8,10 @@
 //! htmx at a drag's release. It stands beside the loop's own routes
 //! whatever Claude Code's switch. Its order is a save's:
 //! 1. the agent's identity and the form parsed, the name by an object's
-//!    rule and each coordinate a whole number from 0 to
-//!    [`PLACE_MOST`], with no record (400);
+//!    rule, or a fixture's word one of [`FIXTURES`] (child 8 of the board
+//!    as the agent's business process: a fixture is moved as a step is,
+//!    its place layout alone), and each coordinate a whole number from 0
+//!    to [`PLACE_MOST`], with no record (400);
 //! 2. the session;
 //! 3. the grant on the agent, as a loop's save reads it: none answers as an
 //!    unknown agent (404), one without `operator` is 403, each one refusal
@@ -28,7 +31,7 @@ use axum::response::{IntoResponse, Response};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_object::check_name;
-use crate::store::loop_place::{PLACE_MOST, Placed};
+use crate::store::loop_place::{FIXTURES, PLACE_MOST, Placed};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
 use crate::surfaces::gate::Session;
@@ -40,7 +43,10 @@ pub const PLACE_PATH: &str = "/agents/{agent}/loop/place";
 
 /// The form's refusal: not exactly its three fields, each once.
 pub const NOT_THE_PLACE_FORM: &str =
-    "The form names the object's name and its place's two coordinates, each once.";
+    "The form names the object's name, or a fixture's, and its place's two coordinates, each once.";
+
+/// A fixture's move refused for a word no fixture bears.
+pub const NOT_A_FIXTURE: &str = "No fixture of the platform bears that word.";
 
 /// A move refused for a name nothing on the board bears.
 pub const NOT_ON_BOARD: &str =
@@ -55,11 +61,13 @@ pub struct PlaceForm {
     pub name: String,
     pub x: i32,
     pub y: i32,
+    /// **A fixture's move**: the form named `fixture`, not `name`.
+    pub fixture: bool,
 }
 
 /// One coordinate: a whole number of decimal digits alone, 0 to
 /// [`PLACE_MOST`].
-fn coordinate(text: &str) -> Option<i32> {
+pub(crate) fn coordinate(text: &str) -> Option<i32> {
     if text.is_empty() || text.len() > 4 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -67,12 +75,13 @@ fn coordinate(text: &str) -> Option<i32> {
     (n <= PLACE_MOST).then_some(n)
 }
 
-/// **The move's form, parsed with no record**: `name`, `x` and `y`, each
-/// once and no other, each value UTF-8; the name by an object's rule and
-/// each coordinate a whole number from 0 to [`PLACE_MOST`].
+/// **The move's form, parsed with no record**: `name` or `fixture`, `x`
+/// and `y`, each once and no other, each value UTF-8; the name by an
+/// object's rule, a fixture's word one of [`FIXTURES`], and each coordinate
+/// a whole number from 0 to [`PLACE_MOST`].
 pub fn parse_place(body: &[u8]) -> Result<PlaceForm, String> {
-    const FIELDS: [&[u8]; 3] = [b"name", b"x", b"y"];
-    let mut values: [Option<String>; 3] = Default::default();
+    const FIELDS: [&[u8]; 4] = [b"name", b"x", b"y", b"fixture"];
+    let mut values: [Option<String>; 4] = Default::default();
     for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
         let (name, value) = match pair.iter().position(|b| *b == b'=') {
             Some(at) => (&pair[..at], &pair[at + 1..]),
@@ -88,16 +97,29 @@ pub fn parse_place(body: &[u8]) -> Result<PlaceForm, String> {
         let text = String::from_utf8(decoded).map_err(|_| NOT_THE_PLACE_FORM.to_owned())?;
         values[slot] = Some(text);
     }
-    let [Some(name), Some(x), Some(y)] = values else {
-        return Err(NOT_THE_PLACE_FORM.to_owned());
+    let (name, x, y, fixture) = match values {
+        [Some(name), Some(x), Some(y), None] => (name, x, y, false),
+        [None, Some(x), Some(y), Some(word)] => (word, x, y, true),
+        _ => return Err(NOT_THE_PLACE_FORM.to_owned()),
     };
-    check_name(&name).map_err(|e| e.0)?;
+    if fixture {
+        if !FIXTURES.contains(&name.as_str()) {
+            return Err(NOT_A_FIXTURE.to_owned());
+        }
+    } else {
+        check_name(&name).map_err(|e| e.0)?;
+    }
     let (Some(x), Some(y)) = (coordinate(&x), coordinate(&y)) else {
         return Err(format!(
             "Each coordinate is a whole number from 0 to {PLACE_MOST}."
         ));
     };
-    Ok(PlaceForm { name, x, y })
+    Ok(PlaceForm {
+        name,
+        x,
+        y,
+        fixture,
+    })
 }
 
 /// **The grant, before the agent is resolved**, as a loop's save reads it.
@@ -184,7 +206,11 @@ pub async fn place(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     }
-    match store.on_board(&id, &form.name).await {
+    match if form.fixture {
+        Ok(true)
+    } else {
+        store.on_board(&id, &form.name).await
+    } {
         Ok(true) => {}
         Ok(false) => return (StatusCode::UNPROCESSABLE_ENTITY, NOT_ON_BOARD).into_response(),
         Err(e) => return fault(e),
@@ -196,7 +222,14 @@ pub async fn place(
     // record without its outcome.
     super::admin::step_four(&seams.policy, async move {
         let first = match store
-            .place_first(&session.person_id, &place_id, &form.name, form.x, form.y)
+            .place_first(
+                &session.person_id,
+                &place_id,
+                &form.name,
+                form.x,
+                form.y,
+                form.fixture,
+            )
             .await
         {
             Ok(first) => first,
@@ -211,6 +244,7 @@ pub async fn place(
                 &form.name,
                 form.x,
                 form.y,
+                form.fixture,
                 &first,
             )
             .await;
@@ -259,8 +293,28 @@ mod tests {
             Ok(PlaceForm {
                 name: "put_turn".to_owned(),
                 x: 320,
-                y: 0
+                y: 0,
+                fixture: false,
             })
+        );
+        // **A fixture's move** names its word under `fixture`, never with a
+        // name beside it, and only a fixture's word.
+        assert_eq!(
+            parse_place(b"fixture=harness&x=900&y=80"),
+            Ok(PlaceForm {
+                name: "harness".to_owned(),
+                x: 900,
+                y: 80,
+                fixture: true,
+            })
+        );
+        assert_eq!(
+            parse_place(b"fixture=put_turn&x=1&y=2"),
+            Err(NOT_A_FIXTURE.to_owned())
+        );
+        assert_eq!(
+            parse_place(b"name=gate&fixture=gate&x=1&y=2"),
+            Err(NOT_THE_PLACE_FORM.to_owned())
         );
         assert_eq!(
             parse_place(b"name=put_turn&x=8000&y=8000").map(|f| (f.x, f.y)),

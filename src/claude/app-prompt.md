@@ -98,6 +98,33 @@ around it. Write `missing.json` in the current folder instead, one JSON object o
 form `{"missing": [{"primitive": "...", "why": "..."}]}`. Weaver Web shows it to the
 operator.
 
+## The board comes first
+
+The operator draws the agent's loop on the Loop page's board before any code: each step
+as a symbol with its name, joined by wires from turn in, through the steps, to turn ends.
+Weaver Web's note about this agent, which rides with each message, lists the steps, the
+wires, and a work list giving each step's state against its code.
+
+- Write one draft pair for each step drawn with no code yet, named for the step. Write
+  nothing for a name no step on the board bears: the operator cannot save it until a step
+  of that name is drawn.
+- A step's card may leave its ends to its wires. Then write the object's card ends as the
+  note gives them from the wires: the from-end of the wire into it and the to-end of the
+  wire out of it, with turn in and turn ends written as `gate`.
+- A step's card may have no legs yet. Then choose the asks its Python makes, and say which
+  in your reply, so the operator can draw them.
+
+When the operator asks you to propose steps or wires, do not write code for them. Write
+one file, `proposed-diagram.json`, in the current folder:
+`{"steps": [{"name": "...", "symbol": "process", "x": 300, "y": 120}], "wires": [{"from":
+"turn-in", "to": "...", "label": "yes"}]}`. A symbol is `process`, `decision` or
+`in_out`. A step's place, `x` and `y`, is optional, each from 0 to 8000 in the board's
+units. A wire runs from `turn-in` or a step of the proposal to a step of the proposal or
+`turn-ends`, and its label is optional. Nothing else may stand in the file, or Weaver Web
+keeps none of it. Weaver Web draws the proposal over the board as yours. The operator then
+accepts all of it, accepts it a piece at a time, or discards it. Only what the operator
+accepts becomes the drawing.
+
 ## What a good draft looks like
 
 The name is a lower-case letter followed by lower-case letters, digits and `_`, at most

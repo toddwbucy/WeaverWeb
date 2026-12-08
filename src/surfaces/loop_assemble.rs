@@ -14,8 +14,9 @@
 //!    agent (404), one without `operator` is 403, each one refusal record
 //!    naming the loop with the action `loop save assembled`;
 //! 4. the agent resolved (404);
-//! 5. in the save's bounded step: each name resolved to its object's head
-//!    (an unknown name 422), each head's last pass read (a head with none
+//! 5. in the save's bounded step: a name whose step is removed from the
+//!    drawing refused (422, CodeRabbit on #370), each name resolved to its
+//!    object's head (an unknown name 422), each head's last pass read (a head with none
 //!    422, naming it), the file assembled (its refusal 422), then the first
 //!    record naming the file's digest and the object versions, and the
 //!    save, answered as a loop save is: 303 to the page, stale 409,
@@ -168,8 +169,20 @@ pub(crate) async fn assemble_and_save(
             Ok(heads) => heads,
             Err(e) => return fault(e),
         };
+        // **A removed step is never assembled** (CodeRabbit on #370): its
+        // object stands, and the drawing's removal keeps it out of the next
+        // loop until the step is restored.
+        let removed = match store.removed_steps(&id).await {
+            Ok(removed) => removed,
+            Err(e) => return fault(e),
+        };
         let mut parts = Vec::with_capacity(names.len());
         for name in &names {
+            if removed.contains(name) {
+                return unassembled(format!(
+                    "The step {name} is removed from the drawing; restore it before it is assembled."
+                ));
+            }
             let Some(head) = heads.iter().find(|h| &h.name == name) else {
                 return unassembled(format!("No object of this agent is named {name}."));
             };

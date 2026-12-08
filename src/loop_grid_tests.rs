@@ -5,6 +5,11 @@
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-build-holds-the-loops-three-verbs-in-order
 //! conforms: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
+//! conforms: web-each-step-shows-its-state-against-code-in-words
+//! conforms: web-code-no-step-drew-stands-in-the-lane
+//! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
+//! conforms: web-a-steps-contract-card-names-each-ask-and-its-contract
+//! conforms: web-a-wires-contract-card-says-where-it-crosses
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
@@ -21,7 +26,9 @@ use crate::loop_tests::decoded;
 use crate::store::AgentId;
 use crate::store::loop_assembly_tests::{object, object_for_version_1, save_file};
 use crate::store::loop_object::Symbol;
-use crate::surfaces::loop_board::{Board, Made, NONE_SAVED, Placed, SAVED_AS_TEXT, lay_out};
+use crate::surfaces::loop_board::{
+    Against, Board, Made, NONE_SAVED, Placed, SAVED_AS_TEXT, lay_out,
+};
 use crate::surfaces::loop_grid::{PANEL_NONE, PANEL_NOT_ON_BOARD};
 use crate::surfaces::loop_page::VERSION_1_MARK;
 use crate::verbs_tests::{Operated, operated};
@@ -131,10 +138,10 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
         );
     }
     let table: Vec<usize> = [
-        "check_room</a><span class=\"note read\">process</span>",
-        "put_turn</a><span class=\"note read\">process</span>",
-        "a_note</a><span class=\"note read\">process</span>",
-        "left_out</a><span class=\"note read\">process, not assembled</span>",
+        "check_room</a><span class=\"note read\">process, drawn and coded</span>",
+        "put_turn</a><span class=\"note read\">process, drawn and coded</span>",
+        "a_note</a><span class=\"note read\">process, drawn and coded</span>",
+        "left_out</a><span class=\"note read\">process, not assembled, drawn and coded</span>",
     ]
     .iter()
     .map(|row| {
@@ -157,6 +164,9 @@ struct BoardAlone {
     board: Board,
     board_aria: String,
     place_href: Option<String>,
+    wires_href: String,
+    remove_href: String,
+    undo_href: String,
     page_href: String,
     parts: crate::surfaces::loop_parts::PartLinks,
 }
@@ -172,6 +182,7 @@ struct BoardAlone {
 fn an_untested_object_is_drawn_untested() {
     let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
     let placed = |id, name, passed| Placed {
+        writes: false,
         object_id: id,
         name,
         symbol: Symbol::Decision,
@@ -180,6 +191,7 @@ fn an_untested_object_is_drawn_untested() {
         sha256: sha,
         passed,
         assembled: true,
+        against: Against::Coded,
     };
     let objects = [
         placed("ob-0000000000000001", "fullness", false),
@@ -190,6 +202,9 @@ fn an_untested_object_is_drawn_untested() {
         board,
         board_aria: "a board".into(),
         place_href: None,
+        wires_href: "/p/wires".into(),
+        remove_href: "/p/remove".into(),
+        undo_href: "/p/undo".into(),
         page_href: "/p".into(),
         parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
@@ -222,6 +237,7 @@ fn an_untested_object_is_drawn_untested() {
 fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
     let placed = |id, name, from, to| Placed {
+        writes: false,
         object_id: id,
         name,
         symbol: Symbol::Process,
@@ -230,6 +246,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         sha256: sha,
         passed: true,
         assembled: true,
+        against: Against::Coded,
     };
     let objects = [
         placed("ob-0000000000000001", "put_turn", "gate", "decoder"),
@@ -245,6 +262,9 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         board,
         board_aria: "a board".into(),
         place_href: None,
+        wires_href: "/p/wires".into(),
+        remove_href: "/p/remove".into(),
+        undo_href: "/p/undo".into(),
         page_href: "/p".into(),
         parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
@@ -267,7 +287,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     assert!(note.contains("from decoder to state"), "{note}");
 }
 
-/// **A head saved as text draws the frame, the staged parts and its
+/// **A head saved as text draws the frame, the platform parts and its
 /// line**, and no assembled object; a saved object is drawn below the line,
 /// unnumbered and said not assembled (act J3, child 3); with no loop saved
 /// the line says so.
@@ -304,28 +324,50 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         "class=\"loop-frame\"",
         ">the loop</text>",
         ">gate</text>",
+        ">harness</text>",
+        ">SPU</text>",
+        ">residency</text>",
         ">decoder</text>",
+        ">classify: the harness's own</text>",
+        ">STE100: built, not launched</text>",
         ">state</text>",
-        "class=\"trace\"",
-        "trace: every event, in order",
+        ">a member</text>",
+        ">tee</text>",
+        "class=\"tee\"",
+        "keeps: the ruled default, every kind with its envelope",
         "class=\"harness prompt\"",
-        "class=\"harness teed\"",
     ] {
         assert!(page.contains(mark), "{mark}: {page}");
+    }
+    // **The trace's line and its pieces are gone** (child 8 of the board as
+    // the agent's business process, faithful to WeaverAgent's main at
+    // 28631568): the tee stands in its place, and every event going on the
+    // trace is the harness's card's line. Perturbation: put the trace's
+    // line or its "teed in" piece back, and it fails.
+    for gone in [
+        "trace: every event, in order",
+        "data-end=\"trace\"",
+        "class=\"trace\"",
+        "harness teed",
+        "teed in",
+        "kind-external",
+        "part=trace",
+    ] {
+        assert!(!page.contains(gone), "{gone}: {page}");
     }
     // **Each colour beside its word** (the look of 2026-12-07): the
     // Pieces box names each kind of part and line the board colours, and
     // the head carries both connectors as status marks, each its name and
     // its word. Perturbation: drop the head's connector marks, or the
-    // legend's "teed in" swatch, and it fails.
+    // legend's tee, and it fails.
     for legend in [
         "class=\"loop-piece kind-route\"",
         "class=\"loop-piece kind-service\"",
         "class=\"loop-piece kind-data\"",
-        "class=\"loop-piece kind-external\"",
+        "</svg>tee</div>",
         "</svg>an object's call</div>",
         "</svg>prompt at load</div>",
-        "</svg>teed in</div>",
+        "</svg>a write, to the tee</div>",
     ] {
         assert!(page.contains(legend), "{legend}: {page}");
     }
@@ -485,13 +527,18 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let Some(o) = rigged().await else {
         return;
     };
-    let page = grid(&o, &o.ada_session, "").await;
+    // A drawing in hand, so the drawing form stands (the Planner's headless
+    // drive of 2026-12-08).
+    let page = grid(&o, &o.ada_session, "?draw=new").await;
     let main = main_of(&page);
     let actions = members(main, "<form ", "action=\"");
     // **The drawing form** (act J3, child 1) stands beside Apply and Reload
     // for a person holding operator: it saves a drawn card, never the loop.
     let sketches = format!("/agents/{}/loop/sketches", o.karl);
     let install = format!("/agents/{}/loop/install", o.karl);
+    // **Undo my last act** (the board as the business process, child 3)
+    // writes the operator's own drawing, never the loop.
+    let undo = format!("/agents/{}/loop/undo", o.karl);
     // **The columns' four forms** (child 3): each side column's open, on
     // its rail, and its fold, at its head; they keep a layout in the
     // browser's cookie and write nothing of the agent's.
@@ -505,6 +552,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
             format!("/agents/{}/loop/reload", o.karl).as_str(),
             columns,
             columns,
+            undo.as_str(),
             sketches.as_str()
         ],
         "{main}"
@@ -564,7 +612,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let (_, _, page) = send_as(
         &app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?draw=new", o.karl),
         None,
         &o.ada_session,
     )
@@ -578,13 +626,14 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         format!("/admin/claude-code/memory/{}", o.karl),
     ];
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 9, "{main}");
+    assert_eq!(actions.len(), 10, "{main}");
     for action in actions {
         assert!(
             action == columns
                 || action == install
                 || action == reload
                 || action == sketches
+                || action == undo
                 || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
@@ -616,11 +665,16 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let assemble = format!("/agents/{}/loop/assemble", o.karl);
     let objects = format!("/agents/{}/loop/objects", o.karl);
     let test = format!("/agents/{}/loop/objects/{}/test", o.karl, put.object_id);
+    // **The selected step's drawing** (child 3): a wire from it, a wire
+    // from turn in to it, its removal and the undo, which write the
+    // operator's drawing and never the loop.
+    let wires = format!("/agents/{}/loop/wires", o.karl);
+    let remove = format!("/agents/{}/loop/remove", o.karl);
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        11,
-        "four columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save: {main}"
+        15,
+        "four columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save, two wires, the removal, the undo: {main}"
     );
     for action in &actions {
         assert!(
@@ -630,6 +684,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
                 || *action == assemble
                 || *action == objects
                 || *action == test
+                || *action == wires
+                || *action == remove
+                || *action == undo
                 || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
@@ -660,7 +717,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     // which writes no loop, and nothing else but Assemble, the object put
     // above standing on the board, Apply, Reload and the drawing form.
     let mut gate = crate::verbs_tests::dial_gate(&o).await;
-    let page = grid(&o, &o.ada_session, "?strip=talk").await;
+    let page = grid(&o, &o.ada_session, "?strip=talk&draw=new").await;
     let main = main_of(&page);
     let turn = format!("/agents/{}/turn", o.karl);
     assert_eq!(
@@ -674,6 +731,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
             turn.as_str(),
             columns,
             columns,
+            undo.as_str(),
             sketches.as_str()
         ],
         "{main}"
@@ -703,13 +761,17 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
         .collect()
 }
 
-/// **The board's module pans, zooms and selects, and its one write is a
-/// move** (act J3, child 2): it is served as a script under `script-src
-/// 'self'`; its one read is a GET of a page, sent with no method, body or
-/// form; its one write is the move, `htmx.ajax` posting the name and place
-/// to the address the drawing names for an operator alone, clamped to the
-/// board, then the board redrawn from a read; nothing in it stores, submits
-/// or opens another channel; it moves the drawing's viewBox; a selection a
+/// **The board's module pans, zooms and selects, and its writes are the
+/// move and the drawing's three** (act J3, child 2; the editor, child 4 of
+/// the board as the business process): it is served as a script under
+/// `script-src 'self'`; its one read is a GET of a page, sent with no
+/// method, body or form; its writes are two `htmx.ajax` posts: the move,
+/// posting the name and place to the address the drawing names for an
+/// operator alone, clamped to the board, then the board redrawn from a
+/// read; and the drawing's guarded write, which posts to the wire's, the
+/// removal's or the undo's address the drawing names and no other, then
+/// reads the selection and redraws; nothing in it stores, submits or opens
+/// another channel; it moves the drawing's viewBox; a selection a
 /// later click has passed changes nothing, a selection takes the panel and
 /// the drawing form together, and a click with a modifier, another button
 /// or already taken keeps the browser's own way; and every hook it reads
@@ -718,7 +780,8 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// move's address, the pieces to draw and the drawing's status line.
 ///
 /// Perturbations: send the selection as a POST, and the module writes
-/// twice; send a move where the drawing names no address, and the guard is
+/// three times; let the drawing's write send to any address, and its guard
+/// is missing; send a move where the drawing names no address, and the guard is
 /// missing; drop any guard of the review of 2026-12-04 (the pinch over a
 /// held object, the redraw a selection passed, the move not kept, the
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
@@ -753,7 +816,15 @@ async fn the_board_scripts_one_write_is_a_move() {
         module.contains("fetch(href, { credentials: \"same-origin\" })"),
         "{module}"
     );
-    assert_eq!(module.matches("POST").count(), 1, "{module}");
+    assert_eq!(module.matches("POST").count(), 2, "{module}");
+    assert!(
+        module.contains("await window.htmx.ajax(\"POST\", href, { values, swap: \"none\" });"),
+        "{module}"
+    );
+    assert!(
+        module.contains("if (!href || !WRITES.includes(href)) return;"),
+        "the drawing's write sends to its three addresses alone: {module}"
+    );
     // **A landed selection moves the column forms' way back with the
     // address** (#339's review, 2026-12-05), so a fold keeps the selection.
     let landed = &module[module
@@ -768,14 +839,14 @@ async fn the_board_scripts_one_write_is_a_move() {
     );
     assert!(
         module.contains(
-            "await window.htmx.ajax(\"POST\", placeHref, { values: { name, x, y }, swap: \"none\" });"
+            "const values = fixture ? { fixture: name, x, y } : { name, x, y };\n      await window.htmx.ajax(\"POST\", placeHref, { values, swap: \"none\" });"
         ),
         "{module}"
     );
     assert_eq!(
         module.matches("htmx").count(),
-        6,
-        "the comment, the two notes, the two error events and the call: {module}"
+        8,
+        "the three comments, the note, the two error events and the two calls: {module}"
     );
     for write in [
         "method",
@@ -803,7 +874,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     let karl: AgentId = o.karl.parse().unwrap();
     object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
     assembled(&o, "put_turn").await;
-    let page = grid(&o, &o.ada_session, "").await;
+    let page = grid(&o, &o.ada_session, "?draw=new").await;
     let main = main_of(&page);
     for hook in [
         "<div class=\"board-view\" tabindex=\"0\"",
@@ -822,6 +893,12 @@ async fn the_board_scripts_one_write_is_a_move() {
         assert!(main.contains(hook), "{hook}: {main}");
     }
     assert!(main.contains(" data-new>"), "the new card's form: {main}");
+    // **The drawing's three writes' addresses** (child 4), each the route
+    // its form in Details posts to.
+    for route in ["wires", "remove", "undo"] {
+        let hook = format!("data-{route}=\"/agents/{}/loop/{route}\"", o.karl);
+        assert!(main.contains(&hook), "{hook}: {main}");
+    }
     // **Only the latest selection lands, and a modified click keeps the
     // browser's way** (the review of 2026-12-03): no runtime runs the
     // module here, so its guards are read as written. Perturbation: drop
@@ -831,7 +908,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
     for guard in [
         "const placeHref = svg.dataset.place;",
-        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object:not(.default)\");",
+        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object, svg.flow a[data-fixture]\");",
         "if (placeHref) {",
         "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
         "const PLACE_MOST = 8000;",
@@ -857,7 +934,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (!kept) say(",
         "if (mine !== filling) return;",
         "if (event.key === \"Escape\" && (drawing || pending)) {",
-        "const plain = window.location.pathname + (talk ? \"?strip=talk\" : \"\");",
+        "const plain = window.location.pathname + \"?draw=new\" + (talk ? \"&strip=talk\" : \"\");",
         "home.x = size.x;",
         "home.y = size.y;",
         // Its second pass: only the latest redraw lands, and only the
@@ -865,12 +942,12 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (mine !== drawn) return;",
         "if (mine === drawn) window.location.reload();",
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
-        "      if (moving) {\n        waiting = true;\n        return;\n      }",
+        "      if (moving || wiring) {\n        waiting = true;\n        return;\n      }",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the
         // last has settled, so no move is dropped from the queue and each
         // one's errors are its own.
-        "const turn = moves.then(() => send(name, x, y));",
+        "const turn = moves.then(() => send(name, x, y, fixture));",
         "moves = turn.catch(() => {});",
         // Its fourth pass: a moved object stands where it was sent, so a
         // second drag before the redraw starts from the place shown.
@@ -903,33 +980,41 @@ async fn the_board_scripts_one_write_is_a_move() {
     }
 }
 
-/// **Each staged part is selected by its query member** (Todd's walk of
-/// 2026-12-04, "when I click on the gate icon nothing is selected"): the
-/// gate, the decoder, state and the trace are each a plain link carrying
-/// `part`, and the panel then holds that part's facts, each beside where it
-/// is read from, a fact Weaver Web cannot know said so (the gate's loop
-/// runner's version). A part named otherwise selects nothing; a part wins
-/// over an object in the same query; the strip's tabs keep the part.
+/// **Each piece of the platform is selected by its query member** (Todd's
+/// walk of 2026-12-04, "when I click on the gate icon nothing is selected";
+/// walk 2 of the look, 2026-12-07): the gate, the harness, the SPU, each of
+/// its four connectors, state and the trace are each a plain link carrying
+/// `part`, and the panel then holds that piece's facts, each beside where
+/// it is read from, a fact Weaver Web cannot know said so (the loop
+/// runner's version, now the harness's). A part named otherwise selects
+/// nothing; a part wins over an object in the same query; the strip's tabs
+/// keep the part.
 ///
 /// Perturbations: ignore the query's `part`, and no part's panel is shown;
-/// say the runner's version as read, and the gate's panel claims a fact no
-/// door carries.
+/// say the runner's version as read, and the harness's panel claims a fact
+/// no door carries.
 #[tokio::test]
 async fn the_staged_parts_are_selected_by_their_query_member() {
     use crate::surfaces::loop_parts::{
-        CONTRACT_BUILT, GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_FROM, RUNNER_UNKNOWN,
-        TEE_WHOLE, TRACE_HOLDS, TRACE_LIVE, TRACE_STAYS,
+        CONTRACT_BUILT, GATE_CROSSES, HARNESS_TRACE, NO_DECLARATION, RECORD_FROM, RUNNER_FROM,
+        RUNNER_UNKNOWN, TEE_IS, TEE_RULED_DEFAULT, TEE_UNKNOWN, TEE_WHOLE, TRACE_LIVE, TRACE_STAYS,
+        part_said,
     };
     let Some(o) = rigged().await else {
         return;
     };
     let page = grid(&o, &o.bea_session, "").await;
-    for part in ["gate", "decoder", "state", "trace"] {
+    for part in crate::surfaces::loop_parts::SELECTABLE {
         let link = format!(
-            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"the {part}, a staged part: select it for its facts\"><g data-end=\"{part}\">",
-            o.karl
+            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\" data-fixture=\"{part}\" data-x=\"",
+            o.karl,
+            part_said(part)
         );
         assert!(page.contains(&link), "{link}: {page}");
+        assert!(
+            page.contains(&format!("<g data-end=\"{part}\">")),
+            "{part}: {page}"
+        );
     }
     let panel_of = |page: &str| -> String {
         page[page.find("id=\"panel\"").expect("the panel")..]
@@ -942,19 +1027,35 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     let page = grid(&o, &o.bea_session, "?part=gate").await;
     assert!(
         page.contains(&format!(
-            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, a staged part, selected\">",
+            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, of the platform, selected\" data-fixture=\"gate\"",
             o.karl
         )),
         "{page}"
     );
     let panel = panel_of(&page);
     for mark in [
-        "<summary>gate <span class=\"pill\">staged part</span>",
-        CONTRACT_BUILT,
+        "<summary>the gate <span class=\"pill\">fixture of the platform</span>",
         GATE_CROSSES,
         "<dt>its door</dt>",
     ] {
         assert!(panel.contains(mark), "{mark}: {panel}");
+    }
+    assert!(
+        !panel.contains(RUNNER_UNKNOWN),
+        "the runner is the harness's: {panel}"
+    );
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=harness").await);
+    assert!(panel.contains(CONTRACT_BUILT), "{panel}");
+    // **Every event goes on the trace**, the harness's card's one line
+    // (child 8), with the trace's door and its live view, which the trace's
+    // own part carried before.
+    for mark in [
+        format!("<dt>the trace</dt><dd><span>{HARNESS_TRACE}</span>"),
+        TRACE_STAYS.to_owned(),
+        "<dt>the trace door</dt>".to_owned(),
+        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
     }
     assert!(
         panel.contains(&format!(
@@ -972,7 +1073,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=decoder").await);
     for mark in [
-        "<summary>decoder <span class=\"pill\">staged part</span>",
+        "<summary>the SPU's decoder connector <span class=\"pill\">connector of the platform</span>",
         crate::surfaces::loop_grid::RECORD_NOT_ADMIN,
         RECORD_FROM,
         "<dt>what the agent last reported loaded</dt>",
@@ -987,7 +1088,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=state").await);
     for mark in [
-        "<summary>state <span class=\"pill\">staged part</span>",
+        "<summary>the state member <span class=\"pill\">fixture of the platform</span>",
         NO_DECLARATION,
         TEE_WHOLE,
         crate::surfaces::loop_grid::PROMPT_IN_THE_BOX,
@@ -995,84 +1096,145 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         assert!(panel.contains(mark), "{mark}: {panel}");
     }
 
-    let panel = panel_of(&grid(&o, &o.bea_session, "?part=trace").await);
-    for mark in [
-        "<summary>trace <span class=\"pill\">staged part</span>".to_owned(),
-        TRACE_HOLDS.to_owned(),
-        TRACE_STAYS.to_owned(),
-        "<dt>the trace door</dt>".to_owned(),
-        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
-    ] {
+    // **The tee's panel** (child 8): what it is, each passage its card
+    // quotes from the copies carried, the election as declared (here none,
+    // so the ruled default) and what Weaver Web cannot know.
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=tee").await);
+    let mut marks = vec![
+        "<summary>the tee <span class=\"pill\">fixture of the platform</span>".to_owned(),
+        TEE_IS.to_owned(),
+        TEE_RULED_DEFAULT.to_owned(),
+        TEE_UNKNOWN.to_owned(),
+        "weaver-harness-loop-contract".to_owned(),
+        "weaver-admin-harness-contract".to_owned(),
+    ];
+    for (id, section, words) in crate::surfaces::contracts::TEE_CITES {
+        marks.push(words.to_owned());
+        marks.push(format!("{id} {section}, the copy carried"));
+    }
+    for mark in marks {
         assert!(panel.contains(&mark), "{mark}: {panel}");
     }
+    let page = grid(&o, &o.bea_session, "?part=trace").await;
+    assert!(
+        !page.contains("staged selected"),
+        "the trace is no part of the board now: {page}"
+    );
 
     let page = grid(&o, &o.bea_session, "?part=gates").await;
-    assert!(page.contains(PANEL_NONE), "{page}");
+    assert!(
+        page.contains("<details class=\"loop-box\" open id=\"objects\">"),
+        "an unknown part selects nothing: {page}"
+    );
     assert!(!page.contains("staged selected"), "{page}");
     let page = grid(&o, &o.bea_session, "?object=ob-ffffffffffffffff&part=state").await;
-    assert!(panel_of(&page).contains("<summary>state "), "{page}");
+    assert!(
+        panel_of(&page).contains("<summary>the state member "),
+        "{page}"
+    );
     assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
 }
 
-/// **A board with no loop saved draws the default loop** (Spec 6.3, "the
-/// board a new agent opens on shows it"): WeaverAgent's one-line loop as one
-/// object, gate to decoder, dashed, marked as the default and not saved,
-/// selectable by `object=default`, its panel the file's text, its legs as
-/// read, and the panes page's save for a person holding operator. It is a
-/// reading of the file on each request: reading the page writes no object,
-/// drawn card, place or loop. A saved head draws no default; its name,
-/// `on_turn`, is reserved, so no saved object bears it.
+/// **The Contract card names each contract of the selected piece** (walk
+/// 2 of the look, 2026-12-07; Spec 6.3): STE100's card names its contract,
+/// read from the copy carried at the pin, and its panel says nothing
+/// launches it; classify's says the loop may not ask it; the gate's names
+/// the gate-world contract as not carried and why, and the harness-gate
+/// contract as carried; a page with no piece selected has no Contract card.
 ///
-/// Perturbations: draw no default where no loop is saved, and the board
-/// holds no object; draw it whatever the head, and a text head draws it
-/// too.
+/// Perturbation: drop the Contract card from the page, and it fails.
 #[tokio::test]
-async fn a_board_with_no_loop_saved_draws_the_default_loop() {
-    use crate::surfaces::loop_page::{FIRST_DRAFT, FIRST_DRAFT_SHA256};
-    use crate::surfaces::loop_parts::{DEFAULT_PANEL, DEFAULT_SAID};
+async fn the_contract_card_names_each_contract_of_the_selected_piece() {
+    use crate::surfaces::contracts::{GATE_WORLD_NOT_CARRIED, PINNED_AT};
+    use crate::surfaces::loop_parts::{CLASSIFY_ASKED, STE100_RUNS};
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let card_of = |page: &str| -> String {
+        page[page.find("id=\"contract\"").expect("the Contract card")..]
+            .split("</details>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let page = grid(&o, &o.bea_session, "?part=ste100").await;
+    let card = card_of(&page);
+    for mark in [
+        "<dd><span>weaver-harness-spu-ste100-contract</span></dd>".to_owned(),
+        "the copy Weaver Web carries, WeaverAgent docs/crates/state-management/".to_owned(),
+        format!(" at {}, sha256 ", &PINNED_AT[..8]),
+    ] {
+        assert!(card.contains(&mark), "{mark}: {card}");
+    }
+    assert!(page.contains(STE100_RUNS), "{page}");
+    let page = grid(&o, &o.bea_session, "?part=classify").await;
+    assert!(page.contains(CLASSIFY_ASKED), "{page}");
+    let card = card_of(&grid(&o, &o.bea_session, "?part=gate").await);
+    for mark in [
+        "<dd><span>weaver-gate-world-contract</span></dd>",
+        GATE_WORLD_NOT_CARRIED,
+        "<dd><span>weaver-harness-gate-contract</span></dd>",
+        "the copy Weaver Web carries, WeaverAgent docs/crates/contracts/weaver-harness-gate-contract",
+    ] {
+        assert!(card.contains(mark), "{mark}: {card}");
+    }
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(!page.contains("id=\"contract\""), "{page}");
+    // **A selected fixture shows its contract, no standing drawing form**
+    // (Todd's walk of main, 2026-12-08): for an operator, the form for a
+    // new card stands with a drawing in hand and under no piece of the
+    // platform, even with one in hand. Perturbation: offer the form
+    // whatever the selection, and the gate's page holds it.
+    assert!(!page.contains("id=\"draw\""), "nothing in hand: {page}");
+    let page = grid(&o, &o.bea_session, "?draw=new").await;
+    assert!(page.contains("id=\"draw\""), "{page}");
+    for part in crate::surfaces::loop_parts::SELECTABLE {
+        let page = grid(&o, &o.bea_session, &format!("?part={part}&draw=new")).await;
+        assert!(!page.contains("id=\"draw\""), "{part}: {page}");
+        assert!(page.contains("id=\"contract\""), "{part}: {page}");
+    }
+}
+
+/// **A board with no loop saved draws an empty frame** (the operator's
+/// ruling of 2026-12-08): Weaver Web holds no default loop, so the board
+/// draws the platform and the loop's frame with no step in it, saying how
+/// to build the first loop, and, with no install record of Weaver Web's,
+/// that no loop was installed from it, never that the agent runs nothing.
+/// `object=default` selects nothing. A saved head still says it was not
+/// installed from here until an install's record stands; then neither
+/// line. Reading the page writes nothing.
+///
+/// Perturbations: draw any step where none is saved, and the board holds
+/// one; drop the install line, and it is missing; say it whatever the
+/// records, and the installed board says it too.
+#[tokio::test]
+async fn a_board_with_no_loop_saved_draws_an_empty_frame() {
+    use crate::surfaces::loop_board::NOT_INSTALLED;
     let Some(o) = rigged().await else {
         return;
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
     let page = grid(&o, &o.bea_session, "").await;
-    let link = format!(
-        "<a class=\"object default\" href=\"/agents/{}/loop?object=default#board\" aria-label=\"the default loop on_turn, process, from gate to decoder, {DEFAULT_SAID}\"",
-        o.karl
-    );
-    assert!(page.contains(&link), "{link}: {page}");
-    assert!(page.contains(&format!(">{DEFAULT_SAID}</text>")), "{page}");
-    assert!(page.contains("stroke-dasharray=\"4 3\""), "{page}");
+    let meet = page
+        .find("preserveAspectRatio=\"xMidYMid meet\"")
+        .expect("the board");
+    let at = page[..meet].rfind("<svg").unwrap();
+    let board = &page[at..at + page[at..].find("</svg>").unwrap()];
+    assert!(!board.contains("<a class=\"object"), "{board}");
+    assert!(!page.contains("default loop"), "{page}");
     assert!(
-        page.contains(&format!(
-            "<a class=\"mono\" href=\"/agents/{}/loop?object=default#board\">on_turn</a><span class=\"note read\">process, the default loop</span>",
-            o.karl
-        )),
-        "{page}"
+        board.contains(&format!(">{}</text>", NONE_SAVED[0])),
+        "{board}"
     );
+    assert!(
+        board.contains(&format!(">{NOT_INSTALLED}</text>")),
+        "{board}"
+    );
+    assert!(!page.contains("runs nothing"), "{page}");
 
     let page = grid(&o, &o.bea_session, "?object=default").await;
-    assert!(
-        page.contains("<a class=\"object default selected\""),
-        "{page}"
-    );
-    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
-    for mark in [
-        "<summary>on_turn <span class=\"pill\">default loop</span>".to_owned(),
-        format!("sha256 {FIRST_DRAFT_SHA256}"),
-        "<th>leg 1</th><td class=\"mono\">always | decodes | the turn's request alone | decode | as the state election keeps it</td>".to_owned(),
-        "<th>leg 2</th><td class=\"mono\">always | ends the pass with | that decode as its reply | end | as the state election keeps it</td>".to_owned(),
-        DEFAULT_PANEL.to_owned(),
-        format!("<pre class=\"raw\">{FIRST_DRAFT}</pre>"),
-        format!("<a href=\"/agents/{}/loop/panes\">Save it on today's panes</a>", o.karl),
-    ] {
-        assert!(panel.contains(&mark), "{mark}: {panel}");
-    }
-    assert!(
-        page.contains("What on_turn's legs leave in a turn"),
-        "{page}"
-    );
-    assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
 
     // Reading it wrote nothing.
     assert!(s.loop_head(&karl).await.unwrap().is_none());
@@ -1080,7 +1242,7 @@ async fn a_board_with_no_loop_saved_draws_the_default_loop() {
     assert!(s.sketch_heads(&karl).await.unwrap().is_empty());
     assert!(s.places(&karl).await.unwrap().is_empty());
 
-    // A saved head draws none either.
+    // A saved head, never installed from here, still says so.
     let (status, _, body) = send_as(
         &o.rig.app,
         "POST",
@@ -1090,9 +1252,170 @@ async fn a_board_with_no_loop_saved_draws_the_default_loop() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let page = grid(&o, &o.bea_session, "?object=default").await;
-    assert!(!page.contains("object default"), "{page}");
-    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(!page.contains(NONE_SAVED[0]), "{page}");
+    assert!(page.contains(&format!(">{NOT_INSTALLED}</text>")), "{page}");
+
+    // An install's record of Weaver Web's ends the line.
+    let head = s.loop_head(&karl).await.unwrap().unwrap();
+    let first = s.mint_key("au").await.unwrap();
+    s.record_loop_install(
+        &first,
+        &karl,
+        &o.bea,
+        &head.loop_id,
+        &head.sha256,
+        head.bytes as usize,
+    )
+    .await
+    .unwrap();
+    let page = grid(&o, &o.bea_session, "").await;
+    assert!(!page.contains(NOT_INSTALLED), "{page}");
+}
+
+/// **Each step shows its state against the code, in its own words**
+/// (Spec 6.3, drawing against code; the board as the business process,
+/// child 5): a drawn card with no code is "drawn, no code yet"; an object
+/// whose drawn step its code agrees with, "drawn and coded"; one whose code
+/// says otherwise, "coded, but the code says otherwise", Details naming
+/// each difference; and an object no standing step bears, a step removed
+/// among them, "code no step drew", in the lane at the board's edge with
+/// the hold mark, and still on the board.
+///
+/// Perturbations: swap two states' words, and the coded object reads as
+/// the other; drop the lane, and the code-only object stands on the line.
+#[tokio::test]
+async fn each_step_shows_its_state_against_code() {
+    use crate::store::loop_object::NewObject;
+    use crate::store::loop_object_tests::save as save_object;
+    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::store::loop_text::Saved;
+    use crate::surfaces::loop_board::{
+        CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_CODE, NO_STEP_SAID,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let saved = |name: &'static str, python: String, to: &'static str| {
+        let (s, bea, karl) = (s.clone(), o.bea.clone(), karl.clone());
+        async move {
+            let mut coded = card("none");
+            coded.to = to.into();
+            let test = format!("import {name}\n");
+            let object = NewObject {
+                name,
+                card: &coded,
+                python: &python,
+                test: &test,
+                prompt_sha256: None,
+            };
+            let (id, _, done) = save_object(&s, &bea, &karl, 0, &object).await;
+            assert_eq!(done, Saved::Done { version: 1 });
+            id
+        }
+    };
+    let turn = |name: &str| format!("def {name}(board, text):\n    board.turn([])\n");
+    draw(&s, &o.bea, &karl, 0, "sketched", &card("none")).await;
+    draw(&s, &o.bea, &karl, 0, "agreed", &card("none")).await;
+    saved("agreed", turn("agreed"), "decoder").await;
+    let mut drawn_to_state = card("none");
+    drawn_to_state.to = "state".into();
+    draw(&s, &o.bea, &karl, 0, "other", &drawn_to_state).await;
+    let other = saved(
+        "other",
+        "def other(board, text):\n    board.fullness()\n    board.turn([])\n".to_owned(),
+        "decoder",
+    )
+    .await;
+    let lone = saved("lone", turn("lone"), "decoder").await;
+    draw(&s, &o.bea, &karl, 0, "gone", &card("none")).await;
+    saved("gone", turn("gone"), "decoder").await;
+    crate::loop_object_surface_tests::step_removed(&o, "gone").await;
+
+    let page = grid(&o, &o.bea_session, "").await;
+    let meet = page
+        .find("preserveAspectRatio=\"xMidYMid meet\"")
+        .expect("the board");
+    let at = page[..meet].rfind("<svg").unwrap();
+    let board = &page[at..at + page[at..].find("</svg>").unwrap()];
+    // Each object's anchor, to its close: its own words.
+    let item = |name: &str| -> &str {
+        let at = board
+            .find(&format!("data-name=\"{name}\""))
+            .unwrap_or_else(|| panic!("{name} on the board: {board}"));
+        let end = at + board[at..].find("</a>").unwrap();
+        &board[at..end]
+    };
+    let state = |name: &str, words: &str, hold: bool| {
+        let i = item(name);
+        assert!(
+            i.contains(" state\" ") && i.contains(&format!(">{words}</text>")),
+            "{name}: {i}"
+        );
+        assert_eq!(
+            i.contains("class=\"hold-mark\""),
+            hold,
+            "{name}'s hold mark: {i}"
+        );
+    };
+    state("agreed", DRAWN_AND_CODED, false);
+    state("other", CODE_SAYS_OTHERWISE, true);
+    state("lone", CODE_NO_STEP_DREW, true);
+    state("gone", CODE_NO_STEP_DREW, true);
+    let sketched = item("sketched");
+    assert!(
+        sketched.contains(&format!(">{DRAWN_NO_CODE}</text>"))
+            && sketched.contains("stroke-dasharray=\"4 3\"")
+            && !sketched.contains("hold-mark"),
+        "{sketched}"
+    );
+    // The lane stands at the board's edge, right of every step on the
+    // line, and holds the two code-only objects.
+    assert!(board.contains("<rect class=\"lane\""), "{board}");
+    assert!(board.contains(">code no step drew</text></g>"), "{board}");
+    let x_of = |name: &str| -> i32 {
+        let i = item(name);
+        let at = i.find("data-x=\"").unwrap() + 8;
+        i[at..at + i[at..].find('"').unwrap()].parse().unwrap()
+    };
+    assert_eq!(x_of("lone"), x_of("gone"), "one lane");
+    assert!(
+        x_of("lone") > x_of("agreed") && x_of("lone") > x_of("sketched"),
+        "{board}"
+    );
+    // The table says each state too.
+    let table = &page[page.find("id=\"object-table\"").expect("the table")..];
+    for (name, words) in [
+        ("sketched", DRAWN_NO_CODE),
+        ("agreed", DRAWN_AND_CODED),
+        ("other", CODE_SAYS_OTHERWISE),
+        ("lone", CODE_NO_STEP_DREW),
+    ] {
+        let at = table
+            .find(&format!(">{name}</a>"))
+            .unwrap_or_else(|| panic!("{name}: {table}"));
+        let row = &table[at..at + table[at..].find("</tr>").unwrap()];
+        assert!(row.contains(&format!(", {words}</span>")), "{name}: {row}");
+    }
+
+    // Details names each difference of the code from its drawn step.
+    let page = grid(&o, &o.bea_session, &format!("?object={other}")).await;
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    for said in [
+        "The step is drawn to state and coded to decoder.",
+        "The Python asks fullness, which no drawn leg names.",
+    ] {
+        assert!(panel.contains(said), "{said}: {panel}");
+    }
+    assert!(panel.contains(CODE_SAYS_OTHERWISE), "{panel}");
+    let page = grid(&o, &o.bea_session, &format!("?object={lone}")).await;
+    let panel = &page[page.find("id=\"panel\"").expect("the panel")..];
+    assert!(
+        panel.contains(CODE_NO_STEP_DREW) && panel.contains(NO_STEP_SAID),
+        "{panel}"
+    );
 }
 
 /// Build's section of the page, from its box to the box's close.
@@ -1273,7 +1596,7 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
         );
     }
 
-    let query = "?strip=talk&object=default";
+    let query = "?strip=talk&object=ob-0123456789abcdef";
     let back = format!("/agents/{}/loop{query}", o.karl);
     let all = format!(
         "{}; {}=fl.fo.fp.l500",
@@ -1352,7 +1675,7 @@ async fn details_is_one_panel_for_the_objects_and_the_selection() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let put = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
     let page = grid(&o, &o.ada_session, "").await;
     assert_eq!(
         page.matches("<aside class=\"loop-").count(),
@@ -1380,7 +1703,12 @@ async fn details_is_one_panel_for_the_objects_and_the_selection() {
         "a row selects its object: {details}"
     );
 
-    let page = grid(&o, &o.ada_session, "?strip=talk&object=default").await;
+    let page = grid(
+        &o,
+        &o.ada_session,
+        &format!("?strip=talk&object={}", put.object_id),
+    )
+    .await;
     let at = page.find("<aside class=\"loop-details\"").expect("Details");
     let details = &page[at..at + page[at..].find("</aside>").unwrap()];
     let picked = &details[details.find("<div id=\"picked\"").expect("the selection")..];
@@ -1392,7 +1720,119 @@ async fn details_is_one_panel_for_the_objects_and_the_selection() {
         "the way back clears the selection and keeps the tab: {details}"
     );
     assert!(
-        !details.contains("id=\"object-table\"") && details.contains("default loop"),
+        !details.contains("id=\"object-table\"")
+            && details.contains("<summary>put_turn <span class=\"pill\">"),
         "the selected card, not the list: {details}"
     );
+}
+
+/// **A step's Contract card and a wire's** (Spec 6.3, the board as the
+/// business process, child 6): a drawn card selected holds its Contract
+/// card above its own card, each ask with the contract the carried loop
+/// contract puts behind it, what Weaver Web checked with its result and
+/// what it cannot know; an object whose card names an ask outside the
+/// closed list is flagged; each wire on the board and in Details is a
+/// plain link carrying the query member `wire`, and its card says where it
+/// crosses; a `bw-` identity on no wire selects nothing.
+///
+/// Perturbation: drop the step's Contract card from the page, and the
+/// drawn card's selection names no contract.
+#[tokio::test]
+async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
+    use crate::store::loop_diagram::TURN_IN;
+    use crate::store::loop_diagram_tests::wire;
+    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::surfaces::step_contracts::{
+        CANNOT_KNOW, FROM_TURN_IN, INSIDE_THE_LOOP, NOT_IN_LIST,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (put, _, _) = draw(&s, &o.bea, &karl, 0, "put", &card("none")).await;
+    draw(&s, &o.bea, &karl, 0, "reply", &card("none")).await;
+    let (inside, _) = wire(&s, &o.bea, &karl, "put", "reply", Some("yes")).await;
+    let (start, _) = wire(&s, &o.bea, &karl, TURN_IN, "put", None).await;
+    let card_of = |page: &str| -> String {
+        page[page.find("id=\"contract\"").expect("the Contract card")..]
+            .split("</details>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+
+    let page = grid(&o, &o.bea_session, &format!("?object={put}")).await;
+    let contract = page.find("id=\"contract\"").expect("the Contract card");
+    let panel = page.find("id=\"panel\"").expect("the step's card");
+    assert!(contract < panel, "the Contract card above the step's card");
+    let card = card_of(&page);
+    for mark in [
+        "<summary>Contract <span class=\"pill\">put</span></summary>",
+        "<h3 class=\"mono\">decode</h3>",
+        "<dd><span>weaver-harness-spu-decode-contract</span></dd>",
+        "<h3 class=\"mono\">end</h3>",
+        "<dd><span>weaver-harness-gate-contract</span></dd>",
+        "yes: each of its 2 asks",
+        "not yet: no code is saved for this step",
+        "No loop installed from Weaver Web",
+    ] {
+        assert!(card.contains(mark), "{mark}: {card}");
+    }
+    for (what, why) in CANNOT_KNOW {
+        assert!(
+            card.contains(&format!(
+                "<dt>{what}</dt><dd><span class=\"note read\">{why}</span></dd>"
+            )),
+            "{what}: {card}"
+        );
+    }
+    // Each wire at the step is a link to its card, in Details and on the
+    // board.
+    let link = format!("/agents/{}/loop?wire={inside}#board", o.karl);
+    assert!(
+        page.contains(&format!(
+            "<a class=\"mono\" href=\"{link}\">put to reply</a>"
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("<a class=\"wire\" href=\"{link}\"")),
+        "{page}"
+    );
+
+    let page = grid(&o, &o.bea_session, &format!("?wire={inside}")).await;
+    let card = card_of(&page);
+    assert!(card.contains(INSIDE_THE_LOOP), "{card}");
+    assert!(
+        card.contains("<dd><span>weaver-harness-loop-contract</span></dd>"),
+        "{card}"
+    );
+    assert!(!card.contains("weaver-harness-gate-contract"), "{card}");
+    assert!(
+        page.contains(&format!("<a class=\"wire selected\" href=\"{link}\"")),
+        "{page}"
+    );
+    assert!(
+        !page.contains("id=\"object-table\""),
+        "the card, not the list"
+    );
+
+    let card = card_of(&grid(&o, &o.bea_session, &format!("?wire={start}")).await);
+    assert!(card.contains(FROM_TURN_IN), "{card}");
+    assert!(
+        card.contains("<dd><span>weaver-harness-gate-contract</span></dd>"),
+        "{card}"
+    );
+    assert!(card.contains("turn in to put"), "{card}");
+
+    let page = grid(&o, &o.bea_session, "?wire=bw-0000000000000000").await;
+    assert!(!page.contains("id=\"contract\""), "{page}");
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+
+    // A card stored before version 2 names `turn`, outside the closed list.
+    let old = object_for_version_1(&s, &o.bea, &karl, "put_old").await;
+    let card = card_of(&grid(&o, &o.bea_session, &format!("?object={}", old.object_id)).await);
+    assert!(card.contains(NOT_IN_LIST), "{card}");
+    assert!(card.contains("no: turn is not in it"), "{card}");
 }

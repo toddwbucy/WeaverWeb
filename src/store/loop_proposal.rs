@@ -1,0 +1,657 @@
+//! conforms: web-a-proposal-is-claude-codes-until-a-person-accepts-it
+//! conforms: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
+//! conforms: web-an-accepted-proposal-is-the-persons-own-act-naming-it
+//!
+//! **A diagram Claude Code proposes** (Spec 2.16 and 6.3, migration `0061`;
+//! the board as the agent's business process, child 7). Claude Code's way to
+//! the drawing is a proposal, never a write: a run may write the one file
+//! [`PROPOSAL_FILE`] in the agent's folder, steps (a name, a symbol and a
+//! place or none) and wires (from turn in or a step, to a step or turn
+//! ends, with a way out's label or none). The server reads it at the turn's
+//! end and keeps it, in its one spelling, with the turn's end; a file not
+//! of the shape is kept as nothing ([`parse`] refuses it whole).
+//!
+//! **A proposal stands** while it is the agent's latest and no act has
+//! discarded it or accepted the whole of it. A person holding `operator`
+//! accepts the whole, accepts one piece, or discards the whole; what an
+//! accept writes is the person's own drawing, a drawn card at version 1
+//! with no ends and no legs (the step's card, `Card::check_step`), its place
+//! where the proposal gives one, and each wire, every row naming the
+//! proposal in its `proposal_id`.
+
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+
+use crate::store::commit::commit_with_outcome;
+use crate::store::identity::session_stands;
+use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, check_ends, check_label};
+use crate::store::loop_object::{Card, Refused, Symbol, check_name};
+use crate::store::loop_place::PLACE_MOST;
+use crate::store::loop_text::digest;
+use crate::store::{AgentId, Store};
+
+/// **The one file a proposal is**, at the agent's folder's root.
+pub const PROPOSAL_FILE: &str = "proposed-diagram.json";
+/// The most a proposal's file is, in bytes.
+pub const PROPOSAL_MOST: usize = 16 << 10;
+/// The most steps a proposal holds.
+pub const STEPS_MOST: usize = 32;
+/// The most wires a proposal holds.
+pub const WIRES_MOST: usize = 64;
+
+/// One step of a proposal, as its file writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposedStep {
+    pub name: String,
+    /// `process`, `decision` or `in_out`.
+    pub symbol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+}
+
+impl ProposedStep {
+    /// Its symbol, checked by [`parse`].
+    pub fn symbol(&self) -> Symbol {
+        Symbol::of(&self.symbol).unwrap_or(Symbol::Process)
+    }
+
+    /// Its place, where the proposal gives one.
+    pub fn place(&self) -> Option<(i32, i32)> {
+        self.x.zip(self.y)
+    }
+}
+
+/// One wire of a proposal, as its file writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposedWire {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// **A proposal**: its steps and its wires, each list at most its bound.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Proposed {
+    pub steps: Vec<ProposedStep>,
+    #[serde(default)]
+    pub wires: Vec<ProposedWire>,
+}
+
+/// **A proposal's file, parsed and checked whole**: JSON of the shape, at
+/// most [`PROPOSAL_MOST`] bytes, one step at least and at most
+/// [`STEPS_MOST`], at most [`WIRES_MOST`] wires; each step's name by an
+/// object's rule and said once, its symbol one of the three, its place both
+/// coordinates or neither, each from 0 to [`PLACE_MOST`]; each wire's ends
+/// a wire's, different, and a step's end one of the proposal's steps; a
+/// label a way out's. Anything else is refused whole.
+pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
+    let no = |said: String| Err(Refused(said));
+    if bytes.len() > PROPOSAL_MOST {
+        return no(format!(
+            "The proposal is longer than {PROPOSAL_MOST} bytes."
+        ));
+    }
+    let proposed: Proposed = match serde_json::from_slice(bytes) {
+        Ok(p) => p,
+        Err(_) => return no("The proposal is not JSON of a proposal's shape: steps (name, symbol, x and y or neither) and wires (from, to, label or none).".to_owned()),
+    };
+    if proposed.steps.is_empty() || proposed.steps.len() > STEPS_MOST {
+        return no(format!(
+            "A proposal holds one step at least and {STEPS_MOST} at most."
+        ));
+    }
+    if proposed.wires.len() > WIRES_MOST {
+        return no(format!("A proposal holds {WIRES_MOST} wires at most."));
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for s in &proposed.steps {
+        check_name(&s.name)?;
+        if names.contains(&s.name.as_str()) {
+            return no(format!("The proposal names the step {} twice.", s.name));
+        }
+        names.push(&s.name);
+        if Symbol::of(&s.symbol).is_none() {
+            return no(format!(
+                "The step {}'s symbol is not process, decision or in_out.",
+                s.name
+            ));
+        }
+        match (s.x, s.y) {
+            (None, None) => {}
+            (Some(x), Some(y))
+                if (0..=PLACE_MOST).contains(&x) && (0..=PLACE_MOST).contains(&y) => {}
+            _ => {
+                return no(format!(
+                    "The step {}'s place is x and y both, each from 0 to {PLACE_MOST}, or neither.",
+                    s.name
+                ));
+            }
+        }
+    }
+    for (n, w) in proposed.wires.iter().enumerate() {
+        let n = n + 1;
+        if w.from == w.to {
+            return no(format!("Wire {n} joins an end to itself."));
+        }
+        check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+        for end in [&w.from, &w.to] {
+            if end != TURN_IN && end != TURN_ENDS && !names.contains(&end.as_str()) {
+                return no(format!(
+                    "Wire {n} names {end}, which is no step of the proposal."
+                ));
+            }
+        }
+        if let Some(label) = &w.label {
+            check_label(label).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+        }
+    }
+    Ok(proposed)
+}
+
+impl Proposed {
+    /// **Its one spelling**, the text kept.
+    pub fn body(&self) -> String {
+        serde_json::to_string(self).expect("a proposal serializes")
+    }
+}
+
+/// **A piece of a proposal** an act takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    All,
+    Step(String),
+    /// A wire by its place in the proposal, from 1.
+    Wire(usize),
+}
+
+impl Piece {
+    /// Its word, as the act's row and its form write it.
+    pub fn word(&self) -> String {
+        match self {
+            Piece::All => "all".to_owned(),
+            Piece::Step(name) => format!("step:{name}"),
+            Piece::Wire(n) => format!("wire:{n}"),
+        }
+    }
+
+    /// The piece a word names, checked: `all`, `step:` and a name by an
+    /// object's rule, or `wire:` and a place from 1 to [`WIRES_MOST`].
+    pub fn of(word: &str) -> Option<Piece> {
+        if word == "all" {
+            return Some(Piece::All);
+        }
+        if let Some(name) = word.strip_prefix("step:") {
+            return check_name(name).ok().map(|()| Piece::Step(name.to_owned()));
+        }
+        let n: usize = word.strip_prefix("wire:")?.parse().ok()?;
+        (1..=WIRES_MOST).contains(&n).then_some(Piece::Wire(n))
+    }
+}
+
+/// **A proposal standing on the agent's board**: its row, the turn it came
+/// from by its place in the conversation, what it proposes, and the pieces
+/// accepted since.
+#[derive(Debug, Clone)]
+pub struct Standing {
+    pub proposal_id: String,
+    /// The turn's `sequence` in its conversation: "turn N".
+    pub turn: i32,
+    pub proposed: Proposed,
+    pub accepted_steps: Vec<String>,
+    pub accepted_wires: Vec<usize>,
+}
+
+/// **The outcome of an act on a proposal.**
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProposalActed {
+    /// Written: the rows the accept wrote, and the pieces it left, each in
+    /// words.
+    Done {
+        written: usize,
+        left: Vec<String>,
+    },
+    AuthorityGone,
+    /// The proposal no longer stands, or the piece was accepted since.
+    Stale,
+    /// Nothing of the piece could be written, and why.
+    Nothing(String),
+}
+
+/// What an act on a proposal is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    Accept,
+    Discard,
+}
+
+impl Act {
+    pub fn word(self) -> &'static str {
+        match self {
+            Act::Accept => "accepted",
+            Act::Discard => "discarded",
+        }
+    }
+}
+
+/// **The audit action of an act on a proposal**: the act, the piece and
+/// the proposal by its identity.
+pub fn proposal_action(act: Act, piece: &Piece, proposal_id: &str) -> String {
+    format!(
+        "board proposal {} {} of {proposal_id}",
+        act.word(),
+        piece.word()
+    )
+}
+
+/// The step's words where a name was drawn before.
+pub fn drawn_before(name: &str) -> String {
+    format!(
+        "A step named {name} was drawn on this board before; its own card stands or can be restored."
+    )
+}
+
+impl Store {
+    /// **The agent's standing proposal**, if any: its latest, unless an act
+    /// discarded it or accepted the whole of it.
+    pub async fn standing_proposal(&self, agent: &AgentId) -> anyhow::Result<Option<Standing>> {
+        let Some(row) = sqlx::query(
+            "SELECT p.proposal_id, p.body, t.sequence FROM loop_proposal p \
+             JOIN claude_turn t ON t.turn_id = p.turn_id \
+             WHERE p.agent_id = $1 ORDER BY p.seq DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok(None);
+        };
+        let proposal_id: String = row.get("proposal_id");
+        let body: String = row.get("body");
+        let acts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT piece, act FROM loop_proposal_act WHERE proposal_id = $1 ORDER BY seq",
+        )
+        .bind(&proposal_id)
+        .fetch_all(&self.pool)
+        .await?;
+        if acts
+            .iter()
+            .any(|(piece, act)| act == "discarded" || piece == "all")
+        {
+            return Ok(None);
+        }
+        let proposed = parse(body.as_bytes())
+            .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
+        let mut accepted_steps = Vec::new();
+        let mut accepted_wires = Vec::new();
+        for (piece, _) in &acts {
+            match Piece::of(piece) {
+                Some(Piece::Step(name)) => accepted_steps.push(name),
+                Some(Piece::Wire(n)) => accepted_wires.push(n),
+                _ => {}
+            }
+        }
+        Ok(Some(Standing {
+            proposal_id,
+            turn: row.get("sequence"),
+            proposed,
+            accepted_steps,
+            accepted_wires,
+        }))
+    }
+
+    /// **An act on a proposal's first record**, written before the act
+    /// (Spec 2.13): the person by their session, the target the act's row.
+    pub async fn proposal_first(
+        &self,
+        person: &str,
+        act_id: &str,
+        act: Act,
+        piece: &Piece,
+        proposal_id: &str,
+    ) -> anyhow::Result<String> {
+        use crate::store::audit::{PersonMethod, Principal, Target};
+        self.audit_first(
+            Principal::Person {
+                person_id: person,
+                method: PersonMethod::Session,
+            },
+            Target::Proposal(act_id),
+            &proposal_action(act, piece, proposal_id),
+        )
+        .await
+    }
+
+    /// **A person's act on a proposal**: in one transaction under the
+    /// identity exclusion held shared, the session and the `operator` grant
+    /// re-checked, the proposal's row locked and checked as the agent's
+    /// standing one with the piece not yet accepted, then the act's rows
+    /// written and its `ok` outcome committed with them. An accept writes
+    /// each step no drawn card or object of the agent has ever borne the
+    /// name of, its place where given, then each wire whose ends stand and
+    /// whose ends no standing wire already joins; the whole leaves what it
+    /// cannot write and says so, one piece refuses.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn act_on_proposal(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        act_id: &str,
+        proposal_id: &str,
+        piece: &Piece,
+        act: Act,
+        first: &str,
+    ) -> anyhow::Result<ProposalActed> {
+        let mut tx = crate::store::access::shared_hold(self).await?;
+        let operator: bool = session_stands(&mut tx, session_id, person).await?
+            && sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND agent_id = $2 \
+                 AND role = 'operator' AND revoked_at IS NULL)",
+            )
+            .bind(person)
+            .bind(agent.as_str())
+            .fetch_one(&mut *tx)
+            .await?;
+        if !operator {
+            tx.rollback().await?;
+            return Ok(ProposalActed::AuthorityGone);
+        }
+        // **The proposal's row locked**, so two acts on it take turns.
+        let body: Option<String> = sqlx::query_scalar(
+            "SELECT body FROM loop_proposal WHERE proposal_id = $1 AND agent_id = $2 \
+             AND seq = (SELECT max(seq) FROM loop_proposal WHERE agent_id = $2) FOR UPDATE",
+        )
+        .bind(proposal_id)
+        .bind(agent.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(body) = body else {
+            tx.rollback().await?;
+            return Ok(ProposalActed::Stale);
+        };
+        let acts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT piece, act FROM loop_proposal_act WHERE proposal_id = $1 ORDER BY seq",
+        )
+        .bind(proposal_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let taken: Vec<&str> = acts.iter().map(|(p, _)| p.as_str()).collect();
+        if acts.iter().any(|(p, a)| a == "discarded" || p == "all")
+            || taken.contains(&piece.word().as_str())
+        {
+            tx.rollback().await?;
+            return Ok(ProposalActed::Stale);
+        }
+        let proposed = parse(body.as_bytes())
+            .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
+        let mut written = 0usize;
+        let mut left = Vec::new();
+        if act == Act::Accept {
+            let (steps, wires): (Vec<&ProposedStep>, Vec<(usize, &ProposedWire)>) = match piece {
+                Piece::All => (
+                    proposed
+                        .steps
+                        .iter()
+                        .filter(|s| !taken.contains(&Piece::Step(s.name.clone()).word().as_str()))
+                        .collect(),
+                    proposed
+                        .wires
+                        .iter()
+                        .enumerate()
+                        .map(|(i, w)| (i + 1, w))
+                        .filter(|(n, _)| !taken.contains(&Piece::Wire(*n).word().as_str()))
+                        .collect(),
+                ),
+                Piece::Step(name) => match proposed.steps.iter().find(|s| &s.name == name) {
+                    Some(s) => (vec![s], Vec::new()),
+                    None => {
+                        tx.rollback().await?;
+                        return Ok(ProposalActed::Nothing(format!(
+                            "The proposal holds no step named {name}."
+                        )));
+                    }
+                },
+                Piece::Wire(n) => match proposed.wires.get(n - 1) {
+                    Some(w) => (Vec::new(), vec![(*n, w)]),
+                    None => {
+                        tx.rollback().await?;
+                        return Ok(ProposalActed::Nothing(format!(
+                            "The proposal holds no wire {n}."
+                        )));
+                    }
+                },
+            };
+            for s in steps {
+                let drawn: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2) \
+                     OR EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2)",
+                )
+                .bind(agent.as_str())
+                .bind(&s.name)
+                .fetch_one(&mut *tx)
+                .await?;
+                if drawn {
+                    left.push(drawn_before(&s.name));
+                    continue;
+                }
+                let card = Card {
+                    symbol: s.symbol(),
+                    from: String::new(),
+                    to: String::new(),
+                    legs: Vec::new(),
+                };
+                let text = card.step_text().map_err(|e| anyhow::anyhow!("{e}"))?;
+                sqlx::query(
+                    "INSERT INTO loop_sketch \
+                     (sketch_id, agent_id, name, version, card, card_sha256, saved_by, proposal_id) \
+                     VALUES (weaver_key('dr'), $1, $2, 1, $3, $4, $5, $6)",
+                )
+                .bind(agent.as_str())
+                .bind(&s.name)
+                .bind(&text)
+                .bind(digest(&text))
+                .bind(person)
+                .bind(proposal_id)
+                .execute(&mut *tx)
+                .await?;
+                written += 1;
+                if let Some((x, y)) = s.place() {
+                    sqlx::query(
+                        "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by, proposal_id) \
+                         VALUES (weaver_key('bp'), $1, $2, $3, $4, $5, $6)",
+                    )
+                    .bind(agent.as_str())
+                    .bind(&s.name)
+                    .bind(x)
+                    .bind(y)
+                    .bind(person)
+                    .bind(proposal_id)
+                    .execute(&mut *tx)
+                    .await?;
+                    written += 1;
+                }
+            }
+            for (n, w) in wires {
+                let mut stands = true;
+                for end in [&w.from, &w.to] {
+                    if end == TURN_IN || end == TURN_ENDS {
+                        continue;
+                    }
+                    let up: bool = sqlx::query_scalar(STEP_STANDS)
+                        .bind(agent.as_str())
+                        .bind(end)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                    stands &= up;
+                }
+                if !stands {
+                    left.push(format!(
+                        "Wire {n}, from {} to {}: an end does not stand on the drawing.",
+                        w.from, w.to
+                    ));
+                    continue;
+                }
+                let joined: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM loop_wire x WHERE x.agent_id = $1 \
+                     AND x.from_end = $2 AND x.to_end = $3 \
+                     AND coalesce((SELECT r.act FROM loop_removal r WHERE r.agent_id = x.agent_id \
+                       AND r.kind = 'wire' AND r.target = x.wire_id ORDER BY r.seq DESC LIMIT 1), \
+                       'restored') <> 'removed')",
+                )
+                .bind(agent.as_str())
+                .bind(&w.from)
+                .bind(&w.to)
+                .fetch_one(&mut *tx)
+                .await?;
+                if joined {
+                    left.push(format!(
+                        "Wire {n}, from {} to {}: a wire already joins those ends.",
+                        w.from, w.to
+                    ));
+                    continue;
+                }
+                sqlx::query(
+                    "INSERT INTO loop_wire (wire_id, agent_id, from_end, to_end, label, saved_by, proposal_id) \
+                     VALUES (weaver_key('bw'), $1, $2, $3, $4, $5, $6)",
+                )
+                .bind(agent.as_str())
+                .bind(&w.from)
+                .bind(&w.to)
+                .bind(&w.label)
+                .bind(person)
+                .bind(proposal_id)
+                .execute(&mut *tx)
+                .await?;
+                written += 1;
+            }
+            if written == 0 {
+                tx.rollback().await?;
+                return Ok(ProposalActed::Nothing(left.join(" ")));
+            }
+            // **One piece is all or nothing**: a step or wire it could not
+            // write refuses it.
+            if *piece != Piece::All && !left.is_empty() {
+                tx.rollback().await?;
+                return Ok(ProposalActed::Nothing(left.join(" ")));
+            }
+        }
+        sqlx::query(
+            "INSERT INTO loop_proposal_act (act_id, proposal_id, agent_id, piece, act, acted_by) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(act_id)
+        .bind(proposal_id)
+        .bind(agent.as_str())
+        .bind(piece.word())
+        .bind(act.word())
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        commit_with_outcome(tx, "board proposal", self, first).await?;
+        Ok(ProposalActed::Done { written, left })
+    }
+}
+
+/// **Whether a step stands**: as the drawing's own rule (`loop_diagram`).
+const STEP_STANDS: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
+     OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)) \
+     AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'step' \
+                   AND target = $2 ORDER BY seq DESC LIMIT 1), 'restored') <> 'removed'";
+
+/// **A proposal kept with its turn's end**, in the end's transaction: one
+/// row for the turn, its body the proposal's one spelling.
+pub(crate) async fn keep_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    agent: &str,
+    turn_id: &str,
+    proposed: &Proposed,
+) -> anyhow::Result<()> {
+    let body = proposed.body();
+    sqlx::query(
+        "INSERT INTO loop_proposal (proposal_id, agent_id, turn_id, body, body_sha256) \
+         VALUES (weaver_key('pd'), $1, $2, $3, $4) ON CONFLICT (turn_id) DO NOTHING",
+    )
+    .bind(agent)
+    .bind(turn_id)
+    .bind(&body)
+    .bind(digest(&body))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"{"steps":[{"name":"check_room","symbol":"decision","x":300,"y":120},{"name":"greet","symbol":"process"}],"wires":[{"from":"turn-in","to":"check_room"},{"from":"check_room","to":"greet","label":"yes"},{"from":"greet","to":"turn-ends"}]}"#;
+
+    /// **A proposal's file of the shape parses, and anything else is
+    /// refused whole**: an unknown member, a name twice or not an object's,
+    /// a symbol not of the three, one coordinate alone or out of range, a
+    /// wire to turn in or from turn ends, from turn in straight to turn
+    /// ends, to itself or to a step the
+    /// proposal does not hold, a label not a way out's, no step, or too many
+    /// bytes.
+    ///
+    /// Perturbation: take any JSON as a proposal, and the malformed files
+    /// parse.
+    #[test]
+    fn a_proposal_not_of_its_shape_is_refused_whole() {
+        let p = parse(GOOD.as_bytes()).expect("of the shape");
+        assert_eq!(p.steps.len(), 2);
+        assert_eq!(p.steps[0].place(), Some((300, 120)));
+        assert_eq!(p.wires[1].label.as_deref(), Some("yes"));
+        assert_eq!(
+            parse(p.body().as_bytes()).unwrap(),
+            p,
+            "its one spelling reads back"
+        );
+        for bad in [
+            "not json",
+            "[]",
+            r#"{"steps":[]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"extra":1}"#,
+            r#"{"steps":[{"name":"a","symbol":"process","colour":"red"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"},{"name":"a","symbol":"process"}]}"#,
+            r#"{"steps":[{"name":"Bad","symbol":"process"}]}"#,
+            r#"{"steps":[{"name":"test_a","symbol":"process"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"box"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process","x":3}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process","x":3,"y":9000}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"turn-in"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-ends","to":"a"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"a"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"b"}]}"#,
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"a","label":"!no"}]}"#,
+            // Turn in straight to turn ends (CodeRabbit on #370).
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"turn-ends"}]}"#,
+        ] {
+            assert!(parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+        let long = format!(
+            r#"{{"steps":[{{"name":"a","symbol":"process"}}],"wires":[],"pad":"{}"}}"#,
+            "x".repeat(PROPOSAL_MOST)
+        );
+        assert!(parse(long.as_bytes()).is_err());
+    }
+
+    /// **A piece's word reads back**, and a word not of a piece is none.
+    #[test]
+    fn a_pieces_word_reads_back() {
+        for p in [Piece::All, Piece::Step("greet".into()), Piece::Wire(3)] {
+            assert_eq!(Piece::of(&p.word()), Some(p));
+        }
+        for bad in [
+            "", "step:", "step:Bad", "wire:0", "wire:65", "wire:x", "both",
+        ] {
+            assert_eq!(Piece::of(bad), None, "{bad}");
+        }
+    }
+}

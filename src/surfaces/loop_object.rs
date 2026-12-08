@@ -1,5 +1,6 @@
 //! conforms: web-a-draft-pair-is-saved-as-an-object-only-where-its-asks-are-its-legs
 //! conforms: web-an-objects-pass-is-recorded-only-against-its-own-files
+//! conforms: web-code-needs-a-drawn-step-for-a-new-save
 //!
 //! **A draft pair of Claude Code's saved as an object, and its test run**
 //! (Spec 6.3; the checkpoint's act C2). Two paths, mounted with Claude
@@ -18,10 +19,15 @@
 //!    unknown agent (404), one without `operator` is 403, each one refusal
 //!    record, before the agent is resolved;
 //! 4. the agent resolved (404);
-//! 5. the `read` of the Python, then the `read` of the test, and where the
+//! 5. **code needs a drawn step** (the board as the business process,
+//!    child 5): a name no object version of the agent bears and no standing
+//!    step bears is refused, 422 with no record, as the pair's other
+//!    refusals, before anything is read; an object saved before stands, so
+//!    its next version saves as it did;
+//! 6. the `read` of the Python, then the `read` of the test, and where the
 //!    form names the run that wrote them, that run's `run`, each through
 //!    Claude Code's ask core with its own records;
-//! 6. each file refused where it holds a carriage return, since its test
+//! 7. each file refused where it holds a carriage return, since its test
 //!    runs the drafts as they stand and a CRLF folded at the save would
 //!    never match them, then judged as a wire file is, the test within
 //!    1 MiB; where a
@@ -29,7 +35,7 @@
 //!    of the bytes read, and the object takes the digest of the prompt the
 //!    run answered; the Python scanned against the legs
 //!    ([`crate::store::loop_object::scan`]); a refusal saves nothing;
-//! 7. the save, its first record naming the object's name, its hash and its
+//! 8. the save, its first record naming the object's name, its hash and its
 //!    byte counts, landing only where the version the person read of that
 //!    object is still its head.
 //!
@@ -297,6 +303,10 @@ fn read_bytes(answer: Answer, which: &str) -> Result<Vec<u8>, Said> {
     }
 }
 
+/// **What a save under a name no step bears is refused with** (the board
+/// as the business process, child 5).
+pub const NO_STEP_DRAWN: &str = "No step on the board bears this name: draw the step first, or accept Claude Code's proposed diagram, then save its code.";
+
 /// A refusal of the pair's: 422, nothing saved.
 fn unsaved(why: impl std::fmt::Display) -> Said {
     (
@@ -341,6 +351,11 @@ async fn save(
     match store.agent(&id).await {
         Ok(Some(_)) => {}
         Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    }
+    match drawn(&store, &id, &form.name).await {
+        Ok(true) => {}
+        Ok(false) => return unsaved(NO_STEP_DRAWN).into_response(),
         Err(e) => return fault(e),
     }
     let ask = ConsoleAsk::Claude(Ask::Read {
@@ -419,6 +434,12 @@ async fn save(
         })
     })
     .await
+}
+
+/// **Whether code may be saved under the name**: an object of the agent
+/// bears it already, saved before and standing, or a standing step does.
+async fn drawn(store: &Store, id: &AgentId, name: &str) -> anyhow::Result<bool> {
+    Ok(store.object_named(id, name).await? || store.step_stands(id, name).await?)
 }
 
 /// **The prompt's digest a run answered**, where the run wrote both files

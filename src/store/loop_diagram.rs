@@ -1,0 +1,794 @@
+//! **The loop's drawing as records** (Spec 6.3, migrations `0059` and
+//! `0060`; the board as the agent's business process, child 3). The
+//! operator draws the loop as steps and wires. A step is a drawn card or
+//! an object (`loop_sketch`, `loop_object`); a **wire** is a record of its
+//! own, so a decision may have two ways out, each labelled. A **removal**
+//! is a recorded act, never a deletion: the thing leaves the board and
+//! stays in the history, and a removed step with code keeps its code. An
+//! **undo** appends the opposite of the person's own last act on the agent.
+//! The diagram's versions are this sequence of acts ([`Store::history`]).
+//!
+//! **Every write takes a save's order and grant** (Spec 6.3, 2.13): the
+//! person's session and their `operator` grant re-checked inside its
+//! transaction, under the identity exclusion held shared, its target
+//! re-checked there, its `ok` outcome committed with it.
+//!
+//! **The latest act per target rules**, the last appended by `seq`. A
+//! person's last act across the four tables a drawing writes (a drawn
+//! card's version, a place, a wire, a removal or restore) is taken by its
+//! time, the one order the four share; a row an undo wrote, and an act an
+//! undo reversed, are never the act a later undo takes, so undoing again
+//! walks further back.
+
+use chrono::{DateTime, Utc};
+use sqlx::Row;
+
+use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::commit::commit_with_outcome;
+use crate::store::identity::session_stands;
+use crate::store::loop_object::check_name;
+use crate::store::loop_text::digest;
+use crate::store::{AgentId, Store};
+
+/// **Where a pass starts**: a wire's from-end alone. It fits no step's
+/// name, so no step is ever named so.
+pub const TURN_IN: &str = "turn-in";
+/// **Where a pass ends**: a wire's to-end alone.
+pub const TURN_ENDS: &str = "turn-ends";
+
+/// The most a way out's label is, in bytes.
+pub const LABEL_MOST: usize = 32;
+
+/// **An end as the page says it**: the two ends of a pass in words, a
+/// step by its name.
+pub fn end_said(end: &str) -> &str {
+    match end {
+        TURN_IN => "turn in",
+        TURN_ENDS => "turn ends",
+        name => name,
+    }
+}
+
+/// **A wire's from-end, checked**: `turn-in` or a step's name by an
+/// object's rule.
+pub fn check_from(end: &str) -> Result<(), String> {
+    if end == TURN_IN {
+        return Ok(());
+    }
+    if end == TURN_ENDS {
+        return Err("A wire leaves from a step or from turn in, never from turn ends.".into());
+    }
+    check_name(end).map_err(|e| e.0)
+}
+
+/// **A wire's to-end, checked**: `turn-ends` or a step's name.
+pub fn check_to(end: &str) -> Result<(), String> {
+    if end == TURN_ENDS {
+        return Ok(());
+    }
+    if end == TURN_IN {
+        return Err("A wire goes to a step or to turn ends, never to turn in.".into());
+    }
+    check_name(end).map_err(|e| e.0)
+}
+
+/// **A wire that passes every step by**, turn in straight to turn ends,
+/// refused (CodeRabbit on #370): a pass that calls no step is no loop's,
+/// so the drawing never holds one, by the form or by a proposal.
+pub const WIRE_PAST_EVERY_STEP: &str =
+    "A wire from turn in straight to turn ends passes every step by; join a step to either.";
+
+/// **A wire's two ends, checked together**: each by its own rule, the two
+/// different, and never turn in straight to turn ends.
+pub fn check_ends(from: &str, to: &str) -> Result<(), String> {
+    check_from(from)?;
+    check_to(to)?;
+    if from == to {
+        return Err(WIRE_TO_ITSELF.to_owned());
+    }
+    if from == TURN_IN && to == TURN_ENDS {
+        return Err(WIRE_PAST_EVERY_STEP.to_owned());
+    }
+    Ok(())
+}
+
+/// A wire's refusal where its two ends are one.
+pub const WIRE_TO_ITSELF: &str = "A wire joins two different ends.";
+
+/// **A way out's label, checked**: a letter or digit first, then letters,
+/// digits, spaces, `_` and `-`, at most [`LABEL_MOST`] bytes, the schema's
+/// rule.
+pub fn check_label(label: &str) -> Result<(), String> {
+    let mut bytes = label.bytes();
+    let first_ok = bytes.next().is_some_and(|b| b.is_ascii_alphanumeric());
+    if !first_ok
+        || label.len() > LABEL_MOST
+        || !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-'))
+    {
+        return Err(format!(
+            "A way out's label starts with a letter or a digit, holds letters, digits, spaces, _ and - alone, and is at most {LABEL_MOST} characters."
+        ));
+    }
+    Ok(())
+}
+
+/// **A wire's audited action**: its ends and its label.
+pub fn wire_action(from: &str, to: &str, label: Option<&str>) -> String {
+    match label {
+        Some(label) => format!("board wire {from} to {to} ({label})"),
+        None => format!("board wire {from} to {to}"),
+    }
+}
+
+/// **What a removal names**: a step by its name, a wire by its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Step,
+    Wire,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Step => "step",
+            Kind::Wire => "wire",
+        }
+    }
+
+    pub fn of(word: &str) -> Option<Kind> {
+        match word {
+            "step" => Some(Kind::Step),
+            "wire" => Some(Kind::Wire),
+            _ => None,
+        }
+    }
+}
+
+/// **A removal's audited action**: the act, the kind and its target.
+pub fn removal_action(act: &str, kind: Kind, target: &str) -> String {
+    format!("board {act} {} {target}", kind.word())
+}
+
+/// A wire standing on the drawing, as a page reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wire {
+    pub wire_id: String,
+    pub from: String,
+    pub to: String,
+    pub label: Option<String>,
+    /// The name of the person who drew it.
+    pub saved_by: String,
+}
+
+/// **One act of the drawing's history**: what was done, by whom, when.
+#[derive(Debug, Clone)]
+pub struct Act {
+    pub what: String,
+    pub by: String,
+    pub at: DateTime<Utc>,
+}
+
+/// **A person's last act on an agent's drawing that an undo may take**:
+/// its table's word, its row and what it was, in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastAct {
+    pub kind: String,
+    pub id: String,
+    pub said: String,
+}
+
+/// **The outcome of a wire's addition or a removal.**
+#[derive(Debug, PartialEq, Eq)]
+pub enum Acted {
+    Done,
+    /// The session or the `operator` grant ended before the write.
+    AuthorityGone,
+    /// An end, or the removal's target, is not standing on the drawing.
+    NotStanding,
+}
+
+/// **The outcome of an undo.**
+#[derive(Debug, PartialEq, Eq)]
+pub enum Undone {
+    /// The opposite written, or nothing where it already stood.
+    Done,
+    AuthorityGone,
+    /// The person's last act is no longer the one the undo was asked for.
+    Stale,
+    /// A move with no place before it: the fixed row is no place to write.
+    NothingEarlier,
+    /// A drawn card's earlier version, where an object of the name was
+    /// saved since: its card changes with the object.
+    NameIsAnObject,
+}
+
+/// **The person's operator grant, re-checked in a write's transaction.**
+async fn operator_stands(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    session_id: i64,
+    person: &str,
+    agent: &AgentId,
+) -> anyhow::Result<bool> {
+    if !session_stands(tx, session_id, person).await? {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND agent_id = $2 \
+         AND role = 'operator' AND revoked_at IS NULL)",
+    )
+    .bind(person)
+    .bind(agent.as_str())
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// **Whether a step stands**: an object or a drawn card of the agent bears
+/// the name, and its latest removal act is not a removal.
+const STEP_STANDS: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2) \
+     OR EXISTS (SELECT 1 FROM loop_sketch WHERE agent_id = $1 AND name = $2)) \
+     AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'step' \
+                   AND target = $2 ORDER BY seq DESC LIMIT 1), 'restored') <> 'removed'";
+
+/// **Whether a wire stands**: a wire of the agent, its latest removal act
+/// not a removal.
+const WIRE_STANDS: &str = "SELECT EXISTS (SELECT 1 FROM loop_wire WHERE agent_id = $1 AND wire_id = $2) \
+     AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'wire' \
+                   AND target = $2 ORDER BY seq DESC LIMIT 1), 'restored') <> 'removed'";
+
+/// **A person's last act** an undo may take, across the four tables, as
+/// [`Store::last_act`] reads it; `$1` the agent, `$2` the person.
+const LAST_ACT: &str = "SELECT kind, id, said FROM ( \
+       SELECT 'sketch' AS kind, s.sketch_id AS id, \
+              'drew step ' || s.name || ', version ' || s.version AS said, \
+              s.saved_at AS at, 1 AS tie \
+         FROM loop_sketch s WHERE s.agent_id = $1 AND s.saved_by = $2 \
+       UNION ALL \
+       SELECT 'place', p.place_id, \
+              'moved ' || CASE WHEN p.kind = 'fixture' THEN 'the fixture ' ELSE '' END \
+              || p.name || ' to ' || p.x || ',' || p.y, \
+              p.placed_at, 2 \
+         FROM loop_place p WHERE p.agent_id = $1 AND p.placed_by = $2 \
+       UNION ALL \
+       SELECT 'wire', w.wire_id, 'wired ' || w.from_end || ' to ' || w.to_end, w.saved_at, 3 \
+         FROM loop_wire w WHERE w.agent_id = $1 AND w.saved_by = $2 \
+       UNION ALL \
+       SELECT 'removal', r.removal_id, r.act || ' ' || r.kind || ' ' || r.target, r.acted_at, 4 \
+         FROM loop_removal r WHERE r.agent_id = $1 AND r.acted_by = $2 \
+     ) a \
+     WHERE NOT EXISTS (SELECT 1 FROM loop_undo u WHERE u.agent_id = $1 \
+                       AND (u.undone_id = a.id OR u.wrote_id = a.id)) \
+     ORDER BY at DESC, tie DESC LIMIT 1";
+
+impl Store {
+    /// **A wire's first record**, written before the addition (Spec 2.13):
+    /// the person by their session, the target the row's `bw-` identity.
+    pub async fn wire_first(
+        &self,
+        person: &str,
+        wire_id: &str,
+        from: &str,
+        to: &str,
+        label: Option<&str>,
+    ) -> anyhow::Result<String> {
+        let principal = Principal::Person {
+            person_id: person,
+            method: PersonMethod::Session,
+        };
+        self.audit_first(
+            principal,
+            Target::Wire(wire_id),
+            &wire_action(from, to, label),
+        )
+        .await
+    }
+
+    /// **Whether a step of the agent stands** under the name.
+    pub async fn step_stands(&self, agent: &AgentId, name: &str) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(STEP_STANDS)
+            .bind(agent.as_str())
+            .bind(name)
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    /// **Whether both of a wire's ends stand**: a pass's end, or a step
+    /// that stands.
+    pub async fn ends_stand(&self, agent: &AgentId, from: &str, to: &str) -> anyhow::Result<bool> {
+        for end in [from, to] {
+            if end != TURN_IN && end != TURN_ENDS && !self.step_stands(agent, end).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// **A person's addition of a wire**: in one transaction under the
+    /// identity exclusion held shared, the session and the `operator` grant
+    /// re-checked, each end re-checked as standing, then the row inserted,
+    /// its `ok` outcome committed with it.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_wire(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        wire_id: &str,
+        from: &str,
+        to: &str,
+        label: Option<&str>,
+        first: &str,
+    ) -> anyhow::Result<Acted> {
+        let mut tx = crate::store::access::shared_hold(self).await?;
+        if !operator_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(Acted::AuthorityGone);
+        }
+        for end in [from, to] {
+            if end == TURN_IN || end == TURN_ENDS {
+                continue;
+            }
+            let stands: bool = sqlx::query_scalar(STEP_STANDS)
+                .bind(agent.as_str())
+                .bind(end)
+                .fetch_one(&mut *tx)
+                .await?;
+            if !stands {
+                tx.rollback().await?;
+                return Ok(Acted::NotStanding);
+            }
+        }
+        sqlx::query(
+            "INSERT INTO loop_wire (wire_id, agent_id, from_end, to_end, label, saved_by) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(wire_id)
+        .bind(agent.as_str())
+        .bind(from)
+        .bind(to)
+        .bind(label)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        commit_with_outcome(tx, "board wire", self, first).await?;
+        Ok(Acted::Done)
+    }
+
+    /// **The agent's wires standing**, in the order they were drawn.
+    pub async fn wires(&self, agent: &AgentId) -> anyhow::Result<Vec<Wire>> {
+        let rows = sqlx::query(
+            "SELECT w.wire_id, w.from_end, w.to_end, w.label, p.name AS saved_by \
+             FROM loop_wire w JOIN person p ON p.person_id = w.saved_by \
+             WHERE w.agent_id = $1 AND coalesce((SELECT r.act FROM loop_removal r \
+               WHERE r.agent_id = w.agent_id AND r.kind = 'wire' AND r.target = w.wire_id \
+               ORDER BY r.seq DESC LIMIT 1), 'restored') <> 'removed' \
+             ORDER BY w.seq",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| Wire {
+                wire_id: r.get("wire_id"),
+                from: r.get("from_end"),
+                to: r.get("to_end"),
+                label: r.get("label"),
+                saved_by: r.get("saved_by"),
+            })
+            .collect())
+    }
+
+    /// **The steps removed**: each name whose latest removal act is a
+    /// removal, by name.
+    pub async fn removed_steps(&self, agent: &AgentId) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT target FROM ( \
+               SELECT DISTINCT ON (target) target, act FROM loop_removal \
+               WHERE agent_id = $1 AND kind = 'step' ORDER BY target, seq DESC) latest \
+             WHERE act = 'removed' ORDER BY target",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// **Whether the removal's target stands**: a step by its name, a wire
+    /// by its row.
+    pub async fn removable(
+        &self,
+        agent: &AgentId,
+        kind: Kind,
+        target: &str,
+    ) -> anyhow::Result<bool> {
+        let test = match kind {
+            Kind::Step => STEP_STANDS,
+            Kind::Wire => WIRE_STANDS,
+        };
+        Ok(sqlx::query_scalar(test)
+            .bind(agent.as_str())
+            .bind(target)
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    /// **A removal's first record**, written before it (Spec 2.13): the
+    /// person by their session, the target the row's `br-` identity.
+    pub async fn removal_first(
+        &self,
+        person: &str,
+        removal_id: &str,
+        kind: Kind,
+        target: &str,
+    ) -> anyhow::Result<String> {
+        let principal = Principal::Person {
+            person_id: person,
+            method: PersonMethod::Session,
+        };
+        self.audit_first(
+            principal,
+            Target::Removal(removal_id),
+            &removal_action("removed", kind, target),
+        )
+        .await
+    }
+
+    /// **A person's removal of a step or a wire**: in one transaction under
+    /// the identity exclusion held shared, the session and the `operator`
+    /// grant re-checked, the target re-checked as standing, then the
+    /// removal appended, its `ok` outcome committed with it. Nothing is
+    /// deleted.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn remove(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        removal_id: &str,
+        kind: Kind,
+        target: &str,
+        first: &str,
+    ) -> anyhow::Result<Acted> {
+        let mut tx = crate::store::access::shared_hold(self).await?;
+        if !operator_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(Acted::AuthorityGone);
+        }
+        let test = match kind {
+            Kind::Step => STEP_STANDS,
+            Kind::Wire => WIRE_STANDS,
+        };
+        let stands: bool = sqlx::query_scalar(test)
+            .bind(agent.as_str())
+            .bind(target)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !stands {
+            tx.rollback().await?;
+            return Ok(Acted::NotStanding);
+        }
+        sqlx::query(
+            "INSERT INTO loop_removal (removal_id, agent_id, kind, target, act, acted_by) \
+             VALUES ($1, $2, $3, $4, 'removed', $5)",
+        )
+        .bind(removal_id)
+        .bind(agent.as_str())
+        .bind(kind.word())
+        .bind(target)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        commit_with_outcome(tx, "board removal", self, first).await?;
+        Ok(Acted::Done)
+    }
+
+    /// **The drawing's latest acts**, newest first, at most `most`: drawn
+    /// cards' versions, objects' versions, moves, wires, removals and
+    /// restores, each with who and when; a row an undo wrote says so.
+    pub async fn history(&self, agent: &AgentId, most: i64) -> anyhow::Result<Vec<Act>> {
+        let rows = sqlx::query(
+            "SELECT a.what || CASE WHEN EXISTS (SELECT 1 FROM loop_undo u \
+                 WHERE u.agent_id = $1 AND u.wrote_id = a.id) THEN ', an undo' ELSE '' END AS what, \
+                    p.name AS by, a.at FROM ( \
+               SELECT s.sketch_id AS id, 'drew step ' || s.name || ', version ' || s.version AS what, \
+                      s.saved_by AS person, s.saved_at AS at \
+                 FROM loop_sketch s WHERE s.agent_id = $1 \
+               UNION ALL \
+               SELECT o.object_id, 'saved the code of ' || o.name || ', version ' || o.version, \
+                      o.saved_by, o.saved_at FROM loop_object o WHERE o.agent_id = $1 \
+               UNION ALL \
+               SELECT l.place_id, 'moved ' || \
+                      CASE WHEN l.kind = 'fixture' THEN 'the fixture ' ELSE '' END || \
+                      l.name || ' to ' || l.x || ',' || l.y, \
+                      l.placed_by, l.placed_at FROM loop_place l WHERE l.agent_id = $1 \
+               UNION ALL \
+               SELECT w.wire_id, 'wired ' || \
+                      CASE w.from_end WHEN 'turn-in' THEN 'turn in' ELSE w.from_end END || ' to ' || \
+                      CASE w.to_end WHEN 'turn-ends' THEN 'turn ends' ELSE w.to_end END || \
+                      coalesce(' (' || w.label || ')', ''), \
+                      w.saved_by, w.saved_at FROM loop_wire w WHERE w.agent_id = $1 \
+               UNION ALL \
+               SELECT r.removal_id, r.act || ' ' || r.kind || ' ' || \
+                      CASE WHEN r.kind = 'wire' THEN coalesce((SELECT \
+                        CASE w.from_end WHEN 'turn-in' THEN 'turn in' ELSE w.from_end END || ' to ' || \
+                        CASE w.to_end WHEN 'turn-ends' THEN 'turn ends' ELSE w.to_end END \
+                        FROM loop_wire w WHERE w.wire_id = r.target), r.target) ELSE r.target END, \
+                      r.acted_by, r.acted_at FROM loop_removal r WHERE r.agent_id = $1 \
+             ) a JOIN person p ON p.person_id = a.person \
+             ORDER BY a.at DESC LIMIT $2",
+        )
+        .bind(agent.as_str())
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| Act {
+                what: r.get("what"),
+                by: r.get("by"),
+                at: r.get("at"),
+            })
+            .collect())
+    }
+
+    /// **The person's last act on the agent's drawing that an undo may
+    /// take**, or none.
+    pub async fn last_act(&self, agent: &AgentId, person: &str) -> anyhow::Result<Option<LastAct>> {
+        let row = sqlx::query(LAST_ACT)
+            .bind(agent.as_str())
+            .bind(person)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|r| LastAct {
+            kind: r.get("kind"),
+            id: r.get("id"),
+            said: r.get("said"),
+        }))
+    }
+
+    /// **An undo's first record**, written before it (Spec 2.13): the
+    /// person by their session, the target the undo's `bu-` identity, the
+    /// action naming the act it reverses.
+    pub async fn undo_first(
+        &self,
+        person: &str,
+        undo_id: &str,
+        act: &LastAct,
+    ) -> anyhow::Result<String> {
+        let principal = Principal::Person {
+            person_id: person,
+            method: PersonMethod::Session,
+        };
+        self.audit_first(
+            principal,
+            Target::Undo(undo_id),
+            &format!("board undo of {} {}: {}", act.kind, act.id, act.said),
+        )
+        .await
+    }
+
+    /// **A person's undo of their own last act**: in one transaction under
+    /// the identity exclusion held shared, the session and the `operator`
+    /// grant re-checked, the last act re-read and refused as stale where it
+    /// is no longer `asked`, then its opposite written (a removal, a
+    /// restore, a place or a drawn card's version), or nothing where the
+    /// opposite already stands, and the undo's row naming both, its `ok`
+    /// outcome committed with it.
+    pub async fn undo(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        undo_id: &str,
+        asked: &LastAct,
+        first: &str,
+    ) -> anyhow::Result<Undone> {
+        let mut tx = crate::store::access::shared_hold(self).await?;
+        if !operator_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(Undone::AuthorityGone);
+        }
+        let last = sqlx::query(LAST_ACT)
+            .bind(agent.as_str())
+            .bind(person)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(|r| (r.get::<String, _>("kind"), r.get::<String, _>("id")));
+        if last.as_ref() != Some(&(asked.kind.clone(), asked.id.clone())) {
+            tx.rollback().await?;
+            return Ok(Undone::Stale);
+        }
+        // **The latest act on a target**, step or wire, within the
+        // transaction.
+        async fn latest(
+            tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+            agent: &AgentId,
+            kind: &str,
+            target: &str,
+        ) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar(
+                "SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = $2 AND target = $3 \
+                 ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(agent.as_str())
+            .bind(kind)
+            .bind(target)
+            .fetch_optional(&mut **tx)
+            .await?)
+        }
+        // **A removal or restore written by the undo**, or none where its
+        // act already stands.
+        async fn act_on(
+            tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+            agent: &AgentId,
+            person: &str,
+            kind: &str,
+            target: &str,
+            act: &str,
+        ) -> anyhow::Result<Option<(&'static str, String)>> {
+            let now = latest(tx, agent, kind, target)
+                .await?
+                .unwrap_or_else(|| "restored".to_owned());
+            if now == act {
+                return Ok(None);
+            }
+            let id: String = sqlx::query_scalar(
+                "INSERT INTO loop_removal (removal_id, agent_id, kind, target, act, acted_by) \
+                 VALUES (weaver_key('br'), $1, $2, $3, $4, $5) RETURNING removal_id",
+            )
+            .bind(agent.as_str())
+            .bind(kind)
+            .bind(target)
+            .bind(act)
+            .bind(person)
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok(Some(("removal", id)))
+        }
+        let wrote: Option<(&'static str, String)> = match asked.kind.as_str() {
+            "wire" => act_on(&mut tx, agent, person, "wire", &asked.id, "removed").await?,
+            "removal" => {
+                let row =
+                    sqlx::query("SELECT kind, target, act FROM loop_removal WHERE removal_id = $1")
+                        .bind(&asked.id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                let (kind, target, act): (String, String, String) =
+                    (row.get("kind"), row.get("target"), row.get("act"));
+                let opposite = if act == "removed" {
+                    "restored"
+                } else {
+                    "removed"
+                };
+                act_on(&mut tx, agent, person, &kind, &target, opposite).await?
+            }
+            "place" => {
+                let earlier = sqlx::query(
+                    "SELECT e.name, e.x, e.y, e.kind FROM loop_place e JOIN loop_place p \
+                     ON p.place_id = $1 AND e.agent_id = p.agent_id AND e.name = p.name \
+                     AND e.kind = p.kind AND e.seq < p.seq ORDER BY e.seq DESC LIMIT 1",
+                )
+                .bind(&asked.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let Some(earlier) = earlier else {
+                    tx.rollback().await?;
+                    return Ok(Undone::NothingEarlier);
+                };
+                let id: String = sqlx::query_scalar(
+                    "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by, kind) \
+                     VALUES (weaver_key('bp'), $1, $2, $3, $4, $5, $6) RETURNING place_id",
+                )
+                .bind(agent.as_str())
+                .bind(earlier.get::<String, _>("name"))
+                .bind(earlier.get::<i32, _>("x"))
+                .bind(earlier.get::<i32, _>("y"))
+                .bind(person)
+                .bind(earlier.get::<String, _>("kind"))
+                .fetch_one(&mut *tx)
+                .await?;
+                Some(("place", id))
+            }
+            "sketch" => {
+                let row = sqlx::query("SELECT name, version FROM loop_sketch WHERE sketch_id = $1")
+                    .bind(&asked.id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                let (name, version): (String, i32) = (row.get("name"), row.get("version"));
+                if version == 1 {
+                    act_on(&mut tx, agent, person, "step", &name, "removed").await?
+                } else {
+                    let object: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM loop_object WHERE agent_id = $1 AND name = $2)",
+                    )
+                    .bind(agent.as_str())
+                    .bind(&name)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if object {
+                        tx.rollback().await?;
+                        return Ok(Undone::NameIsAnObject);
+                    }
+                    let card: String = sqlx::query_scalar(
+                        "SELECT card FROM loop_sketch WHERE agent_id = $1 AND name = $2 \
+                         AND version = $3",
+                    )
+                    .bind(agent.as_str())
+                    .bind(&name)
+                    .bind(version - 1)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    let id: String = sqlx::query_scalar(
+                        "INSERT INTO loop_sketch (sketch_id, agent_id, name, version, card, \
+                         card_sha256, saved_by) \
+                         SELECT weaver_key('dr'), $1, $2, max(version) + 1, $3, $4, $5 \
+                         FROM loop_sketch WHERE agent_id = $1 AND name = $2 \
+                         RETURNING sketch_id",
+                    )
+                    .bind(agent.as_str())
+                    .bind(&name)
+                    .bind(&card)
+                    .bind(digest(&card))
+                    .bind(person)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    Some(("sketch", id))
+                }
+            }
+            other => anyhow::bail!("an act of an unknown table: {other}"),
+        };
+        let (wrote_kind, wrote_id) = match &wrote {
+            Some((kind, id)) => (Some(*kind), Some(id.as_str())),
+            None => (None, None),
+        };
+        sqlx::query(
+            "INSERT INTO loop_undo (undo_id, agent_id, undone_kind, undone_id, wrote_kind, \
+             wrote_id, undone_by) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(undo_id)
+        .bind(agent.as_str())
+        .bind(&asked.kind)
+        .bind(&asked.id)
+        .bind(wrote_kind)
+        .bind(wrote_id)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        commit_with_outcome(tx, "board undo", self, first).await?;
+        Ok(Undone::Done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A wire's ends and label are checked by the schema's rules**: a
+    /// pass starts at turn in and ends at turn ends, never the reverse; a
+    /// step by an object's rule; a label's characters and length bounded.
+    #[test]
+    fn a_wires_ends_and_label_are_checked() {
+        assert!(check_from(TURN_IN).is_ok());
+        assert!(check_from("put_turn").is_ok());
+        assert!(check_from(TURN_ENDS).is_err());
+        assert!(check_from("Put").is_err());
+        assert!(check_to(TURN_ENDS).is_ok());
+        assert!(check_to("put_turn").is_ok());
+        assert!(check_to(TURN_IN).is_err());
+        assert!(check_label("yes").is_ok());
+        assert!(check_label("no room-left 2").is_ok());
+        for bad in ["", " yes", "yes!", &"y".repeat(33)] {
+            assert!(check_label(bad).is_err(), "{bad}");
+        }
+        assert_eq!(end_said(TURN_IN), "turn in");
+        assert_eq!(end_said(TURN_ENDS), "turn ends");
+        assert_eq!(end_said("put_turn"), "put_turn");
+        assert_eq!(
+            wire_action("put_turn", TURN_ENDS, Some("yes")),
+            "board wire put_turn to turn-ends (yes)"
+        );
+        assert_eq!(
+            removal_action("removed", Kind::Wire, "bw-0000000000000001"),
+            "board removed wire bw-0000000000000001"
+        );
+    }
+}

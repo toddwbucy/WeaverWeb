@@ -1,4 +1,4 @@
-//! conforms: web-the-first-draft-is-todays-loop-as-wires
+//! conforms: web-the-wire-file-is-empty-with-no-loop-saved
 //! conforms: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
 //! conforms: web-a-wire-file-is-refused-past-its-bound-empty-with-a-nul-or-not-utf8
 //! conforms: web-only-an-operator-holder-saves-a-loop
@@ -11,9 +11,8 @@
 //! no grant answered exactly as an unknown agent). Reads are not audited.
 //!
 //! **The wire file** is the agent's stored head, or, where none is saved,
-//! the default loop every new agent is laid with, WeaverAgent's one-line
-//! loop, offered as the first draft and not saved: carried byte for byte
-//! in `tests/fixtures/default-wires.py` and pinned by its sha256. **One sentence says what a save does not do**:
+//! empty: Weaver Web carries no default loop (the operator's ruling of
+//! 2026-12-08). **One sentence says what a save does not do**:
 //! a saved loop is kept here and is not on the appliance until it is
 //! installed. **Install and Read back** are `surfaces::loop_install`'s
 //! (Spec 7.4), offered here or disabled with the reason. **Which loop ran** is the register row's member,
@@ -54,18 +53,6 @@ use crate::surfaces::reading::{
     when,
 };
 
-/// **The default loop every new agent is laid with**, the first draft:
-/// WeaverAgent's one-line loop, `loop-runner/default-wires.py` at its
-/// `7926684e` (the merge of its pull request 717, loop contract version 2),
-/// carried byte for byte (Spec 6.3), and unchanged at `cffb87ef` (version
-/// 3), whose runner runs it as it stands.
-pub const FIRST_DRAFT: &str = include_str!("../../tests/fixtures/default-wires.py");
-
-/// The first draft's sha256 as WeaverAgent's file was measured at
-/// `7926684e`, its pin's figure, and again at `cffb87ef`.
-pub const FIRST_DRAFT_SHA256: &str =
-    "e11ac41761568afb90e85cb30c0f5b060a45c035d32f88d0bad9294ae5ea9ebe";
-
 /// **What a save does not do**, beside the stored digest (the Planner's
 /// read of 2026-11-26): a save lays nothing, and an install changes no
 /// running agent (Spec 7.4), so a reload runs what the appliance holds.
@@ -93,7 +80,7 @@ pub fn version_mark(card: &crate::store::loop_object::Card) -> Option<&'static s
 pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance until it is installed. An install changes no running agent: a reload runs the loop the appliance holds, the one the last install laid.";
 
 /// What the pane says where no version is saved.
-pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. The text below is the default loop every new agent is laid with, WeaverAgent's one-line loop, offered as a first draft; it is not saved until you save it.";
+pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below, or build its first loop on the board.";
 
 /// **The bound the save's form is read under** (Spec 6.3): 2 MiB. The
 /// largest file the contract admits, in its longest form, is 262,144 line
@@ -117,6 +104,8 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
     let (panes_seams, sketch_seams) = (seams.clone(), seams.clone());
     let place_seams = seams.clone();
+    let (wire_seams, remove_seams, undo_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let proposal_seams = seams.clone();
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
@@ -229,6 +218,57 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = place_seams.clone();
                     async move { super::loop_place::place(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_diagram::WIRES_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = wire_seams.clone();
+                    async move { super::loop_diagram::add_wire(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_diagram::REMOVE_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = remove_seams.clone();
+                    async move { super::loop_diagram::remove(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_diagram::UNDO_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = undo_seams.clone();
+                    async move { super::loop_diagram::undo(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::loop_diagram::PROPOSAL_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = proposal_seams.clone();
+                    async move {
+                        super::loop_diagram::act_on_proposal(store, &seams, headers, agent, body)
+                            .await
+                    }
                 },
             ),
         )
@@ -760,10 +800,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     let ceiling = live_ceiling(&row);
     let operator = roles.iter().any(|r| r == "operator");
     let reload = reload_view(operator, &granted, &row);
-    let text = head
-        .as_ref()
-        .map(|h| h.text.clone())
-        .unwrap_or_else(|| FIRST_DRAFT.to_owned());
+    let text = head.as_ref().map(|h| h.text.clone()).unwrap_or_default();
     let version = head.as_ref().map(|h| h.version).unwrap_or(0);
     let (install, read_back) = super::loop_install::views(
         &granted,

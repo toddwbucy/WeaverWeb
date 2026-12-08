@@ -1,3 +1,5 @@
+//! conforms: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
+//!
 //! **The server's follow of a turn** (Spec 2.16, migration `0052`): from
 //! the send's commit to the run's end, the server reads the run's events
 //! from weaver-claude, every [`FOLLOW_EVERY`] while the run runs and at once
@@ -172,28 +174,109 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             // run that answered events is read again at once.
             // A failed write is written again with the end read, never read
             // again: weaver-claude may let the ended run go meanwhile.
-            Some(end) if !more => loop {
-                match store.claude_turn_end(&turn, end, dropped, &files).await {
-                    Ok(landed) => {
-                        if landed {
-                            for draft in scheduled(&files) {
-                                test_after(&store, &client, &turn, &draft).await;
+            Some(end) if !more => {
+                let proposed = if end == TurnEnd::Lost {
+                    None
+                } else {
+                    proposal_of(&client, &turn, &files).await
+                };
+                loop {
+                    match store
+                        .claude_turn_end_proposed(&turn, end, dropped, &files, proposed.as_ref())
+                        .await
+                    {
+                        Ok(landed) => {
+                            if landed {
+                                for draft in scheduled(&files) {
+                                    test_after(&store, &client, &turn, &draft).await;
+                                }
                             }
+                            return;
                         }
-                        return;
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            "the end of {} was not written, written again: {e:#}",
-                            turn.turn_id
-                        );
-                        tokio::time::sleep(FOLLOW_AT_MOST).await;
+                        Err(e) => {
+                            tracing::error!(
+                                "the end of {} was not written, written again: {e:#}",
+                                turn.turn_id
+                            );
+                            tokio::time::sleep(FOLLOW_AT_MOST).await;
+                        }
                     }
                 }
-            },
+            }
             Some(_) => {}
             None if more => {}
             None => tokio::time::sleep(every).await,
+        }
+    }
+}
+
+/// **The diagram a run proposed** (Spec 2.16 and 6.3, migration `0061`):
+/// where the run's files list the one proposal file at the agent's folder's
+/// root, it is read once, as the follow's own read, and kept only where it
+/// is of a proposal's shape (`store::loop_proposal::parse`) and of the
+/// size and digest the run's files listed; a file not of the shape, read
+/// otherwise than listed, or one the service does not answer, is kept as
+/// nothing and logged.
+async fn proposal_of(
+    client: &Client,
+    turn: &OpenTurn,
+    files: &[Written],
+) -> Option<crate::store::loop_proposal::Proposed> {
+    use crate::store::loop_proposal::{PROPOSAL_FILE, parse};
+    use base64::Engine as _;
+    let listed = files.iter().find(|f| f.path == PROPOSAL_FILE)?;
+    let ask = ConsoleAsk::Claude(Ask::Read {
+        path: PROPOSAL_FILE.to_owned(),
+        agent: Some(turn.agent.clone()),
+    });
+    let bytes = match client.ask(&ask).await {
+        Ok(Answer::File { bytes, .. }) => {
+            match base64::engine::general_purpose::STANDARD.decode(bytes.as_bytes()) {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    tracing::warn!(
+                        "the proposal of {} was answered not in base64; none is kept",
+                        turn.turn_id
+                    );
+                    return None;
+                }
+            }
+        }
+        other => {
+            tracing::warn!(
+                "the proposal of {} was not read ({other:?}); none is kept",
+                turn.turn_id
+            );
+            return None;
+        }
+    };
+    // **The bytes the run wrote, or none** (CodeRabbit on #370): the read
+    // must answer the size and digest the run's files listed, so a file
+    // changed after the run ended is never kept as its proposal.
+    let digest = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&bytes))
+    };
+    let same = bytes.len() as u64 == listed.size
+        && listed
+            .sha256
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&digest));
+    if !same {
+        tracing::warn!(
+            "the proposal of {} was read otherwise than its run listed it; none is kept",
+            turn.turn_id
+        );
+        return None;
+    }
+    match parse(&bytes) {
+        Ok(proposed) => Some(proposed),
+        Err(why) => {
+            tracing::warn!(
+                "the proposal of {} is not of its shape, so none is kept: {why}",
+                turn.turn_id
+            );
+            None
         }
     }
 }

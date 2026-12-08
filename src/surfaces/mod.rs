@@ -19,6 +19,7 @@ pub mod claude_code_pages;
 pub mod claude_context;
 pub mod claude_conversation;
 pub mod columns;
+pub mod contracts;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -31,6 +32,7 @@ pub mod hugging_face;
 pub mod keys;
 pub mod loop_assemble;
 pub mod loop_board;
+pub mod loop_diagram;
 pub mod loop_draft;
 pub mod loop_grid;
 pub mod loop_install;
@@ -46,6 +48,7 @@ pub mod record;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
+pub mod step_contracts;
 pub mod theme;
 
 use axum::Router;
@@ -1014,17 +1017,15 @@ mod tests {
         let css = css();
         for (selector, kind) in [
             (r#"svg.flow [data-end="gate"] .part"#, "n-route"),
-            (r#"svg.flow [data-end="decoder"] .part"#, "n-service"),
+            (r#"svg.flow [data-end="spu"] .part"#, "n-service"),
+            ("svg.flow .connector", "n-service"),
             (r#"svg.flow [data-end="state"] .state"#, "n-data"),
-            (r#"svg.flow [data-end="trace"] .trace"#, "n-external"),
             ("svg.flow .symbol", "n-script"),
             ("svg.flow .leg", "k-rpc"),
             ("svg.flow .harness.prompt", "k-data"),
-            ("svg.flow .harness.teed", "k-event"),
             (".loop-piece.kind-route .part", "n-route"),
             (".loop-piece.kind-service .part", "n-service"),
             (".loop-piece.kind-data .state", "n-data"),
-            (".loop-piece.kind-external .trace", "n-external"),
         ] {
             assert_eq!(
                 last_value(&css, selector, "stroke").as_deref(),
@@ -1056,7 +1057,7 @@ mod tests {
                 }
             }
         }
-        assert!(read >= 9, "the kinds were read: {read}");
+        assert!(read >= 8, "the kinds were read: {read}");
     }
 
     /// **The selected state is the ring over every kind**, wider than any
@@ -1081,7 +1082,7 @@ mod tests {
             "svg.flow .object.selected .symbol",
             "svg.flow .staged.selected .part",
             "svg.flow .staged.selected .state",
-            "svg.flow .staged.selected .trace",
+            "svg.flow .staged.selected .tee",
         ] {
             assert_eq!(
                 last_value(&css, selector, "stroke").as_deref(),
@@ -1104,14 +1105,14 @@ mod tests {
             last_value(&css, "svg.flow .staged.selected .label", "font-weight").as_deref(),
             Some("700")
         );
-        // **The selected trace's label is bold too** (CodeRabbit on #368):
-        // the line macro draws its words as `text.id`, so the trace's own
-        // rule bolds them, and a selected part's sub line, the decoder's
-        // file name, stays as it is.
+        // **The selected tee's label is bold too** (CodeRabbit on #368, for
+        // the trace's then; child 8): the tee's word is drawn as `text.id`,
+        // so the tee's own rule bolds it, and a selected part's sub line,
+        // the decoder's file name, stays as it is.
         assert_eq!(
             last_value(
                 &css,
-                "svg.flow .staged.selected [data-end=\"trace\"] .id",
+                "svg.flow .staged.selected [data-end=\"tee\"] .id",
                 "font-weight"
             )
             .as_deref(),

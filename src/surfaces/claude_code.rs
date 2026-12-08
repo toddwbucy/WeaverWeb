@@ -620,10 +620,12 @@ async fn turn_of(
     // They take the room the person's context leaves, cut to it, and are
     // left out where it is under their floor.
     let selected = super::claude_code_pages::chip_of(context);
+    let part = super::claude_code_pages::part_of(context);
     let room = run::CONTEXT_BOUND.saturating_sub(carried(context));
-    if let Some(facts) = super::claude_context::agent_context(store, &id, selected.as_deref(), room)
-        .await
-        .map_err(fault)?
+    if let Some(facts) =
+        super::claude_context::agent_context(store, &id, selected.as_deref(), part, room)
+            .await
+            .map_err(fault)?
     {
         context.push(facts);
     }

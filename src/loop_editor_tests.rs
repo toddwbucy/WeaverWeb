@@ -399,3 +399,46 @@ fn a_flow_symbol_looks_and_acts_a_button() {
         "{flat}"
     );
 }
+
+/// **The board's gestures keep apart and its moves build on each other**
+/// (CodeRabbit on #370), pinned as the script's own lines, since the suite
+/// runs no script: a press on a port starts no second wire while one is in
+/// hand; a redraw waits while a wire is in hand and runs once it is let
+/// go; a drop sets both ends, clearing an earlier drawing's; each node's
+/// latest place sent is kept outside the nodes a redraw replaces, an arrow
+/// building on it and a redraw standing the node there, dropped once
+/// settled or refused; the focus follows its node through a redraw; and a
+/// selection's marks are taken for wires and fixtures as for steps.
+///
+/// Perturbation: drop any of the lines, and its pin is red.
+#[test]
+fn the_boards_gestures_keep_apart() {
+    for line in [
+        // One wire in hand.
+        "placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest(\"svg.flow [data-port]\");",
+        // A redraw waits for the wire, and runs once it is let go.
+        "      if (moving || wiring) {\n        waiting = true;\n        return;\n      }",
+        "      // **A redraw held for the wire** runs now that it is let go.\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }",
+        // A drop sets both ends.
+        "form.querySelector('input[name=\"from\"]').value = from || \"\";",
+        "form.querySelector('input[name=\"to\"]').value = to || \"\";",
+        // The latest place sent, kept outside the nodes.
+        "const sentPlaces = new Map();",
+        "    sentPlaces.set(key, sent);",
+        "if (!kept || sentPlaces.get(key) === sent) sentPlaces.delete(key);",
+        "const from = sentPlaces.get(keyOf(node)) || {",
+        "      for (const [key, at] of sentPlaces) {",
+        "    return kept;\n  };",
+        // The focus follows its node.
+        "const had = document.activeElement && svg.contains(document.activeElement) ? keyOf(document.activeElement) : null;",
+        "if (had !== null && lost) (nodeOf(had) || view).focus();",
+        // A selection's marks for every selectable drawing.
+        "svg.querySelectorAll(\"a.object, a.staged, a.wire, a[data-fixture]\")",
+    ] {
+        assert!(BOARD_JS.contains(line), "{line}");
+    }
+    assert!(
+        !BOARD_JS.contains("if (from) form.querySelector"),
+        "both ends set every time"
+    );
+}

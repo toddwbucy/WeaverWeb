@@ -383,6 +383,17 @@
     {%- if let Some((href, words)) = pp.link %}
     <p><a href="{{ href }}">{{ words }}</a></p>
     {%- endif %}
+    {#- **Its move with no script** (CodeRabbit on #370): the place the
+        board's drag sends, as a plain form, for a person holding operator. -#}
+    {%- if let Some(m) = fixture_move %}{% if let Some(place) = place_href %}
+    <form method="post" action="{{ place }}" class="row" id="fixture-move">
+      <input type="hidden" name="fixture" value="{{ m.word }}">
+      <label>x <input type="text" name="x" class="mono" inputmode="numeric" pattern="[0-9]+" maxlength="4" value="{{ m.x }}" required aria-describedby="fixture-move-most"></label>
+      <label>y <input type="text" name="y" class="mono" inputmode="numeric" pattern="[0-9]+" maxlength="4" value="{{ m.y }}" required aria-describedby="fixture-move-most"></label>
+      <button type="submit" class="verb">Move it here</button>
+      <span class="note read" id="fixture-move-most">each from 0 to {{ m.most }}</span>
+    </form>
+    {%- endif %}{% endif %}
     </div>
   </details>
   {%- else if let Some(p) = panel %}
@@ -570,6 +581,8 @@
       <div class="row"><button type="submit" class="verb primary">Save the drawn card</button></div>
     </form>
   </details>
+  {%- else if let Some(href) = draw_href %}
+  <p class="row body" id="draw-link"><a href="{{ href }}">Draw a step</a></p>
   {%- endif %}
   </div>
   </div>

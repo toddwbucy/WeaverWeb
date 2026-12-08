@@ -24,7 +24,7 @@ use sqlx::Row;
 
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::session_stands;
-use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, check_from, check_label, check_to};
+use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, check_ends, check_label};
 use crate::store::loop_object::{Card, Refused, Symbol, check_name};
 use crate::store::loop_place::PLACE_MOST;
 use crate::store::loop_text::digest;
@@ -136,11 +136,10 @@ pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
     }
     for (n, w) in proposed.wires.iter().enumerate() {
         let n = n + 1;
-        check_from(&w.from).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
-        check_to(&w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
         if w.from == w.to {
             return no(format!("Wire {n} joins an end to itself."));
         }
+        check_ends(&w.from, &w.to).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
         for end in [&w.from, &w.to] {
             if end != TURN_IN && end != TURN_ENDS && !names.contains(&end.as_str()) {
                 return no(format!(
@@ -596,7 +595,8 @@ mod tests {
     /// **A proposal's file of the shape parses, and anything else is
     /// refused whole**: an unknown member, a name twice or not an object's,
     /// a symbol not of the three, one coordinate alone or out of range, a
-    /// wire to turn in or from turn ends, to itself or to a step the
+    /// wire to turn in or from turn ends, from turn in straight to turn
+    /// ends, to itself or to a step the
     /// proposal does not hold, a label not a way out's, no step, or too many
     /// bytes.
     ///
@@ -630,6 +630,8 @@ mod tests {
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"a"}]}"#,
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"b"}]}"#,
             r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"a","label":"!no"}]}"#,
+            // Turn in straight to turn ends (CodeRabbit on #370).
+            r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"turn-ends"}]}"#,
         ] {
             assert!(parse(bad.as_bytes()).is_err(), "{bad}");
         }

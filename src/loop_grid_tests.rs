@@ -942,7 +942,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (mine !== drawn) return;",
         "if (mine === drawn) window.location.reload();",
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
-        "      if (moving) {\n        waiting = true;\n        return;\n      }",
+        "      if (moving || wiring) {\n        waiting = true;\n        return;\n      }",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the
         // last has settled, so no move is dropped from the queue and each

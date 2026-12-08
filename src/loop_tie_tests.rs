@@ -542,3 +542,38 @@ async fn later_version(
     assert_eq!(saved, crate::store::loop_text::Saved::Done { version: 2 });
     object_id
 }
+
+/// **A drawn card not yet complete as an object's offers no drafts' save**
+/// (CodeRabbit on #370): a step saved on its name and symbol alone, with
+/// no ends and no legs, shows ada, who may save drafts, why it cannot take
+/// one yet and no save form; a complete card selected offers the form.
+///
+/// Perturbation: offer the save for any drawn card, and the bare step's
+/// panel holds a form its save would refuse.
+#[tokio::test]
+async fn a_bare_step_offers_no_drafts_save() {
+    use crate::surfaces::loop_grid::SAVE_DRAFT_CARD_INCOMPLETE;
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bare = Card {
+        symbol: Symbol::Decision,
+        from: String::new(),
+        to: String::new(),
+        legs: Vec::new(),
+    };
+    let (step, _, _) = draw(&s, &o.bea, &karl, 0, "check_room", &bare).await;
+    let (whole, _, _) = draw(&s, &o.bea, &karl, 0, "put_turn", &card()).await;
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+    let objects = format!("action=\"/agents/{}/loop/objects\"", o.karl);
+
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={step}")).await;
+    assert!(page.contains(SAVE_DRAFT_CARD_INCOMPLETE), "{page}");
+    assert!(!page.contains(&objects), "{page}");
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={whole}")).await;
+    assert!(page.contains(&objects), "{page}");
+    assert!(!page.contains(SAVE_DRAFT_CARD_INCOMPLETE), "{page}");
+}

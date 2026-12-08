@@ -213,11 +213,12 @@ async fn a_step_is_saved_on_its_name_and_symbol_alone() {
 /// new card, posting to the drawn cards' route; an observer is not; a
 /// selection that is no drawn card offers none; and **with nothing selected
 /// and nothing in hand there is none** (the Planner's headless drive of
-/// 2026-12-08). Its ends and legs are not required.
+/// 2026-12-08), but a plain link to it, "Draw a step", for the operator
+/// alone. Its ends and legs are not required, in their whole tags.
 ///
 /// Perturbations: offer the form whatever the grant, and the observer's
 /// page holds it; offer it with nothing in hand, and the plain page holds
-/// it.
+/// it; offer no link, and the plain page has no way to it.
 #[tokio::test]
 async fn the_drawing_form_stands_for_an_operator_alone() {
     let Some(o) = operated(&["show"]).await else {
@@ -229,14 +230,28 @@ async fn the_drawing_form_stands_for_an_operator_alone() {
         !plain.contains(&action) && !plain.contains(DRAW_SAID),
         "{plain}"
     );
+    // **The way to the form with no script** (CodeRabbit on #370): a plain
+    // link to the page at `draw=new`, where no form is shown.
+    let link = format!(
+        "<a href=\"/agents/{}/loop?draw=new#draw\">Draw a step</a>",
+        o.karl
+    );
+    assert!(plain.contains(&link), "{plain}");
     let page = grid(&o, &o.bea_session, "?draw=new").await;
     assert!(page.contains(&action) && page.contains(DRAW_SAID), "{page}");
+    assert!(!page.contains("Draw a step</a>"), "the form stands: {page}");
+    // **Each whole tag carries no `required`** (CodeRabbit on #370), not
+    // only its first attributes.
     for field in [
-        "name=\"from\" class=\"mono\" list=\"draw-ends\" value=\"\" maxlength",
-        "name=\"to\" class=\"mono\" list=\"draw-ends\" value=\"\" maxlength",
-        "<textarea name=\"legs\" rows=\"4\" spellcheck",
+        "<input type=\"text\" name=\"from\"",
+        "<input type=\"text\" name=\"to\"",
+        "<textarea name=\"legs\"",
     ] {
-        assert!(page.contains(field), "not required: {field}");
+        let at = page
+            .find(field)
+            .unwrap_or_else(|| panic!("{field}: {page}"));
+        let tag = &page[at..at + page[at..].find('>').expect("its end")];
+        assert!(!tag.contains("required"), "not required: {tag}");
     }
     assert!(
         page.contains("name=\"name\" class=\"mono\" required"),
@@ -265,6 +280,10 @@ async fn the_drawing_form_stands_for_an_operator_alone() {
     assert!(
         !page.contains(&action) && !page.contains(DRAW_SAID),
         "{page}"
+    );
+    assert!(
+        !page.contains("Draw a step</a>"),
+        "an observer draws nothing: {page}"
     );
 
     let page = grid(&o, &o.bea_session, "?object=ob-0000000000000001").await;

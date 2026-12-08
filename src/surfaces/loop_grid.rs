@@ -159,6 +159,19 @@ pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.
 /// **What the drawing form says**, for a person holding `operator`.
 pub const DRAW_SAID: &str = "Draw a step: its name and its symbol are enough. Its ends come from its wires unless you write them, and its legs can wait for its next version. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
 /// What a drawn card's panel says of its code.
+/// **A fixture's move as a plain form**: its word, the centre it is drawn
+/// at, and the most a coordinate may be.
+struct FixtureMove {
+    word: String,
+    x: i32,
+    y: i32,
+    most: i32,
+}
+
+/// **Why a drawn card's panel offers no drafts' save** where its card is
+/// not yet an object's (CodeRabbit on #370): its ends or legs are not drawn.
+pub const SAVE_DRAFT_CARD_INCOMPLETE: &str = "Its card is not complete as an object's: draw its two ends and at least one leg in its next version, then save a draft as its object.";
+
 /// **What a step's panel says where its card draws no ask yet** (the
 /// Planner's headless drive of 2026-12-08): placed and wired first, its
 /// asks drawn in its next version.
@@ -424,6 +437,11 @@ struct GridPage {
     /// The drawing form, where the person holds `operator` and either no
     /// object is selected or a drawn card is.
     draw: Option<DrawForm>,
+    /// **The way to the drawing form with no script** (CodeRabbit on
+    /// #370): where the person holds `operator` and no form is shown, a
+    /// plain link to the page at `draw=new`, so a step is drawn by a link
+    /// as by a drop.
+    draw_href: Option<String>,
     draw_said: &'static str,
     sketch_no_code: &'static str,
     /// What a step's panel says with no asks drawn, and what Details says
@@ -467,6 +485,11 @@ struct GridPage {
     /// the script re-reads the board after a move. Presentation alone: the
     /// move checks the grant again.
     place_href: Option<String>,
+    /// **A fixture's move with no script** (CodeRabbit on #370): for a
+    /// person holding `operator` with a fixture selected, its word and
+    /// the centre it is drawn at, posted as a plain form to the move's
+    /// route as the board's drag posts it.
+    fixture_move: Option<FixtureMove>,
     /// **The drawing's three writes**, for the script's editor (child 4):
     /// where a wire is added, a step or a wire removed, and the person's
     /// last act undone; each a plain form in Details too.
@@ -881,6 +904,14 @@ pub(crate) async fn page(
             Err(e) => return fault(e),
         };
     let installed = laid.is_some();
+    // **A drawn card whose name an object head bears is left out** of what
+    // the page renders (CodeRabbit on #370), as `sketch_heads` leaves it
+    // out when its own query sees the object: an object saved between the
+    // two reads never stands twice in one response.
+    let sketches: Vec<_> = sketches
+        .into_iter()
+        .filter(|k| !heads.iter().any(|(h, _, _)| h.name == k.name))
+        .collect();
     // **Each object against its drawn step** (Spec 6.3, drawing against
     // code): no standing step of its name, the step removed among them, is
     // code no step drew; else the differences of its code from the step.
@@ -1200,8 +1231,16 @@ pub(crate) async fn page(
             DRAWN_NO_CODE
         },
         saved: format!("by {}, {}", k.saved_by, when(k.saved_at)),
-        save: drafts.then(|| SaveDraft::of(&k.name, &k.card, 0)),
-        save_said,
+        // **A card that is not yet an object's** (CodeRabbit on #370): a
+        // step saved on its name and symbol alone cannot take a draft as its
+        // object, so the save stands only once its ends and legs are drawn,
+        // and the panel says so.
+        save: (drafts && k.card.check().is_ok()).then(|| SaveDraft::of(&k.name, &k.card, 0)),
+        save_said: if drafts && k.card.check().is_err() {
+            Some(SAVE_DRAFT_CARD_INCOMPLETE)
+        } else {
+            save_said
+        },
     });
     // **The selected step's Contract card** (child 6): each ask on its
     // legs with the contract behind it, what Weaver Web checks of it with
@@ -1257,10 +1296,14 @@ pub(crate) async fn page(
     let wiring = step_name.map(|name| Wiring {
         name: name.to_owned(),
         removed: drawing.removed.iter().any(|r| r == name),
+        // **A wire with an end on a removed step** leaves Details as it
+        // leaves the board (CodeRabbit on #370); its record stands, so an
+        // undo of the removal brings it back.
         wires: drawing
             .wires
             .iter()
             .filter(|w| w.from == name || w.to == name)
+            .filter(|w| !removed(&w.from) && !removed(&w.to))
             .map(|w| WireRow {
                 href: wire_href(&pick_href, &w.wire_id),
                 wire_id: w.wire_id.clone(),
@@ -1328,8 +1371,12 @@ pub(crate) async fn page(
     // each name whose latest version passed and whose card is not version
     // 1's, which Assemble refuses passed or not (the review of 2026-12-04).
     // The objects table and each panel say which are left out and why.
+    // **A removed step is never offered** (CodeRabbit on #370): its saved
+    // object stands and its history with it, but the next loop does not
+    // call it; the assemble route refuses it too.
     let order: Vec<&str> = shown
         .iter()
+        .filter(|(o, _, _, _)| !drawing.removed.contains(&o.name))
         .filter(|(o, _, _, _)| {
             matches!(head_of(&o.name), Some((h, true, _)) if h.card.contract_version() != 1)
         })
@@ -1366,6 +1413,7 @@ pub(crate) async fn page(
         drawing
             .wires
             .iter()
+            .filter(|w| !removed(&w.from) && !removed(&w.to))
             .find(|w| w.wire_id == sel)
             .map(|w| step_contracts::wire_card(&w.from, &w.to, w.label.as_deref(), &w.saved_by))
     });
@@ -1410,11 +1458,25 @@ pub(crate) async fn page(
     // card for now and show the contract"); a pick in Pieces reads the page
     // with no selection for the form. Presentation alone: the save checks
     // the grant again.
+    let fixture_move = part
+        .filter(|p| operator && crate::store::loop_place::FIXTURES.contains(p))
+        .and_then(|p| {
+            board.fixture_centre(p).map(|(x, y)| FixtureMove {
+                word: p.to_owned(),
+                x,
+                y,
+                most: crate::store::loop_place::PLACE_MOST,
+            })
+        });
     let draw = match (operator, selected, sketch, part) {
         (true, _, Some(k), _) => Some(DrawForm::of(k)),
         (true, None, None, None) if drawing_of(query.as_deref()) => Some(DrawForm::new()),
         _ => None,
     };
+    let draw_href = (operator && draw.is_none()).then(|| {
+        let joint = if pick_href.contains('?') { '&' } else { '?' };
+        format!("{pick_href}{joint}draw=new#draw")
+    });
     let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
     for name in shown
         .iter()
@@ -1527,12 +1589,14 @@ pub(crate) async fn page(
             Some(q) => super::columns::back_to(Some(&format!("{page_href}?{q}"))),
             None => page_href.clone(),
         },
+        draw_href,
         draw,
         draw_said: DRAW_SAID,
         sketch_no_code: SKETCH_NO_CODE,
         no_asks_said: NO_ASKS_SAID,
         no_step_said: crate::surfaces::loop_board::NO_STEP_SAID,
         place_href: operator.then(|| format!("{page_href}/place")),
+        fixture_move,
         wires_href: format!("{page_href}/wires"),
         remove_href: format!("{page_href}/remove"),
         undo_href: format!("{page_href}/undo"),

@@ -302,7 +302,8 @@ fn bare(symbol: Symbol) -> Card {
 /// each step in its state against its code, the steps drawn and not coded
 /// first, with the order to write one pair each; a drawn card's asks with
 /// what answers each and its contracts; and for a bare step, the ends its
-/// wires give it, turn in and turn ends written as gate. With nothing drawn
+/// wires give it, turn in and turn ends written as gate; code no step drew
+/// said to save its next version under its own name. With nothing drawn
 /// the note says there are no wires and nothing to code.
 ///
 /// Perturbation: read no wires and no states, and the note holds neither.
@@ -343,6 +344,13 @@ async fn the_note_carries_the_wires_and_the_states() {
     let check = at("- check_room: drawn, no asks or code yet; write its Python pair.");
     let keep = at("- keep_state: drawn, no code yet; write its Python pair.");
     let put = at("- put_turn: code no step drew;");
+    // **An object saved before saves its next version** with no drawn step
+    // (Spec 6.3; CodeRabbit on #370), and the note never says otherwise.
+    assert!(
+        work.contains("- put_turn: code no step drew; it stands as saved, and its next version may be saved under its own name.\n"),
+        "{said}"
+    );
+    assert!(!said.contains("needs a drawn step"), "{said}");
     assert!(check < put && keep < put, "the steps to code first: {said}");
 
     let check_lines = item(&said, "check_room");

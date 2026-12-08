@@ -49,6 +49,19 @@ const MALFORMED: &str =
 /// read with a refusal where a turn's body is this.
 const REFUSED_READ: &str = "the read refused";
 
+/// **A file read otherwise than its run listed it**: the run lists this
+/// text's size and digest, and the read answers [`PROPOSED`]'s bytes.
+const LISTED_OTHERWISE: &str = r#"{"steps":[{"name":"other","symbol":"process"}]}"#;
+
+/// The bytes the fake's read answers for a turn's body.
+fn read_of(body: &'static str) -> &'static str {
+    if body == LISTED_OTHERWISE {
+        PROPOSED
+    } else {
+        body
+    }
+}
+
 /// **The rig with Claude Code's surface**: the verbs' rig, its app with
 /// the surface mounted over a fake weaver-claude whose runs end listing the
 /// proposal file, and whose reads answer `files` in turn, the last again.
@@ -76,7 +89,7 @@ async fn proposing(files: &[&'static str]) -> Option<Proposing> {
                 return json!({"refused": {"word": "not_found", "message": "no such file"}})
                     .to_string();
             }
-            let bytes = bodies[n].as_bytes();
+            let bytes = read_of(bodies[n]).as_bytes();
             return json!({"file": {
                 "path": PROPOSAL_FILE,
                 "size": bytes.len(),
@@ -84,7 +97,23 @@ async fn proposing(files: &[&'static str]) -> Option<Proposing> {
             }})
             .to_string();
         }
-        turns.answer(line)
+        // **The run lists the proposal file as written**: the size and
+        // digest of the body the next read answers (or, for
+        // `LISTED_OTHERWISE`, of its own text), as weaver-claude lists it.
+        let answered = turns.answer(line);
+        if !answered.contains(PROPOSAL_FILE) {
+            return answered;
+        }
+        let mut answer: serde_json::Value = serde_json::from_str(&answered).unwrap();
+        if let Some(files) = answer["run"]["files"].as_array_mut() {
+            let bodies = bodies.lock().unwrap();
+            let body = bodies[read.load(Ordering::SeqCst).min(bodies.len() - 1)];
+            for f in files.iter_mut().filter(|f| f["path"] == PROPOSAL_FILE) {
+                f["size"] = json!(body.len());
+                f["sha256"] = json!(crate::store::loop_text::digest(body));
+            }
+        }
+        answer.to_string()
     })
     .await;
     let wire_test = Fake::start(|_| json!({"missing": {"missing": []}}).to_string()).await;
@@ -223,6 +252,63 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
         .await
         .unwrap();
     assert_eq!(ends, 1, "the turn's end landed");
+}
+
+/// **The whole says what it left** (Spec 6.3; CodeRabbit on #370): with
+/// greet drawn by bea before the proposal is accepted, accepting the whole
+/// writes check_room, its place and the wires whose ends stand, leaves
+/// greet, and answers 200 with the rows written and greet's reason, a
+/// success and never a refusal; the accept is recorded.
+///
+/// Perturbation: answer the whole as a plain write, and the accept is 204
+/// with nothing said.
+#[tokio::test]
+async fn the_whole_says_what_it_left() {
+    use crate::store::loop_sketch_tests::{card, draw};
+    let Some(p) = proposing(&[PROPOSED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let s = p.o.rig.store().clone();
+    let pd = p.kept().await.remove(0).0;
+    draw(&s, &p.o.bea, &p.karl, 0, "greet", &card("none")).await;
+    let (status, body) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.starts_with("Accepted: "), "{body}");
+    assert!(
+        body.contains(&format!(
+            "Left: {}",
+            crate::store::loop_proposal::drawn_before("greet")
+        )),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("/agents/{}/loop", p.o.karl)),
+        "{body}"
+    );
+    let acts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM loop_proposal_act WHERE act = 'accepted'")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+    assert_eq!(acts, 1, "the accept is recorded");
+}
+
+/// **A proposal file read otherwise than its run listed it is kept as
+/// nothing** (CodeRabbit on #370): the run lists the file's size and
+/// digest, the read answers other bytes of a proposal's shape, and the
+/// follow keeps none, so a file changed after the run ended never stands
+/// as the run's proposal.
+///
+/// Perturbation: skip the check against the listing, and the read's
+/// proposal is kept.
+#[tokio::test]
+async fn a_proposal_read_otherwise_than_listed_keeps_nothing() {
+    let Some(p) = proposing(&[LISTED_OTHERWISE]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    assert!(p.kept().await.is_empty(), "nothing kept");
 }
 
 /// **A proposal is drawn as Claude Code's, never as the drawing**: the

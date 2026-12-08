@@ -30,7 +30,8 @@
 //! 6. the write, its first record naming it, its `ok` outcome committed
 //!    with it (authority gone 403, the target gone 422, an undo stale or
 //!    with nothing to write 409); then 204 to htmx and 303 to the board to
-//!    any other client.
+//!    any other client, but an accept of the whole that left a piece, which
+//!    answers 200 with what it wrote and what it left.
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -39,7 +40,7 @@ use axum::response::{IntoResponse, Response};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_diagram::{
-    Acted, Kind, TURN_ENDS, TURN_IN, Undone, check_from, check_label, check_to,
+    Acted, Kind, TURN_ENDS, TURN_IN, Undone, check_ends, check_label,
 };
 use crate::store::loop_object::check_name;
 use crate::store::loop_proposal::{Act, Piece, ProposalActed, Standing};
@@ -69,7 +70,7 @@ pub const PROPOSAL_STALE: &str =
 /// The wire's form refused: not its fields, each once.
 pub const NOT_THE_WIRE_FORM: &str = "The form names the wire's from-end, its to-end and its label, each once; the label may be empty.";
 /// A wire joining an end to itself.
-pub const WIRE_TO_ITSELF: &str = "A wire joins two different ends.";
+pub use crate::store::loop_diagram::WIRE_TO_ITSELF;
 /// A wire refused for an end that stands on no drawing.
 pub const END_NOT_STANDING: &str = "Each end of a wire is turn in, turn ends or a step standing on this agent's drawing. Nothing was drawn.";
 /// The removal's form refused.
@@ -126,18 +127,15 @@ pub struct WireForm {
 
 /// **The wire's form, parsed with no record**: `from`, `to` and `label`,
 /// each once; the from-end turn in or a step's name, the to-end turn ends
-/// or a step's name, the two different, the label a way out's or empty.
+/// or a step's name, the two different and never turn in straight to turn
+/// ends, the label a way out's or empty.
 pub fn parse_wire(body: &[u8]) -> Result<WireForm, String> {
     let [Some(from), Some(to), Some(label)] =
         fields(body, [b"from", b"to", b"label"], NOT_THE_WIRE_FORM)?
     else {
         return Err(NOT_THE_WIRE_FORM.to_owned());
     };
-    check_from(&from)?;
-    check_to(&to)?;
-    if from == to {
-        return Err(WIRE_TO_ITSELF.to_owned());
-    }
+    check_ends(&from, &to)?;
     let label = if label.is_empty() {
         None
     } else {
@@ -291,6 +289,16 @@ fn done(agent: &str, htmx: bool) -> Response {
         )
             .into_response()
     }
+}
+
+/// **What an accept of the whole wrote and left**, in words: the rows
+/// written, then each piece left with its reason, then the board's path.
+pub fn accepted_said(agent: &str, written: usize, left: &[String]) -> String {
+    format!(
+        "Accepted: {written} row{} of the proposal written. Left: {} Read the board again at /agents/{agent}/loop.",
+        if written == 1 { "" } else { "s" },
+        left.join(" ")
+    )
 }
 
 /// The agent's identity checked before anything is read: its refusal,
@@ -600,6 +608,13 @@ pub async fn act_on_proposal(
             .await;
         let unknown = crate::store::commit::outcome_unknown(&acted);
         match acted {
+            // **The whole says what it left** (Spec 6.3; CodeRabbit on
+            // #370): a written whole that left a piece answers 200 with the
+            // rows written and each piece left in words, a success and never
+            // a refusal; a whole that left nothing answers as any write.
+            Ok(ProposalActed::Done { written, left }) if !left.is_empty() => {
+                (StatusCode::OK, accepted_said(&agent, written, &left)).into_response()
+            }
             Ok(ProposalActed::Done { .. }) => done(&agent, r.htmx),
             Ok(other) => {
                 let _ = store.audit_outcome(&first, false).await;
@@ -679,6 +694,12 @@ mod tests {
                 String::from_utf8_lossy(body)
             );
         }
+        // **Turn in straight to turn ends passes every step by** (CodeRabbit
+        // on #370), refused by its own words.
+        assert_eq!(
+            parse_wire(b"from=turn-in&to=turn-ends&label="),
+            Err(crate::store::loop_diagram::WIRE_PAST_EVERY_STEP.to_owned())
+        );
         assert_eq!(
             parse_removal(b"kind=step&target=put_turn"),
             Ok((Kind::Step, "put_turn".into()))

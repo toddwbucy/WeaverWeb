@@ -72,6 +72,29 @@ pub fn check_to(end: &str) -> Result<(), String> {
     check_name(end).map_err(|e| e.0)
 }
 
+/// **A wire that passes every step by**, turn in straight to turn ends,
+/// refused (CodeRabbit on #370): a pass that calls no step is no loop's,
+/// so the drawing never holds one, by the form or by a proposal.
+pub const WIRE_PAST_EVERY_STEP: &str =
+    "A wire from turn in straight to turn ends passes every step by; join a step to either.";
+
+/// **A wire's two ends, checked together**: each by its own rule, the two
+/// different, and never turn in straight to turn ends.
+pub fn check_ends(from: &str, to: &str) -> Result<(), String> {
+    check_from(from)?;
+    check_to(to)?;
+    if from == to {
+        return Err(WIRE_TO_ITSELF.to_owned());
+    }
+    if from == TURN_IN && to == TURN_ENDS {
+        return Err(WIRE_PAST_EVERY_STEP.to_owned());
+    }
+    Ok(())
+}
+
+/// A wire's refusal where its two ends are one.
+pub const WIRE_TO_ITSELF: &str = "A wire joins two different ends.";
+
 /// **A way out's label, checked**: a letter or digit first, then letters,
 /// digits, spaces, `_` and `-`, at most [`LABEL_MOST`] bytes, the schema's
 /// rule.

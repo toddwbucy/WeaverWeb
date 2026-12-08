@@ -270,3 +270,80 @@ async fn assembling_without_operator_is_refused_with_one_record() {
     .unwrap();
     assert_eq!(refusals, 2);
 }
+
+/// **A removed step is never assembled** (CodeRabbit on #370): with two
+/// passed heads, the Assemble form offers both; once one's step is removed
+/// from the drawing, its object stands on the board but the form offers the
+/// other alone, and a post naming the removed one is refused 422 with
+/// nothing saved; restored by an undo, it is offered again.
+///
+/// Perturbations: offer a removed step, and the form names it; drop the
+/// route's check, and the post saves.
+#[tokio::test]
+async fn a_removed_step_is_not_assembled() {
+    use crate::admin_tests::form;
+    use crate::verbs_tests::send_hx;
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let page = |o: &Operated| {
+        let uri = format!("/agents/{}/loop", o.karl);
+        let app = o.rig.app.clone();
+        let session = o.bea_session.clone();
+        async move {
+            let (status, _, page) = send_as(&app, "GET", &uri, None, &session).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            decoded(&page)
+        }
+    };
+    let offered = |page: &str| {
+        let at = page
+            .find("name=\"order\" value=\"")
+            .expect("the Assemble form")
+            + 20;
+        page[at..at + page[at..].find('"').unwrap()].to_owned()
+    };
+    assert_eq!(offered(&page(&o).await), "check_room put_turn");
+
+    let remove = |target: &'static str| form(&[("kind", "step"), ("target", target)]);
+    let uri = format!("/agents/{}/loop/remove", o.karl);
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri,
+        Some(remove("check_room")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let after = page(&o).await;
+    assert!(
+        after.contains("data-name=\"check_room\""),
+        "its object stands: {after}"
+    );
+    assert_eq!(offered(&after), "put_turn");
+
+    let (status, body) = post_assemble(&o, &o.bea_session, 0, "check_room put_turn").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.contains("check_room is removed from the drawing"),
+        "{body}"
+    );
+    assert!(s.loop_head(&karl).await.unwrap().is_none(), "nothing saved");
+
+    let undo = format!("/agents/{}/loop/undo", o.karl);
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &undo,
+        Some(String::new()),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(offered(&page(&o).await), "check_room put_turn");
+}

@@ -406,6 +406,10 @@ pub struct Drawn {
     /// **Its line to the tee**, where its card writes state and no leg of
     /// it already ends there (child 8).
     pub to_tee: Option<String>,
+    /// **Its line to the tee where its legs are not drawn** (CodeRabbit on
+    /// #370): a writing step whose leg ended at the tee keeps this line
+    /// when its wires replace its legs, so it never loses its tee.
+    pub tee_kept: Option<String>,
     /// Whether its symbol is a decision, which a chain note may stand on.
     pub decision: bool,
 }
@@ -463,6 +467,22 @@ pub struct Board {
     /// **Claude Code's standing proposal** ([`draw_proposal`]), none until
     /// it is drawn.
     pub proposal: Option<ProposalLayer>,
+}
+
+impl Board {
+    /// **A fixture's centre as drawn**, by its word (child 8), what its
+    /// stored place names; none for a word no fixture bears.
+    pub fn fixture_centre(&self, word: &str) -> Option<(i32, i32)> {
+        let at = match word {
+            "gate" => &self.gate.at,
+            "harness" => &self.harness.at,
+            "spu" => &self.spu.at,
+            "tee" => &self.tee.at,
+            "state" => &self.state.at,
+            _ => &self.spu.connectors.iter().find(|c| c.part == word)?.at,
+        };
+        Some((at.mid_x(), at.mid_y()))
+    }
 }
 
 /// **Claude Code's proposal, drawn as its own layer** (child 7): a hatched
@@ -761,14 +781,24 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             o.spans = false;
             o.leg_in.clear();
             o.leg_out.clear();
+            // **Its tee stays** where its legs carried it: one line to the
+            // tee, never two and never none.
+            if o.to_tee.is_none() {
+                o.to_tee = o.tee_kept.clone();
+            }
             o.ends = WIRED_SAID.to_owned();
             o.aria.push_str(", its wires drawn");
         } else {
             o.aria.push_str(", its card's ends drawn");
         }
     }
+    // **Each label held whole**, its left edge as its right (CodeRabbit on
+    // #370), as the chain notes are.
     for w in &drawn {
         board.width = board.width.max(w.label_x + width_of(&w.label) / 2 + 24);
+        if !w.label.is_empty() {
+            board.min_x = board.min_x.min(w.label_x - width_of(&w.label) / 2 - 24);
+        }
     }
     // **A decision drawn with two ways out says it is a chain**: the
     // assembler calls each step in the board's order, so the branch is
@@ -1488,8 +1518,10 @@ pub fn lay_out_with(
     // right edge, as the gate stands across its left, so the loop meets
     // the platform at those two alone, wherever an operator moved either
     // (child 8).
-    let frame_x = gate.cx;
-    let frame_right = harness.cx.max(frame_x + GATE_W);
+    // **Its edges are the two fixtures' centres** (CodeRabbit on #370),
+    // whichever stands left, so a moved harness stays on an edge.
+    let frame_x = gate.cx.min(harness.cx);
+    let frame_right = gate.cx.max(harness.cx);
     // **The gate's seam** runs over both to the harness, above whichever
     // stands higher.
     let seam_y = fx.gate.y.min(fx.harness.y) - (parts_y - SEAM_Y);
@@ -1653,7 +1685,23 @@ pub fn lay_out_with(
     // **Where an unplaced row's legs meet the gate and the harness**: their
     // facing sides at the row's height, held inside each (child 8, so a
     // moved fixture keeps its lines).
-    let (gx, hx) = (fx.gate.x + fx.gate.w, fx.harness.x);
+    // **The side facing the row** (CodeRabbit on #370): the gate's right
+    // and the harness's left where the row stands between them, as by
+    // default, and the other side where an operator moved one past it.
+    let gate_side = |mid: i32| {
+        if mid >= fx.gate.mid_x() {
+            fx.gate.x + fx.gate.w
+        } else {
+            fx.gate.x
+        }
+    };
+    let harness_side = |mid: i32| {
+        if mid <= fx.harness.mid_x() {
+            fx.harness.x
+        } else {
+            fx.harness.x + fx.harness.w
+        }
+    };
     let held = |r: &Rect, y: i32| y.clamp(r.y, r.y + r.h);
     for w in &words {
         obstacles.push(words_box(w.x, w.y, w.text, "middle"));
@@ -1701,8 +1749,8 @@ pub fn lay_out_with(
             } else {
                 let leftward = o.to == "gate";
                 let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
-                let at_gate = (gx, held(&fx.gate, y));
-                let at_harness = (hx, held(&fx.harness, y));
+                let at_gate = (gate_side(mid), held(&fx.gate, y));
+                let at_harness = (harness_side(mid), held(&fx.harness, y));
                 let (start, end) = if leftward {
                     (at_harness, at_gate)
                 } else {
@@ -1743,11 +1791,12 @@ pub fn lay_out_with(
                 && [o.from, o.to]
                     .iter()
                     .any(|e| matches!(*e, "state" | "tee" | "trace"));
-            let to_tee = (o.writes && o.lane.is_none() && !leg_at_tee).then(|| {
+            let tee_kept = (o.writes && o.lane.is_none()).then(|| {
                 let t = fx.anchor("tee", (mid, y)).unwrap_or((mid, y));
                 let p = edge((mid, y), t);
                 format!("M{} {} L{} {}", p.0, p.1, t.0, t.1)
             });
+            let to_tee = tee_kept.clone().filter(|_| !leg_at_tee);
             let points = symbol_points(o.symbol, mid, y, hw);
             let mut class = "object".to_owned();
             if sketch {
@@ -1877,17 +1926,38 @@ pub fn lay_out_with(
                 hold,
                 hold_cx: state_at.0 - width_of(state) / 2 - 10,
                 to_tee,
+                tee_kept,
                 decision: o.symbol == Symbol::Decision,
             }
         })
         .collect::<Vec<Drawn>>();
     // **The frame holds its words, and the gate and the harness** wherever
     // an operator moved them (child 8).
+    // **And every row placed within its width** (CodeRabbit on #370): its
+    // symbol and the words above and under it, with a margin, so a drop
+    // inside the frame stands inside it.
+    let inside: Vec<&Drawn> = rows_of
+        .iter()
+        .zip(&objects)
+        .filter(|(r, o)| centre(r).2 && o.cx >= frame_x && o.cx <= frame_right)
+        .map(|(_, o)| o)
+        .collect();
     let frame_bottom = words
         .last()
         .map_or(foot + 24, |w| w.y + 20)
         .max(harness.label_y + 16)
-        .max(fx.gate.y + fx.gate.h + 16);
+        .max(fx.gate.y + fx.gate.h + 16)
+        .max(
+            inside
+                .iter()
+                .map(|o| (o.cy + 14).max(o.hash_y).max(o.untested_y).max(o.state_y) + 16)
+                .max()
+                .unwrap_or(0),
+        );
+    let frame_top = inside
+        .iter()
+        .map(|o| (o.cy - 14).min(o.ends_y - 10) - 16)
+        .fold(frame_top, i32::min);
     // **The drawing holds every placed row**, its words above and under it.
     let width = objects
         .iter()
@@ -3211,7 +3281,150 @@ mod tests {
                 );
                 assert!(!overlaps(r, &label), "at 437,{y}: {r:?} under the label");
                 assert!(r.x >= board.frame.x && r.x + r.w <= board.frame.x + board.frame.w);
+                // **And within its height** (CodeRabbit on #370).
+                let f = &board.frame;
+                assert!(
+                    r.y >= f.y && r.y + r.h <= f.y + f.h,
+                    "at 437,{y}: {r:?} outside the frame {f:?}"
+                );
             }
         }
+    }
+
+    /// **The frame's edges are the two fixtures' centres** (CodeRabbit on
+    /// #370): by default the gate's on the left and the harness's on the
+    /// right, as before; with the harness moved to x 100, near the gate,
+    /// the frame still ends at the harness's centre.
+    ///
+    /// Perturbation: floor the frame's right edge at the gate's centre plus
+    /// its width, and the moved frame ends past the harness.
+    #[test]
+    fn the_frame_ends_at_the_harness_wherever_it_stands() {
+        let fixed = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
+        assert_eq!(fixed.frame.x, fixed.gate.cx);
+        assert_eq!(fixed.frame.x + fixed.frame.w, fixed.harness.cx);
+        let moved = [("harness", 100, 300)];
+        let platform = Platform {
+            fixtures: &moved,
+            keeps: "every kind",
+        };
+        let board = lay_out_with(
+            &[],
+            &[],
+            &[],
+            &platform,
+            Made::Unsaved,
+            "a model",
+            None,
+            "/p",
+        );
+        assert_eq!(board.harness.cx, 100);
+        assert_eq!(board.frame.x, board.gate.cx.min(100));
+        assert_eq!(board.frame.x + board.frame.w, board.gate.cx.max(100));
+    }
+
+    /// **An unplaced row's legs meet the sides facing it** (CodeRabbit on
+    /// #370): by default the gate's right and the harness's left; with the
+    /// harness moved to x 300, left of the row, its leg meets the harness's
+    /// right side and never crosses the band.
+    ///
+    /// Perturbation: take the harness's left side always, and the moved
+    /// leg ends there.
+    #[test]
+    fn a_rows_legs_meet_the_facing_sides() {
+        let cards = [drawn("put_turn", "gate", "decoder", false)];
+        let fixed = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
+        let o = &fixed.objects[0];
+        assert_eq!(first_point(&o.leg_in).0, fixed.gate.at.x + fixed.gate.at.w);
+        assert_eq!(last_point(&o.leg_out).0, fixed.harness.at.x);
+        let moved = [("harness", 300, 300)];
+        let platform = Platform {
+            fixtures: &moved,
+            keeps: "every kind",
+        };
+        let board = lay_out_with(
+            &[],
+            &cards,
+            &[],
+            &platform,
+            Made::Unsaved,
+            "a model",
+            None,
+            "/p",
+        );
+        let o = &board.objects[0];
+        let h = &board.harness.at;
+        assert!(
+            o.cx > h.mid_x(),
+            "the row stands right of the moved harness"
+        );
+        assert_eq!(last_point(&o.leg_out).0, h.x + h.w, "{}", o.leg_out);
+    }
+
+    /// **A wire's label is held whole on the left as on the right**
+    /// (CodeRabbit on #370): two steps placed at x 0 joined by a wire with
+    /// a 32-character label, centred at x 0, widen the board's least x past
+    /// the label's start.
+    ///
+    /// Perturbation: widen the right edge alone, and the label's start is
+    /// cut.
+    #[test]
+    fn a_wires_label_is_held_on_the_left() {
+        let cards = [
+            drawn("first_step", "", "", false),
+            drawn("second_step", "", "", false),
+        ];
+        let places = [("first_step", 0, 400), ("second_step", 0, 700)];
+        let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        let label = "a way out of thirty two letters!";
+        draw_wires(
+            &mut board,
+            &[WireEnds {
+                from: "first_step",
+                to: "second_step",
+                label: Some(&label[..31]),
+                href: None,
+                selected: false,
+            }],
+        );
+        let w = &board.wires[0];
+        assert!(
+            board.min_x <= w.label_x - width_of(&w.label) / 2,
+            "{} against {}",
+            board.min_x,
+            w.label_x - width_of(&w.label) / 2
+        );
+    }
+
+    /// **A writing step keeps its tee when its wires replace its legs**
+    /// (CodeRabbit on #370): a placed step from the gate to state draws its
+    /// leg to the tee and no second line; once a wire from turn in reaches
+    /// it, its legs are not drawn and its one line to the tee is.
+    ///
+    /// Perturbation: keep no tee line when the legs are cleared, and the
+    /// wired step has none.
+    #[test]
+    fn a_wired_step_keeps_its_tee() {
+        let cards = [drawn("keep_note", "gate", "state", true)];
+        let places = [("keep_note", 400, 500)];
+        let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        assert_eq!(board.objects[0].to_tee, None, "its leg ends at the tee");
+        draw_wires(
+            &mut board,
+            &[WireEnds {
+                from: "turn-in",
+                to: "keep_note",
+                label: None,
+                href: None,
+                selected: false,
+            }],
+        );
+        let o = &board.objects[0];
+        assert!(
+            o.leg_in.is_empty() && o.leg_out.is_empty(),
+            "its legs are not drawn"
+        );
+        let line = o.to_tee.as_deref().expect("its one line to the tee");
+        assert!(on_edge(last_point(line), &board.tee.at), "{line}");
     }
 }

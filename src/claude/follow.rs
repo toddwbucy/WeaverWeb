@@ -213,9 +213,10 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
 /// **The diagram a run proposed** (Spec 2.16 and 6.3, migration `0061`):
 /// where the run's files list the one proposal file at the agent's folder's
 /// root, it is read once, as the follow's own read, and kept only where it
-/// is of a proposal's shape (`store::loop_proposal::parse`); a file not of
-/// the shape, or one the service does not answer, is kept as nothing and
-/// logged.
+/// is of a proposal's shape (`store::loop_proposal::parse`) and of the
+/// size and digest the run's files listed; a file not of the shape, read
+/// otherwise than listed, or one the service does not answer, is kept as
+/// nothing and logged.
 async fn proposal_of(
     client: &Client,
     turn: &OpenTurn,
@@ -223,9 +224,7 @@ async fn proposal_of(
 ) -> Option<crate::store::loop_proposal::Proposed> {
     use crate::store::loop_proposal::{PROPOSAL_FILE, parse};
     use base64::Engine as _;
-    if !files.iter().any(|f| f.path == PROPOSAL_FILE) {
-        return None;
-    }
+    let listed = files.iter().find(|f| f.path == PROPOSAL_FILE)?;
     let ask = ConsoleAsk::Claude(Ask::Read {
         path: PROPOSAL_FILE.to_owned(),
         agent: Some(turn.agent.clone()),
@@ -251,6 +250,25 @@ async fn proposal_of(
             return None;
         }
     };
+    // **The bytes the run wrote, or none** (CodeRabbit on #370): the read
+    // must answer the size and digest the run's files listed, so a file
+    // changed after the run ended is never kept as its proposal.
+    let digest = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&bytes))
+    };
+    let same = bytes.len() as u64 == listed.size
+        && listed
+            .sha256
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&digest));
+    if !same {
+        tracing::warn!(
+            "the proposal of {} was read otherwise than its run listed it; none is kept",
+            turn.turn_id
+        );
+        return None;
+    }
     match parse(&bytes) {
         Ok(proposed) => Some(proposed),
         Err(why) => {

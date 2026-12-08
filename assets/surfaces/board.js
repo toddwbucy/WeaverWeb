@@ -162,7 +162,10 @@ if (svg) {
 
   view.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    const port = placeHref && !drawing && held.size === 0 && !moving && event.target.closest("svg.flow [data-port]");
+    // **One wire in hand at a time** (CodeRabbit on #370): a press on a
+    // port while a wire is dragged starts none, so no preview is left.
+    const port =
+      placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest("svg.flow [data-port]");
     if (port) {
       event.preventDefault();
       const from = { x: Number(port.getAttribute("cx")), y: Number(port.getAttribute("cy")) };
@@ -286,6 +289,11 @@ if (svg) {
       wiring = null;
       line.remove();
       if (view.hasPointerCapture(event.pointerId)) view.releasePointerCapture(event.pointerId);
+      // **A redraw held for the wire** runs now that it is let go.
+      if (waiting) {
+        waiting = false;
+        redraw();
+      }
       const to = event.type === "pointercancel" ? null : endAt(event.clientX, event.clientY);
       if (to && to !== end && !(end === "turn-in" && to === "turn-ends")) wire(end, to);
       else say("No wire: drag from a port to a step, or to the gate for turn ends.");
@@ -361,7 +369,10 @@ if (svg) {
       const stale = document.getElementById(id);
       if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));
     }
-    for (const drawn of svg.querySelectorAll("a.object, a.staged")) {
+    // **Every selectable drawing's marks** (CodeRabbit on #370): a step's,
+    // a fixture's and a wire's, so a wire selected before never stays
+    // ringed beside another selection.
+    for (const drawn of svg.querySelectorAll("a.object, a.staged, a.wire, a[data-fixture]")) {
       const marked = page.querySelector(`svg.flow a[href="${CSS.escape(drawn.getAttribute("href"))}"]`);
       if (!marked) continue;
       drawn.setAttribute("class", marked.getAttribute("class"));
@@ -414,6 +425,25 @@ if (svg) {
   // would take the held node off the board, so it runs again at the release.
   let drawn = 0;
   let waiting = false;
+  // **A node's key**, which survives a redraw: a step's by its name, a
+  // fixture's by its word; none for anything else.
+  const keyOf = (el) => {
+    const node = el.closest && el.closest("svg.flow a.object, svg.flow a[data-fixture]");
+    if (!node) return null;
+    return node.dataset.fixture ? `fixture:${node.dataset.fixture}` : `step:${node.dataset.name}`;
+  };
+  const nodeOf = (key) => {
+    const [kind, word] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    return kind === "fixture"
+      ? svg.querySelector(`a[data-fixture="${CSS.escape(word)}"]`)
+      : svg.querySelector(`a.object[data-name="${CSS.escape(word)}"]`);
+  };
+  // **Each node's latest place sent and not yet settled** (CodeRabbit on
+  // #370), kept outside the nodes a redraw replaces: a later arrow builds
+  // on it, and a redraw stands the node there. A move settled drops its
+  // entry where no later one replaced it; a refused move drops it, so the
+  // server's reread stands.
+  const sentPlaces = new Map();
   const redraw = async () => {
     const mine = ++drawn;
     const seen = landed;
@@ -425,12 +455,18 @@ if (svg) {
         redraw();
         return;
       }
-      if (moving) {
+      // **A redraw waits for a wire in hand too** (CodeRabbit on #370),
+      // so its preview stands until it is let go.
+      if (moving || wiring) {
         waiting = true;
         return;
       }
       const fresh = page.querySelector(".board-view svg.flow");
       if (!fresh) throw new Error("no board");
+      // **The focus follows its node** (CodeRabbit on #370): a step or
+      // fixture focused before the redraw is focused again in its new
+      // drawing, else the view, unless the focus has gone elsewhere.
+      const had = document.activeElement && svg.contains(document.activeElement) ? keyOf(document.activeElement) : null;
       svg.replaceChildren(...[...fresh.childNodes].map((n) => document.importNode(n, true)));
       const size = fresh.viewBox.baseVal;
       home.x = size.x;
@@ -438,6 +474,17 @@ if (svg) {
       home.w = size.width;
       home.h = size.height;
       draw();
+      // **The moves still in flight stand where they were sent**, over the
+      // place the page read drew.
+      for (const [key, at] of sentPlaces) {
+        const node = nodeOf(key);
+        if (!node) continue;
+        node.dataset.dx = String(at.x - Number(node.dataset.x));
+        node.dataset.dy = String(at.y - Number(node.dataset.y));
+        standAt(node, shiftOf(node));
+      }
+      const lost = !document.activeElement || document.activeElement === document.body;
+      if (had !== null && lost) (nodeOf(had) || view).focus();
     } catch {
       if (mine === drawn) window.location.reload();
     }
@@ -465,10 +512,18 @@ if (svg) {
   };
   // **A node's move**: a step's by its name, a fixture's by its word under
   // `fixture` (child 8), the one route either way.
-  const placeNode = (node, sent) =>
-    node.dataset.fixture
+  const placeNode = (node, sent) => {
+    const key = keyOf(node);
+    sentPlaces.set(key, sent);
+    const turn = node.dataset.fixture
       ? place(node.dataset.fixture, sent.x, sent.y, true)
       : place(node.dataset.name, sent.x, sent.y, false);
+    const settled = (kept) => {
+      if (!kept || sentPlaces.get(key) === sent) sentPlaces.delete(key);
+    };
+    turn.then(settled, () => settled(false));
+    return turn;
+  };
   const send = async (name, x, y, fixture) => {
     let kept = true;
     const lost = (event) => {
@@ -487,6 +542,7 @@ if (svg) {
     }
     for (const kind of NOT_KEPT) document.body.removeEventListener(kind, lost);
     if (!kept) say(`The move of ${name} was not saved: the board shows the place the server kept.`);
+    return kept;
   };
 
   // **The drawing's other writes** (child 4): a wire added, a step
@@ -584,8 +640,10 @@ if (svg) {
       return;
     }
     for (const radio of form.querySelectorAll('input[name="symbol"]')) radio.checked = radio.value === symbol;
-    if (from) form.querySelector('input[name="from"]').value = from;
-    if (to) form.querySelector('input[name="to"]').value = to;
+    // **Both ends set every time** (CodeRabbit on #370): a bare drop clears
+    // the ends an earlier drawing left.
+    form.querySelector('input[name="from"]').value = from || "";
+    form.querySelector('input[name="to"]').value = to || "";
     // **Its place**, where it was dropped, else none: the card takes its row.
     const x = form.querySelector('input[name="x"]');
     const y = form.querySelector('input[name="y"]');
@@ -699,10 +757,11 @@ if (svg) {
   // sent as a move.
   const nudge = (node, dx, dy) => {
     const shift = shiftOf(node);
-    const sent = {
-      x: bounded(Number(node.dataset.x) + shift.x + dx),
-      y: bounded(Number(node.dataset.y) + shift.y + dy),
+    const from = sentPlaces.get(keyOf(node)) || {
+      x: Number(node.dataset.x) + shift.x,
+      y: Number(node.dataset.y) + shift.y,
     };
+    const sent = { x: bounded(from.x + dx), y: bounded(from.y + dy) };
     node.dataset.dx = String(sent.x - Number(node.dataset.x));
     node.dataset.dy = String(sent.y - Number(node.dataset.y));
     standAt(node, shiftOf(node));

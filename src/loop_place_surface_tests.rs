@@ -461,3 +461,90 @@ async fn an_observer_cannot_move_a_fixture() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     assert_eq!(s.fixture_places(&karl).await.unwrap().len(), 1);
 }
+
+/// **A fixture is moved with no script** (CodeRabbit on #370): with the
+/// gate selected, bea, holding `operator`, is offered a plain form naming
+/// the gate and the centre it is drawn at; posted with a new place it is
+/// answered 303 to the board and the gate's place is kept; cara, an
+/// observer, is offered no form.
+///
+/// Perturbation: offer no form, and the selected fixture's panel has no
+/// way to move it.
+#[tokio::test]
+async fn a_fixture_is_moved_by_a_plain_form() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let page_of = |session: String| {
+        let app = o.rig.app.clone();
+        let uri = format!("/agents/{}/loop?part=gate", o.karl);
+        async move {
+            let (status, _, page) = send_as(&app, "GET", &uri, None, &session).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            decoded(&page)
+        }
+    };
+    let page = page_of(o.bea_session.clone()).await;
+    let at = page
+        .find("id=\"fixture-move\"")
+        .unwrap_or_else(|| panic!("the form: {page}"));
+    let form_of =
+        &page[page[..at].rfind("<form").unwrap()..at + page[at..].find("</form>").unwrap()];
+    assert!(
+        form_of.contains(&format!("action=\"{}\"", place_uri(&o))),
+        "{form_of}"
+    );
+    assert!(
+        form_of.contains("<input type=\"hidden\" name=\"fixture\" value=\"gate\">"),
+        "{form_of}"
+    );
+    let value = |name: &str| {
+        let at = form_of.find(&format!("name=\"{name}\"")).unwrap();
+        let v = at + form_of[at..].find("value=\"").unwrap() + 7;
+        form_of[v..v + form_of[v..].find('"').unwrap()]
+            .parse::<i32>()
+            .unwrap()
+    };
+    let board = crate::surfaces::loop_board::lay_out(
+        &[],
+        &[],
+        &[],
+        crate::surfaces::loop_board::Made::Unsaved,
+        "a model",
+        None,
+        "/p",
+    );
+    assert_eq!(
+        (value("x"), value("y")),
+        board.fixture_centre("gate").unwrap()
+    );
+
+    let (status, headers, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &place_uri(&o),
+        Some(form(&[("fixture", "gate"), ("x", "80"), ("y", "200")])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        headers.get(axum::http::header::LOCATION).unwrap(),
+        &format!("/agents/{}/loop#board", o.karl)
+    );
+    let kept = s.fixture_places(&karl).await.unwrap();
+    assert_eq!(
+        kept.iter()
+            .map(|p| (p.name.as_str(), p.x, p.y))
+            .collect::<Vec<_>>(),
+        [("gate", 80, 200)]
+    );
+
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = page_of(cara_session).await;
+    assert!(!page.contains("id=\"fixture-move\""), "{page}");
+}

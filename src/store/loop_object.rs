@@ -805,6 +805,19 @@ pub struct ObjectCard {
     pub sha256: String,
 }
 
+/// **An object's head with its code and no test** (CodeRabbit on #370):
+/// what Claude Code's note holds a step against, read without the test
+/// bodies it never says.
+#[derive(Clone, Debug)]
+pub struct ObjectCode {
+    pub object_id: String,
+    pub name: String,
+    pub version: i32,
+    pub card: Card,
+    pub sha256: String,
+    pub python: String,
+}
+
 fn object_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<LoopObject> {
     let card: String = r.get("card");
     Ok(LoopObject {
@@ -884,6 +897,32 @@ impl Store {
                     version: r.get("version"),
                     card: Card::parse(&card).map_err(|e| anyhow::anyhow!("a stored card: {e}"))?,
                     sha256: r.get("sha256"),
+                })
+            })
+            .collect()
+    }
+
+    /// **Every object at its head with its code**, by name, in one read
+    /// and without its test: Claude Code's note builds its work list and
+    /// its objects from this one snapshot.
+    pub async fn object_head_codes(&self, agent: &AgentId) -> anyhow::Result<Vec<ObjectCode>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (o.name) o.object_id, o.name, o.version, o.card, o.sha256, o.python \
+             FROM loop_object o WHERE o.agent_id = $1 ORDER BY o.name, o.version DESC",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                let card: String = r.get("card");
+                Ok(ObjectCode {
+                    object_id: r.get("object_id"),
+                    name: r.get("name"),
+                    version: r.get("version"),
+                    card: Card::parse(&card).map_err(|e| anyhow::anyhow!("a stored card: {e}"))?,
+                    sha256: r.get("sha256"),
+                    python: r.get("python"),
                 })
             })
             .collect()

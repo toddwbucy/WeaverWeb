@@ -216,9 +216,13 @@ pub async fn agent_context(
         }
     }
     text.push('\n');
+    // **One snapshot of the objects** (CodeRabbit on #370): the work list
+    // and the objects below are built from the same read, taken after the
+    // drawn cards' (the order `said_once` needs), and with no test bodies.
     let steps = store.drawn_steps(id).await?;
-    let coded = store.object_heads(id).await?;
-    let work = work_list(&steps, &coded);
+    let sketches = store.sketch_heads(id).await?;
+    let heads = store.object_head_codes(id).await?;
+    let work = work_list(&steps, &heads);
     if work.is_empty() {
         text.push_str(NO_WORK);
         text.push('\n');
@@ -239,8 +243,6 @@ pub async fn agent_context(
     // once, as the object. Read in this order, a card that becomes an object
     // between the two reads stands in both lists and never in neither, and
     // `said_once` keeps it as the object alone.
-    let sketches = store.sketch_heads(id).await?;
-    let heads = store.object_head_cards(id).await?;
     let objects: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
     let sketches = said_once(sketches, |k| k.name.as_str(), &objects);
     // **Each name's latest place**, by the board's own read.
@@ -475,7 +477,7 @@ pub fn ends_by_wires(name: &str, card: &Card, wires: &[Wire]) -> String {
 /// drew, then the steps drawn and coded, each group by name.
 pub fn work_list(
     steps: &[crate::store::loop_sketch::Sketch],
-    objects: &[crate::store::loop_object::LoopObject],
+    objects: &[crate::store::loop_object::ObjectCode],
 ) -> Vec<String> {
     let mut lines: Vec<(u8, String)> = Vec::new();
     for k in steps {
@@ -494,7 +496,7 @@ pub fn work_list(
             None => (
                 2,
                 format!(
-                    "- {}: {CODE_NO_STEP_DREW}; it stands as saved, and its next version needs a drawn step.",
+                    "- {}: {CODE_NO_STEP_DREW}; it stands as saved, and its next version may be saved under its own name.",
                     o.name
                 ),
             ),

@@ -283,7 +283,13 @@ pub fn spu_panel(record: &[(&'static str, String)], record_said: &str) -> PartPa
     };
     PartPanel::of(
         "spu",
-        vec![fact("what it is", SPU_IS, SPU_IS_FROM), model],
+        // **Which of its seams are open is unknown** here (Spec 6.3;
+        // CodeRabbit on #370), as the two connectors' panels say.
+        vec![
+            fact("what it is", SPU_IS, SPU_IS_FROM),
+            model,
+            seam_unknown(),
+        ],
         None,
     )
 }
@@ -633,6 +639,30 @@ mod tests {
         assert_eq!(loaded_from(Some("event")), LOADED_FROM_EVENT);
         assert_eq!(loaded_from(Some("later")), LOADED_FROM_UNNAMED);
         assert_eq!(loaded_from(None), LOADED_FROM_UNNAMED);
+    }
+
+    /// **The SPU's panel says its seams are unknown** (Spec 6.3; CodeRabbit
+    /// on #370), with the model read and without it, as the residency and
+    /// classify connectors' panels do.
+    ///
+    /// Perturbation: leave the seams out of the SPU's facts, and both
+    /// readings are red.
+    #[test]
+    fn the_spus_panel_says_its_seams_are_unknown() {
+        let record = vec![("decoder", "a model".to_owned())];
+        for panel in [spu_panel(&record, "read"), spu_panel(&[], "not read")] {
+            let seam = panel
+                .facts
+                .iter()
+                .find(|f| f.value == SEAM_UNKNOWN)
+                .expect("the SPU's panel says its seams are unknown");
+            assert!(!seam.known);
+            assert_eq!(seam.from, SEAM_UNKNOWN_FROM);
+            assert!(panel.facts.iter().any(|f| f.what == "the model"));
+        }
+        for panel in [residency_panel(), classify_panel()] {
+            assert!(panel.facts.iter().any(|f| f.value == SEAM_UNKNOWN));
+        }
     }
 
     /// **A part is named by its query member, exactly**: one of the four

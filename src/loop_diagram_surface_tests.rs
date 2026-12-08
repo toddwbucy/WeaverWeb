@@ -336,3 +336,100 @@ async fn the_drawings_routes_refuse_in_a_saves_order() {
         assert!(!page.contains(form_action), "{form_action}: {page}");
     }
 }
+
+/// **A wire to a removed step leaves Details as it leaves the board**
+/// (CodeRabbit on #370): a wire from check_room to put_turn is listed in
+/// check_room's Details and selected by its `bw-` identity; once put_turn
+/// is removed, check_room's Details lists no wire and the wire's address
+/// selects nothing; the undo brings both back. A wire from turn in
+/// straight to turn ends is refused 400 with no record.
+///
+/// Perturbations: list every wire of the step, and the removed step's wire
+/// stays in Details; select any standing wire, and its Contract card
+/// stands; drop the end rule, and the wire past every step is written.
+#[tokio::test]
+async fn a_wire_to_a_removed_step_leaves_details() {
+    use crate::surfaces::loop_grid::PANEL_NOT_ON_BOARD;
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "wires"),
+        Some(form(&[
+            ("from", "check_room"),
+            ("to", "put_turn"),
+            ("label", ""),
+        ])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let wire = s.wires(&karl).await.unwrap().remove(0);
+    let check = s
+        .sketch_heads(&karl)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|k| k.name == "check_room")
+        .unwrap();
+    let listed = |page: &str| {
+        wiring_of(page).contains(&format!("name=\"target\" value=\"{}\"", wire.wire_id))
+    };
+    let picked = format!("object={}", check.sketch_id);
+    let selected = format!("wire={}", wire.wire_id);
+    assert!(listed(&grid(&o, &o.bea_session, &picked).await));
+    assert!(
+        !grid(&o, &o.bea_session, &selected)
+            .await
+            .contains(PANEL_NOT_ON_BOARD)
+    );
+
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "remove"),
+        Some(form(&[("kind", "step"), ("target", "put_turn")])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let page = grid(&o, &o.bea_session, &picked).await;
+    assert!(!listed(&page), "{}", wiring_of(&page));
+    let page = grid(&o, &o.bea_session, &selected).await;
+    assert!(page.contains(PANEL_NOT_ON_BOARD), "{page}");
+
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "undo"),
+        Some(String::new()),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(listed(&grid(&o, &o.bea_session, &picked).await));
+
+    let before = records(&o).await.len();
+    let (status, _, body) = send_hx(
+        &o.rig.app,
+        "POST",
+        &uri(&o, "wires"),
+        Some(form(&[
+            ("from", "turn-in"),
+            ("to", "turn-ends"),
+            ("label", ""),
+        ])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body, crate::store::loop_diagram::WIRE_PAST_EVERY_STEP);
+    assert_eq!(records(&o).await.len(), before, "no record");
+    assert_eq!(s.wires(&karl).await.unwrap().len(), 1);
+}

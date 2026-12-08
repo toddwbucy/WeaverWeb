@@ -9,6 +9,7 @@
 //! conforms: web-a-placed-rows-words-and-the-free-rows-stand-clear
 //! conforms: web-the-boards-words-meet-nothing-it-draws
 //! conforms: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
+//! conforms: web-every-wire-has-a-number-never-reused
 //! conforms: web-code-no-step-drew-stands-in-the-lane
 //! conforms: web-a-decision-with-two-ways-out-says-it-is-a-chain
 //! conforms: web-an-empty-board-says-how-to-build-the-first-loop
@@ -528,9 +529,13 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
     }
     let gate_x = board.gate.at.x + board.gate.at.w;
     let gate_y = board.gate.at.y + board.gate.at.h / 2;
+    let fixed = fixed_ends(board);
     let centre = |end: &str| -> Option<(i32, i32)> {
         if end == TURN_IN || end == TURN_ENDS {
             return Some((gate_x, gate_y));
+        }
+        if let Some(r) = fixed.of(end) {
+            return Some((r.mid_x(), r.mid_y()));
         }
         steps
             .iter()
@@ -561,9 +566,15 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
                 end_said(&w.from),
                 end_said(&w.to)
             ),
+            number: None,
+            number_x: a.0,
+            number_y: a.1,
             label_x: (a.0 + b.0) / 2,
             label_y: (a.1 + b.1) / 2 - 6,
             label,
+            keeps: String::new(),
+            keeps_x: 0,
+            keeps_y: 0,
             href: None,
             selected: false,
         });
@@ -601,10 +612,12 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
     });
 }
 
-/// **A wire as the board takes it**: its two ends, turn in, turn ends or a
-/// step's name, and a way out's label or none.
+/// **A wire as the board takes it**: its number, its two ends (turn in,
+/// turn ends, the decoder's port, the tee, state or a step's name), and a
+/// way out's label or none.
 #[derive(Debug, Clone)]
 pub struct WireEnds<'a> {
+    pub number: i32,
     pub from: &'a str,
     pub to: &'a str,
     pub label: Option<&'a str>,
@@ -615,14 +628,25 @@ pub struct WireEnds<'a> {
 }
 
 /// **A wire drawn**: its line from end to end with an arrow at its to end,
-/// its words in its link's label, and its way out's label at its middle.
+/// its words in its link's label, its number at its start with its way
+/// out's label beside it (a proposal's wire, which has no number yet, its
+/// label at its middle), and the tee's wire's words, what it keeps, at its
+/// middle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WireDrawn {
     pub d: String,
     pub aria: String,
+    /// Its number, none for a proposal's wire.
+    pub number: Option<i32>,
+    pub number_x: i32,
+    pub number_y: i32,
     pub label: String,
     pub label_x: i32,
     pub label_y: i32,
+    /// **What the tee keeps**, on the tee's wire to state alone.
+    pub keeps: String,
+    pub keeps_x: i32,
+    pub keeps_y: i32,
     /// Its selection's address, where the board links it (child 6).
     pub href: Option<String>,
     pub selected: bool,
@@ -632,28 +656,96 @@ pub struct WireDrawn {
 /// longer drawn.
 pub const WIRED_SAID: &str = "its wires drawn";
 
+/// **The fixed pieces a wire may end on**, as drawn: the decoder's port
+/// (the first solid one), the tee and state.
+struct FixedEnds {
+    decoder: Option<Rect>,
+    tee: Rect,
+    state: Rect,
+}
+
+impl FixedEnds {
+    /// The box an end names, none for a step's name or the gate's ends.
+    fn of(&self, end: &str) -> Option<Rect> {
+        use crate::store::loop_diagram::{DECODER, STATE, TEE};
+        match end {
+            DECODER => self.decoder.clone(),
+            TEE => Some(self.tee.clone()),
+            STATE => Some(self.state.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn fixed_ends(board: &Board) -> FixedEnds {
+    FixedEnds {
+        decoder: board
+            .spu
+            .ports
+            .iter()
+            .find(|p| p.part == "decoder" && !p.dashed)
+            .map(|p| p.at.clone()),
+        tee: board.tee.at.clone(),
+        state: board.state.at.clone(),
+    }
+}
+
+/// **A box's side facing a point**: its left or right side at the point's
+/// height held inside it, or its top or bottom where the point stands
+/// above or under it.
+fn facing(r: &Rect, toward: (i32, i32)) -> (i32, i32) {
+    let inside_y = |y: i32| y.clamp(r.y + 4, (r.y + r.h - 4).max(r.y + 4));
+    if toward.0 < r.x {
+        (r.x, inside_y(toward.1))
+    } else if toward.0 > r.x + r.w {
+        (r.x + r.w, inside_y(toward.1))
+    } else if toward.1 < r.y {
+        (toward.0.clamp(r.x, r.x + r.w), r.y)
+    } else {
+        (toward.0.clamp(r.x, r.x + r.w), r.y + r.h)
+    }
+}
+
+/// **How far along a wire its number stands** from its start.
+const NUMBER_ALONG: f64 = 18.0;
+
 /// **The saved wires drawn on the board** (Spec 6.3, the board as the
-/// agent's business process, child 4). Each wire is a line from its from
-/// end to its to end, an arrow at the to end: a step's end is the side of
-/// its symbol facing the other end; turn in, where a pass starts, and turn
-/// ends, where its reply leaves, are the gate's side facing the loop, turn
-/// in a little above the other end's height and turn ends a little under,
-/// so a step wired both ways shows two lines. A wire whose end no row of
-/// the board bears is not drawn. **Once a wire is saved for a step the
-/// wires rule it**: its card's own lines are no longer drawn and its ends'
-/// words say so; where any wire is drawn, a step with no wire keeps its
-/// card's ends, said in its label to be the card's.
+/// agent's business process, child 4; the board as the harness, child 3).
+/// Each wire is a line from its from end to its to end, an arrow at the to
+/// end: a step's end is the side of its symbol facing the other end; turn
+/// in, where a pass starts, and turn ends, where its reply leaves, are the
+/// gate's side facing the loop, turn in a little above the other end's
+/// height and turn ends a little under, so a step wired both ways shows two
+/// lines; a call meets the decoder's port on its side facing the step; a
+/// write meets state's side facing the step and a read leaves it; the tee's
+/// wire runs from the tee's side facing state to state's facing the tee,
+/// saying what the tee keeps. **Each wire's number stands at its start**,
+/// its way out's label beside it. A wire whose end no row of the board
+/// bears, or the decoder's port where none is drawn solid, is not drawn.
+/// **Once a wire is saved for a step the wires rule it**: its card's own
+/// lines are no longer drawn and its ends' words say so; where any wire is
+/// drawn, a step with no wire keeps its card's ends, said in its label to
+/// be the card's.
 pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
-    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN};
+    use crate::store::loop_diagram::{TEE, TURN_ENDS, TURN_IN, end_said, is_fixed};
     let hw = board.half_w;
     let gate_x = board.gate.at.x + board.gate.at.w;
+    let gate_mid = board.gate.at.mid_y();
     let (gate_top, gate_bottom) = (board.gate.at.y + 10, board.gate.at.y + board.gate.at.h - 10);
-    let centre = |name: &str| -> Option<(i32, i32)> {
-        board
-            .objects
-            .iter()
-            .find(|o| o.name == name)
-            .map(|o| (o.cx, o.cy))
+    let fixed = fixed_ends(board);
+    let centre = |end: &str| -> Option<(i32, i32)> {
+        match end {
+            TURN_IN | TURN_ENDS => Some((gate_x, gate_mid)),
+            _ => match fixed.of(end) {
+                Some(r) => Some((r.mid_x(), r.mid_y())),
+                None if is_fixed(end) => None,
+                None => board
+                    .objects
+                    .iter()
+                    .find(|o| o.name == end)
+                    .map(|o| (o.cx, o.cy)),
+            },
+        }
     };
     let edge = |at: (i32, i32), toward: (i32, i32)| -> (i32, i32) {
         let (x, y) = at;
@@ -669,44 +761,72 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             (x + hw, y)
         }
     };
+    // **Where an end meets its piece**, facing the other end's centre.
+    let meet = |end: &str, at: (i32, i32), toward: (i32, i32)| -> (i32, i32) {
+        match end {
+            TURN_IN => (gate_x, (toward.1 - 6).clamp(gate_top, gate_bottom)),
+            TURN_ENDS => (gate_x, (toward.1 + 6).clamp(gate_top, gate_bottom)),
+            _ => match fixed.of(end) {
+                Some(r) => facing(&r, toward),
+                None => edge(at, toward),
+            },
+        }
+    };
     let mut drawn = Vec::new();
     let mut wired: Vec<&str> = Vec::new();
     for w in wires {
-        let step = |end: &str| (end != TURN_IN && end != TURN_ENDS).then(|| centre(end));
-        let (from_at, to_at) = match (step(w.from), step(w.to)) {
-            (Some(None), _) | (_, Some(None)) => continue,
-            (None, None) => continue,
-            (Some(Some(a)), Some(Some(b))) => (edge(a, b), edge(b, a)),
-            (None, Some(Some(b))) => {
-                let y = (b.1 - 6).clamp(gate_top, gate_bottom);
-                ((gate_x, y), edge(b, (gate_x, y)))
-            }
-            (Some(Some(a)), None) => {
-                let y = (a.1 + 6).clamp(gate_top, gate_bottom);
-                (edge(a, (gate_x, y)), (gate_x, y))
-            }
+        let (Some(a), Some(b)) = (centre(w.from), centre(w.to)) else {
+            continue;
         };
+        let from_at = meet(w.from, a, b);
+        let to_at = meet(w.to, b, a);
         for end in [w.from, w.to] {
-            if end != TURN_IN && end != TURN_ENDS && !wired.contains(&end) {
+            if !is_fixed(end) && !wired.contains(&end) {
                 wired.push(end);
             }
         }
         let label = w.label.unwrap_or("").to_owned();
+        let (dx, dy) = (
+            f64::from(to_at.0 - from_at.0),
+            f64::from(to_at.1 - from_at.1),
+        );
+        let length = (dx * dx + dy * dy).sqrt().max(1.0);
+        let along = NUMBER_ALONG.min(length / 2.0);
+        let number_x = from_at.0 + (dx / length * along).round() as i32;
+        let number_y = from_at.1 + (dy / length * along).round() as i32 - 8;
+        let number = w.number.to_string();
+        let keeps = if w.from == TEE {
+            board.tee_keeps.clone()
+        } else {
+            String::new()
+        };
         drawn.push(WireDrawn {
             d: format!("M{} {} L{} {}", from_at.0, from_at.1, to_at.0, to_at.1),
             aria: format!(
-                "a wire from {} to {}{}",
-                crate::store::loop_diagram::end_said(w.from),
-                crate::store::loop_diagram::end_said(w.to),
+                "wire {} from {} to {}{}{}",
+                w.number,
+                end_said(w.from),
+                end_said(w.to),
                 if label.is_empty() {
                     String::new()
                 } else {
                     format!(", its way out {label}")
+                },
+                if keeps.is_empty() {
+                    String::new()
+                } else {
+                    format!(", what the tee {keeps}")
                 }
             ),
-            label_x: (from_at.0 + to_at.0) / 2,
-            label_y: (from_at.1 + to_at.1) / 2 - 6,
+            number: Some(w.number),
+            number_x,
+            number_y,
+            label_x: number_x + width_of(&number) / 2 + 6 + width_of(&label) / 2,
+            label_y: number_y,
             label,
+            keeps_x: (from_at.0 + to_at.0) / 2,
+            keeps_y: (from_at.1 + to_at.1) / 2 + 18,
+            keeps,
             href: w.href.clone(),
             selected: w.selected,
         });
@@ -724,12 +844,20 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             o.aria.push_str(", its card's ends drawn");
         }
     }
-    // **Each label held whole**, its left edge as its right (CodeRabbit on
-    // #370), as the chain notes are.
+    // **Each number, label and what the tee keeps held whole** (CodeRabbit
+    // on #370), its left edge as its right, as the chain notes are.
     for w in &drawn {
-        board.width = board.width.max(w.label_x + width_of(&w.label) / 2 + 24);
-        if !w.label.is_empty() {
-            board.min_x = board.min_x.min(w.label_x - width_of(&w.label) / 2 - 24);
+        let number = w.number.map(|n| n.to_string()).unwrap_or_default();
+        for (x, text) in [
+            (w.number_x, number.as_str()),
+            (w.label_x, w.label.as_str()),
+            (w.keeps_x, w.keeps.as_str()),
+        ] {
+            if text.is_empty() {
+                continue;
+            }
+            board.width = board.width.max(x + width_of(text) / 2 + 24);
+            board.min_x = board.min_x.min(x - width_of(text) / 2 - 24);
         }
     }
     // **A decision drawn with two ways out says it is a chain**: the
@@ -2076,6 +2204,7 @@ mod tests {
         ];
         let mut board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
         let wire = |from, to, label| WireEnds {
+            number: 1,
             from,
             to,
             label,
@@ -2601,6 +2730,7 @@ mod tests {
             &mut board,
             &[
                 WireEnds {
+                    number: 1,
                     from: "turn-in",
                     to: "check_room",
                     label: None,
@@ -2608,6 +2738,7 @@ mod tests {
                     selected: false,
                 },
                 WireEnds {
+                    number: 2,
                     from: "check_room",
                     to: "put_turn",
                     label: Some("yes"),
@@ -2615,6 +2746,7 @@ mod tests {
                     selected: false,
                 },
                 WireEnds {
+                    number: 3,
                     from: "put_turn",
                     to: "turn-ends",
                     label: None,
@@ -2622,6 +2754,7 @@ mod tests {
                     selected: false,
                 },
                 WireEnds {
+                    number: 4,
                     from: "check_room",
                     to: "gone_step",
                     label: None,
@@ -2642,16 +2775,21 @@ mod tests {
             "{}",
             turn_in.d
         );
-        assert_eq!(turn_in.aria, "a wire from turn in to check_room");
+        assert_eq!(turn_in.aria, "wire 1 from turn in to check_room");
         let between = &board.wires[1];
         assert_eq!(between.d, "M300 132 L300 288");
+        // **Its number at its start, its label beside it** (the board as the
+        // harness, child 3).
         assert_eq!(
-            (between.label.as_str(), between.label_x, between.label_y),
-            ("yes", 300, 204)
+            (between.number, between.number_x, between.number_y),
+            (Some(2), 300, 132 + 18 - 8)
         );
+        assert_eq!(between.label, "yes");
+        assert_eq!(between.label_y, between.number_y);
+        assert!(between.label_x > between.number_x, "{between:?}");
         assert_eq!(
             between.aria,
-            "a wire from check_room to put_turn, its way out yes"
+            "wire 2 from check_room to put_turn, its way out yes"
         );
         let out = &board.wires[2];
         assert!(
@@ -3339,6 +3477,83 @@ mod tests {
         assert_eq!(last_point(&o.leg_out).0, port.x + port.w, "{}", o.leg_out);
     }
 
+    /// **A wire meets the fixed piece its end names, on the side facing
+    /// the other end** (Spec 6.3, the board as the harness, child 3): a
+    /// call ends on the decoder's port, a write on state, a read leaves
+    /// state, the tee's wire runs from the tee to state saying what it
+    /// keeps, turn in leaves the gate; a wire whose end no row bears is not
+    /// drawn; each wire's number stands at its start, named in its words.
+    ///
+    /// Perturbation: anchor the decoder's end on the SPU's box, and the
+    /// call ends off the port.
+    #[test]
+    fn a_wire_meets_the_fixed_piece_its_end_names() {
+        let cards = [drawn("check_room", "", "")];
+        let places = [("check_room", 600, 300)];
+        let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        let wire = |number, from, to| WireEnds {
+            number,
+            from,
+            to,
+            label: None,
+            href: None,
+            selected: false,
+        };
+        draw_wires(
+            &mut board,
+            &[
+                wire(1, "turn-in", "check_room"),
+                wire(2, "check_room", "spu.decoder"),
+                wire(3, "check_room", "state"),
+                wire(4, "state", "check_room"),
+                wire(5, "tee", "state"),
+                wire(6, "check_room", "gone_step"),
+            ],
+        );
+        assert_eq!(board.wires.len(), 5, "the wire to no row is not drawn");
+        let port = board
+            .spu
+            .ports
+            .iter()
+            .find(|p| p.part == "decoder" && !p.dashed)
+            .unwrap()
+            .at
+            .clone();
+        let call = &board.wires[1];
+        assert!(
+            on_edge(last_point(&call.d), &port),
+            "{} on {port:?}",
+            call.d
+        );
+        assert!(!on_edge(last_point(&call.d), &board.spu.at), "{}", call.d);
+        let st = board.state.at.clone();
+        assert!(
+            on_edge(last_point(&board.wires[2].d), &st),
+            "{}",
+            board.wires[2].d
+        );
+        assert!(
+            on_edge(first_point(&board.wires[3].d), &st),
+            "{}",
+            board.wires[3].d
+        );
+        let tee = &board.wires[4];
+        assert!(on_edge(first_point(&tee.d), &board.tee.at), "{}", tee.d);
+        assert!(on_edge(last_point(&tee.d), &st), "{}", tee.d);
+        assert_eq!(tee.keeps, board.tee_keeps);
+        assert!(board.wires[2].keeps.is_empty());
+        assert_eq!(
+            first_point(&board.wires[0].d).0,
+            board.gate.at.x + board.gate.at.w
+        );
+        assert_eq!(call.number, Some(2));
+        assert_eq!(call.aria, "wire 2 from check_room to the decoder");
+        assert!(
+            tee.aria
+                .starts_with("wire 5 from the tee to state, what the tee keeps: ")
+        );
+    }
+
     /// **A wire's label is held whole on the left as on the right**
     /// (CodeRabbit on #370): two steps placed at x 0 joined by a wire with
     /// a 32-character label, centred at x 0, widen the board's least x past
@@ -3355,6 +3570,7 @@ mod tests {
         draw_wires(
             &mut board,
             &[WireEnds {
+                number: 5,
                 from: "first_step",
                 to: "second_step",
                 label: Some(&label[..31]),

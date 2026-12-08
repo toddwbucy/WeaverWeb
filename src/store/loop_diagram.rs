@@ -2,7 +2,12 @@
 //! `0060`; the board as the agent's business process, child 3). The
 //! operator draws the loop as steps and wires. A step is a drawn card or
 //! an object (`loop_sketch`, `loop_object`); a **wire** is a record of its
-//! own, so a decision may have two ways out, each labelled. A **removal**
+//! own, so a decision may have two ways out, each labelled, of five kinds
+//! by its ends (the board as the harness, child 3, migration `0063`): a
+//! flow, a call to the decoder's port, a write to state, a read from state
+//! and the tee's wire to state. **Every wire has a number**, the agent's
+//! highest plus one under the agent's drawing lock, never changed and
+//! never reused (`loop_wire_number`). A **removal**
 //! is a recorded act, never a deletion: the thing leaves the board and
 //! stays in the history, and a removed step with code keeps its code. An
 //! **undo** appends the opposite of the person's own last act on the agent.
@@ -39,37 +44,123 @@ pub const TURN_ENDS: &str = "turn-ends";
 /// The most a way out's label is, in bytes.
 pub const LABEL_MOST: usize = 32;
 
-/// **An end as the page says it**: the two ends of a pass in words, a
-/// step by its name.
+/// **The decoder's port on the SPU**: a call's to-end alone, from a step
+/// alone (the board as the harness, child 3), the `decode` ask.
+pub const DECODER: &str = "spu.decoder";
+/// **The tee**: from-end alone, of its one wire, to state.
+pub const TEE: &str = "tee";
+/// **State**: a write's and the tee's to-end, a read's from-end.
+pub const STATE: &str = "state";
+
+/// **Whether an end is a fixed piece's**, the gate's two, the decoder's
+/// port, the tee or state, and so never a step's, whatever a step is named.
+pub fn is_fixed(end: &str) -> bool {
+    matches!(end, TURN_IN | TURN_ENDS | DECODER | TEE | STATE)
+}
+
+/// **An end as the page says it**: the two ends of a pass in words, the
+/// fixed pieces by name, a step by its name.
 pub fn end_said(end: &str) -> &str {
     match end {
         TURN_IN => "turn in",
         TURN_ENDS => "turn ends",
+        DECODER => "the decoder",
+        TEE => "the tee",
+        STATE => "state",
         name => name,
     }
 }
 
-/// **A wire's from-end, checked**: `turn-in` or a step's name by an
-/// object's rule.
-pub fn check_from(end: &str) -> Result<(), String> {
-    if end == TURN_IN {
-        return Ok(());
-    }
-    if end == TURN_ENDS {
-        return Err("A wire leaves from a step or from turn in, never from turn ends.".into());
-    }
-    check_name(end).map_err(|e| e.0)
+/// **The five kinds of wire** (Spec 6.3, the board as the harness), each
+/// following from its two ends and stored in no column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireKind {
+    /// A step to a step, from turn in or to turn ends.
+    Flow,
+    /// A step to the decoder's port: the `decode` ask.
+    Call,
+    /// A step to state: the `write` ask.
+    Write,
+    /// State to a step: the `read` and `recall` asks.
+    Read,
+    /// The tee to state: what the tee keeps.
+    Keeps,
 }
 
-/// **A wire's to-end, checked**: `turn-ends` or a step's name.
+impl WireKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            WireKind::Flow => "a flow",
+            WireKind::Call => "a call",
+            WireKind::Write => "a write",
+            WireKind::Read => "a read",
+            WireKind::Keeps => "what the tee keeps",
+        }
+    }
+}
+
+/// An end naming the SPU itself.
+pub const NOT_THE_SPU: &str =
+    "A wire ends on the decoder's port, spu.decoder, never on the SPU itself.";
+/// An end naming the harness.
+pub const NOT_THE_HARNESS: &str = "The board stands for the harness: no wire ends on it, and its asks are a step's asks with no wire.";
+/// An end naming a dashed port.
+pub const NOT_CALLABLE_YET: &str =
+    "An adapter's port and STE100's are dashed, not callable yet: no wire ends on them.";
+/// An end on the SPU that names no port of it.
+pub const NO_SUCH_PORT: &str = "The SPU's one port a wire ends on is the decoder's, spu.decoder.";
+/// A call not from a step.
+pub const CALL_FROM_A_STEP: &str =
+    "A call goes from a step to the decoder's port, and from nothing else.";
+/// A tee's wire to anything but state.
+pub const TEE_TO_STATE: &str = "The tee's one wire goes to state, and to nothing else.";
+/// A write not from a step.
+pub const WRITE_FROM_A_STEP: &str =
+    "A write goes from a step to state; the tee's wire to state is the only other.";
+/// A read not to a step.
+pub const READ_TO_A_STEP: &str = "A read goes from state to a step, and to nothing else.";
+
+/// **An end no wire takes, whichever side**: the SPU itself, the harness,
+/// a dashed port or another of the SPU's words.
+fn never_an_end(end: &str) -> Option<&'static str> {
+    match end {
+        "spu" => Some(NOT_THE_SPU),
+        "harness" => Some(NOT_THE_HARNESS),
+        "spu.adapter" | "spu.ste100" => Some(NOT_CALLABLE_YET),
+        other if other.starts_with("spu.") && other != DECODER => Some(NO_SUCH_PORT),
+        _ => None,
+    }
+}
+
+/// **A wire's from-end, checked**: `turn-in`, `tee`, `state` or a step's
+/// name by an object's rule.
+pub fn check_from(end: &str) -> Result<(), String> {
+    if let Some(never) = never_an_end(end) {
+        return Err(never.into());
+    }
+    match end {
+        TURN_IN | TEE | STATE => Ok(()),
+        TURN_ENDS => Err("A wire leaves from a step or from turn in, never from turn ends.".into()),
+        DECODER => Err(
+            "A wire ends on the decoder's port and never leaves from it: its answer is the call's."
+                .into(),
+        ),
+        name => check_name(name).map_err(|e| e.0),
+    }
+}
+
+/// **A wire's to-end, checked**: `turn-ends`, `spu.decoder`, `state` or a
+/// step's name.
 pub fn check_to(end: &str) -> Result<(), String> {
-    if end == TURN_ENDS {
-        return Ok(());
+    if let Some(never) = never_an_end(end) {
+        return Err(never.into());
     }
-    if end == TURN_IN {
-        return Err("A wire goes to a step or to turn ends, never to turn in.".into());
+    match end {
+        TURN_ENDS | DECODER | STATE => Ok(()),
+        TURN_IN => Err("A wire goes to a step or to turn ends, never to turn in.".into()),
+        TEE => Err("The tee takes no wire: its one wire leaves it, to state.".into()),
+        name => check_name(name).map_err(|e| e.0),
     }
-    check_name(end).map_err(|e| e.0)
 }
 
 /// **A wire that passes every step by**, turn in straight to turn ends,
@@ -78,18 +169,56 @@ pub fn check_to(end: &str) -> Result<(), String> {
 pub const WIRE_PAST_EVERY_STEP: &str =
     "A wire from turn in straight to turn ends passes every step by; join a step to either.";
 
-/// **A wire's two ends, checked together**: each by its own rule, the two
-/// different, and never turn in straight to turn ends.
-pub fn check_ends(from: &str, to: &str) -> Result<(), String> {
-    check_from(from)?;
-    check_to(to)?;
+/// **A wire's kind, from its two ends**, each already checked on its own
+/// side: a call from a step alone, the tee's wire to state alone, a write
+/// from a step, a read to a step, a flow between steps and the gate's two
+/// ends; any other wire between two fixed pieces refused with its sentence.
+pub fn kind_of(from: &str, to: &str) -> Result<WireKind, String> {
+    let step = |end: &str| !is_fixed(end);
     if from == to {
         return Err(WIRE_TO_ITSELF.to_owned());
     }
     if from == TURN_IN && to == TURN_ENDS {
         return Err(WIRE_PAST_EVERY_STEP.to_owned());
     }
-    Ok(())
+    if to == DECODER {
+        return if step(from) {
+            Ok(WireKind::Call)
+        } else {
+            Err(CALL_FROM_A_STEP.to_owned())
+        };
+    }
+    if from == TEE {
+        return if to == STATE {
+            Ok(WireKind::Keeps)
+        } else {
+            Err(TEE_TO_STATE.to_owned())
+        };
+    }
+    if to == STATE {
+        return if step(from) {
+            Ok(WireKind::Write)
+        } else {
+            Err(WRITE_FROM_A_STEP.to_owned())
+        };
+    }
+    if from == STATE {
+        return if step(to) {
+            Ok(WireKind::Read)
+        } else {
+            Err(READ_TO_A_STEP.to_owned())
+        };
+    }
+    Ok(WireKind::Flow)
+}
+
+/// **A wire's two ends, checked together**: each by its own rule, the two
+/// different, of a kind the ends admit, and never turn in straight to turn
+/// ends.
+pub fn check_ends(from: &str, to: &str) -> Result<WireKind, String> {
+    check_from(from)?;
+    check_to(to)?;
+    kind_of(from, to)
 }
 
 /// A wire's refusal where its two ends are one.
@@ -112,12 +241,18 @@ pub fn check_label(label: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// **A wire's audited action**: its ends and its label.
-pub fn wire_action(from: &str, to: &str, label: Option<&str>) -> String {
-    match label {
-        Some(label) => format!("board wire {from} to {to} ({label})"),
-        None => format!("board wire {from} to {to}"),
+/// **A wire's audited action**: its ends, its label and the wire a changed
+/// end replaces. Its number is taken inside the write, after this record,
+/// so the record names the wire's row, which the number is kept against.
+pub fn wire_action(from: &str, to: &str, label: Option<&str>, replaces: Option<&str>) -> String {
+    let mut action = format!("board wire {from} to {to}");
+    if let Some(label) = label {
+        action.push_str(&format!(" ({label})"));
     }
+    if let Some(old) = replaces {
+        action.push_str(&format!(", replacing {old}"));
+    }
+    action
 }
 
 /// **What a removal names**: a step by its name, a wire by its row.
@@ -153,11 +288,72 @@ pub fn removal_action(act: &str, kind: Kind, target: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wire {
     pub wire_id: String,
+    /// **Its number**, the agent's highest plus one when it was drawn,
+    /// never changed and never reused (`loop_wire_number`).
+    pub number: i32,
+    /// **The number a changed end replaced**, where one made it.
+    pub replaced: Option<i32>,
     pub from: String,
     pub to: String,
     pub label: Option<String>,
     /// The name of the person who drew it.
     pub saved_by: String,
+}
+
+impl Wire {
+    /// **The wire in words**, as Contract lists it: "wire 3, from
+    /// check_room to the decoder".
+    pub fn said(&self) -> String {
+        wire_said(self.number, &self.from, &self.to)
+    }
+}
+
+/// **A numbered wire in words**: "wire N, from" its from end "to" its to
+/// end.
+pub fn wire_said(number: i32, from: &str, to: &str) -> String {
+    format!("wire {number}, from {} to {}", end_said(from), end_said(to))
+}
+
+/// **The class of the drawing locks**, one per agent in the two-key form
+/// (this class, the agent's `hashtext`), a keyspace PostgreSQL keeps apart
+/// from the one-key form the identity exclusion and the listener's locks
+/// take and from the outcome locks' class (`store::commit`).
+pub const DRAWING_LOCK_CLASS: i32 = i32::from_be_bytes(*b"wdrw");
+
+/// **A wire's number, taken in its own transaction**: the agent's drawing
+/// lock first, held to the transaction's end, so two wires added at once
+/// never take one number; then the agent's highest plus one, kept beside
+/// the wire with the number it replaced, if any. Returns the number.
+pub(crate) async fn number_wire(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    agent: &AgentId,
+    wire_id: &str,
+    replaced: Option<i32>,
+) -> anyhow::Result<i32> {
+    lock_drawing(tx, agent).await?;
+    Ok(sqlx::query_scalar(
+        "INSERT INTO loop_wire_number (wire_id, agent_id, number, replaced) \
+         SELECT $1, $2, coalesce(max(number), 0) + 1, $3 FROM loop_wire_number \
+         WHERE agent_id = $2 RETURNING number",
+    )
+    .bind(wire_id)
+    .bind(agent.as_str())
+    .bind(replaced)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// **The agent's drawing lock**, held to the transaction's end.
+pub(crate) async fn lock_drawing(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    agent: &AgentId,
+) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(DRAWING_LOCK_CLASS)
+        .bind(agent.as_str())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// **One act of the drawing's history**: what was done, by whom, when.
@@ -269,6 +465,7 @@ impl Store {
         from: &str,
         to: &str,
         label: Option<&str>,
+        replaces: Option<&str>,
     ) -> anyhow::Result<String> {
         let principal = Principal::Person {
             person_id: person,
@@ -277,7 +474,7 @@ impl Store {
         self.audit_first(
             principal,
             Target::Wire(wire_id),
-            &wire_action(from, to, label),
+            &wire_action(from, to, label, replaces),
         )
         .await
     }
@@ -291,11 +488,11 @@ impl Store {
             .await?)
     }
 
-    /// **Whether both of a wire's ends stand**: a pass's end, or a step
-    /// that stands.
+    /// **Whether both of a wire's ends stand**: a fixed piece's end, or a
+    /// step that stands.
     pub async fn ends_stand(&self, agent: &AgentId, from: &str, to: &str) -> anyhow::Result<bool> {
         for end in [from, to] {
-            if end != TURN_IN && end != TURN_ENDS && !self.step_stands(agent, end).await? {
+            if !is_fixed(end) && !self.step_stands(agent, end).await? {
                 return Ok(false);
             }
         }
@@ -304,8 +501,12 @@ impl Store {
 
     /// **A person's addition of a wire**: in one transaction under the
     /// identity exclusion held shared, the session and the `operator` grant
-    /// re-checked, each end re-checked as standing, then the row inserted,
-    /// its `ok` outcome committed with it.
+    /// re-checked, the agent's drawing lock taken, each end that is a step
+    /// re-checked as standing (a fixed piece's end always stands), then the
+    /// row inserted with its number, the agent's highest plus one, its `ok`
+    /// outcome committed with it. **A changed end** names the wire it
+    /// `replaces`, which must stand: its removal is appended first, and the
+    /// new wire's number names the one it replaced.
     #[allow(clippy::too_many_arguments)]
     pub async fn add_wire(
         &self,
@@ -316,6 +517,7 @@ impl Store {
         from: &str,
         to: &str,
         label: Option<&str>,
+        replaces: Option<&str>,
         first: &str,
     ) -> anyhow::Result<Acted> {
         let mut tx = crate::store::access::shared_hold(self).await?;
@@ -323,8 +525,9 @@ impl Store {
             tx.rollback().await?;
             return Ok(Acted::AuthorityGone);
         }
+        lock_drawing(&mut tx, agent).await?;
         for end in [from, to] {
-            if end == TURN_IN || end == TURN_ENDS {
+            if is_fixed(end) {
                 continue;
             }
             let stands: bool = sqlx::query_scalar(STEP_STANDS)
@@ -337,6 +540,37 @@ impl Store {
                 return Ok(Acted::NotStanding);
             }
         }
+        let replaced = match replaces {
+            None => None,
+            Some(old) => {
+                let stands: bool = sqlx::query_scalar(WIRE_STANDS)
+                    .bind(agent.as_str())
+                    .bind(old)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                if !stands {
+                    tx.rollback().await?;
+                    return Ok(Acted::NotStanding);
+                }
+                sqlx::query(
+                    "INSERT INTO loop_removal (removal_id, agent_id, kind, target, act, acted_by) \
+                     VALUES (weaver_key('br'), $1, 'wire', $2, 'removed', $3)",
+                )
+                .bind(agent.as_str())
+                .bind(old)
+                .bind(person)
+                .execute(&mut *tx)
+                .await?;
+                let number: i32 = sqlx::query_scalar(
+                    "SELECT number FROM loop_wire_number WHERE agent_id = $1 AND wire_id = $2",
+                )
+                .bind(agent.as_str())
+                .bind(old)
+                .fetch_one(&mut *tx)
+                .await?;
+                Some(number)
+            }
+        };
         sqlx::query(
             "INSERT INTO loop_wire (wire_id, agent_id, from_end, to_end, label, saved_by) \
              VALUES ($1, $2, $3, $4, $5, $6)",
@@ -349,15 +583,19 @@ impl Store {
         .bind(person)
         .execute(&mut *tx)
         .await?;
+        number_wire(&mut tx, agent, wire_id, replaced).await?;
         commit_with_outcome(tx, "board wire", self, first).await?;
         Ok(Acted::Done)
     }
 
-    /// **The agent's wires standing**, in the order they were drawn.
+    /// **The agent's wires standing**, in the order they were drawn, each
+    /// with its number.
     pub async fn wires(&self, agent: &AgentId) -> anyhow::Result<Vec<Wire>> {
         let rows = sqlx::query(
-            "SELECT w.wire_id, w.from_end, w.to_end, w.label, p.name AS saved_by \
+            "SELECT w.wire_id, n.number, n.replaced, w.from_end, w.to_end, w.label, \
+                    p.name AS saved_by \
              FROM loop_wire w JOIN person p ON p.person_id = w.saved_by \
+             JOIN loop_wire_number n ON n.wire_id = w.wire_id \
              WHERE w.agent_id = $1 AND coalesce((SELECT r.act FROM loop_removal r \
                WHERE r.agent_id = w.agent_id AND r.kind = 'wire' AND r.target = w.wire_id \
                ORDER BY r.seq DESC LIMIT 1), 'restored') <> 'removed' \
@@ -370,12 +608,33 @@ impl Store {
             .iter()
             .map(|r| Wire {
                 wire_id: r.get("wire_id"),
+                number: r.get("number"),
+                replaced: r.get("replaced"),
                 from: r.get("from_end"),
                 to: r.get("to_end"),
                 label: r.get("label"),
                 saved_by: r.get("saved_by"),
             })
             .collect())
+    }
+
+    /// **The agent's wires removed**, by number: each wire whose latest
+    /// removal act is a removal, its number kept and undrawn.
+    pub async fn removed_wires(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Vec<(i32, String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT n.number, w.from_end, w.to_end FROM loop_wire w \
+             JOIN loop_wire_number n ON n.wire_id = w.wire_id \
+             WHERE w.agent_id = $1 AND (SELECT r.act FROM loop_removal r \
+               WHERE r.agent_id = w.agent_id AND r.kind = 'wire' AND r.target = w.wire_id \
+               ORDER BY r.seq DESC LIMIT 1) = 'removed' \
+             ORDER BY n.number",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// **The steps removed**: each name whose latest removal act is a
@@ -501,17 +760,21 @@ impl Store {
                       l.name || ' to ' || l.x || ',' || l.y, \
                       l.placed_by, l.placed_at FROM loop_place l WHERE l.agent_id = $1 \
                UNION ALL \
-               SELECT w.wire_id, 'wired ' || \
-                      CASE w.from_end WHEN 'turn-in' THEN 'turn in' ELSE w.from_end END || ' to ' || \
-                      CASE w.to_end WHEN 'turn-ends' THEN 'turn ends' ELSE w.to_end END || \
-                      coalesce(' (' || w.label || ')', ''), \
-                      w.saved_by, w.saved_at FROM loop_wire w WHERE w.agent_id = $1 \
+               SELECT w.wire_id, 'wired wire ' || n.number || ', ' || \
+                      CASE w.from_end WHEN 'turn-in' THEN 'turn in' WHEN 'tee' THEN 'the tee' ELSE w.from_end END || ' to ' || \
+                      CASE w.to_end WHEN 'turn-ends' THEN 'turn ends' WHEN 'spu.decoder' THEN 'the decoder' ELSE w.to_end END || \
+                      coalesce(' (' || w.label || ')', '') || \
+                      coalesce(', replacing wire ' || n.replaced, ''), \
+                      w.saved_by, w.saved_at FROM loop_wire w \
+                      JOIN loop_wire_number n ON n.wire_id = w.wire_id WHERE w.agent_id = $1 \
                UNION ALL \
                SELECT r.removal_id, r.act || ' ' || r.kind || ' ' || \
                       CASE WHEN r.kind = 'wire' THEN coalesce((SELECT \
-                        CASE w.from_end WHEN 'turn-in' THEN 'turn in' ELSE w.from_end END || ' to ' || \
-                        CASE w.to_end WHEN 'turn-ends' THEN 'turn ends' ELSE w.to_end END \
-                        FROM loop_wire w WHERE w.wire_id = r.target), r.target) ELSE r.target END, \
+                        n.number || ', ' || \
+                        CASE w.from_end WHEN 'turn-in' THEN 'turn in' WHEN 'tee' THEN 'the tee' ELSE w.from_end END || ' to ' || \
+                        CASE w.to_end WHEN 'turn-ends' THEN 'turn ends' WHEN 'spu.decoder' THEN 'the decoder' ELSE w.to_end END \
+                        FROM loop_wire w JOIN loop_wire_number n ON n.wire_id = w.wire_id \
+                        WHERE w.wire_id = r.target), r.target) ELSE r.target END, \
                       r.acted_by, r.acted_at FROM loop_removal r WHERE r.agent_id = $1 \
              ) a JOIN person p ON p.person_id = a.person \
              ORDER BY a.at DESC LIMIT $2",
@@ -783,8 +1046,12 @@ mod tests {
         assert_eq!(end_said(TURN_ENDS), "turn ends");
         assert_eq!(end_said("put_turn"), "put_turn");
         assert_eq!(
-            wire_action("put_turn", TURN_ENDS, Some("yes")),
+            wire_action("put_turn", TURN_ENDS, Some("yes"), None),
             "board wire put_turn to turn-ends (yes)"
+        );
+        assert_eq!(
+            wire_action("put_turn", DECODER, None, Some("bw-0000000000000001")),
+            "board wire put_turn to spu.decoder, replacing bw-0000000000000001"
         );
         assert_eq!(
             removal_action("removed", Kind::Wire, "bw-0000000000000001"),

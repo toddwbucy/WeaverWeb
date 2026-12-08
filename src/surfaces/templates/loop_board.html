@@ -96,13 +96,17 @@
 {%- endif %}
 </a>
 {%- endfor %}
-{#- **The saved wires** (child 4): each a line from its from end to its to
-    end, an arrow at the to end, its way out's label at its middle; a step
-    a wire names is drawn with its wires, no longer its card's lines. -#}
+{#- **The saved wires** (child 4; the board as the harness, child 3):
+    each a line from its from end to its to end, an arrow at the to end,
+    its number at its start with its way out's label beside it, and the
+    tee's wire saying what it keeps; a step a wire names is drawn with its
+    wires, no longer its card's lines. -#}
 {%- for w in board.wires %}
 {%- if let Some(href) = w.href %}<a class="wire{% if w.selected %} selected{% endif %}" href="{{ href }}" aria-label="{{ w.aria }}: select it for its Contract card"><title>{{ w.aria }}</title>{% endif %}
 <g class="wire" role="img" aria-label="{{ w.aria }}"><path class="wire" d="{{ w.d }}" marker-end="url(#arrow)"/>
-{%- if !w.label.is_empty() %}<text class="id" x="{{ w.label_x }}" y="{{ w.label_y }}" text-anchor="middle">{{ w.label }}</text>{% endif %}</g>
+{%- if let Some(n) = w.number %}<text class="id wire-number" x="{{ w.number_x }}" y="{{ w.number_y }}" text-anchor="middle">{{ n }}</text>{% endif %}
+{%- if !w.label.is_empty() %}<text class="id" x="{{ w.label_x }}" y="{{ w.label_y }}" text-anchor="middle">{{ w.label }}</text>{% endif %}
+{%- if !w.keeps.is_empty() %}<text class="id dim" x="{{ w.keeps_x }}" y="{{ w.keeps_y }}" text-anchor="middle">{{ w.keeps }}</text>{% endif %}</g>
 {%- if w.href.is_some() %}</a>{% endif %}
 {%- endfor %}
 {#- **The chain note** on each decision drawn with two ways out (child 5):

@@ -386,6 +386,11 @@
   {%- endif %}
   {%- if let Some(pp) = part_panel %}
   {%- call part_card(pp) %}
+  {#- **The tee's one wire** (the board as the harness, child 3), drawn
+      from its card where none stands, for an operator. -#}
+  {%- if tee_wire %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="row" id="tee-wire"><input type="hidden" name="from" value="tee"><input type="hidden" name="to" value="state"><input type="hidden" name="label" value=""><button type="submit" class="verb">Draw the tee's wire to state</button></form>
+  {%- endif %}
   {%- else if let Some(p) = panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>
@@ -449,10 +454,16 @@
       crosses and the contracts behind that. -#}
   {%- else if let Some(wc) = wire_panel %}
   <details class="loop-box" open id="contract">
-    <summary>Contract <span class="pill">wire</span></summary>
+    <summary>Contract <span class="pill">wire {{ wc.number }}</span></summary>
     <div class="body">
-      <p><span class="mono">{{ wc.from }} to {{ wc.to }}</span>{% if !wc.label.is_empty() %} <span class="pill">{{ wc.label }}</span>{% endif %} <span class="note read">drawn by {{ wc.by }}</span></p>
+      <p><span class="mono">wire {{ wc.number }}, from {{ wc.from }} to {{ wc.to }}</span>{% if !wc.label.is_empty() %} <span class="pill">{{ wc.label }}</span>{% endif %} <span class="note read">drawn by {{ wc.by }}</span></p>
+      {%- if let Some(r) = wc.replaced %}
+      <p class="note read">It replaced wire {{ r }}, whose end changed.</p>
+      {%- endif %}
       <p class="status">{{ wc.crosses }}</p>
+      {%- if !wc.keeps.is_empty() %}
+      <p class="mono">{{ wc.keeps }}</p>
+      {%- endif %}
       {%- for c in wc.contracts %}
       <dl class="facts">
         {%- for (what, value) in c %}
@@ -460,6 +471,18 @@
         {%- endfor %}
       </dl>
       {%- endfor %}
+      {#- **A changed end** (the board as the harness, child 3): the wire's
+          removal and a new wire with a new number, which names this one. -#}
+      {%- if let Some(c) = wire_change %}
+      <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="field">
+        <input type="hidden" name="replaces" value="{{ c.wire_id }}">
+        <label>From <select name="from">{% for (v, said) in c.from %}<option value="{{ v }}"{% if *v == c.at_from %} selected{% endif %}>{{ said }}</option>{% endfor %}</select></label>
+        <label>To <select name="to">{% for (v, said) in c.to %}<option value="{{ v }}"{% if *v == c.at_to %} selected{% endif %}>{{ said }}</option>{% endfor %}</select></label>
+        <label>Its way out's label, for a decision, or none <input type="text" name="label" value="{{ c.label }}" maxlength="32" spellcheck="false" autocomplete="off"></label>
+        <p class="note read">A changed end removes wire {{ c.number }} and draws a new wire with a new number.</p>
+        <div class="row"><button type="submit" class="verb">Change its ends</button></div>
+      </form>
+      {%- endif %}
     </div>
   </details>
   {%- else if picked_any %}
@@ -506,8 +529,16 @@
     {%- else %}
     <ul>
     {%- for x in w.wires %}
-      <li><a class="mono" href="{{ x.href }}">{{ x.from }} to {{ x.to }}</a>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
+      <li><a class="mono" href="{{ x.href }}">{{ x.said }}</a>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
       {%- if w.operator %}<form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="wire"><input type="hidden" name="target" value="{{ x.wire_id }}"><button type="submit" class="verb">Remove the wire</button></form>{% endif %}</li>
+    {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- if !w.removed_wires.is_empty() %}
+    <p class="note read">Removed, each number kept and undrawn:</p>
+    <ul>
+    {%- for r in w.removed_wires %}
+      <li class="mono">{{ r }}</li>
     {%- endfor %}
     </ul>
     {%- endif %}
@@ -518,7 +549,12 @@
       <label>Its way out's label, for a decision, or none <input type="text" name="label" maxlength="32" spellcheck="false" autocomplete="off"></label>
       <div class="row"><button type="submit" class="verb">Add the wire</button></div>
     </form>
-    <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="row"><input type="hidden" name="from" value="{{ w.turn_in }}"><input type="hidden" name="to" value="{{ w.name }}"><input type="hidden" name="label" value=""><button type="submit" class="verb">Wire turn in to {{ w.name }}</button></form>
+    <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="field">
+      <input type="hidden" name="to" value="{{ w.name }}">
+      <label>A wire to {{ w.name }} from <select name="from">{% for (v, said) in w.from %}<option value="{{ v }}">{{ said }}</option>{% endfor %}</select></label>
+      <input type="hidden" name="label" value="">
+      <div class="row"><button type="submit" class="verb">Wire it to {{ w.name }}</button></div>
+    </form>
     <form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="step"><input type="hidden" name="target" value="{{ w.name }}"><button type="submit" class="verb">Remove this step</button></form>
     {%- endif %}
     </div>

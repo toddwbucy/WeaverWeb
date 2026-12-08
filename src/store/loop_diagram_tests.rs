@@ -1,4 +1,5 @@
-//! conforms: web-a-wire-joins-two-standing-ends-of-the-drawing
+//! conforms: web-a-wire-joins-the-ends-its-kind-admits
+//! conforms: web-every-wire-has-a-number-never-reused
 //! conforms: web-a-removal-is-a-recorded-act-never-a-deletion
 //! conforms: web-an-undo-reverses-the-persons-own-last-act
 //!
@@ -32,12 +33,14 @@ pub(crate) async fn wire(
 ) -> (String, Acted) {
     let wire_id = s.mint_key("bw").await.unwrap();
     let first = s
-        .wire_first(person, &wire_id, from, to, label)
+        .wire_first(person, &wire_id, from, to, label, None)
         .await
         .unwrap();
     let session = session_of(s, person).await;
     let acted = s
-        .add_wire(session, person, agent, &wire_id, from, to, label, &first)
+        .add_wire(
+            session, person, agent, &wire_id, from, to, label, None, &first,
+        )
         .await
         .unwrap();
     if acted != Acted::Done {
@@ -321,7 +324,9 @@ async fn the_drawings_records_are_never_changed_or_removed() {
     for statement in [
         "UPDATE loop_wire SET label = 'x'",
         "DELETE FROM loop_wire",
-        "TRUNCATE loop_wire",
+        // With its numbers (`0063`), which name its rows: a truncate of
+        // the wires alone is refused first by that reference.
+        "TRUNCATE loop_wire, loop_wire_number",
         "UPDATE loop_removal SET act = 'restored'",
         "DELETE FROM loop_removal",
         "TRUNCATE loop_removal",
@@ -364,4 +369,246 @@ async fn each_drawing_write_rechecks_the_operator_grant() {
     assert_eq!(undo(&s, &o.bea, &karl).await, Some(Undone::AuthorityGone));
     assert!(wires_of(&s, &karl).await.is_empty());
     assert!(s.removed_steps(&karl).await.unwrap().is_empty());
+}
+
+/// A wire's change of ends as the surface makes it: the wire it replaces
+/// named in the first record and in the write.
+async fn change(
+    s: &Store,
+    person: &str,
+    agent: &AgentId,
+    replaces: &str,
+    from: &str,
+    to: &str,
+) -> (String, Acted) {
+    let wire_id = s.mint_key("bw").await.unwrap();
+    let first = s
+        .wire_first(person, &wire_id, from, to, None, Some(replaces))
+        .await
+        .unwrap();
+    let session = session_of(s, person).await;
+    let acted = s
+        .add_wire(
+            session,
+            person,
+            agent,
+            &wire_id,
+            from,
+            to,
+            None,
+            Some(replaces),
+            &first,
+        )
+        .await
+        .unwrap();
+    if acted != Acted::Done {
+        let _ = s.audit_outcome(&first, false).await;
+    }
+    (wire_id, acted)
+}
+
+/// Each wire standing, as its number and the number it replaced.
+async fn numbers_of(s: &Store, agent: &AgentId) -> Vec<(i32, Option<i32>)> {
+    s.wires(agent)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|w| (w.number, w.replaced))
+        .collect()
+}
+
+/// **A wire joins the ends its kind admits** (Spec 6.3, the board as the
+/// harness, child 3): a call from a step to the decoder's port, a write
+/// from a step to state, a read from state to a step and the tee's wire to
+/// state are kept, a fixed piece's end standing whatever the drawing; a
+/// call to a step no row bears is refused as not standing.
+///
+/// Perturbation: check a fixed piece's end as a step, and the call to the
+/// decoder's port is refused as not standing.
+#[tokio::test]
+async fn a_wire_joins_the_ends_its_kind_admits() {
+    use crate::store::loop_diagram::{DECODER, STATE, TEE};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    for (from, to) in [
+        ("check_room", DECODER),
+        ("check_room", STATE),
+        (STATE, "check_room"),
+        (TEE, STATE),
+    ] {
+        assert_eq!(
+            wire(&s, &o.bea, &karl, from, to, None).await.1,
+            Acted::Done,
+            "{from} to {to}"
+        );
+    }
+    assert_eq!(
+        wire(&s, &o.bea, &karl, STATE, "nothing_here", None).await.1,
+        Acted::NotStanding
+    );
+    let ends: Vec<(String, String)> = wires_of(&s, &karl)
+        .await
+        .into_iter()
+        .map(|(f, t, _)| (f, t))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            ("check_room".into(), DECODER.into()),
+            ("check_room".into(), STATE.into()),
+            (STATE.into(), "check_room".into()),
+            (TEE.into(), STATE.into()),
+        ]
+    );
+}
+
+/// **Every wire has a number, never changed and never reused** (Spec 6.3,
+/// the board as the harness, child 3): numbers run 1, 2, 3 per agent, each
+/// agent its own; a removed wire keeps its number, undrawn and listed as
+/// removed; an undo of the removal brings the same wire with the same
+/// number; a changed end removes the old wire and draws a new one with a
+/// new number naming the one it replaced, and its two undos walk it back;
+/// the next wire takes the next number, never a freed one; the numbers'
+/// table refuses an update, a delete and a truncate.
+///
+/// Perturbations: take the agent's count of standing wires plus one, and
+/// the wire after the removal takes a number already held; write the
+/// replaced number as none, and the changed end names no wire.
+#[tokio::test]
+async fn every_wire_has_a_number_never_reused() {
+    use crate::store::loop_diagram::{DECODER, STATE};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
+    let (w1, _) = wire(&s, &o.bea, &karl, TURN_IN, "check_room", None).await;
+    let (w2, _) = wire(&s, &o.bea, &karl, "check_room", "put_turn", None).await;
+    let (w3, _) = wire(&s, &o.bea, &karl, "put_turn", TURN_ENDS, None).await;
+    assert_eq!(
+        numbers_of(&s, &karl).await,
+        [(1, None), (2, None), (3, None)]
+    );
+
+    assert_eq!(
+        remove(&s, &o.bea, &karl, Kind::Wire, &w2).await,
+        Acted::Done
+    );
+    assert_eq!(numbers_of(&s, &karl).await, [(1, None), (3, None)]);
+    assert_eq!(
+        s.removed_wires(&karl).await.unwrap(),
+        [(2, "check_room".into(), "put_turn".into())]
+    );
+    assert_eq!(undo(&s, &o.bea, &karl).await, Some(Undone::Done));
+    assert_eq!(
+        numbers_of(&s, &karl).await,
+        [(1, None), (2, None), (3, None)],
+        "the undo brings the same wire back with its number"
+    );
+    assert!(s.removed_wires(&karl).await.unwrap().is_empty());
+
+    let (w4, acted) = change(&s, &o.bea, &karl, &w3, "put_turn", DECODER).await;
+    assert_eq!(acted, Acted::Done);
+    assert_eq!(
+        numbers_of(&s, &karl).await,
+        [(1, None), (2, None), (4, Some(3))]
+    );
+    let changed = s
+        .wires(&karl)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|w| w.wire_id == w4)
+        .unwrap();
+    assert_eq!(changed.said(), "wire 4, from put_turn to the decoder");
+    assert_eq!(
+        change(&s, &o.bea, &karl, &w3, "put_turn", STATE).await.1,
+        Acted::NotStanding,
+        "a removed wire is no wire to replace"
+    );
+    assert_eq!(undo(&s, &o.bea, &karl).await, Some(Undone::Done));
+    assert_eq!(undo(&s, &o.bea, &karl).await, Some(Undone::Done));
+    assert_eq!(
+        numbers_of(&s, &karl).await,
+        [(1, None), (2, None), (3, None)],
+        "two undos walk the change back"
+    );
+    let (_, _) = wire(&s, &o.bea, &karl, "check_room", STATE, None).await;
+    assert_eq!(
+        numbers_of(&s, &karl).await,
+        [(1, None), (2, None), (3, None), (5, None)],
+        "the next number, never a freed one"
+    );
+
+    for refused in [
+        "UPDATE loop_wire_number SET number = 9 WHERE wire_id = $1",
+        "DELETE FROM loop_wire_number WHERE wire_id = $1",
+    ] {
+        let e = sqlx::query(refused)
+            .bind(&w1)
+            .execute(&s.pool)
+            .await
+            .expect_err(refused);
+        assert!(e.to_string().contains("append-only"), "{e}");
+    }
+    let e = sqlx::query("TRUNCATE loop_wire_number")
+        .execute(&s.pool)
+        .await
+        .expect_err("truncate");
+    assert!(e.to_string().contains("append-only"), "{e}");
+}
+
+/// **Two wires added at once never take one number** (Spec 6.3): sixteen
+/// wires added together each land, their numbers 1 to 16, each once.
+///
+/// Perturbation: drop the drawing lock, and two of the additions read one
+/// highest and the second's number is refused by the table's uniqueness.
+#[tokio::test]
+async fn two_wires_added_at_once_take_two_numbers() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
+    let session = session_of(&s, &o.bea).await;
+    let mut adds = Vec::new();
+    for _ in 0..16 {
+        let wire_id = s.mint_key("bw").await.unwrap();
+        let first = s
+            .wire_first(&o.bea, &wire_id, TURN_IN, "check_room", None, None)
+            .await
+            .unwrap();
+        adds.push((wire_id, first));
+    }
+    let added = futures::future::join_all(adds.iter().map(|(wire_id, first)| {
+        s.add_wire(
+            session,
+            &o.bea,
+            &karl,
+            wire_id,
+            TURN_IN,
+            "check_room",
+            None,
+            None,
+            first,
+        )
+    }))
+    .await;
+    for a in &added {
+        assert!(matches!(a, Ok(Acted::Done)), "{a:?}");
+    }
+    let mut numbers: Vec<i32> = numbers_of(&s, &karl)
+        .await
+        .into_iter()
+        .map(|n| n.0)
+        .collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, (1..=16).collect::<Vec<_>>());
 }

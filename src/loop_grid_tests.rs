@@ -1881,7 +1881,7 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
     let link = format!("/agents/{}/loop?wire={inside}#board", o.karl);
     assert!(
         page.contains(&format!(
-            "<a class=\"mono\" href=\"{link}\">put to reply</a>"
+            "<a class=\"mono\" href=\"{link}\">wire 1, from put to reply</a>"
         )),
         "{page}"
     );

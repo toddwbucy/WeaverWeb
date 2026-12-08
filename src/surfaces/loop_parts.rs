@@ -38,10 +38,8 @@ pub fn part_said(part: &str) -> &'static str {
         "gate" => "the gate",
         "harness" => "the harness",
         "spu" => "the SPU",
-        "residency" => "the SPU's residency",
         "decoder" => "the SPU's decoder port",
         "adapter" => "an adapter's port on the SPU",
-        "classify" => "the SPU's classify",
         "ste100" => "the SPU's STE100 port",
         "state" => "the state member",
         "tee" => "the tee",
@@ -200,14 +198,9 @@ pub const SPU_IS_FROM: &str = "WeaverAgent's weaver-spu crate at 28631568, in wo
 pub const SEAM_UNKNOWN: &str = "Weaver Web cannot know it: admin's show names no seams and no contract versions, and no door carries them to this server.";
 /// Where that is said from.
 pub const SEAM_UNKNOWN_FROM: &str = "not read: no door carries it";
-/// What residency does.
-pub const RESIDENCY_DOES: &str = "admits the model and releases it, on the SPU's organ channel";
 /// What the decoder does.
 pub const DECODER_DOES: &str =
     "generates: the loop's decode and flush asks are answered through it, by the harness";
-/// Whether the loop may ask classify.
-pub const CLASSIFY_ASKED: &str =
-    "no: classify and score are the harness's own, and an ask naming one is a break";
 /// Where that is read from.
 pub const CLASSIFY_ASKED_FROM: &str = "weaver-harness-loop-contract section 2.3, the copy carried";
 /// **Whether STE100 runs**: nothing launches it today.
@@ -300,30 +293,6 @@ pub fn spu_panel(record: &[(&'static str, String)], record_said: &str) -> PartPa
         vec![
             fact("what it is", SPU_IS, SPU_IS_FROM),
             model,
-            seam_unknown(),
-        ],
-        None,
-    )
-}
-
-/// **The residency connector's panel.**
-pub fn residency_panel() -> PartPanel {
-    PartPanel::of(
-        "residency",
-        vec![
-            fact("what it does", RESIDENCY_DOES, SPU_IS_FROM),
-            seam_unknown(),
-        ],
-        None,
-    )
-}
-
-/// **The classify connector's panel**: the harness's own.
-pub fn classify_panel() -> PartPanel {
-    PartPanel::of(
-        "classify",
-        vec![
-            fact("may the loop ask it", CLASSIFY_ASKED, CLASSIFY_ASKED_FROM),
             seam_unknown(),
         ],
         None,
@@ -680,8 +649,7 @@ mod tests {
     }
 
     /// **The SPU's panel says its seams are unknown** (Spec 6.3; CodeRabbit
-    /// on #370), with the model read and without it, as the residency and
-    /// classify connectors' panels do.
+    /// on #370), with the model read and without it.
     ///
     /// Perturbation: leave the seams out of the SPU's facts, and both
     /// readings are red.
@@ -697,9 +665,6 @@ mod tests {
             assert!(!seam.known);
             assert_eq!(seam.from, SEAM_UNKNOWN_FROM);
             assert!(panel.facts.iter().any(|f| f.what == "the model"));
-        }
-        for panel in [residency_panel(), classify_panel()] {
-            assert!(panel.facts.iter().any(|f| f.value == SEAM_UNKNOWN));
         }
     }
 

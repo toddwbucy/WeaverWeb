@@ -89,8 +89,8 @@ async fn a_saved_wire_is_drawn_and_a_removed_one_is_not() {
     let board = board_of(&page);
     assert_eq!(board.matches("<path class=\"wire\"").count(), 2, "{board}");
     for mark in [
-        "aria-label=\"a wire from turn in to check_room\"",
-        "aria-label=\"a wire from check_room to put_turn, its way out yes\"",
+        "aria-label=\"wire 1 from turn in to check_room\"",
+        "aria-label=\"wire 2 from check_room to put_turn, its way out yes\"",
         ">yes</text>",
         &format!(">{WIRED_SAID}</text>"),
         "no code yet, its wires drawn\"",

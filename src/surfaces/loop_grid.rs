@@ -90,7 +90,7 @@ use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::store::Store;
-use crate::store::loop_diagram::end_said;
+use crate::store::loop_diagram::{STATE, TEE, end_said};
 use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
@@ -100,6 +100,7 @@ use crate::surfaces::loop_board::{
     symbol_said, wire_href,
 };
 use crate::surfaces::loop_details;
+use crate::surfaces::loop_diagram::FROM_TURN_IN;
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
 use crate::surfaces::loop_template;
@@ -527,6 +528,11 @@ struct GridPage {
     step_card: Option<(String, StepCard)>,
     /// **The selected wire's Contract card** (child 6).
     wire_panel: Option<WireCard>,
+    /// **The selected wire's ends changed** (child 3), an operator's form.
+    wire_change: Option<WireChange>,
+    /// **The tee's wire to state drawn** from its card (child 3), where
+    /// none stands, for an operator.
+    tee_wire: bool,
     /// **The drawing's latest acts**, what, by whom and when, newest first.
     history: Vec<(String, String, String)>,
     /// Whether the person may undo: a person holding `operator`.
@@ -536,6 +542,8 @@ struct GridPage {
 /// **The drawing's records as the page reads them** (child 3).
 struct Drawing {
     wires: Vec<crate::store::loop_diagram::Wire>,
+    /// Each wire removed, its number and its ends (child 3).
+    removed_wires: Vec<(i32, String, String)>,
     removed: Vec<String>,
     history: Vec<crate::store::loop_diagram::Act>,
     /// **Claude Code's standing proposal** (child 7), drawn as its own
@@ -607,9 +615,25 @@ struct Wiring {
     name: String,
     removed: bool,
     wires: Vec<WireRow>,
+    /// **Its wires removed**, each by its number, kept and undrawn (the
+    /// board as the harness, child 3).
+    removed_wires: Vec<String>,
     to: Vec<(String, String)>,
-    turn_in: &'static str,
+    /// The ends a wire to it may come from: turn in, state, a step.
+    from: Vec<(String, String)>,
     operator: bool,
+}
+
+/// **A changed end's form** (child 3): the wire it replaces, the ends it
+/// may take, its ends and label as they stand.
+struct WireChange {
+    wire_id: String,
+    number: i32,
+    from: Vec<(String, String)>,
+    to: Vec<(String, String)>,
+    at_from: String,
+    at_to: String,
+    label: String,
 }
 
 /// One wire at a selected step, as Contract lists it.
@@ -617,8 +641,8 @@ struct WireRow {
     /// Its selection, a plain link (child 6).
     href: String,
     wire_id: String,
-    from: String,
-    to: String,
+    /// "wire 3, from check_room to the decoder" (child 3).
+    said: String,
     label: String,
     by: String,
 }
@@ -892,6 +916,7 @@ pub(crate) async fn page(
         // acts.
         let drawing = Drawing {
             wires: store.wires(&id).await?,
+            removed_wires: store.removed_wires(&id).await?,
             removed: store.removed_steps(&id).await?,
             history: store.history(&id, HISTORY_MOST).await?,
             proposal: store.standing_proposal(&id).await?,
@@ -1096,6 +1121,7 @@ pub(crate) async fn page(
         .iter()
         .filter(|w| !removed(&w.from) && !removed(&w.to))
         .map(|w| WireEnds {
+            number: w.number,
             from: &w.from,
             to: &w.to,
             label: w.label.as_deref(),
@@ -1311,14 +1337,19 @@ pub(crate) async fn page(
             .map(|w| WireRow {
                 href: wire_href(&pick_href, &w.wire_id),
                 wire_id: w.wire_id.clone(),
-                from: end_said(&w.from).to_owned(),
-                to: end_said(&w.to).to_owned(),
+                said: w.said(),
                 label: w.label.clone().unwrap_or_default(),
                 by: w.saved_by.clone(),
             })
             .collect(),
+        removed_wires: drawing
+            .removed_wires
+            .iter()
+            .filter(|(_, from, to)| from == name || to == name)
+            .map(|(n, from, to)| crate::store::loop_diagram::wire_said(*n, from, to))
+            .collect(),
         to: super::loop_diagram::to_ends(standing.iter().copied().filter(|n| *n != name)),
-        turn_in: super::loop_diagram::FROM_TURN_IN,
+        from: super::loop_diagram::from_ends(standing.iter().copied().filter(|n| *n != name)),
         operator,
     });
     let history: Vec<(String, String, String)> = drawing
@@ -1408,14 +1439,40 @@ pub(crate) async fn page(
     // **The selected wire's Contract card** (child 6): where it crosses
     // and the contracts behind that; a `bw-` identity no standing wire of
     // the agent bears selects nothing.
-    let wire_panel = wire_sel.and_then(|sel| {
+    let wire_picked = wire_sel.and_then(|sel| {
         drawing
             .wires
             .iter()
             .filter(|w| !removed(&w.from) && !removed(&w.to))
             .find(|w| w.wire_id == sel)
-            .map(|w| step_contracts::wire_card(&w.from, &w.to, w.label.as_deref(), &w.saved_by))
     });
+    let wire_panel = wire_picked.map(|w| step_contracts::wire_card(w, &board.tee_keeps));
+    // **A changed end** (the board as the harness, child 3): the selected
+    // wire's removal and a new wire with a new number, which names the one
+    // it replaced; a plain form for a person holding `operator` alone.
+    let wire_change = wire_picked.filter(|_| operator).map(|w| {
+        let others = || standing.iter().copied();
+        let mut from = vec![
+            (FROM_TURN_IN.to_owned(), end_said(FROM_TURN_IN).to_owned()),
+            (TEE.to_owned(), end_said(TEE).to_owned()),
+            (STATE.to_owned(), end_said(STATE).to_owned()),
+        ];
+        from.extend(others().map(|n| (n.to_owned(), n.to_owned())));
+        WireChange {
+            wire_id: w.wire_id.clone(),
+            number: w.number,
+            from,
+            to: super::loop_diagram::to_ends(others()),
+            at_from: w.from.clone(),
+            at_to: w.to.clone(),
+            label: w.label.clone().unwrap_or_default(),
+        }
+    });
+    // **The tee's wire to state** (child 3), drawn from the tee's card
+    // where none stands, for a person holding `operator` alone.
+    let tee_wire = operator
+        && part == Some("tee")
+        && !drawing.wires.iter().any(|w| w.from == TEE && w.to == STATE);
     let panel_said = match (selected, &panel, &sketch_panel, wire_sel, &wire_panel) {
         (Some(_), None, None, _, _) | (_, _, _, Some(_), None) => PANEL_NOT_ON_BOARD,
         _ => PANEL_NONE,
@@ -1437,11 +1494,8 @@ pub(crate) async fn page(
                 None => ("not read", "the register row names no gate plane"),
             }))
         }
-        Some("harness") => Some(loop_parts::harness_panel(&row)),
         Some("spu") => Some(loop_parts::spu_panel(&record, record_said)),
-        Some("residency") => Some(loop_parts::residency_panel()),
         Some("decoder") => Some(loop_parts::decoder_panel(&record, record_said, &row)),
-        Some("classify") => Some(loop_parts::classify_panel()),
         Some("ste100") => Some(loop_parts::ste100_panel()),
         Some("adapter") => Some(loop_parts::adapter_panel()),
         Some("state") => Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX)),
@@ -1631,6 +1685,8 @@ pub(crate) async fn page(
         wiring,
         step_card,
         wire_panel,
+        wire_change,
+        tee_wire,
         history,
         undo: operator,
     };

@@ -464,6 +464,9 @@ svg.flow .tee, .loop-piece .tee { fill: var(--inset); stroke: var(--fg); stroke-
    small ring where a drag starts a wire; the end a keyboard connection would join, and the cursor a
    keyboard placement moves, drawn in the focus ring. */
 svg.flow path.wire { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+/* **A wire's number at its start** (the board as the harness, child 3): never changed and never
+   reused, so a person names a wire by it; bold, so it stands apart from the way out's label beside it. */
+svg.flow .wire text.wire-number { font-weight: 700; }
 /* A wire is a link to its Contract card (child 6): a wider stroke takes the
    pointer, and the selected one is ringed. */
 svg.flow a.wire path.wire { stroke-width: 2.5; cursor: pointer; }

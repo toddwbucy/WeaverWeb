@@ -35,6 +35,9 @@ pub mod key;
 pub mod loop_assembly;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod loop_assembly_tests;
+pub mod loop_diagram;
+#[cfg(all(test, feature = "passkeys"))]
+pub(crate) mod loop_diagram_tests;
 pub mod loop_install;
 pub mod loop_object;
 #[cfg(all(test, feature = "passkeys"))]

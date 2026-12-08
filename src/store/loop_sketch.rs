@@ -99,7 +99,8 @@ impl Store {
 
     /// **The agent's drawn cards at their heads**, each name's latest
     /// version, by name, leaving out every name an object version of the
-    /// agent bears.
+    /// agent bears and every step removed (migration `0060`), whose latest
+    /// removal act is a removal.
     pub async fn sketch_heads(&self, agent: &AgentId) -> anyhow::Result<Vec<Sketch>> {
         let rows = sqlx::query(
             "SELECT DISTINCT ON (s.name) s.sketch_id, s.name, s.version, s.card, s.card_sha256, \
@@ -107,6 +108,9 @@ impl Store {
              FROM loop_sketch s JOIN person p ON p.person_id = s.saved_by \
              WHERE s.agent_id = $1 AND NOT EXISTS ( \
                SELECT 1 FROM loop_object o WHERE o.agent_id = s.agent_id AND o.name = s.name) \
+             AND coalesce((SELECT r.act FROM loop_removal r WHERE r.agent_id = s.agent_id \
+               AND r.kind = 'step' AND r.target = s.name ORDER BY r.seq DESC LIMIT 1), \
+               'restored') <> 'removed' \
              ORDER BY s.name, s.version DESC",
         )
         .bind(agent.as_str())

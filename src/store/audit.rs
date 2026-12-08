@@ -148,6 +148,15 @@ pub enum Target<'a> {
     /// A move on the Loop page's board, by its row's own identity (`bp-`),
     /// for the move (Spec 6.3, migration `0050`).
     Place(&'a str),
+    /// A wire of the loop's drawing, by its row's own identity (`bw-`),
+    /// for its addition (Spec 6.3, migration `0059`).
+    Wire(&'a str),
+    /// A removal or restore on the loop's drawing, by its row's own
+    /// identity (`br-`) (Spec 6.3, migration `0060`).
+    Removal(&'a str),
+    /// An undo on the loop's drawing, by its row's own identity (`bu-`)
+    /// (Spec 6.3, migration `0060`).
+    Undo(&'a str),
     /// A turn of an agent's conversation with Claude Code, by its own
     /// identity (`ct-`), for the server's follow of it (Spec 2.16,
     /// migration `0052`).
@@ -180,6 +189,9 @@ impl Target<'_> {
             Target::Object(_) => "object",
             Target::Sketch(_) => "sketch",
             Target::Place(_) => "place",
+            Target::Wire(_) => "wire",
+            Target::Removal(_) => "removal",
+            Target::Undo(_) => "undo",
             Target::Turn(_) => "turn",
             Target::AppPrompt => "app_prompt",
             Target::ClaudeMode => "claude_mode",
@@ -206,6 +218,9 @@ impl Target<'_> {
             | Target::Object(id)
             | Target::Sketch(id)
             | Target::Place(id)
+            | Target::Wire(id)
+            | Target::Removal(id)
+            | Target::Undo(id)
             | Target::Turn(id) => Some(id),
         }
     }

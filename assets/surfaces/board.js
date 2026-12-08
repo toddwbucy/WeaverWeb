@@ -358,13 +358,32 @@ if (svg) {
   // form together, so a drawn card's next version never stands under
   // another's panel; the Claude column's chip and its tabs' links, so a
   // send is about the object selected (act J3, child 3), the step's turn
-  // standing on its Contract card inside the panel; and each object's
-  // marks.
+  // standing on its Contract card inside the panel; Details, what is set
+  // on the selection (the operator's walk 3 of 2026-12-08); and each
+  // object's marks.
   const take = (page) => {
     const picked = page.getElementById("picked");
     const here = document.getElementById("picked");
     if (!picked || !here) throw new Error("no selection");
     here.replaceWith(document.importNode(picked, true));
+    // **Details with the selection**: its rail, its column where the page
+    // read draws one and none where it draws none, its gap shown or hidden
+    // and the page's folds, so Details stands folded where the selection
+    // has nothing to set.
+    const freshRail = page.querySelector(".loop-rail.details");
+    const rail = document.querySelector(".loop-rail.details");
+    if (freshRail && rail) rail.replaceWith(document.importNode(freshRail, true));
+    const freshDetails = page.getElementById("loop-details");
+    const details = document.getElementById("loop-details");
+    if (details) details.remove();
+    const railNow = document.querySelector(".loop-rail.details");
+    if (freshDetails && railNow) railNow.after(document.importNode(freshDetails, true));
+    const freshGap = page.querySelector(".loop-gap.gd");
+    const gap = document.querySelector(".loop-gap.gd");
+    if (freshGap && gap) gap.hidden = freshGap.hidden;
+    const freshPage = page.querySelector(".loop-page");
+    const loopPage = document.querySelector(".loop-page");
+    if (freshPage && loopPage) loopPage.className = freshPage.className;
     for (const id of ["tie", "strip-tabs"]) {
       const fresh = page.getElementById(id);
       const stale = document.getElementById(id);

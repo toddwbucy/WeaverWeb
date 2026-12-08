@@ -1,8 +1,8 @@
 // **The Loop page's columns** (Spec 6.3; the unified design's child 3 of
 // 2026-12-04). Each 16px gap resizes the column beside it, the board giving
 // or taking the difference: a drag, the arrow keys 16px at a time, and Home
-// or a double-click for the column's default. Dragging a side column (Build
-// or Details) below its floor folds it to its rail, and
+// or a double-click for the column's default. Dragging a side column (Build,
+// Contract or Details) below its floor folds it to its rail, and
 // dragging the gap beside a rail outward reopens the column at its floor;
 // the Claude column never folds. Each change is drawn at once, a width as
 // the grid's custom property and a fold as the page's class, and
@@ -19,7 +19,8 @@ const board = document.getElementById("board");
 // `surfaces::columns`), whether it folds, and which way a drag grows it.
 const COLUMNS = {
   left: { prop: "--loop-left-w", floor: 360, ceiling: 960, folds: true, grows: 1, id: "loop-left" },
-  details: { prop: "--loop-details-w", floor: 480, ceiling: 1200, folds: true, grows: -1, id: "loop-details" },
+  contract: { prop: "--loop-contract-w", floor: 480, ceiling: 1200, folds: true, grows: -1, id: "loop-contract" },
+  details: { prop: "--loop-details-w", floor: 360, ceiling: 960, folds: true, grows: -1, id: "loop-details" },
   claude: { prop: "--claude-w", floor: 892, ceiling: 1600, folds: false, grows: -1, id: "strip" },
 };
 // The board never goes below its floor; a key moves a gap one step; a drag

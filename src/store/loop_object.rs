@@ -1021,6 +1021,32 @@ impl Store {
         Ok((last, passed))
     }
 
+    /// **The version of a name whose test last passed** (Spec 6.3,
+    /// Details; the operator's walk 3 of 2026-12-08): among the agent's
+    /// versions of `name`, the one with the latest passed test, by the
+    /// test's time and then its ask, as [`Store::object_tested`] orders a
+    /// version's tests; none where no version of the name has passed.
+    pub async fn object_last_passed(
+        &self,
+        agent: &AgentId,
+        name: &str,
+    ) -> anyhow::Result<Option<LoopObject>> {
+        let row = sqlx::query(
+            "SELECT o.object_id, o.name, o.version, o.card, o.card_sha256, o.python, \
+             o.python_sha256, o.test, o.test_sha256, o.prompt_sha256, o.sha256, \
+             p.name AS saved_by, o.saved_at \
+             FROM loop_object o JOIN person p ON p.person_id = o.saved_by \
+             JOIN loop_object_test t ON t.object_id = o.object_id AND t.state = 'passed' \
+             WHERE o.agent_id = $1 AND o.name = $2 \
+             ORDER BY t.tested_at DESC, t.ask_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(object_of).transpose()
+    }
+
     /// **A person's save of an object** at the version of it they read (0
     /// for a new name): in one transaction under the identity exclusion
     /// held shared, the session and the `operator` grant re-checked, then

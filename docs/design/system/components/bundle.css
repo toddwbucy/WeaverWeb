@@ -141,15 +141,18 @@ label { font: var(--type-label); color: var(--dim); }
    each step side by side. Its grid fills the window under the masthead's two rows and
    the rail, and the side columns scroll within themselves (LoopPage). */
 /* The bands are measured against the page's width and what its folds give back: a folded
-   Contract gives back 436px (480 - 44), so `.loop-fit`,
+   Contract gives back 436px (480 - 44) and a folded Details 316px (360 - 44), Details folded too
+   where the selection has nothing to set, so `.loop-fit`,
    the bands' container, is that much wider than the page and the grid inside it the page's own
    width. The page clips what `.loop-fit` holds past its edge, which is nothing drawn. */
-.loop-page { container: loop / inline-size; overflow-x: clip; --given-details: 0px; }
+.loop-page { container: loop / inline-size; overflow-x: clip; --given-contract: 0px; --given-details: 0px; }
+.loop-page.fold-contract { --given-contract: calc(var(--loop-contract-floor) - var(--rail-w)); }
 .loop-page.fold-details { --given-details: calc(var(--loop-details-floor) - var(--rail-w)); }
-.loop-fit { container: fit / inline-size; width: calc(100% + var(--given-details)); }
-/* Nine tracks: the window's edge, Build, its gap, the board, Contract's gap, Contract, the Claude
-   column's gap, the Claude column and the window's edge (Contract took the objects column's and
-   the panel's place on Todd's walk of 2026-12-07); under
+.loop-fit { container: fit / inline-size; width: calc(100% + var(--given-contract) + var(--given-details)); }
+/* Eleven tracks: the window's edge, Build, its gap, the board, Contract's gap, Contract, Details'
+   gap, Details, the Claude column's gap, the Claude column and the window's edge (Contract took
+   the objects column's and the panel's place on Todd's walk of 2026-12-07, and Details stands
+   beside it by the operator's walk 3 of 2026-12-08); under
    the head and at the foot a 16px row, so every pane floats 16px from the window's edge and from
    its neighbours on the page's ground (the look's walk of 2026-12-07). By default, the laptop pattern, each
    side column is its rail, the gaps and the Claude column take nothing, and the Claude column
@@ -159,18 +162,18 @@ label { font: var(--type-label); color: var(--dim); }
    2026-12-05: at 1366 x 700 the board's row stood 6px). No timeline stands under the board:
    the One turn box left it on the operator's walk 3 of 2026-12-08, a step's turn standing on
    its Contract card. */
-.loop-grid { position: relative; display: grid; width: calc(100% - var(--given-details));
+.loop-grid { position: relative; display: grid; width: calc(100% - var(--given-contract) - var(--given-details));
   --head-least: 56px; --board-row-least: 240px;
   height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h));
   min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--loop-strip-h) + var(--gap-w));
-  --track-left: var(--rail-w); --track-details: var(--rail-w);
+  --track-left: var(--rail-w); --track-contract: var(--rail-w); --track-details: var(--rail-w);
   --gap-track: 0px; --board-least: 0px; --claude-track: 0px;
-  grid-template-columns: var(--gap-w) var(--track-left) var(--gap-track) minmax(var(--board-least), 1fr) var(--gap-track) var(--track-details)
-    var(--gap-track) var(--claude-track) var(--gap-w);
+  grid-template-columns: var(--gap-w) var(--track-left) var(--gap-track) minmax(var(--board-least), 1fr) var(--gap-track) var(--track-contract)
+    var(--gap-track) var(--track-details) var(--gap-track) var(--claude-track) var(--gap-w);
   grid-template-rows: auto var(--gap-w) minmax(0, 1fr) auto var(--gap-w);
-  grid-template-areas: "head head head head head head head head head" ". . . . . . . . ."
-    ". left gl board gd details gc claude ."
-    ". left gl strip gd details gc claude ." ". . . . . . . . ."; }
+  grid-template-areas: "head head head head head head head head head head head" ". . . . . . . . . . ."
+    ". left gl board gk contract gd details gc claude ."
+    ". left gl strip gk contract gd details gc claude ." ". . . . . . . . . . ."; }
 .loop-grid > * { min-width: 0; min-height: 0; }
 .loop-head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -181,9 +184,10 @@ label { font: var(--type-label); color: var(--dim); }
    widen the column past its frame and clip its boxes' right edges (LoopPage). By default it
    is a drawer: closed, and opened by its rail over the board's edge, covering the board's row
    alone, so the strip stays clear of it. */
-.loop-left, .loop-details { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+.loop-left, .loop-contract, .loop-details { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; grid-area: board; z-index: 2; }
 .loop-left { justify-self: start; width: min(var(--loop-left-floor), 85%); }
+.loop-contract { justify-self: end; width: min(var(--loop-contract-floor), 85%); }
 .loop-details { justify-self: end; width: min(var(--loop-details-floor), 85%); }
 /* **A side column is one pane** (the look's walk of 2026-12-07): its header holds its title and
    its Fold, at least the head's height, on the raised ground with a line under it; its body
@@ -202,6 +206,7 @@ label { font: var(--type-label); color: var(--dim); }
 .column-body table td .status { white-space: normal; height: auto; min-height: var(--mark-h); padding-block: 3px; border-radius: var(--r-ctl); }
 .column-body table tbody tr:hover { background: var(--inset); }
 .loop-grid:where(:has(.loop-rail.left input:checked)) .loop-left,
+.loop-grid:where(:has(.loop-rail.contract input:checked)) .loop-contract,
 .loop-grid:where(:has(.loop-rail.details input:checked)) .loop-details { display: grid; }
 
 /* A column's fold: a plain form at the right end of its pane's header, shown where the column
@@ -213,12 +218,14 @@ label { font: var(--type-label); color: var(--dim); }
 /* A rail: a side column folded, or drawn as its rail by the page's width. 44px and the
    column's height: the word open, a count on an ink badge, the column's name set vertically.
    A rail drawn by width opens its column over the board's edge, a checkbox in a label, and
-   keeps nothing; a folded column's rail opens it as a column by a plain form. */
+   keeps nothing; a folded column's rail opens it as a column by a plain form. Details with
+   nothing to set is its rail alone, saying so, with no form and no drawer (`.rail-empty`). */
 .loop-rail { display: flex; flex-direction: column; min-height: 0; }
 .loop-rail.left { grid-area: left; }
+.loop-rail.contract { grid-area: contract; }
 .loop-rail.details { grid-area: details; }
 .loop-rail .rail-open { display: none; flex: 1; margin: 0; }
-.loop-rail button, .loop-rail label { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: var(--rail-w); height: auto;
+.loop-rail button, .loop-rail label, .loop-rail .rail-empty { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: var(--rail-w); height: auto;
   padding: var(--space-3) 0; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); color: var(--fg); cursor: pointer; font: inherit; }
 .loop-rail button:hover, .loop-rail label:hover { background: var(--inset); }
 .loop-rail label:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -228,13 +235,18 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-rail .count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 var(--space-1); border-radius: var(--radius-pill);
   background: var(--on); color: var(--on-text); font: var(--type-pill); }
 .loop-rail .name { writing-mode: vertical-rl; font: var(--type-label); }
+.loop-rail .rail-empty { cursor: default; color: var(--dim); }
+.loop-rail .rail-empty .said { font: var(--type-caption); }
 
 /* A gap: 16px beside a column, resizing it, the board giving or taking the difference. At
    rest it shows nothing; under the pointer, with keyboard focus or held, a 2px ring line its
    full height, a resize cursor and its word mark. columns.js drags it. */
 .loop-gap { display: none; position: relative; cursor: col-resize; touch-action: none; outline: none; }
 .loop-gap.gl { grid-area: gl; visibility: hidden; }
+.loop-gap.gk { grid-area: gk; }
 .loop-gap.gd { grid-area: gd; }
+/* Details' gap stands hidden where the selection has nothing to set, so the script keeps it bound. */
+.loop-gap[hidden] { display: none; }
 .loop-gap.gc { grid-area: gc; }
 .loop-gap::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; background: transparent; }
 .loop-gap:hover::before, .loop-gap:focus-visible::before, .loop-gap.held::before { background: var(--ring); }
@@ -471,25 +483,35 @@ svg.flow .staged.selected > g, svg.flow .object.selected { filter: drop-shadow(0
 svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id, svg.flow .object.selected .id:not(.dim) { font-weight: 700; }
 
 /* ---- the Loop page's bands (LoopWide; child 3 of 2026-12-04), measured against the page's width
-   and what its folds give back, each counting the three 16px gaps and the window's two edges:
-   - from 2696px (44 + 1200 + 480 + 892 + 3 x 16 + 2 x 16: Build's rail, the board's floor,
-     Contract's and the Claude column's, the three gaps and the window's two edges), the wide
-     grid: Contract as kept, between its floor and its kept width or folded to its rail, the
-     board the rest and never under 1200px, and the Claude column at full height;
-   - from 3012px (360 in Build's rail's place), Build as kept too; under it, Build is its rail
+   and what its folds give back, each counting the four 16px gaps and the window's two edges:
+   - from 3072px (44 + 1200 + 480 + 360 + 892 + 4 x 16 + 2 x 16: Build's rail, the board's floor,
+     Contract's, Details' and the Claude column's, the four gaps and the window's two edges), the
+     wide grid: Contract and Details each as kept, between its floor and its kept width or folded
+     to its rail, the board the rest and never under 1200px, and the Claude column at full height;
+   - from 3388px (360 in Build's rail's place), Build as kept too; under it, Build is its rail
      by width, opening over the board's edge, and nothing is kept;
-   - under 2696px, the laptop pattern: each side column its rail and a drawer over the
+   - under 3072px, the laptop pattern: each side column its rail and a drawer over the
      board's edge, the Claude column the strip under the board.
-   With Contract folded the wide grid starts at 2260px. The width goes to more columns, never
-   to longer lines. ---- */
-@container fit (min-width: 2696px) {
+   With Details folded, or with nothing to set, the wide grid starts at 2756px, and with Contract
+   folded too at 2320px (the operator's walk 3 of 2026-12-08). The width goes to more columns,
+   never to longer lines. ---- */
+@container fit (min-width: 3072px) {
   .loop-grid { --gap-track: var(--gap-w); --board-least: var(--board-floor); --claude-track: minmax(var(--claude-floor), var(--claude-w));
+    --track-contract: minmax(var(--loop-contract-floor), var(--loop-contract-w));
     --track-details: minmax(var(--loop-details-floor), var(--loop-details-w));
     grid-template-rows: auto var(--gap-w) minmax(0, 1fr) 0px var(--gap-w);
     min-height: calc(var(--head-least) + var(--gap-w) + var(--board-row-least) + var(--gap-w)); }
   .loop-gap { display: block; }
   .loop-strip { grid-area: claude; height: auto; border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
   .loop-strip .strip-log pre { font: var(--type-terminal); }
+  .loop-contract { display: grid; grid-area: contract; width: auto; justify-self: stretch; z-index: auto; }
+  .loop-contract .column-fold { display: flex; }
+  .loop-rail.contract { display: none; }
+  .loop-rail.contract .rail-open { display: flex; }
+  .loop-rail.contract .rail-drawer { display: none; }
+  .fold-contract .loop-grid { --track-contract: var(--rail-w); }
+  .fold-contract .loop-contract { display: none; }
+  .fold-contract .loop-rail.contract { display: flex; }
   .loop-details { display: grid; grid-area: details; width: auto; justify-self: stretch; z-index: auto; }
   .loop-details .column-fold { display: flex; }
   .loop-rail.details { display: none; }
@@ -499,7 +521,7 @@ svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id
   .fold-details .loop-details { display: none; }
   .fold-details .loop-rail.details { display: flex; }
 }
-@container fit (min-width: 3012px) {
+@container fit (min-width: 3388px) {
   .loop-grid { --track-left: minmax(var(--loop-left-floor), var(--loop-left-w)); }
   .loop-gap.gl { visibility: visible; }
   .loop-left { display: grid; grid-area: left; width: auto; justify-self: stretch; z-index: auto; }
@@ -513,16 +535,17 @@ svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id
 }
 
 /* One column at 760px, as every served page: the head, Build's boxes, the board at a fixed
-   height, the strip and Contract; the page scrolls, the side
+   height, the strip, Contract and Details where it has something to set; the page scrolls, the side
    columns are blocks and the rails and gaps go. */
 @container loop (max-width: 760px) {
   .loop-grid { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "head" "left" "board" "strip" "details";
-    grid-template-rows: auto auto minmax(360px, 60vh) auto auto; }
-  .loop-grid > .loop-left, .loop-grid > .loop-details { display: grid; width: auto; justify-self: stretch; z-index: auto;
+    grid-template-areas: "head" "left" "board" "strip" "contract" "details";
+    grid-template-rows: auto auto minmax(360px, 60vh) auto auto auto; }
+  .loop-grid > .loop-left, .loop-grid > .loop-contract, .loop-grid > .loop-details { display: grid; width: auto; justify-self: stretch; z-index: auto;
     overflow: visible; }
   .loop-grid > * > .column-body { overflow-y: visible; }
   .loop-grid > .loop-left { grid-area: left; }
+  .loop-grid > .loop-contract { grid-area: contract; }
   .loop-grid > .loop-details { grid-area: details; }
   .loop-grid > .loop-rail, .loop-grid > .loop-gap { display: none; }
   .loop-head .actions { margin-left: 0; }

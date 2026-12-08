@@ -692,8 +692,8 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        15,
-        "four columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save, two wires, the removal, the undo: {main}"
+        17,
+        "six columns' forms (Details' fold and open with an object selected), Assemble, Apply, Reload, the composer, the memory's read, Test, the save, two wires, the removal, the undo: {main}"
     );
     for action in &actions {
         assert!(
@@ -1053,7 +1053,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     // (the operator's walk 3 of 2026-12-08), and no other box stands for
     // the piece.
     let panel_of = |page: &str| -> String {
-        let at = page.find("id=\"loop-details\"").expect("Contract");
+        let at = page.find("id=\"loop-contract\"").expect("Contract");
         let column = &page[at..at + page[at..].find("</aside>").unwrap()];
         assert!(!column.contains("id=\"panel\""), "one card alone: {column}");
         assert_eq!(column.matches("id=\"contract\"").count(), 1, "{column}");
@@ -1588,13 +1588,14 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
 /// unified design; Todd's walk of 2026-12-04, "the columns themselves are
 /// supposed to fold"): the page links the columns' stylesheet after the
 /// shared one, so a kept width reaches the grid as a rule and never as a
-/// `style` attribute; the page carries each kept fold as its class; each of
-/// the two side columns, Build and Contract, has its fold form at its head
-/// and its rail, whose open form goes back to the page as it was asked, its
-/// selection kept, and whose drawer opens it over the board's edge; and
-/// each of the three gaps is a focusable separator naming the column it
-/// resizes. With no cookie the page carries no fold. A cookie kept from
-/// before Contract with its panel folded draws Contract folded (its objects
+/// `style` attribute; the page carries each kept fold as its class; Build
+/// and Contract each have their fold form at their head and their rail,
+/// whose open form goes back to the page as it was asked, its selection
+/// kept, and whose drawer opens it over the board's edge; and each gap is
+/// a focusable separator naming the column it resizes, Details' hidden
+/// where the selection has nothing to set. With no cookie and nothing to
+/// set the page carries Details' fold alone. A cookie kept from before
+/// Contract with its panel folded draws Contract folded (its objects
 /// column's fold, also kept there, draws nothing).
 ///
 /// Perturbation: draw the page's class without the kept folds, and the
@@ -1607,9 +1608,13 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     let page = grid(&o, &o.ada_session, "").await;
     assert!(
         page.contains(
-            "<div class=\"loop-page\">\n<div class=\"loop-fit\">\n<div class=\"loop-grid\">"
+            "<div class=\"loop-page fold-details\">\n<div class=\"loop-fit\">\n<div class=\"loop-grid\">"
         ),
         "{page}"
+    );
+    assert!(
+        page.contains("data-column=\"details\" data-word=\"Resize Details\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Resize Details\" aria-controls=\"loop-details\" tabindex=\"0\" hidden></div>"),
+        "Details' gap stands hidden: {page}"
     );
     let shared = page
         .find("href=\"/assets/surfaces/instrument.css\"")
@@ -1620,7 +1625,7 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     assert!(shared < kept, "after the shared stylesheet");
     for (column, word, controls) in [
         ("left", "Build", "loop-left"),
-        ("details", "Contract", "loop-details"),
+        ("contract", "Contract", "loop-contract"),
         ("claude", "Claude Code", "strip"),
     ] {
         assert!(
@@ -1644,10 +1649,10 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     );
     let page = grid(&o, &all, query).await;
     assert!(
-        page.contains("<div class=\"loop-page fold-left fold-details\">"),
+        page.contains("<div class=\"loop-page fold-left fold-contract fold-details\">"),
         "{page}"
     );
-    for (side, name) in [("left", "Build"), ("details", "Contract")] {
+    for (side, name) in [("left", "Build"), ("contract", "Contract")] {
         let rail = format!("<div class=\"loop-rail {side}\">");
         let at = page
             .find(&rail)
@@ -1698,16 +1703,17 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
 /// **Contract is one panel for the objects and the selection** (Todd's walk
 /// of 2026-12-07, "shoudnt those be a single column/card/panel ... instead
 /// of two"; named Contract on the operator's walk 3 of 2026-12-08): the
-/// Loop page has two side columns, Build and Contract, until Details
-/// (child 7 of the board as the harness), and no objects column or panel
-/// beside them. With nothing selected, Contract's first card is the
+/// Loop page has three side columns, Build, Contract and Details (child 7
+/// of the board as the harness), Details drawn as a column where the
+/// selection has something to set, and no objects column or panel beside
+/// them. With nothing selected, Contract's first card is the
 /// harness's and the objects list under it, each row selecting its object,
 /// and no way back is drawn; with an object selected, Contract holds its
 /// card under a plain link to the page with no selection, the strip's tab
 /// kept, and not the list. The drawing form stands under either.
 ///
-/// Perturbations: put the panel back as an aside of its own, and a third
-/// side column is counted; show the list under a selection, and the
+/// Perturbations: put the panel back as an aside of its own, and a fourth
+/// side column is counted (a third with nothing selected); show the list under a selection, and the
 /// selected page holds the table; drop the way back, and it is missed;
 /// (child 4 of the board as the harness, 2026-12-08) draw no harness card
 /// with nothing selected, and the list is the column's first card.
@@ -1723,11 +1729,11 @@ async fn contract_is_one_panel_for_the_objects_and_the_selection() {
     assert_eq!(
         page.matches("<aside class=\"loop-").count(),
         2,
-        "Build and Contract alone: {page}"
+        "Build and Contract alone, with nothing set: {page}"
     );
     assert!(page.contains("<aside class=\"loop-left\""), "{page}");
     let at = page
-        .find("<aside class=\"loop-details\"")
+        .find("<aside class=\"loop-contract\"")
         .expect("Contract");
     let details = &page[at..at + page[at..].find("</aside>").unwrap()];
     let picked = &details[details.find("<div id=\"picked\"").expect("the selection")..];
@@ -1785,8 +1791,13 @@ async fn contract_is_one_panel_for_the_objects_and_the_selection() {
         &format!("?strip=talk&object={}", put.object_id),
     )
     .await;
+    assert_eq!(
+        page.matches("<aside class=\"loop-").count(),
+        3,
+        "Build, Contract and Details: {page}"
+    );
     let at = page
-        .find("<aside class=\"loop-details\"")
+        .find("<aside class=\"loop-contract\"")
         .expect("Contract");
     let details = &page[at..at + page[at..].find("</aside>").unwrap()];
     let picked = &details[details.find("<div id=\"picked\"").expect("the selection")..];
@@ -1913,4 +1924,177 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
     let card = card_of(&grid(&o, &o.bea_session, &format!("?object={}", old.object_id)).await);
     assert!(card.contains(NOT_IN_LIST), "{card}");
     assert!(card.contains("no: turn is not in it"), "{card}");
+}
+
+/// **Details shows what is set on the selection** (Spec 6.3; the operator's
+/// walk 3 of 2026-12-08, and the Planner's hold of that day): for a saved
+/// object, its head's Python and test, read only, and the version whose
+/// test last passed beside it where that is another, named; for the tee and
+/// for state, the state election as declared under the agent's name, or the
+/// ruled default where none is, read only, with the line that how their
+/// schema is set is under decision and whose decision it is, and no form
+/// but the column's own fold; for anything else, and with nothing selected,
+/// no column: Details is its rail, saying there is nothing to set, with no
+/// open form and no drawer, and the page draws it folded whatever is kept.
+/// A kept fold of Details stands where something is set.
+///
+/// Perturbations (child 7 of the board as the harness, 2026-12-08): show
+/// the passed version whatever it is, and the object whose head passed
+/// draws a second script; draw no election for the tee, and its Details is
+/// the empty rail; leave the page's folds as they were after a selection,
+/// and the script's line is missing.
+#[tokio::test]
+async fn details_shows_what_is_set_on_the_selection() {
+    use crate::store::loop_object::NewObject;
+    use crate::store::loop_object_tests::save as save_object;
+    use crate::surfaces::loop_details::{
+        ALL_KINDS, DECISION_WHOSE, NO_DECLARATION_FROM, NOTHING_TO_SET, UNDER_DECISION,
+    };
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let details_of = |page: &str| -> Option<String> {
+        let at = page.find("<aside class=\"loop-details\"")?;
+        Some(page[at..at + page[at..].find("</aside>").unwrap()].to_owned())
+    };
+    let rail_of = |page: &str| -> String {
+        let at = page
+            .find("<div class=\"loop-rail details\">")
+            .expect("Details' rail");
+        page[at..at + page[at..].find("\n</div>").unwrap()].to_owned()
+    };
+    let empty = |page: &str, what: &str| {
+        assert!(details_of(page).is_none(), "{what}: no column: {page}");
+        let rail = rail_of(page);
+        assert!(
+            rail.contains(NOTHING_TO_SET)
+                && !rail.contains("name=\"open\"")
+                && !rail.contains("rail-drawer"),
+            "{what}: the rail says so and opens nothing: {rail}"
+        );
+        assert!(
+            page.contains("<div class=\"loop-page fold-details\">")
+                || page.contains(" fold-details\">"),
+            "{what}: folded: {page}"
+        );
+    };
+
+    // **Nothing selected, a piece with nothing to set, a drawn card.**
+    empty(&grid(&o, &o.bea_session, "").await, "nothing selected");
+    empty(&grid(&o, &o.bea_session, "?part=gate").await, "the gate");
+    empty(
+        &grid(&o, &o.bea_session, "?part=decoder").await,
+        "the decoder",
+    );
+
+    // **The tee and state, no declaration saved**: the ruled default.
+    for piece in ["tee", "state"] {
+        let page = grid(&o, &o.bea_session, &format!("?part={piece}")).await;
+        let details = details_of(&page).unwrap_or_else(|| panic!("{piece}: {page}"));
+        for mark in [
+            format!("<summary>State election <span class=\"pill\">{piece}</span></summary>"),
+            format!("<tr><th>all_kinds</th><td class=\"mono\">{ALL_KINDS}</td></tr>"),
+            format!("<tr><th>read from</th><td>{NO_DECLARATION_FROM}</td></tr>"),
+            format!("<p class=\"note read body\">{UNDER_DECISION}</p>"),
+            format!("<p class=\"note read body\">{DECISION_WHOSE}</p>"),
+        ] {
+            assert!(details.contains(&mark), "{piece}: {mark}: {details}");
+        }
+        // **Nothing is staged**: the column's own fold is its one form,
+        // and it links nowhere.
+        assert_eq!(details.matches("<form").count(), 1, "{details}");
+        assert!(details.contains("class=\"column-fold\""), "{details}");
+        assert!(!details.contains("<a "), "no link: {details}");
+        assert!(!rail_of(&page).contains(NOTHING_TO_SET), "{piece}");
+        assert!(!page.contains("fold-details"), "{piece}: open: {page}");
+    }
+
+    // **A declaration saved under the name**: its election, its version.
+    crate::declarations_tests::save(
+        &s,
+        &o.ada_session,
+        None,
+        crate::declarations_tests::posted(
+            &[("store", "sqlite"), ("state_election.all_kinds", "true")],
+            &[],
+        ),
+    )
+    .await;
+    let details = details_of(&grid(&o, &o.bea_session, "?part=tee").await).expect("the tee");
+    assert!(
+        details.contains(
+            "<tr><th>read from</th><td>the declaration saved under this name, version 1</td></tr>"
+        ),
+        "{details}"
+    );
+
+    // **A saved object**: version 1 passed, version 2 its head, untested.
+    let first = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let python = "def put_turn(board, text):\n    board.turn([])\n    board.turn([])\n";
+    let test = "import put_turn\nassert put_turn\n";
+    let new = NewObject {
+        name: "put_turn",
+        card: &first.card,
+        python,
+        test,
+        prompt_sha256: None,
+    };
+    let (head, _, saved) = save_object(&s, &o.bea, &karl, 1, &new).await;
+    assert_eq!(saved, crate::store::loop_text::Saved::Done { version: 2 });
+    let page = grid(&o, &o.bea_session, &format!("?object={head}")).await;
+    let details = details_of(&page).unwrap_or_else(|| panic!("the object: {page}"));
+    for mark in [
+        "<summary>Script <span class=\"pill\">put_turn</span> <span class=\"pill\">version 2, the head</span></summary>".to_owned(),
+        format!("<label>its Python, {head}</label>"),
+        "    board.turn([])\n    board.turn([])\n</pre>".to_owned(),
+        "import put_turn\nassert put_turn\n</pre>".to_owned(),
+        "<summary>Script <span class=\"pill\">put_turn</span> <span class=\"pill\">version 1, whose test last passed</span></summary>".to_owned(),
+        format!("<label>its Python, {}</label>", first.object_id),
+        format!("{}</pre>", first.test),
+    ] {
+        assert!(details.contains(&mark), "{mark}: {details}");
+    }
+    assert_eq!(details.matches("<form").count(), 1, "{details}");
+
+    // **A head that passed** draws its script alone.
+    let passed = object(&s, &o.bea, &karl, "get_turn", "turn", true).await;
+    let details =
+        details_of(&grid(&o, &o.bea_session, &format!("?object={}", passed.object_id)).await)
+            .expect("the passed object");
+    assert!(details.contains("version 1, the head"), "{details}");
+    assert!(!details.contains("whose test last passed"), "{details}");
+
+    // **A kept fold stands where something is set**, its rail opening it.
+    let kept = format!("{}; {}=fd", o.bea_session, crate::surfaces::columns::COOKIE);
+    let page = grid(&o, &kept, "?part=tee").await;
+    assert!(
+        page.contains("<div class=\"loop-page fold-details\">"),
+        "{page}"
+    );
+    let rail = rail_of(&page);
+    assert!(
+        rail.contains("<input type=\"hidden\" name=\"open\" value=\"details\">")
+            && rail.contains("<span class=\"name\">Details</span>")
+            && !rail.contains(NOTHING_TO_SET),
+        "{rail}"
+    );
+    assert!(details_of(&page).is_some(), "the column stands to open");
+
+    // **The board's script takes Details with a selection** (Spec 6.3): its
+    // rail, its column or none, its gap's hiding and the page's folds, from
+    // the page it read.
+    let script = include_str!("../assets/surfaces/board.js");
+    let take = &script[script.find("const take = (page) => {").expect("take")..];
+    let take = &take[..take.find("\n  };").expect("its end")];
+    for line in [
+        "if (freshRail && rail) rail.replaceWith(document.importNode(freshRail, true));",
+        "if (details) details.remove();",
+        "if (freshDetails && railNow) railNow.after(document.importNode(freshDetails, true));",
+        "if (freshGap && gap) gap.hidden = freshGap.hidden;",
+        "if (freshPage && loopPage) loopPage.className = freshPage.className;",
+    ] {
+        assert!(take.contains(line), "{line}");
+    }
 }

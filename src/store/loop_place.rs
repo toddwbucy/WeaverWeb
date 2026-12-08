@@ -26,21 +26,13 @@ use crate::store::{AgentId, Store};
 /// The most a coordinate of a place is, in the board's units.
 pub const PLACE_MOST: i32 = 8000;
 
-/// **The platform's fixtures and connectors a person may move** (child 8 of
-/// the board as the agent's business process, migration `0062`): each a
-/// word its `loop_place` row carries under `kind` `fixture`. A fixture's
-/// place is layout alone; nobody adds or removes one.
-pub const FIXTURES: [&str; 9] = [
-    "gate",
-    "harness",
-    "spu",
-    "residency",
-    "decoder",
-    "classify",
-    "ste100",
-    "tee",
-    "state",
-];
+/// **The fixed pieces a person may move** (child 8 of the board as the
+/// agent's business process; the board as the harness): the word its
+/// `loop_place` row carries under `kind` `fixture`. A port moves with the
+/// SPU. Migration `0062` still admits the words of the board before this
+/// act (`harness`, `residency`, `decoder`, `classify`, `ste100`), whose
+/// rows stay in the record unread; a move naming one is refused.
+pub const FIXTURES: [&str; 4] = ["gate", "spu", "tee", "state"];
 
 /// **A move's audited action for a fixture**: its word and the coordinates.
 pub fn fixture_action(name: &str, x: i32, y: i32) -> String {

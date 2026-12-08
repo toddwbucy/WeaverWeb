@@ -223,6 +223,10 @@ pub fn of_part(part: &str) -> Vec<&'static Contract> {
         ],
         "residency" => &["weaver-harness-spu-contract", "weaver-organ-channel"],
         "decoder" => &["weaver-harness-spu-decode-contract"],
+        "adapter" => &[
+            "weaver-harness-loop-contract",
+            "weaver-harness-spu-decode-contract",
+        ],
         "classify" => &["weaver-harness-spu-classify-contract"],
         "ste100" => &["weaver-harness-spu-ste100-contract"],
         "state" => &["weaver-harness-state-contract"],

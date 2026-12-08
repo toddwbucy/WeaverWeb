@@ -299,7 +299,7 @@ async fn placed_with(store: &Store, session: &Session, id: &AgentId, name: &str,
         return;
     };
     let Ok(first) = store
-        .place_first(&session.person_id, &place_id, name, x, y)
+        .place_first(&session.person_id, &place_id, name, x, y, false)
         .await
     else {
         return;
@@ -313,6 +313,7 @@ async fn placed_with(store: &Store, session: &Session, id: &AgentId, name: &str,
             name,
             x,
             y,
+            false,
             &first,
         )
         .await;

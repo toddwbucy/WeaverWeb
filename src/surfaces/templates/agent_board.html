@@ -80,23 +80,25 @@
         <div class="loop-piece"{% if place_href.is_some() %} data-draw="in_out" role="button" tabindex="0"{% endif %}><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><polygon class="symbol" points="18,10 62,10 54,30 10,30"/></svg>in or out</div>
       </div>
       {#- **The platform, a legend** (walk 2 of the look, 2026-12-07): drawn
-          on the board as WeaverAgent builds it, so nobody places a fixture;
-          the pieces hold the loop's symbols alone. -#}
-      <label>the platform, fixed</label>
+          on the board as WeaverAgent builds it, so nobody adds or removes a
+          fixture; an operator may move one on the board as a step is moved,
+          its place layout alone (child 8). The pieces hold the loop's
+          symbols alone. -#}
+      <label>the platform, drawn as built</label>
       <div class="loop-pieces">
         <div class="loop-piece kind-route"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
         <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="harness-band" x="28" y="4" width="16" height="32"/></svg>harness</div>
         <div class="loop-piece kind-service"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><rect class="connector" x="10" y="12" width="24" height="7"/><rect class="connector" x="10" y="22" width="24" height="7"/></svg>SPU</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="tee" x="20" y="10" width="32" height="20"/></svg>tee</div>
         <div class="loop-piece kind-data"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state</div>
       </div>
       {#- **The lines, each beside its word** (the look of 2026-12-07): the
           board's legend for the kind each line's colour carries. -#}
       <label>lines</label>
       <div class="loop-pieces">
-        <div class="loop-piece kind-external"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="trace" d="M6 20 H66"/></svg>trace</div>
         <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="leg" d="M6 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>an object's call</div>
         <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness prompt" d="M6 20 H66"/></svg>prompt at load</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness teed" d="M6 20 H66"/></svg>teed in</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="leg writes" d="M6 20 H66"/></svg>a write, to the tee</div>
       </div>
     </div>
   </details>
@@ -148,7 +150,7 @@
 <div class="loop-gap gc" data-column="claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="strip" tabindex="0"></div>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
-    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag an object to move it, or pick a flow symbol in Pieces and click its two ends to draw one{% endif %}</span>
+    <span>drag to pan, wheel or pinch to zoom{% if place_href.is_some() %}; drag a step or a fixture to move it, or pick a flow symbol in Pieces and click its two ends to draw one{% endif %}</span>
     <span class="draw-said" aria-live="polite"></span>
     <span class="right"><button type="button" data-zoom="out">zoom out</button><span class="zoom">100%</span><button type="button" data-zoom="in">zoom in</button><button type="button" data-zoom="fit">fit</button></span>
   </div>

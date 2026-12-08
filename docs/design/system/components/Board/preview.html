@@ -81,7 +81,7 @@
     <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
   </div>
   <div class="board-view" tabindex="0" aria-label="The board's drawing">
-      <svg class="flow" viewBox="0 0 760 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop in its frame: the gate on its edge, the decoder, state and the trace, and one object">
+      <svg class="flow" viewBox="0 0 760 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop in its frame: the gate on its edge, the decoder, the tee and state, and one object">
             <defs>
               <pattern id="dotsf" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
               <marker id="arrowf" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
@@ -106,11 +106,11 @@
             <!-- the harness's own work: no object -->
             <path class="harness" d="M600 200 V152"/>
             <text class="id dim" x="592" y="182" text-anchor="end">at load: the stored prompt to the front</text>
-            <path class="harness" d="M600 340 V268"/>
-            <text class="id dim" x="608" y="310">teed in</text>
-            <!-- the trace along the frame's foot -->
-            <path class="trace" d="M76 340 H704"/>
-            <text class="id dim" x="76" y="332">trace: every event, in order</text>
+            <!-- the tee on state's seam (child 8): no line of the trace is drawn -->
+            <rect class="tee" x="576" y="300" width="48" height="28"/>
+            <text class="id" x="600" y="319" text-anchor="middle">tee</text>
+            <path class="seam" d="M600 300 V268"/>
+            <text class="id dim" x="632" y="319">keeps: the ruled default</text>
             <!-- an object: a link, so it is selected with no script -->
             <a class="object" href="?object=sample#board" aria-label="object reply, in or out, from gate to decoder">
               <path class="hit" d="M120 116 H520"/>

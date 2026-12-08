@@ -1,13 +1,16 @@
 //! conforms: web-a-staged-part-is-selected-by-its-query-member
 //! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
+//! conforms: web-the-tee-stands-between-the-harness-and-state
 //!
 //! **The platform's panels** (Spec 6.3; Todd's walk
 //! of 2026-12-04, "when I click on the gate icon nothing is selected. I
 //! should see contract information here?", and walk 2 of the look,
 //! 2026-12-07, the board drawing the platform as WeaverAgent builds it):
 //! the gate, the harness, the SPU and its four connectors (residency, the
-//! decoder, classify and STE100), state and the trace are each a link on
-//! the board, with no script, carrying the query member `part`, and
+//! decoder, classify and STE100), the tee and state are each a link on
+//! the board (the tee replacing the trace's line, child 8 of the board as
+//! the agent's business process, faithful to WeaverAgent's main at
+//! 28631568: every event goes on the trace, which the harness's card says), with no script, carrying the query member `part`, and
 //! Details then holds the part's Contract card (`surfaces::contracts`) and
 //! the facts Weaver Web has of it, each beside where it is read from. A
 //! fact Weaver Web cannot know is said so, never guessed. Every read is
@@ -29,8 +32,8 @@ pub const SELECTABLE: [&str; 9] = [
     "decoder",
     "classify",
     "ste100",
+    "tee",
     "state",
-    "trace",
 ];
 
 /// **A fixture or connector in words**, as its link and its card say it.
@@ -44,7 +47,7 @@ pub fn part_said(part: &str) -> &'static str {
         "classify" => "the SPU's classify connector",
         "ste100" => "the SPU's STE100 connector",
         "state" => "the state member",
-        "trace" => "the trace",
+        "tee" => "the tee",
         _ => "a part",
     }
 }
@@ -92,8 +95,8 @@ pub struct PartLinks {
     pub decoder: PartLink,
     pub classify: PartLink,
     pub ste100: PartLink,
+    pub tee: PartLink,
     pub state: PartLink,
-    pub trace: PartLink,
 }
 
 impl PartLinks {
@@ -133,8 +136,8 @@ impl PartLinks {
             decoder: link("decoder"),
             classify: link("classify"),
             ste100: link("ste100"),
+            tee: link("tee"),
             state: link("state"),
-            trace: link("trace"),
         }
     }
 }
@@ -187,7 +190,11 @@ impl PartPanel {
 }
 
 /// What the harness is.
-pub const HARNESS_IS: &str = "the hub: the gate, the SPU, the state member and the trace each meet the harness alone, and no line joins two of them";
+pub const HARNESS_IS: &str = "the hub: the gate, the SPU and the tee before the state member each meet the harness alone, and no line joins two of them";
+/// **The trace, in the harness's one line** (child 8): no line of its own
+/// on the board, since every event goes on it.
+pub const HARNESS_TRACE: &str =
+    "every event goes on the trace, in order: turns, asks and writes among them";
 /// Where that is read from.
 pub const HARNESS_IS_FROM: &str = "WeaverAgent's harness and organ documents at 28631568, in words";
 /// The loop's asks.
@@ -220,13 +227,18 @@ pub const STE100_RUNS_FROM: &str =
 /// Whether the loop may ask STE100.
 pub const STE100_ASKED: &str = "no: the loop contract's eleven asks hold none for it";
 
-/// **The harness's panel**: what it is, the loop's asks, the loop contract
-/// this build writes against, and the runner's version said as unknown.
-pub fn harness_panel() -> PartPanel {
+/// **The harness's panel**: what it is, that every event goes on the
+/// trace (with the trace's door and its live view, which the trace's own
+/// part carried before child 8), the loop's asks, the loop contract this
+/// build writes against, and the runner's version said as unknown.
+pub fn harness_panel(row: &Agent) -> PartPanel {
     PartPanel::of(
         "harness",
         vec![
             fact("what it is", HARNESS_IS, HARNESS_IS_FROM),
+            fact("the trace", HARNESS_TRACE, TRACE_HOLDS_FROM),
+            fact("where the trace stays", TRACE_STAYS, TRACE_STAYS_FROM),
+            trace_door(row),
             fact("what the loop may ask it", ASKS_SAID, ASKS_FROM),
             fact(
                 "the loop contract Weaver Web writes against",
@@ -240,7 +252,10 @@ pub fn harness_panel() -> PartPanel {
                 known: false,
             },
         ],
-        None,
+        Some((
+            format!("/agents/{}/trace", row.agent_id.as_str()),
+            TRACE_LIVE,
+        )),
     )
 }
 
@@ -518,10 +533,10 @@ pub fn state_panel(named: &anyhow::Result<Option<Saved>>, prompt_said: &str) -> 
     PartPanel::of("state", facts, None)
 }
 
-/// **The trace's panel**: what it holds, where it stays, its door as
-/// admin-con last reported it, and the live view's link.
-pub fn trace_panel(row: &Agent) -> PartPanel {
-    let door = match (row.trace_door, row.trace_door_at) {
+/// **The trace door as admin-con last reported it**, on the harness's
+/// panel.
+fn trace_door(row: &Agent) -> Fact {
+    match (row.trace_door, row.trace_door_at) {
         (Some(open), at) => fact(
             "the trace door",
             format!(
@@ -538,19 +553,67 @@ pub fn trace_panel(row: &Agent) -> PartPanel {
             from: TRACE_DOOR_FROM.to_owned(),
             known: false,
         },
-    };
-    PartPanel::of(
-        "trace",
-        vec![
-            fact("what it holds", TRACE_HOLDS, TRACE_HOLDS_FROM),
-            fact("where it stays", TRACE_STAYS, TRACE_STAYS_FROM),
-            door,
-        ],
-        Some((
-            format!("/agents/{}/trace", row.agent_id.as_str()),
-            TRACE_LIVE,
-        )),
-    )
+    }
+}
+
+/// What the tee is.
+pub const TEE_IS: &str = "the harness's split of the trace toward the state member: it applies the agent's state election, and nothing enters state except off it";
+/// Where that is read from.
+pub const TEE_IS_FROM: &str = "weaver-harness-loop-contract section 2.2 and weaver-admin-harness-contract section 5, the copies carried";
+/// **What Weaver Web cannot know of the tee on the running agent.**
+pub const TEE_UNKNOWN: &str = "Weaver Web cannot know it: whether a tee stands on the running agent, whether it was lost, and what it took. Admin's show names none of them, and no door carries them to this server.";
+
+/// **What the tee keeps, in its line on the board and on its panel**: the
+/// agent's state election as the declaration saved under its name states
+/// it, the ruled default where none is declared, nothing under the store
+/// `none`, and said as unread where the declaration could not be read.
+pub fn tee_keeps(named: &anyhow::Result<Option<Saved>>) -> String {
+    match named {
+        Ok(Some(saved)) => match Document::read_saved(&saved.body) {
+            Ok(document) => match (&document.state_election, document.store.word()) {
+                (Some(election), _) => election_said(election),
+                (None, "none") => "nothing: the store none takes no election".to_owned(),
+                (None, _) => TEE_RULED_DEFAULT.to_owned(),
+            },
+            Err(_) => TEE_UNREAD.to_owned(),
+        },
+        Ok(None) => TEE_RULED_DEFAULT.to_owned(),
+        Err(_) => TEE_UNREAD.to_owned(),
+    }
+}
+
+/// The tee's words where no election is declared.
+pub const TEE_RULED_DEFAULT: &str = "the ruled default, every kind with its envelope";
+/// The tee's words where the declaration could not be read.
+pub const TEE_UNREAD: &str = "not read just now";
+
+/// **The tee's panel** (child 8): what it is, the passages its contracts
+/// say of it, quoted from the copies carried, what the board checks (the
+/// election as declared under the agent's name, `named`) and what it
+/// cannot know.
+pub fn tee_panel(named: &anyhow::Result<Option<Saved>>) -> PartPanel {
+    let mut facts = vec![fact("what it is", TEE_IS, TEE_IS_FROM)];
+    for (id, section, words) in crate::surfaces::contracts::TEE_CITES {
+        facts.push(fact(
+            "what its contract says",
+            format!("\"{words}\""),
+            format!("{id} {section}, the copy carried"),
+        ));
+    }
+    let declared = matches!(named, Ok(Some(_)));
+    facts.push(Fact {
+        what: "what the board checks: the state election as declared",
+        value: tee_keeps(named),
+        from: DECLARED_FROM.to_owned(),
+        known: declared,
+    });
+    facts.push(Fact {
+        what: "what it does on the running agent",
+        value: TEE_UNKNOWN.to_owned(),
+        from: SEAM_UNKNOWN_FROM.to_owned(),
+        known: false,
+    });
+    PartPanel::of("tee", facts, None)
 }
 
 #[cfg(test)]
@@ -578,7 +641,8 @@ mod tests {
     fn the_query_names_its_part_exactly() {
         assert_eq!(part_of(None), None);
         assert_eq!(part_of(Some("part=gate")), Some("gate"));
-        assert_eq!(part_of(Some("strip=talk&part=trace")), Some("trace"));
+        assert_eq!(part_of(Some("strip=talk&part=tee")), Some("tee"));
+        assert_eq!(part_of(Some("part=trace")), None);
         assert_eq!(part_of(Some("part=Gate")), None);
         assert_eq!(part_of(Some("part=gates")), None);
         assert_eq!(part_of(Some("part=")), None);

@@ -220,7 +220,9 @@ const LAST_ACT: &str = "SELECT kind, id, said FROM ( \
               s.saved_at AS at, 1 AS tie \
          FROM loop_sketch s WHERE s.agent_id = $1 AND s.saved_by = $2 \
        UNION ALL \
-       SELECT 'place', p.place_id, 'moved ' || p.name || ' to ' || p.x || ',' || p.y, \
+       SELECT 'place', p.place_id, \
+              'moved ' || CASE WHEN p.kind = 'fixture' THEN 'the fixture ' ELSE '' END \
+              || p.name || ' to ' || p.x || ',' || p.y, \
               p.placed_at, 2 \
          FROM loop_place p WHERE p.agent_id = $1 AND p.placed_by = $2 \
        UNION ALL \
@@ -471,7 +473,9 @@ impl Store {
                SELECT o.object_id, 'saved the code of ' || o.name || ', version ' || o.version, \
                       o.saved_by, o.saved_at FROM loop_object o WHERE o.agent_id = $1 \
                UNION ALL \
-               SELECT l.place_id, 'moved ' || l.name || ' to ' || l.x || ',' || l.y, \
+               SELECT l.place_id, 'moved ' || \
+                      CASE WHEN l.kind = 'fixture' THEN 'the fixture ' ELSE '' END || \
+                      l.name || ' to ' || l.x || ',' || l.y, \
                       l.placed_by, l.placed_at FROM loop_place l WHERE l.agent_id = $1 \
                UNION ALL \
                SELECT w.wire_id, 'wired ' || \
@@ -636,9 +640,9 @@ impl Store {
             }
             "place" => {
                 let earlier = sqlx::query(
-                    "SELECT e.name, e.x, e.y FROM loop_place e JOIN loop_place p \
+                    "SELECT e.name, e.x, e.y, e.kind FROM loop_place e JOIN loop_place p \
                      ON p.place_id = $1 AND e.agent_id = p.agent_id AND e.name = p.name \
-                     AND e.seq < p.seq ORDER BY e.seq DESC LIMIT 1",
+                     AND e.kind = p.kind AND e.seq < p.seq ORDER BY e.seq DESC LIMIT 1",
                 )
                 .bind(&asked.id)
                 .fetch_optional(&mut *tx)
@@ -648,14 +652,15 @@ impl Store {
                     return Ok(Undone::NothingEarlier);
                 };
                 let id: String = sqlx::query_scalar(
-                    "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by) \
-                     VALUES (weaver_key('bp'), $1, $2, $3, $4, $5) RETURNING place_id",
+                    "INSERT INTO loop_place (place_id, agent_id, name, x, y, placed_by, kind) \
+                     VALUES (weaver_key('bp'), $1, $2, $3, $4, $5, $6) RETURNING place_id",
                 )
                 .bind(agent.as_str())
                 .bind(earlier.get::<String, _>("name"))
                 .bind(earlier.get::<i32, _>("x"))
                 .bind(earlier.get::<i32, _>("y"))
                 .bind(person)
+                .bind(earlier.get::<String, _>("kind"))
                 .fetch_one(&mut *tx)
                 .await?;
                 Some(("place", id))

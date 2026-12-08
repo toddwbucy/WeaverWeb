@@ -182,6 +182,7 @@ struct BoardAlone {
 fn an_untested_object_is_drawn_untested() {
     let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
     let placed = |id, name, passed| Placed {
+        writes: false,
         object_id: id,
         name,
         symbol: Symbol::Decision,
@@ -236,6 +237,7 @@ fn an_untested_object_is_drawn_untested() {
 fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
     let placed = |id, name, from, to| Placed {
+        writes: false,
         object_id: id,
         name,
         symbol: Symbol::Process,
@@ -330,26 +332,42 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         ">STE100: built, not launched</text>",
         ">state</text>",
         ">a member</text>",
-        "class=\"trace\"",
-        "trace: every event, in order",
+        ">tee</text>",
+        "class=\"tee\"",
+        "keeps: the ruled default, every kind with its envelope",
         "class=\"harness prompt\"",
-        "class=\"harness teed\"",
     ] {
         assert!(page.contains(mark), "{mark}: {page}");
+    }
+    // **The trace's line and its pieces are gone** (child 8 of the board as
+    // the agent's business process, faithful to WeaverAgent's main at
+    // 28631568): the tee stands in its place, and every event going on the
+    // trace is the harness's card's line. Perturbation: put the trace's
+    // line or its "teed in" piece back, and it fails.
+    for gone in [
+        "trace: every event, in order",
+        "data-end=\"trace\"",
+        "class=\"trace\"",
+        "harness teed",
+        "teed in",
+        "kind-external",
+        "part=trace",
+    ] {
+        assert!(!page.contains(gone), "{gone}: {page}");
     }
     // **Each colour beside its word** (the look of 2026-12-07): the
     // Pieces box names each kind of part and line the board colours, and
     // the head carries both connectors as status marks, each its name and
     // its word. Perturbation: drop the head's connector marks, or the
-    // legend's "teed in" swatch, and it fails.
+    // legend's tee, and it fails.
     for legend in [
         "class=\"loop-piece kind-route\"",
         "class=\"loop-piece kind-service\"",
         "class=\"loop-piece kind-data\"",
-        "class=\"loop-piece kind-external\"",
+        "</svg>tee</div>",
         "</svg>an object's call</div>",
         "</svg>prompt at load</div>",
-        "</svg>teed in</div>",
+        "</svg>a write, to the tee</div>",
     ] {
         assert!(page.contains(legend), "{legend}: {page}");
     }
@@ -821,7 +839,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     );
     assert!(
         module.contains(
-            "await window.htmx.ajax(\"POST\", placeHref, { values: { name, x, y }, swap: \"none\" });"
+            "const values = fixture ? { fixture: name, x, y } : { name, x, y };\n      await window.htmx.ajax(\"POST\", placeHref, { values, swap: \"none\" });"
         ),
         "{module}"
     );
@@ -890,7 +908,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     let click_guard = "    if (\n      event.defaultPrevented ||\n      event.button !== 0 ||\n      event.metaKey ||\n      event.ctrlKey ||\n      event.shiftKey ||\n      event.altKey\n    ) {\n      dragged = false;\n      return;\n    }\n    event.preventDefault();";
     for guard in [
         "const placeHref = svg.dataset.place;",
-        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object\");",
+        "const node = placeHref && !drawing && event.target.closest(\"svg.flow a.object, svg.flow a[data-fixture]\");",
         "if (placeHref) {",
         "const bounded = (n) => Math.min(PLACE_MOST, Math.max(0, Math.round(n)));",
         "const PLACE_MOST = 8000;",
@@ -929,7 +947,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         // Its third pass: moves are sent one at a time, each after the
         // last has settled, so no move is dropped from the queue and each
         // one's errors are its own.
-        "const turn = moves.then(() => send(name, x, y));",
+        "const turn = moves.then(() => send(name, x, y, fixture));",
         "moves = turn.catch(() => {});",
         // Its fourth pass: a moved object stands where it was sent, so a
         // second drag before the redraw starts from the place shown.
@@ -978,8 +996,9 @@ async fn the_board_scripts_one_write_is_a_move() {
 #[tokio::test]
 async fn the_staged_parts_are_selected_by_their_query_member() {
     use crate::surfaces::loop_parts::{
-        CONTRACT_BUILT, GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_FROM, RUNNER_UNKNOWN,
-        TEE_WHOLE, TRACE_HOLDS, TRACE_LIVE, TRACE_STAYS, part_said,
+        CONTRACT_BUILT, GATE_CROSSES, HARNESS_TRACE, NO_DECLARATION, RECORD_FROM, RUNNER_FROM,
+        RUNNER_UNKNOWN, TEE_IS, TEE_RULED_DEFAULT, TEE_UNKNOWN, TEE_WHOLE, TRACE_LIVE, TRACE_STAYS,
+        part_said,
     };
     let Some(o) = rigged().await else {
         return;
@@ -987,11 +1006,15 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     let page = grid(&o, &o.bea_session, "").await;
     for part in crate::surfaces::loop_parts::SELECTABLE {
         let link = format!(
-            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\"><g data-end=\"{part}\">",
+            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\" data-fixture=\"{part}\" data-x=\"",
             o.karl,
             part_said(part)
         );
         assert!(page.contains(&link), "{link}: {page}");
+        assert!(
+            page.contains(&format!("<g data-end=\"{part}\">")),
+            "{part}: {page}"
+        );
     }
     let panel_of = |page: &str| -> String {
         page[page.find("id=\"panel\"").expect("the panel")..]
@@ -1004,7 +1027,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     let page = grid(&o, &o.bea_session, "?part=gate").await;
     assert!(
         page.contains(&format!(
-            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, of the platform, selected\">",
+            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, of the platform, selected\" data-fixture=\"gate\"",
             o.karl
         )),
         "{page}"
@@ -1023,6 +1046,17 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     );
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=harness").await);
     assert!(panel.contains(CONTRACT_BUILT), "{panel}");
+    // **Every event goes on the trace**, the harness's card's one line
+    // (child 8), with the trace's door and its live view, which the trace's
+    // own part carried before.
+    for mark in [
+        format!("<dt>the trace</dt><dd><span>{HARNESS_TRACE}</span>"),
+        TRACE_STAYS.to_owned(),
+        "<dt>the trace door</dt>".to_owned(),
+        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
+    ] {
+        assert!(panel.contains(&mark), "{mark}: {panel}");
+    }
     assert!(
         panel.contains(&format!(
             "<dt>the version the agent's loop runner speaks</dt><dd><span class=\"note read\">{RUNNER_UNKNOWN}</span><span class=\"from\">read from {RUNNER_FROM}</span></dd>"
@@ -1062,16 +1096,30 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         assert!(panel.contains(mark), "{mark}: {panel}");
     }
 
-    let panel = panel_of(&grid(&o, &o.bea_session, "?part=trace").await);
-    for mark in [
-        "<summary>the trace <span class=\"pill\">fixture of the platform</span>".to_owned(),
-        TRACE_HOLDS.to_owned(),
-        TRACE_STAYS.to_owned(),
-        "<dt>the trace door</dt>".to_owned(),
-        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
-    ] {
+    // **The tee's panel** (child 8): what it is, each passage its card
+    // quotes from the copies carried, the election as declared (here none,
+    // so the ruled default) and what Weaver Web cannot know.
+    let panel = panel_of(&grid(&o, &o.bea_session, "?part=tee").await);
+    let mut marks = vec![
+        "<summary>the tee <span class=\"pill\">fixture of the platform</span>".to_owned(),
+        TEE_IS.to_owned(),
+        TEE_RULED_DEFAULT.to_owned(),
+        TEE_UNKNOWN.to_owned(),
+        "weaver-harness-loop-contract".to_owned(),
+        "weaver-admin-harness-contract".to_owned(),
+    ];
+    for (id, section, words) in crate::surfaces::contracts::TEE_CITES {
+        marks.push(words.to_owned());
+        marks.push(format!("{id} {section}, the copy carried"));
+    }
+    for mark in marks {
         assert!(panel.contains(&mark), "{mark}: {panel}");
     }
+    let page = grid(&o, &o.bea_session, "?part=trace").await;
+    assert!(
+        !page.contains("staged selected"),
+        "the trace is no part of the board now: {page}"
+    );
 
     let page = grid(&o, &o.bea_session, "?part=gates").await;
     assert!(

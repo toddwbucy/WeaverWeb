@@ -45,6 +45,10 @@ const PROPOSED: &str = r#"{"steps":[{"name":"check_room","symbol":"decision","x"
 const MALFORMED: &str =
     r#"{"steps":[{"name":"wave","symbol":"process"}],"wires":[{"from":"wave","to":"nowhere"}]}"#;
 
+/// **A read weaver-claude refuses**: the fake answers the proposal file's
+/// read with a refusal where a turn's body is this.
+const REFUSED_READ: &str = "the read refused";
+
 /// **The rig with Claude Code's surface**: the verbs' rig, its app with
 /// the surface mounted over a fake weaver-claude whose runs end listing the
 /// proposal file, and whose reads answer `files` in turn, the last again.
@@ -68,6 +72,10 @@ async fn proposing(files: &[&'static str]) -> Option<Proposing> {
             assert_eq!(asked["path"], PROPOSAL_FILE);
             let bodies = bodies.lock().unwrap();
             let n = read.fetch_add(1, Ordering::SeqCst).min(bodies.len() - 1);
+            if bodies[n] == REFUSED_READ {
+                return json!({"refused": {"word": "not_found", "message": "no such file"}})
+                    .to_string();
+            }
             let bytes = bodies[n].as_bytes();
             return json!({"file": {
                 "path": PROPOSAL_FILE,
@@ -184,6 +192,37 @@ async fn a_proposal_file_not_of_its_shape_is_kept_as_nothing() {
             .expect("it stands");
     assert_eq!(standing.turn, 1);
     assert_eq!(standing.proposed.steps.len(), 2);
+}
+
+/// **A proposal file weaver-claude does not answer is kept as nothing, and
+/// the turn's end still lands** (the Planner's note of 2026-12-08 on
+/// child 8): the run's files list the proposal file, the read is answered
+/// with a refusal, not a file, so no proposal is kept and none stands, and
+/// the turn ends as any other.
+///
+/// Perturbation: skip the turn's end on an answer that is not a file, and
+/// the turn does not end; keep a proposal on it, and one is kept.
+#[tokio::test]
+async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
+    let Some(p) = proposing(&[REFUSED_READ]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    assert!(p.kept().await.is_empty(), "nothing kept");
+    assert!(
+        p.o.rig
+            .store()
+            .standing_proposal(&p.karl)
+            .await
+            .unwrap()
+            .is_none(),
+        "none stands"
+    );
+    let ends: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn_end")
+        .fetch_one(&p.o.rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(ends, 1, "the turn's end landed");
 }
 
 /// **A proposal is drawn as Claude Code's, never as the drawing**: the

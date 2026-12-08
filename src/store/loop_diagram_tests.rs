@@ -274,13 +274,23 @@ async fn an_undo_reverses_the_persons_own_last_act() {
         async move {
             let place_id = s.mint_key("bp").await.unwrap();
             let first = s
-                .place_first(&bea, &place_id, "check_room", x, y)
+                .place_first(&bea, &place_id, "check_room", x, y, false)
                 .await
                 .unwrap();
             let session = session_of(&s, &bea).await;
-            s.place(session, &bea, &karl, &place_id, "check_room", x, y, &first)
-                .await
-                .unwrap();
+            s.place(
+                session,
+                &bea,
+                &karl,
+                &place_id,
+                "check_room",
+                x,
+                y,
+                false,
+                &first,
+            )
+            .await
+            .unwrap();
         }
     };
     moved(100, 100).await;

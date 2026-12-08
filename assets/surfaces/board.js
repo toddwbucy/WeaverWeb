@@ -186,7 +186,9 @@ if (svg) {
         redraw();
       }
     }
-    const node = placeHref && !drawing && event.target.closest("svg.flow a.object");
+    // **A fixture is moved as a step is** (child 8): its link carries its
+    // word and its centre, and a drag of it sends its place.
+    const node = placeHref && !drawing && event.target.closest("svg.flow a.object, svg.flow a[data-fixture]");
     if (node && held.size === 0) {
       const base = shiftOf(node);
       moving = {
@@ -304,7 +306,7 @@ if (svg) {
       node.dataset.dx = String(sent.x - Number(node.dataset.x));
       node.dataset.dy = String(sent.y - Number(node.dataset.y));
       standAt(node, shiftOf(node));
-      place(node.dataset.name, sent.x, sent.y);
+      placeNode(node, sent);
       return;
     }
     if (!held.delete(event.pointerId)) return;
@@ -456,12 +458,18 @@ if (svg) {
   // request is the body's only one, and its outcome is its own.
   const NOT_KEPT = ["htmx:responseError", "htmx:sendError"];
   let moves = Promise.resolve();
-  const place = (name, x, y) => {
-    const turn = moves.then(() => send(name, x, y));
+  const place = (name, x, y, fixture) => {
+    const turn = moves.then(() => send(name, x, y, fixture));
     moves = turn.catch(() => {});
     return turn;
   };
-  const send = async (name, x, y) => {
+  // **A node's move**: a step's by its name, a fixture's by its word under
+  // `fixture` (child 8), the one route either way.
+  const placeNode = (node, sent) =>
+    node.dataset.fixture
+      ? place(node.dataset.fixture, sent.x, sent.y, true)
+      : place(node.dataset.name, sent.x, sent.y, false);
+  const send = async (name, x, y, fixture) => {
     let kept = true;
     const lost = (event) => {
       const info = event.detail && event.detail.pathInfo;
@@ -470,7 +478,8 @@ if (svg) {
     };
     for (const kind of NOT_KEPT) document.body.addEventListener(kind, lost);
     try {
-      await window.htmx.ajax("POST", placeHref, { values: { name, x, y }, swap: "none" });
+      const values = fixture ? { fixture: name, x, y } : { name, x, y };
+      await window.htmx.ajax("POST", placeHref, { values, swap: "none" });
     } catch {
       kept = false;
     } finally {
@@ -678,6 +687,13 @@ if (svg) {
     const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest("svg.flow a.object");
     return svg.querySelector("a.object.selected") || focused || null;
   };
+  // **The selected fixture** (child 8), the selection's or the focused
+  // one's, which the arrows move as they move a step.
+  const selectedFixture = () => {
+    const focused =
+      document.activeElement && document.activeElement.closest && document.activeElement.closest("svg.flow a[data-fixture]");
+    return svg.querySelector("a[data-fixture].selected") || focused || null;
+  };
 
   // **A step moved by the keyboard**: from where it stands, a grid step,
   // sent as a move.
@@ -690,7 +706,7 @@ if (svg) {
     node.dataset.dx = String(sent.x - Number(node.dataset.x));
     node.dataset.dy = String(sent.y - Number(node.dataset.y));
     standAt(node, shiftOf(node));
-    place(node.dataset.name, sent.x, sent.y);
+    placeNode(node, sent);
   };
 
   const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -734,7 +750,15 @@ if (svg) {
       return true;
     }
     const step = selectedStep();
-    if (!step) return false;
+    if (!step) {
+      // A fixture takes the arrows alone: nobody connects or removes one.
+      const fixture = selectedFixture();
+      const by = fixture && ARROWS[event.key];
+      if (!by) return false;
+      nudge(fixture, by[0] * GRID, by[1] * GRID);
+      event.preventDefault();
+      return true;
+    }
     const by = ARROWS[event.key];
     if (by) {
       nudge(step, by[0] * GRID, by[1] * GRID);

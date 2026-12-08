@@ -88,9 +88,9 @@ use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
-    Against, Board, DRAWN_NO_CODE, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched,
-    WireEnds, against_said, draw_wires, lay_out, say_not_installed, select_href, symbol_said,
-    wire_href,
+    Against, Board, DRAWN_NO_CODE, Made, NO_CODE_YET, NONE_SAVED, Placed, Platform, SAVED_AS_TEXT,
+    Sketched, WireEnds, against_said, draw_wires, lay_out_with, say_not_installed, select_href,
+    symbol_said, wire_href, writes_state,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
@@ -213,7 +213,10 @@ const SYMBOLS: [(&str, &str); 3] = [
     ("in_out", "in or out"),
 ];
 /// The platform parts an end may name, beside the objects and drawn cards.
-const PARTS: [&str; 4] = ["gate", "decoder", "state", "trace"];
+/// **The tee replaces the trace** (child 8): a card's end names the tee
+/// where its step writes state; a card stored before naming `trace` reads
+/// back as it was and is drawn to the tee.
+const PARTS: [&str; 4] = ["gate", "decoder", "tee", "state"];
 
 /// **The form that saves a drawn card**: a new one, its name free and its
 /// version 0, or the next version of one, its name fixed.
@@ -849,7 +852,8 @@ pub(crate) async fn page(
             .await?
             .last()
             .map(|r| r.sha256.clone());
-        let places = store.places(&id).await?;
+        // **The steps' places and the fixtures'** (child 8), read apart.
+        let places = (store.places(&id).await?, store.fixture_places(&id).await?);
         // **The drawing's records** (the board as the business process,
         // child 3): the wires standing, the steps removed and the latest
         // acts.
@@ -995,6 +999,11 @@ pub(crate) async fn page(
             to: &o.card.to,
             sha256: &o.sha256,
             passed: *passed,
+            writes: writes_state(
+                o.card.legs.iter().map(|l| l.ask.as_str()),
+                &o.card.from,
+                &o.card.to,
+            ),
             assembled: *assembled,
             against: against_of(o).0,
         })
@@ -1012,11 +1021,36 @@ pub(crate) async fn page(
             from: &k.card.from,
             to: &k.card.to,
             no_asks: k.card.legs.is_empty(),
+            writes: writes_state(
+                k.card.legs.iter().map(|l| l.ask.as_str()),
+                &k.card.from,
+                &k.card.to,
+            ),
         })
         .collect();
-    let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
-    let mut board = lay_out(
-        &placed, &sketched, &spots, made, &decoder, marked, &pick_href,
+    let spots: Vec<(&str, i32, i32)> = places
+        .0
+        .iter()
+        .map(|p| (p.name.as_str(), p.x, p.y))
+        .collect();
+    let fixtures: Vec<(&str, i32, i32)> = places
+        .1
+        .iter()
+        .map(|p| (p.name.as_str(), p.x, p.y))
+        .collect();
+    // **The declaration saved under the agent's name**, read once: what the
+    // tee keeps on the board (child 8), and the tee's and state's panels.
+    let named = store.declaration_named(&row.name).await;
+    if let Err(e) = &named {
+        tracing::error!(agent = %id.as_str(), "the board could not read the declaration saved under the name: {e:#}");
+    }
+    let keeps = loop_parts::tee_keeps(&named);
+    let platform = Platform {
+        fixtures: &fixtures,
+        keeps: &keeps,
+    };
+    let mut board = lay_out_with(
+        &placed, &sketched, &spots, &platform, made, &decoder, marked, &pick_href,
     );
     // **The saved wires drawn** (the board as the business process, child
     // 4): each wire standing whose ends are no removed step, the board
@@ -1356,20 +1390,14 @@ pub(crate) async fn page(
                 None => ("not read", "the register row names no gate plane"),
             }))
         }
-        Some("harness") => Some(loop_parts::harness_panel()),
+        Some("harness") => Some(loop_parts::harness_panel(&row)),
         Some("spu") => Some(loop_parts::spu_panel(&record, record_said)),
         Some("residency") => Some(loop_parts::residency_panel()),
         Some("decoder") => Some(loop_parts::decoder_panel(&record, record_said, &row)),
         Some("classify") => Some(loop_parts::classify_panel()),
         Some("ste100") => Some(loop_parts::ste100_panel()),
-        Some("state") => {
-            let named = store.declaration_named(&row.name).await;
-            if let Err(e) = &named {
-                tracing::error!(agent = %id.as_str(), "the state panel could not read the declaration saved under the name: {e:#}");
-            }
-            Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX))
-        }
-        Some("trace") => Some(loop_parts::trace_panel(&row)),
+        Some("state") => Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX)),
+        Some("tee") => Some(loop_parts::tee_panel(&named)),
         Some(_) => None,
         None => None,
     };

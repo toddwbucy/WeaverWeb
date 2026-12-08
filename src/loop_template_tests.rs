@@ -1,10 +1,11 @@
-//! conforms: web-the-turns-trace-template-is-the-cards-reading
+//! conforms: web-a-steps-turn-stands-on-its-contract-card
 //!
-//! **One turn's trace template on the Loop page** (Spec 6.3; act J5): the
-//! timeline under the board (the unified design's LoopWide) draws what one
-//! turn leaves on the trace as the cards declare it: the assembled loop's objects' legs in
-//! calling order with nothing selected, the selected object's or drawn
-//! card's legs alone, and why it holds none where no loop is assembled.
+//! **A step's turn on its Contract card** (Spec 6.3; act J5, moved onto the
+//! step's Contract card by the operator's walk 3 of 2026-12-08, where the
+//! One turn box under the board left it): the selected object's or drawn
+//! card's legs, each with the events the loop contract has its ask leave
+//! and what it keeps, between the turn's opening and its close; no One
+//! turn box under the board; with nothing selected no turn is drawn.
 //! Run against a fresh store; no Claude Code is reached.
 
 use axum::http::StatusCode;
@@ -18,7 +19,7 @@ use crate::store::loop_assembly_tests::object;
 use crate::store::loop_object::{Card, Symbol};
 use crate::store::loop_sketch_tests::draw;
 use crate::surfaces::loop_object::legs_of;
-use crate::surfaces::loop_template::{A_TEMPLATE, CLOSES, NOT_ASSEMBLED, OPENS};
+use crate::surfaces::loop_template::{A_TEMPLATE, CLOSES, OPENS};
 use crate::verbs_tests::{Operated, operated};
 
 /// The Loop page at `query` for `session`, decoded.
@@ -35,27 +36,15 @@ async fn page(o: &Operated, session: &str, query: &str) -> String {
     decoded(&page)
 }
 
-/// The timeline on `page`: from its opening to its close, the next region
-/// after the board's and before the Claude column.
-fn template(page: &str) -> &str {
-    let open = "<section class=\"loop-timeline\" id=\"template\"";
-    let at = page.find(open).expect("the timeline");
-    let board = page
-        .find("<section class=\"board\" id=\"board\"")
-        .expect("the board");
-    let strip = page.find("id=\"strip\"").expect("the Claude column");
-    assert!(
-        board < at && at < strip,
-        "under the board, before the Claude column"
-    );
-    let board_end = board + page[board..].find("</section>").unwrap();
-    assert!(
-        page[board_end + "</section>".len()..at].trim().is_empty(),
-        "the region right after the board's: {}",
-        &page[board_end..at]
-    );
-    let end = at + page[at..].find("</section>").unwrap();
-    &page[at..end]
+/// The step's turn on `page`: inside its Contract card, from the turn's
+/// heading to the card's close.
+fn turn(page: &str) -> &str {
+    let card = page.find("id=\"contract\"").expect("the Contract card");
+    let card = &page[card..card + page[card..].find("</details>").unwrap()];
+    let at = card
+        .find("<h3 id=\"turn\">")
+        .expect("the step's turn on its card");
+    &card[at..]
 }
 
 /// Each leg row's cells in order, as text with the tags taken out.
@@ -85,18 +74,18 @@ fn rows(template: &str) -> Vec<String> {
         .collect()
 }
 
-/// **The timeline under the board draws one turn's trace template**: with no loop
-/// assembled, its opening and close and why it reads no leg; once the loop
-/// is assembled, each object's legs in calling order, each with the events
-/// the loop contract has its ask leave and what it keeps; with an object
-/// selected, its legs alone; with a drawn card selected, the card's. Every
-/// person who reads the page reads it, an observer too.
+/// **A step's turn stands on its Contract card**: with an object selected,
+/// its legs alone, each with the events the loop contract has its ask
+/// leave and what it keeps, between the turn's opening and its close, said
+/// to be a template; with a drawn card selected, the card's; no One turn
+/// box stands under the board, assembled or not; with nothing selected no
+/// turn is drawn. Every person who reads the page reads it, an observer too.
 ///
-/// Perturbations: draw the assembly's objects by name, and the rows are not
-/// in calling order. That a selection through the board's script takes
-/// the timeline is pinned in `loop_grid_tests`.
+/// Perturbations (child 4 of the board as the harness, 2026-12-08): draw
+/// the turn outside the step's Contract card, and the card holds no turn;
+/// put the One turn box back under the board, and the page holds it.
 #[tokio::test]
-async fn the_timeline_under_the_board_draws_one_turns_trace_template() {
+async fn a_steps_turn_stands_on_its_contract_card() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
@@ -114,11 +103,12 @@ async fn the_timeline_under_the_board_draws_one_turns_trace_template() {
     };
     let (sketch, _, _) = draw(&s, &o.bea, &karl, 0, "keep_note", &card).await;
 
-    let unassembled = page(&o, &o.ada_session, "").await;
-    let t = template(&unassembled);
-    assert!(t.contains("<h2>One turn</h2>"), "{t}");
-    assert!(t.contains(NOT_ASSEMBLED) && t.contains(A_TEMPLATE), "{t}");
-    assert_eq!(rows(t), [OPENS, CLOSES]);
+    let none = page(&o, &o.ada_session, "").await;
+    assert!(!none.contains("loop-timeline"), "no One turn box: {none}");
+    assert!(
+        !none.contains("<h3 id=\"turn\">"),
+        "nothing selected, no turn: {none}"
+    );
 
     let (status, _, body) = send_as(
         &o.rig.app,
@@ -135,39 +125,29 @@ async fn the_timeline_under_the_board_draws_one_turns_trace_template() {
     assert!(granted.ok, "{}", granted.value);
     for session in [&o.ada_session, &cara_session] {
         let whole = page(&o, session, "").await;
-        let t = template(&whole);
-        assert!(t.contains("One turn of the assembled loop"), "{t}");
-        assert!(t.contains("<th>object</th>"), "{t}");
-        assert!(!t.contains(NOT_ASSEMBLED), "{t}");
+        assert!(
+            !whole.contains("loop-timeline"),
+            "assembled, no One turn box: {whole}"
+        );
+        assert!(!whole.contains("<h3 id=\"turn\">"), "{whole}");
+        let one = page(&o, session, &format!("?object={}", room.object_id)).await;
+        let t = turn(&one);
+        assert!(t.contains("check_room's legs leave"), "{t}");
+        assert!(t.contains(A_TEMPLATE), "{t}");
         assert_eq!(
             rows(t),
             [
                 OPENS.to_owned(),
-                "put_turn / always: decode / the decode's messages and model events, its tool rounds; then loop.ask / none".to_owned(),
-                "put_turn / always: end / no loop.ask: the turn's close records it / none".to_owned(),
-                "check_room / always: fullness / loop.ask / none".to_owned(),
-                CLOSES.to_owned(),
+                "always: fullness / loop.ask / none".to_owned(),
+                CLOSES.to_owned()
             ]
         );
+        assert!(!t.contains(&put.name), "{t}");
     }
 
-    let one = page(&o, &o.ada_session, &format!("?object={}", room.object_id)).await;
-    let t = template(&one);
-    assert!(t.contains("What check_room's legs leave in a turn"), "{t}");
-    assert!(!t.contains("<th>object</th>"), "{t}");
-    assert_eq!(
-        rows(t),
-        [
-            OPENS.to_owned(),
-            "always: fullness / loop.ask / none".to_owned(),
-            CLOSES.to_owned()
-        ]
-    );
-    assert!(!t.contains(&put.name), "{t}");
-
     let drawn = page(&o, &o.ada_session, &format!("?object={sketch}")).await;
-    let t = template(&drawn);
-    assert!(t.contains("What keep_note's legs leave in a turn"), "{t}");
+    let t = turn(&drawn);
+    assert!(t.contains("keep_note's legs leave"), "{t}");
     assert_eq!(
         rows(t),
         [

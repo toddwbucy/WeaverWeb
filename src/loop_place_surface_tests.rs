@@ -1,5 +1,6 @@
 //! conforms: web-a-move-on-the-board-is-a-place-the-layout-takes
 //! conforms: web-a-fixture-is-moved-as-a-step-is
+//! conforms: web-a-fixed-piece-carries-no-move-form
 //!
 //! **A move on the Loop page's board** (Spec 6.3; act J3, child 2), against
 //! the real router with Claude Code's switch off: a move sent through htmx
@@ -462,66 +463,42 @@ async fn an_observer_cannot_move_a_fixture() {
     assert_eq!(s.fixture_places(&karl).await.unwrap().len(), 1);
 }
 
-/// **A fixture is moved with no script** (CodeRabbit on #370): with the
-/// gate selected, bea, holding `operator`, is offered a plain form naming
-/// the gate and the centre it is drawn at; posted with a new place it is
-/// answered 303 to the board and the gate's place is kept; cara, an
-/// observer, is offered no form.
+/// **A fixed piece's card carries no move form** (the operator's walk 3 of
+/// 2026-12-08: "if we need to move a piece then we just grab and move it
+/// where we need it to be"): with each piece selected, bea, holding
+/// `operator`, reads its one Contract card and no form posting to the move's
+/// route; the drag and the arrows remain, the script's hooks on the board
+/// naming the route, and a move posted as the drag posts it is kept.
 ///
-/// Perturbation: offer no form, and the selected fixture's panel has no
-/// way to move it.
+/// Perturbation (child 4 of the board as the harness, 2026-12-08): put the
+/// move form back on a piece's card, and the selected page posts to the
+/// move's route.
 #[tokio::test]
-async fn a_fixture_is_moved_by_a_plain_form() {
+async fn a_fixed_piece_carries_no_move_form() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let page_of = |session: String| {
-        let app = o.rig.app.clone();
-        let uri = format!("/agents/{}/loop?part=gate", o.karl);
-        async move {
-            let (status, _, page) = send_as(&app, "GET", &uri, None, &session).await;
-            assert_eq!(status, StatusCode::OK, "{page}");
-            decoded(&page)
-        }
-    };
-    let page = page_of(o.bea_session.clone()).await;
-    let at = page
-        .find("id=\"fixture-move\"")
-        .unwrap_or_else(|| panic!("the form: {page}"));
-    let form_of =
-        &page[page[..at].rfind("<form").unwrap()..at + page[at..].find("</form>").unwrap()];
-    assert!(
-        form_of.contains(&format!("action=\"{}\"", place_uri(&o))),
-        "{form_of}"
-    );
-    assert!(
-        form_of.contains("<input type=\"hidden\" name=\"fixture\" value=\"gate\">"),
-        "{form_of}"
-    );
-    let value = |name: &str| {
-        let at = form_of.find(&format!("name=\"{name}\"")).unwrap();
-        let v = at + form_of[at..].find("value=\"").unwrap() + 7;
-        form_of[v..v + form_of[v..].find('"').unwrap()]
-            .parse::<i32>()
-            .unwrap()
-    };
-    let board = crate::surfaces::loop_board::lay_out(
-        &[],
-        &[],
-        &[],
-        crate::surfaces::loop_board::Made::Unsaved,
-        "a model",
-        None,
-        "/p",
-    );
-    assert_eq!(
-        (value("x"), value("y")),
-        board.fixture_centre("gate").unwrap()
-    );
-
-    let (status, headers, body) = send_as(
+    for piece in ["gate", "spu", "tee", "state"] {
+        let uri = format!("/agents/{}/loop?part={piece}", o.karl);
+        let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let page = decoded(&page);
+        let at = page.find("id=\"loop-details\"").expect("Contract");
+        let column = &page[at..at + page[at..].find("</aside>").unwrap()];
+        assert!(column.contains("id=\"contract\""), "{piece}: {column}");
+        assert!(
+            !column.contains(&format!("action=\"{}\"", place_uri(&o))),
+            "{piece}: no move form: {column}"
+        );
+        assert!(!column.contains("name=\"fixture\""), "{piece}: {column}");
+        assert!(
+            page.contains(&format!("data-place=\"{}\"", place_uri(&o))),
+            "the drag's hook stays: {piece}"
+        );
+    }
+    let (status, _, body) = send_as(
         &o.rig.app,
         "POST",
         &place_uri(&o),
@@ -530,10 +507,6 @@ async fn a_fixture_is_moved_by_a_plain_form() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(
-        headers.get(axum::http::header::LOCATION).unwrap(),
-        &format!("/agents/{}/loop#board", o.karl)
-    );
     let kept = s.fixture_places(&karl).await.unwrap();
     assert_eq!(
         kept.iter()
@@ -541,10 +514,4 @@ async fn a_fixture_is_moved_by_a_plain_form() {
             .collect::<Vec<_>>(),
         [("gate", 80, 200)]
     );
-
-    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
-    let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
-    assert!(granted.ok, "{}", granted.value);
-    let page = page_of(cara_session).await;
-    assert!(!page.contains("id=\"fixture-move\""), "{page}");
 }

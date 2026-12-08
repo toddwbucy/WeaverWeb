@@ -412,7 +412,7 @@ async fn a_later_version_selected_reads_as_itself() {
     let page = grid(&on, &o, &o.ada_session, &format!("?object={later}")).await;
     assert!(!page.contains(PANEL_NOT_ON_BOARD), "{page}");
     assert!(
-        page.contains("What put_turn's legs leave in a turn"),
+        page.contains("put_turn's legs leave"),
         "its own template: {page}"
     );
     assert!(

@@ -204,17 +204,6 @@ impl Card {
         self.check_shape(false, true)
     }
 
-    /// **A draft's card as its form carries it** (CodeRabbit on #384,
-    /// round 3): as [`Card::check`], one leg at least, but either end may
-    /// be empty, since the save takes an empty end from the step's wires
-    /// standing at the save and then checks the whole.
-    pub fn check_draft(&self) -> Result<(), Refused> {
-        if self.legs.is_empty() {
-            return refused("The object has no leg.");
-        }
-        self.check_shape(false, true)
-    }
-
     /// **What a draft's card lacks to be an object's**, once its empty ends
     /// are taken from its wires: its start, its end, a leg, each said; none
     /// where it lacks nothing.
@@ -558,6 +547,36 @@ pub const LACKS_START: &str =
 pub const LACKS_END: &str =
     "Its end: no flow wire runs out of it, to turn ends or a step; draw one.";
 pub const LACKS_LEG: &str = "A leg: draw at least one in its next version.";
+
+/// **Whether a draft's card takes the drafts' save** (CodeRabbit on
+/// #384, rounds 3 and 4; Spec 6.3), its empty ends already taken from its
+/// wires: the name by a step's rule first, then every part it lacks said
+/// together, then the whole card checked as an object's, [`CARD_MOST`]
+/// among it, so a card its wires make too long is refused as the person's
+/// input and never reaches the save's hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftHeld {
+    Takes,
+    /// Its start, its end or a leg, each said.
+    Lacks(Vec<&'static str>),
+    /// The first rule it fails, said.
+    Refused(String),
+}
+
+/// The draft's card read by [`DraftHeld`]'s order.
+pub fn draft_held(name: &str, card: &Card) -> DraftHeld {
+    if let Err(Refused(said)) = check_step_name(name) {
+        return DraftHeld::Refused(said);
+    }
+    let lacks = card.draft_lacks();
+    if !lacks.is_empty() {
+        return DraftHeld::Lacks(lacks);
+    }
+    match card.check() {
+        Ok(()) => DraftHeld::Takes,
+        Err(Refused(said)) => DraftHeld::Refused(said),
+    }
+}
 
 /// **What a step named for a fixed piece is told**, at a save and as a
 /// difference.

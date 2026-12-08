@@ -308,11 +308,16 @@ fn bare(symbol: Symbol) -> Card {
 /// each step in its state against its code, the steps drawn and not coded
 /// first, with the order to write one pair each; a drawn card's asks with
 /// what answers each and its contracts; and for a bare step, the ends its
-/// wires give it, turn in and turn ends written as gate; code no step drew
+/// wires give it by the drafts' save's own rule (CodeRabbit on #384, round
+/// 4): the lowest-numbered flow wire in and out, written as the saved card
+/// writes them, `turn-in` and `turn-ends`, a read wire from state drawn
+/// before its flow wire in never its start; code no step drew
 /// said to save its next version under its own name. With nothing drawn
 /// the note says there are no wires and nothing to code.
 ///
-/// Perturbation: read no wires and no states, and the note holds neither.
+/// Perturbations: read no wires and no states, and the note holds
+/// neither; take the first wire of any kind in drawn order, the gate
+/// written `gate`, as before, and the bare step's ends read from state.
 #[tokio::test]
 async fn the_note_carries_the_wires_and_the_states() {
     let Some(o) = operated(&["show"]).await else {
@@ -328,20 +333,26 @@ async fn the_note_carries_the_wires_and_the_states() {
     draw(&s, &o.bea, &karl, 0, "keep_state", &card("none")).await;
     object(&s, &o.bea, &karl, "put_turn").await;
     for (from, to, label) in [
+        ("state", "check_room", None),
         ("turn-in", "check_room", None),
         ("check_room", "keep_state", Some("yes")),
         ("check_room", "turn-ends", Some("no")),
     ] {
-        wire(&s, &o.bea, &karl, from, to, label).await;
+        let (_, acted) = wire(&s, &o.bea, &karl, from, to, label).await;
+        assert_eq!(
+            acted,
+            crate::store::loop_diagram::Acted::Done,
+            "{from} to {to}"
+        );
     }
     let said = whole(&s, &karl, None).await;
     assert!(said.contains(WIRES_SAID), "{said}");
     assert!(
-        said.contains("- wire 1, a flow: from turn in to check_room\n"),
+        said.contains("- wire 2, a flow: from turn in to check_room\n"),
         "{said}"
     );
     assert!(
-        said.contains("- wire 2, a flow: from check_room to keep_state, labelled yes\n"),
+        said.contains("- wire 3, a flow: from check_room to keep_state, labelled yes\n"),
         "{said}"
     );
     assert!(said.contains(WORK_SAID), "{said}");
@@ -365,7 +376,7 @@ async fn the_note_carries_the_wires_and_the_states() {
     let check_lines = item(&said, "check_room");
     assert!(check_lines.contains(&"  Asks: none drawn yet."), "{said}");
     assert!(
-        check_lines.contains(&format!("{ENDS_BY_WIRES_SAID} from gate to keep_state. Its wires in: gate; out: keep_state, gate.").as_str()),
+        check_lines.contains(&format!("{ENDS_BY_WIRES_SAID} from turn-in to keep_state. Its flow wires in: turn-in; out: keep_state, turn-ends.").as_str()),
         "{said}"
     );
     let keep_lines = item(&said, "keep_state");

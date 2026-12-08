@@ -588,14 +588,21 @@ async fn a_bare_step_offers_no_drafts_save() {
 /// turn ends gives its end, and its panel offers the save, its form still
 /// carrying the card's own empty ends, which the save reads from the wires
 /// standing: the object lands with its ends from turn in to turn ends.
+/// A bare card, no ends and no leg, posted anyway is refused 422 with its
+/// start, its end and a leg together (round 4). After the save, the step's
+/// own latest drawn card, read where a name an object bears is kept, still
+/// writes no ends.
 ///
 /// Perturbations: offer the save by the card's own ends, as before, and
 /// the wired step's panel holds no form; take no end from the wires at the
-/// save, and the save the panel offers is refused.
+/// save, and the save the panel offers is refused; check a draft's leg at
+/// the form, as round 3 did, and the bare card answers 400 on its leg
+/// alone; write the filled ends onto a new version of the step's card at
+/// the save, and the step's card holds ends.
 #[tokio::test]
 async fn a_placed_step_takes_its_draft_by_its_wires() {
     use crate::admin_tests::form;
-    use crate::store::loop_object::{LACKS_END, LACKS_START};
+    use crate::store::loop_object::{LACKS_END, LACKS_LEG, LACKS_START};
     use crate::surfaces::loop_grid::SAVE_DRAFT_CARD_INCOMPLETE;
     use crate::surfaces::loop_object::DRAFT_LACKS;
     let Some(o) = rigged().await else {
@@ -647,6 +654,25 @@ async fn a_placed_step_takes_its_draft_by_its_wires() {
         "{page}"
     );
     assert!(!page.contains(&action), "{page}");
+    // **A bare card says all it lacks together** (CodeRabbit on #384, round
+    // 4; Spec 6.3): no ends and no leg is of the form's shape, and the save
+    // answers 422 with its start, its end and a leg, never 400 on the leg
+    // alone.
+    let bare = form(&[
+        ("name", "put_turn"),
+        ("symbol", "process"),
+        ("from", ""),
+        ("to", ""),
+        ("legs", ""),
+        ("version", "0"),
+        ("run", ""),
+    ]);
+    let (status, _, said) = send_as(&app, "POST", &objects, Some(bare), &o.ada_session).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said.starts_with(DRAFT_LACKS), "{said}");
+    for lack in [LACKS_START, LACKS_END, LACKS_LEG] {
+        assert!(said.contains(lack), "{lack}: {said}");
+    }
     let (status, _, said) =
         send_as(&app, "POST", &objects, Some(draft("", "")), &o.ada_session).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
@@ -691,9 +717,156 @@ async fn a_placed_step_takes_its_draft_by_its_wires() {
         (put.card.from.as_str(), put.card.to.as_str()),
         ("turn-in", "turn-ends")
     );
-    let step: Vec<_> = s.sketch_heads(&karl).await.unwrap();
+    // **The step's own card keeps its ends empty** (CodeRabbit on #384,
+    // round 4): read through `drawn_steps`, which keeps a name an object
+    // bears, where `sketch_heads` leaves it out and so checks nothing.
+    let drawn = s.drawn_steps(&karl).await.unwrap();
+    let step: Vec<_> = drawn.iter().filter(|k| k.name == "put_turn").collect();
+    assert_eq!(step.len(), 1, "the step put_turn is drawn once: {drawn:?}");
+    assert_eq!(step[0].sketch_id, sketch, "its latest drawn card");
     assert!(
-        step.iter().all(|k| k.card.no_ends()),
-        "the step's card keeps its ends empty"
+        step[0].card.no_ends(),
+        "the step's card keeps its ends empty: {:?}",
+        step[0].card
     );
+}
+
+/// **A card too long once its wires fill it is refused as input**
+/// (CodeRabbit on #384, round 4; Spec 6.3): a step whose card is within
+/// the card's bound with its ends empty, wired from and to two steps of
+/// 64-byte names, is past the bound once filled. Its panel offers no save
+/// and says the bound, and a save posted anyway answers 422 with the
+/// bound's sentence and writes nothing, never a fault.
+///
+/// Perturbation: take the filled card at the save without checking it
+/// whole, as round 3 did, and the save answers 500.
+#[tokio::test]
+async fn a_card_too_long_once_its_wires_fill_it_is_refused_as_input() {
+    use crate::admin_tests::form;
+    use crate::store::loop_object::CARD_MOST;
+    use crate::surfaces::loop_grid::SAVE_DRAFT_REFUSED;
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+    let wires = format!("/agents/{}/loop/wires", o.karl);
+    let objects = format!("/agents/{}/loop/objects", o.karl);
+    let action = format!("action=\"{objects}\"");
+    let field = "a".repeat(251);
+    let leg = |ask: &str| format!("{field} | {field} | {field} | {ask} | {field}");
+    let mut legs: Vec<String> = vec![leg("fullness"), leg("end")];
+    legs.extend(std::iter::repeat_n(leg("decode"), 14));
+    let legs = legs.join("\n");
+    let big = Card {
+        symbol: Symbol::Decision,
+        from: String::new(),
+        to: String::new(),
+        legs: crate::surfaces::loop_object::legs_of(&legs).unwrap(),
+    };
+    let (sketch, _, _) = draw(&s, &o.bea, &karl, 0, "put_turn", &big).await;
+    let (a, b) = (
+        format!("a{}", "1".repeat(63)),
+        format!("b{}", "2".repeat(63)),
+    );
+    let bare = Card {
+        symbol: Symbol::Process,
+        from: String::new(),
+        to: String::new(),
+        legs: Vec::new(),
+    };
+    for name in [&a, &b] {
+        draw(&s, &o.bea, &karl, 0, name, &bare).await;
+    }
+    for (from, to) in [(a.as_str(), "put_turn"), ("put_turn", b.as_str())] {
+        let body = form(&[("from", from), ("to", to), ("label", "")]);
+        let (status, _, said) = send_as(&app, "POST", &wires, Some(body), &o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    }
+    let filled = Card {
+        from: a.clone(),
+        to: b.clone(),
+        ..big.clone()
+    };
+    assert!(
+        big.check_step().is_ok(),
+        "within the bound with its ends empty"
+    );
+    assert!(filled.check().is_err(), "past the bound once filled");
+    let bound = format!("The card is longer than {CARD_MOST} bytes.");
+
+    let page = grid(&app, &o, &o.ada_session, &format!("?object={sketch}")).await;
+    assert!(!page.contains(&action), "{page}");
+    assert!(page.contains(SAVE_DRAFT_REFUSED), "{page}");
+    assert!(page.contains(&bound), "{page}");
+
+    let body = form(&[
+        ("name", "put_turn"),
+        ("symbol", "decision"),
+        ("from", ""),
+        ("to", ""),
+        ("legs", &legs),
+        ("version", "0"),
+        ("run", ""),
+    ]);
+    let (status, _, said) = send_as(&app, "POST", &objects, Some(body), &o.ada_session).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said.starts_with(&bound), "{said}");
+    assert!(
+        s.object_heads(&karl).await.unwrap().is_empty(),
+        "nothing saved"
+    );
+}
+
+/// **A step or object kept under a fixed piece's name offers no save**
+/// (CodeRabbit on #384, round 4): a drawn card named `state` and an object
+/// named `tee`, each stored before the rule that refuses those names and
+/// each complete, offer no drafts' save, which the route would refuse 400,
+/// and each panel says the name's sentence.
+///
+/// Perturbation: offer the save by the card alone, as round 3 did, and
+/// each panel holds the form.
+#[tokio::test]
+async fn a_step_kept_under_a_fixed_pieces_name_offers_no_save() {
+    use crate::store::loop_object::fixed_piece_name;
+    use crate::surfaces::loop_grid::SAVE_DRAFT_REFUSED;
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "put_turn", &card()).await;
+    object(&s, &o.bea, &karl, "check_room", "decode", true).await;
+    let fake = serving().await;
+    let app = switched_on(&o, &fake);
+    let action = format!("action=\"/agents/{}/loop/objects\"", o.karl);
+    let state: String = sqlx::query_scalar(
+        "INSERT INTO loop_sketch (sketch_id, agent_id, name, version, card, card_sha256, saved_by) \
+         SELECT weaver_key('dr'), agent_id, 'state', 1, card, card_sha256, saved_by \
+         FROM loop_sketch WHERE agent_id = $1 AND name = 'put_turn' RETURNING sketch_id",
+    )
+    .bind(karl.as_str())
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    let tee: String = sqlx::query_scalar(
+        "INSERT INTO loop_object (object_id, agent_id, name, version, card, card_sha256, \
+         python, python_sha256, test, test_sha256, prompt_sha256, sha256, saved_by) \
+         SELECT weaver_key('ob'), agent_id, 'tee', 1, card, card_sha256, python, python_sha256, \
+         test, test_sha256, prompt_sha256, sha256, saved_by \
+         FROM loop_object WHERE agent_id = $1 AND name = 'check_room' RETURNING object_id",
+    )
+    .bind(karl.as_str())
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    // The two kept rows are complete cards: only their names hold the save.
+    for (id, name) in [(&state, "state"), (&tee, "tee")] {
+        let page = grid(&app, &o, &o.ada_session, &format!("?object={id}")).await;
+        assert!(!page.contains(&action), "{name}: {page}");
+        assert!(page.contains(SAVE_DRAFT_REFUSED), "{name}: {page}");
+        assert!(page.contains(&fixed_piece_name(name)), "{name}: {page}");
+    }
 }

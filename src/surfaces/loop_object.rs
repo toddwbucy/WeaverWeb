@@ -58,7 +58,7 @@ use crate::claude::asks::{Answer, Ask, ConsoleAsk, TestAsk, TestState};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_object::{
-    Card, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_step_name, scan,
+    Card, DraftHeld, Leg, NewObject, Symbol, TEST_MOST, TestRun, check_step_name, draft_held, scan,
 };
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
@@ -220,7 +220,11 @@ pub fn parse_object(body: &[u8]) -> Result<ObjectForm, String> {
         to,
         legs: legs_of(&legs.replace("\r\n", "\n"))?,
     };
-    card.check_draft().map_err(|e| e.0)?;
+    // **Its shape alone** (CodeRabbit on #384, round 4; Spec 6.3): each
+    // part it writes is a field, but an end or a leg may be missing, since
+    // the save reports what it lacks together once the person's grant
+    // stands and the wires have given what they give.
+    card.check_step().map_err(|e| e.0)?;
     let version = version_of(version.as_bytes())?;
     let run = match run.as_str() {
         "" => None,
@@ -449,20 +453,24 @@ async fn save(
 /// **Whether code may be saved under the name**: an object of the agent
 /// bears it already, saved before and standing, or a standing step does.
 /// **The form's card with each end it leaves empty taken from its step's
-/// wires** (CodeRabbit on #384, round 3; Spec 6.3): the wires standing
-/// whose ends stand, read now, never stored on the step's card; 422 with
-/// what it lacks where they do not complete it.
+/// wires** (CodeRabbit on #384, rounds 3 and 4; Spec 6.3): the wires
+/// standing whose ends stand, read now, never stored on the step's card;
+/// then the card read whole ([`draft_held`]): 422 with every part it
+/// lacks together, or with the first rule the filled card fails, its
+/// length among them, never a fault.
 async fn wired(store: &Store, id: &AgentId, form: &ObjectForm) -> Result<Card, Response> {
-    if !form.card.from.is_empty() && !form.card.to.is_empty() {
-        return Ok(form.card.clone());
-    }
-    let wires = store.wires_whose_ends_stand(id).await.map_err(fault)?;
-    let filled = crate::store::loop_diagram::with_wired_ends(&form.card, &form.name, &wires);
-    let lacks = filled.draft_lacks();
-    if lacks.is_empty() {
-        Ok(filled)
+    let filled = if form.card.from.is_empty() || form.card.to.is_empty() {
+        let wires = store.wires_whose_ends_stand(id).await.map_err(fault)?;
+        crate::store::loop_diagram::with_wired_ends(&form.card, &form.name, &wires)
     } else {
-        Err(unsaved(format!("{DRAFT_LACKS} {}", lacks.join(" "))).into_response())
+        form.card.clone()
+    };
+    match draft_held(&form.name, &filled) {
+        DraftHeld::Takes => Ok(filled),
+        DraftHeld::Lacks(lacks) => {
+            Err(unsaved(format!("{DRAFT_LACKS} {}", lacks.join(" "))).into_response())
+        }
+        DraftHeld::Refused(said) => Err(unsaved(said).into_response()),
     }
 }
 
@@ -744,11 +752,23 @@ mod tests {
         .unwrap();
         assert_eq!(form.card.legs.len(), 2);
         assert_eq!(form.run, Some(run));
+        // **A card missing a part is of the form's shape** (CodeRabbit on
+        // #384, round 4): no leg and no ends parse, and the save says what
+        // it lacks, together, once the grant stands.
+        let bare = parse_object(
+            body("", "")
+                .replace("from=gate", "from=")
+                .replace("to=decoder", "to=")
+                .as_bytes(),
+        )
+        .expect("a card missing its parts is of the shape");
+        assert!(bare.card.legs.is_empty() && bare.card.no_ends());
         for bad in [
             body("always|put|turn|decode", ""),
             body("always|put|turn|send|none", ""),
             body("always|put|turn|decode|none", "cr-xyz"),
-            body("", ""),
+            body("always|put|turn|decode|none", "").replace("from=gate", "from=+gate"),
+            body("always|put|turn|decode|none", "").replace("from=gate", "from=a%09b"),
             format!("{}&name=other", body("always|put|turn|decode|none", "")),
             body("always|put|turn|decode|none", "").replace("name=put_turn", "name=on_turn"),
             body("always|put|turn|decode|none", "").replace("symbol=process", "symbol=fork"),

@@ -177,6 +177,12 @@ pub const PLACE_SAID: &str = "With no script, a step is placed by its name and i
 /// **Why a drawn card's panel offers no drafts' save** where its card is
 /// not yet an object's (CodeRabbit on #370): its ends or legs are not drawn.
 pub const SAVE_DRAFT_CARD_INCOMPLETE: &str = "Its card is not complete as an object's, so no draft is saved as its object yet. Its ends are its flow wires', the wire into it and the wire out of it. It lacks:";
+/// **Why a panel offers no drafts' save** where its card, its ends taken
+/// from its wires, is complete and still fails a rule (CodeRabbit on #384,
+/// round 4): a step named for a fixed piece, or a card too long once its
+/// wires fill it; the rule's sentence follows.
+pub const SAVE_DRAFT_REFUSED: &str =
+    "No draft is saved as this object while its card stands as it does:";
 
 /// **What a step's panel says where its card draws no ask yet** (the
 /// Planner's headless drive of 2026-12-08): placed and wired first, its
@@ -288,8 +294,9 @@ struct SketchPanel {
     save: Option<SaveDraft>,
     save_said: Option<&'static str>,
     /// **What its card lacks to take a draft**, its empty ends taken from
-    /// its wires (CodeRabbit on #384, round 3), each said under the line.
-    lacks: Vec<&'static str>,
+    /// its wires (CodeRabbit on #384, round 3), or the rule it fails
+    /// (round 4), each said under the line.
+    lacks: Vec<String>,
 }
 
 /// One row of the objects table.
@@ -340,6 +347,37 @@ struct Panel {
     save: Option<SaveDraft>,
     /// Why no save stands, where the switch is on.
     save_said: Option<&'static str>,
+    /// The rule its latest card fails, where it fails one (CodeRabbit on
+    /// #384, round 4), said under the line.
+    lacks: Vec<String>,
+}
+
+/// **A drafts' save offered, or why not** (CodeRabbit on #384, round 4):
+/// the one reader of a card at the offer, as the save reads it
+/// ([`crate::store::loop_object::draft_held`]), its ends already taken
+/// from its wires where it leaves them empty. `None` where the switch or
+/// the grants hold no save.
+fn offered(
+    drafts: bool,
+    name: &str,
+    card: &Card,
+    filled: &Card,
+    version: i32,
+    save_said: Option<&'static str>,
+) -> (Option<SaveDraft>, Option<&'static str>, Vec<String>) {
+    use crate::store::loop_object::{DraftHeld, draft_held};
+    if !drafts {
+        return (None, save_said, Vec::new());
+    }
+    match draft_held(name, filled) {
+        DraftHeld::Takes => (Some(SaveDraft::of(name, card, version)), None, Vec::new()),
+        DraftHeld::Lacks(lacks) => (
+            None,
+            Some(SAVE_DRAFT_CARD_INCOMPLETE),
+            lacks.into_iter().map(str::to_owned).collect(),
+        ),
+        DraftHeld::Refused(said) => (None, Some(SAVE_DRAFT_REFUSED), vec![said]),
+    }
 }
 
 /// **The save of Claude Code's drafts as the selected object** (act J3,
@@ -1189,42 +1227,56 @@ pub(crate) async fn page(
             )
         })
         .map(
-            |(o, tested, assembled, latest, latest_tested, against, differences)| Panel {
-                state: against_said(Some(against)).0,
-                differences,
-                no_step: against == Against::NoStep,
-                name: o.name.clone(),
-                symbol: symbol_said(o.card.symbol),
-                object_id: o.object_id.clone(),
-                version: o.version,
-                from: o.card.from.clone(),
-                to: o.card.to.clone(),
-                legs: o
-                    .card
-                    .legs
-                    .iter()
-                    .map(|l| {
+            |(o, tested, assembled, latest, latest_tested, against, differences)| {
+                // **The latest card offered as the save reads it** (CodeRabbit
+                // on #384, round 4): a name a step may no longer take, or a
+                // card that fails a rule, offers no save and says why.
+                let (save, save_said, lacks) = offered(
+                    drafts,
+                    &o.name,
+                    &latest.card,
+                    &latest.card,
+                    latest.version,
+                    save_said,
+                );
+                Panel {
+                    state: against_said(Some(against)).0,
+                    differences,
+                    no_step: against == Against::NoStep,
+                    name: o.name.clone(),
+                    symbol: symbol_said(o.card.symbol),
+                    object_id: o.object_id.clone(),
+                    version: o.version,
+                    from: o.card.from.clone(),
+                    to: o.card.to.clone(),
+                    legs: o
+                        .card
+                        .legs
+                        .iter()
+                        .map(|l| {
+                            format!(
+                                "{} | {} | {} | {} | {}",
+                                l.when, l.verb, l.noun, l.ask, l.keeps
+                            )
+                        })
+                        .collect(),
+                    sha256: o.sha256.clone(),
+                    tested: tested.to_string(),
+                    python: o.python.clone(),
+                    version_mark: super::loop_page::version_mark(&o.card),
+                    assembled,
+                    newer: (latest.version != o.version).then(|| {
                         format!(
-                            "{} | {} | {} | {} | {}",
-                            l.when, l.verb, l.noun, l.ask, l.keeps
+                            "Version {}, saved since the loop was assembled, is its latest: {}",
+                            latest.version, latest_tested
                         )
-                    })
-                    .collect(),
-                sha256: o.sha256.clone(),
-                tested: tested.to_string(),
-                python: o.python.clone(),
-                version_mark: super::loop_page::version_mark(&o.card),
-                assembled,
-                newer: (latest.version != o.version).then(|| {
-                    format!(
-                        "Version {}, saved since the loop was assembled, is its latest: {}",
-                        latest.version, latest_tested
-                    )
-                }),
-                test_href: drafts
-                    .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
-                save: drafts.then(|| SaveDraft::of(&o.name, &latest.card, latest.version)),
-                save_said,
+                    }),
+                    test_href: drafts
+                        .then(|| format!("/agents/{agent}/loop/objects/{}/test", latest.object_id)),
+                    save,
+                    save_said,
+                    lacks,
+                }
             },
         );
     let sketch = selected.and_then(|sel| sketches.iter().find(|k| k.sketch_id == sel));
@@ -1237,7 +1289,13 @@ pub(crate) async fn page(
     let wired_card = |k: &crate::store::loop_sketch::Sketch| {
         crate::store::loop_diagram::with_wired_ends(&k.card, &k.name, &standing_wires)
     };
-    let sketch_panel = sketch.map(|k| SketchPanel {
+    let sketch_panel = sketch.map(|k| {
+        (
+            k,
+            offered(drafts, &k.name, &k.card, &wired_card(k), 0, save_said),
+        )
+    });
+    let sketch_panel = sketch_panel.map(|(k, offered)| SketchPanel {
         name: k.name.clone(),
         symbol: symbol_said(k.card.symbol),
         sketch_id: k.sketch_id.clone(),
@@ -1255,18 +1313,11 @@ pub(crate) async fn page(
         // object, so the save stands only once its ends and legs are drawn,
         // and the panel says what it lacks. **An end it leaves empty is its
         // wires'** (CodeRabbit on #384, round 3): read from the wires
-        // standing, never stored on the card, and read again at the save.
-        save: (drafts && wired_card(k).check().is_ok()).then(|| SaveDraft::of(&k.name, &k.card, 0)),
-        save_said: if drafts && wired_card(k).check().is_err() {
-            Some(SAVE_DRAFT_CARD_INCOMPLETE)
-        } else {
-            save_said
-        },
-        lacks: if drafts {
-            wired_card(k).draft_lacks()
-        } else {
-            Vec::new()
-        },
+        // standing, never stored on the card, and read again at the save,
+        // by the save's own reader (round 4).
+        save: offered.0,
+        save_said: offered.1,
+        lacks: offered.2,
     });
     // **The selected step's Contract card** (child 6): each ask on its
     // legs with the contract behind it, what Weaver Web checks of it with

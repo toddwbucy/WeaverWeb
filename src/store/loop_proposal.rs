@@ -297,6 +297,15 @@ pub fn proposal_action(act: Act, piece: &Piece, proposal_id: &str) -> String {
     )
 }
 
+/// **A kept wire's words where it names a step no accept writes**
+/// (CodeRabbit on #384, round 4): the step's own sentence after it.
+pub fn refused_step_wire(n: usize, from: &str, to: &str, step: &str) -> String {
+    format!(
+        "Wire {n}, from {from} to {to}: it names the proposal's step {step}, which is left. {}",
+        crate::store::loop_object::fixed_piece_name(step)
+    )
+}
+
 /// The step's words where a name was drawn before.
 pub fn drawn_before(name: &str) -> String {
     format!(
@@ -532,7 +541,24 @@ impl Store {
                     written += 1;
                 }
             }
+            // **The proposal's steps no accept writes** (CodeRabbit on #384,
+            // round 4): a kept step named for a fixed piece. A kept wire
+            // naming one named that step, by the rule it was kept under,
+            // never the fixed piece or a step of the board of the name.
+            let refused_steps: Vec<&str> = proposed
+                .steps
+                .iter()
+                .map(|s| s.name.as_str())
+                .filter(|name| check_step_name(name).is_err())
+                .collect();
             for (n, w) in wires {
+                if let Some(end) = [&w.from, &w.to]
+                    .into_iter()
+                    .find(|end| refused_steps.contains(&end.as_str()))
+                {
+                    left.push(refused_step_wire(n, &w.from, &w.to, end));
+                    continue;
+                }
                 // **A kept wire at the tee is never written** (CodeRabbit on
                 // #384): the tee's one wire is the operator's to draw.
                 if w.from == TEE || w.to == TEE {

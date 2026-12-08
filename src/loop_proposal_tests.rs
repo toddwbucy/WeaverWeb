@@ -522,15 +522,19 @@ async fn keep_older(s: &crate::store::Store, karl: &AgentId, body: &str, sequenc
 /// on the Loop page and discarded; accepting either's wire alone is refused
 /// with today's sentence and writes nothing, and accepting the second whole
 /// writes its other step and wire and leaves the step and the wire today's
-/// rule refuses, each said.
+/// rule refuses, each said. Each wire to a kept step `tee`, `harness` or
+/// `state` is said as naming that step (CodeRabbit on #384, round 4).
 ///
 /// Perturbations: read a kept proposal by the new file's rule, and the
 /// page answers 500; write a kept step named for a fixed piece, and a card
 /// named `tee` is drawn; read a kept file's ends by today's rule alone, and
 /// the page with the `harness` proposal answers 500; write a kept wire
-/// today's rule refuses, and the wire from turn in to `state` is written.
+/// today's rule refuses, and the wire from turn in to `state` is written;
+/// read a wire naming a refused step by its ends alone, and the wire to the
+/// step `tee` is said as a wire at the tee (measured 2026-12-08).
 #[tokio::test]
 async fn a_kept_proposal_of_the_older_rule_still_stands() {
+    use crate::store::loop_proposal::refused_step_wire;
     let Some(p) = proposing(&[MALFORMED]).await else {
         return;
     };
@@ -550,10 +554,7 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     assert_eq!(body, crate::store::loop_object::fixed_piece_name("tee"));
     let (status, body) = p.act(&p.o.bea_session, &first, "wire:1", "accept").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(
-        body,
-        format!("Wire 1: {}", crate::store::loop_proposal::PROPOSAL_NO_TEE)
-    );
+    assert_eq!(body, refused_step_wire(1, "tee", "state", "tee"));
     let (status, body) = p.act(&p.o.bea_session, &first, "all", "accept").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
@@ -588,8 +589,6 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     // body read and discarded, and the second accepted whole once.
     let harness = r#"{"steps":[{"name":"harness","symbol":"process"}],"wires":[{"from":"turn-in","to":"harness"}]}"#;
     let state = r#"{"steps":[{"name":"state","symbol":"process"},{"name":"hello","symbol":"process"}],"wires":[{"from":"turn-in","to":"state"},{"from":"turn-in","to":"hello"}]}"#;
-    let to_harness = crate::store::loop_diagram::check_ends("turn-in", "harness").unwrap_err();
-    let to_state = crate::store::loop_diagram::check_ends("turn-in", "state").unwrap_err();
     for older in [harness, state] {
         assert!(crate::store::loop_proposal::parse(older.as_bytes()).is_err());
     }
@@ -603,12 +602,8 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
         assert!(page.contains("id=\"proposal\""), "{older}: {page}");
         let (status, body) = p.act(&p.o.bea_session, &kept, "wire:1", "accept").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        let refused = if older == harness {
-            &to_harness
-        } else {
-            &to_state
-        };
-        assert_eq!(body, format!("Wire 1: {refused}"));
+        let step = if older == harness { "harness" } else { "state" };
+        assert_eq!(body, refused_step_wire(1, "turn-in", step, step));
         let (status, body) = p.act(&p.o.bea_session, &kept, "all", "discard").await;
         assert!(status.is_success(), "{older}: {status}: {body}");
         let page = p.page(&p.o.bea_session).await;
@@ -621,7 +616,10 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     let fifth = keep_older(&s, &p.karl, state, 5).await;
     let (status, body) = p.act(&p.o.bea_session, &fifth, "all", "accept").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!("Wire 1: {to_state}")), "{body}");
+    assert!(
+        body.contains(&refused_step_wire(1, "turn-in", "state", "state")),
+        "{body}"
+    );
     assert!(
         body.contains(&crate::store::loop_object::fixed_piece_name("state")),
         "{body}"
@@ -646,4 +644,64 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
         .await
         .unwrap();
     assert_eq!(wires_after, wires_before + 1);
+}
+
+/// **A kept wire from a kept step named `state` is left with it**
+/// (CodeRabbit on #384, round 4): by the rule it was kept under, the wire
+/// from the proposal's step `state` to its step `welcome` names that step,
+/// never fixed state. Accepting the wire alone is refused 422 with its
+/// sentence; accepting the whole writes `welcome` and leaves the step and
+/// the wire, each with its sentence, and no read wire from state is
+/// written.
+///
+/// Perturbation: read a wire naming a refused step by its ends alone, as
+/// the stack's head did, and the wire alone is refused with another
+/// sentence, and the whole writes it as a read wire from state (each
+/// measured 2026-12-08).
+#[tokio::test]
+async fn a_kept_wire_from_a_kept_step_state_is_left_with_it() {
+    use crate::store::loop_proposal::refused_step_wire;
+    let Some(p) = proposing(&[MALFORMED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let s = p.o.rig.store().clone();
+    let from_state = r#"{"steps":[{"name":"state","symbol":"process"},{"name":"welcome","symbol":"process"}],"wires":[{"from":"state","to":"welcome"}]}"#;
+    assert!(crate::store::loop_proposal::parse(from_state.as_bytes()).is_err());
+    assert!(crate::store::loop_proposal::parse_kept(from_state.as_bytes()).is_ok());
+    let wires_before: i64 = sqlx::query_scalar("SELECT count(*) FROM loop_wire")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    let sixth = keep_older(&s, &p.karl, from_state, 1).await;
+    let said = refused_step_wire(1, "state", "welcome", "state");
+    let (status, body) = p.act(&p.o.bea_session, &sixth, "wire:1", "accept").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body, said);
+    let (status, body) = p.act(&p.o.bea_session, &sixth, "all", "accept").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let from_state_wires: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM loop_wire WHERE from_end = 'state'")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+    assert_eq!(from_state_wires, 0, "no read wire from state is written");
+    assert!(body.contains(&said), "{body}");
+    assert!(
+        body.contains(&crate::store::loop_object::fixed_piece_name("state")),
+        "{body}"
+    );
+    assert!(
+        s.sketch_heads(&p.karl)
+            .await
+            .unwrap()
+            .iter()
+            .any(|k| k.name == "welcome"),
+        "the other step is written"
+    );
+    let all_wires: i64 = sqlx::query_scalar("SELECT count(*) FROM loop_wire")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(all_wires, wires_before);
 }

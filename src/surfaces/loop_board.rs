@@ -40,6 +40,7 @@
 //! and words, which the page's template draws in the Board's vocabulary
 //! (`docs/design/system/components/Board`) and escapes as it draws them.
 
+use crate::store::loop_diagram::{TURN_ENDS, TURN_IN};
 use crate::store::loop_object::Symbol;
 
 /// One object's row: the space for its line, its words above and under it.
@@ -508,7 +509,7 @@ pub fn symbol_points(symbol: Symbol, mid: i32, y: i32, hw: i32) -> String {
 /// gives none, in a row under the board; each wire not yet accepted whose
 /// ends the board or the layer draws. The board grows to hold the layer.
 pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::Standing) {
-    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, end_said};
+    use crate::store::loop_diagram::end_said;
     let hw = board.half_w;
     let mut steps: Vec<ProposedDrawn> = Vec::new();
     let mut unplaced = 0i32;
@@ -543,24 +544,25 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
     let gate_x = board.gate.at.x + board.gate.at.w;
     let gate_y = board.gate.at.y + board.gate.at.h / 2;
     let fixed = fixed_ends(board);
+    // **A proposed step's own name first** (CodeRabbit on #384, round 4):
+    // a proposal kept before the fixed pieces' words were refused may hold a
+    // step named `state` or `tee`, and its wires name that step, by the rule
+    // it was kept under, never the fixed piece.
     let centre = |end: &str| -> Option<(i32, i32)> {
         if end == TURN_IN || end == TURN_ENDS {
             return Some((gate_x, gate_y));
         }
+        if let Some(p) = steps.iter().find(|p| p.name == end) {
+            return Some((p.cx, p.cy));
+        }
         if let Some(r) = fixed.of(end) {
             return Some((r.mid_x(), r.mid_y()));
         }
-        steps
+        board
+            .objects
             .iter()
-            .find(|p| p.name == end)
-            .map(|p| (p.cx, p.cy))
-            .or_else(|| {
-                board
-                    .objects
-                    .iter()
-                    .find(|o| o.name == end)
-                    .map(|o| (o.cx, o.cy))
-            })
+            .find(|o| o.name == end)
+            .map(|o| (o.cx, o.cy))
     };
     let mut wires = Vec::new();
     for (i, w) in standing.proposed.wires.iter().enumerate() {
@@ -743,7 +745,7 @@ const WIRE_WORDS_LINE: i32 = 16;
 /// drawn, a step with no wire keeps its card's ends, said in its label to
 /// be the card's.
 pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
-    use crate::store::loop_diagram::{TEE, TURN_ENDS, TURN_IN, end_said, is_fixed};
+    use crate::store::loop_diagram::{TEE, end_said, is_fixed};
     let hw = board.half_w;
     let gate_x = board.gate.at.x + board.gate.at.w;
     let gate_mid = board.gate.at.mid_y();
@@ -1291,7 +1293,10 @@ impl Fixtures {
             (x, y.clamp(r.y, r.y + r.h))
         };
         match end {
-            "gate" => Some(face(&self.gate, self.gate.mid_y())),
+            // **The gate by either word** (CodeRabbit on #384, round 4): an
+            // object saved from its wires writes `turn-in` and `turn-ends`
+            // where an older card wrote `gate`.
+            "gate" | TURN_IN | TURN_ENDS => Some(face(&self.gate, self.gate.mid_y())),
             "decoder" => self.decoder.as_ref().map(|r| face(r, r.mid_y())),
             "state" | "tee" | "trace" => Some(face(&self.state, self.state.mid_y())),
             _ => None,
@@ -1831,7 +1836,7 @@ pub fn lay_out_with(
             let mut hit = format!("M{} {y} H{}", mid - hw, mid + hw);
             let at = |end: &str| {
                 anchor(end, o.name, (mid, y)).map(|(x, at_y)| {
-                    if !placed && end == "gate" {
+                    if !placed && matches!(end, "gate" | TURN_IN | TURN_ENDS) {
                         (x, y.clamp(fx.gate.y, fx.gate.y + fx.gate.h))
                     } else {
                         (x, at_y)
@@ -3804,5 +3809,86 @@ mod tests {
             "the words reach past the bounds drawn before the wires: {start} against {before}"
         );
         assert!(board.min_x <= start, "{} against {start}", board.min_x);
+    }
+
+    /// **A kept proposal's wire from its step `state` is drawn from that
+    /// step** (CodeRabbit on #384, round 4): a proposal kept before the
+    /// fixed pieces' words were refused names its own step `state`, and its
+    /// wire from it starts at that step's centre, never at fixed state.
+    ///
+    /// Perturbation: look a proposed wire's end up among the fixed pieces
+    /// first, as before, and the wire starts at state's box.
+    #[test]
+    fn a_kept_proposals_wire_from_its_step_state_is_drawn_from_the_step() {
+        use crate::store::loop_proposal::{Proposed, ProposedStep, ProposedWire, Standing};
+        let mut board = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
+        let step = |name: &str, y: i32| ProposedStep {
+            name: name.to_owned(),
+            symbol: "process".to_owned(),
+            x: Some(300),
+            y: Some(y),
+        };
+        let standing = Standing {
+            proposal_id: format!("pd-{}", "0".repeat(16)),
+            turn: 1,
+            proposed: Proposed {
+                steps: vec![step("state", 120), step("welcome", 300)],
+                wires: vec![ProposedWire {
+                    from: "state".to_owned(),
+                    to: "welcome".to_owned(),
+                    label: None,
+                }],
+            },
+            accepted_steps: Vec::new(),
+            accepted_wires: Vec::new(),
+        };
+        draw_proposal(&mut board, &standing);
+        let layer = board.proposal.as_ref().expect("the proposal is drawn");
+        assert_eq!(layer.wires.len(), 1);
+        assert_eq!(layer.wires[0].d, "M300 120 L300 300");
+    }
+
+    /// **A card's end at the gate by either word** (CodeRabbit on #384,
+    /// round 4): an object saved from its wires writes `turn-in` and
+    /// `turn-ends`, and where no wire names its step, its card's lines are
+    /// drawn from and to the gate as an older card's `gate` is.
+    ///
+    /// Perturbation: take `gate` alone at the gate, as before, and the card
+    /// from `turn-in` to `turn-ends` draws no line.
+    #[test]
+    fn a_cards_end_at_the_gate_is_drawn_by_either_word() {
+        let wired = Sketched {
+            sketch_id: "dr-1",
+            name: "put_turn",
+            symbol: Symbol::Process,
+            from: "turn-in",
+            to: "turn-ends",
+            no_asks: false,
+        };
+        let older = Sketched {
+            sketch_id: "dr-2",
+            name: "keep_note",
+            from: "gate",
+            to: "gate",
+            ..wired
+        };
+        let board = lay_out(
+            &[],
+            &[wired, older],
+            &[],
+            Made::Unsaved,
+            "a model",
+            None,
+            "/p",
+        );
+        for name in ["put_turn", "keep_note"] {
+            let o = board.objects.iter().find(|o| o.name == name).unwrap();
+            assert!(
+                !o.leg_in.is_empty() && !o.leg_out.is_empty(),
+                "{name}: {} {}",
+                o.leg_in,
+                o.leg_out
+            );
+        }
     }
 }

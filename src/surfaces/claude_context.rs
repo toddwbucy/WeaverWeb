@@ -45,9 +45,7 @@ use std::fmt::Write as _;
 use crate::claude::asks::Context;
 use crate::store::AgentId;
 use crate::store::Store;
-use crate::store::loop_diagram::{
-    TURN_ENDS, TURN_IN, Wire, WireKind, asks_against_wires, end_said, kind_of,
-};
+use crate::store::loop_diagram::{Wire, WireKind, asks_against_wires, end_said, kind_of};
 use crate::store::loop_object::Card;
 use crate::surfaces::loop_board::{
     CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_ASKS, DRAWN_NO_CODE,
@@ -280,6 +278,10 @@ pub async fn agent_context(
     let steps = store.drawn_steps(id).await?;
     let sketches = store.sketch_heads(id).await?;
     let heads = store.object_head_codes(id).await?;
+    // **The wires the drafts' save reads** (CodeRabbit on #384, round 4):
+    // those standing whose ends stand, for the ends a drawn card's wires
+    // give it.
+    let wired = store.wires_whose_ends_stand(id).await?;
     let work = work_list(&steps, &heads, &wires);
     if work.is_empty() {
         text.push_str(NO_WORK);
@@ -395,7 +397,7 @@ pub async fn agent_context(
             }
             text.push_str(&asks_said(&k.card));
             if k.card.from.is_empty() || k.card.to.is_empty() {
-                text.push_str(&ends_by_wires(&k.name, &k.card, &wires));
+                text.push_str(&ends_by_wires(&k.name, &k.card, &wired));
             }
             text.push_str(&place_of(&k.name));
             text.push('\n');
@@ -544,55 +546,49 @@ pub fn asks_said(card: &Card) -> String {
     text
 }
 
-/// **A wire end as an object's card writes it**: a pass's end as gate, a
-/// step by its name.
-fn card_end(end: &str) -> &str {
-    if end == TURN_IN || end == TURN_ENDS {
-        "gate"
-    } else {
-        end
-    }
-}
-
 /// **The ends a step's wires give it** (the Planner's note of 2026-12-08:
-/// "the derived ends from wires go to child 7"): the from-end of the first
-/// wire into it and the to-end of the first wire out of it, in the order
-/// they were drawn, for the end its card leaves empty; every other wire is
-/// named, since an object's card holds one end each way.
+/// "the derived ends from wires go to child 7"; CodeRabbit on #384, round
+/// 4): the ends the drafts' save takes, by its one rule
+/// (`loop_diagram::wired_ends`, Spec 6.3), the from end of the
+/// lowest-numbered flow wire into it and the to end of the lowest-numbered
+/// flow wire out of it, each written as the wire and the saved card write
+/// it, over the wires standing whose ends stand, for the end its card
+/// leaves empty; every other flow wire in and out is named, since an
+/// object's card holds one end each way. A call, a write or a read is one
+/// of its asks, never its line.
 pub fn ends_by_wires(name: &str, card: &Card, wires: &[Wire]) -> String {
-    let into: Vec<&str> = wires
+    let mut flows: Vec<&Wire> = wires
+        .iter()
+        .filter(|w| kind_of(&w.from, &w.to) == Ok(WireKind::Flow))
+        .collect();
+    flows.sort_by_key(|w| w.number);
+    let into: Vec<&str> = flows
         .iter()
         .filter(|w| w.to == name)
-        .map(|w| card_end(&w.from))
+        .map(|w| w.from.as_str())
         .collect();
-    let out: Vec<&str> = wires
+    let out: Vec<&str> = flows
         .iter()
         .filter(|w| w.from == name)
-        .map(|w| card_end(&w.to))
+        .map(|w| w.to.as_str())
         .collect();
-    let from = if card.from.is_empty() {
-        into.first().copied()
-    } else {
-        Some(card.from.as_str())
-    };
-    let to = if card.to.is_empty() {
-        out.first().copied()
-    } else {
-        Some(card.to.as_str())
-    };
-    let said = |end: Option<&str>, way: &str| match end {
-        Some(end) => end.to_owned(),
-        None => format!("(no wire {way} it yet)"),
+    let filled = crate::store::loop_diagram::with_wired_ends(card, name, wires);
+    let said = |end: &str, way: &str| {
+        if end.is_empty() {
+            format!("(no flow wire {way} it yet)")
+        } else {
+            end.to_owned()
+        }
     };
     let mut text = format!(
         "{ENDS_BY_WIRES_SAID} from {} to {}.",
-        said(from, "into"),
-        said(to, "out of")
+        said(&filled.from, "into"),
+        said(&filled.to, "out of")
     );
     if into.len() > 1 || out.len() > 1 {
         let _ = write!(
             text,
-            " Its wires in: {}; out: {}.",
+            " Its flow wires in: {}; out: {}.",
             into.join(", "),
             out.join(", ")
         );

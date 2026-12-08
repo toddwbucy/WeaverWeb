@@ -6289,8 +6289,10 @@ draws something the agent does not run as running, and never hides what it runs.
   button: Enter, the arrows and Enter drop it; C on a selected step, Tab and Enter connect;
   the arrows move; Delete, confirmed, removes; Ctrl+Z undoes), and each is a plain form in
   Details too, so the page works with no script.
-- **A wire is a record of its own** (from end, to end, a way out's label, a version, who
-  saved it and when), append only. A drawn card's own ends stay as written: a step with
+- **A wire is a record of its own** (from end, to end, a way out's label, who saved it
+  and when), append only. A wire has no versions: a change is its removal and a new wire.
+  An end is a step, or one of a pass's two ends, "turn in", which only a from-end names,
+  and "turn ends", which only a to-end names. A drawn card's own ends stay as written: a step with
   no saved wire is drawn with its card's ends, said to be the card's, and once a wire is
   saved for it the wires rule. **A removal is a recorded act, never a deletion**: removed
   by whom and when, appended; the thing leaves the board and stays in the history. A
@@ -6755,6 +6757,54 @@ post, so with no script the form alone makes a card. Escape stops a drawing, and
 still waiting for its read, which a new pick passes too. A selection
 takes the selected card and the drawing form together, so a drawn card's next version
 never stands under another's card.
+
+**The drawing's three routes** (the board as the agent's business process, child 3;
+migrations `0059` and `0060`) stand whatever Claude Code's switch, for a person holding
+`operator` alone, and take a save's order: the agent's identity and the form parsed, with
+no record (400); the session; the grant before the agent is resolved, none answering as an
+unknown agent (404) and one without `operator` 403, each one refusal record naming the row
+minted for the act; the agent resolved (404); the target checked, 422 with no record; then
+the first record and one transaction under the identity exclusion held shared that
+re-checks the session and the `operator` grant (403) and the target (422, the outcome
+failed), writes, and commits its `ok` outcome with it, the first record through the
+outcome in a task the request cannot cut, as the move runs. Each answers 204 to htmx and
+303 to the board to any other client, and each is a plain form in Details.
+- **The wire's route**, `POST /agents/{agent}/loop/wires`, takes `from`, `to` and
+  `label`, each once: the from-end `turn-in` or a step's name by an object's rule, the
+  to-end `turn-ends` or a step's name, the two different, the label empty or a way out's
+  (a letter or digit first, then letters, digits, spaces, `_` and `-`, at most 32). An end
+  that is a step must stand on the agent's drawing: an object or a drawn card of the agent
+  bears the name and its latest removal act is not a removal; else 422. The record's
+  target kind is `wire`, naming the wire's `bw-` row, its action `board wire <from> to
+  <to>`, the label after in brackets.
+- **The removal's route**, `POST /agents/{agent}/loop/remove`, takes `kind`, `step` or
+  `wire`, and `target`, a step's name or a wire's `bw-` identity, each once. The target
+  must stand (a step as above, a wire of the agent whose latest removal act is not a
+  removal); else 422. It appends a removal act and deletes nothing. The record's target
+  kind is `removal`, naming the act's `br-` row, its action `board removed <kind>
+  <target>`. A removed drawn card leaves the board's rows and the objects list; a removed
+  step an object bears stays drawn, its Details saying "step removed: code no step drew",
+  and its code is untouched. A removed step's wires stay recorded and leave its Details.
+- **The undo's route**, `POST /agents/{agent}/loop/undo`, takes no field. It reverses the
+  person's own last act on the agent's drawing: the latest, by its time, of their drawn
+  cards' versions, places, wires, and removals and restores, leaving out every act an undo
+  reversed and every row an undo wrote, so undoing again walks further back. A person
+  with no such act is answered 422 with no record. A wire added is removed; a removal is
+  restored and a restore removed; a move is answered by the place before it, and a move
+  with no place before it is refused 409, "nothing earlier stands"; a drawn card's first
+  version is answered by the step's removal, and a later version by the version before
+  it saved as the next. Where the opposite already stands, a wire someone else removed
+  since, the undo writes nothing and its row says so. A last act changed while the undo
+  was asked is 409, and a drawn card's earlier version where an object of the name was
+  saved since is 409. Each undo is a row of `loop_undo` naming the act it reversed and
+  the row it wrote, never changed or removed. The record's target kind is `undo`, naming
+  the undo's `bu-` row, its action naming the act reversed.
+
+With nothing selected, Details lists the drawing's latest ten acts under the objects,
+newest first, each with who and when, an act an undo wrote said so; with a step selected,
+its wires, each with a form removing it, a form adding a wire from it to a step or turn
+ends with a label or none, a form wiring turn in to it, and its removal; "Undo my last
+act" stands below, for a person holding `operator` alone.
 
 **A selection ties Claude Code to its object** (act J3, child 3; section 2.16). Where
 the `claude_code` switch is on and for a person holding the admin grant, selecting an
@@ -7647,6 +7697,36 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-move-on-the-board-is-a-place-the-layout-takes
+```
+
+```graph
+node: web-a-wire-joins-two-standing-ends-of-the-drawing
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-wire-joins-two-standing-ends-of-the-drawing
+```
+
+```graph
+node: web-a-removal-is-a-recorded-act-never-a-deletion
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-removal-is-a-recorded-act-never-a-deletion
+```
+
+```graph
+node: web-an-undo-reverses-the-persons-own-last-act
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-undo-reverses-the-persons-own-last-act
 ```
 
 ```graph
@@ -12019,6 +12099,9 @@ a local address, through the same seam that sets the API's base.
 | the board's script lands only the latest selection, takes the selected card and the drawing form together, moves an object only where the drawing names the move's address, and a click with a modifier, another button or already taken keeps the browser's own way; a second touch while an object is held makes a pinch with no move sent, a redraw a selection passed reads again, only the latest redraw lands and one waits for a drag's release, moves are sent one at a time, a second drag starts from the place a move sent, and a move not kept is said from its own request's errors alone, only the latest drawing's fill lands, a drawing's read keeps the strip's tab, and a redraw takes the drawing's origin (section 6.3) | the guards read as written in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`, since no script runtime runs in the suite; perturbation: drop any guard, and its line is missing (measured 2026-12-03, the move's and the review's of 2026-12-04) |
 | a move keeps the name's place, the last appended standing whatever the clock, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the board bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the board stands the name at its first place; read by the time, and a row ahead of the clock stands over a later move; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
 | an operator's move answers 204 to htmx and 303 otherwise, and the board then draws the row at its place with a line from each end it declares that the board draws, and no line where an end names nothing it draws; the script's hooks an operator's alone; the move's refusals in a save's order, a grant refusal one record and a malformed form or a name nothing on the board bears none (section 6.3) | perturbations in `src/loop_place_surface_tests.rs`, `a_move_places_the_item_and_the_board_draws_it_there`: draw a placed row on its fixed row, and its centre is not its place; answer htmx 303, and the script's move is not 204; `the_boards_hooks_for_a_move_are_an_operators_alone`: name the move's address whatever the grant, and the observer's drawing carries it; `a_move_without_operator_is_refused_with_one_record`: drop the route's `operator` check, and the observer is refused only inside the move's transaction, with no refusal record; drop the route's check of the name, and the refusal leaves a record. In `src/surfaces/loop_board.rs`, `a_placed_row_is_drawn_at_its_place_with_its_lines`: anchor a row's end at the row itself, and its line does not reach the row it names (each measured 2026-12-04) |
+| a wire joins two ends standing on the agent's drawing, turn in or a step to a step or turn ends, a way out's label kept, and an end no step bears, or a removed step, is refused; the wire's route refuses an end that does not stand with no record (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `a_wire_joins_two_standing_ends`: skip the write's check of the ends, and the wire to a name no step bears is kept. In `src/loop_diagram_surface_tests.rs`, `the_drawings_routes_refuse_in_a_saves_order`: drop the route's check of the ends, and the refused wire leaves a record (each measured 2026-12-08) |
+| a removal is a recorded act, never a deletion: a removed drawn card leaves the board's rows and the objects list and comes back once restored, a removed object's code stays with its Details saying its step was removed, every wire, removal and undo is never changed or removed, each write re-checks the `operator` grant inside its transaction, and a person without `operator` is refused before the agent is resolved with one record (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_code_stays`: let the drawn cards' read ignore removals, and the removed card stays on the board; `the_drawings_records_are_never_changed_or_removed`: let `0060`'s row trigger refuse a delete alone, and the removal's update lands; `each_drawing_write_rechecks_the_operator_grant`: let the re-check pass whatever the person's grants, and the wire lands after the grant is removed. In `src/loop_diagram_surface_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_undo_restores_it`: let the drawn cards' read ignore removals, and the removed card's row stays on the board; `the_drawings_routes_refuse_in_a_saves_order`: drop the route's `operator` check, and the observer's undo is answered 422 as having no act, the wire and the removal refused only inside their transactions; `a_wire_is_added_and_removed_through_details`: answer htmx 303, and the wire's addition is not 204 (each measured 2026-12-08) |
+| an undo reverses the person's own last act on the drawing and undoing again walks back: a wire added is removed, a removal restored, a move answered by the place before it and a first move refused, a drawn card's first version removed as a step and a later one given way to the version before it saved as the next (section 6.3) | perturbation in `src/store/loop_diagram_tests.rs`, `an_undo_reverses_the_persons_own_last_act`: let a row an undo wrote be the act a later undo takes, and the second undo reverses the first instead of walking back (measured 2026-12-08) |
 | a selection ties the strip's send to the selected object's or drawn card's card, riding as a chip above the composer whose removal is a plain link to the page with no selection, Talk to the agent's tab carrying none, which a send carries first in the run's context under its name, and a send with a name and no card, or a card and no name, is refused with no ask; the selected item's card saves Claude Code's drafts as it with its card and the head's version, landing the object selected and drawn unassembled with its Test, and a passed test brings it into the Assemble form in the board's order; the save and Test stand for a person holding `operator` and the admin grant with the switch on, Assemble for `operator` whatever the switch (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_selection_ties_the_strips_send_to_its_card`: leave the card out of the composer, and the tie carries no card; point the chip's removal at the page's own anchor, and it keeps the selection; `a_drawn_card_becomes_an_assembled_object_on_the_loop_page`: answer an object's save 303 to the board with nothing selected, and the save does not land on its panel; let Assemble take every head whether its test passed, and the untested object is not left out; `the_drafts_save_test_and_assemble_stand_by_grant`: offer the save whatever the admin grant, and the operator without it is offered a save its asks would refuse; carry the panel's own version rather than the latest's, and the save is stale; run Test on the panel's version, and the later version is never tested from it. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the tie out of what a selection replaces, and its line is missing. In `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
 | the timeline under the board, the region right after the board's, draws one turn's trace template for every grant holder, and a selection through the board's script takes it: the assembled loop's objects' legs in calling order with nothing selected, each naming its object, none and why where no assembly made the head, the selected object's or drawn card's legs alone, each with the events the loop contract has its ask leave and what it keeps, between `turn.started` and `turn.closed` (section 6.3) | perturbations in `src/loop_template_tests.rs`, `the_right_column_draws_one_turns_trace_template`: lay the assembly's objects out by name, and the rows are not in calling order. In `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: leave the timeline out of what a selection replaces, and its line is missing. In `src/surfaces/loop_template.rs`, `each_ask_leaves_the_contracts_events`: give `end` a `loop.ask`, and the close is read as an answered ask; give `write` no `state.write`, and a write reads as leaving the answered ask alone (each measured 2026-12-04) |
 | a placed row's words stand clear of the platform's boxes and the board's own words, and a row nobody has moved passes over a row a placed card stands on or a placed card's line crosses, up to four, keeping its own where none is clear; a mark in a card's cell wraps inside the table's right column (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `a_placed_rows_words_stand_clear_of_the_parts`: draw a placed row's words at its centre, and its ends cross the harness's band; `a_free_row_stands_clear_of_a_placed_cards_line`: give each free row its index, and the card's name lies on the placed card's line; where no row is clear, take the last one passed over, and the card runs down the board. In `src/loop_template_tests.rs`, `a_mark_in_a_panels_cell_wraps_inside_the_column`: drop the rule, and the mark keeps every pill's `nowrap` (each measured 2026-12-04) |

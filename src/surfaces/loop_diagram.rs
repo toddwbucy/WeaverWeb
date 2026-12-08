@@ -1,0 +1,568 @@
+//! conforms: web-a-wire-joins-two-standing-ends-of-the-drawing
+//! conforms: web-a-removal-is-a-recorded-act-never-a-deletion
+//! conforms: web-an-undo-reverses-the-persons-own-last-act
+//!
+//! **The loop's drawing as records** (Spec 6.3; the board as the agent's
+//! business process, child 3): three routes beside the loop's own, each
+//! standing whatever Claude Code's switch, since drawing asks no service.
+//! - `POST /agents/{agent}/loop/wires` adds a wire from a step or turn in
+//!   to a step or turn ends, with a way out's label or none;
+//! - `POST /agents/{agent}/loop/remove` removes a step, by its name, or a
+//!   wire, by its row, as a recorded act: nothing is deleted;
+//! - `POST /agents/{agent}/loop/undo` reverses the person's own last act on
+//!   the agent's drawing that no undo has reversed.
+//!
+//! Each takes a save's order:
+//! 1. the agent's identity and the form parsed, with no record (400);
+//! 2. the session;
+//! 3. the grant on the agent: none answers as an unknown agent (404), one
+//!    without `operator` is 403, each one refusal record, before the agent
+//!    is resolved;
+//! 4. the agent resolved (404);
+//! 5. the target checked with no record: a wire's ends standing, the
+//!    removal's target standing, the person holding an act to undo (422);
+//! 6. the write, its first record naming it, its `ok` outcome committed
+//!    with it (authority gone 403, the target gone 422, an undo stale or
+//!    with nothing to write 409); then 204 to htmx and 303 to the board to
+//!    any other client.
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+
+use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::identity::is_agent_id;
+use crate::store::loop_diagram::{
+    Acted, Kind, TURN_ENDS, TURN_IN, Undone, check_from, check_label, check_to,
+};
+use crate::store::loop_object::check_name;
+use crate::store::{AgentId, Store};
+use crate::surfaces::admin::fault;
+use crate::surfaces::gate::Session;
+use crate::surfaces::loop_page::percent_decoded;
+use crate::surfaces::reading::{Seams, not_found, session_of};
+
+/// The path a wire is added at.
+pub const WIRES_PATH: &str = "/agents/{agent}/loop/wires";
+/// The path a step or a wire is removed at.
+pub const REMOVE_PATH: &str = "/agents/{agent}/loop/remove";
+/// The path a person's last act is undone at.
+pub const UNDO_PATH: &str = "/agents/{agent}/loop/undo";
+
+/// The wire's form refused: not its fields, each once.
+pub const NOT_THE_WIRE_FORM: &str = "The form names the wire's from-end, its to-end and its label, each once; the label may be empty.";
+/// A wire joining an end to itself.
+pub const WIRE_TO_ITSELF: &str = "A wire joins two different ends.";
+/// A wire refused for an end that stands on no drawing.
+pub const END_NOT_STANDING: &str = "Each end of a wire is turn in, turn ends or a step standing on this agent's drawing. Nothing was drawn.";
+/// The removal's form refused.
+pub const NOT_THE_REMOVAL_FORM: &str =
+    "The form names what is removed, step or wire, and which, each once.";
+/// A removal refused for a target that does not stand.
+pub const NOT_STANDING: &str =
+    "No step or wire of that name stands on this agent's drawing. Nothing was removed.";
+/// The undo's form refused: it takes no field.
+pub const NOT_THE_UNDO_FORM: &str = "The undo takes no field.";
+/// An undo refused for a person with no act to undo.
+pub const NOTHING_TO_UNDO: &str =
+    "You have no act on this agent's drawing left to undo. Nothing was changed.";
+/// An undo refused where the person's last act changed since it was read.
+pub const UNDO_STALE: &str =
+    "Your last act on this drawing changed while the undo was asked. Read the board again.";
+/// An undo of a move with no place before it.
+pub const NOTHING_EARLIER: &str = "Nothing earlier stands for that move: the step had no place before it. Move it where you want it.";
+/// An undo of a drawn card's version where an object of its name was saved.
+pub const UNDO_NAME_IS_AN_OBJECT: &str =
+    "An object of that name was saved since: its card changes with the object's next version.";
+
+/// **A form's fields, each once and no other**, each value UTF-8.
+fn fields<const N: usize>(
+    body: &[u8],
+    names: [&[u8]; N],
+    refused: &str,
+) -> Result<[Option<String>; N], String> {
+    let mut values: [Option<String>; N] = std::array::from_fn(|_| None);
+    for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
+        let (name, value) = match pair.iter().position(|b| *b == b'=') {
+            Some(at) => (&pair[..at], &pair[at + 1..]),
+            None => (pair, &pair[pair.len()..]),
+        };
+        let Some(slot) = names.iter().position(|f| *f == name) else {
+            return Err(refused.to_owned());
+        };
+        if values[slot].is_some() {
+            return Err(refused.to_owned());
+        }
+        let decoded = percent_decoded(value).ok_or_else(|| refused.to_owned())?;
+        values[slot] = Some(String::from_utf8(decoded).map_err(|_| refused.to_owned())?);
+    }
+    Ok(values)
+}
+
+/// **A wire's form, parsed and checked with no record.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireForm {
+    pub from: String,
+    pub to: String,
+    pub label: Option<String>,
+}
+
+/// **The wire's form, parsed with no record**: `from`, `to` and `label`,
+/// each once; the from-end turn in or a step's name, the to-end turn ends
+/// or a step's name, the two different, the label a way out's or empty.
+pub fn parse_wire(body: &[u8]) -> Result<WireForm, String> {
+    let [Some(from), Some(to), Some(label)] =
+        fields(body, [b"from", b"to", b"label"], NOT_THE_WIRE_FORM)?
+    else {
+        return Err(NOT_THE_WIRE_FORM.to_owned());
+    };
+    check_from(&from)?;
+    check_to(&to)?;
+    if from == to {
+        return Err(WIRE_TO_ITSELF.to_owned());
+    }
+    let label = if label.is_empty() {
+        None
+    } else {
+        check_label(&label)?;
+        Some(label)
+    };
+    Ok(WireForm { from, to, label })
+}
+
+/// **The removal's form, parsed with no record**: `kind`, `step` or
+/// `wire`, and `target`, a step's name or a wire's `bw-` identity.
+pub fn parse_removal(body: &[u8]) -> Result<(Kind, String), String> {
+    let [Some(kind), Some(target)] = fields(body, [b"kind", b"target"], NOT_THE_REMOVAL_FORM)?
+    else {
+        return Err(NOT_THE_REMOVAL_FORM.to_owned());
+    };
+    let kind = Kind::of(&kind).ok_or_else(|| NOT_THE_REMOVAL_FORM.to_owned())?;
+    match kind {
+        Kind::Step => check_name(&target).map_err(|e| e.0)?,
+        Kind::Wire => {
+            let shaped = target.len() == 19
+                && target.starts_with("bw-")
+                && target[3..]
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            if !shaped {
+                return Err(NOT_THE_REMOVAL_FORM.to_owned());
+            }
+        }
+    }
+    Ok((kind, target))
+}
+
+/// **The grant, before the agent is resolved**, as a loop's save reads it,
+/// its refusal one record naming the row minted for the act.
+async fn granted(
+    store: &Store,
+    session: &Session,
+    id: &AgentId,
+    target: Target<'_>,
+    act: &str,
+) -> Result<(), Response> {
+    let roles = store
+        .roles_on(&session.person_id, id)
+        .await
+        .map_err(fault)?;
+    let refused = if roles.is_empty() {
+        Some((StatusCode::NOT_FOUND, "no grant on the agent"))
+    } else if !roles.iter().any(|r| r == "operator") {
+        Some((
+            StatusCode::FORBIDDEN,
+            "only a person holding operator on the agent draws its loop",
+        ))
+    } else {
+        None
+    };
+    let Some((status, why)) = refused else {
+        return Ok(());
+    };
+    let principal = Principal::Person {
+        person_id: &session.person_id,
+        method: PersonMethod::Session,
+    };
+    Err(
+        match store.audit_refusal(principal, target, act, why).await {
+            Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
+            Ok(_) => (status, why).into_response(),
+            Err(e) => fault(e.context("the refusal could not be recorded")),
+        },
+    )
+}
+
+/// **What a route writes**: its row's prefix, its audit target and the
+/// action a refusal names.
+#[derive(Clone, Copy)]
+enum Writes {
+    Wire,
+    Removal,
+    Undo,
+}
+
+impl Writes {
+    fn prefix(self) -> &'static str {
+        match self {
+            Writes::Wire => "bw",
+            Writes::Removal => "br",
+            Writes::Undo => "bu",
+        }
+    }
+
+    fn target(self, id: &str) -> Target<'_> {
+        match self {
+            Writes::Wire => Target::Wire(id),
+            Writes::Removal => Target::Removal(id),
+            Writes::Undo => Target::Undo(id),
+        }
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            Writes::Wire => "board wire",
+            Writes::Removal => "board removal",
+            Writes::Undo => "board undo",
+        }
+    }
+}
+
+/// The steps a route takes before its write, each the same.
+struct Ready {
+    id: AgentId,
+    session: Session,
+    htmx: bool,
+}
+
+/// **Steps 1 to 4**: the agent's identity, the session, the grant and the
+/// agent resolved, the form parsed between the first two by the caller.
+async fn ready(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    act: Writes,
+) -> Result<(Ready, String), Response> {
+    let id: AgentId = agent
+        .parse()
+        .map_err(|e: String| fault(anyhow::Error::msg(e)))?;
+    let session = session_of(store, &seams.policy, headers).await?;
+    let minted = store.mint_key(act.prefix()).await.map_err(fault)?;
+    granted(store, &session, &id, act.target(&minted), act.action()).await?;
+    match store.agent(&id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(not_found()),
+        Err(e) => return Err(fault(e)),
+    }
+    let htmx = headers.get("hx-request").is_some_and(|v| v == "true");
+    Ok((Ready { id, session, htmx }, minted))
+}
+
+/// **A write's answer**: 204 to htmx, 303 to the board otherwise.
+fn done(agent: &str, htmx: bool) -> Response {
+    if htmx {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        (
+            StatusCode::SEE_OTHER,
+            [(header::LOCATION, format!("/agents/{agent}/loop#board"))],
+        )
+            .into_response()
+    }
+}
+
+/// The agent's identity checked before anything is read: its refusal,
+/// where it is not of its shape.
+fn misshaped(agent: &str) -> Option<Response> {
+    (!is_agent_id(agent)).then(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response()
+    })
+}
+
+/// **A wire's addition**, in a save's order (the module's).
+pub async fn add_wire(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    if let Some(answer) = misshaped(&agent) {
+        return answer;
+    }
+    let form = match parse_wire(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let (r, wire_id) = match ready(&store, seams, &headers, &agent, Writes::Wire).await {
+        Ok(ready) => ready,
+        Err(answer) => return answer,
+    };
+    match store.ends_stand(&r.id, &form.from, &form.to).await {
+        Ok(true) => {}
+        Ok(false) => return (StatusCode::UNPROCESSABLE_ENTITY, END_NOT_STANDING).into_response(),
+        Err(e) => return fault(e),
+    }
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .wire_first(
+                &r.session.person_id,
+                &wire_id,
+                &form.from,
+                &form.to,
+                form.label.as_deref(),
+            )
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let acted = store
+            .add_wire(
+                r.session.session_id,
+                &r.session.person_id,
+                &r.id,
+                &wire_id,
+                &form.from,
+                &form.to,
+                form.label.as_deref(),
+                &first,
+            )
+            .await;
+        answer_acted(&store, &first, acted, &agent, r.htmx, END_NOT_STANDING).await
+    })
+    .await
+}
+
+/// **The answer to an addition or a removal**, the refusal's outcome
+/// recorded failed.
+async fn answer_acted(
+    store: &Store,
+    first: &str,
+    acted: anyhow::Result<Acted>,
+    agent: &str,
+    htmx: bool,
+    gone: &'static str,
+) -> Response {
+    let unknown = crate::store::commit::outcome_unknown(&acted);
+    match acted {
+        Ok(Acted::Done) => done(agent, htmx),
+        Ok(Acted::AuthorityGone) => {
+            let _ = store.audit_outcome(first, false).await;
+            (
+                StatusCode::FORBIDDEN,
+                "your session or your operator grant ended before the write",
+            )
+                .into_response()
+        }
+        Ok(Acted::NotStanding) => {
+            let _ = store.audit_outcome(first, false).await;
+            (StatusCode::UNPROCESSABLE_ENTITY, gone).into_response()
+        }
+        Err(e) => {
+            if !unknown {
+                let _ = store.audit_outcome(first, false).await;
+            }
+            fault(e)
+        }
+    }
+}
+
+/// **A removal**, in a save's order (the module's).
+pub async fn remove(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    if let Some(answer) = misshaped(&agent) {
+        return answer;
+    }
+    let (kind, target) = match parse_removal(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let (r, removal_id) = match ready(&store, seams, &headers, &agent, Writes::Removal).await {
+        Ok(ready) => ready,
+        Err(answer) => return answer,
+    };
+    match store.removable(&r.id, kind, &target).await {
+        Ok(true) => {}
+        Ok(false) => return (StatusCode::UNPROCESSABLE_ENTITY, NOT_STANDING).into_response(),
+        Err(e) => return fault(e),
+    }
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .removal_first(&r.session.person_id, &removal_id, kind, &target)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let acted = store
+            .remove(
+                r.session.session_id,
+                &r.session.person_id,
+                &r.id,
+                &removal_id,
+                kind,
+                &target,
+                &first,
+            )
+            .await;
+        answer_acted(&store, &first, acted, &agent, r.htmx, NOT_STANDING).await
+    })
+    .await
+}
+
+/// **An undo**, in a save's order (the module's).
+pub async fn undo(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    if let Some(answer) = misshaped(&agent) {
+        return answer;
+    }
+    if let Err(why) = fields(&body, [], NOT_THE_UNDO_FORM) {
+        return (StatusCode::BAD_REQUEST, why).into_response();
+    }
+    let (r, undo_id) = match ready(&store, seams, &headers, &agent, Writes::Undo).await {
+        Ok(ready) => ready,
+        Err(answer) => return answer,
+    };
+    let asked = match store.last_act(&r.id, &r.session.person_id).await {
+        Ok(Some(act)) => act,
+        Ok(None) => return (StatusCode::UNPROCESSABLE_ENTITY, NOTHING_TO_UNDO).into_response(),
+        Err(e) => return fault(e),
+    };
+    super::admin::step_four(&seams.policy, async move {
+        let first = match store
+            .undo_first(&r.session.person_id, &undo_id, &asked)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let undone = store
+            .undo(
+                r.session.session_id,
+                &r.session.person_id,
+                &r.id,
+                &undo_id,
+                &asked,
+                &first,
+            )
+            .await;
+        let unknown = crate::store::commit::outcome_unknown(&undone);
+        let refused = |status, why: &'static str| (status, why).into_response();
+        match undone {
+            Ok(Undone::Done) => done(&agent, r.htmx),
+            Ok(other) => {
+                let _ = store.audit_outcome(&first, false).await;
+                match other {
+                    Undone::AuthorityGone => refused(
+                        StatusCode::FORBIDDEN,
+                        "your session or your operator grant ended before the undo",
+                    ),
+                    Undone::Stale => refused(StatusCode::CONFLICT, UNDO_STALE),
+                    Undone::NothingEarlier => refused(StatusCode::CONFLICT, NOTHING_EARLIER),
+                    Undone::NameIsAnObject => refused(StatusCode::CONFLICT, UNDO_NAME_IS_AN_OBJECT),
+                    Undone::Done => unreachable!(),
+                }
+            }
+            Err(e) => {
+                if !unknown {
+                    let _ = store.audit_outcome(&first, false).await;
+                }
+                fault(e)
+            }
+        }
+    })
+    .await
+}
+
+/// The ends a wire's to-end may name in a form, the pass's end first.
+pub fn to_ends<'a>(steps: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut ends = vec![(TURN_ENDS.to_owned(), "turn ends".to_owned())];
+    ends.extend(steps.map(|s| (s.to_owned(), s.to_owned())));
+    ends
+}
+
+/// The end a wire's from-end may name besides the steps: turn in.
+pub const FROM_TURN_IN: &str = TURN_IN;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The three forms parse with no record**: a wire's ends by the pass's
+    /// rule and a step's, its label a way out's or empty; a removal's kind
+    /// and target by their shapes; the undo takes no field. A missing,
+    /// repeated or extra field is refused.
+    #[test]
+    fn the_drawings_forms_parse_with_no_record() {
+        assert_eq!(
+            parse_wire(b"from=turn-in&to=put_turn&label="),
+            Ok(WireForm {
+                from: "turn-in".into(),
+                to: "put_turn".into(),
+                label: None
+            })
+        );
+        assert_eq!(
+            parse_wire(b"from=check_room&to=turn-ends&label=yes").map(|f| f.label),
+            Ok(Some("yes".into()))
+        );
+        for body in [
+            &b"from=turn-in&to=put_turn"[..],
+            b"from=turn-in&to=put_turn&label=&label=",
+            b"from=turn-in&to=put_turn&label=&x=1",
+        ] {
+            assert_eq!(parse_wire(body), Err(NOT_THE_WIRE_FORM.to_owned()));
+        }
+        for body in [
+            &b"from=turn-ends&to=put_turn&label="[..],
+            b"from=put_turn&to=turn-in&label=",
+            b"from=put_turn&to=put_turn&label=",
+            b"from=Put&to=put_turn&label=",
+            b"from=put_turn&to=turn-ends&label=%21",
+        ] {
+            assert!(
+                parse_wire(body).is_err(),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        assert_eq!(
+            parse_removal(b"kind=step&target=put_turn"),
+            Ok((Kind::Step, "put_turn".into()))
+        );
+        assert_eq!(
+            parse_removal(b"kind=wire&target=bw-00000000000000ab"),
+            Ok((Kind::Wire, "bw-00000000000000ab".into()))
+        );
+        for body in [
+            &b"kind=step"[..],
+            b"kind=object&target=put_turn",
+            b"kind=wire&target=put_turn",
+            b"kind=step&target=bw-00000000000000ab",
+        ] {
+            assert!(
+                parse_removal(body).is_err(),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        assert!(fields(b"", [], NOT_THE_UNDO_FORM).is_ok());
+        assert!(fields(b"x=1", [], NOT_THE_UNDO_FORM).is_err());
+    }
+}

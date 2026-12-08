@@ -73,6 +73,7 @@ use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::store::Store;
+use crate::store::loop_diagram::end_said;
 use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
@@ -442,6 +443,43 @@ struct GridPage {
     part_panel: Option<PartPanel>,
     /// The default loop's panel, where no loop is saved and it is selected.
     default_panel: Option<DefaultPanel>,
+    /// **The selected step's wires and its removal** (child 3).
+    wiring: Option<Wiring>,
+    /// **The drawing's latest acts**, what, by whom and when, newest first.
+    history: Vec<(String, String, String)>,
+    /// Whether the person may undo: a person holding `operator`.
+    undo: bool,
+}
+
+/// **The drawing's records as the page reads them** (child 3).
+struct Drawing {
+    wires: Vec<crate::store::loop_diagram::Wire>,
+    removed: Vec<String>,
+    history: Vec<crate::store::loop_diagram::Act>,
+}
+
+/// The most acts of the drawing's history Details lists.
+const HISTORY_MOST: i64 = 10;
+
+/// **A selected step's wiring**: its name, whether it was removed, its
+/// wires, the ends a wire from it may go to, and whether the person may
+/// write.
+struct Wiring {
+    name: String,
+    removed: bool,
+    wires: Vec<WireRow>,
+    to: Vec<(String, String)>,
+    turn_in: &'static str,
+    operator: bool,
+}
+
+/// One wire at a selected step, as Details lists it.
+struct WireRow {
+    wire_id: String,
+    from: String,
+    to: String,
+    label: String,
+    by: String,
 }
 
 /// **The maintenance mark**, from the register row's load state: an agent
@@ -677,6 +715,14 @@ pub(crate) async fn page(
         };
         let sketches = store.sketch_heads(&id).await?;
         let places = store.places(&id).await?;
+        // **The drawing's records** (the board as the business process,
+        // child 3): the wires standing, the steps removed and the latest
+        // acts.
+        let drawing = Drawing {
+            wires: store.wires(&id).await?,
+            removed: store.removed_steps(&id).await?,
+            history: store.history(&id, HISTORY_MOST).await?,
+        };
         // **Every object at its head** with its test (act J3, child 3):
         // the version a save reads and Assemble takes.
         let mut heads: Vec<(LoopObject, bool, String)> = Vec::new();
@@ -686,10 +732,11 @@ pub(crate) async fn page(
             heads.push((object, passed.is_some(), tested));
         }
         Ok::<_, anyhow::Error>((
-            head, made, objects, setup, confirmed, sketches, places, heads,
+            head, made, objects, setup, confirmed, sketches, places, heads, drawing,
         ))
     };
-    let (head, made, objects, setup, confirmed, sketches, places, heads) = match read.await {
+    let (head, made, objects, setup, confirmed, sketches, places, heads, drawing) = match read.await
+    {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -932,6 +979,43 @@ pub(crate) async fn page(
         save: drafts.then(|| SaveDraft::of(&k.name, &k.card, 0)),
         save_said,
     });
+    // **The selected step's wires and its removal** (child 3): the wires
+    // standing at either end of it, each removable, and a wire to add from
+    // it or from turn in to it, for a person holding `operator` alone.
+    // Presentation alone: each write checks the grant again.
+    let standing: Vec<&str> = shown
+        .iter()
+        .map(|(o, _, _, _)| o.name.as_str())
+        .filter(|n| !drawing.removed.iter().any(|r| r == n))
+        .chain(sketches.iter().map(|k| k.name.as_str()))
+        .collect();
+    let step_name = picked
+        .map(|(o, _, _, _)| o.name.as_str())
+        .or(sketch.map(|k| k.name.as_str()));
+    let wiring = step_name.map(|name| Wiring {
+        name: name.to_owned(),
+        removed: drawing.removed.iter().any(|r| r == name),
+        wires: drawing
+            .wires
+            .iter()
+            .filter(|w| w.from == name || w.to == name)
+            .map(|w| WireRow {
+                wire_id: w.wire_id.clone(),
+                from: end_said(&w.from).to_owned(),
+                to: end_said(&w.to).to_owned(),
+                label: w.label.clone().unwrap_or_default(),
+                by: w.saved_by.clone(),
+            })
+            .collect(),
+        to: super::loop_diagram::to_ends(standing.iter().copied().filter(|n| *n != name)),
+        turn_in: super::loop_diagram::FROM_TURN_IN,
+        operator,
+    });
+    let history: Vec<(String, String, String)> = drawing
+        .history
+        .iter()
+        .map(|a| (a.what.clone(), a.by.clone(), when(a.at)))
+        .collect();
     // **The strip's tie**: the selected object's latest card, or the drawn
     // card's.
     let tie = selected.and_then(|_| {
@@ -1165,6 +1249,9 @@ pub(crate) async fn page(
         parts: PartLinks::of(&pick_href, part),
         part_panel,
         default_panel,
+        wiring,
+        history,
+        undo: operator,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

@@ -498,6 +498,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     // for a person holding operator: it saves a drawn card, never the loop.
     let sketches = format!("/agents/{}/loop/sketches", o.karl);
     let install = format!("/agents/{}/loop/install", o.karl);
+    // **Undo my last act** (the board as the business process, child 3)
+    // writes the operator's own drawing, never the loop.
+    let undo = format!("/agents/{}/loop/undo", o.karl);
     // **The columns' four forms** (child 3): each side column's open, on
     // its rail, and its fold, at its head; they keep a layout in the
     // browser's cookie and write nothing of the agent's.
@@ -511,6 +514,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
             format!("/agents/{}/loop/reload", o.karl).as_str(),
             columns,
             columns,
+            undo.as_str(),
             sketches.as_str()
         ],
         "{main}"
@@ -584,13 +588,14 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         format!("/admin/claude-code/memory/{}", o.karl),
     ];
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 9, "{main}");
+    assert_eq!(actions.len(), 10, "{main}");
     for action in actions {
         assert!(
             action == columns
                 || action == install
                 || action == reload
                 || action == sketches
+                || action == undo
                 || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
@@ -622,11 +627,16 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let assemble = format!("/agents/{}/loop/assemble", o.karl);
     let objects = format!("/agents/{}/loop/objects", o.karl);
     let test = format!("/agents/{}/loop/objects/{}/test", o.karl, put.object_id);
+    // **The selected step's drawing** (child 3): a wire from it, a wire
+    // from turn in to it, its removal and the undo, which write the
+    // operator's drawing and never the loop.
+    let wires = format!("/agents/{}/loop/wires", o.karl);
+    let remove = format!("/agents/{}/loop/remove", o.karl);
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        11,
-        "four columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save: {main}"
+        15,
+        "four columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save, two wires, the removal, the undo: {main}"
     );
     for action in &actions {
         assert!(
@@ -636,6 +646,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
                 || *action == assemble
                 || *action == objects
                 || *action == test
+                || *action == wires
+                || *action == remove
+                || *action == undo
                 || asks.iter().any(|a| a == action),
             "{action}: {main}"
         );
@@ -680,6 +693,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
             turn.as_str(),
             columns,
             columns,
+            undo.as_str(),
             sketches.as_str()
         ],
         "{main}"

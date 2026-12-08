@@ -413,6 +413,58 @@
     </div>
   </details>
   {%- endif %}
+  {#- **The selected step's wires and its removal** (Spec 6.3, the board as
+      the business process, child 3): each wire standing at either end of
+      it, removable, and a wire to add from it or from turn in to it, for a
+      person holding operator alone; each a plain form. A removal is a
+      recorded act, never a deletion; a removed step's code stays. -#}
+  {%- if let Some(w) = wiring %}
+  <details class="loop-box" open id="wiring">
+    <summary>Its wires <span class="backing built">built</span></summary>
+    <div class="body">
+    {%- if w.removed %}
+    <p><span class="status hold">step removed: code no step drew</span></p>
+    {%- endif %}
+    {%- if w.wires.is_empty() %}
+    <p class="note read">No wire stands at this step. Its card's own ends are drawn.</p>
+    {%- else %}
+    <ul>
+    {%- for x in w.wires %}
+      <li><span class="mono">{{ x.from }} to {{ x.to }}</span>{% if !x.label.is_empty() %} <span class="pill">{{ x.label }}</span>{% endif %} <span class="note read">drawn by {{ x.by }}</span>
+      {%- if w.operator %}<form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="wire"><input type="hidden" name="target" value="{{ x.wire_id }}"><button type="submit" class="verb">Remove the wire</button></form>{% endif %}</li>
+    {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- if w.operator && !w.removed %}
+    <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="field">
+      <input type="hidden" name="from" value="{{ w.name }}">
+      <label>A wire from {{ w.name }} to <select name="to">{% for (v, said) in w.to %}<option value="{{ v }}">{{ said }}</option>{% endfor %}</select></label>
+      <label>Its way out's label, for a decision, or none <input type="text" name="label" maxlength="32" spellcheck="false" autocomplete="off"></label>
+      <div class="row"><button type="submit" class="verb">Add the wire</button></div>
+    </form>
+    <form method="post" action="/agents/{{ agent_id }}/loop/wires" class="row"><input type="hidden" name="from" value="{{ w.turn_in }}"><input type="hidden" name="to" value="{{ w.name }}"><input type="hidden" name="label" value=""><button type="submit" class="verb">Wire turn in to {{ w.name }}</button></form>
+    <form method="post" action="/agents/{{ agent_id }}/loop/remove" class="row"><input type="hidden" name="kind" value="step"><input type="hidden" name="target" value="{{ w.name }}"><button type="submit" class="verb">Remove this step</button></form>
+    {%- endif %}
+    </div>
+  </details>
+  {%- endif %}
+  {#- **The drawing's latest acts** (child 3): its versions are this
+      sequence of acts, each with who and when. -#}
+  {%- if !picked_any %}
+  <details class="loop-box" open id="history">
+    <summary>The drawing's latest acts <span class="backing built">built</span></summary>
+    <div class="body">
+    {%- if history.is_empty() %}
+    <p class="note read">Nothing is drawn on this agent's board yet.</p>
+    {%- else %}
+    <ol>{% for (what, by, at) in history %}<li>{{ what }} <span class="note read">by {{ by }}, {{ at }}</span></li>{% endfor %}</ol>
+    {%- endif %}
+    </div>
+  </details>
+  {%- endif %}
+  {%- if undo %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/undo" class="row body" id="undo"><button type="submit" class="verb">Undo my last act</button></form>
+  {%- endif %}
   {#- **The drawing form** (Spec 6.3, act J3, child 1): a card saved before
       any Python, for a person holding operator, the next version of the
       selected drawn card or a new one where nothing is selected; a plain

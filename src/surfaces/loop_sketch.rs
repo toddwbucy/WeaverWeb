@@ -1,9 +1,11 @@
 //! conforms: web-a-drawn-card-is-saved-before-any-python
+//! conforms: web-a-step-stands-on-its-name-and-symbol-alone
 //! conforms: web-a-card-dropped-on-the-board-is-saved-at-its-place
 //!
 //! **A drawn card saved from the Loop page's panel** (Spec 6.3; act J3,
 //! child 1): `POST /agents/{agent}/loop/sketches` saves the card the form
-//! declares, its symbol, its two ends and its legs, as the next version of
+//! declares, its symbol, its ends and its legs (a step may leave its ends
+//! to its wires and its legs for later, `Card::check_step`), as the next version of
 //! the drawn card of its name, before any Python exists. It stands beside
 //! the loop's own routes whatever Claude Code's switch, since drawing asks
 //! no service. Its order is an object save's:
@@ -138,7 +140,7 @@ pub fn parse_sketch(body: &[u8]) -> Result<SketchForm, String> {
         to,
         legs: legs_of(&legs.replace("\r\n", "\n"))?,
     };
-    card.check().map_err(|e| e.0)?;
+    card.check_step().map_err(|e| e.0)?;
     let version = version_of(version.as_bytes())?;
     Ok(SketchForm {
         name,
@@ -362,7 +364,13 @@ mod tests {
 
     /// **The form parses to a card with no Python**: the six fields each
     /// once; a missing, repeated or extra field, a bad name, an ask outside
-    /// version 2's list or a leg without its five members is refused.
+    /// version 2's list, a leg without its five members or an end with a
+    /// space at either end is refused. **A step stands on a name and a
+    /// symbol alone** (the Planner's headless drive of 2026-12-08): its ends
+    /// and its legs may be empty.
+    ///
+    /// Perturbation: check a drawn card as an object's card, and the step
+    /// with no ends and no legs is refused.
     #[test]
     fn the_drawn_cards_form_parses_to_its_card() {
         let form = parse_sketch(&body(&whole())).unwrap();
@@ -391,8 +399,8 @@ mod tests {
             ("symbol", "box"),
             ("legs", "always | put | turn | turn | none"),
             ("legs", "always | put | turn | decode"),
-            ("legs", ""),
-            ("from", ""),
+            ("from", " gate"),
+            ("to", "decoder "),
         ] {
             let b: Vec<_> = whole()
                 .into_iter()
@@ -400,5 +408,15 @@ mod tests {
                 .collect();
             assert!(parse_sketch(&body(&b)).is_err(), "{field}={value}");
         }
+        let bare: Vec<_> = whole()
+            .into_iter()
+            .map(|(k, v)| match k {
+                "from" | "to" | "legs" => (k, ""),
+                _ => (k, v),
+            })
+            .collect();
+        let step = parse_sketch(&body(&bare)).expect("a step on a name and a symbol");
+        assert!(step.card.no_ends() && step.card.legs.is_empty());
+        assert!(step.card.check().is_err(), "no object's card");
     }
 }

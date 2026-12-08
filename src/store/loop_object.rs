@@ -1,4 +1,5 @@
 //! conforms: web-an-objects-text-enters-no-audit-record
+//! conforms: web-a-step-stands-on-its-name-and-symbol-alone
 //! conforms: web-an-object-save-against-a-stale-version-refuses
 //! conforms: web-an-object-version-is-never-changed-or-removed
 //! conforms: web-an-objects-hash-covers-its-card-python-and-test
@@ -191,15 +192,34 @@ impl Card {
     /// one leg at least and at most [`LEGS_MOST`], each leg's ask one of
     /// [`ASKS`], and the whole within [`CARD_MOST`].
     pub fn check(&self) -> Result<(), Refused> {
-        self.check_shape(false)
+        self.check_shape(false, false)
+    }
+
+    /// **A step's card checked** (the Planner's headless drive of
+    /// 2026-12-08: "make a step valid with a name and a symbol alone"): as
+    /// [`Card::check`], but either end may be empty, since the wires rule a
+    /// step's connections, and it may hold no leg, a step whose asks are
+    /// not drawn yet. An end that is written is still a field.
+    pub fn check_step(&self) -> Result<(), Refused> {
+        self.check_shape(false, true)
+    }
+
+    /// **Whether the step draws no ends of its own**: both empty.
+    pub fn no_ends(&self) -> bool {
+        self.from.is_empty() && self.to.is_empty()
     }
 
     /// The checks of [`Card::check`], a leg's ask of [`ASKS_VERSION_1`]
-    /// taken too where `stored` says the card was stored before version 2.
-    fn check_shape(&self, stored: bool) -> Result<(), Refused> {
-        field("line's start", &self.from)?;
-        field("line's end", &self.to)?;
-        if self.legs.is_empty() {
+    /// taken too where `stored` says the card was stored before version 2,
+    /// and an empty end or no leg taken where `step` says it is a step's.
+    fn check_shape(&self, stored: bool, step: bool) -> Result<(), Refused> {
+        if !(step && self.from.is_empty()) {
+            field("line's start", &self.from)?;
+        }
+        if !(step && self.to.is_empty()) {
+            field("line's end", &self.to)?;
+        }
+        if self.legs.is_empty() && !step {
             return refused("The object has no leg.");
         }
         if self.legs.len() > LEGS_MOST {
@@ -263,6 +283,13 @@ impl Card {
         Ok(self.write())
     }
 
+    /// **A step's card in its one spelling**, checked as a step's
+    /// ([`Card::check_step`]): an empty end is written as an empty value.
+    pub fn step_text(&self) -> Result<String, Refused> {
+        self.check_step()?;
+        Ok(self.write())
+    }
+
     /// **The card a text spells**, refusing any text [`Card::text`] would
     /// not write, but for a leg's ask of [`ASKS_VERSION_1`], which a card
     /// stored before version 2 holds and reads back with
@@ -307,7 +334,10 @@ impl Card {
             to,
             legs,
         };
-        card.check_shape(true)?;
+        // **A stored card reads back as a step's** may: an object's card is
+        // checked whole before it is stored, so only a drawn card holds an
+        // empty end or no leg.
+        card.check_shape(true, true)?;
         if card.write() != text {
             return refused("The card is not in its one spelling.");
         }
@@ -597,13 +627,14 @@ pub fn differences(name: &str, python: &str, coded: &Card, drawn: &Card) -> Vec<
             coded.symbol.word()
         ));
     }
-    if coded.from != drawn.from {
+    // **An end the step leaves empty is not compared**: the wires rule it.
+    if !drawn.from.is_empty() && coded.from != drawn.from {
         said.push(format!(
             "The step is drawn from {} and coded from {}.",
             drawn.from, coded.from
         ));
     }
-    if coded.to != drawn.to {
+    if !drawn.to.is_empty() && coded.to != drawn.to {
         said.push(format!(
             "The step is drawn to {} and coded to {}.",
             drawn.to, coded.to
@@ -617,6 +648,9 @@ pub fn differences(name: &str, python: &str, coded: &Card, drawn: &Card) -> Vec<
     }
     match asks_of(python) {
         Err(why) => said.push(why.0),
+        // **A step with no leg drawn has no asks to hold its code to**: its
+        // asks are not drawn yet, and Details says so.
+        Ok(_) if drawn.legs.is_empty() => {}
         Ok(made) => {
             let named: std::collections::BTreeSet<String> =
                 drawn.legs.iter().map(|leg| leg.ask.clone()).collect();
@@ -1049,6 +1083,50 @@ mod tests {
         }
     }
 
+    /// **A step's card stands on its symbol alone** (the Planner's headless
+    /// drive of 2026-12-08): no ends and no legs pass a step's check and
+    /// read back as written, never an object's check; an end that is
+    /// written is still a field; and code held against such a step is not
+    /// compared on what the step leaves open, its ends and its asks.
+    ///
+    /// Perturbations: compare a coded end against an empty drawn end, and
+    /// the bare step names a difference; compare asks against a step with no
+    /// legs, and it names the Python's asks.
+    #[test]
+    fn a_steps_card_stands_on_its_symbol_alone() {
+        let bare = Card {
+            symbol: Symbol::Decision,
+            from: String::new(),
+            to: String::new(),
+            legs: Vec::new(),
+        };
+        assert!(bare.check().is_err(), "no object's card");
+        let text = bare.step_text().expect("a step's card");
+        assert_eq!(text, "symbol decision\nfrom \nto \n");
+        assert_eq!(Card::parse(&text).unwrap(), bare);
+        let spaced = Card {
+            from: " gate".into(),
+            ..bare.clone()
+        };
+        assert!(spaced.check_step().is_err(), "a written end is a field");
+
+        let python = "def put_turn(board, text):\n    reply = board.ask(\"decode\", text)\n    board.end(reply)\n";
+        let coded = turn_card();
+        let drawn = Card {
+            symbol: Symbol::Process,
+            ..bare.clone()
+        };
+        assert_eq!(
+            differences("put_turn", python, &coded, &drawn),
+            Vec::<String>::new()
+        );
+        let other = Card {
+            symbol: Symbol::Decision,
+            ..drawn.clone()
+        };
+        assert_eq!(differences("put_turn", python, &coded, &other).len(), 1);
+    }
+
     /// **A card has one spelling, and reads back as it was written.**
     #[test]
     fn a_card_reads_back_as_written() {
@@ -1090,8 +1168,9 @@ mod tests {
     }
 
     /// **Any text the card's writer would not write is refused**: no last
-    /// line feed, a CRLF, a doubled space, a sixth member, no leg, a line
-    /// out of place, an ask outside the contract's list, an unknown symbol.
+    /// line feed, a CRLF, a doubled space, a sixth member, a line out of
+    /// place, an ask outside the contract's list, an unknown symbol. A card
+    /// with no leg reads back, a step's (`a_steps_card_stands_on_its_symbol_alone`).
     #[test]
     fn a_card_not_in_its_one_spelling_is_refused() {
         let good = turn_card().text().unwrap();
@@ -1100,7 +1179,6 @@ mod tests {
             good.replace('\n', "\r\n"),
             good.replace("from gate", "from  gate"),
             good.replace("\tnone\n", "\tnone\tmore\n"),
-            "symbol process\nfrom gate\nto decoder\n".to_owned(),
             good.replace("symbol process\nfrom gate\n", "from gate\nsymbol process\n"),
             good.replace("\tdecode\tnone", "\tsend\tnone"),
             good.replace("process", "fork"),

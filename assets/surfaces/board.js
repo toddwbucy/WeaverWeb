@@ -562,7 +562,7 @@ if (svg) {
     let form = document.querySelector("#draw form[data-new]");
     if (!form) {
       const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
-      const plain = window.location.pathname + (talk ? "?strip=talk" : "");
+      const plain = window.location.pathname + "?draw=new" + (talk ? "&strip=talk" : "");
       pending = true;
       const taken = await select(plain);
       if (mine !== filling) return;
@@ -585,8 +585,8 @@ if (svg) {
       y.value = spot ? String(spot.y) : "";
     }
     form.querySelector('input[name="name"]').focus();
-    if (from && to) say(`New card from ${from} to ${to}: name it and give its legs in the panel, then save it.`);
-    else say("New card at its place: click its from end and its to end on the board, or type them; name it, give its legs, then save it.");
+    if (from && to) say(`New step from ${from} to ${to}: name it in the panel and save it; its legs can wait.`);
+    else say("New step at its place: name it in the panel and save it. Its ends come from its wires and its legs can wait.");
   };
 
   // **An end clicked while drawing**: the first is the from end, the second

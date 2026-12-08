@@ -1,4 +1,5 @@
 //! conforms: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
+//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
 //! conforms: web-each-editor-act-has-a-keyboard-path
 //! conforms: web-the-pieces-hold-the-loops-symbols-alone
 //! conforms: web-a-card-dropped-on-the-board-is-saved-at-its-place
@@ -157,7 +158,7 @@ async fn a_card_dropped_on_the_board_is_saved_at_its_place() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let page = grid(&o, &o.bea_session, "").await;
+    let page = grid(&o, &o.bea_session, "draw=new").await;
     assert!(
         page.contains("<input type=\"hidden\" name=\"x\" value=\"\"><input type=\"hidden\" name=\"y\" value=\"\">"),
         "the new card's place: {page}"
@@ -338,6 +339,23 @@ fn rule<'c>(css: &'c str, selector: &str) -> &'c str {
         .unwrap_or_else(|| panic!("no rule for {selector}"));
     let body = &css[at + head.len()..];
     &body[..body.find('}').unwrap()]
+}
+
+/// **The whole step is the grab target** (the Planner's headless drive of
+/// 2026-12-08: the centre of a step's symbol hit another item's quiet
+/// words): a step's symbol takes the pointer over its whole area, and the
+/// board's quiet words, a wire's label and the chain note let it pass.
+///
+/// Perturbation: drop the quiet words' rule, and it fails.
+#[test]
+fn the_whole_step_is_the_grab_target() {
+    let css = include_str!("../assets/surfaces/instrument.css");
+    assert!(rule(css, "svg.flow .object .symbol").contains("pointer-events: all;"));
+    let quiet = "svg.flow text.dim, svg.flow text.hold, svg.flow .wire text, svg.flow .chain-note";
+    assert!(
+        rule(css, quiet).contains("pointer-events: none;"),
+        "{quiet}"
+    );
 }
 
 /// **A flow symbol looks and acts a button** (Todd's walk of main,

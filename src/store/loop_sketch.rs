@@ -1,6 +1,7 @@
 //! **A drawn card, before any Python exists** (Spec 6.3, migration `0049`;
 //! act J3, child 1). Drawing an object on the Loop page's board declares
-//! its card first: its flow symbol, its two ends and its legs. An object
+//! its card first: its flow symbol, its ends and its legs, the ends and
+//! legs a step may leave empty ([`Card::check_step`]). An object
 //! version needs its Python and its test, so a card drawn before them is a
 //! row of its own, one row per version of a name, never changed or
 //! removed. The card is [`Card`], the object's own grammar, so the card a
@@ -47,10 +48,11 @@ pub fn action(name: &str, card_sha256: &str, bytes: usize) -> String {
 }
 
 /// **A drawn card's save, checked**: the name by an object's rule and the
-/// card by its grammar, giving the card's one spelling.
+/// card by a step's grammar ([`Card::check_step`]: its ends and legs may be
+/// left for later), giving the card's one spelling.
 pub fn checked(name: &str, card: &Card) -> Result<String, Refused> {
     check_name(name)?;
-    card.text()
+    card.step_text()
 }
 
 /// A stored version of a drawn card, as a page reads it.

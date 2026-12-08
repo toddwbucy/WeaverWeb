@@ -614,6 +614,12 @@ svg.flow .hold { fill: var(--hold-word); }
 svg.flow .object { cursor: pointer; }
 svg.flow .leg { fill: none; stroke: var(--dim); stroke-width: 1.5; }
 svg.flow .object .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+/* **The whole step is the grab target** (the Planner's headless drive of 2026-12-08): its
+   symbol takes the pointer over its whole area, and the board's quiet words (a step's ends,
+   hash and state, a wire's label, the chain note) let it pass, so no item's words cover
+   another's symbol. A step's name stays its own target. */
+svg.flow .object .symbol { pointer-events: all; }
+svg.flow text.dim, svg.flow text.hold, svg.flow .wire text, svg.flow .chain-note { pointer-events: none; }
 svg.flow .symbol { fill: var(--panel); stroke: var(--dim); stroke-width: 1.5; }
 svg.flow .object:hover .leg, svg.flow .object:hover .symbol { stroke-width: 2.5; }
 svg.flow .object.selected .leg, svg.flow .object.selected .symbol { stroke: var(--accent); stroke-width: 3; }

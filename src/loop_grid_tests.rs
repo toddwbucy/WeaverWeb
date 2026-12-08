@@ -509,7 +509,9 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let Some(o) = rigged().await else {
         return;
     };
-    let page = grid(&o, &o.ada_session, "").await;
+    // A drawing in hand, so the drawing form stands (the Planner's headless
+    // drive of 2026-12-08).
+    let page = grid(&o, &o.ada_session, "?draw=new").await;
     let main = main_of(&page);
     let actions = members(main, "<form ", "action=\"");
     // **The drawing form** (act J3, child 1) stands beside Apply and Reload
@@ -592,7 +594,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let (_, _, page) = send_as(
         &app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?draw=new", o.karl),
         None,
         &o.ada_session,
     )
@@ -697,7 +699,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     // which writes no loop, and nothing else but Assemble, the object put
     // above standing on the board, Apply, Reload and the drawing form.
     let mut gate = crate::verbs_tests::dial_gate(&o).await;
-    let page = grid(&o, &o.ada_session, "?strip=talk").await;
+    let page = grid(&o, &o.ada_session, "?strip=talk&draw=new").await;
     let main = main_of(&page);
     let turn = format!("/agents/{}/turn", o.karl);
     assert_eq!(
@@ -854,7 +856,7 @@ async fn the_board_scripts_one_write_is_a_move() {
     let karl: AgentId = o.karl.parse().unwrap();
     object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
     assembled(&o, "put_turn").await;
-    let page = grid(&o, &o.ada_session, "").await;
+    let page = grid(&o, &o.ada_session, "?draw=new").await;
     let main = main_of(&page);
     for hook in [
         "<div class=\"board-view\" tabindex=\"0\"",
@@ -914,7 +916,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (!kept) say(",
         "if (mine !== filling) return;",
         "if (event.key === \"Escape\" && (drawing || pending)) {",
-        "const plain = window.location.pathname + (talk ? \"?strip=talk\" : \"\");",
+        "const plain = window.location.pathname + \"?draw=new\" + (talk ? \"&strip=talk\" : \"\");",
         "home.x = size.x;",
         "home.y = size.y;",
         // Its second pass: only the latest redraw lands, and only the
@@ -1130,6 +1132,19 @@ async fn the_contract_card_names_each_contract_of_the_selected_piece() {
     }
     let page = grid(&o, &o.bea_session, "").await;
     assert!(!page.contains("id=\"contract\""), "{page}");
+    // **A selected fixture shows its contract, no standing drawing form**
+    // (Todd's walk of main, 2026-12-08): for an operator, the form for a
+    // new card stands with a drawing in hand and under no piece of the
+    // platform, even with one in hand. Perturbation: offer the form
+    // whatever the selection, and the gate's page holds it.
+    assert!(!page.contains("id=\"draw\""), "nothing in hand: {page}");
+    let page = grid(&o, &o.bea_session, "?draw=new").await;
+    assert!(page.contains("id=\"draw\""), "{page}");
+    for part in crate::surfaces::loop_parts::SELECTABLE {
+        let page = grid(&o, &o.bea_session, &format!("?part={part}&draw=new")).await;
+        assert!(!page.contains("id=\"draw\""), "{part}: {page}");
+        assert!(page.contains("id=\"contract\""), "{part}: {page}");
+    }
 }
 
 /// **A board with no loop saved draws an empty frame** (the operator's

@@ -6230,7 +6230,10 @@ board in the middle, read and talk on the right.
   **With something selected** it holds that thing's card (a piece of the platform, the default
   loop, a saved object or a drawn card, with its Test and its save) under "All objects",
   a plain link to the page with no selection, the strip's tab kept, so the list is
-  reached with no script. The drawing form stands under either. **Details keeps the
+  reached with no script. The drawing form stands under the list and under a drawn card,
+  and never under a piece of the platform, whose Contract card and facts stand alone
+  (Todd's walk of main, 2026-12-08): a pick in Pieces with a piece selected reads the page
+  with no selection for the form. **Details keeps the
   template's width** (Todd's walk of 2026-12-04, "most of the content on the right in
   unreadable"): its floor and its default are 480px. A platform piece's facts are two
   columns, never three: each label beside its value, where it is read from a caption
@@ -6319,8 +6322,10 @@ draws something the agent does not run as running, and never hides what it runs.
   each one named, where the save's scan stops at the first. No standing step, a removed
   one among them, is code no step drew, and Details says the object stands as saved. The
   lane is a dashed box in hold right of everything the platform draws, headed "code no
-  step drew", holding such objects in one column in the frame's order, an assembled one
-  keeping its number; one a person has moved stands where they put it, still marked.
+  step drew", holding such objects in one column in the frame's order; an object the
+  assembly that made the head names keeps its numbered row on the line with the hold
+  mark, so a loop saved before drawn cards still reads as a loop (the Planner's answer of
+  2026-12-08); one a person has moved stands where they put it, still marked.
   The objects list says each state after the step's symbol. The chain note stands over
   each decision two or more saved wires leave. **The save's refusal** comes after the
   agent is resolved and before Claude Code is asked anything: a name no object version of
@@ -6737,7 +6742,15 @@ child 5d).
 **A drawn card** (`src/store/loop_sketch.rs`, `src/surfaces/loop_sketch.rs`, migration
 `0049`; act J3, child 1). Drawing an object declares its card first: its flow symbol,
 its two ends and its legs, each leg one ask and one return with a condition, a verb, a
-noun and what it keeps, the asks version 3's list, which the drawing form names. An object version needs its Python
+noun and what it keeps, the asks version 3's list, which the drawing form names. **A step
+stands on its name and its symbol alone** (the Planner's headless drive of 2026-12-08:
+place a step, wire it, add its asks later): either end may be empty, since the wires rule
+a step's connections, and it may hold no leg yet (`Card::check_step`). An end that is
+written is still a field. A step with an end left empty draws no card's line, its ends
+said "ends by its wires"; one with no leg says "drawn, no asks or code yet" in its hash's
+place, in the objects list and in its card in Details, which says "No asks drawn yet".
+Code held against such a step is not compared on what the step leaves open, its ends and
+its asks. An object's own card still needs both ends and one leg at least. An object version needs its Python
 and its test, so a card drawn before them is a row of its own, `loop_sketch`, one row
 per version of a name, by its `dr-` identity, append only by trigger, its card in the
 object's own grammar (above), its digest checked by the schema. A decision is drawn and
@@ -6750,9 +6763,12 @@ identity, and its card in Details shows its version, ends, legs, its author and 
 that it has no code yet. **A drawn card stands until an object of its name is saved**: from then
 the board's read leaves the name out, and the saved object stands in its place,
 unassembled (act J3, child 3). **The drawing form** stands in Details for
-a person holding `operator` alone: with nothing selected, a new card's (its name free,
-version 0); with a drawn card selected, its next version's (its name fixed); with an
-object selected, none. It is a plain form, its legs written one a line as an object's
+a person holding `operator` alone: while a drawing is in hand, the query member
+`draw=new` that the board's script reads after a drop or a pick in Pieces, a new card's (its
+name free, version 0); with a drawn card selected, its next version's (its name fixed); with
+an object or a piece of the platform selected, or nothing selected and nothing in hand,
+none (Todd, through the Planner's headless drive of 2026-12-08). Its ends and legs are
+not required. It is a plain form, its legs written one a line as an object's
 form writes them (`condition | verb | noun | ask | keeps`), the ends offered from the
 platform's gate, decoder, state and trace, the objects and the drawn cards, and it posts to `POST
 /agents/{agent}/loop/sketches`, which stands whatever Claude Code's switch, since drawing
@@ -6830,8 +6846,11 @@ both pointers zoom. A redraw a selection passed reads the page again, so the mar
 never an older selection's. Picking a flow
 symbol in the pieces (each a button for an operator alone), then clicking a from end and
 a to end on the board, a part or a row, fills the drawing form of a new card, reading the
-page with nothing selected first where something is; the save is the form's own plain
-post, so with no script the form alone makes a card. Escape stops a drawing, and a fill
+page with `draw=new` first where the form is not on it; the save is the form's own plain
+post, so the page at `draw=new` with no script makes a card from the form alone. **The
+whole step is the grab target**: its symbol takes the pointer over its whole area, and
+the board's quiet words (a step's ends, hash and state, a wire's label, the chain note)
+let it pass, so no item's words cover another's symbol. Escape stops a drawing, and a fill
 still waiting for its read, which a new pick passes too. A selection
 takes the selected card and the drawing form together, so a drawn card's next version
 never stands under another's card.
@@ -7897,6 +7916,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-flow-symbol-looks-and-acts-a-button
+```
+
+```graph
+node: web-a-step-stands-on-its-name-and-symbol-alone
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-step-stands-on-its-name-and-symbol-alone
+```
+
+```graph
+node: web-the-drawing-form-stands-with-a-drawing-in-hand
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-drawing-form-stands-with-a-drawing-in-hand
 ```
 
 ```graph
@@ -12242,7 +12281,9 @@ a local address, through the same seam that sets the API's base.
 | every answer of the strip's asks, and every form an answer offers, lands in its own row the strip holds, a draft's Test answering its pass (sections 2.16 and 6.3) | perturbations in `src/loop_strip_tests.rs`, `every_answer_lands_in_a_row_the_strip_holds`: leave a draft's test targeting the panel's old `#test-answer`, and the run's answer names a row the strip does not hold; point Run its test at `#run-answer`, and its row is not the drafts folder's (each measured 2026-12-04) |
 | the SPU's box holds the model's file name under it, widening to it from its least, which holds STE100's words, up to its most and cutting past that with the whole in a `title` (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_spus_box_holds_the_models_name_under_it`: keep the box at its least width, and the long shard's name runs past its edges (measured 2026-12-04; the decoder's box then, the SPU's since 2026-12-08) |
 | the platform is drawn as WeaverAgent builds it: the gate's seam runs to the harness and stops there, each launched connector's line and the state member's run from the harness's band, no line joins the gate and the SPU, the SPU's four connectors stand in WeaverAgent's order with STE100 dashed, "built, not launched" and unjoined, and the loop's frame ends at the harness (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `the_platform_is_drawn_as_weaveragent_builds_it`: run the gate's seam on to the SPU, and it fails; give STE100 a line, and it fails (measured 2026-12-08) |
-| each contract the board names is carried byte for byte at WeaverAgent's main `28631568`, its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, named and said not carried with why; each piece of the platform names its contracts, and the Contract card shows each beside where it is read from (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails; and in `src/loop_grid_tests.rs`, `the_contract_card_names_each_contract_of_the_selected_piece`: drop the Contract card from the page, and it fails (measured 2026-12-08) |
+| each contract the board names is carried byte for byte at WeaverAgent's main `28631568`, its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, named and said not carried with why; each piece of the platform names its contracts, and the Contract card shows each beside where it is read from, with no drawing form under a selected piece, which an operator's page with a drawing in hand holds (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails; and in `src/loop_grid_tests.rs`, `the_contract_card_names_each_contract_of_the_selected_piece`: drop the Contract card from the page, and it fails; offer the drawing form whatever the selection, and the gate's page holds it (measured 2026-12-08) |
+| a step stands on its name and its symbol alone: its ends and legs may be empty, and an end written is a field; the board draws it with no card's line, its ends said as its wires' and its state as no asks or code yet, and Details says it has no asks; code held against it is not compared on its ends or asks; an object's card still needs both ends and a leg (section 6.3) | perturbations in `src/store/loop_object.rs`, `a_steps_card_stands_on_its_symbol_alone`: compare a coded end against an empty drawn end, or asks against a step with no legs, and a difference is named; in `src/surfaces/loop_sketch.rs`, `the_drawn_cards_form_parses_to_its_card`, and `src/loop_sketch_surface_tests.rs`, `a_step_is_saved_on_its_name_and_symbol_alone`: check a drawn card as an object's card, and the bare step is refused; in `src/surfaces/loop_board.rs`, `a_step_with_no_ends_draws_no_cards_line`: draw the card's lines whatever its ends, and the bare step's run across the board (measured 2026-12-08) |
+| the drawing form stands only while a drawing is in hand (`draw=new`) or a drawn card is selected, never with nothing selected and nothing in hand; the whole step is the grab target, the board's quiet words letting the pointer pass (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `the_drawing_form_stands_for_an_operator_alone`: offer the form with nothing in hand, and the plain page holds it; in `src/loop_editor_tests.rs`, `the_whole_step_is_the_grab_target`: drop the quiet words' rule, and it fails (measured 2026-12-08) |
 | a selected step's Contract card stands above its own card and names each ask its legs name with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged; and in `src/loop_grid_tests.rs`, `a_steps_contract_card_and_a_wires_say_where_each_crosses`: drop the step's Contract card from the page, and it fails (measured 2026-12-08) |
 | a wire is selected by the query member `wire`, a plain link on the board and in the step's wire list, and its Contract card says where it crosses: between two steps inside the loop under the loop contract alone, from turn in or to turn ends the gate's side under the harness-gate contract (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `a_wire_says_where_it_crosses`: give a wire between two steps the harness-gate contract, and it fails (measured 2026-12-08) |
 | the step's Contract card says what Weaver Web checked with its result and what it cannot know as unknown: the running agent's contract version, its seams, the real harness's answers and STE100 at run time, never a version claimed (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `what_weaver_web_cannot_know_is_said_so`: say the running version as the carried copy's `weaver-loop/3`, and it fails (measured 2026-12-08) |
@@ -12277,7 +12318,7 @@ a local address, through the same seam that sets the API's base.
 | a removal is a recorded act, never a deletion: a removed drawn card leaves the board's rows and the objects list and comes back once restored, a removed object's code stays with its Details saying its step was removed, every wire, removal and undo is never changed or removed, each write re-checks the `operator` grant inside its transaction, and a person without `operator` is refused before the agent is resolved with one record (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_code_stays`: let the drawn cards' read ignore removals, and the removed card stays on the board; `the_drawings_records_are_never_changed_or_removed`: let `0060`'s row trigger refuse a delete alone, and the removal's update lands; `each_drawing_write_rechecks_the_operator_grant`: let the re-check pass whatever the person's grants, and the wire lands after the grant is removed. In `src/loop_diagram_surface_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_undo_restores_it`: let the drawn cards' read ignore removals, and the removed card's row stays on the board; `the_drawings_routes_refuse_in_a_saves_order`: drop the route's `operator` check, and the observer's undo is answered 422 as having no act, the wire and the removal refused only inside their transactions; `a_wire_is_added_and_removed_through_details`: answer htmx 303, and the wire's addition is not 204 (each measured 2026-12-08) |
 | an undo reverses the person's own last act on the drawing and undoing again walks back: a wire added is removed, a removal restored, a move answered by the place before it and a first move refused, a drawn card's first version removed as a step and a later one given way to the version before it saved as the next (section 6.3) | perturbation in `src/store/loop_diagram_tests.rs`, `an_undo_reverses_the_persons_own_last_act`: let a row an undo wrote be the act a later undo takes, and the second undo reverses the first instead of walking back (measured 2026-12-08) |
 | each step shows one of four states in its own words beside its mark: a drawn card "drawn, no code yet", dashed, in its hash's place; an object whose standing drawn step its code agrees with "drawn and coded"; one whose code says otherwise "coded, but the code says otherwise", with the hold mark, Details naming each difference of its code from the step's card; and an object no standing step bears, a removed step among them, "code no step drew", with the hold mark, Details saying it stands as saved; the objects list says each state too (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `each_step_shows_its_state_against_code`: swap two states' words, and the coded object reads as the other |
-| code no step drew stands in a lane at the board's edge, right of everything the platform draws, in one column under the lane's box, never removed; one a person moved stands where they put it, still marked (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `code_no_step_drew_stands_in_the_lane`, and in `src/loop_grid_tests.rs`, `each_step_shows_its_state_against_code`: drop the lane, and the code-only object stands on the line between the parts |
+| code no step drew stands in a lane at the board's edge, right of everything the platform draws, in one column under the lane's box, never removed; one the assembly names keeps its numbered row on the line with the hold mark; one a person moved stands where they put it, still marked (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `code_no_step_drew_stands_in_the_lane`, and in `src/loop_grid_tests.rs`, `each_step_shows_its_state_against_code`: drop the lane, and the code-only object stands on the line between the parts; send every code-only object to the lane, and the assembled one leaves the line (measured 2026-12-08) |
 | a decision two or more saved wires leave says "assembled as a chain: this branch is inside the step's own code"; a decision with one way out and a process with two say nothing (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `a_decision_with_two_ways_out_says_it_is_a_chain`: drop the chain note, and the board holds none |
 | code needs a drawn step for a new save: a draft pair saved under a name no object version of the agent bears and no standing step bears is refused 422 after the agent is resolved and before Claude Code is asked anything, with no record and nothing saved, saying to draw the step first or accept Claude Code's proposed diagram; a step removed is no standing step, and an object saved before saves its next version (section 6.3) | perturbation in `src/loop_object_surface_tests.rs`, `code_needs_a_drawn_step_for_a_new_save`: allow a save without a step, and the first post reads the drafts and saves |
 | a saved wire is drawn from end to end with its arrow, its words and its way out's label at its middle, turn in leaving the gate's side and turn ends meeting it; a removed wire, a wire to a removed step and a wire to a name no row bears are not drawn; a step a wire names drops its card's lines and says its wires are drawn, and where any wire is drawn a step none names says its ends are its card's; each step carries a port for an operator and an observer's board none (section 6.3) | perturbations in `src/loop_editor_tests.rs`, `a_saved_wire_is_drawn_and_a_removed_one_is_not`: draw the removed wires too, and the removed wire is still drawn; in `src/surfaces/loop_board.rs`, `a_wire_runs_from_end_to_end_and_rules_its_steps`: keep a wired step's card's lines, and its legs are still drawn (each measured 2026-12-08) |

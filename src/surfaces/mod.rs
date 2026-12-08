@@ -1023,8 +1023,6 @@ mod tests {
             (r#"svg.flow [data-end="state"] .state"#, "n-data"),
             ("svg.flow .symbol", "n-script"),
             ("svg.flow .leg", "k-rpc"),
-            ("svg.flow .harness.prompt", "k-data"),
-            (".loop-piece.kind-route .part", "n-route"),
             (".loop-piece.kind-service .part", "n-service"),
             (".loop-piece.kind-data .state", "n-data"),
         ] {
@@ -1058,7 +1056,7 @@ mod tests {
                 }
             }
         }
-        assert!(read >= 8, "the kinds were read: {read}");
+        assert!(read >= 7, "the kinds were read: {read}");
     }
 
     /// **The selected state is the ring over every kind**, wider than any

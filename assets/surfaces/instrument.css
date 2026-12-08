@@ -645,10 +645,10 @@ svg.flow .arrow.selected { fill: var(--accent); }
    the hold mark, a dot before its state's words. */
 svg.flow .staged { cursor: pointer; }
 svg.flow .staged .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
-svg.flow .staged:hover .part, svg.flow .staged:hover .state, svg.flow .staged:hover .connector, svg.flow .staged:hover .harness-band, svg.flow .staged:hover .tee { stroke-width: 2.5; }
+svg.flow .staged:hover .part, svg.flow .staged:hover .state, svg.flow .staged:hover .connector, svg.flow .staged:hover .tee { stroke-width: 2.5; }
 svg.flow .staged.selected .part, svg.flow .staged.selected .part-bar, svg.flow .staged.selected .state, svg.flow .staged.selected .state-rim { stroke: var(--accent); stroke-width: 3; }
 svg.flow .staged.selected .part, svg.flow .staged.selected .state { fill: var(--accent-soft); }
-svg.flow .staged.selected .connector, svg.flow .staged.selected .harness-band, svg.flow .staged.selected .tee { stroke: var(--accent); stroke-width: 3; fill: var(--accent-soft); }
+svg.flow .staged.selected .connector, svg.flow .staged.selected .tee { stroke: var(--accent); stroke-width: 3; fill: var(--accent-soft); }
 svg.flow .staged:focus { outline: none; }
 svg.flow .staged:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 svg.flow rect.lane { fill: none; stroke: var(--hold); stroke-width: 1.5; stroke-dasharray: 6 4; }
@@ -669,28 +669,20 @@ svg.flow .wire.proposed { fill: none; stroke: var(--hold); stroke-width: 1.5; }
 .proposal-bar form { display: flex; align-items: center; gap: var(--space-1); }
 .proposal-bar button { height: 32px; font: var(--type-cell); }
 .proposal-said { font: var(--type-cell); }
-/* The loop's frame (act J2): the loop drawn as a frame round its parts and objects, the gate a
-   staged part across its left edge, the door; the harness's own work, the stored prompt brought
-   to the front at load, a thin dotted line that is no object. An object on a served board is a link, so it is selected with no
-   script; the link carries the object's class. */
-svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dasharray: 1 3; }
+/* An object on a served board is a link, so it is selected with no script; the link carries the
+   object's class. */
 
 /* **The kind of each part and line** (the look of 2026-12-07): hue carries the kind and nothing
    else, the Floorplan design's n- colours for a part and k- colours for a line, each drawn beside
-   its word (a part's label, a line's words, the Pieces box's legend), the words in ink. The gate
+   its word (a part's label, a line's words, a kind of wire in Pieces), the words in ink. The gate
    is where work enters (n-route), the decoder the model that answers (n-service), state the
    store (n-data), an object the developer's code (n-script); an object's legs are a call between
-   ends (k-rpc), and so is a write's line to the tee, dotted (child 8), the stored prompt brought to
-   the front at load a data move (k-data). A
-   selected part or line is drawn in the ring, ink over every kind, wider and with a halo. */
-svg.flow [data-end="gate"] .part, svg.flow [data-end="gate"] .part-bar, .loop-piece.kind-route .part, .loop-piece.kind-route .part-bar { stroke: var(--n-route); stroke-width: 2; }
+   ends (k-rpc), and so is a write's line, dotted (child 8). A selected part or line is drawn in the ring, ink over every kind, wider and with a halo. */
+svg.flow [data-end="gate"] .part, svg.flow [data-end="gate"] .part-bar { stroke: var(--n-route); stroke-width: 2; }
 svg.flow [data-end="spu"] .part, .loop-piece.kind-service .part, .loop-piece.kind-service .part-bar { stroke: var(--n-service); stroke-width: 2; }
-/* **The platform as WeaverAgent builds it** (walk 2 of the look, 2026-12-07): the harness a band
-   on the inset ground, each seam a plain line to it, each SPU connector a box in the SPU's kind, and
-   STE100, built but not launched, dashed in the dim ink with no line. The tee (child 8), the
-   harness's split of the trace toward state, is the harness's own and has no kind: a small box on
-   the inset ground on state's seam. */
-svg.flow .harness-band, .loop-piece .harness-band { fill: var(--inset); stroke: var(--fg); stroke-width: 1.5; }
+/* **The SPU's ports and the tee** (walk 3, 2026-12-08): each SPU port a box in the SPU's kind, a
+   port not callable yet dashed in the dim ink. The tee, the harness's split of the trace toward
+   state, has no kind: a small box on the inset ground. */
 svg.flow .tee, .loop-piece .tee { fill: var(--inset); stroke: var(--fg); stroke-width: 1.5; }
 /* **The loop's wires and the editor's marks** (child 4 of the board as the business process): a wire
    a plain ink line with its arrow, since it is the loop's own order and has no kind; each step's port a
@@ -718,7 +710,6 @@ svg.flow .connector.dormant { stroke: var(--dim); }
 svg.flow [data-end="state"] .state, svg.flow [data-end="state"] .state-rim, .loop-piece.kind-data .state, .loop-piece.kind-data .state-rim { stroke: var(--n-data); stroke-width: 2; }
 svg.flow .symbol { stroke: var(--n-script); stroke-width: 2; }
 svg.flow .leg { stroke: var(--k-rpc); stroke-width: 2; }
-svg.flow .harness.prompt { stroke: var(--k-data); stroke-width: 1.5; }
 svg.flow .leg.writes, .loop-piece .leg.writes { stroke-dasharray: 2 3; }
 svg.flow .staged.selected > g, svg.flow .object.selected { filter: drop-shadow(0 0 3px var(--ring)); }
 svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id, svg.flow .object.selected .id:not(.dim) { font-weight: 700; }

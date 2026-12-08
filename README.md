@@ -5,9 +5,10 @@ documentation of the pages, for what a page does not say itself.
 
 ## The Loop page
 
-An agent's Loop page shows its loop as a board in the middle. Build is on the left, the
-objects and the panel of what is selected are on the right, and the Claude column is
-at the far right.
+An agent's Loop page shows its loop as a board in the middle. Build is on the left,
+Details is on the right, and the Claude column is at the far right. With nothing
+selected, Details lists the objects; select one, on the board or in the list, and
+Details shows its card, with "All objects" to go back to the list.
 
 ### Build
 
@@ -21,8 +22,8 @@ one button. A disabled verb gives its reason in one short line.
    - An object goes in only when its latest version passed its test.
    - An object whose latest card was written for version 1 of the loop contract is left
      out, passed or not, since Assemble refuses that card.
-   - The objects table and each object's panel tell you which objects are left out and
-     why.
+   - The objects list in Details and each object's card tell you which objects are left
+     out and why.
    - Assemble is for a person holding operator on the agent.
 2. **Apply** installs the saved version on the appliance. It does not change a running
    agent until Reload. It asks admin-con for `install-loop` and is offered only when your
@@ -79,11 +80,12 @@ prompt's SHA-256 and its length.
 
 ### The columns
 
-Build, the objects and the panel are side columns. The board and the Claude column are
-not.
+Build and Details are side columns. The board and the Claude column are not. Each
+column's body scrolls on its own, and each open box keeps its full height, so with every box
+open you can still reach every box's foot.
 
 - **Folding.** Each side column folds whole to a 44px rail, using its Fold button at its
-  head. The rail shows the word open, a count and the column's name. Its button opens
+  top. The rail shows the word open, a count and the column's name. Its button opens
   the column again. The board and the Claude column never fold.
 - **Resizing.** Drag the 16px gap beside a column to resize it. The board gives or takes
   the difference.
@@ -91,23 +93,23 @@ not.
   - Home or a double-click puts the column's default width back.
   - Dragging a side column well under its floor folds it.
   - Dragging the gap beside a rail outward opens the column.
-- **Floors.** Build and the objects are at least 360px, the panel 480px, the Claude
-  column 892px and the board 1200px.
+- **Floors.** Build is at least 360px, Details 480px, the Claude column 892px and the
+  board 1200px.
 - **Kept.** Your browser keeps the widths and folds in one cookie of its own, which names
   no person. Without script, the Fold and open buttons still work and the gaps stand
   still.
 
-The page draws as many columns as its width holds. A folded column gives its width back:
-a folded objects column 316px and a folded panel 436px. The widths below are the page's
-own width plus what the folds give back.
+The page draws as many columns as its width holds. A folded Details gives back 436px,
+its 480px floor less the 44px rail. The widths below are the page's own width plus what
+a folded Details gives back.
 
 | Width | What the page draws |
 |---|---|
-| 3356px and wider | Every column as kept. |
-| 3040px to 3355px | As above, but Build is a rail that opens over the board's edge. |
-| Under 3040px, the laptop pattern | Each side column is a rail that opens over the board's edge, and the Claude column is the strip under the board. |
+| 3012px and wider | Every column as kept. |
+| 2696px to 3011px | As above, but Build is a rail that opens over the board's edge. |
+| Under 2696px, the laptop pattern | Each side column is a rail that opens over the board's edge, and the Claude column is the strip under the board. |
 | 760px and narrower | One column, which the page scrolls. |
 
-For example, with the objects and the panel both folded the wide grid starts at 2288px.
-On a 2560px page with all three side columns folded, the page draws three 44px rails, a
-1472px board and the 892px Claude column at full height.
+For example, with Details folded the wide grid starts at 2260px. On a 2560px page with
+both side columns folded, the page draws two 44px rails, a 1500px board and the 892px
+Claude column at full height.

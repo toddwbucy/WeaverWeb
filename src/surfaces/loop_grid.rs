@@ -26,8 +26,9 @@
 //!   server as SVG: the objects of the assembly that made the saved head,
 //!   in calling order, then each saved object it does not name (act J3,
 //!   child 3), each a link that selects it.
-//! - **The objects and the panel**: the objects table, and the panel of the object
-//!   the query member `object` names, where it is one of the board's, or of
+//! - **Details** (Todd's walk of 2026-12-07): with nothing selected the
+//!   objects list, and otherwise, under a link back to the list, the card of
+//!   the object the query member `object` names, where it is one of the board's, or of
 //!   the staged part the member `part` names, its facts beside where each
 //!   is read from (`surfaces::loop_parts`); with no loop saved, the default
 //!   loop is drawn and selectable as `object=default`. A
@@ -369,6 +370,10 @@ struct GridPage {
     steps: Vec<RailStep>,
     mark: String,
     mark_class: &'static str,
+    /// **The two connectors as status marks in the head** (the look of
+    /// 2026-12-07): each its name and its word, in the agent page's hues,
+    /// read once with the page as the gate's panel reads them.
+    planes: Vec<crate::surfaces::reading::PlaneView>,
     chips: Vec<String>,
     reload: ReloadView,
     run_why: &'static str,
@@ -413,8 +418,13 @@ struct GridPage {
     back: String,
     left_count: usize,
     objects_count: usize,
-    /// The panel's rail's count: one where something is selected.
-    panel_count: usize,
+    /// **Something is selected**, found or not: Details shows its card, or
+    /// the note that the board holds no such thing, under the way back to
+    /// the objects list, and not the list.
+    picked_any: bool,
+    /// The way back to the objects list: the page with no selection, the
+    /// strip's tab kept.
+    all_href: String,
     /// **The script's hooks on the board**, a person holding `operator`'s
     /// alone: where a move is sent, and the page's own address, from which
     /// the script re-reads the board after a move. Presentation alone: the
@@ -995,9 +1005,12 @@ pub(crate) async fn page(
     // **The selected part's panel**, from the page's own reads; state's
     // reads the declaration saved under the agent's name, as the agent
     // page's Declare pane does, its failure said in the panel alone.
+    // **The two connectors, read once** (CodeRabbit on #368): the head's
+    // marks and the gate's panel draw the same reading, so they never
+    // disagree within one page.
+    let planes = crate::surfaces::reading::planes_of(&seams.asker, &row);
     let part_panel = match part {
         Some("gate") => {
-            let planes = crate::surfaces::reading::planes_of(&seams.asker, &row);
             let gate = planes.iter().find(|p| p.connector == "gate-con");
             Some(loop_parts::gate_panel(match gate {
                 Some(p) => (p.word, p.detail.as_str()),
@@ -1074,12 +1087,11 @@ pub(crate) async fn page(
         + usize::from(install.offered)
         + usize::from(reload.offered);
     let objects_count = rows.len();
-    let panel_count = usize::from(
-        part_panel.is_some()
-            || panel.is_some()
-            || sketch_panel.is_some()
-            || default_panel.is_some(),
-    );
+    let picked_any = part_panel.is_some()
+        || panel.is_some()
+        || sketch_panel.is_some()
+        || default_panel.is_some()
+        || panel_said == PANEL_NOT_ON_BOARD;
     let page = GridPage {
         here: "agents",
         who: session.name,
@@ -1092,6 +1104,7 @@ pub(crate) async fn page(
         steps: setup.as_ref().map(loop_rail).unwrap_or_default(),
         mark,
         mark_class,
+        planes,
         chips: chips(confirmed.as_ref(), head.as_ref().map(|h| h.sha256.as_str())),
         reload,
         run_why: RUN_NOT_YET,
@@ -1125,7 +1138,8 @@ pub(crate) async fn page(
         assemble,
         left_count,
         objects_count,
-        panel_count,
+        picked_any,
+        all_href: pick_href.clone(),
         install,
         install_loop,
         claude_rules: CLAUDE_RULES,

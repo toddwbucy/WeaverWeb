@@ -351,7 +351,7 @@ pub(crate) fn assert_framed(page: &str) {
 /// by**, which draw nothing of their own. Every other class a page names is
 /// one the stylesheet draws ([`census`]).
 #[cfg(test)]
-pub(crate) const HOOK_CLASSES: [&str; 22] = [
+pub(crate) const HOOK_CLASSES: [&str; 23] = [
     "back",
     "choice",
     "draw-said",
@@ -361,6 +361,7 @@ pub(crate) const HOOK_CLASSES: [&str; 22] = [
     "legs",
     "loop",
     "next",
+    "objects",
     "others",
     "parts",
     "refusal",
@@ -947,6 +948,272 @@ mod tests {
                 "no template names the hook {hook}"
             );
         }
+    }
+
+    /// Every rule of the stylesheet, innermost, as its selector list and
+    /// its body, in order; a rule inside an at-rule keeps that at-rule's
+    /// prelude beside it.
+    fn rules(css: &str) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let mut at_rule = String::new();
+        let mut depth = 0;
+        let mut rest = css;
+        while let Some(open) = rest.find('{') {
+            let close = rest.find('}').unwrap_or(rest.len());
+            if close < open {
+                depth -= 1;
+                if depth == 0 {
+                    at_rule.clear();
+                }
+                rest = &rest[close + 1..];
+                continue;
+            }
+            let prelude = rest[..open].trim().to_owned();
+            let after = &rest[open + 1..];
+            let (next_open, next_close) = (after.find('{'), after.find('}'));
+            if prelude.starts_with('@') && next_open.is_some_and(|o| Some(o) < next_close) {
+                at_rule = prelude;
+                depth += 1;
+                rest = after;
+                continue;
+            }
+            let end = next_close.expect("a rule closes");
+            out.push((at_rule.clone(), prelude, after[..end].to_owned()));
+            rest = &after[end + 1..];
+        }
+        out
+    }
+
+    /// The value the last rule naming `selector` among its selectors gives
+    /// `property`, as the cascade leaves it for equal weight.
+    fn last_value(css: &str, selector: &str, property: &str) -> Option<String> {
+        rules(css)
+            .into_iter()
+            .filter(|(_, s, _)| s.split(',').any(|one| one.trim() == selector))
+            .filter_map(|(_, _, body)| {
+                declarations(&body)
+                    .into_iter()
+                    .rev()
+                    .find(|(p, _)| p == property)
+                    .map(|(_, v)| v)
+            })
+            .next_back()
+    }
+
+    /// **The board's kinds, each a stroke beside its word** (the look of
+    /// 2026-12-07): each part and line of the Loop board is drawn in the
+    /// Floorplan design's colour for its kind, as the brand book's table
+    /// says, and no `n-` or `k-` colour reaches text, a fill of words or a
+    /// rule outside the board and its legend, so hue carries the kind and
+    /// nothing else.
+    ///
+    /// Perturbation: draw the gate in `n-service`, and it fails; give the
+    /// board's labels `fill: var(--n-route)`, and it fails.
+    #[test]
+    fn the_boards_kinds_are_strokes_beside_their_words() {
+        let css = css();
+        for (selector, kind) in [
+            (r#"svg.flow [data-end="gate"] .part"#, "n-route"),
+            (r#"svg.flow [data-end="decoder"] .part"#, "n-service"),
+            (r#"svg.flow [data-end="state"] .state"#, "n-data"),
+            (r#"svg.flow [data-end="trace"] .trace"#, "n-external"),
+            ("svg.flow .symbol", "n-script"),
+            ("svg.flow .leg", "k-rpc"),
+            ("svg.flow .harness.prompt", "k-data"),
+            ("svg.flow .harness.teed", "k-event"),
+            (".loop-piece.kind-route .part", "n-route"),
+            (".loop-piece.kind-service .part", "n-service"),
+            (".loop-piece.kind-data .state", "n-data"),
+            (".loop-piece.kind-external .trace", "n-external"),
+        ] {
+            assert_eq!(
+                last_value(&css, selector, "stroke").as_deref(),
+                Some(format!("var(--{kind})").as_str()),
+                "{selector} is drawn in {kind}"
+            );
+        }
+        let mut read = 0;
+        for (_, selectors, body) in rules(&css) {
+            for (property, value) in declarations(&body) {
+                if !value.contains("var(--n-") && !value.contains("var(--k-") {
+                    continue;
+                }
+                read += 1;
+                assert!(
+                    property == "stroke" || property == "fill",
+                    "{selectors} {{ {property}: {value} }}: a kind is a stroke or a shape's fill"
+                );
+                for one in selectors.split(',') {
+                    let one = one.trim();
+                    assert!(
+                        one.starts_with("svg.flow ") || one.starts_with(".loop-piece."),
+                        "{one}: a kind's colour stays on the board and its legend"
+                    );
+                    assert!(
+                        !one.contains(".label") && !one.contains(".id") && !one.contains("text"),
+                        "{one}: a kind's colour never reaches words"
+                    );
+                }
+            }
+        }
+        assert!(read >= 9, "the kinds were read: {read}");
+    }
+
+    /// **The selected state is the ring over every kind**, wider than any
+    /// line the board draws, with a halo in the ring and its label bold, so
+    /// a selected part or line stands out on a wide screen and is not told
+    /// by hue alone.
+    ///
+    /// Perturbation: set a selected object's lines at 2, and it fails.
+    #[test]
+    fn the_selected_state_is_the_ring_wider_than_any_kind_with_a_halo() {
+        let css = css();
+        let width = |v: Option<String>| -> f64 { v.and_then(|v| v.parse().ok()).unwrap_or(0.0) };
+        let widest = rules(&css)
+            .into_iter()
+            .filter(|(_, s, _)| !s.contains(".selected") && !s.contains(".hit"))
+            .flat_map(|(_, _, body)| declarations(&body))
+            .filter(|(p, _)| p == "stroke-width")
+            .filter_map(|(_, v)| v.parse::<f64>().ok())
+            .fold(0.0, f64::max);
+        for selector in [
+            "svg.flow .object.selected .leg",
+            "svg.flow .object.selected .symbol",
+            "svg.flow .staged.selected .part",
+            "svg.flow .staged.selected .state",
+            "svg.flow .staged.selected .trace",
+        ] {
+            assert_eq!(
+                last_value(&css, selector, "stroke").as_deref(),
+                Some("var(--accent)"),
+                "{selector} takes the ring"
+            );
+            let w = width(last_value(&css, selector, "stroke-width"));
+            assert!(
+                w > widest,
+                "{selector} at {w} is wider than every unselected line, {widest}"
+            );
+        }
+        for selector in ["svg.flow .staged.selected > g", "svg.flow .object.selected"] {
+            assert!(
+                last_value(&css, selector, "filter").is_some_and(|f| f.contains("var(--ring)")),
+                "{selector} carries the ring's halo"
+            );
+        }
+        assert_eq!(
+            last_value(&css, "svg.flow .staged.selected .label", "font-weight").as_deref(),
+            Some("700")
+        );
+        // **The selected trace's label is bold too** (CodeRabbit on #368):
+        // the line macro draws its words as `text.id`, so the trace's own
+        // rule bolds them, and a selected part's sub line, the decoder's
+        // file name, stays as it is.
+        assert_eq!(
+            last_value(
+                &css,
+                "svg.flow .staged.selected [data-end=\"trace\"] .id",
+                "font-weight"
+            )
+            .as_deref(),
+            Some("700")
+        );
+        assert_eq!(
+            last_value(&css, "svg.flow .staged.selected .id", "font-weight"),
+            None
+        );
+    }
+
+    /// **A thing in flight is its hold mark, breathing** (the look of
+    /// 2026-12-07): the `flight` mark takes the hold border on the hold
+    /// mark's tint and word, no hue of its own, and its dot moves only
+    /// where the person's preference allows motion.
+    ///
+    /// Perturbation: move the breathing out of its media query, and it
+    /// fails.
+    #[test]
+    fn a_thing_in_flight_is_its_hold_mark_breathing_only_where_motion_is_allowed() {
+        let css = css();
+        assert_eq!(
+            last_value(&css, ".status.flight", "border-color").as_deref(),
+            Some("var(--hold)")
+        );
+        let mut animated = 0;
+        for (at_rule, selectors, body) in rules(&css) {
+            for (property, _) in declarations(&body) {
+                if property.starts_with("animation")
+                    || (property.starts_with("transition") && selectors.contains("flight"))
+                {
+                    animated += 1;
+                    assert_eq!(
+                        at_rule, "@media (prefers-reduced-motion: no-preference)",
+                        "{selectors}: motion only where it is allowed"
+                    );
+                }
+            }
+            if selectors.contains("flight") {
+                for (property, value) in declarations(&body) {
+                    assert!(
+                        !value.contains('#') && !value.contains("rgb"),
+                        "{selectors} {{ {property}: {value} }}: no hue of its own"
+                    );
+                }
+            }
+        }
+        assert!(animated >= 1, "the dot breathes somewhere");
+    }
+
+    /// **Every corner is a radius token** (the look of 2026-12-07): a
+    /// control 12px, a pane and a box 20px, a floating panel 24px, as
+    /// `tokens.json`'s radius says, the older names aliases of them; every
+    /// `border-radius` the stylesheet sets names a token, `0` or `50%` (a
+    /// dot), so every page takes the corners from one place.
+    ///
+    /// Perturbation: give the pane a literal 10px, and it fails.
+    #[test]
+    fn every_corner_is_a_radius_token_and_the_tokens_are_the_designs() {
+        let css = css();
+        let tokens = tokens();
+        let radius = tokens["radius"]["tokens"]
+            .as_array()
+            .expect("radius tokens");
+        let all: Vec<(String, String)> = rules(&css)
+            .into_iter()
+            .filter(|(_, s, _)| s == ":root")
+            .flat_map(|(_, _, body)| defined(&body))
+            .collect();
+        let of = |name: &str| all.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        for name in ["r-ctl", "r-card", "r-panel"] {
+            let want = radius
+                .iter()
+                .find(|t| t["name"] == name)
+                .and_then(|t| t["value"].as_str())
+                .unwrap_or_else(|| panic!("tokens.json names {name}"));
+            assert_eq!(of(name).as_deref(), Some(want), "{name}");
+        }
+        assert_eq!(of("radius-sm").as_deref(), Some("var(--r-ctl)"));
+        assert_eq!(of("radius-md").as_deref(), Some("var(--r-card)"));
+        assert_eq!(
+            last_value(&css, ".pane", "border-radius").as_deref(),
+            Some("var(--radius-md)")
+        );
+        assert_eq!(
+            last_value(&css, ".loop-box", "border-radius").as_deref(),
+            Some("var(--r-card)")
+        );
+        let mut read = 0;
+        for (property, value) in declarations(&css) {
+            if property != "border-radius" {
+                continue;
+            }
+            read += 1;
+            assert!(
+                value
+                    .split_whitespace()
+                    .all(|v| v.starts_with("var(--") || v == "0" || v == "50%"),
+                "border-radius: {value} names a token"
+            );
+        }
+        assert!(read >= 15, "the corners were read: {read}");
     }
 
     /// **The served stylesheet is the design system's, byte for byte**:

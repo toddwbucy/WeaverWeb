@@ -36,8 +36,8 @@
 {#- **The Loop page in its grid** (Spec 6.3, act J2; the unified design's
     LoopWide of 2026-12-04): the head; the left column, the pieces, Build
     (Assemble, Apply and Reload) and what was declared; the board with one
-    turn's timeline under it; the objects column and the panel of the
-    selection; and the Claude column. Assemble alone writes the loop, and
+    turn's timeline under it; Details, the objects and the selection; and
+    the Claude column. Assemble alone writes the loop, and
     today's panes are one plain link away. No inline script: `board.js`
     pans, zooms, selects and moves. -#}
 <div class="loop-page{{ columns_class }}">
@@ -46,6 +46,9 @@
 <header class="loop-head">
   <h1>{{ name }}</h1>
   <span class="status{{ mark_class }}">{{ mark }}</span>
+  {%- for plane in planes %}
+  <span class="status {{ plane.hue }}" title="{{ plane.detail }}">{{ plane.connector }} {{ plane.word }}</span>
+  {%- endfor %}
   <span class="tuple">{% for chip in chips %}<span class="pill">{{ chip }}</span>{% endfor %}</span>
   <a href="/agents/{{ agent_id }}/loop/panes" id="panes-link">Today's panes</a>
   <span class="actions">
@@ -54,8 +57,8 @@
   <span class="note read" id="run-why">{{ run_why }}</span>
 </header>
 {#- **The rails** (the unified design's child 3; Todd's walk of 2026-12-04,
-    "the columns themselves are supposed to fold"): each side column, Build,
-    the objects and the panel, folded or drawn as its rail by the page's
+    "the columns themselves are supposed to fold"): each side column, Build
+    and Details, folded or drawn as its rail by the page's
     width, is a 44px rail the column's height: the word open, a count, the
     column's name. A folded column's rail opens it by a plain form; a rail
     drawn by width opens its column over the board's edge, a checkbox in a
@@ -65,15 +68,25 @@
   <label class="rail-drawer"><input type="checkbox" aria-label="Open Build over the board, {{ left_count }} to act on"><span class="op">open</span><span class="count">{{ left_count }}</span><span class="name">Build</span></label>
 </div>
 <aside class="loop-left" id="loop-left" aria-label="Pieces, Build and what was declared">
-  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Build</button></form>
+  <header class="column-head"><h2>Build</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="left"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Build">Fold</button></form></header>
+  <div class="column-body">
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>
     <div class="body">
       <label>staged parts</label>
       <div class="loop-pieces">
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
-        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state</div>
+        <div class="loop-piece kind-route"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>gate</div>
+        <div class="loop-piece kind-service"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><rect class="part" x="4" y="6" width="64" height="28"/><line class="part-bar" x1="11" y1="6" x2="11" y2="34"/><line class="part-bar" x1="61" y1="6" x2="61" y2="34"/></svg>decoder</div>
+        <div class="loop-piece kind-data"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="state" d="M16 9 v22 a20 5 0 0 0 40 0 v-22 a20 5 0 0 0 -40 0 z"/><path class="state-rim" d="M16 9 a20 5 0 0 0 40 0"/></svg>state</div>
+      </div>
+      {#- **The lines, each beside its word** (the look of 2026-12-07): the
+          board's legend for the kind each line's colour carries. -#}
+      <label>lines</label>
+      <div class="loop-pieces">
+        <div class="loop-piece kind-external"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="trace" d="M6 20 H66"/></svg>trace</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="leg" d="M6 20 H58"/><path class="arrow" d="M58 15 L67 20 L58 25 z"/></svg>an object's call</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness prompt" d="M6 20 H66"/></svg>prompt at load</div>
+        <div class="loop-piece"><svg class="flow" viewBox="0 0 72 40" aria-hidden="true"><path class="harness teed" d="M6 20 H66"/></svg>teed in</div>
       </div>
       <label>flow symbols</label>
       <div class="loop-pieces">
@@ -121,13 +134,13 @@
     </tbody></table></div>
     {%- endif %}
   </details>
+  </div>
 </aside>
 {#- **The gaps** (child 3): each resizes the column beside it, the board
     giving or taking the difference; `columns.js` drags them and moves them
     by the keys. With no script they stand still. -#}
 <div class="loop-gap gl" data-column="left" data-word="Resize Build" role="separator" aria-orientation="vertical" aria-label="Resize Build" aria-controls="loop-left" tabindex="0"></div>
-<div class="loop-gap go" data-column="objects" data-word="Resize Objects" role="separator" aria-orientation="vertical" aria-label="Resize Objects" aria-controls="loop-objects" tabindex="0"></div>
-<div class="loop-gap gp" data-column="panel" data-word="Resize Panel" role="separator" aria-orientation="vertical" aria-label="Resize Panel" aria-controls="loop-panel" tabindex="0"></div>
+<div class="loop-gap gd" data-column="details" data-word="Resize Details" role="separator" aria-orientation="vertical" aria-label="Resize Details" aria-controls="loop-details" tabindex="0"></div>
 <div class="loop-gap gc" data-column="claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="strip" tabindex="0"></div>
 <section class="board" id="board" aria-label="The board">
   <div class="board-bar">
@@ -252,36 +265,24 @@
   {%- endif %}
   {%- endif %}
 </section>
-<div class="loop-rail objects">
-  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="objects"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Objects, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Objects</span></button></form>
-  <label class="rail-drawer"><input type="checkbox" aria-label="Open Objects over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Objects</span></label>
+<div class="loop-rail details">
+  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Details, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Details</span></button></form>
+  <label class="rail-drawer"><input type="checkbox" aria-label="Open Details over the board, {{ objects_count }} on the board"><span class="op">open</span><span class="count">{{ objects_count }}</span><span class="name">Details</span></label>
 </div>
-<aside class="loop-objects" id="loop-objects" aria-label="The objects">
-  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="objects"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Objects</button></form>
-  <details class="loop-box" open id="object-table">
-    <summary>Objects <span class="backing built">built</span></summary>
-    {%- if rows.is_empty() %}
-    <div class="body"><p class="note read">{{ objects_said }}</p></div>
-    {%- else %}
-    <div class="body flush"><table>
-      <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
-      <tbody>
-      {%- for r in rows %}
-        <tr><td><a class="mono" href="{{ r.href }}">{{ r.name }}</a><span class="note read">{{ r.symbol }}{% if r.loose %}, not assembled{% endif %}</span></td><td class="mono">{{ r.asks }}</td><td><span class="status {{ r.test_class }}">{{ r.test }}</span></td></tr>
-      {%- endfor %}
-      </tbody></table></div>
-    {%- endif %}
-  </details>
-</aside>
-<div class="loop-rail panel">
-  <form method="post" action="/loop/columns" class="rail-open"><input type="hidden" name="open" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Open Panel, {{ panel_count }} selected"><span class="op">open</span><span class="count">{{ panel_count }}</span><span class="name">Panel</span></button></form>
-  <label class="rail-drawer"><input type="checkbox" aria-label="Open Panel over the board, {{ panel_count }} selected"><span class="op">open</span><span class="count">{{ panel_count }}</span><span class="name">Panel</span></label>
-</div>
-<aside class="loop-panel" id="loop-panel" aria-label="The selection">
-  <form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="panel"><input type="hidden" name="back" value="{{ back }}"><button type="submit">Fold Panel</button></form>
-  {#- **The selection**: the panel and the drawing form, which a selection
-      through the board's script replaces together. -#}
+{#- **Details** (Todd's walk of 2026-12-07, "shouldnt those be a single
+    column/card/panel ... instead of two"): one panel for the objects and the
+    selection. With nothing selected its first card is the objects list, a
+    row selecting the thing; with something selected, that thing's card under
+    a plain link back to the list, which names the page with no selection.
+    The drawing form stands under either. The board's script replaces
+    `#picked` whole, so a selection through it swaps the list for the card. -#}
+<aside class="loop-details" id="loop-details" aria-label="Details: the objects and the selection">
+  <header class="column-head"><h2>Details</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Details">Fold</button></form></header>
+  <div class="column-body">
   <div id="picked" class="loop-picked">
+  {%- if picked_any %}
+  <p><a href="{{ all_href }}">All objects</a></p>
+  {%- endif %}
   {#- **A staged part's panel** (Todd's walks of 2026-12-04): each fact
       Weaver Web holds of the part, its label beside its value and where it
       is read from under the value, so no cell is squeezed to a few
@@ -369,10 +370,28 @@
     {%- endif %}
     </div>
   </details>
-  {%- else %}
+  {%- else if picked_any %}
   <details class="loop-box" open id="panel">
     <summary>Selected <span class="backing built">built</span></summary>
     <div class="body"><p class="note read">{{ panel_said }}</p></div>
+  </details>
+  {%- else %}
+  <details class="loop-box" open id="objects">
+    <summary>Objects <span class="backing built">built</span></summary>
+    <div class="body flush" id="object-table">
+    {%- if rows.is_empty() %}
+    <p class="note read">{{ objects_said }}</p>
+    {%- else %}
+    <table>
+      <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
+      <tbody>
+      {%- for r in rows %}
+        <tr><td><a class="mono" href="{{ r.href }}">{{ r.name }}</a><span class="note read">{{ r.symbol }}{% if r.loose %}, not assembled{% endif %}</span></td><td class="mono">{{ r.asks }}</td><td><span class="status {{ r.test_class }}">{{ r.test }}</span></td></tr>
+      {%- endfor %}
+      </tbody></table>
+    <p class="note read body">{{ panel_said }}</p>
+    {%- endif %}
+    </div>
   </details>
   {%- endif %}
   {#- **The drawing form** (Spec 6.3, act J3, child 1): a card saved before
@@ -403,6 +422,7 @@
     </form>
   </details>
   {%- endif %}
+  </div>
   </div>
 </aside>
 </div>

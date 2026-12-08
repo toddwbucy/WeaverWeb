@@ -530,7 +530,8 @@ impl Shown {
                 },
                 hue: match state {
                     RunState::Done => "ok",
-                    RunState::Running | RunState::Stopped => "warn",
+                    RunState::Running => "warn flight",
+                    RunState::Stopped => "warn",
                     RunState::Failed | RunState::Cut => "fail",
                 },
                 running: state == RunState::Running,

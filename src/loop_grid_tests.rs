@@ -308,9 +308,52 @@ async fn a_text_head_draws_the_frame_and_its_line() {
         ">state</text>",
         "class=\"trace\"",
         "trace: every event, in order",
-        "class=\"harness\"",
+        "class=\"harness prompt\"",
+        "class=\"harness teed\"",
     ] {
         assert!(page.contains(mark), "{mark}: {page}");
+    }
+    // **Each colour beside its word** (the look of 2026-12-07): the
+    // Pieces box names each kind of part and line the board colours, and
+    // the head carries both connectors as status marks, each its name and
+    // its word. Perturbation: drop the head's connector marks, or the
+    // legend's "teed in" swatch, and it fails.
+    for legend in [
+        "class=\"loop-piece kind-route\"",
+        "class=\"loop-piece kind-service\"",
+        "class=\"loop-piece kind-data\"",
+        "class=\"loop-piece kind-external\"",
+        "</svg>an object's call</div>",
+        "</svg>prompt at load</div>",
+        "</svg>teed in</div>",
+    ] {
+        assert!(page.contains(legend), "{legend}: {page}");
+    }
+    let head = page
+        .split("<header class=\"loop-head\">")
+        .nth(1)
+        .and_then(|h| h.split("</header>").next())
+        .unwrap_or_else(|| panic!("no head: {page}"));
+    for connector in ["admin-con", "gate-con"] {
+        let mark = head
+            .split("<span class=\"status ")
+            .skip(1)
+            .find(|m| m.contains(&format!(">{connector} ")))
+            .unwrap_or_else(|| panic!("no {connector} mark in the head: {head}"));
+        let (hue, word) = (
+            mark.split('"').next().unwrap_or(""),
+            mark.split(&format!(">{connector} "))
+                .nth(1)
+                .and_then(|w| w.split('<').next())
+                .unwrap_or(""),
+        );
+        assert!(
+            matches!(
+                (hue, word),
+                ("ok", "connected") | ("ok", "not enrolled") | ("hold", "not connected")
+            ),
+            "{connector}: {hue} {word}: {head}"
+        );
     }
     for line in SAVED_AS_TEXT {
         let drawn = format!(">{line}</text>");
@@ -449,7 +492,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     // for a person holding operator: it saves a drawn card, never the loop.
     let sketches = format!("/agents/{}/loop/sketches", o.karl);
     let install = format!("/agents/{}/loop/install", o.karl);
-    // **The columns' six forms** (child 3): each side column's open, on
+    // **The columns' four forms** (child 3): each side column's open, on
     // its rail, and its fold, at its head; they keep a layout in the
     // browser's cookie and write nothing of the agent's.
     let columns = "/loop/columns";
@@ -460,8 +503,6 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
             columns,
             install.as_str(),
             format!("/agents/{}/loop/reload", o.karl).as_str(),
-            columns,
-            columns,
             columns,
             columns,
             sketches.as_str()
@@ -537,7 +578,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
         format!("/admin/claude-code/memory/{}", o.karl),
     ];
     let actions = members(main, "<form ", "action=\"");
-    assert_eq!(actions.len(), 11, "{main}");
+    assert_eq!(actions.len(), 9, "{main}");
     for action in actions {
         assert!(
             action == columns
@@ -578,8 +619,8 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let actions = members(main, "<form ", "action=\"");
     assert_eq!(
         actions.len(),
-        13,
-        "six columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save: {main}"
+        11,
+        "four columns' forms, Assemble, Apply, Reload, the composer, the memory's read, Test, the save: {main}"
     );
     for action in &actions {
         assert!(
@@ -631,8 +672,6 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
             install.as_str(),
             reload.as_str(),
             turn.as_str(),
-            columns,
-            columns,
             columns,
             columns,
             sketches.as_str()
@@ -772,7 +811,6 @@ async fn the_board_scripts_one_write_is_a_move() {
         "data-zoom=\"in\"",
         "data-zoom=\"fit\"",
         "<span class=\"zoom\">",
-        "id=\"panel\"",
         "id=\"picked\"",
         "id=\"object-table\"",
         "<a class=\"object",
@@ -1189,14 +1227,16 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
 /// supposed to fold"): the page links the columns' stylesheet after the
 /// shared one, so a kept width reaches the grid as a rule and never as a
 /// `style` attribute; the page carries each kept fold as its class; each of
-/// the three side columns, Build, the objects and the panel, has its fold
-/// form at its head and its rail, whose open form goes back to the page as
-/// it was asked, its selection kept, and whose drawer opens it over the
-/// board's edge; and each of the four gaps is a focusable separator naming
-/// the column it resizes. With no cookie the page carries no fold.
+/// the two side columns, Build and Details, has its fold form at its head
+/// and its rail, whose open form goes back to the page as it was asked, its
+/// selection kept, and whose drawer opens it over the board's edge; and
+/// each of the three gaps is a focusable separator naming the column it
+/// resizes. With no cookie the page carries no fold. A cookie kept from
+/// before Details with its panel folded draws Details folded (its objects
+/// column's fold, also kept there, draws nothing).
 ///
 /// Perturbation: draw the page's class without the kept folds, and the
-/// page asked with all three folded draws none.
+/// page asked with both folded draws none.
 #[tokio::test]
 async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     let Some(o) = rigged().await else {
@@ -1218,8 +1258,7 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     assert!(shared < kept, "after the shared stylesheet");
     for (column, word, controls) in [
         ("left", "Build", "loop-left"),
-        ("objects", "Objects", "loop-objects"),
-        ("panel", "Panel", "loop-panel"),
+        ("details", "Details", "loop-details"),
         ("claude", "Claude Code", "strip"),
     ] {
         assert!(
@@ -1243,14 +1282,10 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     );
     let page = grid(&o, &all, query).await;
     assert!(
-        page.contains("<div class=\"loop-page fold-left fold-objects fold-panel\">"),
+        page.contains("<div class=\"loop-page fold-left fold-details\">"),
         "{page}"
     );
-    for (side, name) in [
-        ("left", "Build"),
-        ("objects", "Objects"),
-        ("panel", "Panel"),
-    ] {
+    for (side, name) in [("left", "Build"), ("details", "Details")] {
         let rail = format!("<div class=\"loop-rail {side}\">");
         let at = page
             .find(&rail)
@@ -1265,14 +1300,99 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
         );
         assert!(
             page.contains(&format!(
-                "<input type=\"hidden\" name=\"fold\" value=\"{side}\"><input type=\"hidden\" name=\"back\" value=\"{back}\"><button type=\"submit\">Fold {name}</button>"
+                "<input type=\"hidden\" name=\"fold\" value=\"{side}\"><input type=\"hidden\" name=\"back\" value=\"{back}\"><button type=\"submit\" aria-label=\"Fold {name}\">Fold</button>"
             )),
             "{side}'s fold: {page}"
+        );
+        // **The column is the card** (the look's walk of 2026-12-07): the
+        // column opens with its pane's header, its title first and its Fold
+        // inside the header, and no fold stands above the pane.
+        // Perturbation: put a fold back above its pane's header, and it
+        // fails.
+        let open = format!("<aside class=\"loop-{side}\"");
+        let at = page
+            .find(&open)
+            .unwrap_or_else(|| panic!("{side}'s column: {page}"));
+        let column = &page[at..at + page[at..].find("</aside>").unwrap()];
+        let inside = column[column.find('>').unwrap() + 1..].trim_start();
+        assert!(
+            inside.starts_with(&format!("<header class=\"column-head\"><h2>{name}</h2>")),
+            "{side}'s column opens with its header: {column}"
+        );
+        let head = &inside[..inside.find("</header>").expect("the header closes")];
+        assert!(
+            head.contains("class=\"column-fold\"")
+                && column.matches("class=\"column-fold\"").count() == 1,
+            "{side}'s fold is in its header alone: {column}"
         );
     }
     assert!(!page.contains(" style="), "{page}");
     assert!(
         !page.contains("drawer-toggle"),
         "the rails open the drawers: {page}"
+    );
+}
+
+/// **Details is one panel for the objects and the selection** (Todd's walk
+/// of 2026-12-07, "shoudnt those be a single column/card/panel ... instead
+/// of two"): the Loop page has two side columns, Build and Details, and no
+/// objects column or panel beside them. With nothing selected, Details'
+/// first card is the objects list, each row selecting its object, and no
+/// way back is drawn; with an object selected, Details holds its card under
+/// a plain link to the page with no selection, the strip's tab kept, and
+/// not the list. The drawing form stands under either.
+///
+/// Perturbations: put the panel back as an aside of its own, and a third
+/// side column is counted; show the list under a selection, and the
+/// selected page holds the table; drop the way back, and it is missed.
+#[tokio::test]
+async fn details_is_one_panel_for_the_objects_and_the_selection() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
+    let page = grid(&o, &o.ada_session, "").await;
+    assert_eq!(
+        page.matches("<aside class=\"loop-").count(),
+        2,
+        "Build and Details alone: {page}"
+    );
+    assert!(page.contains("<aside class=\"loop-left\""), "{page}");
+    let at = page.find("<aside class=\"loop-details\"").expect("Details");
+    let details = &page[at..at + page[at..].find("</aside>").unwrap()];
+    let picked = &details[details.find("<div id=\"picked\"").expect("the selection")..];
+    let first = picked[picked.find('>').unwrap() + 1..].trim_start();
+    assert!(
+        first.starts_with("<details class=\"loop-box\" open id=\"objects\">"),
+        "the list is Details' first card: {details}"
+    );
+    assert!(
+        details.contains("<div class=\"body flush\" id=\"object-table\">"),
+        "{details}"
+    );
+    assert!(!details.contains("All objects"), "{details}");
+    let all = format!("/agents/{}/loop", o.karl);
+    let row = format!("<a class=\"mono\" href=\"{all}?object=ob-");
+    assert!(
+        details.contains(&row),
+        "a row selects its object: {details}"
+    );
+
+    let page = grid(&o, &o.ada_session, "?strip=talk&object=default").await;
+    let at = page.find("<aside class=\"loop-details\"").expect("Details");
+    let details = &page[at..at + page[at..].find("</aside>").unwrap()];
+    let picked = &details[details.find("<div id=\"picked\"").expect("the selection")..];
+    let first = picked[picked.find('>').unwrap() + 1..].trim_start();
+    assert!(
+        first.starts_with(&format!(
+            "<p><a href=\"{all}?strip=talk\">All objects</a></p>"
+        )),
+        "the way back clears the selection and keeps the tab: {details}"
+    );
+    assert!(
+        !details.contains("id=\"object-table\"") && details.contains("default loop"),
+        "the selected card, not the list: {details}"
     );
 }

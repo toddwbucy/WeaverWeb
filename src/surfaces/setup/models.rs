@@ -1156,7 +1156,8 @@ async fn pulls_view(
             hue: match row.pull_state.as_str() {
                 "verified" => "ok",
                 "queued" | "running" if checking => "ok",
-                "queued" | "running" | "cancelled" => "warn",
+                "queued" | "running" => "warn flight",
+                "cancelled" => "warn",
                 _ => "fail",
             },
             state: if checking {

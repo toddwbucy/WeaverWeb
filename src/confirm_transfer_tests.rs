@@ -412,7 +412,13 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
         page.contains(&format!("<td class=\"mono\">{label}</td>")),
         "the bar's name {label} is not its row's: {page}"
     );
-    assert!(page.contains(">running<"), "{page}");
+    // **A copy in flight is its hold mark breathing** (the look of
+    // 2026-12-07), until the page draws its end in its place.
+    // Perturbation: draw the running copy as plain hold, and it fails.
+    assert!(
+        page.contains(r#"<span class="status hold flight">running</span>"#),
+        "{page}"
+    );
     assert!(
         !page.contains(r#"name="version""#),
         "no form while it runs: {page}"

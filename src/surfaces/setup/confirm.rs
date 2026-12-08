@@ -518,7 +518,7 @@ async fn transfer_view(
             .collect()
     };
     let (state, hue) = match t.state.as_str() {
-        "running" => ("running", "hold"),
+        "running" => ("running", "hold flight"),
         "done" => ("done", "ok"),
         "failed" => ("failed", "fail"),
         _ => ("ended", "fail"),

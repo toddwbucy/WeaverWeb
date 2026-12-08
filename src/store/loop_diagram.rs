@@ -1,3 +1,5 @@
+//! conforms: web-a-cards-asks-and-its-wires-agree
+//!
 //! **The loop's drawing as records** (Spec 6.3, migrations `0059` and
 //! `0060`; the board as the agent's business process, child 3). The
 //! operator draws the loop as steps and wires. A step is a drawn card or
@@ -312,6 +314,73 @@ impl Wire {
 /// end.
 pub fn wire_said(number: i32, from: &str, to: &str) -> String {
     format!("wire {number}, from {} to {}", end_said(from), end_said(to))
+}
+
+/// **A card's asks against its step's wires** (Spec 6.3, a card's asks and
+/// its wires agree; the board as the harness, child 6): a card asking
+/// `decode` whose step has no call wire to the decoder's port, or a call
+/// wire from the step whose card asks no `decode`, is a difference named,
+/// and so for `write` with a write wire to state and for `read` or `recall`
+/// with a read wire from state. `asks` are the card's legs' asks, a drawn
+/// card's as an object's. Each difference is one sentence: the asks with
+/// no wire first, in the order `decode`, `write`, `read`, `recall`, then
+/// the wires with no ask by number.
+pub fn asks_against_wires(name: &str, asks: &[&str], wires: &[Wire]) -> Vec<String> {
+    let wires_of = |kind: WireKind| -> Vec<&Wire> {
+        wires
+            .iter()
+            .filter(|w| {
+                kind_of(&w.from, &w.to) == Ok(kind)
+                    && if kind == WireKind::Read {
+                        w.to == name
+                    } else {
+                        w.from == name
+                    }
+            })
+            .collect()
+    };
+    const KINDS: [(WireKind, &[&str], &str, &str); 3] = [
+        (
+            WireKind::Call,
+            &["decode"],
+            "no call wire runs from it to the decoder's port",
+            "its card asks no decode",
+        ),
+        (
+            WireKind::Write,
+            &["write"],
+            "no write wire runs from it to state",
+            "its card asks no write",
+        ),
+        (
+            WireKind::Read,
+            &["read", "recall"],
+            "no read wire runs from state to it",
+            "its card asks no read or recall",
+        ),
+    ];
+    let mut said = Vec::new();
+    for (kind, of, no_wire, _) in KINDS {
+        if wires_of(kind).is_empty() {
+            for ask in of.iter().filter(|a| asks.contains(a)) {
+                said.push(format!("{name} asks {ask}, but {no_wire}."));
+            }
+        }
+    }
+    let mut stray: Vec<(i32, String)> = Vec::new();
+    for (kind, of, _, no_ask) in KINDS {
+        if !asks.iter().any(|a| of.contains(a)) {
+            for w in wires_of(kind) {
+                stray.push((
+                    w.number,
+                    format!("{} is {}, but {no_ask}.", w.said(), kind.word()),
+                ));
+            }
+        }
+    }
+    stray.sort_by_key(|(n, _)| *n);
+    said.extend(stray.into_iter().map(|(_, s)| s));
+    said
 }
 
 /// **The class of the drawing locks**, one per agent in the two-key form
@@ -1024,6 +1093,61 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A standing wire numbered `number`, `from` to `to`.
+    fn standing(number: i32, from: &str, to: &str) -> Wire {
+        Wire {
+            wire_id: format!("bw-{number:016x}"),
+            number,
+            replaced: None,
+            from: from.to_owned(),
+            to: to.to_owned(),
+            label: None,
+            saved_by: "pe-0000000000000001".to_owned(),
+        }
+    }
+
+    /// **A card's asks and its step's wires agree** (Spec 6.3, the board as
+    /// the harness): an ask of `decode`, `write`, `read` or `recall` with no
+    /// wire of its kind at its step is a difference, and so is a call, write
+    /// or read wire of the step whose card asks none of its kind; a flow is
+    /// never one, nor another step's wire. Where they agree, nothing is said.
+    ///
+    /// Perturbations: take a flow for a call, and the card asking `decode`
+    /// with a flow out of it is said to have its call; hold a read wire at
+    /// its from end, and the step it reads into is said to have none.
+    #[test]
+    fn a_cards_asks_and_its_wires_agree() {
+        let wires = [
+            standing(1, TURN_IN, "check_room"),
+            standing(2, "check_room", DECODER),
+            standing(3, STATE, "check_room"),
+            standing(4, "keep_state", STATE),
+            standing(5, "check_room", "keep_state"),
+            standing(6, STATE, "keep_state"),
+        ];
+        assert!(asks_against_wires("check_room", &["decode", "read", "end"], &wires).is_empty());
+        assert_eq!(
+            asks_against_wires("check_room", &["recall", "write", "end"], &wires),
+            [
+                "check_room asks write, but no write wire runs from it to state.",
+                "wire 2, from check_room to the decoder is a call, but its card asks no decode.",
+            ]
+        );
+        assert_eq!(
+            asks_against_wires("keep_state", &["decode"], &wires),
+            [
+                "keep_state asks decode, but no call wire runs from it to the decoder's port.",
+                "wire 4, from keep_state to state is a write, but its card asks no write.",
+                "wire 6, from state to keep_state is a read, but its card asks no read or recall.",
+            ]
+        );
+        assert_eq!(
+            asks_against_wires("put_turn", &["read"], &wires),
+            ["put_turn asks read, but no read wire runs from state to it."]
+        );
+        assert!(asks_against_wires("put_turn", &[], &wires).is_empty());
+    }
 
     /// **A wire's ends and label are checked by the schema's rules**: a
     /// pass starts at turn in and ends at turn ends, never the reverse; a

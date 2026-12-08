@@ -6210,19 +6210,17 @@ board in the middle, read and talk on the right.
 - **The head** runs across the top: the agent's name, the maintenance mark, the tuple's
   chips and Run end to end.
 - **The left column** holds four boxes, each folding to its header, in this order: the
-  pieces, the staged parts and the flow symbols to draw with; **Build**, the loop's three
+  pieces, the loop's symbols to draw with and the platform's legend under them (below); **Build**, the loop's three
   verbs in their order, Assemble, Apply and Reload, Reload an unload and a load until two
   reloads exist (WeaverAgent #685), numbered, a button a line and nothing else, a disabled
   verb with its reason in one short line (Todd's walk of 2026-12-04: "the only thing in
   there is to reload your agent"; what each verb does is the operator's documentation,
   `README.md`); the system prompt's box; and the deployment record as Confirm locked it,
   read only.
-- **The board** fills the middle. It draws the loop as a frame, the gate the door on its
-  edge, and the staged parts and the objects inside it, the decoder one station the loop
-  may visit once, several times or not at all. The trace runs along the frame's foot as
-  the harness's own work, and what state holds is teed off it. A staged part is drawn
-  with double side bars and state as a cylinder; an object is a line with its flow
-  symbol on it. **Under it, one turn's timeline**: what one turn will leave on the trace,
+- **The board** fills the middle, in two layers (below): the platform, drawn as
+  WeaverAgent builds it, and over it the loop, the agent's business process, drawn by the
+  operator as steps and wires. The trace runs along the foot as the harness's own work,
+  and what state holds is teed off it. **Under it, one turn's timeline**: what one turn will leave on the trace,
   between the turn's start and its close.
 - **Details** stands on the right, one panel for the objects and the selection (Todd's
   walk of 2026-12-07, "shoudnt those be a single column/card/panel ... instead of two",
@@ -6242,6 +6240,97 @@ board in the middle, read and talk on the right.
   test, and Talk to the agent, the test prompt through the gate. On a wide screen it
   stands at full height and at least 892px, so a line holds 80 characters of the
   `terminal` type; at the laptop width it is the bottom strip under the board.
+
+**The board as the agent's business process** (the operator's walk 2 of the look,
+2026-12-07; the brief of 2026-12-08, `docs/project/brief-2026-12-08-the-board-as-the-business-process.md`).
+"The abstraction we are creating should Illustrate what is below it not obscure it": the
+loop is the business logic of the harness, the rest of the harness and the organs are the
+fixed platform, the contracts its rules and the trace its record. The loop decides what
+the agent does; the harness and the contracts decide what it may do. The board never
+draws something the agent does not run as running, and never hides what it runs.
+
+- **The platform, the bottom layer**, is drawn the same for every agent, as WeaverAgent
+  builds it (read at its main `28631568`): **the harness** a band across the middle with a
+  port for each seam; **the loop's frame** above it, touching it at one port, the loop
+  seam (`weaver-harness-loop-contract`); **the gate** at the left between the world and
+  the harness (`weaver-gate-world-contract` on the world's side, `weaver-harness-gate-contract`
+  on the harness's); **the SPU** below the harness, the organ that holds the model, with
+  four connectors: residency (`weaver-harness-spu-contract`), the decoder, its token seam
+  (`weaver-harness-spu-decode-contract`), classify, its label seam
+  (`weaver-harness-spu-classify-contract`), marked the harness's own since the loop may
+  not ask it (loop contract section 2.3), and STE100 (`weaver-harness-spu-ste100-contract`,
+  version 0.7), dashed and marked "built, not launched", with no line, since nothing
+  launches it today; **the state member**, a cylinder marked a member and not an organ
+  (`weaver-harness-state-contract`); and **the trace** along the foot
+  (`weaver-harness-trace-contract`), with the tee into state. No line joins the gate and
+  the SPU: no contract joins them, and each meets the harness alone. Nobody adds, moves
+  or removes a fixture. Each fixture and connector is a link carrying the query member
+  `part` (`gate`, `harness`, `spu`, `residency`, `decoder`, `classify`, `ste100`, `state`,
+  `trace`), and Details then holds its Contract card above the facts its staged part held.
+- **The loop, the top layer**, is the operator's drawing: **steps** (a process, a decision,
+  "turn in" and "turn ends", the pieces' symbols), **wires** between them, a decision's two
+  ways out each labelled, and each step's **legs**, its asks, drawn as lines to the harness
+  port that answers them, never to an organ: `decode` and `flush` to the decoder's port,
+  `recall`, `shape` and `read` to state's, `write` to the trace's (and through the tee to
+  state), `seated`, `first_turn` and `fullness` to the harness, `end` to the gate's side,
+  as the loop contract's table of asks says. A step is a drawn card (below), named a step
+  on the page; a step with code is an object. **The pieces hold the loop's symbols
+  alone**, and the platform is a legend under them, since nobody places a fixture.
+- **The editor**: an operator places a step by dragging a symbol from the pieces onto the
+  board, which opens the drawing form with the symbol and the place filled in; connects
+  two ends by dragging from a step's way out; moves, selects and removes a step or a wire;
+  and undoes their own last act on the agent. Each has a keyboard path (a symbol is a
+  button: Enter, the arrows and Enter drop it; C on a selected step, Tab and Enter connect;
+  the arrows move; Delete, confirmed, removes; Ctrl+Z undoes), and each is a plain form in
+  Details too, so the page works with no script.
+- **A wire is a record of its own** (from end, to end, a way out's label, a version, who
+  saved it and when), append only. A drawn card's own ends stay as written: a step with
+  no saved wire is drawn with its card's ends, said to be the card's, and once a wire is
+  saved for it the wires rule. **A removal is a recorded act, never a deletion**: removed
+  by whom and when, appended; the thing leaves the board and stays in the history. A
+  removed step with code keeps its code, which is then code no step drew (below), until
+  Assemble leaves it out. **Undo** appends the opposite of the person's own last act. The
+  diagram's versions are this sequence of acts, and Details lists the latest.
+- **Drawing against code**: each step is drawn, no code yet (dashed); drawn and coded;
+  coded, but the code says otherwise, each difference named in Details (the scan that
+  checks an object's Python against its card); or **code no step drew**, an object whose
+  name no step bears, in a lane at the board's edge with a hold mark. **Code needs a drawn
+  step**: saving a draft as an object whose name no step of the agent bears is refused,
+  saying to draw the step or accept Claude Code's proposed diagram; an object saved before
+  stands and is never removed. The loop is still assembled as a chain in the board's
+  order, so a decision drawn with two ways out says "assembled as a chain: this branch is
+  inside the step's own code"; a branching assembler is a later act.
+- **The Contract card**: for a fixture or a connector, its contract's document ID, its
+  status (merged or draft), its version where the document states one or "no version
+  stated", what crosses it, and that it is read from the copy Weaver Web carries, taken
+  byte for byte from WeaverAgent's main `28631568`; for a step, each ask with the contract
+  behind it; for a wire, "inside the loop" between two steps, or its ask's contract.
+  **What Weaver Web can check** is said as checked: an ask in the loop contract's closed
+  list, the code asking what its drawing says, its test passed against the stand-in, the
+  laid loop the one assembled. **What it cannot know is said so**: the contract version
+  the running agent holds (`show` names none), whether a seam is open on it, and anything
+  of STE100 at run time.
+- **Claude Code is the developer** (section 2.16). The page leads with the empty board
+  and the pieces: with no steps, the loop's frame says to drag a step from the pieces. The
+  agent's facts carry the diagram, its wires, each step's asks and contracts and its
+  state, the steps drawn with no code yet being the work; Claude Code writes one Python
+  pair per drawn step. **It may propose a diagram** from a conversation, a file in its
+  drafts that Weaver Web reads when the turn ends and keeps, drawn hatched over the board
+  as "proposed by Claude Code" and never as the operator's, which the operator accepts
+  whole or a piece at a time, edits or discards; what is accepted is saved as the
+  operator's own acts, each naming the proposal. **The default loop** is offered on an
+  empty board the same way, as WeaverAgent's proposal.
+- **The contracts Weaver Web carries**: byte-for-byte copies of the documents the board
+  names, each pinned by its digest to WeaverAgent's main `28631568`, with a list in the
+  code of each one's ID, status, version and what crosses it, and a test that fails on
+  drift. What WeaverAgent's side would need for more (the STE100 contract's place, version
+  and caller; a version line on every contract; `show` naming the seams and contract
+  versions in force) is not built here.
+
+The passages below that still describe four staged parts, the line drawn between the gate
+and the decoder, an object's two ends as its only connection and the pieces' staged parts
+are replaced, each by the child of the stack that builds its replacement, so each stands
+for the page as it is until then.
 
 **Folding, resizing and the bands** (the unified design's child 3, 2026-12-04;
 `src/surfaces/columns.rs`, `assets/surfaces/columns.js`). **Each side column folds whole**

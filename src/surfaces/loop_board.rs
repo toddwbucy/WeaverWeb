@@ -1954,9 +1954,21 @@ pub fn lay_out_with(
                 .max()
                 .unwrap_or(0),
         );
+    // **Its words above it too** (CodeRabbit's second pass on #370): where
+    // `clear_of` set its hash, its state or its untested mark above the
+    // symbol, each as drawn, a word standing 10 above its baseline.
     let frame_top = inside
         .iter()
-        .map(|o| (o.cy - 14).min(o.ends_y - 10) - 16)
+        .map(|o| {
+            let mut top = (o.cy - 14).min(o.ends_y - 10).min(o.hash_y - 10);
+            if !o.sketch {
+                top = top.min(o.state_y - 10);
+            }
+            if o.untested {
+                top = top.min(o.untested_y - 10);
+            }
+            top - 16
+        })
         .fold(frame_top, i32::min);
     // **The drawing holds every placed row**, its words above and under it.
     let width = objects
@@ -3288,6 +3300,28 @@ mod tests {
                     "at 437,{y}: {r:?} outside the frame {f:?}"
                 );
             }
+        }
+    }
+
+    /// **The frame holds a placed object's words above it** (CodeRabbit's
+    /// second pass on #370): a coded object placed high, at 100,70, has its
+    /// hash and state set above its symbol, and the frame reaches over both.
+    ///
+    /// Perturbation: leave the words above out of the frame's top, and the
+    /// state's words stand above the frame.
+    #[test]
+    fn the_frame_holds_a_placed_objects_words_above_it() {
+        let objects = [step("put_turn", Symbol::Process, Against::Coded)];
+        let places = [("put_turn", 100, 70)];
+        let board = lay_out(&objects, &[], &places, Made::Unsaved, "a model", None, "/p");
+        let o = &board.objects[0];
+        let f = &board.frame;
+        for (x, y, words) in [
+            (o.hash_x, o.hash_y, o.hash.as_str()),
+            (o.state_x, o.state_y, o.state),
+        ] {
+            let r = words_box(x, y, words, "middle");
+            assert!(r.y >= f.y, "{words:?} at {r:?} above the frame {f:?}");
         }
     }
 

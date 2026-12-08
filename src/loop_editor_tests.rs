@@ -425,7 +425,8 @@ fn the_boards_gestures_keep_apart() {
         // The latest place sent, kept outside the nodes.
         "const sentPlaces = new Map();",
         "    sentPlaces.set(key, sent);",
-        "if (!kept || sentPlaces.get(key) === sent) sentPlaces.delete(key);",
+        "      if (sentPlaces.get(key) === sent) sentPlaces.delete(key);",
+        "    turn.then(settled, settled);",
         "const from = sentPlaces.get(keyOf(node)) || {",
         "      for (const [key, at] of sentPlaces) {",
         "    return kept;\n  };",

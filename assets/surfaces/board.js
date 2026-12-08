@@ -518,10 +518,12 @@ if (svg) {
     const turn = node.dataset.fixture
       ? place(node.dataset.fixture, sent.x, sent.y, true)
       : place(node.dataset.name, sent.x, sent.y, false);
-    const settled = (kept) => {
-      if (!kept || sentPlaces.get(key) === sent) sentPlaces.delete(key);
+    const settled = () => {
+      // **Only this move's own entry goes** (CodeRabbit's second pass on
+      // #370), kept or not: a newer move queued behind it keeps its place.
+      if (sentPlaces.get(key) === sent) sentPlaces.delete(key);
     };
-    turn.then(settled, () => settled(false));
+    turn.then(settled, settled);
     return turn;
   };
   const send = async (name, x, y, fixture) => {

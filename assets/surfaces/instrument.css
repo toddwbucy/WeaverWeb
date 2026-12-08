@@ -501,6 +501,14 @@ label { font: var(--type-label); color: var(--dim); }
 .loop-piece { display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm); background: var(--bg); font: var(--type-pill); color: var(--fg); text-align: center; }
 .loop-piece svg { display: block; width: 56px; height: 32px; }
+/* **A flow symbol is a button** (Todd's walk of main, 2026-12-08): for an operator each of the
+   loop's three symbols stands raised on the panel's ground with the line's border and the card's
+   shadow, a hand over it, its border the ring's on hover, the ring round it at keyboard focus, and
+   a grip while carried; the platform's legend beside it stays flat, since nobody places a fixture. */
+.loop-piece[data-draw] { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-card); cursor: grab; user-select: none; touch-action: none; }
+.loop-piece[data-draw]:hover { border-color: var(--ring); background: var(--raise-2); }
+.loop-piece[data-draw]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.loop-piece[data-draw]:active { cursor: grabbing; box-shadow: none; }
 
 /* Build: the loop's three verbs in their order, each numbered, its words, its form or its reason. */
 .loop-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-3); counter-reset: step; }
@@ -652,6 +660,15 @@ svg.flow [data-end="spu"] .part, .loop-piece.kind-service .part, .loop-piece.kin
    STE100, built but not launched, dashed in the dim ink with no line. */
 svg.flow .harness-band, .loop-piece .harness-band { fill: var(--inset); stroke: var(--fg); stroke-width: 1.5; }
 svg.flow .seam { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+/* **The loop's wires and the editor's marks** (child 4 of the board as the business process): a wire
+   a plain ink line with its arrow, since it is the loop's own order and has no kind; each step's port a
+   small ring where a drag starts a wire; the end a keyboard connection would join, and the cursor a
+   keyboard placement moves, drawn in the focus ring. */
+svg.flow path.wire { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+svg.flow .port { fill: var(--panel); stroke: var(--fg); stroke-width: 1.5; cursor: crosshair; }
+svg.flow .port:hover { stroke-width: 2.5; }
+svg.flow .wire-target .symbol, svg.flow .wire-target .part, svg.flow .wire-target.port { stroke: var(--ring); stroke-width: 2.5; }
+svg.flow .draw-cursor { fill: var(--accent-soft); stroke: var(--ring); stroke-width: 2; }
 svg.flow .connector, .loop-piece.kind-service .connector { fill: var(--panel); stroke: var(--n-service); stroke-width: 1.5; }
 svg.flow .connector.dormant { stroke: var(--dim); }
 svg.flow [data-end="state"] .state, svg.flow [data-end="state"] .state-rim, .loop-piece.kind-data .state, .loop-piece.kind-data .state-rim { stroke: var(--n-data); stroke-width: 2; }

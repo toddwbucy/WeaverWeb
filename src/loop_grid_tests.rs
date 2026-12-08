@@ -157,6 +157,9 @@ struct BoardAlone {
     board: Board,
     board_aria: String,
     place_href: Option<String>,
+    wires_href: String,
+    remove_href: String,
+    undo_href: String,
     page_href: String,
     parts: crate::surfaces::loop_parts::PartLinks,
 }
@@ -190,6 +193,9 @@ fn an_untested_object_is_drawn_untested() {
         board,
         board_aria: "a board".into(),
         place_href: None,
+        wires_href: "/p/wires".into(),
+        remove_href: "/p/remove".into(),
+        undo_href: "/p/undo".into(),
         page_href: "/p".into(),
         parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
@@ -245,6 +251,9 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
         board,
         board_aria: "a board".into(),
         place_href: None,
+        wires_href: "/p/wires".into(),
+        remove_href: "/p/remove".into(),
+        undo_href: "/p/undo".into(),
         page_href: "/p".into(),
         parts: crate::surfaces::loop_parts::PartLinks::of("/p", None),
     }
@@ -723,13 +732,17 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
         .collect()
 }
 
-/// **The board's module pans, zooms and selects, and its one write is a
-/// move** (act J3, child 2): it is served as a script under `script-src
-/// 'self'`; its one read is a GET of a page, sent with no method, body or
-/// form; its one write is the move, `htmx.ajax` posting the name and place
-/// to the address the drawing names for an operator alone, clamped to the
-/// board, then the board redrawn from a read; nothing in it stores, submits
-/// or opens another channel; it moves the drawing's viewBox; a selection a
+/// **The board's module pans, zooms and selects, and its writes are the
+/// move and the drawing's three** (act J3, child 2; the editor, child 4 of
+/// the board as the business process): it is served as a script under
+/// `script-src 'self'`; its one read is a GET of a page, sent with no
+/// method, body or form; its writes are two `htmx.ajax` posts: the move,
+/// posting the name and place to the address the drawing names for an
+/// operator alone, clamped to the board, then the board redrawn from a
+/// read; and the drawing's guarded write, which posts to the wire's, the
+/// removal's or the undo's address the drawing names and no other, then
+/// reads the selection and redraws; nothing in it stores, submits or opens
+/// another channel; it moves the drawing's viewBox; a selection a
 /// later click has passed changes nothing, a selection takes the panel and
 /// the drawing form together, and a click with a modifier, another button
 /// or already taken keeps the browser's own way; and every hook it reads
@@ -738,7 +751,8 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// move's address, the pieces to draw and the drawing's status line.
 ///
 /// Perturbations: send the selection as a POST, and the module writes
-/// twice; send a move where the drawing names no address, and the guard is
+/// three times; let the drawing's write send to any address, and its guard
+/// is missing; send a move where the drawing names no address, and the guard is
 /// missing; drop any guard of the review of 2026-12-04 (the pinch over a
 /// held object, the redraw a selection passed, the move not kept, the
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
@@ -773,7 +787,15 @@ async fn the_board_scripts_one_write_is_a_move() {
         module.contains("fetch(href, { credentials: \"same-origin\" })"),
         "{module}"
     );
-    assert_eq!(module.matches("POST").count(), 1, "{module}");
+    assert_eq!(module.matches("POST").count(), 2, "{module}");
+    assert!(
+        module.contains("await window.htmx.ajax(\"POST\", href, { values, swap: \"none\" });"),
+        "{module}"
+    );
+    assert!(
+        module.contains("if (!href || !WRITES.includes(href)) return;"),
+        "the drawing's write sends to its three addresses alone: {module}"
+    );
     // **A landed selection moves the column forms' way back with the
     // address** (#339's review, 2026-12-05), so a fold keeps the selection.
     let landed = &module[module
@@ -794,8 +816,8 @@ async fn the_board_scripts_one_write_is_a_move() {
     );
     assert_eq!(
         module.matches("htmx").count(),
-        6,
-        "the comment, the two notes, the two error events and the call: {module}"
+        8,
+        "the three comments, the note, the two error events and the two calls: {module}"
     );
     for write in [
         "method",
@@ -842,6 +864,12 @@ async fn the_board_scripts_one_write_is_a_move() {
         assert!(main.contains(hook), "{hook}: {main}");
     }
     assert!(main.contains(" data-new>"), "the new card's form: {main}");
+    // **The drawing's three writes' addresses** (child 4), each the route
+    // its form in Details posts to.
+    for route in ["wires", "remove", "undo"] {
+        let hook = format!("data-{route}=\"/agents/{}/loop/{route}\"", o.karl);
+        assert!(main.contains(&hook), "{hook}: {main}");
+    }
     // **Only the latest selection lands, and a modified click keeps the
     // browser's way** (the review of 2026-12-03): no runtime runs the
     // module here, so its guards are read as written. Perturbation: drop

@@ -489,6 +489,12 @@
       <datalist id="draw-ends">{% for e in ends %}<option value="{{ e }}">{% endfor %}</datalist>
       <label>Its legs, one a line: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" required spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
       <input type="hidden" name="version" value="{{ d.version }}">
+      {%- if !d.fixed %}
+      {#- **Its place**, empty unless the board's script fills it from a
+          symbol dropped on the board (child 4); with no script the card
+          takes its row. -#}
+      <input type="hidden" name="x" value=""><input type="hidden" name="y" value="">
+      {%- endif %}
       <div class="row"><button type="submit" class="verb primary">Save the drawn card</button></div>
     </form>
   </details>

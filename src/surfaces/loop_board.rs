@@ -4,6 +4,7 @@
 //! conforms: web-a-text-head-draws-the-frame-and-its-line
 //! conforms: web-a-placed-rows-words-and-the-free-rows-stand-clear
 //! conforms: web-the-boards-words-meet-nothing-it-draws
+//! conforms: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
 //!
 //! **The board, laid out by the server** (Spec 6.3, act J2; walk 2 of the
 //! look, 2026-12-07, the platform drawn as WeaverAgent builds it): the
@@ -300,6 +301,134 @@ pub struct Board {
     pub trace: Line,
     pub objects: Vec<Drawn>,
     pub words: Vec<Words>,
+    /// **The symbols' half width**, the same for every row, where a wire
+    /// meets a symbol's side and a step's port stands.
+    pub half_w: i32,
+    /// **The wires drawn** ([`draw_wires`]), none until they are.
+    pub wires: Vec<WireDrawn>,
+}
+
+/// **A wire as the board takes it**: its two ends, turn in, turn ends or a
+/// step's name, and a way out's label or none.
+#[derive(Debug, Clone)]
+pub struct WireEnds<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub label: Option<&'a str>,
+}
+
+/// **A wire drawn**: its line from end to end with an arrow at its to end,
+/// its words in its link's label, and its way out's label at its middle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireDrawn {
+    pub d: String,
+    pub aria: String,
+    pub label: String,
+    pub label_x: i32,
+    pub label_y: i32,
+}
+
+/// What a step's ends say once its wires rule it: its card's ends are no
+/// longer drawn.
+pub const WIRED_SAID: &str = "its wires drawn";
+
+/// **The saved wires drawn on the board** (Spec 6.3, the board as the
+/// agent's business process, child 4). Each wire is a line from its from
+/// end to its to end, an arrow at the to end: a step's end is the side of
+/// its symbol facing the other end; turn in, where a pass starts, and turn
+/// ends, where its reply leaves, are the gate's side facing the loop, turn
+/// in a little above the other end's height and turn ends a little under,
+/// so a step wired both ways shows two lines. A wire whose end no row of
+/// the board bears is not drawn. **Once a wire is saved for a step the
+/// wires rule it**: its card's own lines are no longer drawn and its ends'
+/// words say so; where any wire is drawn, a step with no wire keeps its
+/// card's ends, said in its label to be the card's.
+pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
+    use crate::store::loop_diagram::{TURN_ENDS, TURN_IN};
+    let hw = board.half_w;
+    let gate_x = board.gate.at.x + board.gate.at.w;
+    let (gate_top, gate_bottom) = (board.gate.at.y + 10, board.gate.at.y + board.gate.at.h - 10);
+    let centre = |name: &str| -> Option<(i32, i32)> {
+        board
+            .objects
+            .iter()
+            .find(|o| o.name == name && !o.class.contains("default"))
+            .map(|o| (o.cx, o.cy))
+    };
+    let edge = |at: (i32, i32), toward: (i32, i32)| -> (i32, i32) {
+        let (x, y) = at;
+        if (toward.0 - x).abs() <= hw {
+            if toward.1 < y {
+                (x, y - 12)
+            } else {
+                (x, y + 12)
+            }
+        } else if toward.0 < x {
+            (x - hw, y)
+        } else {
+            (x + hw, y)
+        }
+    };
+    let mut drawn = Vec::new();
+    let mut wired: Vec<&str> = Vec::new();
+    for w in wires {
+        let step = |end: &str| (end != TURN_IN && end != TURN_ENDS).then(|| centre(end));
+        let (from_at, to_at) = match (step(w.from), step(w.to)) {
+            (Some(None), _) | (_, Some(None)) => continue,
+            (None, None) => continue,
+            (Some(Some(a)), Some(Some(b))) => (edge(a, b), edge(b, a)),
+            (None, Some(Some(b))) => {
+                let y = (b.1 - 6).clamp(gate_top, gate_bottom);
+                ((gate_x, y), edge(b, (gate_x, y)))
+            }
+            (Some(Some(a)), None) => {
+                let y = (a.1 + 6).clamp(gate_top, gate_bottom);
+                (edge(a, (gate_x, y)), (gate_x, y))
+            }
+        };
+        for end in [w.from, w.to] {
+            if end != TURN_IN && end != TURN_ENDS && !wired.contains(&end) {
+                wired.push(end);
+            }
+        }
+        let label = w.label.unwrap_or("").to_owned();
+        drawn.push(WireDrawn {
+            d: format!("M{} {} L{} {}", from_at.0, from_at.1, to_at.0, to_at.1),
+            aria: format!(
+                "a wire from {} to {}{}",
+                crate::store::loop_diagram::end_said(w.from),
+                crate::store::loop_diagram::end_said(w.to),
+                if label.is_empty() {
+                    String::new()
+                } else {
+                    format!(", its way out {label}")
+                }
+            ),
+            label_x: (from_at.0 + to_at.0) / 2,
+            label_y: (from_at.1 + to_at.1) / 2 - 6,
+            label,
+        });
+    }
+    // **Said only where a wire is drawn**: a board with none draws every
+    // step by its card, as before the wires, and says nothing more.
+    for o in board.objects.iter_mut().filter(|_| !drawn.is_empty()) {
+        if o.class.contains("default") {
+            continue;
+        }
+        if wired.contains(&o.name.as_str()) {
+            o.spans = false;
+            o.leg_in.clear();
+            o.leg_out.clear();
+            o.ends = WIRED_SAID.to_owned();
+            o.aria.push_str(", its wires drawn");
+        } else {
+            o.aria.push_str(", its card's ends drawn");
+        }
+    }
+    for w in &drawn {
+        board.width = board.width.max(w.label_x + width_of(&w.label) / 2 + 24);
+    }
+    board.wires = drawn;
 }
 
 /// What the board says where the head was saved as text.
@@ -1137,6 +1266,8 @@ pub fn lay_out(
         trace,
         objects,
         words,
+        half_w: hw,
+        wires: Vec::new(),
     }
 }
 
@@ -1555,6 +1686,124 @@ mod tests {
             sha256: "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899",
             passed,
             assembled: true,
+        }
+    }
+
+    /// **A wire runs from end to end, and the wires rule a step they name**
+    /// (Spec 6.3, the board as the business process, child 4): turn in
+    /// starts at the gate's side facing the loop and ends at the side of its
+    /// step's symbol facing it; a wire between two steps runs from the side
+    /// of one facing the other to the side of the other; a way out's label
+    /// stands at its middle; turn ends meets the gate's side a little under
+    /// where turn in leaves it; a wire naming a step no row bears is not
+    /// drawn; and a step a wire names drops its card's lines and says its
+    /// wires are drawn, while a step none names keeps its card's.
+    ///
+    /// Perturbation: keep a wired step's card's lines, and its legs are
+    /// still drawn.
+    #[test]
+    fn a_wire_runs_from_end_to_end_and_rules_its_steps() {
+        let cards = [
+            Sketched {
+                sketch_id: "dr-1",
+                name: "check_room",
+                symbol: Symbol::Decision,
+                from: "gate",
+                to: "decoder",
+            },
+            Sketched {
+                sketch_id: "dr-2",
+                name: "put_turn",
+                symbol: Symbol::Process,
+                from: "gate",
+                to: "decoder",
+            },
+            Sketched {
+                sketch_id: "dr-3",
+                name: "keep_note",
+                symbol: Symbol::Process,
+                from: "gate",
+                to: "decoder",
+            },
+        ];
+        let places = [
+            ("check_room", 300, 120),
+            ("put_turn", 300, 300),
+            ("keep_note", 300, 420),
+        ];
+        let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
+        assert!(
+            board.objects.iter().all(|o| o.spans),
+            "placed cards draw their card's lines"
+        );
+        let hw = board.half_w;
+        let gate_x = board.gate.at.x + board.gate.at.w;
+        draw_wires(
+            &mut board,
+            &[
+                WireEnds {
+                    from: "turn-in",
+                    to: "check_room",
+                    label: None,
+                },
+                WireEnds {
+                    from: "check_room",
+                    to: "put_turn",
+                    label: Some("yes"),
+                },
+                WireEnds {
+                    from: "put_turn",
+                    to: "turn-ends",
+                    label: None,
+                },
+                WireEnds {
+                    from: "check_room",
+                    to: "gone_step",
+                    label: None,
+                },
+            ],
+        );
+        assert_eq!(board.wires.len(), 3, "the wire to no row is not drawn");
+        let turn_in = &board.wires[0];
+        assert!(
+            turn_in.d.starts_with(&format!("M{gate_x} ")),
+            "{}",
+            turn_in.d
+        );
+        assert!(
+            turn_in.d.ends_with(&format!("L{} 120", 300 - hw)),
+            "{}",
+            turn_in.d
+        );
+        assert_eq!(turn_in.aria, "a wire from turn in to check_room");
+        let between = &board.wires[1];
+        assert_eq!(between.d, "M300 132 L300 288");
+        assert_eq!(
+            (between.label.as_str(), between.label_x, between.label_y),
+            ("yes", 300, 204)
+        );
+        assert_eq!(
+            between.aria,
+            "a wire from check_room to put_turn, its way out yes"
+        );
+        let out = &board.wires[2];
+        assert!(
+            out.d.contains(&format!(" L{gate_x} ")),
+            "turn ends meets the gate's side: {}",
+            out.d
+        );
+        for o in &board.objects {
+            if o.name == "keep_note" {
+                assert!(o.spans && o.ends != WIRED_SAID, "{o:?}");
+                assert!(o.aria.ends_with(", its card's ends drawn"), "{}", o.aria);
+            } else {
+                assert!(
+                    !o.spans && o.leg_in.is_empty() && o.leg_out.is_empty(),
+                    "{o:?}"
+                );
+                assert_eq!(o.ends, WIRED_SAID);
+                assert!(o.aria.ends_with(", its wires drawn"), "{}", o.aria);
+            }
         }
     }
 

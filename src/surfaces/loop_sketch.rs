@@ -1,4 +1,5 @@
 //! conforms: web-a-drawn-card-is-saved-before-any-python
+//! conforms: web-a-card-dropped-on-the-board-is-saved-at-its-place
 //!
 //! **A drawn card saved from the Loop page's panel** (Spec 6.3; act J3,
 //! child 1): `POST /agents/{agent}/loop/sketches` saves the card the form
@@ -20,6 +21,12 @@
 //!    name is still its head (stale 409, authority gone 403, an object of
 //!    the name saved since 422), then 303 to the board with the new version
 //!    selected.
+//! 7. **A place given with it** (the editor, child 4 of the board as the
+//!    business process: a symbol dropped on the board fills the form's `x`
+//!    and `y`), written after the card as a move of its own, through the
+//!    move's own write, its own first record and outcome
+//!    (`surfaces::loop_place`); a move refused leaves the card saved and
+//!    the card drawn in its row.
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -40,8 +47,9 @@ use crate::surfaces::reading::{Seams, not_found, session_of};
 /// The path a drawn card is saved through.
 pub const SKETCHES_PATH: &str = "/agents/{agent}/loop/sketches";
 
-/// The form's refusal: not exactly its six fields, each once.
-pub const NOT_THE_SKETCH_FORM: &str = "The form names the drawn card, its symbol, its two ends, its legs and the version you read, each once.";
+/// The form's refusal: not exactly its six fields, each once, and its
+/// place's two or neither.
+pub const NOT_THE_SKETCH_FORM: &str = "The form names the drawn card, its symbol, its two ends, its legs and the version you read, each once, and its place's two coordinates or neither.";
 
 /// A save refused for a name an object of the agent bears.
 pub const NAME_IS_AN_OBJECT: &str = "An object of that name is saved: its card changes with the object's next version, saved from Claude Code's drafts. Nothing was saved.";
@@ -58,15 +66,21 @@ pub struct SketchForm {
     pub name: String,
     pub card: Card,
     pub version: i32,
+    /// **Where the card is placed**, where the form gives it: the centre of
+    /// its symbol in the board's units, as a move gives it.
+    pub place: Option<(i32, i32)>,
 }
 
 /// **The drawn card's form, parsed with no record**: `name`, `symbol`,
 /// `from`, `to`, `legs` and `version`, each once and no other, each value
-/// UTF-8; the name and the card checked, the legs written as an object's
-/// form writes them ([`legs_of`]).
+/// UTF-8, and `x` and `y` both or neither, both empty for no place; the
+/// name and the card checked, the legs written as an object's form writes
+/// them ([`legs_of`]), each coordinate as a move's.
 pub fn parse_sketch(body: &[u8]) -> Result<SketchForm, String> {
-    const FIELDS: [&[u8]; 6] = [b"name", b"symbol", b"from", b"to", b"legs", b"version"];
-    let mut values: [Option<String>; 6] = Default::default();
+    const FIELDS: [&[u8]; 8] = [
+        b"name", b"symbol", b"from", b"to", b"legs", b"version", b"x", b"y",
+    ];
+    let mut values: [Option<String>; 8] = Default::default();
     for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
         let (name, value) = match pair.iter().position(|b| *b == b'=') {
             Some(at) => (&pair[..at], &pair[at + 1..]),
@@ -89,9 +103,27 @@ pub fn parse_sketch(body: &[u8]) -> Result<SketchForm, String> {
         Some(to),
         Some(legs),
         Some(version),
+        x,
+        y,
     ] = values
     else {
         return Err(NOT_THE_SKETCH_FORM.to_owned());
+    };
+    let place = match (x.as_deref(), y.as_deref()) {
+        (None, None) | (Some(""), Some("")) => None,
+        (Some(x), Some(y)) => {
+            let (Some(x), Some(y)) = (
+                super::loop_place::coordinate(x),
+                super::loop_place::coordinate(y),
+            ) else {
+                return Err(format!(
+                    "Each coordinate of its place is a whole number from 0 to {}.",
+                    crate::store::loop_place::PLACE_MOST
+                ));
+            };
+            Some((x, y))
+        }
+        _ => return Err(NOT_THE_SKETCH_FORM.to_owned()),
     };
     check_name(&name).map_err(|e| e.0)?;
     let Some(symbol) = Symbol::of(&symbol) else {
@@ -112,6 +144,7 @@ pub fn parse_sketch(body: &[u8]) -> Result<SketchForm, String> {
         name,
         card,
         version,
+        place,
     })
 }
 
@@ -231,14 +264,19 @@ pub async fn save(
             )
             .await;
         match saved {
-            Ok(SketchSaved::Saved(Saved::Done { .. })) => (
-                StatusCode::SEE_OTHER,
-                [(
-                    header::LOCATION,
-                    format!("/agents/{agent}/loop?object={sketch_id}#board"),
-                )],
-            )
-                .into_response(),
+            Ok(SketchSaved::Saved(Saved::Done { .. })) => {
+                if let Some((x, y)) = form.place {
+                    placed_with(&store, &session, &id, &form.name, x, y).await;
+                }
+                (
+                    StatusCode::SEE_OTHER,
+                    [(
+                        header::LOCATION,
+                        format!("/agents/{agent}/loop?object={sketch_id}#board"),
+                    )],
+                )
+                    .into_response()
+            }
             Ok(SketchSaved::NameIsAnObject) => {
                 let _ = store.audit_outcome(&first, false).await;
                 (StatusCode::UNPROCESSABLE_ENTITY, NAME_IS_AN_OBJECT).into_response()
@@ -248,6 +286,47 @@ pub async fn save(
         }
     })
     .await
+}
+
+/// **The place given with a card, written as a move** after the card
+/// lands: its own `bp-` row, first record and outcome, the move's own write
+/// re-checking the session and the grant. A move that fails is recorded
+/// failed and leaves the card in its row; the card's answer stands.
+async fn placed_with(store: &Store, session: &Session, id: &AgentId, name: &str, x: i32, y: i32) {
+    let Ok(place_id) = store.mint_key("bp").await else {
+        return;
+    };
+    let Ok(first) = store
+        .place_first(&session.person_id, &place_id, name, x, y)
+        .await
+    else {
+        return;
+    };
+    let placed = store
+        .place(
+            session.session_id,
+            &session.person_id,
+            id,
+            &place_id,
+            name,
+            x,
+            y,
+            &first,
+        )
+        .await;
+    let unknown = crate::store::commit::outcome_unknown(&placed);
+    match placed {
+        Ok(crate::store::loop_place::Placed::Done) => {}
+        Ok(_) => {
+            let _ = store.audit_outcome(&first, false).await;
+        }
+        Err(e) => {
+            if !unknown {
+                let _ = store.audit_outcome(&first, false).await;
+            }
+            tracing::warn!("a drawn card's place was not written: {e:#}");
+        }
+    }
 }
 
 #[cfg(test)]

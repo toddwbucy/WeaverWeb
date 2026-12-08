@@ -78,8 +78,8 @@ use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
-    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, lay_out, select_href,
-    symbol_said,
+    Board, Made, NO_CODE_YET, NONE_SAVED, Placed, SAVED_AS_TEXT, Sketched, WireEnds, draw_wires,
+    lay_out, select_href, symbol_said,
 };
 use crate::surfaces::loop_page::{FIRST_DRAFT_SHA256, ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{
@@ -431,6 +431,12 @@ struct GridPage {
     /// the script re-reads the board after a move. Presentation alone: the
     /// move checks the grant again.
     place_href: Option<String>,
+    /// **The drawing's three writes**, for the script's editor (child 4):
+    /// where a wire is added, a step or a wire removed, and the person's
+    /// last act undone; each a plain form in Details too.
+    wires_href: String,
+    remove_href: String,
+    undo_href: String,
     page_href: String,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
@@ -870,9 +876,24 @@ pub(crate) async fn page(
         })
         .collect();
     let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
-    let board = lay_out(
+    let mut board = lay_out(
         &placed, &sketched, &spots, made, &decoder, marked, &pick_href,
     );
+    // **The saved wires drawn** (the board as the business process, child
+    // 4): each wire standing whose ends are no removed step, the board
+    // leaving out an end no row of it bears.
+    let removed = |end: &str| drawing.removed.iter().any(|r| r == end);
+    let wire_ends: Vec<WireEnds<'_>> = drawing
+        .wires
+        .iter()
+        .filter(|w| !removed(&w.from) && !removed(&w.to))
+        .map(|w| WireEnds {
+            from: &w.from,
+            to: &w.to,
+            label: w.label.as_deref(),
+        })
+        .collect();
+    draw_wires(&mut board, &wire_ends);
     let default_row = default_card.as_ref().map(|card| ObjectRow {
         name: DEFAULT_NAME.to_owned(),
         href: select_href(&pick_href, DEFAULT_ID),
@@ -1242,6 +1263,9 @@ pub(crate) async fn page(
         draw_said: DRAW_SAID,
         sketch_no_code: SKETCH_NO_CODE,
         place_href: operator.then(|| format!("{page_href}/place")),
+        wires_href: format!("{page_href}/wires"),
+        remove_href: format!("{page_href}/remove"),
+        undo_href: format!("{page_href}/undo"),
         page_href: page_href.clone(),
         symbols: &SYMBOLS,
         asks: ASKS.join(", "),

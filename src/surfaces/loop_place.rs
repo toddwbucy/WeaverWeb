@@ -298,16 +298,27 @@ mod tests {
             })
         );
         // **A fixture's move** names its word under `fixture`, never with a
-        // name beside it, and only a fixture's word.
+        // name beside it, and only a fixed piece's word.
         assert_eq!(
-            parse_place(b"fixture=harness&x=900&y=80"),
+            parse_place(b"fixture=spu&x=900&y=80"),
             Ok(PlaceForm {
-                name: "harness".to_owned(),
+                name: "spu".to_owned(),
                 x: 900,
                 y: 80,
                 fixture: true,
             })
         );
+        // **The board as the harness retires five words** (Spec 6.3): a
+        // move naming the harness or an old connector is refused, its
+        // stored places kept in the record unread. Perturbation: admit the
+        // nine words again, and the harness's move is taken.
+        for retired in ["harness", "residency", "decoder", "classify", "ste100"] {
+            assert_eq!(
+                parse_place(format!("fixture={retired}&x=900&y=80").as_bytes()),
+                Err(NOT_A_FIXTURE.to_owned()),
+                "{retired}"
+            );
+        }
         assert_eq!(
             parse_place(b"fixture=put_turn&x=1&y=2"),
             Err(NOT_A_FIXTURE.to_owned())

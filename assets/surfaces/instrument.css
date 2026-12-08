@@ -654,7 +654,6 @@ svg.flow .wire.proposed { fill: none; stroke: var(--hold); stroke-width: 1.5; }
    staged part across its left edge, the door; the harness's own work, the stored prompt brought
    to the front at load, a thin dotted line that is no object. An object on a served board is a link, so it is selected with no
    script; the link carries the object's class. */
-svg.flow .loop-frame { fill: none; stroke: var(--fg); stroke-width: 2; }
 svg.flow .harness { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dasharray: 1 3; }
 
 /* **The kind of each part and line** (the look of 2026-12-07): hue carries the kind and nothing
@@ -674,7 +673,6 @@ svg.flow [data-end="spu"] .part, .loop-piece.kind-service .part, .loop-piece.kin
    the inset ground on state's seam. */
 svg.flow .harness-band, .loop-piece .harness-band { fill: var(--inset); stroke: var(--fg); stroke-width: 1.5; }
 svg.flow .tee, .loop-piece .tee { fill: var(--inset); stroke: var(--fg); stroke-width: 1.5; }
-svg.flow .seam { fill: none; stroke: var(--fg); stroke-width: 1.5; }
 /* **The loop's wires and the editor's marks** (child 4 of the board as the business process): a wire
    a plain ink line with its arrow, since it is the loop's own order and has no kind; each step's port a
    small ring where a drag starts a wire; the end a keyboard connection would join, and the cursor a

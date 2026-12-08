@@ -1,13 +1,15 @@
 //! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
 //! conforms: web-an-untested-object-is-drawn-untested
-//! conforms: web-a-text-head-draws-the-frame-and-its-line
+//! conforms: web-a-text-head-draws-its-line
+//! conforms: web-the-board-stands-for-the-harness
+//! conforms: web-a-fixed-piece-or-port-is-selected-by-its-query-member
 //! conforms: web-an-object-is-selected-by-its-query-member
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-build-holds-the-loops-three-verbs-in-order
 //! conforms: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
 //! conforms: web-each-step-shows-its-state-against-code-in-words
 //! conforms: web-code-no-step-drew-stands-in-the-lane
-//! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
+//! conforms: web-an-empty-board-says-how-to-build-the-first-loop
 //! conforms: web-a-steps-contract-card-names-each-ask-and-its-contract
 //! conforms: web-a-wires-contract-card-says-where-it-crosses
 //! conforms: web-one-contract-card-holds-a-pieces-facts
@@ -15,7 +17,7 @@
 //!
 //! **The Loop page in its grid** (Spec 6.3, act J2): the board drawn by the
 //! server from the assembly that made the saved head, in calling order; a
-//! head saved as text drawn as the frame and its line; the panel of the
+//! head saved as text drawn as the fixed pieces and its line; the panel of the
 //! object the query names; and nothing on the page that saves. No service
 //! is asked, and no name is a real one.
 
@@ -156,7 +158,7 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
         page.contains(&format!("loop file sha256 {}", &head.sha256[..12])),
         "{page}"
     );
-    assert!(page.contains("class=\"loop-frame\""), "{page}");
+    assert!(!page.contains("class=\"loop-frame\""), "{page}");
     assert!(page.contains(PANEL_NONE), "{page}");
 }
 
@@ -184,7 +186,6 @@ struct BoardAlone {
 fn an_untested_object_is_drawn_untested() {
     let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
     let placed = |id, name, passed| Placed {
-        writes: false,
         object_id: id,
         name,
         symbol: Symbol::Decision,
@@ -228,18 +229,18 @@ fn an_untested_object_is_drawn_untested() {
 }
 
 /// **No object is drawn as a line its card does not declare** (the review
-/// of 2026-12-03): an object from the gate to the decoder, or back, is a
-/// line between them with its arrow; one whose end names another part, the
-/// state, is its symbol and its ends in words, with no line and no arrow,
-/// and its link's area is its symbol's width.
+/// of 2026-12-03; the board as the harness): an object from the gate to
+/// the decoder, or back, is a line between them with its arrow; one whose
+/// end names a piece the board does not draw, the harness, is its symbol
+/// and its ends in words, with no line and no arrow, and its link's area
+/// is its symbol's width.
 ///
-/// Perturbation: draw every object's legs, and the object to the state
-/// carries an arrow onto the decoder.
+/// Perturbation: draw every object's legs, and the object to the harness
+/// carries an arrow.
 #[test]
 fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     let sha = "4be1c09d5e2a00112233445566778899aabbccddeeff00112233445566778899";
     let placed = |id, name, from, to| Placed {
-        writes: false,
         object_id: id,
         name,
         symbol: Symbol::Process,
@@ -252,7 +253,7 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     };
     let objects = [
         placed("ob-0000000000000001", "put_turn", "gate", "decoder"),
-        placed("ob-0000000000000002", "keep_note", "decoder", "state"),
+        placed("ob-0000000000000002", "keep_note", "decoder", "harness"),
         placed("ob-0000000000000003", "reply", "decoder", "gate"),
     ];
     let board = lay_out(&objects, &[], &[], Made::Assembled, "a model", None, "/p");
@@ -286,18 +287,18 @@ fn no_object_is_drawn_as_a_line_its_card_does_not_declare() {
     let note = link("ob-0000000000000002");
     assert!(!note.contains("class=\"leg\""), "{note}");
     assert!(!note.contains("marker-end="), "{note}");
-    assert!(note.contains("from decoder to state"), "{note}");
+    assert!(note.contains("from decoder to harness"), "{note}");
 }
 
-/// **A head saved as text draws the frame, the platform parts and its
-/// line**, and no assembled object; a saved object is drawn below the line,
+/// **A head saved as text draws the fixed pieces and its line** (the
+/// board as the harness), and no assembled object; a saved object is drawn below the line,
 /// unnumbered and said not assembled (act J3, child 3); with no loop saved
 /// the line says so.
 ///
 /// Perturbation: draw no line where the head was saved as text, and the
 /// board says nothing of why it holds no object.
 #[tokio::test]
-async fn a_text_head_draws_the_frame_and_its_line() {
+async fn a_text_head_draws_its_line() {
     let Some(o) = rigged().await else {
         return;
     };
@@ -323,23 +324,39 @@ async fn a_text_head_draws_the_frame_and_its_line() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let page = grid(&o, &o.bea_session, "").await;
     for mark in [
-        "class=\"loop-frame\"",
-        ">the loop</text>",
         ">gate</text>",
-        ">harness</text>",
         ">SPU</text>",
-        ">residency</text>",
-        ">decoder</text>",
-        ">classify: the harness's own</text>",
-        ">STE100: built, not launched</text>",
+        ">decoder: no model reported</text>",
+        ">STE100: not callable yet</text>",
         ">state</text>",
         ">a member</text>",
         ">tee</text>",
         "class=\"tee\"",
-        "keeps: the ruled default, every kind with its envelope",
-        "class=\"harness prompt\"",
     ] {
         assert!(page.contains(mark), "{mark}: {page}");
+    }
+    // **The board stands for the harness** (the board as the harness): its
+    // drawing holds no band, frame, seam or prompt line, and no link to the
+    // harness or an old connector. Perturbation: draw the frame again, and
+    // it fails.
+    let drawing = page
+        .split("<svg class=\"flow\" viewBox=\"")
+        .find(|d| d.contains("role=\"img\""))
+        .and_then(|d| d.split("</svg>").next())
+        .unwrap_or_else(|| panic!("no drawing: {page}"));
+    for gone in [
+        "class=\"loop-frame\"",
+        ">the loop</text>",
+        "harness-band",
+        "class=\"seam\"",
+        "class=\"harness prompt\"",
+        ">harness</text>",
+        "part=harness",
+        "part=residency",
+        "part=classify",
+        "keeps: ",
+    ] {
+        assert!(!drawing.contains(gone), "{gone}: {drawing}");
     }
     // **The trace's line and its pieces are gone** (child 8 of the board as
     // the agent's business process, faithful to WeaverAgent's main at
@@ -982,41 +999,53 @@ async fn the_board_scripts_one_write_is_a_move() {
     }
 }
 
-/// **Each piece of the platform is selected by its query member** (Todd's
+/// **Each fixed piece and port is selected by its query member** (Todd's
 /// walk of 2026-12-04, "when I click on the gate icon nothing is selected";
-/// walk 2 of the look, 2026-12-07): the gate, the harness, the SPU, each of
-/// its four connectors, state and the trace are each a plain link carrying
+/// the board as the harness, 2026-12-08): the gate, the SPU, its decoder's
+/// and STE100's ports, the tee and state are each a plain link carrying
 /// `part`, and the panel then holds that piece's facts, each beside where
-/// it is read from, a fact Weaver Web cannot know said so (the loop
-/// runner's version, now the harness's). A part named otherwise selects
-/// nothing; a part wins over an object in the same query; the strip's tabs
-/// keep the part.
+/// it is read from. A part named otherwise selects nothing, the harness and
+/// the old connectors among them; a part wins over an object in the same
+/// query; the strip's tabs keep the part.
 ///
 /// Perturbations: ignore the query's `part`, and no part's panel is shown;
-/// say the runner's version as read, and the harness's panel claims a fact
-/// no door carries; (child 4 of the board as the harness, 2026-12-08) put
-/// a piece's facts back in a box of their own beside its Contract card, and
-/// the column holds a second box.
+/// keep the nine words of the board before, and `part=harness` selects the
+/// harness; (child 4 of the board as the harness, 2026-12-08) put a piece's
+/// facts back in a box of their own beside its Contract card, and the column
+/// holds a second box.
 #[tokio::test]
 async fn the_staged_parts_are_selected_by_their_query_member() {
     use crate::surfaces::loop_parts::{
-        CONTRACT_BUILT, GATE_CROSSES, HARNESS_TRACE, NO_DECLARATION, RECORD_FROM, RUNNER_FROM,
-        RUNNER_UNKNOWN, TEE_IS, TEE_RULED_DEFAULT, TEE_UNKNOWN, TEE_WHOLE, TRACE_LIVE, TRACE_STAYS,
-        part_said,
+        GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_UNKNOWN, TEE_IS, TEE_RULED_DEFAULT,
+        TEE_UNKNOWN, TEE_WHOLE, part_said,
     };
     let Some(o) = rigged().await else {
         return;
     };
     let page = grid(&o, &o.bea_session, "").await;
+    // **Each fixed piece and port a link** (the board as the harness): a
+    // fixed piece carries its word to move it, a port moves with the SPU;
+    // the decoder's port is an end, a dashed port none.
     for part in crate::surfaces::loop_parts::SELECTABLE {
+        let fixture = crate::store::loop_place::FIXTURES.contains(&part);
         let link = format!(
-            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\" data-fixture=\"{part}\" data-x=\"",
+            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\"{}",
             o.karl,
-            part_said(part)
+            part_said(part),
+            if fixture {
+                format!(" data-fixture=\"{part}\" data-x=\"")
+            } else {
+                "><g".to_owned()
+            }
         );
+        if part == "adapter" {
+            assert!(!page.contains(&link), "no adapter is declared: {page}");
+            continue;
+        }
         assert!(page.contains(&link), "{link}: {page}");
-        assert!(
+        assert_eq!(
             page.contains(&format!("<g data-end=\"{part}\">")),
+            part != "ste100",
             "{part}: {page}"
         );
     }
@@ -1061,25 +1090,13 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
         !panel.contains(RUNNER_UNKNOWN),
         "the runner is the harness's: {panel}"
     );
-    let panel = panel_of(&grid(&o, &o.bea_session, "?part=harness").await);
-    assert!(panel.contains(CONTRACT_BUILT), "{panel}");
-    // **Every event goes on the trace**, the harness's card's one line
-    // (child 8), with the trace's door and its live view, which the trace's
-    // own part carried before.
-    for mark in [
-        format!("<dt>the trace</dt><dd><span>{HARNESS_TRACE}</span>"),
-        TRACE_STAYS.to_owned(),
-        "<dt>the trace door</dt>".to_owned(),
-        format!("<a href=\"/agents/{}/trace\">{TRACE_LIVE}</a>", o.karl),
-    ] {
-        assert!(panel.contains(&mark), "{mark}: {panel}");
+    // **The harness is no part of the board now** (the board as the
+    // harness): `part=harness` selects nothing; its facts stand with
+    // nothing selected (child 4 of that act).
+    for retired in ["harness", "residency", "classify"] {
+        let page = grid(&o, &o.bea_session, &format!("?part={retired}")).await;
+        assert!(!page.contains("staged selected"), "{retired}: {page}");
     }
-    assert!(
-        panel.contains(&format!(
-            "<dt>the version the agent's loop runner speaks</dt><dd><span class=\"note read\">{RUNNER_UNKNOWN}</span><span class=\"from\">read from {RUNNER_FROM}</span></dd>"
-        )),
-        "{panel}"
-    );
     assert!(
         page.contains(&format!(
             "href=\"/agents/{}/loop?strip=talk&part=gate#strip\"",
@@ -1090,7 +1107,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=decoder").await);
     for mark in [
-        "<summary>Contract <span class=\"pill\">the SPU's decoder connector</span> <span class=\"pill\">connector of the platform</span>",
+        "<summary>Contract <span class=\"pill\">the SPU's decoder port</span> <span class=\"pill\">port of the platform</span>",
         crate::surfaces::loop_grid::RECORD_NOT_ADMIN,
         RECORD_FROM,
         "<dt>what the agent last reported loaded</dt>",
@@ -1164,7 +1181,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
 #[tokio::test]
 async fn the_contract_card_names_each_contract_of_the_selected_piece() {
     use crate::surfaces::contracts::{GATE_WORLD_NOT_CARRIED, PINNED_AT};
-    use crate::surfaces::loop_parts::{CLASSIFY_ASKED, STE100_RUNS};
+    use crate::surfaces::loop_parts::STE100_RUNS;
     let Some(o) = rigged().await else {
         return;
     };
@@ -1185,8 +1202,6 @@ async fn the_contract_card_names_each_contract_of_the_selected_piece() {
         assert!(card.contains(&mark), "{mark}: {card}");
     }
     assert!(page.contains(STE100_RUNS), "{page}");
-    let page = grid(&o, &o.bea_session, "?part=classify").await;
-    assert!(page.contains(CLASSIFY_ASKED), "{page}");
     let card = card_of(&grid(&o, &o.bea_session, "?part=gate").await);
     for mark in [
         "<dd><span>weaver-gate-world-contract</span></dd>",

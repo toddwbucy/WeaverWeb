@@ -6,7 +6,7 @@
 //! conforms: web-a-side-column-folds-to-its-rail-and-resizes-by-its-gap
 //! conforms: web-each-step-shows-its-state-against-code-in-words
 //! conforms: web-code-no-step-drew-stands-in-the-lane
-//! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
+//! conforms: web-an-empty-board-says-how-to-build-the-first-loop
 //! conforms: web-one-contract-card-holds-a-pieces-facts
 //! conforms: web-a-fixed-piece-carries-no-move-form
 //! conforms: web-the-harness-card-stands-with-nothing-selected
@@ -97,7 +97,7 @@ use crate::store::tuple::Confirmed;
 use crate::surfaces::loop_board::{
     Against, Board, DRAWN_NO_CODE, Made, NO_CODE_YET, NONE_SAVED, Placed, Platform, SAVED_AS_TEXT,
     Sketched, WireEnds, against_said, draw_wires, lay_out_with, say_not_installed, select_href,
-    symbol_said, wire_href, writes_state,
+    symbol_said, wire_href,
 };
 use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
@@ -1029,11 +1029,6 @@ pub(crate) async fn page(
             to: &o.card.to,
             sha256: &o.sha256,
             passed: *passed,
-            writes: writes_state(
-                o.card.legs.iter().map(|l| l.ask.as_str()),
-                &o.card.from,
-                &o.card.to,
-            ),
             assembled: *assembled,
             against: against_of(o).0,
         })
@@ -1051,11 +1046,6 @@ pub(crate) async fn page(
             from: &k.card.from,
             to: &k.card.to,
             no_asks: k.card.legs.is_empty(),
-            writes: writes_state(
-                k.card.legs.iter().map(|l| l.ask.as_str()),
-                &k.card.from,
-                &k.card.to,
-            ),
         })
         .collect();
     let spots: Vec<(&str, i32, i32)> = places
@@ -1075,9 +1065,13 @@ pub(crate) async fn page(
         tracing::error!(agent = %id.as_str(), "the board could not read the declaration saved under the name: {e:#}");
     }
     let keeps = loop_parts::tee_keeps(&named);
+    // **What the declaration says of the fixed pieces** (the board as the
+    // harness): its decoders, its adapters and whether a store is elected.
+    let declared = crate::surfaces::loop_board::Declared::of(&named);
     let platform = Platform {
         fixtures: &fixtures,
         keeps: &keeps,
+        declared: declared.as_ref(),
     };
     let mut board = lay_out_with(
         &placed, &sketched, &spots, &platform, made, &decoder, marked, &pick_href,
@@ -1438,6 +1432,7 @@ pub(crate) async fn page(
         Some("decoder") => Some(loop_parts::decoder_panel(&record, record_said, &row)),
         Some("classify") => Some(loop_parts::classify_panel()),
         Some("ste100") => Some(loop_parts::ste100_panel()),
+        Some("adapter") => Some(loop_parts::adapter_panel()),
         Some("state") => Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX)),
         Some("tee") => Some(loop_parts::tee_panel(&named)),
         Some(_) => None,

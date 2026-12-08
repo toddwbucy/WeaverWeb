@@ -1,74 +1,63 @@
 //! conforms: web-a-proposal-is-claude-codes-until-a-person-accepts-it
 //! conforms: web-the-board-draws-the-heads-assembly-in-calling-order
 //! conforms: web-a-step-stands-on-its-name-and-symbol-alone
-//! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
+//! conforms: web-the-board-stands-for-the-harness
+//! conforms: web-the-fixed-pieces-are-drawn-from-the-declaration
+//! conforms: web-the-spus-ports-are-drawn-as-the-contracts-allow
 //! conforms: web-an-untested-object-is-drawn-untested
-//! conforms: web-a-text-head-draws-the-frame-and-its-line
+//! conforms: web-a-text-head-draws-its-line
 //! conforms: web-a-placed-rows-words-and-the-free-rows-stand-clear
 //! conforms: web-the-boards-words-meet-nothing-it-draws
 //! conforms: web-a-saved-wire-is-drawn-and-a-removed-one-is-not
 //! conforms: web-code-no-step-drew-stands-in-the-lane
 //! conforms: web-a-decision-with-two-ways-out-says-it-is-a-chain
-//! conforms: web-an-empty-frame-says-how-to-build-the-first-loop
+//! conforms: web-an-empty-board-says-how-to-build-the-first-loop
 //! conforms: web-a-fixture-is-moved-as-a-step-is
-//! conforms: web-the-tee-stands-between-the-harness-and-state
-//! conforms: web-the-loop-frame-gives-room-for-drops
+//! conforms: web-the-loop-has-room-right-of-the-gate
 //!
-//! **The board, laid out by the server** (Spec 6.3, act J2; walk 2 of the
-//! look, 2026-12-07, the platform drawn as WeaverAgent builds it): the
-//! loop as a frame, the gate across its left edge, the harness a band
-//! across its right edge with the gate's seam above, and beyond the
-//! harness the SPU with its four connectors (residency, the decoder,
-//! classify, and STE100 dashed and unjoined, since nothing launches it)
-//! and the state member under it, each joined to the harness alone, the
-//! tee standing on state's seam between them (child 8 of the board as the
-//! agent's business process: the tee replaces the trace's line, faithful
-//! to WeaverAgent's main at 28631568, and every event goes on the trace,
-//! which the harness's card says); and the objects of the assembly that made the
-//! saved head, one row each in calling order, then the drawn cards that
-//! have no code yet (act J3, child 1), one row each by name, dashed; each
-//! step in its state against the code, in words, and code no step drew in
-//! the lane at the board's edge (the board as the business process, child
-//! 5). The layout is fixed and
-//! computed here from the objects alone, so the same objects give the same drawing; stored
-//! positions are act J3's. **A fixture's stored place** (child 8) moves it,
-//! its centre at the place, and every line to it follows: a fixture's
-//! place is layout alone and changes nothing the agent runs. Nothing here is markup: the board is numbers and
-//! words, which the page's template draws in the Board's vocabulary
+//! **The board, laid out by the server** (Spec 6.3, act J2; the board as
+//! the harness, the operator's walk 3 of 2026-12-08): **the board itself
+//! stands for the harness**, so no band, frame or box draws the harness or
+//! the loop. The fixed pieces are the gate on the left and, right of the
+//! loop's room, the SPU with its ports, the tee and state, each read from
+//! the agent's declaration and joined by no line nobody drew: a solid port
+//! for each declared decoder, the one a wire may end on, and a dashed port,
+//! "not callable yet", for each declared adapter and for STE100, as
+//! WeaverAgent's contracts allow; state dashed, "not elected", where the
+//! declaration elects no store. Then the objects of the assembly that made
+//! the saved head, one row each in calling order, then the drawn cards
+//! that have no code yet (act J3, child 1), one row each by name, dashed;
+//! each step in its state against the code, in words, and code no step
+//! drew in the lane at the board's edge (the board as the business
+//! process, child 5). The layout is fixed and computed here from the
+//! objects alone, so the same objects give the same drawing; stored
+//! positions are act J3's. **A fixed piece's stored place** (child 8 of
+//! the board as the business process) moves it, its centre at the place,
+//! its ports with the SPU: a piece's place is layout alone and changes
+//! nothing the agent runs. Nothing here is markup: the board is numbers
+//! and words, which the page's template draws in the Board's vocabulary
 //! (`docs/design/system/components/Board`) and escapes as it draws them.
 
 use crate::store::loop_object::Symbol;
 
 /// One object's row: the space for its line, its words above and under it.
 pub const ROW: i32 = 88;
-/// The gate's width: a fixture across the frame's left edge.
+/// The gate's width: a fixed piece at the loop's left.
 const GATE_W: i32 = 120;
-/// The harness's band: across the frame's right edge, as tall as the rows
-/// and the state member beside them.
-const HARNESS_W: i32 = 36;
-/// What stands between the harness and the organs beyond it.
-const ORGAN_GAP: i32 = 64;
-/// The SPU's least width: it holds STE100's words whole.
+/// What stands between the tee and state, right of it.
+const TEE_GAP: i32 = 56;
+/// The SPU's least width: it holds a dashed port's words whole.
 const SPU_LEAST: i32 = 300;
-/// The SPU's head, its name and the model's under it, over its connectors.
+/// The SPU's head, its name and the model's under it, over its ports.
 const SPU_HEAD: i32 = 48;
-/// A connector's height, and the step from one to the next.
-const CONNECTOR_H: i32 = 26;
-const CONNECTOR_STEP: i32 = 34;
-/// The SPU's height: its head and four connectors.
-const SPU_H: i32 = SPU_HEAD + 4 * CONNECTOR_STEP + 8;
-/// How high the gate's seam to the harness runs, over the rows.
-const SEAM_Y: i32 = FRAME_TOP + 36;
-/// **The SPU's connectors**, in its order: each one's `part` word and its
-/// words. STE100 is drawn dashed, with no line, since nothing launches it.
-pub const CONNECTORS: [(&str, &str); 4] = [
-    ("residency", "residency"),
-    ("decoder", "decoder"),
-    ("classify", "classify: the harness's own"),
-    ("ste100", "STE100: built, not launched"),
-];
-/// The words on the gate's seam to the harness.
-pub const GATE_SEAM_SAID: &str = "the turn in and the reply out";
+/// A port's height, and the step from one to the next.
+const PORT_H: i32 = 26;
+const PORT_STEP: i32 = 34;
+/// **What a dashed port says** (the Planner's review of 2026-12-08): the
+/// board says no more of the SPU than WeaverAgent's contracts allow.
+pub const NOT_CALLABLE_YET: &str = "not callable yet";
+/// **What a piece the declaration does not elect says**: it offers no end.
+pub const NOT_ELECTED: &str = "not elected";
 /// The model's line's least width, and its most: between them the SPU
 /// widens to hold the model's name under it whole (the Planner's render of 2026-12-03, where
 /// a model's file name ran past both edges of the box). The most holds 52
@@ -81,13 +70,13 @@ const PART_MOST: i32 = 500;
 const PART_INSET: i32 = 16;
 /// What a name cut to its box ends with.
 const CUT: &str = "...";
-/// **The narrowest line between the gate and the harness**, so the frame,
-/// which ends at the harness, holds a board's line of words where it has
-/// no object, and **gives a drop room** (the Planner's headless drive of
-/// 2026-12-08: a step dropped at x 437 of the 560 then standing stood
-/// against the harness, its words under the harness's label). At 800 the
-/// frame's room between the gate and the harness is 800 units, the room
-/// of six steps of the least width side by side with their words.
+/// **The loop's least room right of the gate** (Spec 6.3, the board as
+/// the harness): by default placement the SPU, the tee and state stand at
+/// least this far from the gate's right side, the room the loop's frame
+/// gave before (child 8 of #370, the drop finding of 2026-12-08: a step
+/// dropped at x 437 then stood against the band), so a step dropped in the
+/// middle stands clear of every piece. 800 is the room of six steps of the
+/// least width side by side with their words.
 pub const LINE_LEAST: i32 = 800;
 /// The widest an end's words widen the line.
 const LINE_MOST: i32 = 1200;
@@ -97,25 +86,21 @@ const LEG: i32 = 80;
 /// by: 14px of Atkinson Hyperlegible Mono, the unified design's floor, whose
 /// advance the design measures as 80 characters in 860px at 17px (0.632em).
 const CHAR_W: f64 = 8.86;
-/// The frame's top, and the top of the first row's band.
-const FRAME_TOP: i32 = 24;
+/// The room's top, and the top of the first row's band.
+const ROOM_TOP: i32 = 24;
 const ROWS_TOP: i32 = 72;
 /// How far under the board's foot the board's first line of words stands.
 const WORDS_UNDER: i32 = 30;
-/// **The tee's box** (child 8), on state's seam between the harness and
-/// the state member.
+/// **The tee's box** (child 8), left of state, its one wire to state the
+/// operator's to draw.
 const TEE_W: i32 = 48;
 const TEE_H: i32 = 28;
-/// The most characters of what the tee keeps its line says, the whole in
-/// its `title` past them.
-const KEEPS_MOST: usize = 56;
-
 /// **What made the saved head**, which says what the board draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Made {
     /// An assembly made it: its objects are drawn.
     Assembled,
-    /// It was saved as text: the frame, the platform parts and one line.
+    /// It was saved as text: the fixed pieces and one line.
     Text,
     /// No loop is saved for the agent.
     Unsaved,
@@ -133,9 +118,6 @@ pub struct Placed<'a> {
     pub to: &'a str,
     pub sha256: &'a str,
     pub passed: bool,
-    /// **Whether its card writes state** (child 8): a `write` ask on a leg,
-    /// or an end of `state` or `tee`; its line is drawn to the tee.
-    pub writes: bool,
     /// Whether the head's assembly names it: numbered in calling order
     /// where it does, else drawn after the assembly's objects, unnumbered.
     pub assembled: bool,
@@ -202,17 +184,6 @@ pub struct Sketched<'a> {
     /// before its asks (the Planner's headless drive of 2026-12-08), its
     /// state then [`DRAWN_NO_ASKS`].
     pub no_asks: bool,
-    /// **Whether its card writes state** (child 8), as [`Placed::writes`].
-    pub writes: bool,
-}
-
-/// **Whether a card writes state** (child 8): a leg asks `write`, or an
-/// end is `state` or `tee`. Such a step's line is drawn to the tee, never
-/// straight to state, since nothing enters state except off the tee
-/// (weaver-harness-loop-contract section 2.2).
-pub fn writes_state<'a>(asks: impl IntoIterator<Item = &'a str>, from: &str, to: &str) -> bool {
-    asks.into_iter().any(|a| a == "write")
-        || [from, to].iter().any(|e| matches!(*e, "state" | "tee"))
 }
 
 /// **An object the head's assembly does not name** (act J3, child 3), said
@@ -269,7 +240,9 @@ pub struct Part {
     pub whole: Option<String>,
 }
 
-/// **State**, a cylinder: its body and its rim as paths.
+/// **State**, a cylinder: its body and its rim as paths, and whether the
+/// declaration elects it: where it does not (the store `none`), it is
+/// drawn dashed, says [`NOT_ELECTED`] and offers no end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cylinder {
     /// Its box, rim to rim, whose centre a stored place names.
@@ -278,50 +251,35 @@ pub struct Cylinder {
     pub rim: String,
     pub cx: i32,
     pub label_y: i32,
+    pub elected: bool,
 }
 
-/// **The tee** (child 8 of the board as the agent's business process):
-/// the harness's split of the trace toward the state member, a fixture on
-/// state's seam between the harness and the member; its seam from the
-/// harness, its line on to the member, and that line's words, what it
-/// keeps (the agent's state election, or the ruled default where none is
-/// declared), cut to [`KEEPS_MOST`] characters with the whole in `whole`.
+/// **The tee** (child 8 of the board as the business process; the board as
+/// the harness): the harness's split of the trace toward state, a fixed
+/// piece with no port for steps, its one wire to state the operator's to
+/// draw (child 3), never drawn by the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tee {
     pub at: Rect,
     pub label_y: i32,
-    pub seam: String,
-    pub line: String,
-    pub keeps: String,
-    pub whole: Option<String>,
-    pub keeps_x: i32,
-    pub keeps_y: i32,
 }
 
-/// **The harness**, a band: its box, its centre and its name's place.
+/// **One of the SPU's ports** (Spec 6.3, the board as the harness): its
+/// `part` word (`decoder`, `adapter` or `ste100`), its box, its words cut
+/// to the box with the whole in `whole`, and whether it is dashed, "not
+/// callable yet", taking no wire and no end. A port moves with the SPU.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Band {
-    pub at: Rect,
-    pub cx: i32,
-    pub label_y: i32,
-}
-
-/// **One of the SPU's connectors**: its `part` word, its box, its words
-/// and their place, its line from the harness where one is drawn, and
-/// whether it is dormant (dashed, with no line).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Connector {
+pub struct Port {
     pub part: &'static str,
     pub at: Rect,
-    pub words: &'static str,
+    pub words: String,
+    pub whole: Option<String>,
     pub words_x: i32,
     pub words_y: i32,
-    pub line: Option<String>,
-    pub dormant: bool,
+    pub dashed: bool,
 }
 
-/// **The SPU**: its box, its name and the model's under it, and its four
-/// connectors facing the harness.
+/// **The SPU**: its box, its name and the model's under it, and its ports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spu {
     pub at: Rect,
@@ -331,17 +289,7 @@ pub struct Spu {
     pub sub: String,
     /// The whole model's name, where `sub` is cut to the box.
     pub whole: Option<String>,
-    pub connectors: Vec<Connector>,
-}
-
-/// **A line with its words**: the trace, or one of the harness's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
-    pub d: String,
-    pub words: &'static str,
-    pub x: i32,
-    pub y: i32,
-    pub anchor: &'static str,
+    pub ports: Vec<Port>,
 }
 
 /// A line of the board's words where it draws no object.
@@ -361,12 +309,11 @@ pub struct Drawn {
     pub class: String,
     pub aria: String,
     pub hit: String,
-    /// **Whether its line is drawn between the gate and the decoder**: only
-    /// where its ends are those two, one each way. An object whose end
-    /// names another part, the state among them, is drawn as its symbol and
-    /// its ends said in words, with no line, since the board places no part
-    /// but the gate and the decoder on its rows yet and draws no connection
-    /// the card does not declare (the review of 2026-12-03).
+    /// **Whether its card's legs are drawn**: only where the board bears
+    /// both its ends (the gate's facing side, the decoder's port, state,
+    /// or another row), the lines the operator typed on the card. An end
+    /// naming the harness, or anything else the board does not draw, draws
+    /// no leg, its ends said in words (the board as the harness).
     pub spans: bool,
     pub leg_in: String,
     pub leg_out: String,
@@ -403,13 +350,6 @@ pub struct Drawn {
     /// says otherwise or no step drew it.
     pub hold: bool,
     pub hold_cx: i32,
-    /// **Its line to the tee**, where its card writes state and no leg of
-    /// it already ends there (child 8).
-    pub to_tee: Option<String>,
-    /// **Its line to the tee where its legs are not drawn** (CodeRabbit on
-    /// #370): a writing step whose leg ended at the tee keeps this line
-    /// when its wires replace its legs, so it never loses its tee.
-    pub tee_kept: Option<String>,
     /// Whether its symbol is a decision, which a chain note may stand on.
     pub decision: bool,
 }
@@ -423,9 +363,10 @@ pub struct Lane {
     pub label_y: i32,
 }
 
-/// **The board laid out**: the drawing's size, the frame, the platform
-/// (the gate, the harness, the SPU and its connectors, the tee, state),
-/// the harness's lines, and the objects or the line in their place.
+/// **The board laid out**: the drawing's size, the loop's room, the fixed
+/// pieces (the gate, the SPU and its ports, the tee, state), and the
+/// objects or the line in their place. No band, frame or box draws the
+/// harness or the loop: the board itself stands for the harness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     /// **The drawing's origin**, 0 or less: a row placed near the top or
@@ -435,22 +376,19 @@ pub struct Board {
     pub min_y: i32,
     pub width: i32,
     pub height: i32,
-    pub frame: Rect,
-    pub frame_label_x: i32,
-    pub frame_label_y: i32,
+    /// **The loop's room**, never drawn: from the gate's right side to the
+    /// pieces right of it, from the room's top to the board's foot, where
+    /// the rows and the board's words stand.
+    pub room: Rect,
     pub gate: Part,
-    pub harness: Band,
     pub spu: Spu,
-    /// The gate's seam to the harness.
-    pub gate_seam: Line,
-    /// **The seam from the harness to the tee**, which state's seam runs
-    /// through.
-    pub state_seam: String,
     pub tee: Tee,
     pub state: Cylinder,
-    pub prompt: Line,
-    /// **The board's foot**: where its words stand under, past the state
-    /// member and the harness's name.
+    /// **What the tee keeps**, in words: the agent's state election as
+    /// declared, or the ruled default; said by the tee's wire to state,
+    /// which only an operator draws (child 3).
+    pub tee_keeps: String,
+    /// **The board's foot**: where its words stand under, past state.
     pub foot: i32,
     pub objects: Vec<Drawn>,
     pub words: Vec<Words>,
@@ -470,16 +408,15 @@ pub struct Board {
 }
 
 impl Board {
-    /// **A fixture's centre as drawn**, by its word (child 8), what its
-    /// stored place names; none for a word no fixture bears.
+    /// **A fixed piece's centre as drawn**, by its word (child 8), what its
+    /// stored place names; none for a word no fixed piece bears.
     pub fn fixture_centre(&self, word: &str) -> Option<(i32, i32)> {
         let at = match word {
             "gate" => &self.gate.at,
-            "harness" => &self.harness.at,
             "spu" => &self.spu.at,
             "tee" => &self.tee.at,
             "state" => &self.state.at,
-            _ => &self.spu.connectors.iter().find(|c| c.part == word)?.at,
+            _ => return None,
         };
         Some((at.mid_x(), at.mid_y()))
     }
@@ -570,7 +507,7 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
         }
         let (cx, cy) = s.place().unwrap_or_else(|| {
             let at = (
-                board.frame.x + 40 + hw + (unplaced % 4) * (2 * hw + 64),
+                board.room.x + 40 + hw + (unplaced % 4) * (2 * hw + 64),
                 under + (unplaced / 4) * ROW,
             );
             unplaced += 1;
@@ -641,10 +578,10 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
     } else {
         steps.iter().map(|p| (p.cx, p.cy)).collect()
     };
-    let left = at.iter().map(|p| p.0).min().unwrap_or(board.frame.x) - hw - 16;
-    let right = at.iter().map(|p| p.0).max().unwrap_or(board.frame.x) + hw + 16;
-    let top = at.iter().map(|p| p.1).min().unwrap_or(board.frame.y) - 40;
-    let bottom = at.iter().map(|p| p.1).max().unwrap_or(board.frame.y) + 28;
+    let left = at.iter().map(|p| p.0).min().unwrap_or(board.room.x) - hw - 16;
+    let right = at.iter().map(|p| p.0).max().unwrap_or(board.room.x) + hw + 16;
+    let top = at.iter().map(|p| p.1).min().unwrap_or(board.room.y) - 40;
+    let bottom = at.iter().map(|p| p.1).max().unwrap_or(board.room.y) + 28;
     board.min_x = board.min_x.min(left);
     board.min_y = board.min_y.min(top);
     board.width = board.width.max(right + 16);
@@ -781,11 +718,6 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             o.spans = false;
             o.leg_in.clear();
             o.leg_out.clear();
-            // **Its tee stays** where its legs carried it: one line to the
-            // tee, never two and never none.
-            if o.to_tee.is_none() {
-                o.to_tee = o.tee_kept.clone();
-            }
             o.ends = WIRED_SAID.to_owned();
             o.aria.push_str(", its wires drawn");
         } else {
@@ -821,27 +753,26 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
     board.wires = drawn;
 }
 
-/// **What the frame says where Weaver Web has laid no loop** (the Planner's
-/// note of 2026-12-08): an agent laid before Weaver Web held no default
-/// may still carry one on the appliance, so the board never says the agent
-/// runs nothing; it says what Weaver Web knows.
+/// **What the board says where Weaver Web has laid no loop** (the
+/// Planner's note of 2026-12-08): an agent laid before Weaver Web held no
+/// default may still carry one on the appliance, so the board never says
+/// the agent runs nothing; it says what Weaver Web knows.
 pub const NOT_INSTALLED: &str = "No loop installed from Weaver Web";
 
 /// **The line said where no install record of Weaver Web's stands**, under
-/// the board's other words inside the frame, which grows to hold it.
+/// the board's other words in the loop's room; the drawing grows to hold
+/// it.
 pub fn say_not_installed(board: &mut Board) {
     let y = board
         .words
         .last()
         .map_or(board.foot + WORDS_UNDER, |w| w.y + 18);
     board.words.push(Words {
-        x: board.frame.x + board.frame.w / 2,
+        x: board.room.x + board.room.w / 2,
         y,
         text: NOT_INSTALLED,
     });
-    let bottom = y + 20;
-    board.frame.h = board.frame.h.max(bottom - board.frame.y);
-    board.height = board.height.max(bottom + 24);
+    board.height = board.height.max(y + 20 + 24);
 }
 
 /// What the board says where the head was saved as text.
@@ -849,9 +780,9 @@ pub const SAVED_AS_TEXT: [&str; 2] = [
     "The loop was saved as text.",
     "Its objects appear once it is assembled.",
 ];
-/// **What the empty frame says where no loop is saved** (the operator's
-/// ruling of 2026-12-08): Weaver Web holds no default loop, so the frame
-/// is the place the first one is built.
+/// **What the empty board says where no loop is saved** (the operator's
+/// ruling of 2026-12-08): Weaver Web holds no default loop, so the loop's
+/// room right of the gate is the place the first one is built.
 pub const NONE_SAVED: [&str; 1] =
     ["No loop yet: drag a step from Pieces to build this agent's first loop."];
 
@@ -982,55 +913,117 @@ fn clear_of(obstacles: &[Rect], texts: &[&str], tries: &[Vec<(i32, i32)>]) -> Ve
 /// the end it names.
 type Wire<'a> = ((i32, i32), (i32, i32), &'a str);
 
-/// **Where the platform stands for a count of rows**, each fixture at its
-/// fixed place: the parts' top and height, state's port on the harness,
-/// the state's top and the board's foot. The SPU stands beside the rows
-/// from their top, so the state member stands under whichever is lower.
+/// **Where the fixed pieces stand for a count of rows**, each at its
+/// fixed place: the gate's top and height, beside the rows, state's top
+/// and the board's foot. The SPU stands right of the loop's room from the
+/// rows' top, so state stands under whichever is lower.
 struct Stations {
     parts_y: i32,
     parts_h: i32,
     state_top: i32,
-    state_port: i32,
     foot: i32,
 }
 
-fn stations(rows: i32) -> Stations {
+fn stations(rows: i32, spu_h: i32) -> Stations {
     let parts_y = ROWS_TOP + 8;
     let parts_h = rows * ROW - 16;
-    let state_top = (ROWS_TOP + rows * ROW + 40).max(parts_y + SPU_H + 40);
+    let state_top = (ROWS_TOP + rows * ROW + 40).max(parts_y + spu_h + 40);
     Stations {
         parts_y,
         parts_h,
         state_top,
-        state_port: state_top + 28,
         foot: state_top + 100,
     }
 }
 
-/// **The platform's own inputs to the layout** (child 8 of the board as
-/// the agent's business process): each fixture's stored place by its
-/// word, the centre of its box in the board's units, and what the tee
-/// keeps, in words.
+/// **What the agent's declaration says of the fixed pieces** (Spec 6.3,
+/// the board as the harness), read from the declaration saved under its
+/// name: each declared decoder by its artifact, with its adapter's where
+/// one is declared; each declared adapter by its artifact; and whether a
+/// store is elected. A declared classifier draws no port: the harness
+/// opens it, never a loop.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Declared {
+    pub decoders: Vec<(String, Option<String>)>,
+    pub adapters: Vec<String>,
+    pub store_elected: bool,
+}
+
+impl Declared {
+    /// **The declaration's pieces**, from the document saved under the
+    /// agent's name; none where no declaration is saved or it cannot be
+    /// read, and the board then draws the decoder the record names.
+    pub fn of(
+        named: &anyhow::Result<Option<crate::store::declarations::Saved>>,
+    ) -> Option<Declared> {
+        use crate::declaration::{Document, Engine, Function};
+        let Ok(Some(saved)) = named else {
+            return None;
+        };
+        let document = Document::read_saved(&saved.body).ok()?;
+        let models = document.boxes.iter().flat_map(|b| b.models.iter());
+        Some(Declared {
+            decoders: models
+                .clone()
+                .filter(|m| m.function == Function::Decoder)
+                .map(|m| {
+                    (
+                        m.artifact.clone(),
+                        m.adapter.as_ref().map(|a| a.artifact.clone()),
+                    )
+                })
+                .collect(),
+            adapters: models
+                .filter_map(|m| m.adapter.as_ref().map(|a| a.artifact.clone()))
+                .collect(),
+            store_elected: document.store != Engine::None,
+        })
+    }
+}
+
+/// **The fixed pieces' own inputs to the layout** (child 8 of the board as
+/// the agent's business process; the board as the harness): each piece's
+/// stored place by its word, the centre of its box in the board's units,
+/// what the tee keeps, in words, and what the declaration says of the
+/// pieces, none where no declaration is read.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Platform<'a> {
     pub fixtures: &'a [(&'a str, i32, i32)],
     pub keeps: &'a str,
+    pub declared: Option<&'a Declared>,
 }
 
-/// **Each fixture's box** (child 8): its fixed place for the rows, else
-/// its stored place's centre. Moving one moves it alone: a connector
-/// follows the SPU unless it was moved itself, and nothing else follows
-/// another fixture, since each meets the harness by its own seam.
+/// **Each fixed piece's box** (child 8): its fixed place for the rows,
+/// else its stored place's centre. Moving one moves it alone, its ports
+/// with the SPU; nothing else follows another piece, since no line joins
+/// two of them. A stored place for a word this board does not draw
+/// (`harness`, `residency`, `decoder`, `classify`, `ste100`, before the
+/// board as the harness) is not read.
 struct Fixtures {
     gate: Rect,
-    harness: Rect,
     spu: Rect,
-    connectors: [Rect; 4],
+    ports: Vec<Rect>,
+    /// The decoder's port, the first solid one, where a card's `decoder`
+    /// end meets the SPU.
+    decoder: Option<Rect>,
     tee: Rect,
     state: Rect,
+    store_elected: bool,
 }
 
-fn fixtures_at(at: &Stations, x1: i32, spu_w: i32, moved: &[(&str, i32, i32)]) -> Fixtures {
+/// **The SPU's height** for a count of ports: its head and each port.
+fn spu_h(ports: usize) -> i32 {
+    SPU_HEAD + ports as i32 * PORT_STEP + 8
+}
+
+fn fixtures_at(
+    at: &Stations,
+    x1: i32,
+    spu_w: i32,
+    ports: &[bool],
+    store_elected: bool,
+    moved: &[(&str, i32, i32)],
+) -> Fixtures {
     let place = |word: &str, r: Rect| -> Rect {
         match moved.iter().find(|(n, _, _)| *n == word) {
             Some(&(_, x, y)) => Rect {
@@ -1041,7 +1034,6 @@ fn fixtures_at(at: &Stations, x1: i32, spu_w: i32, moved: &[(&str, i32, i32)]) -
             None => r,
         }
     };
-    let state_bottom = at.state_top + 56;
     let gate = place(
         "gate",
         Rect {
@@ -1051,72 +1043,65 @@ fn fixtures_at(at: &Stations, x1: i32, spu_w: i32, moved: &[(&str, i32, i32)]) -
             h: at.parts_h,
         },
     );
-    let harness = place(
-        "harness",
+    // **Right of the loop's room**: the SPU above, the tee and state under
+    // it, each at least the room's width from the gate's right side.
+    let spu = place(
+        "spu",
         Rect {
             x: x1,
             y: at.parts_y,
-            w: HARNESS_W,
-            h: state_bottom - at.parts_y,
+            w: spu_w,
+            h: spu_h(ports.len()),
         },
     );
-    let band_right = x1 + HARNESS_W;
-    let spu_fixed = Rect {
-        x: band_right + ORGAN_GAP,
-        y: at.parts_y,
-        w: spu_w,
-        h: SPU_H,
-    };
-    let state_x = spu_fixed.mid_x() - 50;
+    let tee = place(
+        "tee",
+        Rect {
+            x: x1,
+            y: at.state_top + 28 - TEE_H / 2,
+            w: TEE_W,
+            h: TEE_H,
+        },
+    );
     let state = place(
         "state",
         Rect {
-            x: state_x,
+            x: x1 + TEE_W + TEE_GAP,
             y: at.state_top,
             w: 100,
             h: 56,
         },
     );
-    let tee_cx = (band_right + state_x) / 2;
-    let tee = place(
-        "tee",
-        Rect {
-            x: tee_cx - TEE_W / 2,
-            y: at.state_port - TEE_H / 2,
-            w: TEE_W,
-            h: TEE_H,
-        },
-    );
-    let spu = place("spu", spu_fixed);
-    let connectors = std::array::from_fn(|i| {
-        place(
-            CONNECTORS[i].0,
-            Rect {
-                x: spu.x + 12,
-                y: spu.y + SPU_HEAD + i as i32 * CONNECTOR_STEP,
-                w: spu_w - 24,
-                h: CONNECTOR_H,
-            },
-        )
-    });
+    let port_boxes: Vec<Rect> = (0..ports.len())
+        .map(|i| Rect {
+            x: spu.x + 12,
+            y: spu.y + SPU_HEAD + i as i32 * PORT_STEP,
+            w: spu_w - 24,
+            h: PORT_H,
+        })
+        .collect();
+    let decoder = ports
+        .iter()
+        .position(|solid| *solid)
+        .map(|i| port_boxes[i].clone());
     Fixtures {
         gate,
-        harness,
         spu,
-        connectors,
+        ports: port_boxes,
+        decoder,
         tee,
         state,
+        store_elected,
     }
 }
 
 impl Fixtures {
-    /// **Where a step's end meets the platform**: the side facing `toward`
-    /// of the gate, of the harness (the decoder's end at the decoder
-    /// connector's height, since the loop meets the harness alone), or of
-    /// the tee for `state` and `tee` (child 8: nothing enters state except
-    /// off the tee) and for `trace`, the end a card stored before child 8
-    /// may name, the trace's line no longer drawn; none for an end the
-    /// platform does not bear.
+    /// **Where a card's end meets a fixed piece** (the board as the
+    /// harness): the side facing `toward` of the gate, at its middle; of
+    /// the decoder's port for `decoder`; of state for
+    /// `state`, `tee` or `trace`, where a store is elected; none for an end
+    /// no piece bears, `harness` among them, since the board itself is the
+    /// harness.
     fn anchor(&self, end: &str, toward: (i32, i32)) -> Option<(i32, i32)> {
         let face = |r: &Rect, y: i32| {
             let x = if toward.0 <= r.mid_x() {
@@ -1128,47 +1113,19 @@ impl Fixtures {
         };
         match end {
             "gate" => Some(face(&self.gate, self.gate.mid_y())),
-            "harness" => Some(face(&self.harness, self.harness.y + self.gate.h / 2)),
-            "decoder" => Some(face(&self.harness, self.connectors[1].mid_y())),
-            "state" | "tee" | "trace" => Some(face(&self.tee, self.tee.mid_y())),
+            "decoder" => self.decoder.as_ref().map(|r| face(r, r.mid_y())),
+            "state" | "tee" | "trace" if self.store_elected => {
+                Some(face(&self.state, self.state.mid_y()))
+            }
             _ => None,
         }
     }
 
-    /// Every fixture's box, the state's rim to rim.
+    /// Every fixed piece's box, state's rim to rim, and each port's.
     fn boxes(&self) -> Vec<&Rect> {
-        let mut all = vec![&self.gate, &self.harness, &self.spu, &self.tee, &self.state];
-        all.extend(self.connectors.iter());
+        let mut all = vec![&self.gate, &self.spu, &self.tee, &self.state];
+        all.extend(self.ports.iter());
         all
-    }
-}
-
-/// **A seam from one fixture to another** (child 8): from the side of
-/// `from` facing `to`, at `y` held inside both, across to `to`'s facing
-/// side, bending once halfway where the two heights differ; where the two
-/// boxes overlap across, up or down between their facing edges.
-fn seam(from: &Rect, to: &Rect, y: i32) -> String {
-    let ey = y.clamp(to.y, to.y + to.h);
-    let sy = ey.clamp(from.y, from.y + from.h);
-    let across = |sx: i32, ex: i32| {
-        if sy == ey {
-            format!("M{sx} {sy} H{ex}")
-        } else {
-            let mx = (sx + ex) / 2;
-            format!("M{sx} {sy} H{mx} V{ey} H{ex}")
-        }
-    };
-    if to.x >= from.x + from.w {
-        across(from.x + from.w, to.x)
-    } else if to.x + to.w <= from.x {
-        across(from.x, to.x + to.w)
-    } else {
-        let x = (from.x.max(to.x) + (from.x + from.w).min(to.x + to.w)) / 2;
-        if to.y >= from.y + from.h {
-            format!("M{x} {} V{}", from.y + from.h, to.y)
-        } else {
-            format!("M{x} {} V{}", from.y, to.y + to.h)
-        }
     }
 }
 
@@ -1182,7 +1139,7 @@ fn seam(from: &Rect, to: &Rect, y: i32) -> String {
 fn free_rows(
     rows: &mut [Row<'_>],
     places: &[(&str, i32, i32)],
-    platform: &dyn Fn(&Stations) -> Fixtures,
+    platform: &dyn Fn(i32) -> Fixtures,
     (mid, hw): (i32, i32),
 ) {
     let Some(first) = rows.first().map(|r| r.at) else {
@@ -1196,7 +1153,7 @@ fn free_rows(
     };
     for _ in 0..8 {
         let count = rows.last().map(|r| r.at + 1).unwrap_or(0).max(1) as i32;
-        let fx = platform(&stations(count));
+        let fx = platform(count);
         let centre = |r: &Row<'_>| {
             placed_at(r.name).unwrap_or((mid, ROWS_TOP + r.at as i32 * ROW + ROW / 2))
         };
@@ -1306,8 +1263,6 @@ struct Row<'a> {
     lane: Option<usize>,
     /// A drawn card drawing no ask yet.
     no_asks: bool,
-    /// Its card writes state: its line goes to the tee (child 8).
-    writes: bool,
 }
 
 /// **A selection's link**: `page`, the page's own address with any query
@@ -1350,6 +1305,7 @@ pub fn lay_out(
     let platform = Platform {
         fixtures: &[],
         keeps: crate::surfaces::loop_parts::TEE_RULED_DEFAULT,
+        declared: None,
     };
     lay_out_with(
         objects, sketches, places, &platform, made, decoder, selected, page,
@@ -1374,7 +1330,7 @@ pub fn lay_out_with(
     // numbered; then the objects it does not name, unnumbered (act J3,
     // child 3); then the drawn cards. Where no assembly made the head, no
     // assembled object is drawn, and the board's words stand under the
-    // trace line, clear of every part (the Planner's browser check of
+    // loop's room, clear of every piece (the Planner's browser check of
     // 2026-12-04).
     let drawn: Vec<&Placed<'_>> = objects
         .iter()
@@ -1385,7 +1341,7 @@ pub fn lay_out_with(
     // the assembly that made the head names it: an assembled object keeps
     // its numbered row with the hold mark, so a loop saved before drawn
     // cards still reads as a loop (the Planner's answer of 2026-12-08);
-    // every other row keeps the frame's order.
+    // every other row keeps the board's order.
     let mut rows_of: Vec<Row<'_>> = Vec::new();
     let mut lane_of: Vec<Row<'_>> = Vec::new();
     for (i, o) in drawn.iter().enumerate() {
@@ -1407,7 +1363,6 @@ pub fn lay_out_with(
             against: Some(o.against),
             lane: None,
             no_asks: false,
-            writes: o.writes,
         };
         let moved = places.iter().any(|(name, _, _)| *name == o.name);
         if o.against == Against::NoStep && !moved && number.is_none() {
@@ -1437,7 +1392,6 @@ pub fn lay_out_with(
         against: None,
         lane: None,
         no_asks: k.no_asks,
-        writes: k.writes,
     }));
     let symbol_w = rows_of
         .iter()
@@ -1456,9 +1410,57 @@ pub fn lay_out_with(
     let line_w = (symbol_w + 2 * LEG).max(ends_w).max(LINE_LEAST);
     let x0 = GATE_W;
     let x1 = x0 + line_w;
+    // **The SPU's ports** (Spec 6.3, the board as the harness), as the
+    // declaration names them and WeaverAgent's contracts allow: a solid
+    // port for each declared decoder, the load's adapter named on it; a
+    // dashed one, "not callable yet", for each declared adapter and for
+    // STE100. With no declaration read, the decoder the record names.
+    let reported = Declared {
+        decoders: vec![(decoder.to_owned(), None)],
+        adapters: Vec::new(),
+        store_elected: true,
+    };
+    let declared = platform.declared.unwrap_or(&reported);
+    let mut port_said: Vec<(&'static str, String, bool)> = declared
+        .decoders
+        .iter()
+        .map(|(artifact, adapter)| {
+            let words = match adapter {
+                Some(a) => format!("decoder: {artifact}, with {a}"),
+                None => format!("decoder: {artifact}"),
+            };
+            ("decoder", words, false)
+        })
+        .collect();
+    port_said.extend(
+        declared
+            .adapters
+            .iter()
+            .map(|a| ("adapter", format!("adapter {a}: {NOT_CALLABLE_YET}"), true)),
+    );
+    port_said.push(("ste100", format!("STE100: {NOT_CALLABLE_YET}"), true));
+    let solid: Vec<bool> = port_said.iter().map(|(_, _, dashed)| !dashed).collect();
     let (model_w, model_sub, model_whole) = fitted(decoder);
-    let spu_w = model_w.max(SPU_LEAST);
-    let fixtures_for = |at: &Stations| fixtures_at(at, x1, spu_w, platform.fixtures);
+    // **The SPU widens to hold each port's words**, up to a part's most,
+    // past which a port's words are cut with the whole in its title.
+    let ports_w = port_said
+        .iter()
+        .map(|(_, said, _)| width_of(said) + 48)
+        .max()
+        .unwrap_or(0)
+        .min(PART_MOST);
+    let spu_w = model_w.max(ports_w).max(SPU_LEAST);
+    let spu_height = spu_h(port_said.len());
+    let fixtures_for = |rows: i32| {
+        fixtures_at(
+            &stations(rows, spu_height),
+            x1,
+            spu_w,
+            &solid,
+            declared.store_elected,
+            platform.fixtures,
+        )
+    };
     free_rows(
         &mut rows_of,
         places,
@@ -1468,40 +1470,40 @@ pub fn lay_out_with(
     let rows = rows_of.last().map(|r| r.at + 1).unwrap_or(0).max(1) as i32;
     let lane_n = lane_of.len() as i32;
     rows_of.extend(lane_of);
-    let at = stations(rows);
-    let parts_y = at.parts_y;
+    let at = stations(rows, spu_height);
     let parts_h = at.parts_h;
-    let fx = fixtures_for(&at);
-    let part = |r: &Rect, name: &'static str, sub: String, whole: Option<String>| Part {
-        at: r.clone(),
-        bar_left: r.x + 10,
-        bar_right: r.x + r.w - 10,
-        cx: r.mid_x(),
-        label_y: r.y + parts_h / 2 - 4,
-        sub_y: r.y + parts_h / 2 + 14,
-        name,
-        sub,
-        whole,
+    let fx = fixtures_for(rows);
+    let gate = Part {
+        at: fx.gate.clone(),
+        bar_left: fx.gate.x + 10,
+        bar_right: fx.gate.x + fx.gate.w - 10,
+        cx: fx.gate.mid_x(),
+        label_y: fx.gate.y + parts_h / 2 - 4,
+        sub_y: fx.gate.y + parts_h / 2 + 14,
+        name: "gate",
+        sub: "the door".to_owned(),
+        whole: None,
     };
-    let gate = part(&fx.gate, "gate", "the door".to_owned(), None);
-    let harness = Band {
-        at: fx.harness.clone(),
-        cx: fx.harness.mid_x(),
-        label_y: fx.harness.y + fx.harness.h + 16,
-    };
-    let connectors = CONNECTORS
-        .iter()
-        .zip(fx.connectors.iter())
-        .map(|(&(part, words), r)| {
-            let dormant = part == "ste100";
-            Connector {
+    let inner = spu_w - 24 - 2 * 12;
+    let ports = port_said
+        .into_iter()
+        .zip(fx.ports.iter())
+        .map(|((part, said, dashed), r)| {
+            let most = (inner as f64 / CHAR_W).floor() as usize;
+            let (words, whole) = if said.chars().count() > most {
+                let cut: String = said.chars().take(most.saturating_sub(CUT.len())).collect();
+                (format!("{cut}{CUT}"), Some(said))
+            } else {
+                (said, None)
+            };
+            Port {
                 part,
                 at: r.clone(),
                 words,
+                whole,
                 words_x: r.x + 12,
                 words_y: r.y + 18,
-                line: (!dormant).then(|| seam(&fx.harness, r, r.mid_y())),
-                dormant,
+                dashed,
             }
         })
         .collect();
@@ -1512,86 +1514,31 @@ pub fn lay_out_with(
         sub_y: fx.spu.y + 38,
         sub: model_sub,
         whole: model_whole,
-        connectors,
+        ports,
     };
-    // **The loop's frame ends at the harness**: the band stands across its
-    // right edge, as the gate stands across its left, so the loop meets
-    // the platform at those two alone, wherever an operator moved either
-    // (child 8).
-    // **Its edges are the two fixtures' centres** (CodeRabbit on #370),
-    // whichever stands left, so a moved harness stays on an edge.
-    let frame_x = gate.cx.min(harness.cx);
-    let frame_right = gate.cx.max(harness.cx);
-    // **The gate's seam** runs over both to the harness, above whichever
-    // stands higher.
-    let seam_y = fx.gate.y.min(fx.harness.y) - (parts_y - SEAM_Y);
-    let frame_top = FRAME_TOP.min(seam_y - (SEAM_Y - FRAME_TOP));
-    let gate_seam = Line {
-        d: format!(
-            "M{} {} V{seam_y} H{} V{}",
-            gate.cx, fx.gate.y, harness.cx, fx.harness.y
-        ),
-        words: GATE_SEAM_SAID,
-        x: (gate.cx + harness.cx) / 2,
-        y: seam_y - 6,
-        anchor: "middle",
-    };
-    // **The tee on state's seam** (child 8): the harness's seam to it, and
-    // its one line on to the state member, saying what it keeps.
-    let state_seam = seam(&fx.harness, &fx.tee, fx.tee.mid_y());
-    let tee_line = seam(&fx.tee, &fx.state, fx.tee.mid_y());
-    let keeps_said = format!("keeps: {}", platform.keeps);
-    let (keeps, whole) = if keeps_said.chars().count() > KEEPS_MOST {
-        let cut: String = keeps_said.chars().take(KEEPS_MOST - CUT.len()).collect();
-        (format!("{cut}{CUT}"), Some(keeps_said))
-    } else {
-        (keeps_said, None)
-    };
+    // **The loop's room**, never drawn: right of the gate to the pieces
+    // right of it, wherever an operator moved either.
+    let room_x = fx.gate.x + fx.gate.w;
+    let room_right = fx.spu.x.min(fx.tee.x).min(fx.state.x).max(room_x + 1);
     let tee = Tee {
         at: fx.tee.clone(),
         label_y: fx.tee.mid_y() + 5,
-        seam: state_seam.clone(),
-        line: tee_line.clone(),
-        keeps,
-        whole,
-        keeps_x: fx.tee.x,
-        keeps_y: fx.tee.y + fx.tee.h + 48,
     };
     let (sx, state_top) = (fx.state.x, fx.state.y);
-    let cx = fx.state.mid_x();
     let state_bottom = state_top + 56;
     let state = Cylinder {
         at: fx.state.clone(),
         body: format!("M{sx} {state_top} v44 a50 12 0 0 0 100 0 v-44 a50 12 0 0 0 -100 0 z"),
         rim: format!("M{sx} {state_top} a50 12 0 0 0 100 0"),
-        cx,
+        cx: fx.state.mid_x(),
         label_y: state_top + 30,
+        elected: fx.store_elected,
     };
     let foot = at.foot;
-    // **The stored prompt at load** goes from the state member to the
-    // front through the tee and the harness, on state's seam, its words
-    // beside the member.
-    let prompt = Line {
-        d: format!("{state_seam} {tee_line}"),
-        words: "at load: the stored prompt to the front",
-        x: sx + 108,
-        y: fx.state.y + 32,
-        anchor: "start",
-    };
-    let right_edge = fx
-        .boxes()
-        .iter()
-        .map(|r| r.x + r.w)
-        .chain([
-            prompt.x + width_of(prompt.words),
-            tee.keeps_x + width_of(&tee.keeps),
-        ])
-        .max()
-        .unwrap_or(0)
-        + 24;
+    let right_edge = fx.boxes().iter().map(|r| r.x + r.w).max().unwrap_or(0) + 24;
     let hw = symbol_w / 2;
     let mid = x0 + line_w / 2;
-    // **The lane** stands past everything the platform draws on the right.
+    // **The lane** stands past every piece on the right.
     let lane_x = right_edge + 32 + hw;
     let lane = (lane_n > 0).then(|| Lane {
         at: Rect {
@@ -1649,60 +1596,30 @@ pub fn lay_out_with(
         Made::Text => Some(&SAVED_AS_TEXT[..]),
         Made::Unsaved => Some(&NONE_SAVED[..]),
     };
-    // **The board's words**: under the board's foot, centred in the frame,
-    // whose width holds them where the line between the parts does not.
+    // **The board's words**: under the board's foot, centred in the loop's
+    // room right of the gate.
     let words: Vec<Words> = said
         .map(|lines| {
             lines
                 .iter()
                 .enumerate()
                 .map(|(i, text)| Words {
-                    x: (frame_x + frame_right) / 2,
+                    x: (room_x + room_right) / 2,
                     y: foot + WORDS_UNDER + i as i32 * 18,
                     text,
                 })
                 .collect()
         })
         .unwrap_or_default();
-    // **What a placed row's words keep clear of**: the platform's boxes,
-    // the state's, and the words the board draws of its own.
-    let mut obstacles = vec![
-        gate.at.clone(),
-        harness.at.clone(),
-        spu.at.clone(),
-        tee.at.clone(),
-        Rect {
-            x: cx - 50,
-            y: state_top - 12,
-            w: 100,
-            h: state_bottom - state_top + 24,
-        },
-    ];
-    for l in [&prompt, &gate_seam] {
-        obstacles.push(words_box(l.x, l.y, l.words, l.anchor));
-    }
-    obstacles.push(words_box(tee.keeps_x, tee.keeps_y, &tee.keeps, "start"));
-    // **Where an unplaced row's legs meet the gate and the harness**: their
-    // facing sides at the row's height, held inside each (child 8, so a
-    // moved fixture keeps its lines).
-    // **The side facing the row** (CodeRabbit on #370): the gate's right
-    // and the harness's left where the row stands between them, as by
-    // default, and the other side where an operator moved one past it.
-    let gate_side = |mid: i32| {
-        if mid >= fx.gate.mid_x() {
-            fx.gate.x + fx.gate.w
-        } else {
-            fx.gate.x
-        }
-    };
-    let harness_side = |mid: i32| {
-        if mid <= fx.harness.mid_x() {
-            fx.harness.x
-        } else {
-            fx.harness.x + fx.harness.w
-        }
-    };
-    let held = |r: &Rect, y: i32| y.clamp(r.y, r.y + r.h);
+    // **What a placed row's words keep clear of**: the fixed pieces' boxes,
+    // state's, and the words the board draws of its own.
+    let mut obstacles: Vec<Rect> = fx.boxes().into_iter().cloned().collect();
+    obstacles.push(Rect {
+        x: state.cx - 50,
+        y: state_top - 12,
+        w: 100,
+        h: state_bottom - state_top + 24,
+    });
     for w in &words {
         obstacles.push(words_box(w.x, w.y, w.text, "middle"));
     }
@@ -1712,91 +1629,43 @@ pub fn lay_out_with(
             let sketch = o.sha256.is_none();
             let (mid, y, placed) = centre(o);
             let is_selected = selected == Some(o.id);
-            // **Its legs**: placed, a line from each end it declares that the
-            // board draws, to its symbol and on; unplaced, the line between
-            // the gate and the decoder alone, toward its `to`, as before.
-            let (spans, leg_in, leg_out, hit) = if placed {
-                let from = anchor(o.from, o.name, (mid, y));
-                let to = anchor(o.to, o.name, (mid, y));
-                match (from, to) {
-                    (Some(a), Some(b)) => {
-                        let (p, q) = (edge((mid, y), a), edge((mid, y), b));
-                        (
-                            true,
-                            format!("M{} {} L{} {}", a.0, a.1, p.0, p.1),
-                            format!("M{} {} L{} {}", q.0, q.1, b.0, b.1),
-                            format!("M{} {y} H{}", mid - hw, mid + hw),
-                        )
-                    }
-                    _ => (
-                        false,
-                        String::new(),
-                        String::new(),
-                        format!("M{} {y} H{}", mid - hw, mid + hw),
-                    ),
-                }
-            } else if o.lane.is_some() || o.from.is_empty() || o.to.is_empty() {
-                // **In the lane** no step's line is drawn: its ends are said
-                // in words alone. **A step with an end left empty** (the
-                // Planner's headless drive of 2026-12-08) draws no card's
-                // line either: its wires draw its connections.
-                (
-                    false,
-                    String::new(),
-                    String::new(),
-                    format!("M{} {y} H{}", mid - hw, mid + hw),
-                )
-            } else {
-                let leftward = o.to == "gate";
-                let spans = matches!((o.from, o.to), ("gate", "decoder") | ("decoder", "gate"));
-                let at_gate = (gate_side(mid), held(&fx.gate, y));
-                let at_harness = (harness_side(mid), held(&fx.harness, y));
-                let (start, end) = if leftward {
-                    (at_harness, at_gate)
-                } else {
-                    (at_gate, at_harness)
-                };
-                let (near, far) = if leftward {
-                    (mid + hw, mid - hw)
-                } else {
-                    (mid - hw, mid + hw)
-                };
-                let leg_in = if start.1 == y {
-                    format!("M{} {y} H{near}", start.0)
-                } else {
-                    format!("M{} {} L{near} {y}", start.0, start.1)
-                };
-                let leg_out = if end.1 == y {
-                    format!("M{far} {y} H{}", end.0)
-                } else {
-                    format!("M{far} {y} L{} {}", end.0, end.1)
-                };
-                (
-                    spans,
-                    leg_in,
-                    leg_out,
-                    if spans {
-                        format!("M{} {y} H{}", start.0, end.0)
+            // **Its legs** (the board as the harness): a line from each end
+            // its card declares that the board bears, the gate's facing side,
+            // the decoder's port, state or another row, to its symbol and
+            // on; an end naming the harness, or anything the board does not
+            // draw, draws no leg, its ends said in words. **In the lane**,
+            // and **with an end left empty** (the Planner's headless drive of
+            // 2026-12-08), no card's line is drawn: its wires draw its
+            // connections.
+            // **Its link's area**: the symbol's width, or, on its own row,
+            // the line from one end to the other. **On its own row** a leg
+            // meets the gate at the row's height, held inside it, as before.
+            let mut hit = format!("M{} {y} H{}", mid - hw, mid + hw);
+            let at = |end: &str| {
+                anchor(end, o.name, (mid, y)).map(|(x, at_y)| {
+                    if !placed && end == "gate" {
+                        (x, y.clamp(fx.gate.y, fx.gate.y + fx.gate.h))
                     } else {
-                        format!("M{} {y} H{}", mid - hw, mid + hw)
-                    },
-                )
+                        (x, at_y)
+                    }
+                })
             };
-            // **A step that writes state draws its line to the tee**, never
-            // straight to state (child 8): a placed step's leg to `state`
-            // already ends there; every other one writing state, out of the
-            // lane, takes a line of its own from its symbol's edge.
-            let leg_at_tee = placed
-                && spans
-                && [o.from, o.to]
-                    .iter()
-                    .any(|e| matches!(*e, "state" | "tee" | "trace"));
-            let tee_kept = (o.writes && o.lane.is_none()).then(|| {
-                let t = fx.anchor("tee", (mid, y)).unwrap_or((mid, y));
-                let p = edge((mid, y), t);
-                format!("M{} {} L{} {}", p.0, p.1, t.0, t.1)
-            });
-            let to_tee = tee_kept.clone().filter(|_| !leg_at_tee);
+            let ends = (o.lane.is_none() && !o.from.is_empty() && !o.to.is_empty())
+                .then(|| (at(o.from), at(o.to)));
+            let (spans, leg_in, leg_out) = match ends {
+                Some((Some(a), Some(b))) => {
+                    let (p, q) = (edge((mid, y), a), edge((mid, y), b));
+                    if !placed {
+                        hit = format!("M{} {y} H{}", a.0, b.0);
+                    }
+                    (
+                        true,
+                        format!("M{} {} L{} {}", a.0, a.1, p.0, p.1),
+                        format!("M{} {} L{} {}", q.0, q.1, b.0, b.1),
+                    )
+                }
+                _ => (false, String::new(), String::new()),
+            };
             let points = symbol_points(o.symbol, mid, y, hw);
             let mut class = "object".to_owned();
             if sketch {
@@ -1925,39 +1794,26 @@ pub fn lay_out_with(
                 state_y: state_at.1,
                 hold,
                 hold_cx: state_at.0 - width_of(state) / 2 - 10,
-                to_tee,
-                tee_kept,
                 decision: o.symbol == Symbol::Decision,
             }
         })
         .collect::<Vec<Drawn>>();
-    // **The frame holds its words, and the gate and the harness** wherever
-    // an operator moved them (child 8).
-    // **And every row placed within its width** (CodeRabbit on #370): its
-    // symbol and the words above and under it, with a margin, so a drop
-    // inside the frame stands inside it.
+    // **The loop's room**, its top over every row placed in it and its
+    // foot under them, as the frame's was.
     let inside: Vec<&Drawn> = rows_of
         .iter()
         .zip(&objects)
-        .filter(|(r, o)| centre(r).2 && o.cx >= frame_x && o.cx <= frame_right)
+        .filter(|(r, o)| centre(r).2 && o.cx >= room_x && o.cx <= room_right)
         .map(|(_, o)| o)
         .collect();
-    let frame_bottom = words
-        .last()
-        .map_or(foot + 24, |w| w.y + 20)
-        .max(harness.label_y + 16)
-        .max(fx.gate.y + fx.gate.h + 16)
-        .max(
-            inside
-                .iter()
-                .map(|o| (o.cy + 14).max(o.hash_y).max(o.untested_y).max(o.state_y) + 16)
-                .max()
-                .unwrap_or(0),
-        );
-    // **Its words above it too** (CodeRabbit's second pass on #370): where
-    // `clear_of` set its hash, its state or its untested mark above the
-    // symbol, each as drawn, a word standing 10 above its baseline.
-    let frame_top = inside
+    let room_bottom = words.last().map_or(foot + 24, |w| w.y + 20).max(
+        inside
+            .iter()
+            .map(|o| (o.cy + 14).max(o.hash_y).max(o.untested_y).max(o.state_y) + 16)
+            .max()
+            .unwrap_or(0),
+    );
+    let room_top = inside
         .iter()
         .map(|o| {
             let mut top = (o.cy - 14).min(o.ends_y - 10).min(o.hash_y - 10);
@@ -1969,7 +1825,7 @@ pub fn lay_out_with(
             }
             top - 16
         })
-        .fold(frame_top, i32::min);
+        .fold(ROOM_TOP, i32::min);
     // **The drawing holds every placed row**, its words above and under it.
     let width = objects
         .iter()
@@ -1981,14 +1837,20 @@ pub fn lay_out_with(
                 + 24
         })
         .fold(right_edge, i32::max)
-        .max(lane.as_ref().map_or(0, |l| l.at.x + l.at.w + 24));
+        .max(lane.as_ref().map_or(0, |l| l.at.x + l.at.w + 24))
+        .max(
+            words
+                .iter()
+                .map(|w| w.x + width_of(w.text) / 2 + 24)
+                .max()
+                .unwrap_or(0),
+        );
     let height = objects
         .iter()
         .map(|o| (o.cy + 42).max(o.hash_y).max(o.untested_y).max(o.state_y) + 24)
-        .fold(frame_bottom + 24, i32::max)
+        .fold(room_bottom + 24, i32::max)
         .max(lane.as_ref().map_or(0, |l| l.at.y + l.at.h + 24))
-        .max(fx.boxes().iter().map(|r| r.y + r.h + 40).max().unwrap_or(0))
-        .max(tee.keeps_y + 24);
+        .max(fx.boxes().iter().map(|r| r.y + r.h + 40).max().unwrap_or(0));
     // **And its least extents**, past the origin where a row is placed near
     // the top or the left edge: its symbol's half width and height, and its
     // words, each with the margin the far edges take.
@@ -2002,7 +1864,7 @@ pub fn lay_out_with(
                 - 24
         })
         .fold(0, i32::min)
-        // **A fixture moved past the left edge** is held whole with the
+        // **A piece moved past the left edge** is held whole with the
         // margin; the gate at its fixed place stands on the edge as before.
         .min(
             fx.boxes()
@@ -2023,28 +1885,23 @@ pub fn lay_out_with(
         })
         .fold(0, i32::min)
         .min(fx.boxes().iter().map(|r| r.y - 24).min().unwrap_or(0))
-        .min(gate_seam.y - 40);
+        .min(room_top - 24);
     Board {
         min_x,
         min_y,
         width,
         height,
-        frame: Rect {
-            x: frame_x,
-            y: frame_top,
-            w: frame_right - frame_x,
-            h: frame_bottom - frame_top,
+        room: Rect {
+            x: room_x,
+            y: room_top,
+            w: room_right - room_x,
+            h: room_bottom - room_top,
         },
-        frame_label_x: frame_x + 16,
-        frame_label_y: frame_top + 22,
         gate,
-        harness,
         spu,
-        gate_seam,
-        state_seam,
         tee,
         state,
-        prompt,
+        tee_keeps: format!("keeps: {}", platform.keeps),
         foot,
         objects,
         words,
@@ -2063,7 +1920,6 @@ mod tests {
     /// A placed object of the tests: gate to decoder, passed, unassembled.
     fn step<'a>(name: &'a str, symbol: Symbol, against: Against) -> Placed<'a> {
         Placed {
-            writes: false,
             object_id: name,
             name,
             symbol,
@@ -2105,7 +1961,7 @@ mod tests {
         assert!(
             lane.at.x < lone.cx - board.half_w && lone.cx + board.half_w < lane.at.x + lane.at.w
         );
-        assert!(agreed.cx < board.harness.at.x, "on the line");
+        assert!(agreed.cx < board.room.x + board.room.w, "on the line");
         assert_eq!(agreed.cx, other.cx, "both on the line");
         assert!(board.width >= lane.at.x + lane.at.w);
         assert_eq!(
@@ -2144,7 +2000,7 @@ mod tests {
         let board = lay_out(&[old], &[], &[], Made::Assembled, "a model", None, "/p");
         assert!(board.lane.is_none(), "an assembled object is no lane's");
         let o = &board.objects[0];
-        assert!(o.cx < board.harness.at.x, "on the line");
+        assert!(o.cx < board.room.x + board.room.w, "on the line");
         assert!(o.hold && o.state == CODE_NO_STEP_DREW);
         assert!(o.ends.starts_with("1."), "numbered: {}", o.ends);
     }
@@ -2159,7 +2015,6 @@ mod tests {
     #[test]
     fn a_step_with_no_ends_draws_no_cards_line() {
         let bare = Sketched {
-            writes: false,
             sketch_id: "dr-1",
             name: "check_room",
             symbol: Symbol::Decision,
@@ -2168,7 +2023,6 @@ mod tests {
             no_asks: true,
         };
         let full = Sketched {
-            writes: false,
             sketch_id: "dr-2",
             name: "keep_note",
             from: "gate",
@@ -2264,7 +2118,6 @@ mod tests {
     #[test]
     fn a_row_placed_at_the_edge_is_held_whole_in_the_drawing() {
         let objects = vec![Placed {
-            writes: false,
             object_id: "ob-1",
             name: "put_turn",
             symbol: Symbol::Process,
@@ -2337,7 +2190,6 @@ mod tests {
     fn a_placed_row_is_drawn_at_its_place_with_its_lines() {
         let objects = vec![
             Placed {
-                writes: false,
                 object_id: "ob-1",
                 name: "put_turn",
                 symbol: Symbol::Process,
@@ -2349,7 +2201,6 @@ mod tests {
                 against: Against::Coded,
             },
             Placed {
-                writes: false,
                 object_id: "ob-2",
                 name: "check_room",
                 symbol: Symbol::Decision,
@@ -2405,7 +2256,6 @@ mod tests {
     fn a_drawn_card_takes_its_row_after_the_objects() {
         let objects = vec![placed("ob-1", "put_turn", "decoder", true)];
         let sketches = vec![Sketched {
-            writes: false,
             sketch_id: "dr-1",
             name: "check_room",
             symbol: Symbol::Decision,
@@ -2463,22 +2313,21 @@ mod tests {
 
     /// **The board's words meet nothing it draws** (the Planner's browser
     /// check of 2026-12-04, where "No loop is saved for this agent" started
-    /// inside the gate's box and ran into the decoder's): where no assembly
-    /// made the head, each line of the board's words stands under the
-    /// board's foot (the state member and the harness's name; the trace's
-    /// line before child 8) and inside the frame, and its box meets neither
-    /// the gate's box, the harness's, the SPU's, the tee's, the state's, a
-    /// line's words, what the tee keeps, nor a drawn card's symbol or words,
-    /// by the layout's own coordinates.
+    /// inside the gate's box and ran into the decoder's; the board as the
+    /// harness): where no assembly made the head, each line of the board's
+    /// words stands in the loop's room right of the gate, under the rows and
+    /// state, and its box meets neither the gate's box, the SPU's, a port's,
+    /// the tee's, state's, nor a drawn card's symbol or words, by the
+    /// layout's own coordinates.
     ///
-    /// Perturbation: draw the words in the first row between the parts, as
-    /// before, and the first line's box meets the harness's.
+    /// Perturbation: centre the words on the whole board, the SPU's
+    /// included, rather than the loop's room, and the lines stand right of
+    /// the room, under the SPU.
     #[test]
     fn the_boards_words_meet_nothing_it_draws() {
         let sketches = [Sketched {
-            writes: false,
             sketch_id: "dr-1",
-            name: "check_room",
+            name: "keep_note",
             symbol: Symbol::Decision,
             from: "gate",
             to: "state",
@@ -2504,23 +2353,13 @@ mod tests {
             };
             let mut drawn = vec![
                 ("the gate", board.gate.at.clone()),
-                ("the harness", board.harness.at.clone()),
                 ("the SPU", board.spu.at.clone()),
                 ("the state", state),
+                ("the tee", board.tee.at.clone()),
             ];
-            drawn.push(("the tee", board.tee.at.clone()));
-            for l in [&board.prompt, &board.gate_seam] {
-                drawn.push((l.words, words_box(l.x, l.y, l.words, l.anchor)));
+            for c in &board.spu.ports {
+                drawn.push(("a port", c.at.clone()));
             }
-            drawn.push((
-                "what the tee keeps",
-                words_box(
-                    board.tee.keeps_x,
-                    board.tee.keeps_y,
-                    &board.tee.keeps,
-                    "start",
-                ),
-            ));
             for o in &board.objects {
                 drawn.push((
                     "a card's symbol",
@@ -2541,40 +2380,47 @@ mod tests {
                 ));
             }
             let foot = board.state.at.y + board.state.at.h + 12;
-            let frame = &board.frame;
+            let room = &board.room;
+            let rows_under = board
+                .objects
+                .iter()
+                .map(|o| o.hash_y.max(o.state_y))
+                .max()
+                .unwrap_or(0);
             for w in &board.words {
                 let at = words_box(w.x, w.y, w.text, "middle");
                 for (what, r) in &drawn {
                     assert!(!overlaps(&at, r), "{made:?}: {:?} meets {what}", w.text);
                 }
                 assert!(
-                    at.y > foot && at.y > board.harness.label_y,
-                    "{made:?}: {:?} under the board's foot",
+                    at.y > foot && at.y > rows_under,
+                    "{made:?}: {:?} under the rows and state",
                     w.text
                 );
                 assert!(
-                    at.x >= frame.x
-                        && at.x + at.w <= frame.x + frame.w
-                        && at.y + at.h <= frame.y + frame.h,
-                    "{made:?}: {:?} inside the frame",
+                    at.x >= board.gate.at.x + board.gate.at.w
+                        && at.x + at.w <= board.spu.at.x
+                        && at.x >= room.x
+                        && at.x + at.w <= room.x + room.w
+                        && at.y + at.h <= room.y + room.h,
+                    "{made:?}: {:?} in the loop's room right of the gate, {at:?} in {room:?}",
                     w.text
                 );
             }
         }
     }
 
-    /// **A placed row's words stand clear of the parts** (the Planner's
-    /// browser check of 2026-12-04): a card placed beside the harness has
-    /// its ends' words moved off the harness's band, and one placed over
-    /// the prompt's words has its hash moved off them, where under its
-    /// symbol they would have met.
+    /// **A placed row's words stand clear of the fixed pieces** (the
+    /// Planner's browser check of 2026-12-04; the board as the harness): a
+    /// card placed beside the SPU has its ends' words moved off the SPU's
+    /// box, and one placed over the board's own words has its hash moved
+    /// off them, where under its symbol they would have met.
     ///
     /// Perturbation: draw a placed row's words at its centre as before,
-    /// and its ends cross the harness's band.
+    /// and its ends cross the SPU's box.
     #[test]
     fn a_placed_rows_words_stand_clear_of_the_parts() {
         let cards = [Sketched {
-            writes: false,
             sketch_id: "dr-1",
             name: "keep_note",
             symbol: Symbol::Decision,
@@ -2583,18 +2429,18 @@ mod tests {
             no_asks: false,
         }];
         let bare = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
-        let decoder = bare.harness.at.clone();
-        let p = &bare.prompt;
-        let prompt = words_box(p.x, p.y, p.words, p.anchor);
-        let beside = (decoder.x - 30, decoder.y + 40);
-        let over = (prompt.x + prompt.w / 2, prompt.y - 20);
+        let spu = bare.spu.at.clone();
+        let said = &bare.words[0];
+        let own = words_box(said.x, said.y, said.text, "middle");
+        let beside = (spu.x - 30, spu.y + 40);
+        let over = (said.x, said.y - 20);
         assert!(overlaps(
             &words_box(beside.0, beside.1 - 20, "gate to decoder", "middle"),
-            &decoder
+            &spu
         ));
         assert!(overlaps(
             &words_box(over.0, over.1 + 28, DRAWN_NO_CODE, "middle"),
-            &prompt
+            &own
         ));
         for (x, y) in [beside, over] {
             let places = [("keep_note", x, y)];
@@ -2603,8 +2449,16 @@ mod tests {
             assert_eq!((o.cx, o.cy), (x, y));
             let ends = words_box(o.ends_x, o.ends_y, &o.ends, "middle");
             let hash = words_box(o.hash_x, o.hash_y, &o.hash, "middle");
+            let said = &board.words[0];
+            let own = words_box(said.x, said.y, said.text, "middle");
             for words in [&ends, &hash] {
-                for part in [&board.harness.at, &board.spu.at, &board.gate.at, &prompt] {
+                for part in [
+                    &board.spu.at,
+                    &board.gate.at,
+                    &board.state.at,
+                    &board.tee.at,
+                    &own,
+                ] {
                     assert!(
                         !overlaps(words, part),
                         "{words:?} meets {part:?}, the card at {x},{y}"
@@ -2628,7 +2482,6 @@ mod tests {
     #[test]
     fn a_free_row_stands_clear_of_a_placed_cards_line() {
         let card = |name| Sketched {
-            writes: false,
             sketch_id: "dr-1",
             name,
             symbol: Symbol::Decision,
@@ -2668,7 +2521,6 @@ mod tests {
         // trace's line, which such a line once ran to, is gone since child
         // 8): no row is clear.
         let c = Sketched {
-            writes: false,
             to: "far_down",
             ..card("check_room")
         };
@@ -2680,7 +2532,6 @@ mod tests {
 
     fn placed<'a>(id: &'a str, name: &'a str, to: &'a str, passed: bool) -> Placed<'a> {
         Placed {
-            writes: false,
             object_id: id,
             name,
             symbol: Symbol::Process,
@@ -2710,7 +2561,6 @@ mod tests {
     fn a_wire_runs_from_end_to_end_and_rules_its_steps() {
         let cards = [
             Sketched {
-                writes: false,
                 sketch_id: "dr-1",
                 name: "check_room",
                 symbol: Symbol::Decision,
@@ -2719,7 +2569,6 @@ mod tests {
                 no_asks: false,
             },
             Sketched {
-                writes: false,
                 sketch_id: "dr-2",
                 name: "put_turn",
                 symbol: Symbol::Process,
@@ -2728,7 +2577,6 @@ mod tests {
                 no_asks: false,
             },
             Sketched {
-                writes: false,
                 sketch_id: "dr-3",
                 name: "keep_note",
                 symbol: Symbol::Process,
@@ -2826,67 +2674,275 @@ mod tests {
         }
     }
 
-    /// **The platform is drawn as WeaverAgent builds it** (walk 2 of the
-    /// look, 2026-12-07; Spec 6.3): the gate's seam runs to the harness and
-    /// stops there; each connector's line and the state member's run from
-    /// the harness's band, so every organ and member meets the harness
-    /// alone and no line joins the gate and the SPU; the SPU shows its four
-    /// connectors in WeaverAgent's order, STE100 dashed with no line, since
-    /// nothing launches it; and the loop's frame ends at the harness.
-    ///
-    /// Perturbations: run the gate's seam on to the SPU, and it fails; give
-    /// STE100 a line, and it fails.
-    #[test]
-    fn the_platform_is_drawn_as_weaveragent_builds_it() {
-        let board = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
-        let band = &board.harness.at;
-        let band_right = band.x + band.w;
-        let ends = |d: &str| -> i32 {
-            d.rsplit(['H', 'V', 'L'])
-                .next()
-                .and_then(|t| t.split_whitespace().next())
-                .and_then(|t| t.parse().ok())
-                .unwrap_or(i32::MIN)
-        };
-        assert!(
-            board
-                .gate_seam
-                .d
-                .contains(&format!("H{}", board.harness.cx)),
-            "{}: the gate's seam reaches the harness",
-            board.gate_seam.d
-        );
-        assert!(
-            !board.gate_seam.d.contains(&format!("H{}", board.spu.at.x))
-                && !board.gate_seam.d.contains(&format!("H{}", board.spu.cx)),
-            "{}: and never the SPU",
-            board.gate_seam.d
-        );
-        let words: Vec<&str> = board.spu.connectors.iter().map(|c| c.part).collect();
-        assert_eq!(words, ["residency", "decoder", "classify", "ste100"]);
-        for c in &board.spu.connectors {
-            if c.part == "ste100" {
-                assert!(
-                    c.dormant && c.line.is_none(),
-                    "STE100 is built, not launched"
-                );
-                assert!(c.words.contains("not launched"));
-                continue;
-            }
-            let d = c
-                .line
-                .as_deref()
-                .expect("a launched connector meets the harness");
-            assert!(d.starts_with(&format!("M{band_right} ")), "{d}");
-            assert_eq!(ends(d), c.at.x, "{d}");
+    /// A declaration's pieces for the board's tests: `decoders` with their
+    /// adapters, and whether a store is elected.
+    fn declared(decoders: &[(&str, Option<&str>)], store_elected: bool) -> Declared {
+        Declared {
+            decoders: decoders
+                .iter()
+                .map(|(d, a)| ((*d).to_owned(), a.map(str::to_owned)))
+                .collect(),
+            adapters: decoders
+                .iter()
+                .filter_map(|(_, a)| a.map(str::to_owned))
+                .collect(),
+            store_elected,
         }
-        assert!(
-            board.state_seam.starts_with(&format!("M{band_right} ")),
-            "{}",
-            board.state_seam
+    }
+
+    /// The board for `cards` under a declaration's pieces.
+    fn under<'a>(
+        cards: &[Sketched<'a>],
+        places: &[(&str, i32, i32)],
+        moved: &[(&str, i32, i32)],
+        declared: &Declared,
+    ) -> Board {
+        let platform = Platform {
+            fixtures: moved,
+            keeps: "every kind",
+            declared: Some(declared),
+        };
+        lay_out_with(
+            &[],
+            cards,
+            places,
+            &platform,
+            Made::Unsaved,
+            "a model",
+            None,
+            "/p",
+        )
+    }
+
+    /// **The board stands for the harness** (the operator's walk 3 of
+    /// 2026-12-08; Spec 6.3): the fixed pieces are the gate, the SPU, the
+    /// tee and state, and nothing else; a card's end draws a leg where the
+    /// board bears it, the gate's facing side, the decoder's port or state
+    /// (for `state`, `tee` or `trace`), and an end naming the harness, or a
+    /// dashed port, draws no leg and is said in words. **A piece the
+    /// declaration does not elect**, state where the store is `none`, is
+    /// drawn not elected and offers no end: a card ending at it draws no
+    /// leg.
+    ///
+    /// Perturbations: anchor an end at state whether or not a store is
+    /// elected, and the card ending at state not elected draws its legs;
+    /// anchor `harness` at the SPU's side, and the card naming the harness
+    /// draws its legs.
+    #[test]
+    fn the_board_stands_for_the_harness() {
+        let cards = [
+            drawn("call_model", "gate", "decoder"),
+            drawn("keep_note", "gate", "state"),
+            drawn("old_card", "gate", "trace"),
+            drawn("ask_harness", "gate", "harness"),
+            drawn("check_style", "gate", "ste100"),
+        ];
+        let words = ["gate", "spu", "tee", "state"];
+        let board = under(&cards, &[], &[], &declared(&[("m.gguf", None)], true));
+        for w in words {
+            assert!(board.fixture_centre(w).is_some(), "{w} is a fixed piece");
+        }
+        for w in [
+            "harness",
+            "residency",
+            "decoder",
+            "classify",
+            "ste100",
+            "adapter",
+        ] {
+            assert_eq!(board.fixture_centre(w), None, "{w} is no fixed piece");
+        }
+        assert!(board.state.elected);
+        let by = |b: &Board, name: &str| b.objects.iter().find(|o| o.name == name).unwrap().clone();
+        let decoder = &board.spu.ports[0].at;
+        let call = by(&board, "call_model");
+        assert!(call.spans);
+        assert_eq!(
+            first_point(&call.leg_in).0,
+            board.gate.at.x + board.gate.at.w
         );
-        assert_eq!(board.frame.x + board.frame.w, board.harness.cx);
-        assert!(board.spu.at.x > band_right && board.width >= board.spu.at.x + board.spu.at.w);
+        assert!(
+            on_edge(last_point(&call.leg_out), decoder),
+            "{}",
+            call.leg_out
+        );
+        for name in ["keep_note", "old_card"] {
+            let o = by(&board, name);
+            assert!(o.spans, "{name}");
+            assert!(
+                on_edge(last_point(&o.leg_out), &board.state.at),
+                "{name}: {}",
+                o.leg_out
+            );
+        }
+        for name in ["ask_harness", "check_style"] {
+            let o = by(&board, name);
+            assert!(
+                !o.spans && o.leg_in.is_empty() && o.leg_out.is_empty(),
+                "{name}"
+            );
+            assert!(
+                o.ends.contains("gate to"),
+                "{name}: said in words: {}",
+                o.ends
+            );
+        }
+        let none = under(&cards, &[], &[], &declared(&[("m.gguf", None)], false));
+        assert!(!none.state.elected, "state not elected");
+        let keep = by(&none, "keep_note");
+        assert!(
+            !keep.spans && keep.leg_out.is_empty(),
+            "state offers no end"
+        );
+        assert!(
+            by(&none, "call_model").spans,
+            "the decoder's port still does"
+        );
+    }
+
+    /// **The fixed pieces are drawn from the declaration** (Spec 6.3): its
+    /// decoders and their adapters read from the document saved under the
+    /// agent's name, a declared classifier drawing no port, and the store
+    /// elected unless it is `none`; with no declaration read, the decoder
+    /// the record names.
+    ///
+    /// Perturbation: read every model as a decoder, and the classifier
+    /// takes a decoder's port.
+    #[test]
+    fn the_fixed_pieces_are_drawn_from_the_declaration() {
+        let body = |store: &str| {
+            serde_json::json!({
+                "name": "sample",
+                "boxes": [{
+                    "models": [
+                        {"function": "decoder", "artifact": "dec.gguf", "format": "gguf",
+                         "adapter": {
+                            "artifact": "style.gguf",
+                            "sha256": "0123456789abcdef".repeat(4),
+                            "base_blake3": "f".repeat(64),
+                            "scale": 0.5,
+                         }},
+                        {"function": "classifier", "artifact": "cls.gguf", "format": "gguf"},
+                    ],
+                    "gpu": {"card": "card-0"},
+                }],
+                "sampler": {
+                    "temperature": 0.7,
+                    "top_k": 40,
+                    "top_p": 0.95,
+                    "seed": 1,
+                    "repetition_penalty": 1.1,
+                    "repetition_window": 64,
+                    "max_tokens_per_turn": 512,
+                    "context_capacity": 4096,
+                },
+                "store": store,
+                "gate": {"tools": []},
+                "prompt": null,
+                "turn_context": "continuous",
+                "residual_readout_election": false,
+                "surprisal_election": false,
+            })
+        };
+        let read = |store: &str| -> Option<Declared> {
+            let saved = crate::store::declarations::Saved {
+                declaration_id: 1,
+                de: "de-0000000000000001".to_owned(),
+                name: "sample".to_owned(),
+                body: body(store),
+                corpus_commit: String::new(),
+                parent: None,
+                root: "de-0000000000000001".to_owned(),
+                root_id: 1,
+                version: 1,
+                saved_at: chrono::Utc::now(),
+                what_moved: Vec::new(),
+                the_one_thing: None,
+                author: None,
+                head: true,
+            };
+            Declared::of(&Ok(Some(saved)))
+        };
+        let Some(d) = read("sqlite") else {
+            panic!("the sample declaration reads");
+        };
+        assert_eq!(
+            d.decoders,
+            vec![("dec.gguf".to_owned(), Some("style.gguf".to_owned()))]
+        );
+        assert_eq!(d.adapters, vec!["style.gguf".to_owned()]);
+        assert!(d.store_elected);
+        assert!(!read("none").expect("reads").store_elected);
+        assert_eq!(Declared::of(&Ok(None)), None);
+        let reported = lay_out(&[], &[], &[], Made::Unsaved, "rec.gguf", None, "/p");
+        assert_eq!(reported.spu.ports[0].words, "decoder: rec.gguf");
+        assert!(reported.state.elected);
+    }
+
+    /// **The SPU's ports are drawn as WeaverAgent's contracts allow** (Spec
+    /// 6.3's table): a solid port for each declared decoder, named by its
+    /// artifact with the load's adapter named on it, the one a `decoder`
+    /// end meets; a dashed port, "not callable yet", for each declared
+    /// adapter and for STE100, each taking no end; the ports in that order
+    /// inside the SPU's box, the box growing with them, each port's words
+    /// held inside it, cut with the whole in its title.
+    ///
+    /// Perturbations: draw STE100's port solid, and it fails; give each
+    /// adapter a solid port, and it fails.
+    #[test]
+    fn the_spus_ports_are_drawn_as_the_contracts_allow() {
+        let long = format!("{}.gguf", "l".repeat(80));
+        let d = declared(&[("dec.gguf", Some("style.gguf")), (&long, None)], true);
+        let board = under(&[drawn("call_model", "gate", "decoder")], &[], &[], &d);
+        let ports = &board.spu.ports;
+        let said: Vec<(&str, bool)> = ports.iter().map(|p| (p.part, p.dashed)).collect();
+        assert_eq!(
+            said,
+            [
+                ("decoder", false),
+                ("decoder", false),
+                ("adapter", true),
+                ("ste100", true)
+            ]
+        );
+        assert_eq!(ports[0].words, "decoder: dec.gguf, with style.gguf");
+        assert_eq!(
+            ports[2].words,
+            format!("adapter style.gguf: {NOT_CALLABLE_YET}")
+        );
+        assert_eq!(ports[3].words, format!("STE100: {NOT_CALLABLE_YET}"));
+        assert!(ports[1].words.ends_with(CUT), "{}", ports[1].words);
+        assert_eq!(
+            ports[1].whole.as_deref(),
+            Some(&format!("decoder: {long}")[..])
+        );
+        let spu = &board.spu.at;
+        assert_eq!(spu.h, spu_h(4));
+        for p in ports {
+            assert!(
+                p.at.x >= spu.x
+                    && p.at.x + p.at.w <= spu.x + spu.w
+                    && p.at.y >= spu.y
+                    && p.at.y + p.at.h <= spu.y + spu.h,
+                "{} inside the SPU",
+                p.part
+            );
+            let words = words_box(p.words_x, p.words_y, &p.words, "start");
+            assert!(
+                words.x + words.w <= p.at.x + p.at.w,
+                "{}: {words:?}",
+                p.words
+            );
+        }
+        let call = &board.objects[0];
+        assert!(
+            on_edge(last_point(&call.leg_out), &ports[0].at),
+            "{}",
+            call.leg_out
+        );
+        let bare = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
+        let said: Vec<(&str, bool)> = bare.spu.ports.iter().map(|p| (p.part, p.dashed)).collect();
+        assert_eq!(said, [("decoder", false), ("ste100", true)]);
     }
 
     /// **The SPU's box holds the model's name under it** (the Planner's
@@ -3004,10 +3060,14 @@ mod tests {
         assert!(board.objects[1].aria.ends_with("its test not passed"));
     }
 
-    /// **A head saved as text draws the frame, the parts and its line**,
-    /// and no object, whatever objects the agent has.
+    /// **A head saved as text draws the fixed pieces and its line**, and
+    /// no object, whatever objects the agent has; **an empty board draws
+    /// the fixed pieces and nothing else** (the operator's ruling of
+    /// 2026-12-08), saying how to build the first loop in the loop's room.
+    ///
+    /// Perturbation: draw a text head's objects, and it fails.
     #[test]
-    fn a_text_head_draws_no_object_and_its_line() {
+    fn a_text_head_draws_its_line() {
         let objects = [placed("ob-0000000000000001", "seat", "decoder", true)];
         let board = lay_out(&objects, &[], &[], Made::Text, "a model", None, "/p");
         assert!(board.objects.is_empty());
@@ -3015,16 +3075,17 @@ mod tests {
             board.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             SAVED_AS_TEXT
         );
+        assert!(!board.spu.ports.is_empty() && board.state.elected);
         let none = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
         assert_eq!(
             none.words.iter().map(|w| w.text).collect::<Vec<_>>(),
             NONE_SAVED
         );
+        assert!(none.objects.is_empty() && none.wires.is_empty() && none.lane.is_none());
     }
 
-    /// A drawn card of the child 8 tests: from `from` to `to`, writing
-    /// state where `writes`.
-    fn drawn<'a>(name: &'a str, from: &'a str, to: &'a str, writes: bool) -> Sketched<'a> {
+    /// A drawn card of the child 8 tests: from `from` to `to`.
+    fn drawn<'a>(name: &'a str, from: &'a str, to: &'a str) -> Sketched<'a> {
         Sketched {
             sketch_id: name,
             name,
@@ -3032,7 +3093,6 @@ mod tests {
             from,
             to,
             no_asks: false,
-            writes,
         }
     }
 
@@ -3070,24 +3130,25 @@ mod tests {
             && (r.y..=r.y + r.h).contains(&p.1)
     }
 
-    /// **A fixture's stored place moves it, and its lines follow** (child 8
-    /// of the board as the agent's business process): the harness, the
-    /// SPU, the tee and the state member each stand centred at a stored
-    /// place; the gate's seam runs over to the harness's centre, each
-    /// launched connector's seam from the harness's side facing it to the
-    /// connector's side, the tee's seam from the harness to the tee and its
-    /// line on to the state member, a placed step's leg to the harness at
-    /// the harness's side, and the frame ends at the harness. A fixture
-    /// with no stored place stays at its fixed place, and a moved connector
-    /// stands alone while the others keep to the SPU.
+    /// **A fixed piece's stored place moves it, and the lines to it
+    /// follow** (child 8 of the board as the agent's business process; the
+    /// board as the harness): the SPU, the tee and state each stand centred
+    /// at a stored place, the SPU's ports with it; a placed step's leg to
+    /// the decoder meets the moved port and its leg to state the moved
+    /// state; a piece with no stored place stays at its fixed place; and a
+    /// place stored before this act for `harness` or `classify` is not
+    /// read.
     ///
-    /// Perturbation: ignore a fixture's stored place, and the harness
+    /// Perturbation: ignore a fixed piece's stored place, and the SPU
     /// stands at its fixed place.
     #[test]
     fn a_fixtures_stored_place_moves_it_and_its_lines_follow() {
         let fixed = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
-        let cards = [drawn("put_turn", "gate", "harness", false)];
-        let places = [("put_turn", 300, 600)];
+        let cards = [
+            drawn("put_turn", "gate", "decoder"),
+            drawn("keep_note", "gate", "state"),
+        ];
+        let places = [("put_turn", 300, 600), ("keep_note", 300, 760)];
         let moved = [
             ("harness", 1400, 300),
             ("spu", 2000, 200),
@@ -3095,189 +3156,110 @@ mod tests {
             ("state", 1900, 900),
             ("classify", 2600, 140),
         ];
-        let platform = Platform {
-            fixtures: &moved,
-            keeps: "every kind",
-        };
-        let board = lay_out_with(
-            &[],
+        let board = under(
             &cards,
             &places,
-            &platform,
-            Made::Unsaved,
-            "a model",
-            None,
-            "/p",
+            &moved,
+            &declared(&[("m.gguf", None)], true),
         );
-        let h = &board.harness.at;
-        assert_eq!((h.mid_x(), h.mid_y()), (1400, 300));
-        assert_eq!((h.x, h.w), (1382, HARNESS_W));
-        assert_eq!((board.spu.at.mid_x(), board.spu.at.mid_y()), (2000, 200));
+        let spu = &board.spu.at;
+        assert_eq!((spu.mid_x(), spu.mid_y()), (2000, 200));
         assert_eq!((board.tee.at.mid_x(), board.tee.at.mid_y()), (1700, 700));
         assert_eq!(
             (board.state.at.mid_x(), board.state.at.mid_y()),
             (1900, 900)
         );
-        assert_eq!(board.gate.at, fixed.gate.at, "the gate was not moved");
-        // The gate's seam over to the harness.
-        assert!(
-            board
-                .gate_seam
-                .d
-                .ends_with(&format!("H{} V{}", h.mid_x(), h.y)),
-            "{}",
-            board.gate_seam.d
+        assert_eq!(
+            (board.gate.at.x, board.gate.at.y, board.gate.at.w),
+            (fixed.gate.at.x, fixed.gate.at.y, fixed.gate.at.w),
+            "the gate was not moved"
         );
-        // Each launched connector's seam, from the harness to it; classify
-        // moved alone, the others kept to the SPU.
-        for c in &board.spu.connectors {
-            if c.part == "classify" {
-                assert_eq!((c.at.mid_x(), c.at.mid_y()), (2600, 140));
-            } else {
-                assert_eq!(c.at.x, board.spu.at.x + 12, "{} keeps to the SPU", c.part);
-            }
-            let Some(d) = &c.line else {
-                continue;
-            };
-            assert_eq!(first_point(d).0, h.x + h.w, "{d}");
-            assert!(on_edge(last_point(d), &c.at), "{d}");
+        for p in &board.spu.ports {
+            assert_eq!(p.at.x, spu.x + 12, "{} moves with the SPU", p.part);
+            assert!(p.at.y >= spu.y && p.at.y + p.at.h <= spu.y + spu.h);
         }
-        // The tee's seam from the harness, and its line on to state.
+        let by = |name: &str| board.objects.iter().find(|o| o.name == name).unwrap();
+        let call = by("put_turn");
         assert!(
-            on_edge(first_point(&board.tee.seam), h),
+            on_edge(last_point(&call.leg_out), &board.spu.ports[0].at),
             "{}",
-            board.tee.seam
+            call.leg_out
         );
-        assert!(on_edge(last_point(&board.tee.seam), &board.tee.at));
-        assert!(on_edge(first_point(&board.tee.line), &board.tee.at));
-        assert!(on_edge(last_point(&board.tee.line), &board.state.at));
-        // The placed step's leg to the harness meets the harness's side.
-        let step = &board.objects[0];
-        assert!(on_edge(last_point(&step.leg_out), h), "{}", step.leg_out);
-        assert_eq!(board.frame.x + board.frame.w, h.mid_x());
-        // The drawing holds every moved fixture.
-        for r in [h, &board.spu.at, &board.tee.at, &board.state.at] {
+        let keep = by("keep_note");
+        assert!(
+            on_edge(last_point(&keep.leg_out), &board.state.at),
+            "{}",
+            keep.leg_out
+        );
+        for r in [spu, &board.tee.at, &board.state.at] {
             assert!(
                 r.x + r.w <= board.width && r.y + r.h <= board.height,
                 "{r:?}"
             );
         }
+        // **Harness and classify places are not read**: the board draws
+        // nothing at them, and the drawing is the one their absence gives.
+        let without = under(
+            &cards,
+            &places,
+            &moved[1..4],
+            &declared(&[("m.gguf", None)], true),
+        );
+        assert_eq!(board, without);
     }
 
-    /// **The tee stands between the harness and state** (child 8, faithful
-    /// to WeaverAgent's main at 28631568): on the fixed board the tee's box
-    /// stands right of the harness's band and left of the state member, the
-    /// harness's seam ends at it and its one line runs on to the member,
-    /// that line's words saying what it keeps; no part of the board is the
-    /// trace's, and a long election is cut with the whole in its title.
+    /// **The tee is a fixed piece with no port for steps** (the operator's
+    /// walk 3 of 2026-12-08, "the tee is just another component EXCEPT it
+    /// only connects to State"): it stands left of state and joins it by
+    /// no line the board draws; a card's `tee` end is drawn to state, the
+    /// tee taking no step's end; what it keeps is carried in words for the
+    /// tee's one wire to state, which only an operator draws.
     ///
-    /// Perturbation: run state's seam from the harness straight to the
-    /// member, and it fails.
+    /// Perturbation: anchor a `tee` end at the tee's box, and the card's
+    /// leg ends there.
     #[test]
-    fn the_tee_stands_between_the_harness_and_state() {
-        let board = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
-        let (h, t, st) = (&board.harness.at, &board.tee.at, &board.state.at);
-        assert!(h.x + h.w < t.x && t.x + t.w < st.x, "{h:?} {t:?} {st:?}");
-        assert_eq!(board.state_seam, board.tee.seam);
-        assert_eq!(first_point(&board.tee.seam).0, h.x + h.w);
-        assert_eq!(last_point(&board.tee.seam).0, t.x, "{}", board.tee.seam);
-        assert_eq!(first_point(&board.tee.line).0, t.x + t.w);
-        assert_eq!(last_point(&board.tee.line).0, st.x, "{}", board.tee.line);
+    fn the_tee_is_a_fixed_piece_with_no_port_for_steps() {
+        let cards = [drawn("keep_note", "gate", "tee")];
+        let board = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
+        let (t, st) = (&board.tee.at, &board.state.at);
+        assert!(t.x + t.w < st.x, "{t:?} left of {st:?}");
+        let o = &board.objects[0];
+        assert!(o.spans);
+        assert!(on_edge(last_point(&o.leg_out), st), "{}", o.leg_out);
+        assert!(!on_edge(last_point(&o.leg_out), t), "{}", o.leg_out);
         assert_eq!(
-            board.tee.keeps,
+            board.tee_keeps,
             format!("keeps: {}", crate::surfaces::loop_parts::TEE_RULED_DEFAULT)
         );
-        assert_eq!(board.tee.whole, None);
-        let long = "only these kinds: message.user; message.assistant; tool.call (paths a, b)";
-        let platform = Platform {
-            fixtures: &[],
-            keeps: long,
-        };
-        let board = lay_out_with(&[], &[], &[], &platform, Made::Unsaved, "m", None, "/p");
-        assert_eq!(board.tee.keeps.chars().count(), KEEPS_MOST);
-        assert!(board.tee.keeps.ends_with(CUT));
-        assert_eq!(
-            board.tee.whole.as_deref(),
-            Some(&format!("keeps: {long}")[..])
-        );
     }
 
-    /// **A step that writes state draws its line to the tee** (child 8),
-    /// never straight to state: an unplaced step asking `write` takes a
-    /// line from its symbol to the tee's side; a placed step whose card
-    /// ends at `state` draws its leg to the tee's side and no second line;
-    /// a card stored before child 8 naming `trace` is drawn to the tee too;
-    /// a step writing nothing has no line to the tee; no step's line ends at
-    /// the state member.
-    ///
-    /// Perturbation: draw the state end to the state member, and it fails.
-    #[test]
-    fn a_step_writing_state_draws_its_line_to_the_tee() {
-        let cards = [
-            drawn("put_turn", "gate", "decoder", true),
-            drawn("keep_note", "gate", "state", true),
-            drawn("old_card", "gate", "trace", false),
-            drawn("reply", "decoder", "gate", false),
-        ];
-        let places = [("keep_note", 400, 500), ("old_card", 400, 640)];
-        let board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
-        let tee = &board.tee.at;
-        let st = &board.state.at;
-        let by = |name: &str| board.objects.iter().find(|o| o.name == name).unwrap();
-        let line = by("put_turn")
-            .to_tee
-            .as_deref()
-            .expect("a write's line to the tee");
-        assert!(on_edge(last_point(line), tee), "{line}");
-        let keep = by("keep_note");
-        assert!(keep.spans, "its legs drawn");
-        assert!(on_edge(last_point(&keep.leg_out), tee), "{}", keep.leg_out);
-        assert_eq!(keep.to_tee, None, "its leg already ends at the tee");
-        assert!(on_edge(last_point(&by("old_card").leg_out), tee));
-        assert_eq!(by("reply").to_tee, None);
-        for o in &board.objects {
-            for d in [&o.leg_in, &o.leg_out]
-                .into_iter()
-                .chain(o.to_tee.as_ref())
-                .filter(|d| !d.is_empty())
-            {
-                let p = last_point(d);
-                assert!(
-                    !(st.x..=st.x + st.w).contains(&p.0) || !(st.y..=st.y + st.h).contains(&p.1),
-                    "{}: {d} ends at the state member",
-                    o.name
-                );
-            }
-        }
-        assert!(writes_state(["decode", "write"], "gate", "decoder"));
-        assert!(writes_state([], "gate", "state"));
-        assert!(writes_state([], "tee", "gate"));
-        assert!(!writes_state(["decode", "end"], "gate", "decoder"));
-    }
-
-    /// **The loop's frame gives a drop room** (the Planner's headless drive
-    /// of 2026-12-08: a step dropped at x 437 stood against the harness,
-    /// its words under the harness's label): the empty board's room between
-    /// the gate's side and the harness's band is at least [`LINE_LEAST`],
-    /// 800 units; and a step dropped where the Planner dropped, at 437,280
-    /// and 437,495, stands inside the frame with its symbol and words
-    /// clear of the harness's band and its label by a step's half width.
+    /// **The loop has room right of the gate** (the Planner's headless
+    /// drive of 2026-12-08: a step dropped at x 437 stood against the
+    /// harness; Spec 6.3): by default placement the SPU, the tee and state
+    /// stand at least [`LINE_LEAST`], 800 units, right of the gate's right
+    /// side; a step dropped where the Planner dropped, at 437,280 and
+    /// 437,495, stands clear of every piece and its words by a step's half
+    /// width, and inside the loop's room.
     ///
     /// Perturbation: shrink the least line back to 560, and the room is
     /// short.
     #[test]
-    fn the_loop_frame_gives_room_for_drops() {
+    fn the_loop_has_room_right_of_the_gate() {
         let board = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
-        let room = board.harness.at.x - (board.gate.at.x + board.gate.at.w);
-        assert!(room >= 800, "the frame's room is {room}");
-        assert_eq!(room, LINE_LEAST);
+        let gate_right = board.gate.at.x + board.gate.at.w;
+        for (what, r) in [
+            ("the SPU", &board.spu.at),
+            ("the tee", &board.tee.at),
+            ("state", &board.state.at),
+        ] {
+            assert!(r.x - gate_right >= 800, "{what} at {}", r.x - gate_right);
+        }
+        assert_eq!(board.spu.at.x - gate_right, LINE_LEAST);
         for y in [280, 495] {
-            let cards = [drawn("check_room", "", "", false)];
+            let cards = [drawn("check_room", "", "")];
             let places = [("check_room", 437, y)];
             let board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
             let o = &board.objects[0];
-            let band = &board.harness.at;
-            let label = words_box(board.harness.cx, board.harness.label_y, "harness", "middle");
             let mut own = vec![Rect {
                 x: o.cx - board.half_w,
                 y: o.cy - 14,
@@ -3286,113 +3268,75 @@ mod tests {
             }];
             own.push(words_box(o.ends_x, o.ends_y, &o.ends, "middle"));
             own.push(words_box(o.hash_x, o.hash_y, &o.hash, "middle"));
+            let pieces = [&board.spu.at, &board.tee.at, &board.state.at];
             for r in &own {
+                for p in pieces {
+                    assert!(
+                        r.x + r.w + board.half_w <= p.x,
+                        "at 437,{y}: {r:?} against {p:?}"
+                    );
+                }
+                assert!(r.x >= gate_right, "at 437,{y}: {r:?} past the gate");
+                let room = &board.room;
                 assert!(
-                    r.x + r.w + board.half_w <= band.x,
-                    "at 437,{y}: {r:?} against the band {band:?}"
-                );
-                assert!(!overlaps(r, &label), "at 437,{y}: {r:?} under the label");
-                assert!(r.x >= board.frame.x && r.x + r.w <= board.frame.x + board.frame.w);
-                // **And within its height** (CodeRabbit on #370).
-                let f = &board.frame;
-                assert!(
-                    r.y >= f.y && r.y + r.h <= f.y + f.h,
-                    "at 437,{y}: {r:?} outside the frame {f:?}"
+                    r.x >= room.x
+                        && r.x + r.w <= room.x + room.w
+                        && r.y >= room.y
+                        && r.y + r.h <= room.y + room.h,
+                    "at 437,{y}: {r:?} outside the room {room:?}"
                 );
             }
         }
     }
 
-    /// **The frame holds a placed object's words above it** (CodeRabbit's
-    /// second pass on #370): a coded object placed high, at 100,70, has its
-    /// hash and state set above its symbol, and the frame reaches over both.
+    /// **The loop's room holds a placed object's words above it**
+    /// (CodeRabbit's second pass on #370): a coded object placed high, at
+    /// y 70 just left of the SPU, has its hash and state set above its
+    /// symbol, the SPU standing under it, and the room and the drawing
+    /// reach over both.
     ///
-    /// Perturbation: leave the words above out of the frame's top, and the
-    /// state's words stand above the frame.
+    /// Perturbation: leave the words above out of the room's top, and the
+    /// state's words stand above the room.
     #[test]
-    fn the_frame_holds_a_placed_objects_words_above_it() {
+    fn the_room_holds_a_placed_objects_words_above_it() {
         let objects = [step("put_turn", Symbol::Process, Against::Coded)];
-        let places = [("put_turn", 100, 70)];
+        let bare = lay_out(&objects, &[], &[], Made::Unsaved, "a model", None, "/p");
+        let places = [("put_turn", bare.spu.at.x - 20, 70)];
         let board = lay_out(&objects, &[], &places, Made::Unsaved, "a model", None, "/p");
         let o = &board.objects[0];
-        let f = &board.frame;
+        let f = &board.room;
+        assert!(o.cx < f.x + f.w, "placed in the room");
         for (x, y, words) in [
             (o.hash_x, o.hash_y, o.hash.as_str()),
             (o.state_x, o.state_y, o.state),
         ] {
             let r = words_box(x, y, words, "middle");
-            assert!(r.y >= f.y, "{words:?} at {r:?} above the frame {f:?}");
+            assert!(r.y + r.h < o.cy - 14, "{words:?} above, the SPU under it");
+            assert!(r.y >= f.y, "{words:?} at {r:?} above the room {f:?}");
+            assert!(r.y >= board.min_y, "{words:?} inside the drawing");
         }
     }
 
-    /// **The frame's edges are the two fixtures' centres** (CodeRabbit on
-    /// #370): by default the gate's on the left and the harness's on the
-    /// right, as before; with the harness moved to x 100, near the gate,
-    /// the frame still ends at the harness's centre.
-    ///
-    /// Perturbation: floor the frame's right edge at the gate's centre plus
-    /// its width, and the moved frame ends past the harness.
-    #[test]
-    fn the_frame_ends_at_the_harness_wherever_it_stands() {
-        let fixed = lay_out(&[], &[], &[], Made::Unsaved, "a model", None, "/p");
-        assert_eq!(fixed.frame.x, fixed.gate.cx);
-        assert_eq!(fixed.frame.x + fixed.frame.w, fixed.harness.cx);
-        let moved = [("harness", 100, 300)];
-        let platform = Platform {
-            fixtures: &moved,
-            keeps: "every kind",
-        };
-        let board = lay_out_with(
-            &[],
-            &[],
-            &[],
-            &platform,
-            Made::Unsaved,
-            "a model",
-            None,
-            "/p",
-        );
-        assert_eq!(board.harness.cx, 100);
-        assert_eq!(board.frame.x, board.gate.cx.min(100));
-        assert_eq!(board.frame.x + board.frame.w, board.gate.cx.max(100));
-    }
-
     /// **An unplaced row's legs meet the sides facing it** (CodeRabbit on
-    /// #370): by default the gate's right and the harness's left; with the
-    /// harness moved to x 300, left of the row, its leg meets the harness's
-    /// right side and never crosses the band.
+    /// #370; the board as the harness): by default the gate's right and the
+    /// decoder's port's left; with the SPU moved to x 300, left of the row,
+    /// its leg meets the port's right side and never crosses it.
     ///
-    /// Perturbation: take the harness's left side always, and the moved
-    /// leg ends there.
+    /// Perturbation: take the port's left side always, and the moved leg
+    /// ends there.
     #[test]
     fn a_rows_legs_meet_the_facing_sides() {
-        let cards = [drawn("put_turn", "gate", "decoder", false)];
+        let cards = [drawn("put_turn", "gate", "decoder")];
         let fixed = lay_out(&[], &cards, &[], Made::Unsaved, "a model", None, "/p");
         let o = &fixed.objects[0];
         assert_eq!(first_point(&o.leg_in).0, fixed.gate.at.x + fixed.gate.at.w);
-        assert_eq!(last_point(&o.leg_out).0, fixed.harness.at.x);
-        let moved = [("harness", 300, 300)];
-        let platform = Platform {
-            fixtures: &moved,
-            keeps: "every kind",
-        };
-        let board = lay_out_with(
-            &[],
-            &cards,
-            &[],
-            &platform,
-            Made::Unsaved,
-            "a model",
-            None,
-            "/p",
-        );
+        assert_eq!(last_point(&o.leg_out).0, fixed.spu.ports[0].at.x);
+        let moved = [("spu", 300, 300)];
+        let board = under(&cards, &[], &moved, &declared(&[("m.gguf", None)], true));
         let o = &board.objects[0];
-        let h = &board.harness.at;
-        assert!(
-            o.cx > h.mid_x(),
-            "the row stands right of the moved harness"
-        );
-        assert_eq!(last_point(&o.leg_out).0, h.x + h.w, "{}", o.leg_out);
+        let port = &board.spu.ports[0].at;
+        assert!(o.cx > port.mid_x(), "the row stands right of the moved SPU");
+        assert_eq!(last_point(&o.leg_out).0, port.x + port.w, "{}", o.leg_out);
     }
 
     /// **A wire's label is held whole on the left as on the right**
@@ -3404,10 +3348,7 @@ mod tests {
     /// cut.
     #[test]
     fn a_wires_label_is_held_on_the_left() {
-        let cards = [
-            drawn("first_step", "", "", false),
-            drawn("second_step", "", "", false),
-        ];
+        let cards = [drawn("first_step", "", ""), drawn("second_step", "", "")];
         let places = [("first_step", 0, 400), ("second_step", 0, 700)];
         let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
         let label = "a way out of thirty two letters!";
@@ -3428,37 +3369,5 @@ mod tests {
             board.min_x,
             w.label_x - width_of(&w.label) / 2
         );
-    }
-
-    /// **A writing step keeps its tee when its wires replace its legs**
-    /// (CodeRabbit on #370): a placed step from the gate to state draws its
-    /// leg to the tee and no second line; once a wire from turn in reaches
-    /// it, its legs are not drawn and its one line to the tee is.
-    ///
-    /// Perturbation: keep no tee line when the legs are cleared, and the
-    /// wired step has none.
-    #[test]
-    fn a_wired_step_keeps_its_tee() {
-        let cards = [drawn("keep_note", "gate", "state", true)];
-        let places = [("keep_note", 400, 500)];
-        let mut board = lay_out(&[], &cards, &places, Made::Unsaved, "a model", None, "/p");
-        assert_eq!(board.objects[0].to_tee, None, "its leg ends at the tee");
-        draw_wires(
-            &mut board,
-            &[WireEnds {
-                from: "turn-in",
-                to: "keep_note",
-                label: None,
-                href: None,
-                selected: false,
-            }],
-        );
-        let o = &board.objects[0];
-        assert!(
-            o.leg_in.is_empty() && o.leg_out.is_empty(),
-            "its legs are not drawn"
-        );
-        let line = o.to_tee.as_deref().expect("its one line to the tee");
-        assert!(on_edge(last_point(line), &board.tee.at), "{line}");
     }
 }

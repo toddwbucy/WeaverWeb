@@ -81,40 +81,39 @@
     <span class="right"><button type="button">zoom out</button><span class="zoom">100%</span><button type="button">zoom in</button><button type="button">fit</button></span>
   </div>
   <div class="board-view" tabindex="0" aria-label="The board's drawing">
-      <svg class="flow" viewBox="0 0 760 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample loop in its frame: the gate on its edge, the decoder, the tee and state, and one object">
+      <svg class="flow" viewBox="0 0 840 400" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A sample board standing for the harness: the gate, the SPU with its ports, the tee and state, and one object">
             <defs>
               <pattern id="dotsf" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="grid-dot" cx="1" cy="1" r="1"/></pattern>
               <marker id="arrowf" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0 0 L8 4 L0 8 z"/></marker>
             </defs>
             <rect x="-2000" y="-2000" width="4760" height="4400" fill="url(#dotsf)"/>
-            <!-- the frame is the loop -->
-            <rect class="loop-frame" x="60" y="24" width="660" height="352"/>
-            <text class="label" x="76" y="46">the loop</text>
-            <!-- the gate: a staged part across the frame's left edge, the door -->
+            <!-- the board stands for the harness: no frame, no band, no line between fixed pieces -->
+            <!-- the gate: a staged part on the board's left edge, the door -->
             <rect class="part" x="0" y="80" width="120" height="72"/>
             <line class="part-bar" x1="10" y1="80" x2="10" y2="152"/><line class="part-bar" x1="110" y1="80" x2="110" y2="152"/>
             <text class="label" x="60" y="112" text-anchor="middle">gate</text>
             <text class="id dim" x="60" y="130" text-anchor="middle">the door</text>
-            <!-- the decoder and state, inside -->
-            <rect class="part" x="520" y="80" width="160" height="72"/>
-            <line class="part-bar" x1="530" y1="80" x2="530" y2="152"/><line class="part-bar" x1="670" y1="80" x2="670" y2="152"/>
-            <text class="label" x="600" y="112" text-anchor="middle">decoder</text>
-            <text class="id dim" x="600" y="130" text-anchor="middle">sample-8b-q4</text>
-            <path class="state" d="M550 212 v44 a50 12 0 0 0 100 0 v-44 a50 12 0 0 0 -100 0 z"/>
-            <path class="state-rim" d="M550 212 a50 12 0 0 0 100 0"/>
-            <text class="label" x="600" y="242" text-anchor="middle">state</text>
-            <!-- the harness's own work: no object -->
-            <path class="harness" d="M600 200 V152"/>
-            <text class="id dim" x="592" y="182" text-anchor="end">at load: the stored prompt to the front</text>
-            <!-- the tee on state's seam (child 8): no line of the trace is drawn -->
-            <rect class="tee" x="576" y="300" width="48" height="28"/>
-            <text class="id" x="600" y="319" text-anchor="middle">tee</text>
-            <path class="seam" d="M600 300 V268"/>
-            <text class="id dim" x="632" y="319">keeps: the ruled default</text>
+            <!-- the SPU and its ports, right of the loop's room -->
+            <rect class="part" x="520" y="80" width="300" height="158"/>
+            <text class="label" x="670" y="100" text-anchor="middle">SPU</text>
+            <text class="id dim" x="670" y="118" text-anchor="middle">sample-8b-q4</text>
+            <rect class="connector" x="532" y="128" width="276" height="26"/>
+            <text class="id" x="544" y="146">decoder: sample-8b-q4</text>
+            <rect class="connector dormant" x="532" y="162" width="276" height="26" stroke-dasharray="4 3"/>
+            <text class="id" x="544" y="180">adapter sample-lora: not callable yet</text>
+            <rect class="connector dormant" x="532" y="196" width="276" height="26" stroke-dasharray="4 3"/>
+            <text class="id" x="544" y="214">STE100: not callable yet</text>
+            <!-- the tee and state, under it: no line joins them until the operator draws one -->
+            <rect class="tee" x="520" y="290" width="48" height="28"/>
+            <text class="id" x="544" y="309" text-anchor="middle">tee</text>
+            <path class="state" d="M624 276 v44 a50 12 0 0 0 100 0 v-44 a50 12 0 0 0 -100 0 z"/>
+            <path class="state-rim" d="M624 276 a50 12 0 0 0 100 0"/>
+            <text class="label" x="674" y="306" text-anchor="middle">state</text>
+            <text class="id dim" x="674" y="323" text-anchor="middle">a member</text>
             <!-- an object: a link, so it is selected with no script -->
             <a class="object" href="?object=sample#board" aria-label="object reply, in or out, from gate to decoder">
-              <path class="hit" d="M120 116 H520"/>
-              <path class="leg" d="M120 116 H272"/><path class="leg" d="M368 116 H520" marker-end="url(#arrowf)"/>
+              <path class="hit" d="M120 116 H532"/>
+              <path class="leg" d="M120 116 H272"/><path class="leg" d="M368 141 H532" marker-end="url(#arrowf)"/>
               <polygon class="symbol" points="280,104 376,104 368,128 272,128"/>
               <text class="id" x="324" y="120" text-anchor="middle">reply</text>
               <text class="id dim" x="324" y="96" text-anchor="middle">1. gate to decoder</text>

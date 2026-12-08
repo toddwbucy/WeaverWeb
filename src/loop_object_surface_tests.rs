@@ -1,5 +1,6 @@
 //! conforms: web-a-draft-pair-is-saved-as-an-object-only-where-its-asks-are-its-legs
 //! conforms: web-an-objects-pass-is-recorded-only-against-its-own-files
+//! conforms: web-code-needs-a-drawn-step-for-a-new-save
 //!
 //! **A draft pair saved as an object, and its test run** (Spec 6.3; the
 //! checkpoint's act C2): the pair read through `weaver-claude`'s `read`
@@ -156,6 +157,46 @@ async fn post(app: &axum::Router, o: &Operated, path: &str, body: String) -> (St
     (status, body)
 }
 
+/// **The step drawn before its code is saved** (the board as the business
+/// process, child 5): a drawn card of `name`, gate to decoder, a process,
+/// with `legs` in the form's spelling, saved as ada.
+pub(crate) async fn step_drawn(o: &Operated, name: &str, legs: &str) {
+    use crate::store::loop_object::Card;
+    use crate::store::loop_sketch::SketchSaved;
+    use crate::store::loop_text::Saved;
+    let mut text = "symbol process\nfrom gate\nto decoder\n".to_owned();
+    for leg in legs.lines() {
+        let members: Vec<&str> = leg.split(" | ").collect();
+        text.push_str(&format!("leg {}\n", members.join("\t")));
+    }
+    let card = Card::parse(&text).expect("the step's card");
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (_, _, saved) =
+        crate::store::loop_sketch_tests::draw(o.rig.store(), &o.ada, &karl, 0, name, &card).await;
+    assert!(
+        matches!(saved, SketchSaved::Saved(Saved::Done { .. })),
+        "{saved:?}"
+    );
+}
+
+/// **A step removed** as the surface removes it, as ada.
+pub(crate) async fn step_removed(o: &Operated, name: &str) {
+    use crate::store::loop_diagram::{Acted, Kind};
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let removal = s.mint_key("br").await.unwrap();
+    let first = s
+        .removal_first(&o.ada, &removal, Kind::Step, name)
+        .await
+        .unwrap();
+    let session = crate::store::loop_object_tests::session_of(s, &o.ada).await;
+    let acted = s
+        .remove(session, &o.ada, &karl, &removal, Kind::Step, name, &first)
+        .await
+        .unwrap();
+    assert!(matches!(acted, Acted::Done), "{acted:?}");
+}
+
 fn objects(o: &Operated) -> String {
     format!("/agents/{}/loop/objects", o.karl)
 }
@@ -180,6 +221,53 @@ fn asks(fake: &Fake) -> Vec<String> {
         .collect()
 }
 
+/// **Code needs a drawn step, for a new save** (the board as the business
+/// process, child 5): a pair saved under a name no standing step bears is
+/// refused, 422, before anything is read, with no record and nothing
+/// saved, saying to draw the step first or accept Claude Code's proposed
+/// diagram; a step removed is no standing step. Once the step is drawn
+/// the pair saves, and an object saved before stands: its next version
+/// saves with its step removed.
+///
+/// Perturbation: allow a save without a step, and the first post reads
+/// the drafts and saves.
+#[tokio::test]
+async fn code_needs_a_drawn_step_for_a_new_save() {
+    use crate::surfaces::loop_object::NO_STEP_DRAWN;
+    let Some(o) = rigged(true).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let fake = serving(Answers::of(PYTHON)).await;
+    let app = switched_on(&o, &fake);
+    let records = |s: crate::store::Store| async move {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap()
+    };
+    let before = records(s.clone()).await;
+    let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 0, "")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body, format!("{NO_STEP_DRAWN} Nothing was saved."));
+    assert!(fake.seen().is_empty(), "nothing was read");
+    assert!(heads(&o).await.is_empty());
+    assert_eq!(records(s.clone()).await, before, "no record");
+
+    step_drawn(&o, "put_turn", LEGS).await;
+    let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 0, "")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(heads(&o).await.len(), 1);
+
+    // The step removed, the object saved before stands and saves again.
+    let karl: AgentId = o.karl.parse().unwrap();
+    step_removed(&o, "put_turn").await;
+    assert!(!s.step_stands(&karl, "put_turn").await.unwrap());
+    let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 1, "")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(heads(&o).await[0].version, 2);
+}
+
 /// **A draft pair is saved as an object, naming its run's prompt**: the
 /// Python and the test read in that order, then the run named, which wrote
 /// both at the digests read; the version holds the card, the two texts and
@@ -194,6 +282,7 @@ async fn a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt() {
     let Some(o) = rigged(true).await else {
         return;
     };
+    step_drawn(&o, "put_turn", LEGS).await;
     let fake = serving(Answers::of(PYTHON)).await;
     let app = switched_on(&o, &fake);
     let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 0, RUN)).await;
@@ -265,6 +354,7 @@ async fn a_pair_whose_asks_are_not_its_legs_saves_nothing() {
     let Some(o) = rigged(true).await else {
         return;
     };
+    step_drawn(&o, "put_turn", LEGS).await;
     let turn_only = "always | put | turn | decode | none\nalways | end | pass | end | none";
     let only_turn = "import weaver_board\n\ndef put_turn(board, text):\n    board.turn([])\n";
     let mut other_bytes = Answers::of(PYTHON);
@@ -324,6 +414,7 @@ async fn an_objects_pass_is_recorded_only_against_its_own_files() {
     let Some(o) = rigged(true).await else {
         return;
     };
+    step_drawn(&o, "put_turn", LEGS).await;
     let fake = serving(Answers::of(PYTHON)).await;
     let app = switched_on(&o, &fake);
     let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 0, "")).await;

@@ -1,5 +1,7 @@
-//! The loop page (Spec 6.3, `src/surfaces/loop_page.rs`): the first draft
-//! pinned byte for byte to WeaverAgent's one-line default loop, the sentence
+//! conforms: web-the-wire-file-is-empty-with-no-loop-saved
+//!
+//! The loop page (Spec 6.3, `src/surfaces/loop_page.rs`): an empty wire
+//! file where no loop is saved, since Weaver Web holds no default loop, the sentence
 //! that a saved loop is not on the appliance, which loop ran as the row
 //! says it, and the page read by every grant holder and by no one else.
 //! Each test runs on a store of its own with the verbs' rig: an admin
@@ -7,16 +9,13 @@
 //! a real one.
 
 use axum::http::StatusCode;
-use sha2::{Digest, Sha256};
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
 use crate::passkeys_tests::authenticator;
 use crate::store::loop_text::{Saved, digest};
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_page::{
-    FIRST_DRAFT, FIRST_DRAFT_SHA256, NO_LOOP_SAVED, NOT_ON_THE_APPLIANCE, ran_said,
-};
+use crate::surfaces::loop_page::{NO_LOOP_SAVED, NOT_ON_THE_APPLIANCE, ran_said};
 use crate::verbs_tests::operated;
 
 /// The page's text with every character reference decoded, as a browser
@@ -93,29 +92,18 @@ pub(crate) async fn saved(s: &Store, person: &str, agent: &AgentId, read: i32, t
     assert!(matches!(done, Saved::Done { .. }), "{done:?}");
 }
 
-/// **The first draft is the default loop, WeaverAgent's one-line loop,
-/// byte for byte**: the fixture's sha256 is the figure measured on
-/// WeaverAgent's `loop-runner/default-wires.py` at `7926684e` (the same
-/// file at `cffb87ef`), the binary
-/// carries the fixture, and a page with no saved loop draws it as the wire
-/// file, beside the sentence that it is not saved.
+/// **A wire file written for these tests**, no loop of any agent's.
+const WIRES: &str =
+    "# a wire file written for this test\ndef on_turn(board, text):\n    return text\n";
+
+/// **A page with no loop saved offers an empty wire file** (the operator's
+/// ruling of 2026-12-08): Weaver Web holds no default loop, so the pane's
+/// text is empty, beside the sentence that no loop is saved.
 ///
-/// Perturbation: change one byte of the fixture, and the pin fails
-/// (measured 2026-11-26).
+/// Perturbation: draw any text where no head is saved, and this test
+/// fails.
 #[tokio::test]
-async fn the_first_draft_is_the_default_one_line_loop() {
-    let on_disk = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/default-wires.py"
-    ))
-    .expect("the fixture");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&on_disk)),
-        FIRST_DRAFT_SHA256,
-        "the fixture is the agent's side's file"
-    );
-    assert_eq!(on_disk, FIRST_DRAFT.as_bytes());
-    assert_eq!(digest(FIRST_DRAFT), FIRST_DRAFT_SHA256);
+async fn a_page_with_no_loop_saved_offers_an_empty_wire_file() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
@@ -128,15 +116,15 @@ async fn the_first_draft_is_the_default_one_line_loop() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert_eq!(textarea(&page), FIRST_DRAFT);
+    assert_eq!(textarea(&page), "");
     assert!(decoded(&page).contains(NO_LOOP_SAVED), "{page}");
     assert!(decoded(&page).contains(NOT_ON_THE_APPLIANCE), "{page}");
 }
 
 /// **The loop page says a saved loop is not on the appliance, beside the
 /// stored digest**: once a version is saved the pane draws it, its byte
-/// count and its digest, with the sentence, and the first draft's
-/// sentence no more.
+/// count and its digest, with the sentence, and the no-loop sentence no
+/// more.
 ///
 /// Perturbation: drop the sentence from the saved head's branch of the
 /// template, and this test fails (measured 2026-11-26).
@@ -147,7 +135,7 @@ async fn the_loop_page_says_a_saved_loop_is_not_on_the_appliance() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let text = format!("{FIRST_DRAFT}# one line more, <kept> & \"quoted\"\n");
+    let text = format!("{WIRES}# one line more, <kept> & \"quoted\"\n");
     saved(&s, &o.bea, &karl, 0, &text).await;
     let (status, _, page) = send_as(
         &o.rig.app,
@@ -214,7 +202,7 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     let panes = format!("/agents/{}/loop/panes", o.karl);
     let (status, _, page) = send_as(&o.rig.app, "GET", &panes, None, &cay_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert_eq!(textarea(&page), FIRST_DRAFT);
+    assert_eq!(textarea(&page), "");
 }
 
 /// **Which loop ran, said from the row** (Spec 6.3): no load event, a load
@@ -239,7 +227,7 @@ async fn which_loop_ran_is_said_from_the_row() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    saved(&s, &o.bea, &karl, 0, FIRST_DRAFT).await;
+    saved(&s, &o.bea, &karl, 0, WIRES).await;
     let uri = format!("/agents/{}/loop/panes", o.karl);
     let page = |digest: String| {
         let (s, app, session, karl, uri) = (
@@ -268,8 +256,9 @@ async fn which_loop_ran_is_said_from_the_row() {
         read.contains("No load event is recorded for this agent."),
         "{read}"
     );
-    assert!(page(FIRST_DRAFT_SHA256.to_owned()).await.contains(&format!(
-        "The wires ran at the last load, sha256 {FIRST_DRAFT_SHA256}, the saved version 1."
+    let wires = digest(WIRES);
+    assert!(page(wires.clone()).await.contains(&format!(
+        "The wires ran at the last load, sha256 {wires}, the saved version 1."
     )));
     let other = "0".repeat(64);
     assert!(page(other.clone()).await.contains(&format!(
@@ -412,15 +401,12 @@ async fn a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8() {
         "a parse refusal writes no record"
     );
     assert!(s.loop_head(&karl).await.unwrap().is_none());
-    let (status, headers, answer) = post(save_form(FIRST_DRAFT.as_bytes(), "0")).await;
+    let (status, headers, answer) = post(save_form(WIRES.as_bytes(), "0")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     assert_eq!(headers[axum::http::header::LOCATION], uri.as_str());
     let head = s.loop_head(&karl).await.unwrap().unwrap();
-    assert_eq!(
-        head.sha256, FIRST_DRAFT_SHA256,
-        "the fixture keeps its digest"
-    );
-    assert_eq!(head.text, FIRST_DRAFT);
+    assert_eq!(head.sha256, digest(WIRES), "the text keeps its digest");
+    assert_eq!(head.text, WIRES);
     let most = vec![b'#'; 262_144];
     let (status, _, answer) = post(save_form(&most, "1")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");

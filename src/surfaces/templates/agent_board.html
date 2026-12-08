@@ -320,26 +320,6 @@
     {%- endif %}
     </div>
   </details>
-  {#- **The default loop's panel** (Spec 6.3): read from WeaverAgent's file,
-      stored nowhere; its save stands on today's panes. -#}
-  {%- else if let Some(d) = default_panel %}
-  <details class="loop-box" open id="panel">
-    <summary>{{ d.name }} <span class="pill">default loop</span> <span class="backing built">built</span></summary>
-    <div class="body flush"><table><tbody>
-      <tr><th>file</th><td>{{ d.file }}</td></tr>
-      <tr><th>hash</th><td class="mono">sha256 {{ d.sha256 }}</td></tr>
-      <tr><th>ends</th><td class="mono">gate to decoder</td></tr>
-      {%- for leg in d.legs %}
-      <tr><th>leg {{ loop.index }}</th><td class="mono">{{ leg }}</td></tr>
-      {%- endfor %}
-      <tr><th>saved</th><td><p class="note read">{{ d.said }}</p></td></tr>
-    </tbody></table>
-<pre class="raw">{{ d.python }}</pre>
-    {%- if let Some(href) = d.save_href %}
-    <p class="body"><a href="{{ href }}">Save it on today's panes</a></p>
-    {%- endif %}
-    </div>
-  </details>
   {%- else if let Some(p) = panel %}
   <details class="loop-box" open id="panel">
     <summary>{{ p.name }} <span class="pill">{{ p.symbol }}</span> <span class="backing built">built</span></summary>
@@ -352,6 +332,13 @@
       <tr><th>hash</th><td class="mono">sha256 {{ p.sha256 }}</td></tr>
       <tr><th>test</th><td>{{ p.tested }}</td></tr>
       <tr><th>loop</th><td>{% if p.assembled %}assembled in the loop's head{% else %}not assembled{% endif %}</td></tr>
+      <tr><th>drawing</th><td><p class="status {% if p.differences.is_empty() && !p.no_step %}ok{% else %}hold{% endif %}">{{ p.state }}</p>
+        {%- for d in p.differences %}
+        <p class="note read">{{ d }}</p>
+        {%- endfor %}
+        {%- if p.no_step %}
+        <p class="note read">{{ no_step_said }}</p>
+        {%- endif %}</td></tr>
       {%- if let Some(newer) = p.newer %}
       <tr><th>latest</th><td>{{ newer }}</td></tr>
       {%- endif %}
@@ -380,6 +367,7 @@
       <tr><th>leg {{ loop.index }}</th><td class="mono">{{ leg }}</td></tr>
       {%- endfor %}
       <tr><th>drawn</th><td>{{ k.saved }}</td></tr>
+      <tr><th>drawing</th><td><p class="status hold">{{ drawn_no_code }}</p></td></tr>
       <tr><th>code</th><td><p class="status hold">{{ sketch_no_code }}</p></td></tr>
     </tbody></table>
     {%- if let Some(d) = k.save %}
@@ -405,7 +393,7 @@
       <thead><tr><th>object</th><th>asks</th><th>test</th></tr></thead>
       <tbody>
       {%- for r in rows %}
-        <tr><td><a class="mono" href="{{ r.href }}">{{ r.name }}</a><span class="note read">{{ r.symbol }}{% if r.loose %}, not assembled{% endif %}</span></td><td class="mono">{{ r.asks }}</td><td><span class="status {{ r.test_class }}">{{ r.test }}</span></td></tr>
+        <tr><td><a class="mono" href="{{ r.href }}">{{ r.name }}</a><span class="note read">{{ r.symbol }}{% if r.loose %}, not assembled{% endif %}, {{ r.state }}</span></td><td class="mono">{{ r.asks }}</td><td><span class="status {{ r.test_class }}">{{ r.test }}</span></td></tr>
       {%- endfor %}
       </tbody></table>
     <p class="note read body">{{ panel_said }}</p>

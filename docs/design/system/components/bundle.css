@@ -397,9 +397,10 @@ svg.flow .object:focus-visible { outline: 2px solid var(--ring); outline-offset:
 svg.flow .arrow { fill: var(--k-rpc); }
 svg.flow .arrow.selected { fill: var(--accent); }
 /* A staged part is a link too (Todd's walk of 2026-12-04): selected, its box takes the ring as an
-   object's line does; the trace's thin line is reached through its hit path. The default loop,
-   read from WeaverAgent's file and stored nowhere, is dashed by the SVG attribute as a drawn
-   card is, and its words stand dim. */
+   object's line does; the trace's thin line is reached through its hit path. Drawing against code
+   (the board as the business process, child 5): code no step drew stands in a lane at the board's
+   edge, its box dashed in hold, and a step whose code says otherwise or that no step drew carries
+   the hold mark, a dot before its state's words. */
 svg.flow .staged { cursor: pointer; }
 svg.flow .staged .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
 svg.flow .staged:hover .part, svg.flow .staged:hover .state, svg.flow .staged:hover .connector, svg.flow .staged:hover .harness-band { stroke-width: 2.5; }
@@ -408,7 +409,8 @@ svg.flow .staged.selected .part, svg.flow .staged.selected .state { fill: var(--
 svg.flow .staged.selected .connector, svg.flow .staged.selected .harness-band { stroke: var(--accent); stroke-width: 3; fill: var(--accent-soft); }
 svg.flow .staged:focus { outline: none; }
 svg.flow .staged:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-svg.flow .object.default .symbol { fill: var(--bg); }
+svg.flow rect.lane { fill: none; stroke: var(--hold); stroke-width: 1.5; stroke-dasharray: 6 4; }
+svg.flow .hold-mark { fill: var(--hold); }
 /* The loop's frame (act J2): the loop drawn as a frame round its parts and objects, the gate a
    staged part across its left edge, the door; the trace a line along its foot; the harness's own
    work, the stored prompt brought to the front at load and state teed off the trace, thin dotted

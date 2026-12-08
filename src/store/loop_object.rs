@@ -583,12 +583,61 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **Every way an object's code says otherwise than its drawn step**
+/// (Spec 6.3, drawing against code): the symbol and each end the two cards
+/// draw differently, then the scan's own findings of the object's Python
+/// against the step's card, each one named, where [`scan`] stops at the
+/// first. None where the code agrees with the drawing.
+pub fn differences(name: &str, python: &str, coded: &Card, drawn: &Card) -> Vec<String> {
+    let mut said = Vec::new();
+    if coded.symbol != drawn.symbol {
+        said.push(format!(
+            "The step is drawn as a {} and coded as a {}.",
+            drawn.symbol.word(),
+            coded.symbol.word()
+        ));
+    }
+    if coded.from != drawn.from {
+        said.push(format!(
+            "The step is drawn from {} and coded from {}.",
+            drawn.from, coded.from
+        ));
+    }
+    if coded.to != drawn.to {
+        said.push(format!(
+            "The step is drawn to {} and coded to {}.",
+            drawn.to, coded.to
+        ));
+    }
+    let def = format!("def {name}(board, text):");
+    if !python.lines().any(|line| line == def) {
+        said.push(format!(
+            "The Python does not define the object's function as {def} at a line's start."
+        ));
+    }
+    match asks_of(python) {
+        Err(why) => said.push(why.0),
+        Ok(made) => {
+            let named: std::collections::BTreeSet<String> =
+                drawn.legs.iter().map(|leg| leg.ask.clone()).collect();
+            for ask in made.difference(&named) {
+                said.push(format!("The Python asks {ask}, which no drawn leg names."));
+            }
+            for ask in named.difference(&made) {
+                said.push(format!(
+                    "A drawn leg names the ask {ask}, which the Python never makes."
+                ));
+            }
+        }
+    }
+    said
+}
+
 /// **The asks a Python file makes**, read as [`scan`] reads them: each
 /// `board.ask("...")` of the contract's list, each ask called as the
 /// board's own method, and `board.turn` as `decode` and `end`. Refused as
 /// `scan` refuses: `end` asked through `board.ask`, an ask off the list, or
-/// a first argument that is not one string literal alone. The default
-/// loop's legs on the Loop page are this reading of its file (Spec 6.3).
+/// a first argument that is not one string literal alone.
 pub fn asks_of(python: &str) -> Result<std::collections::BTreeSet<String>, Refused> {
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     // Whitespace between tokens, a backslash's line continuation among it.

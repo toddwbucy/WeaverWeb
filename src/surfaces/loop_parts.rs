@@ -1,8 +1,7 @@
 //! conforms: web-a-staged-part-is-selected-by-its-query-member
-//! conforms: web-a-board-with-no-loop-saved-draws-the-default-loop
 //! conforms: web-the-platform-is-drawn-as-weaveragent-builds-it
 //!
-//! **The platform's panels and the default loop** (Spec 6.3; Todd's walk
+//! **The platform's panels** (Spec 6.3; Todd's walk
 //! of 2026-12-04, "when I click on the gate icon nothing is selected. I
 //! should see contract information here?", and walk 2 of the look,
 //! 2026-12-07, the board drawing the platform as WeaverAgent builds it):
@@ -13,21 +12,11 @@
 //! the facts Weaver Web has of it, each beside where it is read from. A
 //! fact Weaver Web cannot know is said so, never guessed. Every read is
 //! the Loop page's own, under its one grant check; nothing here writes.
-//!
-//! **The default loop** (Spec 6.3, "the board a new agent opens on shows
-//! it"): where no loop is saved, the board draws WeaverAgent's one-line
-//! loop, `loop_page::FIRST_DRAFT`, as one object, gate to decoder, marked
-//! as the default and not saved, selectable by `object=default`. It is a
-//! reading of the file, computed on each request: its asks are what
-//! [`asks_of`] reads in it, its name the file's own function. No card,
-//! object row or place is written for it.
 
 use crate::declaration::Document;
 use crate::declaration::state_election::StateElection;
 use crate::link::register::Agent;
 use crate::store::declarations::Saved;
-use crate::store::loop_object::{Card, Leg, Symbol, asks_of};
-use crate::surfaces::loop_page::{FIRST_DRAFT, FIRST_DRAFT_SHA256};
 use crate::surfaces::reading::when;
 
 /// The platform's fixtures and connectors a selection may name, in the
@@ -564,88 +553,6 @@ pub fn trace_panel(row: &Agent) -> PartPanel {
     )
 }
 
-/// The default loop's selection, the query member `object`'s value.
-pub const DEFAULT_ID: &str = "default";
-/// **The default loop's name**: the file's own function.
-pub const DEFAULT_NAME: &str = "on_turn";
-/// What the board and the table say of it.
-pub const DEFAULT_SAID: &str = "default loop, not saved";
-/// **What its panel says of it.**
-pub const DEFAULT_PANEL: &str = "The default loop every new agent is laid with, WeaverAgent's one-line loop. It is not this agent's until it is saved: saving it, or assembling a loop, makes the board this agent's own.";
-/// Where its file comes from.
-pub const DEFAULT_FILE: &str = "loop-runner/default-wires.py, WeaverAgent's, carried byte for byte";
-
-/// **The default loop's card, read from its file**: a process from the
-/// gate to the decoder, one leg for each ask [`asks_of`] reads in
-/// `FIRST_DRAFT`, in the words of the file's own docstring where it says
-/// the ask, and stored nowhere. `None` where the file makes no ask the
-/// reading admits, which the fixture's own test refuses.
-pub fn default_card() -> Option<Card> {
-    let asks = asks_of(FIRST_DRAFT).ok()?;
-    if asks.is_empty() {
-        return None;
-    }
-    let legs = asks
-        .into_iter()
-        .map(|ask| {
-            let (verb, noun) = match ask.as_str() {
-                "decode" => ("decodes", "the turn's request alone"),
-                "end" => ("ends the pass with", "that decode as its reply"),
-                _ => ("asks", "as the file asks it"),
-            };
-            Leg {
-                when: "always".to_owned(),
-                verb: verb.to_owned(),
-                noun: noun.to_owned(),
-                ask,
-                keeps: "as the state election keeps it".to_owned(),
-            }
-        })
-        .collect();
-    Some(Card {
-        symbol: Symbol::Process,
-        from: "gate".to_owned(),
-        to: "decoder".to_owned(),
-        legs,
-    })
-}
-
-/// **The default loop's panel**: its file, its hash, its ends, its legs as
-/// read, what it is, its text, and for a person holding `operator` the
-/// panes page, where its save stands.
-pub struct DefaultPanel {
-    pub name: &'static str,
-    pub file: &'static str,
-    pub sha256: &'static str,
-    pub legs: Vec<String>,
-    pub said: &'static str,
-    pub python: &'static str,
-    pub save_href: Option<String>,
-}
-
-/// The default loop's panel for this agent, `operator` whether the person
-/// holds it.
-pub fn default_panel(agent: &str, card: &Card, operator: bool) -> DefaultPanel {
-    DefaultPanel {
-        name: DEFAULT_NAME,
-        file: DEFAULT_FILE,
-        sha256: FIRST_DRAFT_SHA256,
-        legs: card
-            .legs
-            .iter()
-            .map(|l| {
-                format!(
-                    "{} | {} | {} | {} | {}",
-                    l.when, l.verb, l.noun, l.ask, l.keeps
-                )
-            })
-            .collect(),
-        said: DEFAULT_PANEL,
-        python: FIRST_DRAFT,
-        save_href: operator.then(|| format!("/agents/{agent}/loop/panes")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -684,21 +591,6 @@ mod tests {
             part_href("/agents/ag-1/loop?strip=talk", "decoder"),
             "/agents/ag-1/loop?strip=talk&part=decoder#board"
         );
-    }
-
-    /// **The default loop's card is the reading of its file**: the one-line
-    /// loop's `board.turn` is a decode then an end, so two legs, a process
-    /// from the gate to the decoder, and a card the save would admit.
-    #[test]
-    fn the_default_card_is_read_from_its_file() {
-        let card = default_card().expect("the default loop makes asks");
-        let asks: Vec<&str> = card.legs.iter().map(|l| l.ask.as_str()).collect();
-        assert_eq!(asks, ["decode", "end"]);
-        assert_eq!((card.from.as_str(), card.to.as_str()), ("gate", "decoder"));
-        assert_eq!(card.symbol, Symbol::Process);
-        card.check().expect("the card a save would admit");
-        crate::store::loop_object::scan(DEFAULT_NAME, FIRST_DRAFT, &card)
-            .expect("the file's function and asks match the card");
     }
 
     /// **An election in words**: the default, a list of kinds alone, and

@@ -133,6 +133,41 @@ impl Store {
             .collect()
     }
 
+    /// **Every step the agent has drawn and not removed**, each name's
+    /// latest drawn card, an object of the name saved or not (the board as
+    /// the business process, child 5): what the board holds an object's
+    /// code against.
+    pub async fn drawn_steps(&self, agent: &AgentId) -> anyhow::Result<Vec<Sketch>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (s.name) s.sketch_id, s.name, s.version, s.card, s.card_sha256, \
+             p.name AS saved_by, s.saved_at \
+             FROM loop_sketch s JOIN person p ON p.person_id = s.saved_by \
+             WHERE s.agent_id = $1 \
+             AND coalesce((SELECT r.act FROM loop_removal r WHERE r.agent_id = s.agent_id \
+               AND r.kind = 'step' AND r.target = s.name ORDER BY r.seq DESC LIMIT 1), \
+               'restored') <> 'removed' \
+             ORDER BY s.name, s.version DESC",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                let card: String = r.get("card");
+                Ok(Sketch {
+                    sketch_id: r.get("sketch_id"),
+                    name: r.get("name"),
+                    version: r.get("version"),
+                    card: Card::parse(&card)
+                        .map_err(|e| anyhow::anyhow!("a stored drawn card: {e}"))?,
+                    card_sha256: r.get("card_sha256"),
+                    saved_by: r.get("saved_by"),
+                    saved_at: r.get("saved_at"),
+                })
+            })
+            .collect()
+    }
+
     /// **Whether an object version of the agent bears the name.**
     pub async fn object_named(&self, agent: &AgentId, name: &str) -> anyhow::Result<bool> {
         Ok(sqlx::query_scalar(

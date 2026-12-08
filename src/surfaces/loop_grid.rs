@@ -1,4 +1,5 @@
 //! conforms: web-the-loop-tab-opens-the-agents-loop-page-in-its-grid
+//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
 //! conforms: web-the-loop-page-writes-the-loop-by-assemble-alone
 //! conforms: web-an-object-is-selected-by-its-query-member
 //! conforms: web-build-holds-the-loops-three-verbs-in-order
@@ -154,8 +155,13 @@ pub const PANEL_NONE: &str =
 /// The panel where the query names no object of the board.
 pub const PANEL_NOT_ON_BOARD: &str = "No object on this board has that identity.";
 /// **What the drawing form says**, for a person holding `operator`.
-pub const DRAW_SAID: &str = "Draw an object: declare its card first, its symbol, its two ends and its legs. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
+pub const DRAW_SAID: &str = "Draw a step: its name and its symbol are enough. Its ends come from its wires unless you write them, and its legs can wait for its next version. It stands on the board dashed, with no code yet, until Claude Code writes its Python and test against it.";
 /// What a drawn card's panel says of its code.
+/// **What a step's panel says where its card draws no ask yet** (the
+/// Planner's headless drive of 2026-12-08): placed and wired first, its
+/// asks drawn in its next version.
+pub const NO_ASKS_SAID: &str =
+    "No asks drawn yet: add its legs in its next version, before Claude Code writes its Python.";
 pub const SKETCH_NO_CODE: &str = "No code yet: this card was drawn before any Python. Its object is saved from Claude Code's drafts under its name.";
 /// **Why a panel holds no draft's save** where the switch is on (act J3,
 /// child 3): the save reads Claude Code's drafts, an ask of the admin's,
@@ -265,9 +271,11 @@ struct SketchPanel {
     symbol: &'static str,
     sketch_id: String,
     version: i32,
-    from: String,
-    to: String,
+    /// Its ends in words, an end left to its wires said so.
+    ends: String,
     legs: Vec<String>,
+    /// Its state against the drawing: no code yet, or no asks nor code.
+    state: &'static str,
     saved: String,
     /// The draft's save as its first object, version 0, as a panel's
     /// stands.
@@ -409,8 +417,9 @@ struct GridPage {
     draw: Option<DrawForm>,
     draw_said: &'static str,
     sketch_no_code: &'static str,
-    /// The fourth state's words, and what Details says of code no step drew.
-    drawn_no_code: &'static str,
+    /// What a step's panel says with no asks drawn, and what Details says
+    /// of code no step drew.
+    no_asks_said: &'static str,
     no_step_said: &'static str,
     /// One turn's trace template (act J5), and its rows' words.
     template: loop_template::Template,
@@ -667,6 +676,13 @@ fn tab_of(query: Option<&str>) -> Option<&str> {
         .find_map(|member| member.strip_prefix("strip="))
 }
 
+/// **Whether a drawing is in hand**: the query member `draw=new`, which the
+/// board's script reads after a drop or a pick in Pieces (the Planner's
+/// headless drive of 2026-12-08: no drawing form with nothing selected).
+fn drawing_of(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.split('&').any(|member| member == "draw=new"))
+}
+
 /// The `ob-` identity the query's `object` member names, if any.
 fn selected_of(query: Option<&str>) -> Option<&str> {
     query?
@@ -896,6 +912,7 @@ pub(crate) async fn page(
             symbol: k.card.symbol,
             from: &k.card.from,
             to: &k.card.to,
+            no_asks: k.card.legs.is_empty(),
         })
         .collect();
     let spots: Vec<(&str, i32, i32)> = places.iter().map(|p| (p.name.as_str(), p.x, p.y)).collect();
@@ -958,7 +975,11 @@ pub(crate) async fn page(
                 test: NO_CODE_YET,
                 test_class: "hold",
                 loose: false,
-                state: DRAWN_NO_CODE,
+                state: if k.card.legs.is_empty() {
+                    crate::surfaces::loop_board::DRAWN_NO_ASKS
+                } else {
+                    DRAWN_NO_CODE
+                },
             }
         }))
         .collect();
@@ -1027,9 +1048,13 @@ pub(crate) async fn page(
         symbol: symbol_said(k.card.symbol),
         sketch_id: k.sketch_id.clone(),
         version: k.version,
-        from: k.card.from.clone(),
-        to: k.card.to.clone(),
+        ends: crate::surfaces::loop_board::step_ends_said(&k.card.from, &k.card.to),
         legs: legs_said(&k.card),
+        state: if k.card.legs.is_empty() {
+            crate::surfaces::loop_board::DRAWN_NO_ASKS
+        } else {
+            DRAWN_NO_CODE
+        },
         saved: format!("by {}, {}", k.saved_by, when(k.saved_at)),
         save: drafts.then(|| SaveDraft::of(&k.name, &k.card, 0)),
         save_said,
@@ -1169,15 +1194,17 @@ pub(crate) async fn page(
         None => None,
     };
     // **The drawing form**, a person holding `operator`'s alone: the next
-    // version of the selected drawn card, or a new one where nothing is
-    // selected. A selected piece of the platform shows its Contract card
+    // version of the selected drawn card, or a new one while a drawing is
+    // in hand (`draw=new`, after a drop or a pick), never with nothing
+    // selected and nothing in hand (Todd, through the Planner's headless
+    // drive of 2026-12-08). A selected piece of the platform shows its Contract card
     // and facts alone (Todd's walk of main, 2026-12-08: "remove the draw
     // card for now and show the contract"); a pick in Pieces reads the page
     // with no selection for the form. Presentation alone: the save checks
     // the grant again.
     let draw = match (operator, selected, sketch, part) {
         (true, _, Some(k), _) => Some(DrawForm::of(k)),
-        (true, None, None, None) => Some(DrawForm::new()),
+        (true, None, None, None) if drawing_of(query.as_deref()) => Some(DrawForm::new()),
         _ => None,
     };
     let mut ends: Vec<String> = PARTS.iter().map(|p| (*p).to_owned()).collect();
@@ -1294,7 +1321,7 @@ pub(crate) async fn page(
         draw,
         draw_said: DRAW_SAID,
         sketch_no_code: SKETCH_NO_CODE,
-        drawn_no_code: DRAWN_NO_CODE,
+        no_asks_said: NO_ASKS_SAID,
         no_step_said: crate::surfaces::loop_board::NO_STEP_SAID,
         place_href: operator.then(|| format!("{page_href}/place")),
         wires_href: format!("{page_href}/wires"),

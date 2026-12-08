@@ -363,12 +363,14 @@
     <summary>{{ k.name }} <span class="pill">{{ k.symbol }}</span> <span class="backing built">built</span></summary>
     <div class="body flush"><table><tbody>
       <tr><th>version</th><td class="mono">{{ k.version }}, {{ k.sketch_id }}</td></tr>
-      <tr><th>ends</th><td class="mono">{{ k.from }} to {{ k.to }}</td></tr>
+      <tr><th>ends</th><td class="mono">{{ k.ends }}</td></tr>
       {%- for leg in k.legs %}
       <tr><th>leg {{ loop.index }}</th><td class="mono">{{ leg }}</td></tr>
+      {%- else %}
+      <tr><th>legs</th><td><p class="status hold">{{ no_asks_said }}</p></td></tr>
       {%- endfor %}
       <tr><th>drawn</th><td>{{ k.saved }}</td></tr>
-      <tr><th>drawing</th><td><p class="status hold">{{ drawn_no_code }}</p></td></tr>
+      <tr><th>drawing</th><td><p class="status hold">{{ k.state }}</p></td></tr>
       <tr><th>code</th><td><p class="status hold">{{ sketch_no_code }}</p></td></tr>
     </tbody></table>
     {%- if let Some(d) = k.save %}
@@ -473,10 +475,10 @@
       <label><input type="radio" name="symbol" value="{{ word }}" required{% if d.symbol == *word %} checked{% endif %}> {{ said }}</label>
       {%- endfor %}
       </fieldset>
-      <label>From <input type="text" name="from" class="mono" list="draw-ends" value="{{ d.from }}" required maxlength="256" spellcheck="false" autocomplete="off"></label>
-      <label>To <input type="text" name="to" class="mono" list="draw-ends" value="{{ d.to }}" required maxlength="256" spellcheck="false" autocomplete="off"></label>
+      <label>From, or empty for its wires <input type="text" name="from" class="mono" list="draw-ends" value="{{ d.from }}" maxlength="256" spellcheck="false" autocomplete="off"></label>
+      <label>To, or empty for its wires <input type="text" name="to" class="mono" list="draw-ends" value="{{ d.to }}" maxlength="256" spellcheck="false" autocomplete="off"></label>
       <datalist id="draw-ends">{% for e in ends %}<option value="{{ e }}">{% endfor %}</datalist>
-      <label>Its legs, one a line: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" required spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
+      <label>Its legs, one a line, or none yet: condition | verb | noun | ask | keeps. Each ask is one of {{ asks }}. <textarea name="legs" rows="4" spellcheck="false" autocomplete="off">{{ d.legs }}</textarea></label>
       <input type="hidden" name="version" value="{{ d.version }}">
       {%- if !d.fixed %}
       {#- **Its place**, empty unless the board's script fills it from a

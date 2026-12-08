@@ -1,4 +1,6 @@
 //! conforms: web-a-drawn-card-is-saved-before-any-python
+//! conforms: web-the-drawing-form-stands-with-a-drawing-in-hand
+//! conforms: web-a-step-stands-on-its-name-and-symbol-alone
 //!
 //! **A drawn card saved from the Loop page's panel** (Spec 6.3; act J3,
 //! child 1), against the real router with Claude Code's switch off, since
@@ -18,8 +20,8 @@ use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_object::{Card, Leg, NewObject, Symbol};
 use crate::store::loop_object_tests::save as save_object;
-use crate::surfaces::loop_board::NO_CODE_YET;
-use crate::surfaces::loop_grid::{DRAW_SAID, SKETCH_NO_CODE};
+use crate::surfaces::loop_board::{DRAWN_NO_ASKS, ENDS_BY_WIRES, NO_CODE_YET};
+use crate::surfaces::loop_grid::{DRAW_SAID, NO_ASKS_SAID, SKETCH_NO_CODE};
 use crate::surfaces::loop_sketch::{NAME_IS_AN_OBJECT, NOT_THE_SKETCH_FORM};
 use crate::verbs_tests::{Operated, operated};
 
@@ -158,21 +160,84 @@ fn location_of(o: &Operated, id: &str) -> String {
     format!("/agents/{}/loop?object={id}#board", o.karl)
 }
 
-/// **The drawing form stands for an operator alone**: with nothing
-/// selected, a person holding `operator` is offered the form for a new
-/// card, posting to the drawn cards' route; an observer is not; and a
-/// selection that is no drawn card offers none.
+/// **A step is saved on its name and its symbol alone** (the Planner's
+/// headless drive of 2026-12-08): no ends and no legs, 303 to the board with
+/// it selected; the board draws it with no card's line, its ends said as its
+/// wires' and its state as no asks or code yet, and its panel says it has no
+/// asks drawn.
 ///
-/// Perturbation: offer the form whatever the grant, and the observer's page
-/// holds it.
+/// Perturbation: check a drawn card as an object's card, and the save is
+/// 400 "The line's start is empty."
+#[tokio::test]
+async fn a_step_is_saved_on_its_name_and_symbol_alone() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let body = form(&[
+        ("name", "check_room"),
+        ("symbol", "decision"),
+        ("from", ""),
+        ("to", ""),
+        ("legs", ""),
+        ("version", "0"),
+        ("x", "300"),
+        ("y", "120"),
+    ]);
+    let (status, location, said) = post(&o, &o.bea_session, body).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let location = location.expect("the board");
+    let id = &location["/agents/".len() + o.karl.len() + "/loop?object=".len()..location.len() - 6];
+    let page = grid(&o, &o.bea_session, &format!("?object={id}")).await;
+    assert!(
+        page.contains(&format!(
+            "drawn card check_room, decision, {ENDS_BY_WIRES}, {DRAWN_NO_ASKS}"
+        )),
+        "{page}"
+    );
+    assert!(page.contains(NO_ASKS_SAID), "{page}");
+    assert!(
+        page.contains(&format!("<td class=\"mono\">{ENDS_BY_WIRES}</td>")),
+        "{page}"
+    );
+    let start = page.find("data-name=\"check_room\"").expect("its link");
+    let end = start + page[start..].find("</a>").expect("its end");
+    assert!(
+        !page[start..end].contains("class=\"leg\""),
+        "no card's line: {}",
+        &page[start..end]
+    );
+}
+
+/// **The drawing form stands for an operator alone**, while a drawing is in
+/// hand (`draw=new`): a person holding `operator` is offered the form for a
+/// new card, posting to the drawn cards' route; an observer is not; a
+/// selection that is no drawn card offers none; and **with nothing selected
+/// and nothing in hand there is none** (the Planner's headless drive of
+/// 2026-12-08). Its ends and legs are not required.
+///
+/// Perturbations: offer the form whatever the grant, and the observer's
+/// page holds it; offer it with nothing in hand, and the plain page holds
+/// it.
 #[tokio::test]
 async fn the_drawing_form_stands_for_an_operator_alone() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
     let action = format!("action=\"/agents/{}/loop/sketches\"", o.karl);
-    let page = grid(&o, &o.bea_session, "").await;
+    let plain = grid(&o, &o.bea_session, "").await;
+    assert!(
+        !plain.contains(&action) && !plain.contains(DRAW_SAID),
+        "{plain}"
+    );
+    let page = grid(&o, &o.bea_session, "?draw=new").await;
     assert!(page.contains(&action) && page.contains(DRAW_SAID), "{page}");
+    for field in [
+        "name=\"from\" class=\"mono\" list=\"draw-ends\" value=\"\" maxlength",
+        "name=\"to\" class=\"mono\" list=\"draw-ends\" value=\"\" maxlength",
+        "<textarea name=\"legs\" rows=\"4\" spellcheck",
+    ] {
+        assert!(page.contains(field), "not required: {field}");
+    }
     assert!(
         page.contains("name=\"name\" class=\"mono\" required"),
         "{page}"
@@ -196,7 +261,7 @@ async fn the_drawing_form_stands_for_an_operator_alone() {
     let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
     let granted = host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let page = grid(&o, &cara_session, "").await;
+    let page = grid(&o, &cara_session, "?draw=new").await;
     assert!(
         !page.contains(&action) && !page.contains(DRAW_SAID),
         "{page}"

@@ -81,13 +81,13 @@ async fn a_save_lands_as_the_next_version_and_an_edit_is_a_new_one() {
     assert_eq!(latest.bytes as usize, "Be brief.\nBe kind.".len());
     assert_eq!(latest.person_id, o.bea);
     assert_eq!(
-        s.system_prompt_version_of(&karl, &sha256_hex(b"Be brief."))
+        s.system_prompt_version_of(&karl, &sha256_hex(b"Be brief."), 2)
             .await
             .unwrap(),
         Some(1)
     );
     assert_eq!(
-        s.system_prompt_version_of(&karl, &"0".repeat(64))
+        s.system_prompt_version_of(&karl, &"0".repeat(64), 2)
             .await
             .unwrap(),
         None

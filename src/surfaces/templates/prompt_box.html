@@ -6,13 +6,15 @@
     newest last, a loadable row with its radio and one that is not with its
     reason in its place. Plain forms, no inline script. The textarea's text
     starts on the line after its tag, since a browser drops one newline
-    right after it. -#}
+    right after it. Save's `base` is the version the text was edited from,
+    kept with a refused save's text; Install prompt's `version` is the
+    latest saved version the line under the box names. -#}
 <div>
 {%- if let Some(outcome) = b.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
 {%- endif %}
 <form method="post" action="/agents/{{ b.agent_id }}/loop/prompt/save">
-<input type="hidden" name="version" value="{{ b.version }}">
+<input type="hidden" name="base" value="{{ b.base }}">
 <div class="loop-drop"><label for="prompt-text">The system prompt's text</label><textarea id="prompt-text" name="prompt" rows="6" spellcheck="false" autocomplete="off" aria-describedby="prompt-bound"{% if !b.save_offered %} readonly{% endif %}>
 {{ b.text }}</textarea></div>
 <p class="note" id="prompt-bound">{{ b.beside }}</p>

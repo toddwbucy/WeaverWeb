@@ -12,11 +12,12 @@
 //!   (`store::system_prompt`), or, with none, the shipped default
 //!   (`src/surfaces/system-prompt-default.txt`) marked as not saved. **Save**
 //!   (`POST /agents/{agent}/loop/prompt/save`, the fields `prompt` and
-//!   `version`, each once) checks the text by the seed's rule
-//!   (`admin_service::check_prompt`) before anything is recorded, then, for
-//!   a person whose grant carries `seed`, writes the next version, audited,
-//!   whatever the agent's admin service speaks; a refusal keeps the typed
-//!   text in the box.
+//!   `base`, each once, `base` the version the text was edited from)
+//!   checks the text by the seed's rule (`admin_service::check_prompt`)
+//!   before anything is recorded, then, for a person whose grant carries
+//!   `seed`, writes the next version, audited, whatever the agent's admin
+//!   service speaks; a refusal keeps the typed text in the box with the
+//!   base it was edited from, which only a fresh read of the box advances.
 //! - **The box reads back** through the person's `read-prompt`, saying one
 //!   of the four answers: the prompt kept; none; a prompt held whose text is
 //!   not kept; a save point that does not say. Under it, which saved
@@ -105,8 +106,7 @@ pub const BEFORE_FOUR_SAVE_POINTS: &str = "This agent's appliance runs an older 
 pub const READ_PENDING: &str = "The read runs on past the page's wait; read the box again.";
 
 /// Save's form refused.
-pub const NOT_THE_PROMPT_FORM: &str =
-    "The form is not the prompt box's: it carries one prompt and the version read, each once.";
+pub const NOT_THE_PROMPT_FORM: &str = "The form is not the prompt box's: it carries one prompt and the version it was edited from, each once.";
 /// Install prompt's form refused.
 pub const NOT_THE_INSTALL_FORM: &str =
     "The form is not Install prompt's: it names one saved version, once.";
@@ -117,8 +117,7 @@ pub const SHIPPED_MARK: &str = "The shipped default, not saved yet.";
 /// The box holds text a save refused, as typed.
 pub const TYPED_NOT_SAVED: &str = "The text above is as typed, not saved.";
 /// A save whose page read an older newest version.
-pub const SAVE_STALE: &str =
-    "A newer version was saved since you read the box; read it again. Nothing was saved.";
+pub const SAVE_STALE: &str = "A newer version was saved since you read the box. Nothing was saved: copy your text, then read the box again to edit the latest.";
 /// A save of the newest version's text again.
 pub const SAVE_UNCHANGED: &str = "The text is the latest saved version's. Nothing was saved.";
 /// A save whose session or grant ended before it was written.
@@ -319,10 +318,11 @@ fn strict(raw: &[u8]) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// **Save's form**: `prompt` and `version`, each once and nothing else,
-/// the version the page read a whole number from 0, the prompt kept as sent.
+/// **Save's form**: `prompt` and `base`, each once and nothing else, the
+/// version the text was edited from a whole number from 0, the prompt kept
+/// as sent.
 pub fn parse_save(body: &[u8]) -> Result<(String, i64), &'static str> {
-    let (mut prompt, mut version) = (None, None);
+    let (mut prompt, mut base) = (None, None);
     for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
         let (key, value) = match pair.iter().position(|b| *b == b'=') {
             Some(at) => (&pair[..at], &pair[at + 1..]),
@@ -330,7 +330,7 @@ pub fn parse_save(body: &[u8]) -> Result<(String, i64), &'static str> {
         };
         let slot = match strict(key).as_deref() {
             Some("prompt") => &mut prompt,
-            Some("version") => &mut version,
+            Some("base") => &mut base,
             _ => return Err(NOT_THE_PROMPT_FORM),
         };
         if slot.is_some() {
@@ -338,8 +338,8 @@ pub fn parse_save(body: &[u8]) -> Result<(String, i64), &'static str> {
         }
         *slot = Some(strict(value).ok_or(NOT_THE_PROMPT_FORM)?);
     }
-    match (prompt, version.as_deref().and_then(version_of)) {
-        (Some(prompt), Some(version)) => Ok((prompt, version)),
+    match (prompt, base.as_deref().and_then(version_of)) {
+        (Some(prompt), Some(base)) => Ok((prompt, base)),
         _ => Err(NOT_THE_PROMPT_FORM),
     }
 }
@@ -434,8 +434,14 @@ pub struct BoxView {
     /// What the box holds, said: the version saved, the shipped default's
     /// mark, or the typed text not saved.
     pub saved_said: String,
-    /// The version the page read, 0 where none is saved: Save's form's, and
-    /// Install prompt's where one is.
+    /// **Save's base**, the version the box's text was edited from, 0
+    /// where none: the latest saved version on a fresh read, and the base a
+    /// refused save was sent with where the box keeps its typed text, so a
+    /// second Save of a stale edit is refused again (#394, round 1). Only a
+    /// fresh read of the box, which shows the latest text, advances it.
+    pub base: i64,
+    /// **Install prompt's version**, the latest saved version the line
+    /// under the box names, 0 where none is saved.
     pub version: i64,
     pub save_offered: bool,
     pub save_why: &'static str,
@@ -603,8 +609,13 @@ async fn read_both(
     )
 }
 
-/// **The box and the list drawn from the two reads**, `typed` the text a
-/// refused install keeps in the box.
+/// **Text a refused save keeps in the box**, with the base it was sent
+/// with.
+pub(crate) struct Typed {
+    pub text: String,
+    pub base: i64,
+}
+
 /// **The digest the agent's read names**: `Some(Some)` a prompt held,
 /// `Some(None)` none held, `None` where the read does not say.
 fn read_digest(prompt: &Read<PromptBack>) -> Option<Option<&str>> {
@@ -630,6 +641,21 @@ pub(crate) struct Saves {
 /// where it does not say, the last install from here that landed.
 async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> anyhow::Result<Saves> {
     let latest = store.system_prompt_latest(id).await?;
+    saves_at(store, id, prompt, latest).await
+}
+
+/// **The box's facts at the latest version read** (#394, round 1): the
+/// digest the agent holds, or the last install's, is matched only against
+/// versions up to `latest`, so a version saved after that read is never
+/// named beside an older latest; such a digest is "a prompt no saved
+/// version holds" until the box is read again.
+pub(crate) async fn saves_at(
+    store: &Store,
+    id: &AgentId,
+    prompt: &Read<PromptBack>,
+    latest: Option<Saved>,
+) -> anyhow::Result<Saves> {
+    let head = latest.as_ref().map(|s| s.version).unwrap_or(0);
     let saver = match &latest {
         Some(saved) => store.person(&saved.person_id).await?.map(|p| p.name),
         None => None,
@@ -637,7 +663,7 @@ async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> any
     let versioned = async |sha: &str| -> anyhow::Result<(String, Option<i64>)> {
         Ok((
             sha.to_owned(),
-            store.system_prompt_version_of(id, sha).await?,
+            store.system_prompt_version_of(id, sha, head).await?,
         ))
     };
     let on_agent = match read_digest(prompt) {
@@ -655,13 +681,15 @@ async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> any
     })
 }
 
+/// **The box and the list drawn from the two reads**, `typed` the text a
+/// refused save keeps in the box with its base.
 fn drawn(
     agent: &str,
     offers: &Offers,
     prompt: Read<PromptBack>,
     list: Read<SavePointsBack>,
     saves: Saves,
-    typed: Option<String>,
+    typed: Option<Typed>,
     outcome: Option<String>,
 ) -> BoxView {
     let before_four = offers.read == Some(why::BEFORE_FOUR);
@@ -705,11 +733,12 @@ fn drawn(
         (None, None) => SHIPPED_MARK.to_owned(),
     };
     let version = latest.as_ref().map(|s| s.version).unwrap_or(0);
+    let base = typed.as_ref().map(|t| t.base).unwrap_or(version);
     let install_why = offers
         .install
         .or_else(|| latest.is_none().then_some(why::NOT_SAVED));
     let text = match (typed, latest) {
-        (Some(typed), _) => typed,
+        (Some(typed), _) => typed.text,
         (None, Some(saved)) => saved.text,
         (None, None) => shipped_default().to_owned(),
     };
@@ -760,6 +789,7 @@ fn drawn(
         agent_id: agent.to_owned(),
         text,
         saved_said,
+        base,
         version,
         save_offered: offers.save.is_none(),
         save_why: offers.save.unwrap_or(""),
@@ -862,7 +892,7 @@ async fn box_read(
     headers: &HeaderMap,
     agent: &str,
     status: StatusCode,
-    typed: Option<String>,
+    typed: Option<Typed>,
     outcome: Option<String>,
 ) -> Response {
     let (session, id, _) = match readable(store, &seams.policy, headers, agent).await {
@@ -908,7 +938,7 @@ async fn redrawn(
     headers: &HeaderMap,
     status: StatusCode,
     w: Writer,
-    typed: Option<String>,
+    typed: Option<Typed>,
     outcome: String,
 ) -> Response {
     let Writer {
@@ -1148,7 +1178,7 @@ pub async fn save(
             &headers,
             &agent,
             StatusCode::BAD_REQUEST,
-            Some(text),
+            Some(Typed { text, base: read }),
             Some(unfit_said(&unfit).to_owned()),
         )
         .await;
@@ -1203,14 +1233,29 @@ pub async fn save(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     }
-    let (seams, policy) = (seams.clone(), seams.policy.clone());
-    super::admin::step_four(&policy, async move {
+    // **The save's result returns from the bounded step** (#394, round 1):
+    // the first record, the write, its COMMIT and its outcome run inside
+    // it, so a committed write answers as made; the box is read again after
+    // it returns, outside the write's bound, under the reads' own deadline,
+    // so a slow read never turns a refusal into a write not made.
+    let writer = Writer {
+        id: id.clone(),
+        asker: Asker {
+            session_id: session.session_id,
+            person_id: session.person_id.clone(),
+        },
+        name: session.name.clone(),
+        agent,
+    };
+    let step_store = store.clone();
+    let stepped = super::admin::step_four_with(&seams.policy, async move {
+        let store = step_store;
         let first = match store
             .system_prompt_save_first(&session.person_id, &draft_id)
             .await
         {
             Ok(first) => first,
-            Err(e) => return fault(e.context("the first record could not be written")),
+            Err(e) => return Err(fault(e.context("the first record could not be written"))),
         };
         let saved = store
             .save_system_prompt(
@@ -1224,8 +1269,8 @@ pub async fn save(
             )
             .await;
         let unknown = crate::store::commit::outcome_unknown(&saved);
-        let (status, typed, outcome) = match saved {
-            Ok(SaveOutcome::Done(version)) => (
+        match saved {
+            Ok(SaveOutcome::Done(version)) => Ok((
                 StatusCode::OK,
                 None,
                 format!(
@@ -1233,50 +1278,44 @@ pub async fn save(
                     short(&crate::link::admin_service::sha256_hex(text.as_bytes())),
                     text.len()
                 ),
-            ),
+            )),
             Ok(SaveOutcome::AuthorityGone) => {
                 let _ = store.audit_outcome(&first, false).await;
-                return (StatusCode::FORBIDDEN, SAVE_GONE).into_response();
+                Err((StatusCode::FORBIDDEN, SAVE_GONE).into_response())
             }
+            // **A refused save keeps the base it was sent with** (#394,
+            // round 1), so a second Save of the same stale edit is refused
+            // again.
             Ok(SaveOutcome::Stale) => {
                 let _ = store.audit_outcome(&first, false).await;
-                (StatusCode::CONFLICT, Some(text), SAVE_STALE.to_owned())
+                Ok((
+                    StatusCode::CONFLICT,
+                    Some(Typed { text, base: read }),
+                    SAVE_STALE.to_owned(),
+                ))
             }
             Ok(SaveOutcome::Unchanged) => {
                 let _ = store.audit_outcome(&first, false).await;
-                (
+                Ok((
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Some(text),
+                    Some(Typed { text, base: read }),
                     SAVE_UNCHANGED.to_owned(),
-                )
+                ))
             }
             Err(e) => {
                 if !unknown {
                     let _ = store.audit_outcome(&first, false).await;
                 }
-                return fault(e);
+                Err(fault(e))
             }
-        };
-        redrawn(
-            &store,
-            &seams,
-            &headers,
-            status,
-            Writer {
-                id,
-                asker: Asker {
-                    session_id: session.session_id,
-                    person_id: session.person_id,
-                },
-                name: session.name,
-                agent,
-            },
-            typed,
-            outcome,
-        )
-        .await
+        }
     })
-    .await
+    .await;
+    let (status, typed, outcome) = match stepped {
+        Ok(said) => said,
+        Err(answer) => return answer,
+    };
+    redrawn(&store, seams, &headers, status, writer, typed, outcome).await
 }
 
 /// **Restore this save point** (`POST`, Spec 7.5): the form parsed (400),
@@ -1536,17 +1575,18 @@ mod tests {
     #[test]
     fn the_two_forms_carry_one_field_once() {
         assert_eq!(
-            parse_save(b"prompt=be+careful%0D%0Aand+brief&version=2"),
+            parse_save(b"prompt=be+careful%0D%0Aand+brief&base=2"),
             Ok(("be careful\r\nand brief".to_owned(), 2))
         );
-        assert_eq!(parse_save(b"prompt=&version=0"), Ok((String::new(), 0)));
+        assert_eq!(parse_save(b"prompt=&base=0"), Ok((String::new(), 0)));
         for body in [
             &b""[..],
             b"text=x",
             b"prompt=a",
-            b"prompt=a&prompt=b&version=0",
-            b"prompt=a&version=0&x=y",
-            b"prompt=a&version=0&version=1",
+            b"prompt=a&prompt=b&base=0",
+            b"prompt=a&base=0&x=y",
+            b"prompt=a&base=0&base=1",
+            b"prompt=a&version=0",
         ] {
             assert_eq!(parse_save(body), Err(NOT_THE_PROMPT_FORM));
         }

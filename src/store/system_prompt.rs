@@ -10,7 +10,7 @@
 //! **A save takes a write's order** (Spec 2.13): its first record before
 //! it, then, in one transaction under the identity exclusion held shared,
 //! the person's session and a live grant carrying `seed` on the agent
-//! re-checked, the version the page read checked against the newest, a
+//! re-checked, the base the text was edited from checked against the newest, a
 //! text the same as the newest refused, and the row inserted with its `ok`
 //! outcome committed with it. The text enters the row alone: no record, log
 //! line or error carries it.
@@ -87,18 +87,24 @@ impl Store {
         }))
     }
 
-    /// **The newest saved version holding the text of `sha256`**, or none:
-    /// how the box names what the agent holds by its digest.
+    /// **The newest saved version holding the text of `sha256`, at most
+    /// `head`**, or none: how the box names what the agent holds by its
+    /// digest. `head` is the latest version the box read (0 where none), so
+    /// a version saved after that read is never named beside an older
+    /// latest (#394, round 1).
     pub async fn system_prompt_version_of(
         &self,
         agent: &AgentId,
         sha256: &str,
+        head: i64,
     ) -> anyhow::Result<Option<i64>> {
         Ok(sqlx::query_scalar(
-            "SELECT max(version) FROM system_prompt WHERE agent_id = $1 AND sha256 = $2",
+            "SELECT max(version) FROM system_prompt \
+             WHERE agent_id = $1 AND sha256 = $2 AND version <= $3",
         )
         .bind(agent.as_str())
         .bind(sha256)
+        .bind(head)
         .fetch_one(&self.pool)
         .await?)
     }

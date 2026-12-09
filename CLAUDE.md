@@ -134,6 +134,18 @@ What is this repository's own:
   since a run without the variable passes without testing anything. Each worktree builds
   into a target directory of its own, and the report names it.
 - **`Implements:`** names sections of `docs/weaver-web-Spec.md`.
+- **A tightened check says what stored rows it meets.** A rule that refuses more than
+  before (a reserved name, a narrower end, a shorter bound) states what it does to rows
+  saved under the older rule. Stored data is read by the rule it was saved under, and a
+  test reads old data: it loads, it can be discarded or removed, and what the new rule
+  refuses is left out of any new write with its sentence. #384 took five review rounds,
+  most of them on stored proposals and drawn cards read by rules written after them.
+- **When a change moves who owns a fact, list every reader of it before writing code.**
+  When a fact moves from one record to another (in #384 a step's ends moved from its card
+  to its wires), every site that reads, checks, hashes, renders or sends that fact is
+  listed first: file and line, how it behaves under the new owner, and ok or fix. The
+  list goes in the pull request body. A review that finds one site of the class finds the
+  rest in the same round.
 - **The hard boundaries above bind every brief, report and pull request body** as they
   bind the tree: no credential, box path or security posture in any of them.
 - **After an act**, the Executor drops the merged sub-acts' worktrees and target

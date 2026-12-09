@@ -454,29 +454,74 @@ pub struct Board {
 }
 
 impl Board {
-    /// **Every box the board draws**: the fixed pieces and the SPU's
-    /// connectors, each row's symbol and words, the lane, the board's own
-    /// words, the chain notes and each wire's number, label and what the
-    /// tee keeps; what words said after them keep clear of.
-    fn taken(&self) -> Vec<Rect> {
+    /// **Every fixed piece's box** (CodeRabbit on #393): the gate, the SPU,
+    /// each of its ports (the adapter's among them) and each port's round
+    /// connector, the tee, state rim to rim, and the lane of code no step
+    /// drew with its label.
+    fn fixed_boxes(&self) -> Vec<Rect> {
         let mut out = vec![
             self.gate.at.clone(),
             self.spu.at.clone(),
             self.tee.at.clone(),
             self.state.at.clone(),
+            state_rims(self.state.cx, self.state.at.y),
         ];
-        out.extend(self.spu.ports.iter().map(|p| p.knob.clone()));
-        for o in &self.objects {
-            out.extend(o.boxes(self.half_w));
+        for p in &self.spu.ports {
+            out.push(p.at.clone());
+            out.push(p.knob.clone());
         }
         if let Some(lane) = &self.lane {
             out.push(lane.at.clone());
+            out.push(words_box(
+                lane.label_x,
+                lane.label_y,
+                CODE_NO_STEP_DREW,
+                "middle",
+            ));
         }
-        for w in self.words.iter().chain(&self.notes) {
+        out
+    }
+
+    /// **Every box the board draws but its own words**: the fixed pieces,
+    /// each row's symbol and words, the chain notes, each wire's number,
+    /// label and what the tee keeps, and Claude Code's standing proposal,
+    /// its label, each proposed step's symbol and name and each proposed
+    /// wire's label (CodeRabbit on #393).
+    fn drawn_boxes(&self) -> Vec<Rect> {
+        let mut out = self.fixed_boxes();
+        for o in &self.objects {
+            out.extend(o.boxes(self.half_w));
+        }
+        for w in &self.notes {
             out.push(words_box(w.x, w.y, w.text, "middle"));
         }
         for w in &self.wires {
             out.extend(w.boxes());
+        }
+        if let Some(p) = &self.proposal {
+            out.push(words_box(p.label_x, p.label_y, &p.label, "start"));
+            for s in &p.steps {
+                out.push(Rect {
+                    x: s.cx - self.half_w,
+                    y: s.cy - 14,
+                    w: 2 * self.half_w,
+                    h: 28,
+                });
+                out.push(words_box(s.cx, s.name_y, &s.name, "middle"));
+            }
+            for w in &p.wires {
+                out.extend(w.boxes());
+            }
+        }
+        out
+    }
+
+    /// **Every box the board draws**: [`Board::drawn_boxes`] and the
+    /// board's own words; what words said after them keep clear of.
+    fn taken(&self) -> Vec<Rect> {
+        let mut out = self.drawn_boxes();
+        for w in &self.words {
+            out.push(words_box(w.x, w.y, w.text, "middle"));
         }
         out
     }
@@ -683,6 +728,7 @@ pub fn draw_proposal(board: &mut Board, standing: &crate::store::loop_proposal::
         steps,
         wires,
     });
+    settle_words(board);
 }
 
 /// **A wire as the board takes it**: its number, its two ends (turn in,
@@ -893,11 +939,53 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             (o.name.clone(), as_drawn.boxes(hw))
         })
         .collect();
+    // **A decision drawn with two ways out says it is a chain**: the
+    // assembler calls each step in the board's order, so the branch is
+    // inside the step's own code. Its place is fixed, so the wires' words
+    // keep clear of it (CodeRabbit on #393).
+    let notes: Vec<Words> = board
+        .objects
+        .iter()
+        .filter(|o| o.decision && wires.iter().filter(|w| w.from == o.name).count() >= 2)
+        .map(|o| Words {
+            x: o.cx,
+            y: o.cy - 36,
+            text: CHAIN_NOTE,
+        })
+        .collect();
     let said: Vec<Rect> = board
         .words
         .iter()
+        .chain(&notes)
         .map(|w| words_box(w.x, w.y, w.text, "middle"))
         .collect();
+    // **And clear of the fixed pieces** (CodeRabbit on #393): a wire's
+    // number, label and what the tee keeps, of every piece but those its own
+    // ends meet, since they stand by its start or between its ends.
+    let pieces = board.fixed_boxes();
+    let spu_boxes: Vec<Rect> = std::iter::once(board.spu.at.clone())
+        .chain(
+            board
+                .spu
+                .ports
+                .iter()
+                .flat_map(|p| [p.at.clone(), p.knob.clone()]),
+        )
+        .collect();
+    let state_boxes = [
+        board.state.at.clone(),
+        state_rims(board.state.cx, board.state.at.y),
+    ];
+    let own_pieces = |end: &str| -> Vec<Rect> {
+        use crate::store::loop_diagram::{DECODER, STATE};
+        match end {
+            TURN_IN | TURN_ENDS => vec![board.gate.at.clone()],
+            DECODER => spu_boxes.clone(),
+            TEE => vec![board.tee.at.clone()],
+            STATE => state_boxes.to_vec(),
+            _ => Vec::new(),
+        }
+    };
     for w in wires {
         let (Some(a), Some(b)) = (centre(w.from), centre(w.to)) else {
             continue;
@@ -930,6 +1018,11 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
         // however many wires share its start (CodeRabbit on #384), a wire
         // with no overlap keeping its place. The taken spans are finite and
         // each line moves past one, so the search ends.
+        let own: Vec<Rect> = own_pieces(w.from)
+            .into_iter()
+            .chain(own_pieces(w.to))
+            .collect();
+        let others: Vec<&Rect> = pieces.iter().filter(|r| !own.contains(r)).collect();
         let meets_a_step = |y: i32| {
             let span = Rect {
                 x: left,
@@ -942,6 +1035,7 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
                 .filter(|(name, _)| name != w.from && name != w.to)
                 .flat_map(|(_, boxes)| boxes)
                 .chain(&said)
+                .chain(others.iter().copied())
                 .any(|r| overlaps(r, &span))
         };
         while taken.iter().any(|&(l, r, y)| {
@@ -968,6 +1062,7 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
                     .iter()
                     .flat_map(|(_, boxes)| boxes)
                     .chain(&said)
+                    .chain(others.iter().copied())
                     .any(|r| overlaps(r, &b))
                     || taken.iter().any(|&(l, r, ty)| {
                         b.x < r + 4 && l < b.x + b.w + 4 && (y - ty).abs() < WIRE_WORDS_LINE
@@ -1040,25 +1135,44 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
         // moved down a line past the board's foot stays on the board.
         board.height = board.height.max(w.number_y + 24).max(w.keeps_y + 24);
     }
-    // **A decision drawn with two ways out says it is a chain**: the
-    // assembler calls each step in the board's order, so the branch is
-    // inside the step's own code.
-    let notes: Vec<Words> = board
-        .objects
-        .iter()
-        .filter(|o| o.decision && wires.iter().filter(|w| w.from == o.name).count() >= 2)
-        .map(|o| Words {
-            x: o.cx,
-            y: o.cy - 36,
-            text: CHAIN_NOTE,
-        })
-        .collect();
     for n in &notes {
         board.width = board.width.max(n.x + width_of(n.text) / 2 + 24);
         board.min_x = board.min_x.min(n.x - width_of(n.text) / 2 - 24);
     }
     board.notes = notes;
     board.wires = drawn;
+    settle_words(board);
+}
+
+/// **The board's words settled clear of what was drawn after them**
+/// (CodeRabbit on #393): they stand before the wires, the chain notes and
+/// Claude Code's proposal, and a step's ends said by its wires may be
+/// longer than its card's; where any line now meets something the board
+/// draws, the board's words move down a line together until none does,
+/// their place kept where nothing meets them. The boxes are finite and
+/// each line moves down, so the search ends.
+fn settle_words(board: &mut Board) {
+    if board.words.is_empty() {
+        return;
+    }
+    let drawn = board.drawn_boxes();
+    let meets = |dy: i32| {
+        board.words.iter().any(|w| {
+            let b = words_box(w.x, w.y + dy, w.text, "middle");
+            drawn.iter().any(|r| overlaps(r, &b))
+        })
+    };
+    let mut dy = 0;
+    while meets(dy) {
+        dy += 18;
+    }
+    if dy == 0 {
+        return;
+    }
+    for w in &mut board.words {
+        w.y += dy;
+        board.height = board.height.max(w.y + 24);
+    }
 }
 
 /// **What the board says where Weaver Web has laid no loop** (the
@@ -1152,6 +1266,17 @@ fn words_box(x: i32, y: i32, text: &str, anchor: &str) -> Rect {
         y: y - 10,
         w,
         h: 14,
+    }
+}
+
+/// **State's box rim to rim**: its cylinder's top rim rises above its
+/// box's top and its foot's rim falls below its body.
+fn state_rims(cx: i32, top: i32) -> Rect {
+    Rect {
+        x: cx - 50,
+        y: top - 12,
+        w: 100,
+        h: 56 + 24,
     }
 }
 
@@ -1861,7 +1986,6 @@ pub fn lay_out_with(
         label_y: fx.tee.mid_y() + 5,
     };
     let (sx, state_top) = (fx.state.x, fx.state.y);
-    let state_bottom = state_top + 56;
     let state = Cylinder {
         at: fx.state.clone(),
         body: format!("M{sx} {state_top} v44 a50 12 0 0 0 100 0 v-44 a50 12 0 0 0 -100 0 z"),
@@ -1974,13 +2098,22 @@ pub fn lay_out_with(
         })
         .flatten()
         .collect();
+    // **And clear of the fixed pieces** (CodeRabbit on #393): a moved tee or
+    // state may stand under the foot, and a line moved past a step must not
+    // land on it; the first place stands wherever it meets neither.
+    let mut pieces: Vec<Rect> = fx.boxes().into_iter().cloned().collect();
+    pieces.push(state_rims(state.cx, state_top));
+    if let Some(l) = &lane {
+        pieces.push(l.at.clone());
+        pieces.push(words_box(l.label_x, l.label_y, CODE_NO_STEP_DREW, "middle"));
+    }
     let words: Vec<Words> = said
         .map(|lines| {
             let x = words_x(lines);
             let mut top = foot + WORDS_UNDER;
             while lines.iter().enumerate().any(|(i, text)| {
                 let b = words_box(x, top + i as i32 * 18, text, "middle");
-                placed_rows.iter().any(|r| overlaps(r, &b))
+                placed_rows.iter().chain(&pieces).any(|r| overlaps(r, &b))
             }) {
                 top += 18;
             }
@@ -1998,12 +2131,7 @@ pub fn lay_out_with(
     // **What a placed row's words keep clear of**: the fixed pieces' boxes,
     // state's, and the words the board draws of its own.
     let mut obstacles: Vec<Rect> = fx.boxes().into_iter().cloned().collect();
-    obstacles.push(Rect {
-        x: state.cx - 50,
-        y: state_top - 12,
-        w: 100,
-        h: state_bottom - state_top + 24,
-    });
+    obstacles.push(state_rims(state.cx, state_top));
     for w in &words {
         obstacles.push(words_box(w.x, w.y, w.text, "middle"));
     }
@@ -3017,6 +3145,367 @@ mod tests {
                 assert!(!overlaps(r, &line), "{:?}: {line:?} meets {r:?}", w.text);
             }
         }
+    }
+
+    /// **A card on a board laid out with its pieces' stored places**, a
+    /// head made as `made`, the declaration the driven board's (two ports).
+    fn laid(
+        cards: &[Sketched<'_>],
+        places: &[(&str, i32, i32)],
+        fixtures: &[(&str, i32, i32)],
+        made: Made,
+    ) -> Board {
+        let declared = declared(&[("m.gguf", None)]);
+        let platform = Platform {
+            fixtures,
+            keeps: crate::surfaces::loop_parts::TEE_RULED_DEFAULT,
+            declared: Some(&declared),
+        };
+        lay_out_with(&[], cards, places, &platform, made, "a model", None, "/p")
+    }
+
+    fn card<'a>(name: &'a str, symbol: Symbol) -> Sketched<'a> {
+        Sketched {
+            sketch_id: "dr-1",
+            name,
+            symbol,
+            from: "",
+            to: "",
+            no_asks: true,
+        }
+    }
+
+    /// **Every fixed piece's box as the tests count them**: the gate, the
+    /// SPU, each port and its connector, the tee and state rim to rim.
+    fn pieces(board: &Board) -> Vec<(&'static str, Rect)> {
+        let mut out = vec![
+            ("gate", board.gate.at.clone()),
+            ("spu", board.spu.at.clone()),
+            ("tee", board.tee.at.clone()),
+            ("state", board.state.at.clone()),
+            (
+                "state",
+                Rect {
+                    x: board.state.cx - 50,
+                    y: board.state.at.y - 12,
+                    w: 100,
+                    h: 80,
+                },
+            ),
+        ];
+        for p in &board.spu.ports {
+            out.push(("spu", p.at.clone()));
+            out.push(("spu", p.knob.clone()));
+        }
+        out
+    }
+
+    fn proposal(steps: &[(&str, i32, i32)]) -> crate::store::loop_proposal::Standing {
+        use crate::store::loop_proposal::{Proposed, ProposedStep, Standing};
+        Standing {
+            proposal_id: format!("pd-{}", "0".repeat(16)),
+            turn: 1,
+            proposed: Proposed {
+                steps: steps
+                    .iter()
+                    .map(|&(name, x, y)| ProposedStep {
+                        name: name.to_owned(),
+                        symbol: "process".to_owned(),
+                        x: Some(x),
+                        y: Some(y),
+                    })
+                    .collect(),
+                wires: Vec::new(),
+            },
+            accepted_steps: Vec::new(),
+            accepted_wires: Vec::new(),
+        }
+    }
+
+    fn proposed_boxes(board: &Board) -> Vec<Rect> {
+        let layer = board.proposal.as_ref().expect("the proposal is drawn");
+        let mut out = vec![words_box(
+            layer.label_x,
+            layer.label_y,
+            &layer.label,
+            "start",
+        )];
+        for s in &layer.steps {
+            out.push(Rect {
+                x: s.cx - board.half_w,
+                y: s.cy - 14,
+                w: 2 * board.half_w,
+                h: 28,
+            });
+            out.push(words_box(s.cx, s.name_y, &s.name, "middle"));
+        }
+        out
+    }
+
+    /// **"No loop installed from Weaver Web" stands clear of a proposed
+    /// step** (CodeRabbit on #393): on a board with no loop saved, one drawn
+    /// step standing, so the empty board says nothing, and Claude Code's
+    /// proposed step at (520, 374), where the line would first stand, the
+    /// line meets neither the proposed step's symbol, its name nor the
+    /// proposal's label.
+    ///
+    /// Perturbation: leave the proposal out of what the board draws, and
+    /// the line stands on the proposed step.
+    #[test]
+    fn not_installed_stands_clear_of_a_proposed_step() {
+        let mut board = driven(BESIDE_THE_TEE, Made::Unsaved, false);
+        draw_wires(&mut board, &[]);
+        assert!(board.words.is_empty(), "{:?}", board.words);
+        draw_proposal(&mut board, &proposal(&[("welcome", 520, 374)]));
+        let proposed = proposed_boxes(&board);
+        let x = board.room.x + board.room.w / 2;
+        let first = words_box(x, board.foot + WORDS_UNDER, NOT_INSTALLED, "middle");
+        assert!(
+            proposed.iter().any(|r| overlaps(r, &first)),
+            "{first:?} {proposed:?}"
+        );
+        say_not_installed(&mut board);
+        let w = board.words.last().unwrap();
+        assert_eq!(w.text, NOT_INSTALLED);
+        let line = words_box(w.x, w.y, w.text, "middle");
+        for r in &proposed {
+            assert!(!overlaps(r, &line), "{line:?} meets {r:?}");
+        }
+    }
+
+    /// **The board's words stand clear of a moved tee** (CodeRabbit on
+    /// #393): a head saved as text, two SPU ports, the tee moved to
+    /// (350, 416). With no step under the foot the words keep their first
+    /// place, which clears the tee; with `draft_reply` dropped at
+    /// (321, 380) they move past the step, and where clearing the step
+    /// alone would set them on the tee, they move past it too.
+    ///
+    /// Perturbation: let the words move past the steps alone, and they
+    /// stand on the tee.
+    #[test]
+    fn the_boards_words_stand_clear_of_a_moved_tee() {
+        let tee = [("tee", 350, 416)];
+        let cards = [card("draft_reply", Symbol::Process)];
+        let alone = laid(&cards, &[], &tee, Made::Text);
+        assert_eq!(alone.spu.ports.len(), 2);
+        assert_eq!(alone.words[0].y, alone.foot + WORDS_UNDER);
+        let board = laid(&cards, &[("draft_reply", 321, 380)], &tee, Made::Text);
+        let step = step_boxes(&board);
+        let x = board.words[0].x;
+        let lines = |top: i32| -> Vec<Rect> {
+            SAVED_AS_TEXT
+                .iter()
+                .enumerate()
+                .map(|(i, t)| words_box(x, top + i as i32 * 18, t, "middle"))
+                .collect()
+        };
+        let mut past_the_step = board.foot + WORDS_UNDER;
+        while lines(past_the_step)
+            .iter()
+            .any(|b| step.iter().any(|r| overlaps(r, b)))
+        {
+            past_the_step += 18;
+        }
+        assert!(
+            lines(past_the_step)
+                .iter()
+                .any(|b| overlaps(&board.tee.at, b)),
+            "the case: past the step alone, the words meet the tee"
+        );
+        for w in &board.words {
+            let line = words_box(w.x, w.y, w.text, "middle");
+            for r in &step {
+                assert!(!overlaps(r, &line), "{:?}: {line:?} meets {r:?}", w.text);
+            }
+            for (name, r) in pieces(&board) {
+                assert!(
+                    !overlaps(&r, &line),
+                    "{:?}: {line:?} meets the {name} {r:?}",
+                    w.text
+                );
+            }
+        }
+    }
+
+    /// **The board's words stand clear of a proposed step** (CodeRabbit on
+    /// #393): Claude Code's proposal is drawn after the board's words, and
+    /// a proposed step stood where they first stand moves them down past
+    /// it, its symbol, its name and the proposal's label.
+    ///
+    /// Perturbation: settle nothing after the proposal, and the words stand
+    /// on the proposed step.
+    #[test]
+    fn the_boards_words_stand_clear_of_a_proposed_step() {
+        let mut board = lay_out(&[], &[], &[], Made::Text, "a model", None, "/p");
+        draw_wires(&mut board, &[]);
+        let (x, y) = (board.words[0].x, board.words[0].y);
+        draw_proposal(&mut board, &proposal(&[("welcome", x, y)]));
+        let proposed = proposed_boxes(&board);
+        assert!(board.words.len() == SAVED_AS_TEXT.len());
+        for w in &board.words {
+            let line = words_box(w.x, w.y, w.text, "middle");
+            for r in &proposed {
+                assert!(!overlaps(r, &line), "{:?}: {line:?} meets {r:?}", w.text);
+            }
+        }
+        assert!(board.words[0].y > y);
+        let last = board.words.last().unwrap();
+        assert!(board.height >= last.y + 24);
+    }
+
+    /// **The board's words stand clear of a chain note** (CodeRabbit on
+    /// #393): a decision placed under the words, its symbol and name clear
+    /// of them, says it is a chain once two wires leave it, 36 units above
+    /// its centre, on the words' last line; the words move down past it.
+    ///
+    /// Perturbation: settle nothing after the wires, and the note stands on
+    /// the words.
+    #[test]
+    fn the_boards_words_stand_clear_of_a_chain_note() {
+        let cards = [card("branch", Symbol::Decision)];
+        let bare = laid(&cards, &[], &[], Made::Text);
+        let (x, last) = (bare.words[0].x, bare.words.last().unwrap().y);
+        let mut board = laid(&cards, &[("branch", x, last + 36)], &[], Made::Text);
+        assert_eq!(
+            board.words.last().unwrap().y,
+            last,
+            "the symbol clears them"
+        );
+        let out = |number| WireEnds {
+            number,
+            from: "branch",
+            to: TURN_ENDS,
+            label: None,
+            href: None,
+            selected: false,
+        };
+        draw_wires(&mut board, &[out(1), out(2)]);
+        assert_eq!(board.notes.len(), 1);
+        let n = &board.notes[0];
+        let note = words_box(n.x, n.y, n.text, "middle");
+        for w in &board.words {
+            let line = words_box(w.x, w.y, w.text, "middle");
+            assert!(
+                !overlaps(&note, &line),
+                "{:?}: {line:?} meets {note:?}",
+                w.text
+            );
+        }
+    }
+
+    /// **A wire's number stands clear of a piece its wire does not join**
+    /// (CodeRabbit on #393): the tee moved onto the first line of the
+    /// number of a wire from a step to the turn's end; the number moves
+    /// down past it, and the gate, its own end, stays beside it.
+    ///
+    /// Perturbation: let a number pass over the fixed pieces, and it stands
+    /// on the tee.
+    #[test]
+    fn a_wires_number_stands_clear_of_a_piece_it_does_not_join() {
+        let cards = [card("draft_reply", Symbol::Process)];
+        let at = [("draft_reply", 640, 300)];
+        let wire = [WireEnds {
+            number: 1,
+            from: "draft_reply",
+            to: TURN_ENDS,
+            label: None,
+            href: None,
+            selected: false,
+        }];
+        let mut first = laid(&cards, &at, &[], Made::Unsaved);
+        draw_wires(&mut first, &wire);
+        let w = &first.wires[0];
+        let number = words_box(w.number_x, w.number_y, "1", "middle");
+        let mut board = laid(
+            &cards,
+            &at,
+            &[("tee", number.mid_x(), number.mid_y())],
+            Made::Unsaved,
+        );
+        draw_wires(&mut board, &wire);
+        assert!(overlaps(&board.tee.at, &number), "the case: {number:?}");
+        let w = &board.wires[0];
+        let placed = words_box(w.number_x, w.number_y, "1", "middle");
+        for (name, r) in pieces(&board) {
+            if name != "gate" {
+                assert!(!overlaps(&r, &placed), "{placed:?} meets the {name} {r:?}");
+            }
+        }
+    }
+
+    /// **What the tee keeps stands clear of a piece its wire does not
+    /// join** (CodeRabbit on #393): the tee moved above the SPU and state
+    /// under it, so the wire's middle falls on the SPU; what the tee keeps
+    /// moves down past the SPU and its ports, and stands between its own
+    /// ends as before.
+    ///
+    /// Perturbation: let what the tee keeps pass over the fixed pieces, and
+    /// it stands on the SPU.
+    #[test]
+    fn what_the_tee_keeps_stands_clear_of_a_piece_it_does_not_join() {
+        let bare = laid(&[], &[], &[], Made::Unsaved);
+        let spu = bare.spu.at.clone();
+        let fixtures = [
+            ("tee", spu.mid_x(), spu.y - 40),
+            ("state", spu.mid_x(), spu.y + spu.h + 80),
+        ];
+        let mut board = laid(&[], &[], &fixtures, Made::Unsaved);
+        draw_wires(&mut board, &[tee_wire()]);
+        let w = &board.wires[0];
+        let (tee, state) = (&board.tee.at, &board.state.at);
+        let first = words_box(
+            w.keeps_x,
+            (tee.y + tee.h + state.y) / 2 + 18,
+            &w.keeps,
+            "middle",
+        );
+        assert!(overlaps(&board.spu.at, &first), "the case: {first:?}");
+        let keeps = words_box(w.keeps_x, w.keeps_y, &w.keeps, "middle");
+        for (name, r) in pieces(&board) {
+            if name != "tee" && name != "state" {
+                assert!(!overlaps(&r, &keeps), "{keeps:?} meets the {name} {r:?}");
+            }
+        }
+    }
+
+    /// **A wire's number stands clear of a chain note** (CodeRabbit on
+    /// #393): a decision with two ways out, one straight up to a step above
+    /// it, whose number would stand on the decision's chain note; it moves
+    /// down past the note.
+    ///
+    /// Perturbation: leave the chain notes out of what the wires' words
+    /// keep clear of, and the number stands on the note.
+    #[test]
+    fn a_wires_number_stands_clear_of_a_chain_note() {
+        let cards = [
+            card("branch", Symbol::Decision),
+            Sketched {
+                sketch_id: "dr-2",
+                ..card("above", Symbol::Process)
+            },
+        ];
+        let mut board = laid(
+            &cards,
+            &[("branch", 640, 420), ("above", 640, 220)],
+            &[],
+            Made::Unsaved,
+        );
+        let wire = |number, to| WireEnds {
+            number,
+            from: "branch",
+            to,
+            label: None,
+            href: None,
+            selected: false,
+        };
+        draw_wires(&mut board, &[wire(1, "above"), wire(2, TURN_ENDS)]);
+        let n = &board.notes[0];
+        let note = words_box(n.x, n.y, n.text, "middle");
+        let up = &board.wires[0];
+        let first = words_box(up.number_x, 420 - 12 - 18 - 8, "1", "middle");
+        assert!(overlaps(&note, &first), "the case: {first:?} {note:?}");
+        let placed = words_box(up.number_x, up.number_y, "1", "middle");
+        assert!(!overlaps(&note, &placed), "{placed:?} meets {note:?}");
     }
 
     /// **A wire's number stands clear of a step it does not join** (the

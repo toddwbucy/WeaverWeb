@@ -144,16 +144,27 @@ async fn next(c: &mut Connector) -> ToClient {
 /// **The box's two reads answered**: the prompt's read, then the listing,
 /// each of the person asking.
 async fn answer_reads(o: &mut Operated, answer: Answer, list: serde_json::Value) {
+    let id = prompt_read_asked(o).await;
+    answer_from(o, id, answer, list).await;
+}
+
+/// The prompt's read reaching admin-con, of the person asking: its id.
+async fn prompt_read_asked(o: &mut Operated) -> u64 {
     match next(&mut o.admin_con).await {
         ToClient::ReadPrompt { id, principal } => {
             assert!(
                 matches!(&principal, Principal::Person { .. }),
                 "{principal:?}"
             );
-            o.admin_con.send(prompt_frame(id, &answer)).await;
+            id
         }
         other => panic!("expected the prompt's read, got {other:?}"),
     }
+}
+
+/// **The prompt's read `id` answered**, then the listing.
+async fn answer_from(o: &mut Operated, id: u64, answer: Answer, list: serde_json::Value) {
+    o.admin_con.send(prompt_frame(id, &answer)).await;
     match next(&mut o.admin_con).await {
         ToClient::Verb { id, verb, .. } if verb == "list-save-points" => {
             o.admin_con
@@ -996,13 +1007,14 @@ async fn the_held_digest_is_matched_up_to_the_latest_read() {
 }
 
 /// **A refused save answers its refusal though its redraw is slow** (Spec
-/// 6.3, 2.13; #394, round 1): with the write's bound short and the box's
-/// reads unanswered past it, a stale save still answers 409 and a save of
+/// 6.3, 2.13; #394, rounds 1 and 2): with the write's bound short, the
+/// box's read reached admin-con and its answer held past the deadline the
+/// save's step four placed, a stale save still answers 409 and a save of
 /// the latest's text 422, each with the typed text, since the box is read
 /// again only once the bounded step has returned.
 ///
-/// Perturbation (measured 2026-12-09): read the box again inside the
-/// bounded step, and the stale save answers 503, the write not made.
+/// Perturbation (measured 2026-12-09): read the box again inside a bounded
+/// step, and the stale save answers 503, the write not made.
 #[tokio::test]
 async fn a_refused_save_answers_its_refusal_though_its_redraw_is_slow() {
     use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
@@ -1023,6 +1035,7 @@ async fn a_refused_save_answers_its_refusal_though_its_redraw_is_slow() {
             SAVE_UNCHANGED,
         ),
     ] {
+        let watched = crate::surfaces::admin::watch();
         let page = asked(
             &o,
             "POST",
@@ -1030,8 +1043,15 @@ async fn a_refused_save_answers_its_refusal_though_its_redraw_is_slow() {
             Some(format!("prompt={}&base={base}", encoded(text))),
             &session,
         );
-        tokio::time::sleep(BOUND * 2).await;
-        answer_reads(&mut o, Answer::None, listing(None)).await;
+        let id = prompt_read_asked(&mut o).await;
+        let deadline = watched
+            .deadline
+            .get()
+            .expect("the save's step four was placed");
+        // **Held past the deadline**, a margin beyond it for a step four
+        // placed after the save's.
+        tokio::time::sleep_until(deadline + BOUND / 2).await;
+        answer_from(&mut o, id, Answer::None, listing(None)).await;
         let (status, _, page) = page.await.unwrap();
         let page = decoded(&page);
         assert_eq!(status, refused, "{page}");
@@ -1040,6 +1060,70 @@ async fn a_refused_save_answers_its_refusal_though_its_redraw_is_slow() {
         assert!(page.contains(TYPED_NOT_SAVED), "{page}");
     }
     WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+}
+
+/// **A save answers though the box is not read again in time** (Spec 6.3;
+/// #394, round 2): with the saved-version read stalled past the redraw's
+/// bound, a stale save answers 409 and a landed one 200 within the bound,
+/// each with its outcome and the box's line, the stale one with its text as
+/// typed, and nothing else of the box.
+///
+/// Perturbation (measured 2026-12-09): bound no store part of the redraw,
+/// and the stale save waits out the stall and draws the box.
+#[tokio::test]
+async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
+    use crate::surfaces::prompt_box::{
+        REDRAW_BOUND_FOR_TEST, SAVES_STALL_FOR_TEST, TYPED_BELOW, UNREAD,
+    };
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(300);
+    const STALL: std::time::Duration = std::time::Duration::from_secs(5);
+    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+        return;
+    };
+    set_state(&older, "unloaded").await;
+    let save = format!("/agents/{}/loop/prompt/save", older.karl);
+    let (status, _, page) = send_as(
+        &older.rig.app,
+        "POST",
+        &save,
+        Some(format!("prompt={}&base=0", encoded("Be brief."))),
+        &older.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    REDRAW_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+    SAVES_STALL_FOR_TEST.with(|s| s.set(Some(STALL)));
+    for (text, base, settled, words) in [
+        ("Be terse.", 0, StatusCode::CONFLICT, SAVE_STALE),
+        ("Be kind.", 1, StatusCode::OK, "Saved: version 2, sha256 "),
+    ] {
+        let asked_at = tokio::time::Instant::now();
+        let (status, _, page) = send_as(
+            &older.rig.app,
+            "POST",
+            &save,
+            Some(format!("prompt={}&base={base}", encoded(text))),
+            &older.bea_session,
+        )
+        .await;
+        let took = asked_at.elapsed();
+        let page = decoded(&page);
+        assert_eq!(status, settled, "{page}");
+        assert!(took < STALL / 2, "answered within the bound: {took:?}");
+        assert!(page.contains(words), "{page}");
+        assert!(page.contains(UNREAD), "{page}");
+        assert!(!page.contains("<form"), "nothing else of the box: {page}");
+        let typed = format!("{TYPED_BELOW}</p>");
+        if settled == StatusCode::OK {
+            assert!(!page.contains(&typed), "{page}");
+        } else {
+            assert!(page.contains(&typed), "{page}");
+            assert!(page.contains(&format!("\n{text}</textarea>")), "{page}");
+        }
+    }
+    REDRAW_BOUND_FOR_TEST.with(|b| b.set(None));
+    SAVES_STALL_FOR_TEST.with(|s| s.set(None));
+    nothing_asked(&mut older.admin_con).await;
 }
 
 /// **Restore names a loadable save point** (Spec 7.5): the frame carries

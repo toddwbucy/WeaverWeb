@@ -118,6 +118,11 @@ pub const SHIPPED_MARK: &str = "The shipped default, not saved yet.";
 pub const TYPED_NOT_SAVED: &str = "The text above is as typed, not saved.";
 /// A save whose page read an older newest version.
 pub const SAVE_STALE: &str = "A newer version was saved since you read the box. Nothing was saved: copy your text, then read the box again to edit the latest.";
+/// **The box not read again within its bound after a write** (#394,
+/// round 2), said after the write's outcome.
+pub const UNREAD: &str = "The box could not be read again in time; read it again.";
+/// Above a refused save's text where the box was not read again.
+pub const TYPED_BELOW: &str = "Your text, as typed, not saved:";
 /// A save of the newest version's text again.
 pub const SAVE_UNCHANGED: &str = "The text is the latest saved version's. Nothing was saved.";
 /// A save whose session or grant ended before it was written.
@@ -640,6 +645,10 @@ pub(crate) struct Saves {
 /// digest it names mapped to the newest saved version holding it, or,
 /// where it does not say, the last install from here that landed.
 async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> anyhow::Result<Saves> {
+    #[cfg(test)]
+    if let Some(stall) = SAVES_STALL_FOR_TEST.with(|s| s.get()) {
+        tokio::time::sleep(stall).await;
+    }
     let latest = store.system_prompt_latest(id).await?;
     saves_at(store, id, prompt, latest).await
 }
@@ -930,8 +939,60 @@ struct Writer {
     agent: String,
 }
 
+/// **The bound on each store part of a redraw after a write** (#394,
+/// round 2): the silence bound, the reads' own wait, so the box read again
+/// never holds the write's answer past it.
+fn redraw_bound(seams: &Seams) -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(bound) = REDRAW_BOUND_FOR_TEST.with(|b| b.get()) {
+        return bound;
+    }
+    seams.asker.silence()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's shorter bound on a redraw's store parts.
+    pub(crate) static REDRAW_BOUND_FOR_TEST: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+    /// A test's stall before the box's saved-version read.
+    pub(crate) static SAVES_STALL_FOR_TEST: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The write's outcome where the box was not read again in time, with a
+/// refused save's text as typed and nothing else of the box.
+#[derive(Template)]
+#[template(
+    source = "<div><p class=\"note\" role=\"status\">{{ said }}</p>{% if let Some(text) = typed %}<p class=\"note\">{{ kept }}</p><textarea rows=\"6\" readonly aria-label=\"{{ kept }}\">\n{{ text }}</textarea>{% endif %}</div>",
+    ext = "html"
+)]
+struct Unread {
+    said: String,
+    kept: &'static str,
+    typed: Option<String>,
+}
+
+/// **A write answered though the box was not read again within its bound**
+/// (#394, round 2): its status and outcome, and a refused save's text.
+fn unread(status: StatusCode, agent: &str, outcome: String, typed: Option<String>) -> Response {
+    tracing::error!("{agent}: the prompt box was not read again within its bound after a write");
+    let said = format!("{outcome} {UNREAD}");
+    finished(
+        status,
+        Unread {
+            said,
+            kept: TYPED_BELOW,
+            typed,
+        }
+        .render(),
+    )
+}
+
 /// **After a write, the box and the list read again**, the write's outcome
 /// above them and `typed` kept in the box where the write was refused.
+/// Each store part is bounded on its own ([`redraw_bound`]), apart from
+/// the reads' wait; past it the write is answered by [`unread`].
 async fn redrawn(
     store: &Store,
     seams: &Seams,
@@ -947,39 +1008,54 @@ async fn redrawn(
         name,
         agent,
     } = w;
-    let offers = match offers_of(store, &seams.asker, &asker.person_id, &id).await {
-        Ok(Some(offers)) => offers,
-        Ok(None) => return not_found(),
-        // **The write's outcome stands though the box cannot be read
-        // again**: it is said with the failure, and nothing of the box.
-        Err(e) => {
-            tracing::error!("{agent}: the prompt box could not be read again after a write: {e:#}");
-            return (
-                status,
-                [(header::CACHE_CONTROL, "no-store")],
-                format!("{outcome} The box could not be read again: {e:#}"),
-            )
-                .into_response();
-        }
-    };
+    let bound = redraw_bound(seams);
+    let kept = typed.as_ref().map(|t| t.text.clone());
+    let offers =
+        match tokio::time::timeout(bound, offers_of(store, &seams.asker, &asker.person_id, &id))
+            .await
+        {
+            Ok(Ok(Some(offers))) => offers,
+            Ok(Ok(None)) => return not_found(),
+            Err(_) => return unread(status, &agent, outcome, kept),
+            // **The write's outcome stands though the box cannot be read
+            // again**: it is said with the failure, and nothing of the box.
+            Ok(Err(e)) => {
+                tracing::error!(
+                    "{agent}: the prompt box could not be read again after a write: {e:#}"
+                );
+                return (
+                    status,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    format!("{outcome} The box could not be read again: {e:#}"),
+                )
+                    .into_response();
+            }
+        };
     let admission = seams.asker.admit_ask(&asker.person_id);
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
-    let saves = match saves_of(store, &id, &prompt).await {
-        Ok(saves) => saves,
-        Err(e) => {
-            tracing::error!(
-                "{agent}: the prompt box's saves could not be read after a write: {e:#}"
-            );
-            return (
-                status,
-                [(header::CACHE_CONTROL, "no-store")],
-                format!("{outcome} The box could not be read again: {e:#}"),
-            )
-                .into_response();
-        }
+    let said = outcome.clone();
+    let rest = async {
+        let saves = match saves_of(store, &id, &prompt).await {
+            Ok(saves) => saves,
+            Err(e) => {
+                tracing::error!(
+                    "{agent}: the prompt box's saves could not be read after a write: {e:#}"
+                );
+                return (
+                    status,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    format!("{outcome} The box could not be read again: {e:#}"),
+                )
+                    .into_response();
+            }
+        };
+        let b = drawn(&agent, &offers, prompt, list, saves, typed, Some(outcome));
+        answered(store, headers, status, &asker.person_id, name, b).await
     };
-    let b = drawn(&agent, &offers, prompt, list, saves, typed, Some(outcome));
-    answered(store, headers, status, &asker.person_id, name, b).await
+    match tokio::time::timeout(bound, rest).await {
+        Ok(answer) => answer,
+        Err(_) => unread(status, &agent, said, kept),
+    }
 }
 
 /// **What came of a write, said**, at its status: `Ok(words)` to draw,

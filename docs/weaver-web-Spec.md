@@ -6613,10 +6613,26 @@ and still lack its wire. An object no standing step bears has no wires to hold i
   wire and no step, and says in the loop's room right of the gate "No loop yet: drag a
   step from Pieces to build this agent's first loop.", centred in the room where it holds
   them and, where a moved piece leaves it too narrow, starting at the gate's side, held
-  whole inside the drawing either way (CodeRabbit on #384). Where Weaver Web holds no install
+  whole inside the drawing either way (CodeRabbit on #384). **Once a step stands, those
+  words go** (the Planner's headless drive of 2026-12-08): a drawn card, or a saved object
+  a standing step bears, is the loop begun, and code no step drew begins nothing. Where
+  Weaver Web holds no install
   record of its own for the agent, a loop saved here or none, the board also says "No loop
   installed from Weaver Web", and never that the agent runs nothing, since an agent laid
-  before the ruling may still carry a loop on the appliance.
+  before the ruling may still carry a loop on the appliance. **The board's words meet
+  nothing the board draws** (the same drive; CodeRabbit on #393): said before the rows,
+  under the board's foot, they move down a line at a time until no line meets a placed
+  step's symbol or name or a fixed piece, the gate, the SPU, each port and its connector,
+  the tee, state rim to rim, or the lane of code no step drew and its label, keeping their
+  first place where they meet none; the step's other lines then keep clear of them as of
+  the fixed pieces. Once the wires and Claude Code's standing proposal are drawn, the
+  board's words move down a line at a time together until no line meets anything drawn
+  after them, a wire's words, a chain note, a step's ends said by its wires, or a proposed
+  step's symbol, its name, the proposal's label or a proposed wire's label, and stand where
+  they were wherever nothing meets them. "No loop installed from Weaver Web", said last,
+  moves down a line at a time until it meets nothing the board draws: a step, its words, a
+  fixed piece, a wire's words, the board's other words, a chain note, or the proposal's
+  steps and words.
   The
   agent's facts carry the diagram, its wires, each step's asks and contracts and its
   state, the steps drawn with no code yet being the work; Claude Code writes one Python
@@ -6641,7 +6657,20 @@ number and label take a place of their own** (CodeRabbit on #384): where they wo
 another wire's already placed, as two wires leaving one start the same way do, they stand
 a line under it, as many lines as it takes to meet none, however many wires share the
 start, and a wire whose words meet none keeps its place at its start; every number, label
-and what the tee keeps is held whole inside the drawing, left as right and above its foot. A step's end is
+and what the tee keeps is held whole inside the drawing, left as right and above its foot.
+**A wire's words stand clear of the steps** (the Planner's headless drive of 2026-12-08):
+its number and label move down a line past a step it does not join, that step's symbol
+or any line of its words as drawn, and past the board's words; what the tee keeps moves
+down a line from under the line's middle past any step, the board's words and the wires'
+words already placed. **And of the pieces and the chain notes** (CodeRabbit on #393): each
+moves down too past a chain note and past a fixed piece its own wire does not meet, the
+pieces its ends meet standing beside it as before: the gate for turn in and turn ends,
+the SPU with its ports for a call, the tee and state for the tee's wire, state for a read
+or a write. **Every span each places is taken** (CodeRabbit on #393, round 2): a later
+wire's number and what the tee keeps move past every number, label and what the tee keeps
+already placed; and a number or what the tee keeps moved off its first place moves on past
+its own steps' symbols and words and the pieces its own ends meet, never onto them, its
+first place alone standing by its start as before. A step's end is
 the side of its symbol facing the other end; "turn in" leaves the gate's side facing the
 loop, and "turn ends" meets that side a little under it; a call meets the decoder's port
 on the SPU's side facing the step; a write meets state's side facing the step, a read
@@ -8130,6 +8159,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-boards-words-meet-nothing-it-draws
+```
+
+```graph
+node: web-the-boards-words-stand-clear-of-a-standing-step
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-boards-words-stand-clear-of-a-standing-step
 ```
 
 ```graph
@@ -12911,6 +12950,7 @@ a local address, through the same seam that sets the API's base.
 | the tee is a fixed piece with no port for steps, its one wire to state drawn only where an operator drew it and saying what it keeps, the agent's state election as declared or the ruled default; the tee's and state's Contract cards say a write's value crosses the tee whole (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_tee_is_a_fixed_piece_with_no_port_for_steps`: anchor a `tee` end at the tee's box, and the card's leg ends there (measured 2026-12-08); `a_wire_meets_the_fixed_piece_its_end_names`: say nothing on the tee's wire, and it says not what it keeps; anchor the decoder's end on the SPU's box, and the call ends off the port (each measured 2026-12-08, by child 3 of the board as the harness) |
 | the loop has room right of the gate: by default placement the SPU, the tee and state stand at least 800 units right of the gate's right side, and a step dropped in that room stands clear of every piece and its words; a moved piece stands where it is put, and the drawing grows to hold every step and piece (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `the_loop_has_room_right_of_the_gate`: shrink the least line back to 560, and the room is short; `a_fixtures_stored_place_moves_it_and_its_lines_follow`: ignore a fixed piece's stored place, and the SPU stands at its fixed place (each measured 2026-12-08) |
 | the board's words, where no assembly made the head, stand in the loop's room right of the gate, under the rows, each line's box meeting no piece, wire's words or drawn row (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_boards_words_meet_nothing_it_draws`: centre the words on the whole board rather than the loop's room, and the lines stand right of the room, under the SPU (measured 2026-12-08) |
+| once a step stands, a drawn card or a saved object a standing step bears, the empty board's words go, and code no step drew keeps them; the board's words, "No loop installed from Weaver Web", what the tee keeps and a wire's number each stand clear of a step dropped where they would stand, its symbol and every line of its words; the board's words and "No loop installed from Weaver Web" meet nothing the board draws, the fixed pieces, a chain note, a wire's words and Claude Code's standing proposal included, and a wire's number and what the tee keeps stand clear of a chain note, of every fixed piece their own wire does not meet and of every wire's words already placed, what the tee keeps included, and once moved off their first place, of their own steps and pieces too (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, each on the headless drive's board, an agent with nothing saved and one step dropped right of the gate with the tee's wire drawn: `the_empty_boards_words_go_once_a_step_stands`: say the empty board's words whatever stands, and they stand with the step; `not_installed_stands_clear_of_a_dropped_step`: say the line at its first place, and it meets the step; `what_the_tee_keeps_stands_clear_of_a_dropped_step`: keep it under the wire's middle, and it meets the step; `the_boards_words_stand_clear_of_a_dropped_step`: keep the words at their first place under the foot, and they meet the step's symbol; `a_wires_number_stands_clear_of_a_step_it_does_not_join`: let a number keep its first line, and it meets the step (each measured 2026-12-08); the first of these also in `src/loop_grid_tests.rs`, `a_text_head_draws_its_line`: say the empty board's words where a saved object's step stands, and the page holds them; the board's code as it stood before this rule, with these tests, and all five fail (measured 2026-12-08, after #384 merged); `not_installed_stands_clear_of_a_proposed_step`: leave the proposal out of what the board draws, and the line stands on the proposed step; `the_boards_words_stand_clear_of_a_moved_tee`: let the words move past the steps alone, and they stand on the tee; `the_boards_words_stand_clear_of_a_proposed_step` and `the_boards_words_stand_clear_of_a_chain_note`: settle nothing after the wires and the proposal, and the words stand on the proposed step and under the note; `a_wires_number_stands_clear_of_a_piece_it_does_not_join`: let a number pass over the fixed pieces, and it stands on the tee; `what_the_tee_keeps_stands_clear_of_a_piece_it_does_not_join`: let what the tee keeps pass over them, and it stands on the SPU; `a_wires_number_stands_clear_of_a_chain_note`: leave the notes out of what the wires' words keep clear of, and the number stands on the note; the board's code of the first round with these seven tests, and all seven fail (each measured 2026-12-09, CodeRabbit on #393); `a_wires_number_stands_clear_of_what_the_tee_keeps`: take no span for what the tee keeps, and the second number stands on it; `a_moved_number_never_stands_on_its_own_steps_words`: let a moved number pass over its own ends, and it stands on its step's words; `what_the_tee_keeps_moved_never_stands_on_state`: let what the tee keeps, moved, pass over its own ends, and it stands on state; the board's code of the second round with these three tests, and all three fail (each measured 2026-12-09, CodeRabbit on #393, round 2) |
 | the Loop page writes the loop by Assemble alone, no form posting the loop's text or a draft as the loop, its other forms Build's Apply, which lays the saved head on the appliance, and Reload, and where Claude Code's switch is on the conversation's composer, posting a turn, beside it and nothing else, on Talk to the agent's tab with gate-con connected the turn's composer beside it and nothing else, a page's load placing no turn, and in each view for a person holding `operator` the name box and the plain form in Pieces, which save a drawn card and never the loop, with an object on the board Assemble for a person holding `operator`, and with the switch on and an object selected its Test and the drafts' save, which write an object, and the columns' six forms (the fold and the open of Build, of Contract and of Details), which keep a layout in the browser's cookie, its scripts the site's htmx, the board's module and the columns' module, none inline, today's panes one plain link away (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `the_loop_page_writes_the_loop_by_assemble_alone`: draw today's save form on the grid, and the page holds a form that saves the loop's text (measured 2026-12-03, again 2026-12-04); point a strip's form at the loop's save route, and the page with the switch on holds a form that is no ask; point the turn's composer at the loop's save route, and Talk to the agent's tab holds a form that is no turn (each measured 2026-12-04) |
 | Build, in the left column after the pieces, holds the loop's three verbs and nothing else, Assemble, Apply and Reload, numbered, each a button on a line of its own, offered or disabled with its reason in one short line: Assemble for a person holding `operator` once an object has passed its test, its version and the board's order hidden; Apply posting today's Install of the saved head by the Install pane's own conditions, its first failing reason beside it; Reload posting today's reload route; every reason Build gives at most 36 characters; the column, from its top, the deployment record, the system prompt, Pieces and Build (the operator's walk of 2026-12-08) (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `build_holds_the_loops_three_verbs_and_nothing_else`: offer Apply whatever Install's conditions say, and the page with no loop saved offers it; give Build today's panes' reasons in full, and a reason is longer than one line (each measured 2026-12-04); put Pieces first again, and the order fails in `build_holds_the_loops_three_verbs_and_nothing_else` (the operator's walk of 2026-12-08) |
 | the Loop page draws the columns the browser keeps: it links `/loop/columns.css` after the shared stylesheet, so a kept width reaches the grid as a rule and never a `style` attribute; the page carries each kept fold as its class; each of the two side columns, Build and Contract, has its fold form in its header and its rail with its open form, both going back to the page as it was asked, and its drawer; a kept fold of the panel, from before Contract, draws Contract folded, and a kept fold of the objects column draws nothing; each of the three gaps is a focusable separator naming the column it resizes; and `columns.js` has one write, htmx posting to `POST /loop/columns`, no other channel and nothing stored in the browser, a drag under a floor folding only a column that folds, the arrows moving a gap a step, Home and a double-click resetting it (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_loop_page_draws_the_columns_the_browser_keeps`: draw the page's class without the kept folds, and the page asked with both folded draws none (measured 2026-12-04 and again 2026-12-07); in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: let the Claude column fold, and its line is missing (each measured 2026-12-04) |

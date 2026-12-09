@@ -3746,7 +3746,9 @@ carries, after the person's own context and before the last turn's tests, one na
 and identity, its load state, its confirmed deployment record (decoder, adapter, context
 length and turn context) or that none is confirmed, what it last reported loaded, its
 state declaration or none, its saved loop and what it was assembled from or that none is
-saved, the drawing's wires standing, **each by its number** (section 6.3, the board as
+saved, **the agent's system prompt saved in Weaver Web** by its version and full SHA-256, or
+that the shipped default stands with none saved, never its text (the operator's word of
+2026-12-08; section 6.3), the drawing's wires standing, **each by its number** (section 6.3, the board as
 the harness) with its two ends, ports named, and its way out's label: a flow from turn in
 or a step to a step or turn ends, turn in and turn ends said as the gate's two ends of a
 pass, where it starts and where its reply goes; a call, from a step to the SPU's decoder
@@ -6879,32 +6881,78 @@ act J3's (below).
 **The system prompt's box** sits between Build and the deployment record (the prompt box,
 child 3; `surfaces::prompt_box`). Setting up an agent is administrative, so the prompt goes
 in through admin-con and never the gate, by version 4's `install_prompt` (section 7.5), and
-the harness seats it at the front of the context at every load. **The Loop page loads the box
-from its own address**, `GET /agents/{agent}/loop/prompt`, through htmx, the fragment alone
-where htmx asks for it, and a plain link to the same address draws it on a page of its own
-for a browser without script. Every read and write goes through the listener's held ask
-(section 7.5), each refusal one record, and the page answers `no-store`, since it carries the
-prompt's text.
+the harness seats it at the front of the context at every load. **Writing the prompt is this
+server's alone** (the operator's word of 2026-12-08,
+`brief-2026-12-08-the-system-prompt-drafts.md`): the box takes text on every agent,
+whatever its admin service speaks, and keeps it here, versioned per agent; only putting it on
+the agent waits for version 4. **The Loop page loads the box from its own address**,
+`GET /agents/{agent}/loop/prompt`, through htmx, the fragment alone where htmx asks for it,
+and a plain link to the same address draws it on a page of its own for a browser without
+script. Every read of the agent and the install go through the listener's held ask (section
+7.5), each refusal one record, and the page answers `no-store`, since it carries the prompt's
+text.
+- **The box holds the latest saved version** (`store::system_prompt`, migration `0064`): its
+  text, and under it "Saved version N" with its SHA-256 shortened, its length, its saver's
+  name and its time. **With no version saved the box holds the shipped default**, the
+  repository's `src/surfaces/system-prompt-default.txt` (its last line break dropped), with the
+  line "The shipped default, not saved yet."; the default is never a row until a person saves
+  it. Its text, on the operator's word of 2026-12-08, is "You are a helpful assistant. Answer
+  each request clearly and briefly. If you do not know, say so. Do not invent facts.", on two
+  lines.
+- **Save** (`POST /agents/{agent}/loop/prompt/save`, the fields `prompt` and `version`, each
+  once, `version` the newest version the page read, 0 where none) is a write of this store,
+  offered on every agent whatever its admin service speaks. **Who may save: a person whose
+  live grant on the agent carries `seed`**, the line Install prompt asks, so whoever may put a
+  prompt on the agent may write it, and an observer, whose seeded role never carries `seed`,
+  reads the box alone (its text read only, Save disabled "Your grants lack seed."). It takes a
+  write's order (section 2.13): the form parsed (400); the text checked by
+  `admin_service::check_prompt`, the seed's own rule, before any record, so every saved version
+  is one an install can send, a refused text drawn back in the box as typed with its sentence
+  (400); the session; the grant, none answered as an unknown agent (404) and one not carrying
+  `seed` refused (403), each one refusal record naming the row's `sp-` identity; the agent
+  resolved; then the first record (target `system_prompt`, action `system prompt save`, never
+  the text), and in one transaction under the identity exclusion held shared the session and
+  the grant carrying `seed` re-checked, the version read checked against the newest (stale,
+  409), a text the same as the newest's refused (422), the row inserted as the next version
+  with its person, time, length and SHA-256, and its `ok` outcome committed with it. **A later
+  save is a new version, never an edit in place**: the table refuses an update, a delete and a
+  truncate by its triggers. A refused save keeps the typed text in the box, said as typed and
+  not saved. The byte bound beside the box stays 32,768.
 - **The box reads back** through the person's `read-prompt`, at every load of the box,
-  drawing one of four answers: the prompt kept, its text in the box and under it "Installed.
-  The next load seats it." with its SHA-256 shortened and its save point; none, "No prompt is
-  installed. The next load seats none."; a prompt held whose text is not kept, with its digest
-  and save point, which a new prompt replaces; a save point that does not say. A refusal or a
-  fault of the read is one line in admin's words.
+  saying one of four answers: the prompt kept, "Installed. The next load seats it." with its
+  SHA-256 shortened and its save point; none, "No prompt is installed. The next load seats
+  none."; a prompt held whose text is not kept, with its digest and save point, which a new
+  prompt replaces; a save point that does not say. A refusal or a fault of the read is one line
+  in admin's words. **The box holds the saved text, not the agent's**: what the agent holds is
+  said under it by the versions saved here.
+- **Which saved version is installed, and whether the latest differs**, in one line under the
+  read: where the read names a digest, "On the agent: saved version N." by the newest saved
+  version holding that digest, or "a prompt no saved version holds" with the digest shortened,
+  and "On the agent: no prompt." where none is held. **Where the agent is not read back** (an
+  older admin service, admin-con not connected, the read refused, pending or not naming a
+  digest) the line says what the server knows it sent: "Last installed from here: saved version
+  N; the agent is not read back.", from the newest seed record (migration `0051`) whose first
+  record's outcome is `ok`, or "Never installed from here; the agent is not read back." Then,
+  where a version is saved, "The latest saved version is installed." where the digests meet,
+  else "The latest saved version, N, differs from it."
 - **The box reads on every load, a choice** (the Planner's ruling of 2026-12-05): the box's
   truth is the agent's answer, and a Read button would add a step for the operator, so each
   view of the box asks two audited reads, `read-prompt` and `list-save-points`, each its
   first record and its outcome. If the audit grows too fast for that, the way out is a Read
   button, as the loop's Read back is (section 7.4), with the box drawn empty until it is
   pressed.
-- **Install prompt** (`POST /agents/{agent}/loop/prompt`, one field `prompt`, once) checks the
-  text by `admin_service::check_prompt` before any record, so a prompt the rule refuses is
-  never asked; the Planner's sentences of 2026-12-05 say why: "At most 32,768 bytes." beside
-  the box, "The prompt holds a control character.", "At most 32,768 bytes as the agent carries
-  it, quotes and line breaks counted twice.", and, for admin's `prompt_refused` naming
-  `frame`, "The prompt is too large for the agent to carry." A browser's line break is sent
-  as received. An install that ran is said with its digest, length and save point, and the
-  box reads back; a refusal keeps the typed text in the box.
+- **Install prompt** (`POST /agents/{agent}/loop/prompt`, one field `version`, once, the
+  latest saved version the page showed) **sends the latest saved version** and nothing typed:
+  the session, the admission and any grant (a refusal record for none), then the latest saved
+  version resolved with no record, refused where none is saved ("No version is saved yet: save
+  the text, then install it.", 422) or where it is newer than the version the form names (409,
+  read the box again), then the person's `install_prompt` with that version's text, checked
+  again by `admin_service::check_prompt`. The Planner's sentences of 2026-12-05 say why a text
+  is refused, at the save: "At most 32,768 bytes." beside the box, "The prompt holds a control
+  character.", "At most 32,768 bytes as the agent carries it, quotes and line breaks counted
+  twice.", and, for admin's `prompt_refused` naming `frame`, "The prompt is too large for the
+  agent to carry." A browser's line break is saved and sent as received. An install that ran
+  is said with its version, digest, length and save point, and the box reads back.
 - **The save points** are listed under the box through the person's `list-save-points`, in
   ordinal order, newest last: name, `taken` (UTC to the second), `how`, the prompt's digest
   shortened or none. The last is marked as what the next load restores, and a line says older
@@ -6918,14 +6966,16 @@ prompt's text.
 - **Each verb is offered or disabled with the first condition that fails**, in one short line
   of at most 36 characters, as Build's are: a grant carrying its line, admin-con connected, its
   service at version 4 (the `prompt` capability), the ceiling carrying the line, and, for
-  Install prompt, the agent unloaded and not in transition, and for Restore, the agent unloaded
-  and a row that can be picked. The load state is the register row's. A running agent
-  disables both while the box still reads back, and the agent judges last.
-- **On a connection whose service is before version 4** the box is read only and its answer
-  and the list are one line each saying so in plain words (the operator's walk of
-  2026-12-08): "This agent's appliance runs an older admin service that cannot take a
-  prompt from Weaver Web. A newer appliance can.", and of the save points that it cannot
-  list them; both verbs disabled, and nothing is asked.
+  Install prompt, the agent unloaded and not in transition and then a version saved ("No
+  version is saved yet."), and for Restore, the agent unloaded and a row that can be picked.
+  Save needs the grant carrying `seed` alone. The load state is the register row's. A running
+  agent disables Install prompt and Restore while the box still reads back and takes text, and
+  the agent judges last.
+- **On a connection whose service is before version 4** the box still takes text and Save is
+  offered; the box's answer and the list are one line each saying so in plain words (the
+  operator's walk of 2026-12-08): "This agent's appliance runs an older admin service that
+  cannot take a prompt from Weaver Web. A newer appliance can.", and of the save points that
+  it cannot list them; Install prompt and Restore disabled, and nothing is asked of admin-con.
 
 **What each date holds.**
 
@@ -8330,6 +8380,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-loop-page-seeds-reads-and-restores-by-name
+```
+
+```graph
+node: web-the-system-prompt-is-saved-in-weaver-web
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-system-prompt-is-saved-in-weaver-web
 ```
 
 ```graph
@@ -9855,7 +9915,11 @@ the agent page's plain lifecycle forms (`reading::lifecycle`), which refuse a po
 one as not a lifecycle verb.
 
 **The Loop page carries them** (section 6.3, child 3): the box reads back, Install prompt,
-the save points' list and Restore this save point, each through the asks above.
+the save points' list and Restore this save point, each through the asks above. **The text
+Install prompt sends is a version saved in Weaver Web** (the operator's word of 2026-12-08;
+section 6.3, migration `0064`): the box takes text and Save keeps it on every agent, and
+Install prompt sends the latest saved version, so a seed's record names the digest of a
+saved version, by which the box says which saved version the agent holds.
 
 ```graph
 node: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
@@ -12826,7 +12890,8 @@ a local address, through the same seam that sets the API's base.
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
 | the service's transcript is WeaverAgent's byte for byte at commit `b3ab595b`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, and admin-con's invoker sends exactly the transcript's lines (section 7.5) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_version_4_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05). The Planner compares the figure against WeaverAgent's tree at each push word |
 | a person's seed, read of the prompt, listing of the save points and named restore each go through the held ask, only where the person's grants, the connection's ceiling and its `prompt` capability carry the act's line, a plain `restore` needing no `prompt`; each has its first record before its frame and its outcome at its answer, a seed its digest and length beside the first and never its text, a named restore its save point; every answer is checked at the door against what was sent and section 8.12's shapes; the role vocabulary admits the three lines and the seeded roles carry them as the contract's grants split, an edited role left; the agent page's plain forms never offer or take them (section 7.5, 2.13) | perturbations in `src/link/prompt_asks_tests.rs`: `a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `prompt` capability's check in `connection_check`, and the seed is sent; let a named restore need no `prompt`, and it is sent; let a seed's grant be `read-prompt`'s, and the observer's seed is sent; `a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone`: write no record beside a seed's first, and the record is missing; `a_named_restore_reaches_admin_con_and_its_record_names_the_save_point`: write no record beside a named restore's first, and the record is missing; `an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door`: take a seed's answer unchecked, drop the kept prompt's digest check at the door, or drop the ordinals' order, and each such answer is taken; `a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines`: audit a read's refusal as what it found, and it is recorded `ok`; `the_two_records_hold_their_shapes_and_are_append_only`: drop the save point's control character check from migration `0051`, and a save point holding U+0085 is written; `what_the_server_asks_and_reads_is_judged_when_it_is_made`: print the kept text in `PromptBack`'s `Debug`, and the marker is found; in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left`: drop the observer's statement, give the observer `seed`, drop the observer's containment, or drop the operator's cover, and each is named; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the prompt's lines, and `seed` is offered (each measured 2026-12-05) |
-| the Loop page's System prompt box reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt seeds the text written, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence and a refusal keeping the typed text; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box read only and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; `install_prompt_seeds_the_text_written_and_a_refusal_keeps_it`: say `prompt_refused` naming `frame` in admin's words, and the sentence is not found; keep no typed text on a refusal, and the box holds the read's text; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |
+| the Loop page's System prompt box reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt sends the latest saved version, an install naming an older version refused stale before any ask, none offered with no version saved, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence; the box says which saved version the agent holds and whether the latest is installed; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box takes text and saves it, Install prompt disabled with its line, and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; offer Save by the connection's version, and an older agent's Save reads the version's reason (measured 2026-12-09); `the_box_says_which_saved_version_the_agent_holds`: say the latest installed whatever digest the agent holds, and version 1 held reads as the latest installed; map the agent's digest to no saved version, and "saved version 2" is not found (each measured 2026-12-09); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; offer Install prompt with no version saved (measured 2026-12-09), and it is offered; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05 unless dated); `install_prompt_sends_the_latest_saved_version`: drop the check of the version the form read, and the stale install is asked; say the agent's holding by its digest alone, and "saved version 1" is not found; count a refused seed as installed from here, and the refused install is what was last installed (each measured 2026-12-09); `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |
+| the System prompt box saves its text in Weaver Web: each save the agent's next version, with its person, time, digest and length, append-only by trigger and audited, a first record before it and an outcome after, in the order parse, gate, resolve, audited write; a save over an older version than the newest refused stale and one of the newest's text refused unchanged, each keeping the typed text; the text checked by the agent's rule before any record; who may save is a person whose live grant carries `seed`, rechecked inside the write; with no version saved the box holds the shipped default, marked as not saved; the note to Claude Code names the latest saved version by its version and digest and never its text (section 6.3, 7.5, 2.16) | in `src/store/system_prompt_tests.rs`, `the_shipped_default_is_the_briefs_text`: keep the file's last line break, and the text ends in one; `a_save_lands_as_the_next_version_and_an_edit_is_a_new_one`: drop the version's check, and the stale save lands; drop the unchanged check, and the same text lands again; `a_save_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's save lands; `the_saved_versions_are_append_only`: drop the row trigger, and the update changes the text; in `src/prompt_box_tests.rs`, `save_checks_the_text_and_keeps_a_refused_one`: let the text past its check, and the control character leaves a first record; keep no typed text on a stale save, and the box holds the saved text; `the_prompts_text_is_checked_before_any_record`: the same, and the empty prompt leaves a refusal record; `save_takes_text_on_an_agent_whose_admin_is_older`: offer Save by the connection's version, and the older agent's box is read only; drop the surface's check for `seed`, and the observer's post is refused by the store's recheck rather than with its own line; in `src/claude_context_tests.rs`, `the_note_names_the_saved_system_prompt`: write the default's line whatever is saved, and version 2 is not found (each measured 2026-12-09) |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |

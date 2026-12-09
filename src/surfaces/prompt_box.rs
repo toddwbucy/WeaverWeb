@@ -1,4 +1,5 @@
 //! conforms: web-the-loop-page-seeds-reads-and-restores-by-name
+//! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
 //! **The system prompt box and restore by name** (Spec 6.3, 7.5; the prompt
 //! box, child 3), in Build's column of the Loop page, under the three
@@ -6,14 +7,26 @@
 //! through htmx, the fragment alone where the request is htmx's, and a plain
 //! link to the same address draws it on a page of its own.
 //!
-//! - **The box reads back** through the person's `read-prompt`, drawing one
-//!   of the four answers: the prompt kept, its text in the box; none; a
-//!   prompt held whose text is not kept; a save point that does not say.
+//! - **The box takes text on every agent** (the operator's word of
+//!   2026-12-08): it holds the latest version saved in Weaver Web
+//!   (`store::system_prompt`), or, with none, the shipped default
+//!   (`src/surfaces/system-prompt-default.txt`) marked as not saved. **Save**
+//!   (`POST /agents/{agent}/loop/prompt/save`, the fields `prompt` and
+//!   `version`, each once) checks the text by the seed's rule
+//!   (`admin_service::check_prompt`) before anything is recorded, then, for
+//!   a person whose grant carries `seed`, writes the next version, audited,
+//!   whatever the agent's admin service speaks; a refusal keeps the typed
+//!   text in the box.
+//! - **The box reads back** through the person's `read-prompt`, saying one
+//!   of the four answers: the prompt kept; none; a prompt held whose text is
+//!   not kept; a save point that does not say. Under it, which saved
+//!   version the agent holds, by its digest, and whether the latest saved
+//!   version differs; where the agent cannot be read back, what was last
+//!   installed from here, by the seed records (migration `0051`).
 //! - **Install prompt** (`POST /agents/{agent}/loop/prompt`, the form's
-//!   one field `prompt`) checks the text by the carried length's rule
-//!   (`admin_service::check_prompt`) before anything is recorded, then asks
-//!   the person's `install_prompt`; a refusal keeps the typed text in the
-//!   box.
+//!   one field `version`, the latest saved version the page showed) asks
+//!   the person's `install_prompt` with that version's text, offered only
+//!   where a version is saved and admin speaks version 4.
 //! - **The save points** are listed through the person's
 //!   `list-save-points`, in ordinal order, newest last, the last marked as
 //!   what the next load restores; a loadable row has a radio, and one that
@@ -37,14 +50,20 @@ use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::link::prompt_box::{
     PromptBack, PromptInstall, SaveHow, SaveName, SavePoints, SavePointsBack,
 };
+use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::system_prompt::{SaveOutcome, Saved, shipped_default};
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{
     Admitted, admitted, in_its_words, refused_answer, unconfirmed,
 };
-use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, refusal_status};
+use crate::surfaces::reading::{
+    Seams, fault, live_ceiling, not_found, readable, refusal_status, session_of,
+};
 
 /// The box's address: its read (`GET`) and Install prompt (`POST`).
 pub const PROMPT_PATH: &str = "/agents/{agent}/loop/prompt";
+/// Save's address.
+pub const SAVE_PATH: &str = "/agents/{agent}/loop/prompt/save";
 /// Restore this save point's address.
 pub const RESTORE_PATH: &str = "/agents/{agent}/loop/restore";
 
@@ -85,9 +104,36 @@ pub const BEFORE_FOUR_SAVE_POINTS: &str = "This agent's appliance runs an older 
 /// The page's wait passed with the read unanswered.
 pub const READ_PENDING: &str = "The read runs on past the page's wait; read the box again.";
 
-/// The form's refusal.
+/// Save's form refused.
 pub const NOT_THE_PROMPT_FORM: &str =
-    "The form is not the prompt box's: it carries one prompt, once.";
+    "The form is not the prompt box's: it carries one prompt and the version read, each once.";
+/// Install prompt's form refused.
+pub const NOT_THE_INSTALL_FORM: &str =
+    "The form is not Install prompt's: it names one saved version, once.";
+
+/// **The mark of the shipped default** (the operator's word of
+/// 2026-12-08): the box holds it where no version is saved.
+pub const SHIPPED_MARK: &str = "The shipped default, not saved yet.";
+/// The box holds text a save refused, as typed.
+pub const TYPED_NOT_SAVED: &str = "The text above is as typed, not saved.";
+/// A save whose page read an older newest version.
+pub const SAVE_STALE: &str =
+    "A newer version was saved since you read the box; read it again. Nothing was saved.";
+/// A save of the newest version's text again.
+pub const SAVE_UNCHANGED: &str = "The text is the latest saved version's. Nothing was saved.";
+/// A save whose session or grant ended before it was written.
+pub const SAVE_GONE: &str = "Your session or your grant carrying seed ended before the save.";
+/// An install with no saved version.
+pub const NONE_SAVED: &str = "No version is saved yet: save the text, then install it.";
+/// An install whose page showed an older version than the latest.
+pub const INSTALL_STALE: &str =
+    "A newer version was saved since you read the box; read it again. Nothing was installed.";
+/// The agent holds no prompt.
+pub const ON_AGENT_NONE: &str = "On the agent: no prompt.";
+/// Nothing was installed from here, and the agent is not read back.
+pub const NEVER_FROM_HERE: &str = "Never installed from here; the agent is not read back.";
+/// The latest saved version is what the agent holds.
+pub const LATEST_INSTALLED: &str = "The latest saved version is installed.";
 /// The restore form's refusal.
 pub const NOT_THE_RESTORE_FORM: &str =
     "The form is not Restore's: it names one save point, once, of a save point's shape.";
@@ -109,8 +155,9 @@ pub mod why {
     pub const NOT_UNLOADED: &str = "The agent is not unloaded.";
     pub const IN_TRANSITION: &str = "The agent is in transition.";
     pub const NONE_LOADABLE: &str = "No save point can be restored.";
+    pub const NOT_SAVED: &str = "No version is saved yet.";
     /// Every reason, for the test of their length.
-    pub const ALL: [&str; 14] = [
+    pub const ALL: [&str; 15] = [
         SEED_NOT_GRANTED,
         READ_NOT_GRANTED,
         LIST_NOT_GRANTED,
@@ -125,6 +172,7 @@ pub mod why {
         NOT_UNLOADED,
         IN_TRANSITION,
         NONE_LOADABLE,
+        NOT_SAVED,
     ];
 }
 
@@ -133,6 +181,9 @@ pub mod why {
 /// ask checks everything again, and the agent judges last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Offers {
+    /// Save, a write of this server's store alone: the grant carrying
+    /// `seed`, whatever admin-con and its ceiling say.
+    pub save: Option<&'static str>,
     pub install: Option<&'static str>,
     pub read: Option<&'static str>,
     pub list: Option<&'static str>,
@@ -170,6 +221,8 @@ pub fn offers(
         Some(_) => Some(why::NOT_UNLOADED),
     };
     Offers {
+        save: (!granted.contains(crate::store::system_prompt::SAVE_LINE))
+            .then_some(why::SEED_NOT_GRANTED),
         install: carried("seed", why::SEED_NOT_GRANTED, why::SEED_NOT_CEILING)
             .or_else(|| unloaded(true)),
         read: carried("read-prompt", why::READ_NOT_GRANTED, why::READ_NOT_CEILING),
@@ -266,10 +319,89 @@ fn strict(raw: &[u8]) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// **The prompt's form**: one field, `prompt`, once. A browser's textarea
-/// sends a line break as a carriage return and a line feed, both kept.
-pub fn parse_prompt(body: &[u8]) -> Result<String, &'static str> {
-    one_field(body, "prompt").ok_or(NOT_THE_PROMPT_FORM)
+/// **Save's form**: `prompt` and `version`, each once and nothing else,
+/// the version the page read a whole number from 0, the prompt kept as sent.
+pub fn parse_save(body: &[u8]) -> Result<(String, i64), &'static str> {
+    let (mut prompt, mut version) = (None, None);
+    for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
+        let (key, value) = match pair.iter().position(|b| *b == b'=') {
+            Some(at) => (&pair[..at], &pair[at + 1..]),
+            None => (pair, &b""[..]),
+        };
+        let slot = match strict(key).as_deref() {
+            Some("prompt") => &mut prompt,
+            Some("version") => &mut version,
+            _ => return Err(NOT_THE_PROMPT_FORM),
+        };
+        if slot.is_some() {
+            return Err(NOT_THE_PROMPT_FORM);
+        }
+        *slot = Some(strict(value).ok_or(NOT_THE_PROMPT_FORM)?);
+    }
+    match (prompt, version.as_deref().and_then(version_of)) {
+        (Some(prompt), Some(version)) => Ok((prompt, version)),
+        _ => Err(NOT_THE_PROMPT_FORM),
+    }
+}
+
+/// **Install prompt's form**: one field, `version`, once, a saved
+/// version's number from 1.
+pub fn parse_install(body: &[u8]) -> Result<i64, &'static str> {
+    one_field(body, "version")
+        .as_deref()
+        .and_then(version_of)
+        .filter(|v| *v >= 1)
+        .ok_or(NOT_THE_INSTALL_FORM)
+}
+
+/// A version as a form carries it: ASCII digits alone, at most 18.
+fn version_of(raw: &str) -> Option<i64> {
+    (!raw.is_empty() && raw.len() <= 18 && raw.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| raw.parse().ok())
+        .flatten()
+}
+
+/// **What the agent holds, by the version saved here**: read back from the
+/// agent, a digest and the newest saved version holding it, or none held;
+/// or, where it cannot be read back, the last install from here that
+/// landed, by the seed records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnAgent {
+    Read(Option<(String, Option<i64>)>),
+    FromHere(Option<(String, Option<i64>)>),
+}
+
+/// **Which saved version the agent holds, and whether the latest saved
+/// version differs** (Spec 6.3, 7.5), in one line under the box.
+pub fn installed_said(latest: Option<&Saved>, on: &OnAgent) -> String {
+    let held = |sha: &str, version: &Option<i64>| match version {
+        Some(v) => format!("saved version {v}"),
+        None => format!("a prompt no saved version holds (sha256 {})", short(sha)),
+    };
+    let (lead, holding): (String, Option<Option<&str>>) = match on {
+        OnAgent::Read(None) => (ON_AGENT_NONE.to_owned(), Some(None)),
+        OnAgent::Read(Some((sha, version))) => (
+            format!("On the agent: {}.", held(sha, version)),
+            Some(Some(sha.as_str())),
+        ),
+        OnAgent::FromHere(None) => (NEVER_FROM_HERE.to_owned(), Some(None)),
+        OnAgent::FromHere(Some((sha, version))) => (
+            format!(
+                "Last installed from here: {}; the agent is not read back.",
+                held(sha, version)
+            ),
+            Some(Some(sha.as_str())),
+        ),
+    };
+    let differs = match (latest, holding) {
+        (Some(latest), Some(Some(sha))) if sha == latest.sha256 => LATEST_INSTALLED.to_owned(),
+        (Some(latest), _) => format!(
+            "The latest saved version, {}, differs from it.",
+            latest.version
+        ),
+        (None, _) => return lead,
+    };
+    format!("{lead} {differs}")
 }
 
 /// **Restore's form**: one field, `save_point`, once, of a save point's
@@ -296,11 +428,21 @@ pub struct Row {
 /// **The box and the list as drawn** (Spec 6.3, 7.5).
 pub struct BoxView {
     pub agent_id: String,
-    /// The box's text: what the read found kept, or the text a refused
-    /// install keeps.
+    /// The box's text: the latest saved version's, the shipped default
+    /// where none is saved, or the text a refused save keeps.
     pub text: String,
+    /// What the box holds, said: the version saved, the shipped default's
+    /// mark, or the typed text not saved.
+    pub saved_said: String,
+    /// The version the page read, 0 where none is saved: Save's form's, and
+    /// Install prompt's where one is.
+    pub version: i64,
+    pub save_offered: bool,
+    pub save_why: &'static str,
     /// What the read found, said, or why it was not read.
     pub read_said: String,
+    /// Which saved version the agent holds and whether the latest differs.
+    pub installed_said: String,
     pub install_offered: bool,
     pub install_why: &'static str,
     pub beside: &'static str,
@@ -463,47 +605,113 @@ async fn read_both(
 
 /// **The box and the list drawn from the two reads**, `typed` the text a
 /// refused install keeps in the box.
+/// **The digest the agent's read names**: `Some(Some)` a prompt held,
+/// `Some(None)` none held, `None` where the read does not say.
+fn read_digest(prompt: &Read<PromptBack>) -> Option<Option<&str>> {
+    match prompt {
+        Read::Got(PromptBack::Kept { sha256, .. } | PromptBack::Unkept { sha256, .. }) => {
+            Some(Some(sha256.as_str()))
+        }
+        Read::Got(PromptBack::None) => Some(None),
+        _ => None,
+    }
+}
+
+/// **What the store holds of the box**: the latest saved version, its
+/// saver's name, and what the agent holds by the versions saved here.
+pub(crate) struct Saves {
+    pub latest: Option<Saved>,
+    pub saver: Option<String>,
+    pub on_agent: OnAgent,
+}
+
+/// **The box's facts from the store**, `prompt` the agent's read: the
+/// digest it names mapped to the newest saved version holding it, or,
+/// where it does not say, the last install from here that landed.
+async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> anyhow::Result<Saves> {
+    let latest = store.system_prompt_latest(id).await?;
+    let saver = match &latest {
+        Some(saved) => store.person(&saved.person_id).await?.map(|p| p.name),
+        None => None,
+    };
+    let versioned = async |sha: &str| -> anyhow::Result<(String, Option<i64>)> {
+        Ok((
+            sha.to_owned(),
+            store.system_prompt_version_of(id, sha).await?,
+        ))
+    };
+    let on_agent = match read_digest(prompt) {
+        Some(Some(sha)) => OnAgent::Read(Some(versioned(sha).await?)),
+        Some(None) => OnAgent::Read(None),
+        None => match store.system_prompt_last_installed(id).await? {
+            Some(sha) => OnAgent::FromHere(Some(versioned(&sha).await?)),
+            None => OnAgent::FromHere(None),
+        },
+    };
+    Ok(Saves {
+        latest,
+        saver,
+        on_agent,
+    })
+}
+
 fn drawn(
     agent: &str,
     offers: &Offers,
     prompt: Read<PromptBack>,
     list: Read<SavePointsBack>,
+    saves: Saves,
     typed: Option<String>,
     outcome: Option<String>,
 ) -> BoxView {
     let before_four = offers.read == Some(why::BEFORE_FOUR);
-    let (text, read_said) = match prompt {
+    let read_said = match prompt {
         Read::Got(PromptBack::Kept {
-            sha256,
-            save_point,
-            text,
-        }) => (
-            text,
-            format!("{KEPT} sha256 {}, save point {save_point}.", short(&sha256)),
+            sha256, save_point, ..
+        }) => format!("{KEPT} sha256 {}, save point {save_point}.", short(&sha256)),
+        Read::Got(PromptBack::None) => NONE_INSTALLED.to_owned(),
+        Read::Got(PromptBack::Unkept { sha256, save_point }) => format!(
+            "A prompt is installed whose text is not kept: sha256 {}, save point {save_point}. Installing a new prompt replaces it.",
+            short(&sha256)
         ),
-        Read::Got(PromptBack::None) => (String::new(), NONE_INSTALLED.to_owned()),
-        Read::Got(PromptBack::Unkept { sha256, save_point }) => (
-            String::new(),
-            format!(
-                "A prompt is installed whose text is not kept: sha256 {}, save point {save_point}. Installing a new prompt replaces it.",
-                short(&sha256)
-            ),
+        Read::Got(PromptBack::Unknown { save_point }) => {
+            format!("The save point {save_point} does not say which prompt it holds.")
+        }
+        Read::Got(PromptBack::Refused(outcome)) => format!(
+            "Not read: admin's refusal, in its words: {}",
+            in_its_words(&outcome)
         ),
-        Read::Got(PromptBack::Unknown { save_point }) => (
-            String::new(),
-            format!("The save point {save_point} does not say which prompt it holds."),
+        Read::Refused(refused) => format!("Not read: {refused}"),
+        Read::Pending => READ_PENDING.to_owned(),
+        Read::NotOffered(_) if before_four => BEFORE_FOUR.to_owned(),
+        Read::NotOffered(why) => format!("Not read: {why}"),
+    };
+    let Saves {
+        latest,
+        saver,
+        on_agent,
+    } = saves;
+    let installed_said = installed_said(latest.as_ref(), &on_agent);
+    let saved_said = match (&typed, &latest) {
+        (Some(_), _) => TYPED_NOT_SAVED.to_owned(),
+        (None, Some(saved)) => format!(
+            "Saved version {}, sha256 {}, {} bytes, by {} at {}.",
+            saved.version,
+            short(&saved.sha256),
+            saved.bytes,
+            saver.as_deref().unwrap_or(&saved.person_id),
+            saved.saved_at.format("%Y-%m-%dT%H:%M:%SZ")
         ),
-        Read::Got(PromptBack::Refused(outcome)) => (
-            String::new(),
-            format!(
-                "Not read: admin's refusal, in its words: {}",
-                in_its_words(&outcome)
-            ),
-        ),
-        Read::Refused(refused) => (String::new(), format!("Not read: {refused}")),
-        Read::Pending => (String::new(), READ_PENDING.to_owned()),
-        Read::NotOffered(_) if before_four => (String::new(), BEFORE_FOUR.to_owned()),
-        Read::NotOffered(why) => (String::new(), format!("Not read: {why}")),
+        (None, None) => SHIPPED_MARK.to_owned(),
+    };
+    let version = latest.as_ref().map(|s| s.version).unwrap_or(0);
+    let install_why = offers
+        .install
+        .or_else(|| latest.is_none().then_some(why::NOT_SAVED));
+    let text = match (typed, latest) {
+        (Some(typed), _) => typed,
+        (None, Some(saved)) => saved.text,
+        (None, None) => shipped_default().to_owned(),
     };
     let (rows, cut, list_said) = match list {
         Read::Got(SavePointsBack::Listed(SavePoints { lines, cut })) => {
@@ -550,10 +758,15 @@ fn drawn(
         .or_else(|| (!rows.iter().any(|r| r.not_loadable.is_none())).then_some(why::NONE_LOADABLE));
     BoxView {
         agent_id: agent.to_owned(),
-        text: typed.unwrap_or(text),
+        text,
+        saved_said,
+        version,
+        save_offered: offers.save.is_none(),
+        save_why: offers.save.unwrap_or(""),
         read_said,
-        install_offered: offers.install.is_none(),
-        install_why: offers.install.unwrap_or(""),
+        installed_said,
+        install_offered: install_why.is_none(),
+        install_why: install_why.unwrap_or(""),
         beside: BESIDE_THE_BOX,
         outcome,
         rows,
@@ -671,7 +884,11 @@ async fn box_read(
         None
     };
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
-    let b = drawn(agent, &offers, prompt, list, typed, outcome);
+    let saves = match saves_of(store, &id, &prompt).await {
+        Ok(saves) => saves,
+        Err(e) => return fault(e),
+    };
+    let b = drawn(agent, &offers, prompt, list, saves, typed, outcome);
     answered(store, headers, status, &session.person_id, session.name, b).await
 }
 
@@ -717,7 +934,21 @@ async fn redrawn(
     };
     let admission = seams.asker.admit_ask(&asker.person_id);
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
-    let b = drawn(&agent, &offers, prompt, list, typed, Some(outcome));
+    let saves = match saves_of(store, &id, &prompt).await {
+        Ok(saves) => saves,
+        Err(e) => {
+            tracing::error!(
+                "{agent}: the prompt box's saves could not be read after a write: {e:#}"
+            );
+            return (
+                status,
+                [(header::CACHE_CONTROL, "no-store")],
+                format!("{outcome} The box could not be read again: {e:#}"),
+            )
+                .into_response();
+        }
+    };
+    let b = drawn(&agent, &offers, prompt, list, saves, typed, Some(outcome));
     answered(store, headers, status, &asker.person_id, name, b).await
 }
 
@@ -785,9 +1016,11 @@ fn member(outcome: &VerbOutcome, name: &str) -> String {
 
 /// **Install prompt** (`POST`, Spec 7.5): the form parsed (400), the
 /// session, the admission and any grant (`loop_install::admitted`, a
-/// refusal record naming [`SEED_ACTION`] for no grant), the text checked
-/// before any record (400, the text kept in the box), then the person's
-/// `install_prompt`. Its text enters no record, log line or error.
+/// refusal record naming [`SEED_ACTION`] for no grant), then the saved
+/// version the form names resolved, no record where none is saved (422)
+/// or a newer one was saved since the page was read (409), then the
+/// person's `install_prompt` with that version's text. Its text enters no
+/// record, log line or error.
 pub async fn install(
     store: Store,
     seams: &Seams,
@@ -802,27 +1035,9 @@ pub async fn install(
         )
             .into_response();
     }
-    let text = match parse_prompt(&body) {
-        Ok(text) => text,
+    let read = match parse_install(&body) {
+        Ok(read) => read,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
-    };
-    // **The text is checked before any record** (Spec 6.3, 7.5): one that
-    // fails is drawn back in the box for a reader, and a person without a
-    // grant meets the unknown agent, neither written.
-    let install = match PromptInstall::new(&text) {
-        Ok(install) => install,
-        Err(unfit) => {
-            return box_read(
-                &store,
-                seams,
-                &headers,
-                &agent,
-                StatusCode::BAD_REQUEST,
-                Some(text),
-                Some(unfit_said(&unfit).to_owned()),
-            )
-            .await;
-        }
     };
     let Admitted {
         id,
@@ -833,7 +1048,24 @@ pub async fn install(
         Ok(a) => a,
         Err(answer) => return answer,
     };
-    let (sha256, size) = (install.sha256().to_owned(), install.size());
+    // **The latest saved version, resolved before any record** (Spec 6.3):
+    // Install prompt sends what was saved, and only the version the page
+    // showed.
+    let latest = match store.system_prompt_latest(&id).await {
+        Ok(Some(latest)) => latest,
+        Ok(None) => return (StatusCode::UNPROCESSABLE_ENTITY, NONE_SAVED).into_response(),
+        Err(e) => return fault(e),
+    };
+    if latest.version != read {
+        return (StatusCode::CONFLICT, INSTALL_STALE).into_response();
+    }
+    let install = match PromptInstall::new(&latest.text) {
+        Ok(install) => install,
+        Err(unfit) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, unfit_said(&unfit)).into_response();
+        }
+    };
+    let (sha256, size, version) = (install.sha256().to_owned(), install.size(), latest.version);
     let (listener, task_asker, task_id) = (seams.asker.clone(), asker.clone(), id.clone());
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
@@ -847,11 +1079,11 @@ pub async fn install(
         asked?.answer().await
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
-    let (status, landed, outcome) = match written(
+    let (status, _, outcome) = match written(
         asked,
         |outcome| {
             format!(
-                "Installed: sha256 {}, {size} bytes, save point {}.",
+                "Installed: version {version}, sha256 {}, {size} bytes, save point {}.",
                 short(&sha256),
                 member(outcome, "save_point")
             )
@@ -873,9 +1105,177 @@ pub async fn install(
             name,
             agent,
         },
-        (!landed).then_some(text),
+        None,
         outcome,
     )
+    .await
+}
+
+/// **Save** (`POST`, Spec 6.3; the operator's word of 2026-12-08), a write
+/// of this server's store alone, offered on every agent whatever its admin
+/// service speaks, in a write's order (Spec 2.13): the form parsed (400);
+/// the text checked by the seed's rule before any record, drawn back in the
+/// box (400) where it fails; the session; the grant, none answered as an
+/// unknown agent (404) and one not carrying `seed` refused (403), each one
+/// refusal record; the agent resolved; then the first record, the save and
+/// its outcome in a task the request cannot cut. The box is read again
+/// after, the save's outcome above it, a refused save keeping the typed
+/// text. The text enters the saved row alone.
+pub async fn save(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    if !crate::store::identity::is_agent_id(&agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let (text, read) = match parse_save(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    // **The text is checked before any record**, by the rule an install
+    // checks, so every saved version is one Install prompt can send.
+    if let Err(unfit) = crate::link::admin_service::check_prompt(&text) {
+        return box_read(
+            &store,
+            seams,
+            &headers,
+            &agent,
+            StatusCode::BAD_REQUEST,
+            Some(text),
+            Some(unfit_said(&unfit).to_owned()),
+        )
+        .await;
+    }
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let draft_id = match store.mint_key("sp").await {
+        Ok(draft_id) => draft_id,
+        Err(e) => return fault(e),
+    };
+    // **The grant, before the agent is resolved**: none answers as an
+    // unknown agent, one not carrying `seed` is refused, each with one
+    // refusal record naming the row's identity.
+    let verbs = match store.verbs_on(&session.person_id, &id).await {
+        Ok(verbs) => verbs,
+        Err(e) => return fault(e),
+    };
+    let refused = if verbs.is_empty() {
+        Some((StatusCode::NOT_FOUND, "no grant on the agent"))
+    } else if !verbs.contains(crate::store::system_prompt::SAVE_LINE) {
+        Some((StatusCode::FORBIDDEN, why::SEED_NOT_GRANTED))
+    } else {
+        None
+    };
+    if let Some((status, why)) = refused {
+        let principal = Principal::Person {
+            person_id: &session.person_id,
+            method: PersonMethod::Session,
+        };
+        return match store
+            .audit_refusal(
+                principal,
+                Target::SystemPrompt(&draft_id),
+                crate::store::system_prompt::ACTION,
+                why,
+            )
+            .await
+        {
+            Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
+            Ok(_) => (status, why).into_response(),
+            Err(e) => fault(e.context("the refusal could not be recorded")),
+        };
+    }
+    match store.agent(&id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    }
+    let (seams, policy) = (seams.clone(), seams.policy.clone());
+    super::admin::step_four(&policy, async move {
+        let first = match store
+            .system_prompt_save_first(&session.person_id, &draft_id)
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let saved = store
+            .save_system_prompt(
+                session.session_id,
+                &session.person_id,
+                &id,
+                &draft_id,
+                &text,
+                read,
+                &first,
+            )
+            .await;
+        let unknown = crate::store::commit::outcome_unknown(&saved);
+        let (status, typed, outcome) = match saved {
+            Ok(SaveOutcome::Done(version)) => (
+                StatusCode::OK,
+                None,
+                format!(
+                    "Saved: version {version}, sha256 {}, {} bytes.",
+                    short(&crate::link::admin_service::sha256_hex(text.as_bytes())),
+                    text.len()
+                ),
+            ),
+            Ok(SaveOutcome::AuthorityGone) => {
+                let _ = store.audit_outcome(&first, false).await;
+                return (StatusCode::FORBIDDEN, SAVE_GONE).into_response();
+            }
+            Ok(SaveOutcome::Stale) => {
+                let _ = store.audit_outcome(&first, false).await;
+                (StatusCode::CONFLICT, Some(text), SAVE_STALE.to_owned())
+            }
+            Ok(SaveOutcome::Unchanged) => {
+                let _ = store.audit_outcome(&first, false).await;
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Some(text),
+                    SAVE_UNCHANGED.to_owned(),
+                )
+            }
+            Err(e) => {
+                if !unknown {
+                    let _ = store.audit_outcome(&first, false).await;
+                }
+                return fault(e);
+            }
+        };
+        redrawn(
+            &store,
+            &seams,
+            &headers,
+            status,
+            Writer {
+                id,
+                asker: Asker {
+                    session_id: session.session_id,
+                    person_id: session.person_id,
+                },
+                name: session.name,
+                agent,
+            },
+            typed,
+            outcome,
+        )
+        .await
+    })
     .await
 }
 
@@ -968,7 +1368,9 @@ mod tests {
     ///
     /// Perturbations: test the agent's state before the grant, and an
     /// observer on a running agent reads "not unloaded" for no seed; let an
-    /// install ignore the transition, and it is offered in one.
+    /// install ignore the transition, and it is offered in one; offer Save
+    /// by the connection's version (measured 2026-12-09), and an older
+    /// agent's Save reads the version's reason.
     #[test]
     fn each_verb_says_the_first_condition_that_fails() {
         let all = set(&LINES);
@@ -979,6 +1381,7 @@ mod tests {
         assert_eq!(
             at(&all, Some(true), &ceiling, Some("unloaded"), false),
             Offers {
+                save: None,
                 install: None,
                 read: None,
                 list: None,
@@ -993,12 +1396,15 @@ mod tests {
             false,
         );
         assert_eq!(observer.install, Some(why::SEED_NOT_GRANTED));
+        assert_eq!(observer.save, Some(why::SEED_NOT_GRANTED));
         assert_eq!(observer.restore, Some(why::RESTORE_NOT_GRANTED));
         assert_eq!((observer.read, observer.list), (None, None));
         let unconnected = at(&all, None, &ceiling, Some("unloaded"), false);
+        assert_eq!(unconnected.save, None);
         assert_eq!(unconnected.install, Some(why::NOT_CONNECTED));
         assert_eq!(unconnected.list, Some(why::NOT_CONNECTED));
         let older = at(&all, Some(false), &ceiling, Some("unloaded"), false);
+        assert_eq!(older.save, None, "the box takes text on an older admin");
         assert_eq!(older.read, Some(why::BEFORE_FOUR));
         assert_eq!(older.restore, Some(why::BEFORE_FOUR));
         let narrow = at(&all, Some(true), &[], Some("unloaded"), false);
@@ -1007,6 +1413,7 @@ mod tests {
         assert_eq!(narrow.list, Some(why::LIST_NOT_CEILING));
         assert_eq!(narrow.restore, Some(why::RESTORE_NOT_CEILING));
         let running = at(&all, Some(true), &ceiling, Some("idle"), false);
+        assert_eq!(running.save, None);
         assert_eq!(running.install, Some(why::NOT_UNLOADED));
         assert_eq!(running.restore, Some(why::NOT_UNLOADED));
         assert_eq!((running.read, running.list), (None, None));
@@ -1056,17 +1463,96 @@ mod tests {
         );
     }
 
+    /// **Which saved version the agent holds, and whether the latest
+    /// differs, in one line** (Spec 6.3, 7.5): read back from the agent, a
+    /// held prompt named by the newest saved version holding its digest, or
+    /// as no saved version's, and none held; where it is not read back,
+    /// the last install from here, or never; and against the latest saved
+    /// version, installed where the digests meet and differing otherwise,
+    /// nothing said of it where none is saved.
+    ///
+    /// Perturbation (measured 2026-12-09): say the latest installed
+    /// whatever digest the agent holds, and version 1 held reads as the
+    /// latest installed.
+    #[test]
+    fn the_box_says_which_saved_version_the_agent_holds() {
+        let latest = |version, text: &str| Saved {
+            version,
+            text: text.to_owned(),
+            sha256: crate::link::admin_service::sha256_hex(text.as_bytes()),
+            bytes: text.len() as i32,
+            person_id: "pe-0000000000000000".to_owned(),
+            saved_at: chrono::Utc::now(),
+        };
+        let sha = |text: &str| crate::link::admin_service::sha256_hex(text.as_bytes());
+        let two = latest(2, "b");
+        assert_eq!(
+            installed_said(Some(&two), &OnAgent::Read(Some((sha("b"), Some(2))))),
+            format!("On the agent: saved version 2. {LATEST_INSTALLED}")
+        );
+        assert_eq!(
+            installed_said(Some(&two), &OnAgent::Read(Some((sha("a"), Some(1))))),
+            "On the agent: saved version 1. The latest saved version, 2, differs from it."
+        );
+        // **A version saved again with the text the agent holds** is
+        // installed: the digests meet, whatever the numbers.
+        assert_eq!(
+            installed_said(
+                Some(&latest(3, "a")),
+                &OnAgent::Read(Some((sha("a"), Some(3))))
+            ),
+            format!("On the agent: saved version 3. {LATEST_INSTALLED}")
+        );
+        assert_eq!(
+            installed_said(Some(&two), &OnAgent::Read(Some((sha("z"), None)))),
+            format!(
+                "On the agent: a prompt no saved version holds (sha256 {}). The latest saved version, 2, differs from it.",
+                &sha("z")[..12]
+            )
+        );
+        assert_eq!(
+            installed_said(Some(&two), &OnAgent::Read(None)),
+            format!("{ON_AGENT_NONE} The latest saved version, 2, differs from it.")
+        );
+        assert_eq!(
+            installed_said(Some(&two), &OnAgent::FromHere(Some((sha("b"), Some(2))))),
+            format!(
+                "Last installed from here: saved version 2; the agent is not read back. {LATEST_INSTALLED}"
+            )
+        );
+        assert_eq!(
+            installed_said(Some(&two), &OnAgent::FromHere(None)),
+            format!("{NEVER_FROM_HERE} The latest saved version, 2, differs from it.")
+        );
+        assert_eq!(
+            installed_said(None, &OnAgent::FromHere(None)),
+            NEVER_FROM_HERE
+        );
+        assert_eq!(installed_said(None, &OnAgent::Read(None)), ON_AGENT_NONE);
+    }
+
     /// **The two forms carry one field once**, the prompt's line breaks
     /// kept as sent, a save point of its shape alone.
     #[test]
     fn the_two_forms_carry_one_field_once() {
         assert_eq!(
-            parse_prompt(b"prompt=be+careful%0D%0Aand+brief").as_deref(),
-            Ok("be careful\r\nand brief")
+            parse_save(b"prompt=be+careful%0D%0Aand+brief&version=2"),
+            Ok(("be careful\r\nand brief".to_owned(), 2))
         );
-        assert_eq!(parse_prompt(b"prompt=").as_deref(), Ok(""));
-        for body in [&b""[..], b"text=x", b"prompt=a&prompt=b", b"prompt=a&x=y"] {
-            assert_eq!(parse_prompt(body), Err(NOT_THE_PROMPT_FORM));
+        assert_eq!(parse_save(b"prompt=&version=0"), Ok((String::new(), 0)));
+        for body in [
+            &b""[..],
+            b"text=x",
+            b"prompt=a",
+            b"prompt=a&prompt=b&version=0",
+            b"prompt=a&version=0&x=y",
+            b"prompt=a&version=0&version=1",
+        ] {
+            assert_eq!(parse_save(body), Err(NOT_THE_PROMPT_FORM));
+        }
+        assert_eq!(parse_install(b"version=3"), Ok(3));
+        for body in [&b""[..], b"version=0", b"version=a", b"prompt=x"] {
+            assert_eq!(parse_install(body), Err(NOT_THE_INSTALL_FORM));
         }
         assert_eq!(
             parse_restore(b"save_point=0003-20261204T231500Z.save-point")

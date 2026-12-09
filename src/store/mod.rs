@@ -58,6 +58,9 @@ pub mod prompt_record;
 pub mod read;
 pub mod setup;
 pub mod setup_ask;
+pub mod system_prompt;
+#[cfg(all(test, feature = "passkeys"))]
+pub(crate) mod system_prompt_tests;
 pub mod transfer;
 pub mod tuple;
 

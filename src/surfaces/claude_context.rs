@@ -2,6 +2,7 @@
 //! conforms: web-the-note-carries-the-wires-numbers-and-ports
 //! conforms: web-a-cards-asks-and-its-wires-agree
 //! conforms: web-a-selected-fixtures-contract-reaches-claude-code
+//! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
 //! **This agent's facts, as each turn carries them to Claude Code** (Spec
 //! 2.16; the Planner's note of 2026-12-05 on the operator's ruling that Claude Code
@@ -11,7 +12,8 @@
 //! the store alone: its name, its confirmed deployment record (decoder,
 //! adapter, context length), what it last reported loaded and its load
 //! state, its state declaration, its saved loop and what it was assembled
-//! from, the drawing's wires, each by its number with its kind and ends
+//! from, its system prompt saved in Weaver Web by version and digest (the
+//! operator's word of 2026-12-08), the drawing's wires, each by its number with its kind and ends
 //! and the order to name it in the code (the board as the harness, child
 //! 6), the SPU's ports solid and dashed with why, whether the agent has run
 //! and, where it has, the order to name what a drawn change touches before
@@ -31,8 +33,8 @@
 //! written in a fixed order and cut from its tail, so when room runs short
 //! the selection's line goes first, then the drawn cards from the last by
 //! name, then the objects from the last by name, then the work list and the
-//! wires, then the loop, the state declaration, the record and the agent's
-//! name last of all. An item's
+//! wires, then the system prompt's line and the loop, the state
+//! declaration, the record and the agent's name last of all. An item's
 //! place rides on the item's own lines and goes with it. No object or drawn
 //! card past the bound is written. The objects come before the drawn cards
 //! since an object is what a loop is assembled from and runs, and a drawn
@@ -50,6 +52,22 @@ use crate::store::loop_object::Card;
 use crate::surfaces::loop_board::{
     CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_ASKS, DRAWN_NO_CODE,
 };
+
+/// **The system prompt saved in Weaver Web, in the note** (Spec 2.16,
+/// 6.3): the latest saved version by its number and SHA-256, or the
+/// shipped default where none is saved. Never the text.
+pub fn system_prompt_said(latest: Option<(i64, &str)>) -> String {
+    match latest {
+        Some((version, sha256)) => {
+            format!("System prompt: version {version} saved in Weaver Web, sha256 {sha256}.")
+        }
+        None => SYSTEM_PROMPT_DEFAULT.to_owned(),
+    }
+}
+
+/// The note's line where no system prompt is saved.
+pub const SYSTEM_PROMPT_DEFAULT: &str =
+    "System prompt: the shipped default, not saved in Weaver Web yet.";
 
 /// The note's name, as the run's standard input heads it.
 pub const AGENT_TEXT: &str = "this agent, as Weaver Web knows it";
@@ -237,6 +255,16 @@ pub async fn agent_context(
             text.push('\n');
         }
     }
+    // **The system prompt saved in Weaver Web** (the operator's word of
+    // 2026-12-08), named by its version and digest, never its text.
+    text.push_str(&system_prompt_said(
+        store
+            .system_prompt_latest(id)
+            .await?
+            .as_ref()
+            .map(|s| (s.version, s.sha256.as_str())),
+    ));
+    text.push('\n');
     text.push('\n');
     // **The drawing's wires and its work list** (child 7): the wires
     // standing, in the order they were drawn, each by its number (the

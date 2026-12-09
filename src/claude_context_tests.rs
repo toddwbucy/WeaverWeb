@@ -2,6 +2,7 @@
 //! conforms: web-a-selected-fixtures-contract-reaches-claude-code
 //! conforms: web-the-note-carries-the-wires-numbers-and-ports
 //! conforms: web-a-cards-asks-and-its-wires-agree
+//! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
 //! **The board reaches Claude Code** (`src/surfaces/claude_context.rs`;
 //! Spec 2.16; the Planner's brief of 2026-12-07): the agent's facts carry
@@ -32,8 +33,8 @@ use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
 use crate::surfaces::claude_context::{
     ADAPTER_NOT_YET, AGENT_TEXT, ENDS_BY_WIRES_SAID, HAS_RUN, NO_WIRES, NO_WORK, NOT_PLACED,
-    NOT_RUN, PLACES_SAID, PORTS_SAID, STE100_NOT_YET, WIRE_COMMENT, WIRES_DIFFER, WIRES_SAID,
-    WORK_SAID, agent_context,
+    NOT_RUN, PLACES_SAID, PORTS_SAID, STE100_NOT_YET, SYSTEM_PROMPT_DEFAULT, WIRE_COMMENT,
+    WIRES_DIFFER, WIRES_SAID, WORK_SAID, agent_context, system_prompt_said,
 };
 use crate::verbs_tests::operated;
 
@@ -708,4 +709,47 @@ fn the_app_prompt_carries_the_boards_rules() {
     ] {
         assert!(prompt.contains(rule), "{rule}");
     }
+}
+
+/// **The note names the system prompt saved in Weaver Web** (Spec 2.16,
+/// 6.3; the operator's word of 2026-12-08): the shipped default where none
+/// is saved, then the latest saved version by its number and full digest,
+/// and never its text.
+///
+/// Perturbation (measured 2026-12-09): write the default's line whatever
+/// is saved, and version 2 is not found.
+#[tokio::test]
+async fn the_note_names_the_saved_system_prompt() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let said = whole(&s, &karl, None).await;
+    assert!(
+        said.contains(&format!("{SYSTEM_PROMPT_DEFAULT}\n")),
+        "{said}"
+    );
+    let text = "Answer as the harbour master.";
+    let later = "Answer as the harbour master, briefly.";
+    use crate::store::system_prompt::SaveOutcome;
+    use crate::store::system_prompt_tests::save;
+    assert_eq!(
+        save(&s, &o.bea, &karl, 0, text).await.1,
+        SaveOutcome::Done(1)
+    );
+    assert_eq!(
+        save(&s, &o.bea, &karl, 1, later).await.1,
+        SaveOutcome::Done(2)
+    );
+    let said = whole(&s, &karl, None).await;
+    let digest = crate::link::admin_service::sha256_hex(later.as_bytes());
+    let line = system_prompt_said(Some((2, digest.as_str())));
+    assert_eq!(
+        line,
+        format!("System prompt: version 2 saved in Weaver Web, sha256 {digest}.")
+    );
+    assert!(said.contains(&format!("{line}\n")), "{said}");
+    assert!(!said.contains(SYSTEM_PROMPT_DEFAULT), "{said}");
+    assert!(!said.contains("harbour master"), "never the text: {said}");
 }

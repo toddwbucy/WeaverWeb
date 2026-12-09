@@ -107,6 +107,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (wire_seams, remove_seams, undo_seams) = (seams.clone(), seams.clone(), seams.clone());
     let proposal_seams = seams.clone();
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let prompt_save_seams = seams.clone();
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -147,6 +148,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
                     async move {
                         super::prompt_box::install(store, &seams, headers, agent, body).await
                     }
+                },
+            ),
+        )
+        .route(
+            super::prompt_box::SAVE_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = prompt_save_seams.clone();
+                    async move { super::prompt_box::save(store, &seams, headers, agent, body).await }
                 },
             ),
         )

@@ -1,0 +1,2 @@
+You are a helpful assistant. Answer each request clearly and briefly.
+If you do not know, say so. Do not invent facts.

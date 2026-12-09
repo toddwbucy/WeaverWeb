@@ -295,6 +295,20 @@ pub(crate) async fn step_four<F>(policy: &Policy, step: F) -> Response
 where
     F: std::future::Future<Output = Response> + Send + 'static,
 {
+    match step_four_with(policy, async move { Ok::<Response, Response>(step.await) }).await {
+        Ok(answer) | Err(answer) => answer,
+    }
+}
+
+/// **Step four, its result returned** (#394, round 1): as [`step_four`],
+/// the step bounded until its COMMIT is sent, but what the step gives back
+/// is the caller's, `Err` an answer of its own. A caller that reads again
+/// after its write does so once this returns, outside the write's bound.
+pub(crate) async fn step_four_with<T, F>(policy: &Policy, step: F) -> Result<T, Response>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = Result<T, Response>> + Send + 'static,
+{
     let deadline = tokio::time::Instant::now() + write_bound(policy);
     #[cfg(test)]
     watched(|w| {
@@ -311,24 +325,24 @@ where
             crate::deadline::hold::bound(point, deadline);
         }
         match crate::deadline::until_commit(step, deadline).await {
-            Ok(answer) => answer,
+            Ok(said) => said,
             Err(crate::deadline::Passed) => {
                 #[cfg(test)]
                 watched(|w| w.passed.notify_one());
                 tracing::error!(
                     "an admin's write had not sent its commit within its bound and was dropped unsent"
                 );
-                (
+                Err((
                     StatusCode::SERVICE_UNAVAILABLE,
                     "the store did not answer within the write's bound, so the write was not made; try again",
                 )
-                    .into_response()
+                    .into_response())
             }
         }
     };
     match tokio::spawn(bounded).await {
-        Ok(answer) => answer,
-        Err(e) => fault(anyhow::Error::new(e)),
+        Ok(said) => said,
+        Err(e) => Err(fault(anyhow::Error::new(e))),
     }
 }
 

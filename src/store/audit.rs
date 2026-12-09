@@ -170,6 +170,9 @@ pub enum Target<'a> {
     /// Claude Code's mode switch, naming no row (Spec 2.16, migration
     /// `0054`).
     ClaudeMode,
+    /// A saved version of an agent's system prompt, by its row's own
+    /// identity (`sp-`), for its save (Spec 6.3, migration `0064`).
+    SystemPrompt(&'a str),
 }
 
 impl Target<'_> {
@@ -199,6 +202,7 @@ impl Target<'_> {
             Target::Turn(_) => "turn",
             Target::AppPrompt => "app_prompt",
             Target::ClaudeMode => "claude_mode",
+            Target::SystemPrompt(_) => "system_prompt",
         }
     }
 
@@ -226,6 +230,7 @@ impl Target<'_> {
             | Target::Removal(id)
             | Target::Undo(id)
             | Target::Proposal(id)
+            | Target::SystemPrompt(id)
             | Target::Turn(id) => Some(id),
         }
     }

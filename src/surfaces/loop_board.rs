@@ -1023,6 +1023,18 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
             .chain(own_pieces(w.to))
             .collect();
         let others: Vec<&Rect> = pieces.iter().filter(|r| !own.contains(r)).collect();
+        // **Once moved, its own ends count too** (CodeRabbit on #393, round
+        // 2): a number stands by its start, on its own step's words or piece
+        // where its first place falls; moved off that place by an earlier
+        // wire's words or a piece, it moves on past its own steps' symbols
+        // and words and the pieces its ends meet, and never onto them.
+        let first_y = number_y;
+        let own_boxes: Vec<&Rect> = steps
+            .iter()
+            .filter(|(name, _)| name == w.from || name == w.to)
+            .flat_map(|(_, boxes)| boxes)
+            .chain(&own)
+            .collect();
         let meets_a_step = |y: i32| {
             let span = Rect {
                 x: left,
@@ -1037,6 +1049,7 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
                 .chain(&said)
                 .chain(others.iter().copied())
                 .any(|r| overlaps(r, &span))
+                || (y != first_y && own_boxes.iter().any(|r| overlaps(r, &span)))
         };
         while taken.iter().any(|&(l, r, y)| {
             left < r + 4 && l < right + 4 && (number_y - y).abs() < WIRE_WORDS_LINE
@@ -1056,6 +1069,9 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
         let keeps_x = (from_at.0 + to_at.0) / 2;
         let mut keeps_y = (from_at.1 + to_at.1) / 2 + 18;
         if !keeps.is_empty() {
+            // Moved off its first place, it moves past the tee and state, its
+            // own ends, too (CodeRabbit on #393, round 2).
+            let first_y = keeps_y;
             let meets = |y: i32| {
                 let b = words_box(keeps_x, y, &keeps, "middle");
                 steps
@@ -1067,10 +1083,17 @@ pub fn draw_wires(board: &mut Board, wires: &[WireEnds<'_>]) {
                     || taken.iter().any(|&(l, r, ty)| {
                         b.x < r + 4 && l < b.x + b.w + 4 && (y - ty).abs() < WIRE_WORDS_LINE
                     })
+                    || (y != first_y && own.iter().any(|r| overlaps(r, &b)))
             };
             while meets(keeps_y) {
                 keeps_y += WIRE_WORDS_LINE;
             }
+            // **Its span taken too** (CodeRabbit on #393, round 2): a later
+            // wire's number, moved down past a piece, reads the spans taken,
+            // so what the tee keeps is one of them and the number moves past
+            // it as past another wire's words.
+            let b = words_box(keeps_x, keeps_y, &keeps, "middle");
+            taken.push((b.x, b.x + b.w, keeps_y));
         }
         drawn.push(WireDrawn {
             d: format!("M{} {} L{} {}", from_at.0, from_at.1, to_at.0, to_at.1),
@@ -3465,6 +3488,139 @@ mod tests {
             if name != "tee" && name != "state" {
                 assert!(!overlaps(&r, &keeps), "{keeps:?} meets the {name} {r:?}");
             }
+        }
+    }
+
+    /// **A wire's number stands clear of what the tee keeps** (CodeRabbit
+    /// on #393, round 2), its case as given: a bare step `s` at (1000, 200),
+    /// two SPU ports, the tee's centre at (1000, 100), state's at
+    /// (1000, 500) and the SPU's at (1070, 233); the tee's wire drawn
+    /// first, then `s` to the turn's end, with no labels. What the tee keeps
+    /// stays at (1000, 311); the second number, moved down past the SPU,
+    /// moves past what the tee keeps too.
+    ///
+    /// Perturbation: take no span for what the tee keeps, and the number
+    /// stands on it at (946, 319).
+    #[test]
+    fn a_wires_number_stands_clear_of_what_the_tee_keeps() {
+        let cards = [card("s", Symbol::Process)];
+        let fixtures = [("tee", 1000, 100), ("state", 1000, 500), ("spu", 1070, 233)];
+        let mut board = laid(&cards, &[("s", 1000, 200)], &fixtures, Made::Unsaved);
+        assert_eq!(board.spu.ports.len(), 2);
+        let out = WireEnds {
+            number: 2,
+            from: "s",
+            to: TURN_ENDS,
+            label: None,
+            href: None,
+            selected: false,
+        };
+        draw_wires(&mut board, &[tee_wire(), out]);
+        let tee = &board.wires[0];
+        assert_eq!((tee.keeps_x, tee.keeps_y), (1000, 311));
+        let keeps = words_box(tee.keeps_x, tee.keeps_y, &tee.keeps, "middle");
+        let second = &board.wires[1];
+        assert_eq!(second.number_x, 946);
+        let first = words_box(946, 191, "2", "middle");
+        assert!(overlaps(&board.spu.at, &first), "the case: {first:?}");
+        let number = words_box(second.number_x, second.number_y, "2", "middle");
+        assert!(!overlaps(&keeps, &number), "{number:?} meets {keeps:?}");
+        for (name, r) in pieces(&board) {
+            if name != "gate" {
+                assert!(!overlaps(&r, &number), "{number:?} meets the {name} {r:?}");
+            }
+        }
+    }
+
+    /// **A moved number never stands on its own step's words** (CodeRabbit
+    /// on #393, round 2): three wires leave `s` downward, the second and the
+    /// third to one step; the first number stands at its place by the start,
+    /// on `s`'s words below its symbol, and each later one, moved down past
+    /// the numbers taken, moves on past `s`'s words too.
+    ///
+    /// Perturbation: let a moved number pass over its own ends, and the
+    /// second stands on `s`'s words.
+    #[test]
+    fn a_moved_number_never_stands_on_its_own_steps_words() {
+        let cards = [
+            card("s", Symbol::Process),
+            Sketched {
+                sketch_id: "dr-2",
+                ..card("t1", Symbol::Process)
+            },
+            Sketched {
+                sketch_id: "dr-3",
+                ..card("t2", Symbol::Process)
+            },
+        ];
+        let mut board = laid(
+            &cards,
+            &[("s", 640, 200), ("t1", 640, 420), ("t2", 660, 440)],
+            &[],
+            Made::Unsaved,
+        );
+        let wire = |number, to| WireEnds {
+            number,
+            from: "s",
+            to,
+            label: None,
+            href: None,
+            selected: false,
+        };
+        draw_wires(&mut board, &[wire(1, "t1"), wire(2, "t2"), wire(3, "t2")]);
+        let s = board.objects.iter().find(|o| o.name == "s").unwrap();
+        let own = s.boxes(board.half_w);
+        let number = |w: &WireDrawn| {
+            words_box(
+                w.number_x,
+                w.number_y,
+                &w.number.unwrap().to_string(),
+                "middle",
+            )
+        };
+        let first = number(&board.wires[0]);
+        assert!(
+            own.iter().any(|r| overlaps(r, &first)),
+            "the case: {first:?}"
+        );
+        let next = words_box(board.wires[1].number_x, first.y + 10 + 16, "2", "middle");
+        assert!(own.iter().any(|r| overlaps(r, &next)), "the case: {next:?}");
+        for w in &board.wires[1..] {
+            let n = number(w);
+            for r in &own {
+                assert!(!overlaps(r, &n), "{n:?} meets {r:?}");
+            }
+        }
+    }
+
+    /// **What the tee keeps, moved, never stands on state** (CodeRabbit on
+    /// #393, round 2): the tee above state, a step dropped under the wire's
+    /// middle; what the tee keeps moves down past the step, and on past
+    /// state, its own end, rather than onto it.
+    ///
+    /// Perturbation: let what the tee keeps, moved, pass over its own ends,
+    /// and it stands on state.
+    #[test]
+    fn what_the_tee_keeps_moved_never_stands_on_state() {
+        let cards = [card("s", Symbol::Process)];
+        let mut board = laid(
+            &cards,
+            &[("s", 800, 200)],
+            &[("tee", 800, 100), ("state", 800, 280)],
+            Made::Unsaved,
+        );
+        draw_wires(&mut board, &[tee_wire()]);
+        let w = &board.wires[0];
+        let keeps = words_box(w.keeps_x, w.keeps_y, &w.keeps, "middle");
+        let (tee, state) = (&board.tee.at, &board.state.at);
+        let first = (tee.y + tee.h + state.y) / 2 + 18;
+        assert!(w.keeps_y > first, "the case: it moved");
+        for (name, r) in pieces(&board) {
+            assert!(!overlaps(&r, &keeps), "{keeps:?} meets the {name} {r:?}");
+        }
+        let s = board.objects.iter().find(|o| o.name == "s").unwrap();
+        for r in s.boxes(board.half_w) {
+            assert!(!overlaps(&r, &keeps), "{keeps:?} meets {r:?}");
         }
     }
 

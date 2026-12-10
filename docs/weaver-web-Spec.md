@@ -12031,7 +12031,8 @@ having read and written nothing.
    sessions still never stand at once.
 6. Only a SHA-256 match renames the partial to its blob. An empty blob's partial is made
    empty, since no byte crosses for it. Each snapshot's relative link is then written
-   under a random name and renamed over its place. A mismatch removes the partial and
+   under a random name and renamed over its place, unless a link naming the same target
+   already stands there, which is left as it stands (the pull's duty, below). A mismatch removes the partial and
    fails, saying so, or, where the removal fails, names the partial that remains and
    why. **A mismatch keeps its precedence**: a later blob's refusal or an unreachable
    console ends the run `fault` naming the mismatch, never `refused`.
@@ -12128,6 +12129,30 @@ the appliance's console.
 `admin-con setup pull` stays as the manual way to place the model, for a box whose
 admin-con service is down or predates the transfer. Confirm writes the tuple only through
 a transfer, which finds a file so placed in the models directory and moves no byte of it.
+
+**The pull's duty** (`weaver-admin-operator-contract` section 8.13 and `weaver-admin-Spec`
+section 4, the model's check at pairing, read at WeaverAgent pull request 750, head
+`c65c1de5`, before it merges). The pull lays the artifact under the models place as
+regular files and relative links, and **from the pull's end until the first load it
+changes nothing along any path the model's check resolves**: the check and the load trust
+that no writer but the console changes the model's files in that span, and neither
+detects an in-place change. After the first load nothing in this duty binds any writer.
+Every write the box's side makes under the models place is one of these, and each keeps
+the duty:
+
+- **A second `setup pull`, or a second transfer, over a laid tree** writes nothing: a
+  blob that stands and matches is `present` or `found` and never written, a link naming
+  its target is left, a mode is set only where it differs, and the verified memory is
+  renamed into place only where an entry changed.
+- **A partial** is written only under its own name in `blobs/` while a pull runs, never at
+  a name the check resolves, and only a SHA-256 match renames it to its blob, which
+  stands at a name no laid path resolved before.
+- **The verified memory** is a hidden file at the place's root, never a component of an
+  artifact's path.
+- **Nothing is removed or moved**: the box never removes a file it did not write and has
+  no cleanup of its own.
+- **Confirm asks one transfer per setup and none after the tuple**, and the console's own
+  cache stands on the server, never on the box.
 
 **What the appliance's side waits on.** None of it gates this repository's code. The
 first appliance's pull and its load wait on three asks upstream:
@@ -12885,6 +12910,7 @@ a local address, through the same seam that sets the API's base.
 | the box resumes from its partial's length, the partial hashed again, after a cut within a run and after an earlier run (section 8.3) | perturbations through the real listener in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a transfer the console cuts after seven bytes is retried from them, each byte counted once, and a partial an earlier run left sends only its rest; retry a cut from zero, and the bytes count twice; take a partial for nothing, and it sends its whole (each measured 2026-11-29) |
 | the box renames only on a SHA-256 match, and a mismatch removes the partial and exits `fault` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a byte flipped in the console's cache file reads `mismatch`, leaves no blob and no partial, and exits `fault`; rename on the length alone, and the command exits 0 with the flipped blob standing (measured 2026-11-29) |
 | a blob standing with its digest is found and not fetched (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_fills_the_directory_with_no_adapter_and_with_one`: once an adapter is picked, a run reads the decoder's parts `present` with nothing sent and the console serves the adapter's file alone, and a run with every file standing serves none; take a standing blob for missing, and the console serves the decoder's parts again (measured 2026-11-29) |
+| from the pull's end to the first load nothing along a path the model's check resolves is changed: a second `setup pull` or a second transfer over a laid tree leaves every entry under the models place, its root included, with the inode, change time, mode and link target the first left, a snapshot link naming its target left as it stands (section 8.3, the pull's duty) | perturbations in `src/setup_pull_tests.rs`, `a_second_pull_over_a_laid_tree_changes_nothing_under_it`, and `src/transfer_box_tests.rs`, `a_second_transfer_over_a_laid_tree_changes_nothing_under_it`: rewrite a link that already names its target, as `link_at` did before, and each snapshot link's inode and change time move (each measured 2026-12-10) |
 | the box refuses before any byte where the free space is short, or where a path is out of its snapshot or a blob out of its shape (section 8.3) | perturbations in `src/setup_pull_tests.rs`, `a_pull_short_of_room_writes_nothing`: a need past the free space exits `fault` naming both, with no `file` line, no file written and no file asked; drop the space check, and the command goes on to ask the console for the file; and in `src/link/setup_pull.rs`, `a_path_out_of_its_snapshot_or_a_blob_out_of_its_shape_is_refused_at_the_plan`: a path with `..`, `.`, an empty component or a control byte, another commit's or repository's, and a blob out of its shape are each refused at the plan; drop the check of a path's part in its snapshot, and the `..` path is planned (each measured 2026-11-29) |
 | one `setup pull` writes into `--into` at a time; a linked folder on the way to a blob is refused before any partial is read or removed; an empty verified file is placed, its folder made though no byte is left to write; a mismatch keeps its precedence over a later refusal, and a partial that cannot be removed is named (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_second_pull_into_the_place_is_refused_while_one_runs`, the place locked, a pull exits `fault` saying another runs, nothing written and no setup ask, its describe included, reaching the console (counted at the listener), and once the lock goes it is `done`; take no lock, and it runs. `a_linked_folder_on_the_way_to_a_blob_is_refused_before_any_partial_is_touched`: the repository's folder a link outside `--into` holding an oversized partial, the pull exits `fault` and the partial stands whole; let the walk from the locked directory follow a link, and it is removed. `a_folder_swapped_after_the_walk_is_never_followed`: the repository's folder swapped for such a link after step 2 opened its blobs folder, the pull exits `fault` and the partial outside stands whole; open the blobs folder by its path again for the read, or let the walk follow a link, and it is removed or cut. `an_empty_verified_file_is_placed`: an empty part is `done`, a link to an empty blob; make no partial for it, and the rename fails the pull. `an_empty_blob_alone_has_its_folder_made`: both parts empty, so one empty blob and no byte left, the pull is `done`; make the folders only where bytes are left, and it exits `fault`. `a_mismatch_keeps_its_precedence_over_a_later_refusal`: the first blob flipped and the second short at the console, the run exits `fault` naming both; return the refusal whatever came before, and it exits `refused`. `a_partial_that_cannot_be_removed_is_named`: whole-length partials of wrong bytes and every partial's unlink under the place made to fail at the call, whatever the test process's privileges, the run names the partial that remains, and it stands; drop the removal's error, and the reason says it is removed (each measured 2026-11-29) |
 | the box never replaces what stands at a snapshot's place unless it is a link: a file there is a fault naming it, before any byte and again at the link, and is left (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_file_at_a_snapshots_place_is_left_and_refused`: a regular file at the decoder's first part's place exits `fault` naming it, with no `file` line and no file asked, and stands with its bytes; a link leading nowhere at the same place is replaced and the part reads through it; take any place as free, and the link is renamed over the file and the command exits 0 (measured 2026-11-29) |

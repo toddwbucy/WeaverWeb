@@ -739,6 +739,45 @@ async fn a_pull_fills_the_directory_with_no_adapter_and_with_one() {
     );
 }
 
+/// **A second pull over a laid tree changes nothing under it** (Spec 8.3,
+/// the pull's duty; WeaverAgent #750's section 4 step 2): from the pull's
+/// end to the first load nothing along a path the model's check resolves
+/// is changed, so a second `setup pull` into the same place, every file
+/// `present`, leaves every entry's inode, change time, mode and link target
+/// as the first left them, the snapshot links among them.
+///
+/// Perturbation (measured 2026-12-10): rewrite a link that already names
+/// its target, as `link_at` did before this act, and each snapshot link's
+/// inode and change time move.
+#[tokio::test]
+async fn a_second_pull_over_a_laid_tree_changes_nothing_under_it() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let config = on_box.path().join("admin-con.toml");
+    let into = crate::test_dir::tempdir().unwrap();
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    let decoder = picked_files(s, &setup).await;
+    laid(&lines, &decoder, cache.path(), into.path(), |_| "pulled");
+    let before = stood(into.path());
+    assert!(
+        before.values().filter(|e| e.4.is_some()).count() >= decoder.len(),
+        "a link per file: {before:?}"
+    );
+
+    let (status, lines, err) = pull_into(&config, into.path()).await;
+    assert_eq!(status, Status::Done, "{lines:?} {err}");
+    laid(&lines, &decoder, cache.path(), into.path(), |_| "present");
+    assert_eq!(
+        stood(into.path()),
+        before,
+        "the second pull wrote under the place"
+    );
+}
+
 /// **A pull short of room writes nothing** (Spec 8.3): with the decoder's
 /// first part's row claiming a PiB, the need passes the free space under
 /// `--into`, and the command exits `fault` naming both, with no `file`
@@ -824,6 +863,42 @@ async fn a_file_at_a_snapshots_place_is_left_and_refused() {
         through_snapshot(into.path(), &commit, &path),
         std::fs::read(blob_at(into.path(), &blob)).unwrap()
     );
+}
+
+/// **What stands under `root`, read without following a link**: for every
+/// entry, `root` itself included, its inode, its change time to the
+/// nanosecond, its mode, and a link's target. Two readings that agree say
+/// nothing along any path under `root` was written, replaced or retargeted
+/// between them (Spec 8.3, the pull's duty).
+pub(crate) fn stood(
+    root: &Path,
+) -> std::collections::BTreeMap<PathBuf, (u64, i64, i64, u32, Option<PathBuf>)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        let target = meta
+            .file_type()
+            .is_symlink()
+            .then(|| std::fs::read_link(&path).unwrap());
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap() {
+                pending.push(entry.unwrap().path());
+            }
+        }
+        out.insert(
+            path.strip_prefix(root).unwrap().to_path_buf(),
+            (
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.mode(),
+                target,
+            ),
+        );
+    }
+    out
 }
 
 /// Every path under `root`.

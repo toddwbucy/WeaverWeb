@@ -405,6 +405,39 @@ impl Dir {
         checked(unsafe { libc::renameat(fd, f.as_ptr(), fd, t.as_ptr()) }).map(|_| ())
     }
 
+    /// **The target of the link at `name`**, read without following it;
+    /// `None` where nothing stands there or what stands is not a link. A
+    /// target that fills the whole buffer may be cut, and is read as no
+    /// target, so a caller comparing it rewrites rather than trusts it; the
+    /// system makes none past `PATH_MAX` less one byte, so none is cut.
+    pub(crate) fn read_link(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let c = c_name(OsStr::new(name))?;
+        let mut buf = vec![0u8; libc::PATH_MAX as usize];
+        // SAFETY: `readlinkat` writes at most `buf.len()` bytes into `buf`
+        // and returns how many it wrote, which is checked before use.
+        let n = unsafe {
+            libc::readlinkat(
+                self.0.as_raw_fd(),
+                c.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            return match e.raw_os_error() {
+                Some(libc::ENOENT) | Some(libc::EINVAL) => Ok(None),
+                _ => Err(e),
+            };
+        }
+        let n = n as usize;
+        if n >= buf.len() {
+            return Ok(None);
+        }
+        buf.truncate(n);
+        Ok(Some(buf))
+    }
+
     /// A symbolic link to `target` made at `name`.
     pub(crate) fn symlink(&self, target: &str, name: &str) -> io::Result<()> {
         let (t, n) = (c_name(OsStr::new(target))?, c_name(OsStr::new(name))?);

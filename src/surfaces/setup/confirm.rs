@@ -55,7 +55,7 @@ use super::{
     Frame, MALFORMED_SETUP, Page, Seams, declaration_read, declaration_state, frame, landed, when,
 };
 use crate::box_report::{BoxMembers, BoxReports, gib};
-use crate::link::listener::{TransferAskError, TransferOffer};
+use crate::link::listener::{TransferAskError, TransferOffer, VerbError};
 use crate::link::transfers::{TransferAsk, TransferEnd};
 use crate::store::Store;
 use crate::store::admin::Refusal;
@@ -1192,6 +1192,10 @@ async fn check_view(
     setup: &crate::store::setup::Setup,
     tuple_id: &str,
 ) -> anyhow::Result<CheckView> {
+    // **Whether a check runs is read before its latest row** (CodeRabbit
+    // on #400): a check that lands between the two reads is then drawn
+    // running, and the next poll draws its row, never neither.
+    let running = seams.checking.running(tuple_id).map(when);
     let latest = store.latest_model_check(tuple_id).await?;
     let agent = setup
         .paired
@@ -1216,7 +1220,7 @@ async fn check_view(
     };
     Ok(CheckView {
         setup_id: setup.setup_id.clone(),
-        running: seams.checking.running(tuple_id).map(when),
+        running,
         latest: latest.as_ref().map(CheckRow::of),
         passed,
         held,
@@ -1229,6 +1233,12 @@ async fn check_view(
 struct CheckFragment {
     check: CheckView,
 }
+
+/// **How many times a check's row is written** before its failure is
+/// logged and the place given up, and the first pause between tries,
+/// doubled after each: 1, 2, 4 and 8 seconds, 15 in all.
+const KEEP_TRIES: u32 = 5;
+const KEEP_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// **Check the model, asked** (Spec 6.2, step 1): the person's own
 /// `check-model` through the held ask, once the setup is confirmed. The
@@ -1269,6 +1279,21 @@ async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
             "the setup {setup_id} names no paired agent"
         ));
     };
+    // **A check is of the agent's tuple alone** (CodeRabbit on #400): it
+    // reads the declaration the box holds now, which the agent's latest
+    // confirmed setup laid, so a superseded setup's page asks nothing, as
+    // the load's gate reads the latest tuple alone.
+    match store.agent_tuple(agent.as_str()).await {
+        Ok(Some((latest, _))) if latest == tuple_id => {}
+        Ok(_) => {
+            return (
+                StatusCode::CONFLICT,
+                "a later setup of this agent is confirmed, so its declaration on the box is that setup's: check the model from its Confirm page",
+            )
+                .into_response();
+        }
+        Err(e) => return fault(e),
+    }
     let Some(place) = seams.checking.start(&tuple_id) else {
         return (
             StatusCode::CONFLICT,
@@ -1280,41 +1305,90 @@ async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
         session_id: session.session_id,
         person_id: session.person_id.clone(),
     };
-    let asked = match seams.checks.ask(asker, agent.clone()).await {
-        Ok(asked) => asked,
-        Err(refusal) => {
-            drop(place);
-            return match crate::surfaces::reading::refusal_status(&refusal) {
-                StatusCode::NOT_FOUND => (
-                    StatusCode::FORBIDDEN,
-                    "you hold no role on the agent, so the check was not asked",
-                )
-                    .into_response(),
-                StatusCode::INTERNAL_SERVER_ERROR => fault(anyhow::Error::new(refusal)),
-                status => (status, format!("the check was not asked: {refusal}")).into_response(),
-            };
-        }
-    };
-    let (person, first, at) = (session.person_id.clone(), asked.first, asked.at);
+    // **The ask and its answer's keeping are one task a dropped request
+    // cannot cut** (Spec 2.13; CodeRabbit on #400): the request waits for
+    // the ask's enqueue alone, and a client gone before it is answered
+    // still has its check's row kept and the place given up.
+    let (enqueued, admitted) = tokio::sync::oneshot::channel();
+    let checks = seams.checks.clone();
+    let person = session.person_id.clone();
     tokio::spawn(async move {
+        let asked = match checks.ask(asker, agent.clone()).await {
+            Ok(asked) => asked,
+            Err(refusal) => {
+                drop(place);
+                let _ = enqueued.send(Err(refusal));
+                return;
+            }
+        };
+        let _ = enqueued.send(Ok(()));
+        let (first, at) = (asked.first, asked.at);
         let answer = asked.answer.await;
         let (exit, outcome) = crate::store::model_check::CheckOutcome::of(&answer);
-        if let Err(e) = store
-            .keep_model_check(
-                &first,
-                &tuple_id,
-                agent.as_str(),
-                &person,
-                at,
-                exit,
-                &outcome,
-            )
-            .await
-        {
-            tracing::error!("{agent}: the check {first} answered and its row was not kept: {e:#}");
+        // **The row's write is tried again** (CodeRabbit on #400): it is
+        // keyed by the ask's first record, so a write that landed is never
+        // written twice, and a store that comes back within the tries keeps
+        // the answer rather than leaving an older row standing. The place
+        // is held through them, so the pane draws the check running.
+        let mut tries = 0u32;
+        loop {
+            match store
+                .keep_model_check(
+                    &first,
+                    &tuple_id,
+                    agent.as_str(),
+                    &person,
+                    at,
+                    exit,
+                    &outcome,
+                )
+                .await
+            {
+                Ok(()) => break,
+                Err(e) if tries + 1 < KEEP_TRIES => {
+                    tries += 1;
+                    tracing::warn!(
+                        "{agent}: the check {first} answered and its row was not kept, try {tries}: {e:#}"
+                    );
+                    tokio::time::sleep(KEEP_PAUSE * 2u32.pow(tries - 1)).await;
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "{agent}: the check {first} answered and its row was not kept after {KEEP_TRIES} tries: {e:#}"
+                    );
+                    break;
+                }
+            }
         }
         drop(place);
     });
+    match admitted.await {
+        Ok(Ok(())) => {}
+        Ok(Err(refusal)) => {
+            return match refusal {
+                // **Shed before anything was sent** (CodeRabbit on #400):
+                // the server holds as many asks as it takes, or the
+                // person's share of them, as a verb's post answers it.
+                VerbError::Shed => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("the check was not asked: {refusal}; ask it again shortly"),
+                )
+                    .into_response(),
+                refusal => match crate::surfaces::reading::refusal_status(&refusal) {
+                    StatusCode::NOT_FOUND => (
+                        StatusCode::FORBIDDEN,
+                        "you hold no role on the agent, so the check was not asked",
+                    )
+                        .into_response(),
+                    StatusCode::INTERNAL_SERVER_ERROR => fault(anyhow::Error::new(refusal)),
+                    status => {
+                        (status, format!("the check was not asked: {refusal}")).into_response()
+                    }
+                },
+            };
+        }
+        Err(_) => return fault(anyhow::anyhow!("the check's task ended before its ask")),
+    }
     (
         StatusCode::SEE_OTHER,
         [(
@@ -1367,9 +1441,14 @@ async fn check_fragment(
         Ok(check) => check,
         Err(e) => return fault(e),
     };
-    if check.running.is_none()
-        && let Some(next) = check.loop_href.clone()
-    {
+    // **A check passed leads on** (Spec 6.2): to the agent's Loop page for
+    // a person holding a role on it, else to the build page, since the
+    // Loop page answers such a person 404 (CodeRabbit on #400).
+    if check.running.is_none() && check.passed {
+        let next = check
+            .loop_href
+            .clone()
+            .unwrap_or_else(|| format!("/setup/{setup_id}/build"));
         return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
     }
     let status = if check.running.is_some() {

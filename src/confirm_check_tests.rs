@@ -33,6 +33,7 @@ pub(crate) enum Answering {
     Fault(&'static str),
     Unanswered,
     NotGranted,
+    Shed,
 }
 
 /// **The model's check, stood in** (this module's doc): whether the agent's
@@ -110,6 +111,9 @@ impl CheckAsk for CheckStand {
                     verb: "check-model".into(),
                 });
             }
+            if matches!(answering, Answering::Shed) {
+                return Err(VerbError::Shed);
+            }
             let mut bytes = [0u8; 8];
             getrandom::fill(&mut bytes).unwrap();
             let first = format!("au-{}", crate::store::identity::hex(&bytes));
@@ -134,7 +138,7 @@ impl CheckAsk for CheckStand {
                         message: "the stand's fault".into(),
                     })),
                     Answering::Unanswered => Err(VerbError::Unanswered),
-                    Answering::NotGranted => unreachable!(),
+                    Answering::NotGranted | Answering::Shed => unreachable!(),
                 }
             });
             Ok(CheckAsked {
@@ -333,14 +337,15 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page(
 /// and one that did not pass is named, with Check the model again** (Spec
 /// 6.2, steps 3 and 4): a mismatch of the base's SHA-256 shows the check,
 /// the declared and found values and the path; an unread base its path
-/// and reason; admin's other refusal and admin-con's `busy` are refused in
+/// and reason, a NUL in it written `\u0000`; admin's other refusal and admin-con's `busy` are refused in
 /// words; admin-con's `fault` a fault; an answer that never came unknown.
 /// Each is one row of its kind, the latest standing, and the pane offers the
 /// check again. A refusal before the ask (the person's roles not carrying
 /// `check-model`) keeps no row and is drawn on the page.
 ///
-/// Perturbation (measured 2026-12-10): read admin-con's `busy` as a
-/// fault, and its row's kind is `fault`.
+/// Perturbations (measured 2026-12-10): read admin-con's `busy` as a
+/// fault, and its row's kind is `fault`; keep a NUL as sent, and the row
+/// of the reason holding one is never kept.
 #[tokio::test]
 async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     let reported = Arc::new(Reported::default());
@@ -392,6 +397,17 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
                 "the check could not read the base",
                 "the header runs past its bound",
             ],
+        ),
+        // A reason holding a NUL, which PostgreSQL's text holds none of,
+        // is kept with it written out (CodeRabbit on #400).
+        (
+            Answering::Outcome(
+                1,
+                json!({"kind": "model_unread", "path": "m-00001-of-00002.gguf",
+                       "reason": "the header\u{0}stops"}),
+            ),
+            "model_unread",
+            vec!["the header\\u0000stops"],
         ),
         (
             Answering::Outcome(
@@ -456,16 +472,84 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             .await
             .unwrap()
     };
-    assert_eq!(count(s.clone()).await, 6);
+    assert_eq!(count(s.clone()).await, 7);
     rig.checks.answer(Answering::NotGranted);
     let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("do not carry check-model"), "{body}");
     assert_eq!(
         count(s.clone()).await,
-        6,
+        7,
         "a refusal before the ask keeps no row"
     );
+    // **An ask shed before anything was sent is 503, to try again**, as a
+    // verb's post answers it, with no row (CodeRabbit on #400).
+    rig.checks.answer(Answering::Shed);
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("ask it again shortly"), "{body}");
+    assert_eq!(count(s.clone()).await, 7, "a shed ask keeps no row");
+    // **A superseded setup's page asks nothing** (CodeRabbit on #400): a
+    // later setup of the agent, confirmed a second later, holds the tuple
+    // the box lays, so the earlier setup's post is refused 409 before the
+    // ask and keeps no row.
+    let later = "st-00000000000000aa";
+    let later_tuple = "dt-00000000000000aa";
+    for sql in [
+        "INSERT INTO agent_setup SELECT (jsonb_populate_record(NULL::agent_setup, \
+         to_jsonb(a) || jsonb_build_object('setup_id', $2::text))).* \
+         FROM agent_setup a WHERE setup_id = $1",
+        "INSERT INTO deployment_tuple SELECT (jsonb_populate_record(NULL::deployment_tuple, \
+         to_jsonb(t) || jsonb_build_object('setup_id', $2::text, 'tuple_id', $3::text, \
+         'confirmed_at', t.confirmed_at + interval '1 second'))).* \
+         FROM deployment_tuple t WHERE setup_id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(&setup)
+            .bind(later)
+            .bind(later_tuple)
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        s.agent_tuple(&tuple_agent(s, &setup).await)
+            .await
+            .unwrap()
+            .map(|(t, _)| t)
+            .as_deref(),
+        Some(later_tuple)
+    );
+    let asked = rig.checks.asked.load(Ordering::SeqCst);
+    rig.checks.answer(Answering::Outcome(
+        0,
+        json!({"kind": "model_checked", "file_type": "bf16", "files": 2, "artifact": "m"}),
+    ));
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("a later setup of this agent is confirmed"),
+        "{body}"
+    );
+    assert_eq!(
+        rig.checks.asked.load(Ordering::SeqCst),
+        asked,
+        "nothing is asked"
+    );
+    assert_eq!(
+        count(s.clone()).await,
+        7,
+        "a superseded setup's post keeps no row"
+    );
+}
+
+/// The agent a setup is paired with.
+async fn tuple_agent(s: &Store, setup: &str) -> String {
+    sqlx::query_scalar("SELECT agent_id FROM agent_setup WHERE setup_id = $1")
+        .bind(setup)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
 }
 
 /// **The form is held where the agent's admin link is down or its service
@@ -958,4 +1042,68 @@ async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
     assert!(first(ids[2].clone()).await.is_some(), "a load answered ok");
     assert_eq!(first(ids[3].clone()).await, None, "a load that failed");
     assert_eq!(first(ids[4].clone()).await, None, "never loaded");
+}
+
+/// **A check whose row fails to write is kept on a later try** (Spec 6.2,
+/// step 3; CodeRabbit on #400): with the store refusing the first two
+/// writes of `model_check`, an answered check's row still lands, once, by
+/// its first record, and the pane draws it passed.
+///
+/// Perturbation (measured 2026-12-10): write the row once, and no row is
+/// kept within the wait.
+#[tokio::test]
+async fn a_check_whose_row_fails_to_write_is_kept_on_a_later_try() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) =
+        crate::setup_models_tests::rig_boxed(true, reported.clone()).await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().cloned(),
+        rig.puller.verified(),
+    );
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
+    let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    let tuple = tuple_of(s, &setup).await;
+    // A sequence's value survives the refused write's rollback, so the
+    // trigger refuses the first two writes and admits the third. The rig's
+    // database is its own.
+    for sql in [
+        "CREATE SEQUENCE model_check_refusals",
+        "CREATE FUNCTION model_check_refused_twice() RETURNS trigger AS $$ \
+         BEGIN IF nextval('model_check_refusals') <= 2 THEN \
+         RAISE EXCEPTION 'the test refuses this write'; END IF; RETURN NEW; END \
+         $$ LANGUAGE plpgsql",
+        "CREATE TRIGGER model_check_refused_twice BEFORE INSERT ON model_check \
+         FOR EACH ROW EXECUTE FUNCTION model_check_refused_twice()",
+    ] {
+        sqlx::query(sql).execute(&s.pool).await.unwrap();
+    }
+    rig.checks.answer(Answering::Outcome(
+        0,
+        json!({"kind": "model_checked", "file_type": "bf16", "files": 2,
+               "artifact": "m-00001-of-00002.gguf"}),
+    ));
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let kept = kept_after(s, &tuple, &[]).await;
+    assert!(kept.passed());
+    let (rows, tries): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM model_check), \
+         (SELECT last_value FROM model_check_refusals)",
+    )
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!((rows, tries), (1, 3), "one row, on the third try");
 }

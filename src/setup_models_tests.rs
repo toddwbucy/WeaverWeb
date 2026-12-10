@@ -2022,6 +2022,14 @@ async fn the_downloads_poll_stops_once_nothing_on_it_can_move() {
         ),
         "{stalled}"
     );
+    // The file type's read, past the same wait, says so too (CodeRabbit on
+    // #400), rather than that it runs when the poll has stopped.
+    assert!(
+        stalled.contains(
+            "not read: its read has not finished in the 30 minutes since the download ended; reload this page to read it again"
+        ) && !stalled.contains("its read runs"),
+        "{stalled}"
+    );
     sqlx::query(
         "INSERT INTO base_identity (repository, commit_id, choice, blake3, bytes, pull_id) \
          SELECT repository, commit_id, choice, $2, 1, pull_id FROM agent_setup_model \

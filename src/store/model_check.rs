@@ -105,10 +105,10 @@ impl CheckOutcome {
                 .map(bounded)
         };
         let missing = |what: &str| {
-            CheckOutcome::Fault(format!(
+            CheckOutcome::Fault(bounded(&format!(
                 "admin answered {kind} at exit {} without {what}",
                 exit.map_or("none".to_owned(), |e| e.to_string())
-            ))
+            )))
         };
         let shaped = match (exit, kind) {
             (Some(0), "model_checked") => {
@@ -165,8 +165,17 @@ impl CheckOutcome {
     }
 }
 
-/// A text cut to the row's bound at a character boundary.
+/// **A text the row can store**: each NUL written as `\u0000`, since
+/// PostgreSQL's `text` holds none, then cut to the row's bound at a
+/// character boundary. Every other character is kept as admin sent it.
 fn bounded(text: &str) -> String {
+    let escaped;
+    let text = if text.contains('\0') {
+        escaped = text.replace('\0', "\\u0000");
+        escaped.as_str()
+    } else {
+        text
+    };
     if text.len() <= TEXT_BOUND {
         return text.to_owned();
     }

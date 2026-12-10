@@ -95,21 +95,58 @@ pub fn file_type_of(
         .read_to_end(&mut head)?;
     Ok(match crate::gguf::read(&head) {
         Ok(header) => match header.file_type {
-            Some(n) => KeptFileType::Read(n),
-            None => KeptFileType::Refused(format!(
-                "{}'s header names no general.file_type",
-                first.path
+            // **The column holds a u32** (migration `0065`), as llama.cpp's
+            // header does; a wider value is no file type it names, kept
+            // refused so Confirm names it rather than waiting on a read.
+            Some(n) if n > u64::from(u32::MAX) => KeptFileType::Refused(refusal(
+                &first.path,
+                &format!(
+                    "'s header names general.file_type {n}, past any file type llama.cpp names"
+                ),
             )),
+            Some(n) => KeptFileType::Read(n),
+            None => {
+                KeptFileType::Refused(refusal(&first.path, "'s header names no general.file_type"))
+            }
         },
-        Err(crate::gguf::Refused::Short { needed }) => KeptFileType::Refused(format!(
-            "{}'s header runs past {} bytes, to {needed}",
-            first.path,
-            head.len()
+        Err(crate::gguf::Refused::Short { needed }) => KeptFileType::Refused(refusal(
+            &first.path,
+            &format!("'s header runs past {} bytes, to {needed}", head.len()),
         )),
-        Err(crate::gguf::Refused::Malformed(why)) => {
-            KeptFileType::Refused(format!("{}'s header is not read: {why}", first.path))
-        }
+        Err(crate::gguf::Refused::Malformed(why)) => KeptFileType::Refused(refusal(
+            &first.path,
+            &format!("'s header is not read: {why}"),
+        )),
     })
+}
+
+/// The store's bound on a refusal's reason, in bytes (migration `0065`).
+const REFUSAL_BOUND: usize = 1024;
+
+/// **A refusal's reason within the store's bound**: the path, then what
+/// is wrong with it. A choice's path may itself run to the bound, so a
+/// reason too long loses the path's start, marked `...`, and keeps the
+/// cause whole; a cause too long for the bound alone is cut at a
+/// character boundary and says so.
+fn refusal(path: &str, cause: &str) -> String {
+    let whole = format!("{path}{cause}");
+    if whole.len() <= REFUSAL_BOUND {
+        return whole;
+    }
+    let room = REFUSAL_BOUND.saturating_sub(cause.len() + 3);
+    let mut start = path.len() - room.min(path.len());
+    while !path.is_char_boundary(start) {
+        start += 1;
+    }
+    let shortened = format!("...{}{cause}", &path[start..]);
+    if shortened.len() <= REFUSAL_BOUND {
+        return shortened;
+    }
+    let mut end = REFUSAL_BOUND - 3;
+    while !shortened.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &shortened[..end])
 }
 
 /// **The hasher**: its task and its stop, which the last clone's drop
@@ -349,6 +386,62 @@ mod tests {
             KeptFileType::Refused(why) => assert!(why.starts_with("junk.gguf"), "{why}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// **A refusal is kept within the store's bound, and a file type past
+    /// a u32 is kept refused** (Spec 6.2, migration `0065`): a header
+    /// naming `general.file_type` as a UINT64 of 2^32 is refused naming the
+    /// value, not read; a path of 1001 bytes whose header names no file
+    /// type gives a reason of at most 1024 bytes that keeps the cause whole
+    /// and the path's end; a cause longer than the bound alone is cut and
+    /// says so.
+    ///
+    /// Perturbation: read the wide value as a file type, and its outcome is
+    /// `Read`; drop the bound, and the reason is 1037 bytes.
+    #[test]
+    fn a_refusal_stays_within_the_bound_and_a_type_past_a_u32_is_refused() {
+        use crate::gguf::build::Gguf;
+        let dir = crate::test_dir::tempdir().unwrap();
+        let cache = Cache::at(dir.path()).unwrap();
+        let repo = RepoId::parse("org/wide").unwrap();
+        // 10 is GGUF's UINT64.
+        let wide = Gguf::new()
+            .raw("general.file_type", 10, &(1u64 << 32).to_le_bytes())
+            .bytes();
+        let listed = cached(&cache, &repo, &[("wide.gguf", &wide)]);
+        match file_type_of(&cache, &repo, &listed).unwrap() {
+            KeptFileType::Refused(why) => {
+                assert!(
+                    why.starts_with("wide.gguf") && why.contains("4294967296"),
+                    "{why}"
+                );
+                assert!(why.len() <= REFUSAL_BOUND, "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let path = format!("{}/model.gguf", "d".repeat(990));
+        assert_eq!(path.len(), 1001);
+        let none = Gguf::new().string("general.architecture", "llama").bytes();
+        let listed = cached(&cache, &repo, &[(path.as_str(), &none)]);
+        match file_type_of(&cache, &repo, &listed).unwrap() {
+            KeptFileType::Refused(why) => {
+                assert!(why.len() <= REFUSAL_BOUND, "{} bytes", why.len());
+                assert!(
+                    why.starts_with("...")
+                        && why.ends_with("/model.gguf's header names no general.file_type"),
+                    "{why}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        let long_cause = format!("'s header is not read: {}", "\u{e9}".repeat(700));
+        let cut = refusal("short.gguf", &long_cause);
+        assert!(
+            cut.len() <= REFUSAL_BOUND && cut.ends_with("..."),
+            "{} bytes",
+            cut.len()
+        );
+        assert_eq!(refusal("a.gguf", "'s cause"), "a.gguf's cause");
     }
 
     /// **A blob not of its file's size is refused**, and so is a part

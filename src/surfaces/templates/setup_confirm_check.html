@@ -21,10 +21,12 @@
 {%- if row.passed %}
 {%- if let Some(href) = check.loop_href %}
 <p><a href="{{ href }}">Go to the agent's Loop page</a>.</p>
+{%- else %}
+<p><a href="/setup/{{ check.setup_id }}/build">Go to the build page</a>.</p>
 {%- endif %}
 {%- endif %}
 {%- else %}
-<p>The agent's base on the box is checked against the declaration before its first load: its file type, then the SHA-256 of every file. A load is refused until the check answers model_checked.</p>
+<p>The agent's base on the box is checked against the declaration before its first load: its file type, then the SHA-256 of every file. An agent that has not loaded yet is refused its first load until the check answers model_checked; one that has loaded before is not held.</p>
 {%- endif %}
 {%- if !check.passed %}
 {%- if let Some(why) = check.held %}

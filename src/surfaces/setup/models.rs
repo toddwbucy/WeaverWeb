@@ -1248,6 +1248,15 @@ async fn pulls_view(
                 false,
             ),
             Some(KeptFileType::Refused(why)) => (format!("{NOT_READ}: {why}"), false),
+            // **A read past the wait says to reload**, as the hash's does
+            // (CodeRabbit on #400): the poll stops then, so a read that
+            // lands later is drawn at the next load of the page.
+            None if d.pull_state == "verified" && stalled => (
+                format!(
+                    "{NOT_READ}: its read has not finished in the {HASH_WAIT_MINUTES} minutes since the download ended; reload this page to read it again"
+                ),
+                true,
+            ),
             None if d.pull_state == "verified" => (format!("{NOT_READ}: its read runs"), true),
             None => (
                 format!(

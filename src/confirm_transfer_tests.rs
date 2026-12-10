@@ -846,9 +846,9 @@ async fn grant_adds(s: &Store) -> i64 {
 /// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, the
 /// transfer's fragment sends ada and a second admin, bob, holding no grant
 /// on the agent, to the Confirm page, where Check the model stands; once a
-/// check passed, the check's fragment sends ada to the Loop page and draws
-/// bob the pane with no link to it, and the build page's text links no loop
-/// page; the rail's Loop step on every setup page leads bob to the build
+/// check passed, the check's fragment sends ada to the Loop page and bob
+/// to the build page, as the transfer's pane did before the check stood
+/// (CodeRabbit on #400), and the build page's text links no loop page; the rail's Loop step on every setup page leads bob to the build
 /// page, since the Loop page would answer bob 404, and ada to the Loop page.
 ///
 /// Perturbation: send every admin to the Loop page, and bob's redirect is
@@ -929,9 +929,17 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(to, Some(format!("/agents/{agent}/loop")));
     let (status, to, body) = redirect(bob.clone(), "check").await;
-    assert_eq!((status.as_u16(), to), (286, None), "{body}");
-    assert!(body.contains(">passed</span>"), "{body}");
-    assert!(!body.contains(&format!("/agents/{agent}/loop")), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(to, Some(format!("/setup/{setup}/build")));
+    // The Confirm page drawn after the check passed links bob to the build
+    // page and no Loop page.
+    let landed = read(&app, &confirm, &bob).await;
+    assert!(
+        landed.contains(&format!(
+            "href=\"/setup/{setup}/build\">Go to the build page"
+        )) && !landed.contains(&format!("/agents/{agent}/loop\"")),
+        "{landed}"
+    );
     let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
     assert!(
         !build.contains(&format!("/agents/{agent}/loop\"")),

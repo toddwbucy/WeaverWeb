@@ -1002,8 +1002,19 @@ async fn a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed() {
     rig.listener().cut_next_transfer_at(7);
     let (status, lines, err) = pull_into(&config, into.path()).await;
     assert_eq!(status, Status::Done, "{lines:?} {err}");
-    for (line, (path, _, _, size)) in files(&lines).iter().zip(&want) {
-        let _ = path;
+    // Each line is matched to its file by path: the pull takes its files in
+    // the order the box's side sorts them, not the store's ordinal.
+    let lines_of = files(&lines);
+    assert_eq!(lines_of.len(), want.len(), "{lines:?}");
+    for (path, _, _, size) in &want {
+        let line = lines_of
+            .iter()
+            .find(|l| {
+                l["path"]
+                    .as_str()
+                    .is_some_and(|p| p.ends_with(&format!("/{path}")))
+            })
+            .unwrap_or_else(|| panic!("no line names {path}: {lines:?}"));
         assert_eq!(line["sent"], *size, "each byte counted once: {line}");
     }
     assert_eq!(

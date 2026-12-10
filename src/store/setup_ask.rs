@@ -2,6 +2,7 @@
 //! conforms: web-the-setup-keeps-the-latest-report-of-each-stage-verbatim
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-setup-describe-sends-ssh-keys-always-empty
+//! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
 //!
 //! **The setup connection's three asks at the store** (Spec 8.3): what `admin-con
 //! setup describe` is answered, where `admin-con setup report` lands, and which
@@ -21,8 +22,8 @@ use sqlx::Row;
 use crate::hugging_face::cache::snapshot_path;
 use crate::hugging_face::{RepoFile, RepoId};
 use crate::link::frames::{
-    Described, DescribedAdapter, DescribedFile, DescribedLaying, DescribedModel, REPORT_BOUND,
-    Refusal, Stage,
+    Described, DescribedAdapter, DescribedFile, DescribedLaying, DescribedModel, Digests,
+    REPORT_BOUND, Refusal, Stage,
 };
 use crate::store::Store;
 use crate::store::key::AgentId;
@@ -180,6 +181,8 @@ impl Store {
                 Some(DescribedLaying {
                     tuple: confirmed.tuple_id,
                     artifact: laying.decoder_artifact,
+                    sha256: Some(Digests::of(laying.decoder_sha256)),
+                    file_type: laying.file_type.map(|t| t.word().to_owned()),
                     adapter: laying.adapter.map(|adapter| DescribedAdapter {
                         artifact: adapter.artifact,
                         sha256: adapter.sha256,

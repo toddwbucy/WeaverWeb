@@ -10,6 +10,9 @@
 //! conforms: web-a-tuples-adapter-members-are-all-present-or-all-absent
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-setup-describe-sends-ssh-keys-always-empty
+//! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
+//! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
+//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-its-page-saying-so-and-every-tuple-written-from-migration-0065-names-one-of-the-list
 //!
 //! The placement and confirm pages (Spec 6.2, `src/surfaces/setup/placement.rs`,
 //! `src/surfaces/setup/confirm.rs`, `src/store/tuple.rs`), against the models
@@ -40,7 +43,7 @@ use crate::setup_models_tests::{
 };
 use crate::setup_tests::{Rig, audited, begin, page, walk};
 use crate::store::setup::MAX_TOKENS_PER_TURN;
-use crate::store::tuple::{Laying, LayingAdapter, Part};
+use crate::store::tuple::{FileType, Laying, LayingAdapter, Part};
 
 /// What the test's box reports, set as each test goes: the report, kept
 /// under the stage `pairing`, and a row kept under version 1's stage
@@ -635,14 +638,18 @@ async fn the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal() {
     assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
 }
 
-/// The base's identity of the split model, once its hash is kept, within
-/// ten seconds.
+/// The base's identity of the split model, once its hash and its file
+/// type are kept, within ten seconds.
 pub(crate) async fn identity_kept(s: &crate::store::Store) -> String {
     for _ in 0..200 {
         if let Some(identity) = s
             .base_identity("org/split", COMMIT, "m-00001-of-00002.gguf")
             .await
             .unwrap()
+            && s.base_file_type("org/split", COMMIT, "m-00001-of-00002.gguf")
+                .await
+                .unwrap()
+                .is_some()
         {
             return identity.blake3;
         }
@@ -955,6 +962,13 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
         laying,
         Laying {
             decoder_artifact: tuple.decoder.parts[0].path.clone(),
+            decoder_sha256: tuple
+                .decoder
+                .parts
+                .iter()
+                .map(|p| p.sha256.clone())
+                .collect(),
+            file_type: Some(FileType::Bf16),
             adapter: Some(LayingAdapter {
                 artifact: adapter.model.parts[0].path.clone(),
                 sha256: adapter.model.parts[0].sha256.clone(),
@@ -1058,6 +1072,24 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
              to_jsonb(t) || '{\"tuple_id\": \"dt-0000000000000001\", \"context_length\": 4095}')).* \
              FROM deployment_tuple t",
             "deployment_tuple_a_context_holds_a_turn",
+        ),
+        // A tuple written from migration 0065 names its file type; the
+        // rows before it hold none and stay (Spec 6.2, rule B).
+        (
+            "INSERT INTO deployment_tuple SELECT (jsonb_populate_record(NULL::deployment_tuple, \
+             to_jsonb(t) || '{\"tuple_id\": \"dt-0000000000000002\", \"decoder_file_type\": null}')).* \
+             FROM deployment_tuple t",
+            "names its decoder's file type",
+        ),
+        (
+            "INSERT INTO deployment_tuple SELECT (jsonb_populate_record(NULL::deployment_tuple, \
+             to_jsonb(t) || '{\"tuple_id\": \"dt-0000000000000003\", \"decoder_file_type\": \"q4_k_m\"}')).* \
+             FROM deployment_tuple t",
+            "deployment_tuple_decoder_file_type_check",
+        ),
+        (
+            "UPDATE deployment_tuple SET decoder_file_type = 'f16'",
+            "never changes",
         ),
     ] {
         let refused = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -1381,6 +1413,14 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
         laying,
         Laying {
             decoder_artifact: confirmed.tuple.decoder.parts[0].path.clone(),
+            decoder_sha256: confirmed
+                .tuple
+                .decoder
+                .parts
+                .iter()
+                .map(|p| p.sha256.clone())
+                .collect(),
+            file_type: Some(FileType::Bf16),
             adapter: None,
             devices: vec![0],
             context_length: 4096,
@@ -1409,6 +1449,146 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
     assert!(!laid.contains_key("adapter"), "{answer}");
     assert_eq!(laid["tuple"], serde_json::json!(confirmed.tuple_id));
     assert_eq!(laid["artifact"], serde_json::json!(laying.decoder_artifact));
+    // **The decoder's SHA-256 and its file type** (Spec 8.3; WeaverAgent
+    // #750's serving decode binding): the split's two digests as a list in
+    // split order, and the word for the header's BF16.
+    let split: Vec<&str> = confirmed
+        .tuple
+        .decoder
+        .parts
+        .iter()
+        .map(|p| p.sha256.as_str())
+        .collect();
+    assert_eq!(split.len(), 2);
+    assert_eq!(laid["sha256"], serde_json::json!(split), "{answer}");
+    assert_eq!(laid["file_type"], serde_json::json!("bf16"), "{answer}");
+    let page = read(&rig.app, &confirm, &ada).await;
+    assert!(page.contains("The base's file type"), "{page}");
+    assert!(page.contains("32 (BF16)"), "{page}");
+
+    // **A tuple confirmed before the precision was declared** (Spec 6.2,
+    // CLAUDE.md rule B; the operator's ruling of 2026-12-10, Q4): a row
+    // holding no file type, laid on this test's own database by setting
+    // the tuple's guards aside for the one write, as migration 0065 leaves
+    // every older row. It loads; its laying carries the digests and no
+    // file type; its page says it was confirmed before the precision was
+    // declared, and holds nothing unread.
+    for sql in [
+        "ALTER TABLE deployment_tuple DISABLE TRIGGER deployment_tuple_refuses_an_update_and_a_delete",
+        "UPDATE deployment_tuple SET decoder_file_type = NULL",
+        "ALTER TABLE deployment_tuple ENABLE TRIGGER deployment_tuple_refuses_an_update_and_a_delete",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    }
+    let older = s.deployment_tuple(&setup).await.unwrap().unwrap();
+    assert_eq!(older.tuple.file_type, None);
+    assert_eq!(s.laying(&setup).await.unwrap().unwrap().file_type, None);
+    let answer = serde_json::to_value(
+        s.described(&karl, &admin_fingerprint)
+            .await
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !answer["laying"]
+            .as_object()
+            .unwrap()
+            .contains_key("file_type"),
+        "{answer}"
+    );
+    assert_eq!(answer["laying"]["sha256"], serde_json::json!(split));
+    let page = read(&rig.app, &confirm, &ada).await;
+    assert!(
+        page.contains("confirmed before the precision was declared, so the agent's declaration names no file type"),
+        "{page}"
+    );
+    assert!(!page.contains("Blocked"), "{page}");
+    assert!(!page.contains("Not read"), "{page}");
+}
+
+/// **A base outside the closed list is refused at Confirm** (Spec 6.2;
+/// the operator's ruling of 2026-12-10, Q3): a decoder whose header names
+/// Q4_K_M (file type 15) is picked and verified, its type read from the
+/// verified pull's own header and kept; the models page names it and says
+/// Confirm refuses it; the confirm page holds, naming the type and the
+/// list; a post to Confirm is refused 409, writing no tuple.
+///
+/// Perturbation (measured 2026-12-10): admit every file type at the
+/// member, and the confirm page draws the Q4_K_M base read, with no
+/// refusal.
+#[tokio::test]
+async fn a_base_outside_the_closed_list_is_refused_at_confirm() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, reported.clone()).await else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().cloned(),
+        rig.puller.verified(),
+    );
+    let (ada, setup) = setup_of(&rig, "karl").await;
+    let (status, body) = post_pick(
+        &rig,
+        &ada,
+        &setup,
+        pick("1", "decoder", "org/q4", "q4.gguf", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        ended(s, &pull_of(s, &setup, "decoder").await).await,
+        "verified"
+    );
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "placement",
+        &[
+            ("version", "2"),
+            ("context_length", "4096"),
+            ("turn_context", "independent"),
+            ("device", "0"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let mut kept = None;
+    for _ in 0..200 {
+        kept = s.base_file_type("org/q4", COMMIT, "q4.gguf").await.unwrap();
+        if kept.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        kept,
+        Some(crate::store::base_identity::KeptFileType::Read(15))
+    );
+    let refusal = "Q4_K_M (file type 15), which the serving decode binding does not admit: it admits bf16, f16 and q8_0";
+    let confirm = format!("/setup/{setup}/confirm");
+    let page = read(&rig.app, &confirm, &ada).await;
+    assert!(page.contains(refusal), "{page}");
+    let (_, _, pulls) = send_as(
+        &rig.app,
+        "GET",
+        &format!("/setup/{setup}/models/pull"),
+        None,
+        &ada,
+    )
+    .await;
+    assert!(pulls.contains("so Confirm refuses this base"), "{pulls}");
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "3")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("Q4_K_M"), "{body}");
+    assert_eq!(s.deployment_tuple(&setup).await.unwrap(), None);
 }
 
 /// **`setup describe`'s answer** (Spec 8.3) for a row a pairing linked to

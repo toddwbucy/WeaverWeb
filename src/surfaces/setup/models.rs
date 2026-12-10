@@ -61,8 +61,10 @@ use crate::hugging_face::{
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::base_identity::KeptFileType;
 use crate::store::identity::is_setup_id;
 use crate::store::setup::{Pick, Setup, SetupModel};
+use crate::store::tuple::FileType;
 use crate::surfaces::admin::{NOT_AN_ADMIN, fault, first_of, refused, settled, step_four, writer};
 use crate::surfaces::gate::{self, Session};
 use crate::surfaces::hugging_face::bytes;
@@ -1042,6 +1044,12 @@ struct PullsView {
     /// Every file of every pull, in all.
     total: Progress,
     identity: IdentityView,
+    /// **The base's file type, as the console read it from the verified
+    /// download's own header** (Spec 6.2, migration `0065`), in words, with
+    /// Confirm's refusal where it is outside the closed list.
+    file_type: String,
+    /// Whether that read is still owed for a verified decoder.
+    file_type_owed: bool,
     /// **Whether nothing on the fragment can move any more**: no pull
     /// runs, and no verified decoder's identity is still owed by its hash
     /// inside [`HASH_WAIT_MINUTES`] of its download's end.
@@ -1218,8 +1226,40 @@ async fn pulls_view(
             },
         },
     };
+    let (file_type, file_type_owed) = match decoder {
+        None => (format!("{NOT_READ}: no decoder is picked"), false),
+        Some(d) => match store
+            .base_file_type(&d.repository, &d.commit, &d.choice)
+            .await?
+        {
+            Some(KeptFileType::Read(n)) => (
+                match FileType::of_llama(n) {
+                    Some(t) => format!(
+                        "{} ({}, file type {n}), read from the verified download's own header",
+                        t.word(),
+                        crate::gguf::precision(n)
+                    ),
+                    None => format!(
+                        "{} (file type {n}), read from the verified download's own header. The serving decode binding admits {} alone, so Confirm refuses this base: pick another",
+                        crate::gguf::precision(n),
+                        FileType::list()
+                    ),
+                },
+                false,
+            ),
+            Some(KeptFileType::Refused(why)) => (format!("{NOT_READ}: {why}"), false),
+            None if d.pull_state == "verified" => (format!("{NOT_READ}: its read runs"), true),
+            None => (
+                format!(
+                    "{NOT_READ}: it waits on the decoder's pull, which is {}",
+                    d.pull_state
+                ),
+                false,
+            ),
+        },
+    };
     let owed = decoder.is_some_and(|d| d.pull_state == "verified")
-        && identity.blake3.is_none()
+        && (identity.blake3.is_none() || file_type_owed)
         && !stalled;
     let settled = rows
         .iter()
@@ -1229,6 +1269,8 @@ async fn pulls_view(
         pulls,
         total: Progress::of(all_done, all_size),
         identity,
+        file_type,
+        file_type_owed,
         settled,
     })
 }

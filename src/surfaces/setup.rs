@@ -100,6 +100,11 @@ pub struct Seams {
     /// **Confirm's transfer** (Spec 6.2, 8.3): the listener, whose agent
     /// admin connections take it. The tests stand a fake in.
     pub transfers: Arc<dyn crate::link::transfers::TransferAsk>,
+    /// **The model's check** (Spec 6.2, 7.6): the listener, whose agent
+    /// admin connections take it, and the checks running, by tuple. The
+    /// tests stand a fake in.
+    pub checks: Arc<dyn crate::link::checks::CheckAsk>,
+    pub checking: Arc<crate::link::checks::Checking>,
 }
 
 /// The answer to a setup's identity of the wrong shape.

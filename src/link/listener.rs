@@ -533,6 +533,12 @@ struct LiveConnection {
     /// `loops` is held. A named restore needs it too, though its line,
     /// `restore`, is a lifecycle verb's.
     prompts: bool,
+    /// **Whether this connection takes the model's check** (Spec 7.6, 8):
+    /// its hello stated [`capability::CHECK`], which admin-con states only
+    /// where its service opened at the operator contract's version 5, as
+    /// `loops` is held. A check asked of one that did not is refused as
+    /// outside what it carries, whatever the ceiling names.
+    checks: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -797,6 +803,11 @@ pub enum VerbError {
         at: DateTime<Utc>,
         first: Option<String>,
     },
+    /// **A `load` held for the model's check** (Spec 6.2; the operator's
+    /// ruling of 2026-12-10, Q2): the agent has never loaded and its
+    /// tuple's latest check is not `model_checked` at exit 0. Refused with
+    /// one record, naming the setup whose Confirm page runs the check.
+    CheckOwed { setup: String },
 }
 
 impl std::fmt::Display for VerbError {
@@ -854,6 +865,10 @@ impl std::fmt::Display for VerbError {
                     Some(first) => format!("recorded as {first}"),
                     None => "its record still being written".to_owned(),
                 }
+            ),
+            VerbError::CheckOwed { setup } => write!(
+                f,
+                "the model's check is owed: this agent has not loaded, and its tuple's latest check has not answered model_checked, so load was not asked; run Check the model on the setup's Confirm page, /setup/{setup}/confirm"
             ),
         }
     }
@@ -2421,6 +2436,17 @@ impl Listener {
             .map(|c| c.prompts)
     }
 
+    /// **Whether the agent's admin connection takes the model's check**
+    /// (Spec 7.6, 8): its hello stated [`capability::CHECK`]. `None` where
+    /// no admitted admin connection stands; Confirm's pane reads `false` as
+    /// the service at an older version.
+    pub fn takes_checks(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.checks)
+    }
+
     /// **Whether the agent's admin connection's ceiling carries every line
     /// named** (Spec 8): `None` where no admitted admin connection stands.
     pub fn ceiling_carries(&self, agent: &AgentId, lines: &[&str]) -> Option<bool> {
@@ -3583,6 +3609,23 @@ impl Inner {
         } else {
             None
         };
+        // **A load is held for the model's check** (Spec 6.2), read under
+        // the same hold as the grants and only once they carry it, so a
+        // person holding no `load` learns nothing of the agent's check.
+        let check_owed = match &verbs {
+            Some(verbs) if line == "load" && verbs.contains(&granted) => {
+                let owed = async {
+                    #[cfg(test)]
+                    self.pause_at(AskPoint::AtGrants).await;
+                    Store::load_held_on(&mut hold, agent.as_str()).await
+                };
+                match tokio::time::timeout_at(deadline, owed).await {
+                    Ok(owed) => owed.map_err(|e| server("the model's check", e))?,
+                    Err(_) => return Err(stalled("the model's check's read")),
+                }
+            }
+            _ => None,
+        };
         let mut claim = None;
         let refusal: Option<(VerbError, Cow<'static, str>)> = match &verbs {
             None => Some((VerbError::NoGrant, "no grant on the agent".into())),
@@ -3592,6 +3635,20 @@ impl Inner {
                 },
                 "the roles held on the agent do not carry the verb".into(),
             )),
+            Some(_) if check_owed.is_some() => {
+                *authorized = true;
+                let owed = check_owed.clone().expect("matched as some");
+                Some((
+                    VerbError::CheckOwed {
+                        setup: owed.setup_id.clone(),
+                    },
+                    format!(
+                        "the model's check is owed on tuple {}: run Check the model",
+                        owed.tuple_id
+                    )
+                    .into(),
+                ))
+            }
             Some(_) => {
                 *authorized = true;
                 let claimant = Claimant {
@@ -3920,6 +3977,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the prompt capability".into(),
+            ));
+        }
+        // **The model's check only of a connection that stated `check`**
+        // (Spec 7.6, 8), on the same ground: a service below version 5
+        // has no such line.
+        if crate::store::identity::CHECK_LINES.contains(&verb) && !conn.checks {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the check capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -6845,6 +6914,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::PROMPT));
+    // **The model's check goes only to an admin-con that states `check`**
+    // (Spec 7.6, 8).
+    let checks = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::CHECK));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -6911,6 +6986,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         loops,
                         gates,
                         prompts,
+                        checks,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,

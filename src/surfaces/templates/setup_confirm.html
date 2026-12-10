@@ -40,6 +40,9 @@
     <tr><th>Confirmed</th><td>{{ c.confirmed_by }}, {{ c.confirmed_at }}</td></tr>
     </tbody>
   </table>
+  {%- if let Some(check) = check %}
+  <div id="check"{% if check.running.is_some() %} hx-get="/setup/{{ check.setup_id }}/confirm/check" hx-trigger="every 3s" hx-swap="innerHTML"{% endif %}>{% include "setup_confirm_check.html" %}</div>
+  {%- endif %}
   {%- else if unread.is_empty() %}
   {%- if let Some(t) = transfer %}
   <div id="transfer"{% if t.polls %} hx-get="/setup/{{ t.setup_id }}/confirm/transfer" hx-trigger="every 3s" hx-swap="innerHTML"{% endif %}>{% include "setup_confirm_transfer.html" %}</div>
@@ -66,7 +69,7 @@
   {%- if confirmed.is_some() %}
   <footer>The box is laid from this tuple.</footer>
   {%- else if unread.is_empty() %}
-  <footer>Confirm goes to the agent's Loop page once the tuple is written.</footer>
+  <footer>Confirm draws Check the model here once the tuple is written, and the check once passed goes to the agent's Loop page.</footer>
   {%- else %}
   <footer>Waits on every member read.</footer>
   {%- endif %}

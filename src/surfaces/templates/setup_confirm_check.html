@@ -1,0 +1,38 @@
+{#- Check the model (Spec 6.2; the operator's ruling of 2026-12-10, Q2), the
+    step Confirm's pane draws once the setup is confirmed, and the fragment
+    it re-fetches every 3 s while the check runs: the check running, with no
+    form; its latest outcome in words, with Check the model again where it
+    did not pass; the way on to the agent's Loop page once it did. -#}
+<h3>Check the model</h3>
+{%- if let Some(at) = check.running %}
+<p><span class="status hold">running</span> Asked at {{ at }}. admin reads every byte of the base on the box as root and compares its file type and SHA-256 with the declaration; a large base takes many minutes. This pane draws the outcome when it lands.</p>
+{%- else %}
+{%- if let Some(row) = check.latest %}
+<p>{% if row.passed %}<span class="status ok">passed</span>{% else %}<span class="status fail">not passed</span>{% endif %} {{ row.headline }} <span class="note read">answered {{ row.answered }}</span></p>
+{%- if !row.rows.is_empty() %}
+<table>
+  <tbody>
+  {%- for (label, value) in row.rows %}
+  <tr><th>{{ label }}</th><td class="mono">{{ value }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if row.passed %}
+{%- if let Some(href) = check.loop_href %}
+<p><a href="{{ href }}">Go to the agent's Loop page</a>.</p>
+{%- endif %}
+{%- endif %}
+{%- else %}
+<p>The agent's base on the box is checked against the declaration before its first load: its file type, then the SHA-256 of every file. A load is refused until the check answers model_checked.</p>
+{%- endif %}
+{%- if !check.passed %}
+{%- if let Some(why) = check.held %}
+<p class="note read">{{ why }}</p>
+{%- else %}
+<form method="post" action="/setup/{{ check.setup_id }}/confirm/check" hx-post="/setup/{{ check.setup_id }}/confirm/check" hx-target="#refusal" hx-swap="innerHTML">
+  <button type="submit">{% if check.latest.is_some() %}Check the model again{% else %}Check the model{% endif %}</button>
+</form>
+{%- endif %}
+{%- endif %}
+{%- endif %}

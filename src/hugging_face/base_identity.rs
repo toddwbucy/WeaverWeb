@@ -1,4 +1,5 @@
 //! conforms: web-the-base-identity-is-blake3-over-the-parts-in-split-order
+//! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
 //!
 //! **The base's identity, computed from the cache** (Spec 6.2). An adapter
 //! binds to its base by `base-blake3`, which weaver-spu takes as one BLAKE3
@@ -17,6 +18,12 @@
 //! hash of a large model's parts. A drift
 //! between this hash and the agent's fails closed, since admission computes
 //! the hash again and refuses a mismatch.
+//!
+//! **The base's file type is read here too** (Spec 6.2, migration `0065`):
+//! `general.file_type` from the header of the verified pull's own first part
+//! in the cache, never Hugging Face's, kept per repository, commit and
+//! choice, or kept refused with the reason where the header names none or
+//! cannot be read. Confirm reads it as a member.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -30,7 +37,7 @@ use crate::hugging_face::choice::in_split_order;
 use crate::hugging_face::pull::IDLE_RECHECK;
 use crate::hugging_face::{RepoFile, RepoId};
 use crate::store::Store;
-use crate::store::base_identity::Owed;
+use crate::store::base_identity::{KeptFileType, Owed};
 
 /// **The identity of one choice's cached parts**: one BLAKE3 hasher over
 /// every byte of each part's blob in split order, whatever order the files
@@ -65,6 +72,44 @@ pub fn identity_of(
         }
     }
     Ok((hasher.finalize().to_hex().to_string(), hashed))
+}
+
+/// **The file type of one choice's cached first part** (Spec 6.2): its
+/// header read from the blob's start, at most `gguf::BOUND` bytes, as the
+/// models page reads a header. A header naming no `general.file_type`, or
+/// one the reader refuses, is kept refused with the reason; a blob that
+/// cannot be opened or read is an error, kept nowhere, and read again at
+/// the next pass.
+pub fn file_type_of(
+    cache: &Cache,
+    repo: &RepoId,
+    files: &[RepoFile],
+) -> anyhow::Result<KeptFileType> {
+    let parts = in_split_order(files).map_err(anyhow::Error::msg)?;
+    let first = parts
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("the choice has no part"))?;
+    let blob = cache.open(repo, first.blob())?;
+    let mut head = Vec::new();
+    blob.take(crate::gguf::BOUND as u64)
+        .read_to_end(&mut head)?;
+    Ok(match crate::gguf::read(&head) {
+        Ok(header) => match header.file_type {
+            Some(n) => KeptFileType::Read(n),
+            None => KeptFileType::Refused(format!(
+                "{}'s header names no general.file_type",
+                first.path
+            )),
+        },
+        Err(crate::gguf::Refused::Short { needed }) => KeptFileType::Refused(format!(
+            "{}'s header runs past {} bytes, to {needed}",
+            first.path,
+            head.len()
+        )),
+        Err(crate::gguf::Refused::Malformed(why)) => {
+            KeptFileType::Refused(format!("{}'s header is not read: {why}", first.path))
+        }
+    })
 }
 
 /// **The hasher**: its task and its stop, which the last clone's drop
@@ -102,6 +147,27 @@ impl BaseIdentities {
 
 async fn work(store: Store, cache: Option<Cache>, verified: Arc<Notify>, stop: Arc<AtomicBool>) {
     loop {
+        // **The file type first**: one bounded read of a header, so a pass
+        // keeps it before the identity's whole read of the parts, and a
+        // reader that sees the identity kept sees the type kept too.
+        match store.base_file_types_owed().await {
+            Ok(owed) => {
+                for one in &owed {
+                    if let Err(e) = read_file_type(&store, cache.as_ref(), one).await {
+                        tracing::warn!(
+                            "the base file type of {} at {} ({}) was not read: {e:#}",
+                            one.repository,
+                            one.commit,
+                            one.choice
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!("the hasher could not read the owed file types: {e:#}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
         match store.base_identities_owed().await {
             Ok(owed) => {
                 for one in &owed {
@@ -150,6 +216,23 @@ async fn hash(
     let (digest, bytes) =
         tokio::task::spawn_blocking(move || identity_of(&cache, &repo, &files, &stop)).await??;
     store.keep_base_identity(owed, &digest, bytes).await
+}
+
+/// One owed choice's file type read on a blocking thread and its row kept.
+async fn read_file_type(store: &Store, cache: Option<&Cache>, owed: &Owed) -> anyhow::Result<()> {
+    let cache = cache
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("no model_cache is set, so no part can be read"))?;
+    let repo = RepoId::parse(&owed.repository)
+        .ok_or_else(|| anyhow::anyhow!("the repository is not of its shape"))?;
+    let files: Vec<RepoFile> = store
+        .pull_files(&owed.pull_id)
+        .await?
+        .into_iter()
+        .map(|f| f.file)
+        .collect();
+    let kept = tokio::task::spawn_blocking(move || file_type_of(&cache, &repo, &files)).await??;
+    store.keep_base_file_type(owed, &kept).await
 }
 
 #[cfg(test)]
@@ -219,6 +302,53 @@ mod tests {
             listing.finalize().to_hex().to_string(),
             "the listing's order"
         );
+    }
+
+    /// **The file type is read from part 1's header, whatever the listing's
+    /// order, and a header that names none or does not parse is kept
+    /// refused with its reason** (Spec 6.2, migration `0065`): a split
+    /// listed part 2 first, part 1 naming file type 32 and part 2 naming 15,
+    /// reads 32; a header with no `general.file_type` is refused naming the
+    /// key; bytes that are no GGUF are refused naming the part.
+    ///
+    /// Perturbation (measured 2026-12-10): read the listing's first file
+    /// rather than part 1, and the split reads 15.
+    #[test]
+    fn the_file_type_is_part_ones_and_a_header_naming_none_is_refused() {
+        use crate::gguf::build::Gguf;
+        let dir = crate::test_dir::tempdir().unwrap();
+        let cache = Cache::at(dir.path()).unwrap();
+        let repo = RepoId::parse("org/split").unwrap();
+        let one = Gguf::model("llama").bytes();
+        let two = Gguf::new().u32("general.file_type", 15).bytes();
+        let listed = cached(
+            &cache,
+            &repo,
+            &[
+                ("m-00002-of-00002.gguf", &two),
+                ("m-00001-of-00002.gguf", &one),
+            ],
+        );
+        assert_eq!(
+            file_type_of(&cache, &repo, &listed).unwrap(),
+            KeptFileType::Read(32)
+        );
+        let none = Gguf::new().string("general.architecture", "llama").bytes();
+        let listed = cached(&cache, &repo, &[("none.gguf", &none)]);
+        match file_type_of(&cache, &repo, &listed).unwrap() {
+            KeptFileType::Refused(why) => {
+                assert!(
+                    why.contains("none.gguf") && why.contains("general.file_type"),
+                    "{why}"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+        let listed = cached(&cache, &repo, &[("junk.gguf", b"not a gguf at all")]);
+        match file_type_of(&cache, &repo, &listed).unwrap() {
+            KeptFileType::Refused(why) => assert!(why.starts_with("junk.gguf"), "{why}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// **A blob not of its file's size is refused**, and so is a part

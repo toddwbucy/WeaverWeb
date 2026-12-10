@@ -1,4 +1,5 @@
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
+//! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
 //!
 //! The link's vocabulary (Spec section 8, and the clauses of 7.2 the server
 //! enacts): NDJSON over the TLS stream, one frame per line, `svc` the tag.
@@ -664,6 +665,17 @@ pub struct DescribedFile {
 pub struct DescribedLaying {
     pub tuple: String,
     pub artifact: String,
+    /// **The decoder's SHA-256** (Spec 8.3; WeaverAgent #750's serving
+    /// decode binding): one string for a model of one part, a list in split
+    /// order for a split, which the box's agent-creation tool writes into
+    /// the binding's `sha256`. Absent from an older console's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<Digests>,
+    /// **The base's file type**, `bf16`, `f16` or `q8_0`, written into the
+    /// binding's `file-type`; absent on a tuple confirmed before the
+    /// precision was declared (Spec 6.2), and from an older console's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_type: Option<String>,
     /// **The adapter, only where the tuple holds one** (Spec 8.3): absent,
     /// the laying is a base-only load, as the adapter binding's ADP-1 omits
     /// its table. An answer carrying one reads as it did.
@@ -672,6 +684,26 @@ pub struct DescribedLaying {
     pub devices: Vec<i32>,
     pub context_capacity: i64,
     pub turn_context: String,
+}
+
+/// **One digest or a split's list** (WeaverAgent #750, `weaver-types-Spec`'s
+/// `BaseDigest`), untagged: a string, or a list of strings in split order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Digests {
+    One(String),
+    Split(Vec<String>),
+}
+
+impl Digests {
+    /// One for a single part, the list for more.
+    pub fn of(mut parts: Vec<String>) -> Digests {
+        if parts.len() == 1 {
+            Digests::One(parts.remove(0))
+        } else {
+            Digests::Split(parts)
+        }
+    }
 }
 
 /// The adapter's members of the laying.

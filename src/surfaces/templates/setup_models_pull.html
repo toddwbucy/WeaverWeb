@@ -26,3 +26,4 @@
 </table>
 {%- endif %}
 <p>The base's identity: {% if let Some(digest) = pulls.identity.blake3 %}<span class="mono">{{ digest }}</span>, computed {{ pulls.identity.computed_at }}{% else if let Some(why) = pulls.identity.not_read %}<span class="absent">{{ why }}</span>{% endif %}</p>
+<p>The base's file type: {% if pulls.file_type_owed %}<span class="absent">{{ pulls.file_type }}</span>{% else %}{{ pulls.file_type }}{% endif %}</p>

@@ -2,6 +2,8 @@
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
+//! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
+//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-its-page-saying-so-and-every-tuple-written-from-migration-0065-names-one-of-the-list
 //!
 //! **The confirm page and Confirm** (Spec 6.2), a child of the setup pages'
 //! module. `GET /setup/{setup}/confirm` draws every member of the
@@ -302,6 +304,14 @@ fn adapter_view(m: &Members) -> Vec<MemberView> {
     ]
 }
 
+/// The base's file type's pane's title.
+const FILE_TYPE: &str = "The base's file type";
+
+/// **What a tuple confirmed before the precision was declared says** in
+/// the file type's place (Spec 6.2; the operator's ruling of 2026-12-10,
+/// Q4): it holds none and never will, since a tuple never changes.
+pub(crate) const EARLIER: &str = "none: this tuple was confirmed before the precision was declared, so the agent's declaration names no file type; a new setup confirms the agent with its precision";
+
 /// **Every member of the tuple as a pane**, in the Spec's order.
 fn members_view(m: &Members) -> Vec<MemberView> {
     let one = |label: &str, value: String| vec![(label.to_owned(), value)];
@@ -321,6 +331,21 @@ fn members_view(m: &Members) -> Vec<MemberView> {
             "the console's hash of the decoder's cached parts",
             &m.base_blake3,
             |b| one("BLAKE3", b.clone()),
+        ),
+        member(
+            FILE_TYPE,
+            "the verified pull's own header",
+            "the console's read of the decoder's cached header",
+            &m.file_type,
+            |t| {
+                vec![
+                    ("File type".to_owned(), t.word().to_owned()),
+                    (
+                        "llama.cpp's file type".to_owned(),
+                        format!("{} ({})", t.llama(), crate::gguf::precision(t.llama())),
+                    ),
+                ]
+            },
         ),
         member(
             "The context length",
@@ -619,16 +644,19 @@ pub(super) async fn page(
         Err(e) => return fault(e),
     };
     // A confirmed setup is drawn from its tuple's row alone.
+    let mut earlier = false;
     let (members, confirmed) = if setup.state == "confirmed" {
         match store.deployment_tuple(setup_id).await {
             Ok(Some(c)) => {
                 let t = c.tuple;
+                earlier = t.file_type.is_none();
                 (
                     Members {
                         decoder: Ok(t.decoder),
                         adapter: Ok(t.adapter.as_ref().map(|a| a.model.clone())),
                         adapter_scale: Ok(t.adapter.as_ref().map(|a| a.scale)),
                         base_blake3: Ok(t.base_blake3),
+                        file_type: t.file_type.ok_or_else(|| EARLIER.to_owned()),
                         context_length: Ok(t.context_length),
                         max_tokens_per_turn: t.max_tokens_per_turn,
                         turn_context: Ok(t.turn_context),
@@ -656,11 +684,21 @@ pub(super) async fn page(
             Err(e) => return fault(e),
         }
     };
-    let unread = match members.clone().tuple() {
-        Ok(_) => Vec::new(),
-        Err(unread) => unread,
+    // A confirmed setup's tuple stands, so nothing on its page is unread.
+    let unread = match (&confirmed, members.clone().tuple()) {
+        (Some(_), _) | (None, Ok(_)) => Vec::new(),
+        (None, Err(unread)) => unread,
     };
     let mut members_shown = members_view(&members);
+    // **A tuple confirmed before the precision was declared says so** in
+    // the file type's place (Spec 6.2, rule B): it is no member unread.
+    if earlier {
+        for m in members_shown.iter_mut().filter(|m| m.title == FILE_TYPE) {
+            m.why = None;
+            m.source = "the tuple, confirmed before the precision was declared";
+            m.rows = vec![("File type".to_owned(), EARLIER.to_owned())];
+        }
+    }
     // **The machine's kind is changed from here, after pairing** (the
     // Planner's ruling of 2026-11-24 on the review): one step to the Pair
     // page, whose checkbox writes it and whose loopback warnings read it.

@@ -258,8 +258,13 @@ Everything identifying the conditions lives in the run's own row:
   analysis seam carries per `weaver-analysis-web-contract` section 2.2 and
   never from the declaration, a declaration naming a path and being editable
   after the run
-- seed, and the full sampler configuration, both taken from the effective sampling the
-  record's `model.request` carries, per `weaver-analysis-web-contract` section 2.2
+- the declared seed, and the sampler's declared members, both taken from the effective
+  sampling the record's `model.request` carries, per `weaver-analysis-web-contract`
+  section 2.2. **The derived seed and its key are per-generation facts and never the
+  run's** (WeaverAgent #751, merged 2026-12-09): each generation draws from a seed
+  derived from the declared one and its key, the decode ask's `tag` and the generation's
+  `round`, so a run of more than one generation differs on them by construction
+  (section 3.1)
 - **the device**, the device model a deposit names, per that contract's same section,
   **absent where the caller named no deposit** and never defaulted, a run whose silicon
   nobody recorded being a run this store holds rather than refuses. **Precision is not
@@ -2253,7 +2258,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   point it names, **a step past the prompt box's brief, ruled by the Planner
   on 2026-12-05**: the first record's action is `restore`, as a plain
   restore's is, so without that row the audit could not say which save point
-  was named; each
+  was named; at its version 5 (section 7.6) a migration adds `check-model` to
+  `operator` alone on the same rule, the contract's grants for the model's
+  check, an observer's rule never granting it; each
   an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
@@ -4278,12 +4285,26 @@ lands its kind gives it one**, per section 2.2, so this clause binds that act ra
 than describing a write available today.
 
 **The effective sampling becomes two columns and that is a derivation this section
-permits.** The row's seed is the sampling's `seed` member as the record spells it, which
-crosses as text because the record spells it unsigned and the column holds it exact, and
-the row's sampler is the sampling whole, the seed among it, so a reader that wants what
-the sampler was reads one member rather than reassembling it. **A sampling that names no
-seed leaves the seed absent and the sampler present**, a declared seed being a condition
-a run may not have had.
+permits.** The row's seed is the sampling's `seed` member as the record spells it, the
+declared seed, which crosses as text because the record spells it unsigned and the
+column holds it exact, and the row's sampler is the sampling's declared members, the
+seed among them, so a reader that wants what the sampler was reads one member rather
+than reassembling it. **A sampling that names no seed leaves the seed absent and the
+sampler present**, a declared seed being a condition a run may not have had.
+
+**The derived seed and its key are per-generation facts** (`weaver-analysis-web-contract`
+section 2.2, as WeaverAgent #751 amended it, merged 2026-12-09; `weaver-spu-Spec`
+section 8.5). The sampling block carries, beside the declared members,
+`generation_seed`, the derived value the generation drew from, and its key under the
+second rule, `tag`, the decode ask's tag or null for loop 0's wind-down, and `round`,
+the generation's round within its decode. **The ingest takes the three with the
+generation they belong to and never into the run's row**, and the agreement rule below
+compares the declared members alone, so a run of many generations, which differs on
+the three by construction, is one condition and not a defect. **`seed_rule` is one per
+build and agrees**, a run whose generations name two rules being the defect the contract
+names. A block with no `seed_rule` was drawn under the first rule, keyed by the
+generation's ordinal, and carries no `tag` or `round`: the ingest reads it as such and
+never as a block missing members.
 
 **The lineage becomes the parent reference and nothing else.** Its `through` is a turn,
 per `weaver-trace-Spec` section 3, and the branch position of section 2.2 is a position
@@ -6102,6 +6123,7 @@ source:
 | the adapter's, likewise, where one is picked | the pull's record, verified |
 | the adapter's scale, where one is picked | the setup, the adapter's pick |
 | the base's identity | the console's hash of the cached parts, above |
+| the base's file type, `bf16`, `f16` or `q8_0` | the verified pull's own header, its first part's `general.file_type`, read from the console's cache |
 | the context length | the setup, bounded by the box's max-tokens-per-turn and the header |
 | the box's max-tokens-per-turn | the console's constant, `MAX_TOKENS_PER_TURN`, 4096 |
 | the turn context | the setup |
@@ -6150,6 +6172,86 @@ says which members it waits on, naming the report, the drive or the ordinal. A p
 Confirm with a member unread is refused, writing nothing. Confirm then goes to the
 agent's Loop page (section 6.3).
 
+**The precision is declared at Confirm** (the operator's rulings of 2026-12-10 on the
+Planner's brief of that day, Q3 and Q4; WeaverAgent #750, `weaver-types-Spec`'s serving
+decode binding). The base's file type is read from the verified pull's own first part in
+the console's cache, never from Hugging Face's listing, and kept beside the pull. It is
+written into the tuple at Confirm and shown on the models page beside the pick. The
+closed list is the one #750's decode binding admits: `bf16` (llama.cpp's file type 32),
+`f16` (1) and `q8_0` (7). **A base of another type is refused at Confirm**, naming the
+type the header carries and the list, and writes nothing; the pick stays on its setup,
+and another base is picked to go on. This tightens Confirm (CLAUDE.md rule B): a pick
+saved before it is read as saved, a setup holding one stays open and its other pages
+read as before, and only its Confirm is refused. **The type is read by the base's
+hasher**, one bounded read of the first part's header (`gguf::BOUND`) before the
+identity's whole read, and kept per repository, commit and choice (migration `0065`),
+or kept refused with the reason where the header names no type or cannot be read. A
+pull verified before this act is owed its type as an identity is owed, read at the
+hasher's next pass, and until it is kept Confirm holds, saying the read runs.
+
+**A tuple confirmed before the precision was declared stays as it is**: a tuple is
+immutable and holds no file type. Its laying carries each part's `sha256` and no
+`file_type`, and its confirm page says it was confirmed before the precision was
+declared and that a new setup confirms the agent with its precision.
+
+**Check the model follows Confirm** (the operator's ruling of 2026-12-10, Q2; the model's
+check of section 7.6). The check reads the agent's declaration on the box, which the box
+lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once the setup
+is confirmed, Confirm's pane draws the Check the model step in its own place, so no
+separate link is clicked to reach it, and the step leads to the Loop page:
+
+1. **One post asks the check** as the person's own `check-model` verb, through the held ask a
+   person's verb takes (section 2.13): admitted, the session and the grants checked under
+   the shared hold, `check-model` in the person's grants on the agent and in the
+   connection's ceiling, the connection having stated `check` (section 8), the first
+   record committed before the frame and the outcome written at the answer. The person
+   who confirmed holds `operator` on the agent from Confirm, which carries it. **The check
+   is of the agent's tuple alone**: a setup whose tuple is not the one the agent's latest
+   confirmed setup wrote is refused 409 before the ask, since the box holds the later
+   setup's declaration, and its pane offers no check, warns of no hold and leads nowhere,
+   though its own check passed: it names the later setup's Confirm page, whose tuple the
+   load's gate reads. An ask the server sheds before anything is sent answers 503, to
+   ask again. The ask and the keeping of its answer run in a task of their own, so a
+   request dropped after the ask still has its row kept.
+2. **The check is long**: it reads every byte of the base, so the post answers at once and
+   the step's pane re-fetches a fragment every 3 seconds that says the check is running,
+   with no form, until the answer lands. admin-con bounds it by `check_bound_secs`
+   (section 7.2), and an answer past that is `unknown`.
+3. **Each check's outcome is kept against the tuple**, one append-only row per check: the
+   tuple, the person, when, the exit status and the answer's kind, with `file_type`,
+   `files` and `artifact` for `model_checked`; `check`, `declared`, `found` and `path` for
+   `model_mismatch`; and `path` and `reason` for `model_unread`. A fault or `unknown` is
+   kept as such. A write of the row that fails is tried again, five times over 15 seconds,
+   keyed by the ask's first record so a landed row is never written twice; the step draws
+   the check running meanwhile.
+4. **On `model_checked` at exit 0** the pane names the file type and the files read and
+   leads to the agent's Loop page for a person holding a role on it, and to the build page
+   for one holding none, whom the Loop page answers 404. **On `model_mismatch`** it shows the check that failed
+   (the file type or the base's SHA-256), the declared value, the found value and the
+   path. Any other refusal, a fault or `unknown` is named in words, and Check the model
+   again is offered. The latest row stands.
+
+**An agent's `load` is refused while its tuple has no `model_checked`** (the same ruling).
+The agent's tuple is the one its latest confirmed setup wrote. A person's `load` of an
+agent whose tuple's latest check is not `model_checked` at exit 0 is refused 409 before
+any frame, one refusal record naming the Check the model step. **An agent that has
+already loaded is not held** (rule B): one whose row has recorded a load at any time
+loads as before, so no running deployment is stopped by this act. The row records its
+first load from a `load` the gate admitted that admin answered at exit 0, in the insert
+of that load's audit outcome, and never clears it; the outcome's write is tried up to four
+times within the silence bound, stopping where it has landed, so a store failing for a
+moment does not leave a loaded agent held. The tries after the first stay inside the
+caller's own deadline: an admission's `show` takes no pause that would end past the
+admission's deadline, so its landing keeps what remains of it. **The cutoff is the install of this change**: its migration records every
+agent standing loaded then, by whatever means it loaded, and every agent whose `load`
+the audit answers `ok`, so none of them is held. After it a load state alone records
+nothing: a load made at the box's console, whether it still stands when the server
+reconnects or not, never records a first load and is not stopped, and the agent's next
+`load` through the gate is held until a check passes, as the ruling of 2026-12-10, Q2,
+holds every agent that has not loaded through it. An agent with no confirmed tuple,
+registered by the host's commands, is not held either. A `restore` needs a save point,
+which only a load makes, so the rule reaches `load` alone.
+
 **Confirm runs the transfer as its last check** (the operator's ruling of 2026-11-29,
 "on the ticketed side connection, yes confirmed"; the transfer itself is section 8.3's).
 Once every member is read, Confirm's post asks admin-con, over the admin connection it
@@ -6193,7 +6295,8 @@ without refreshing the session's last use, as the downloads' fragment is. A gran
 withdrawn or a person disabled while the transfer runs writes no tuple, and the
 outcome is `failed`. While the transfer runs, the pane holds Confirm's
 button back; once it ended, the button reads "Confirm again". Once the setup is
-confirmed the fragment leads straight to the agent's Loop page (section 6.3; the
+confirmed the fragment draws Check the model in the same pane (above), and once the check
+answers `model_checked` it leads straight to the agent's Loop page (section 6.3; the
 operator's second walk of 2026-12-03: "we just didnt go strait to the loop page, I had to
 click a sperate link"), for a person holding a role on the agent, as the confirming admin
 does by Confirm's grant; it leads to the build page where no agent is paired or where the
@@ -6241,7 +6344,8 @@ place and draws no scale row, from the setup before Confirm and from the tuple's
 after it.
 
 **The box is laid from the tuple.** The tuple holds every member the agent is laid from:
-the decoder's artifact, the devices, the context length and the turn context, and where
+the decoder's artifact, each of its parts' SHA-256 in split order, its file type, the
+devices, the context length and the turn context, and where
 it holds an adapter, the adapter's artifact, SHA-256 and scale with the base's identity
 it binds to. A laying with no adapter carries no base identity, since the box checks the
 base's digest only against an adapter's, and an absent adapter is a base-only load (the
@@ -9489,7 +9593,9 @@ the box's own bound, 900 seconds unless the agent's root names another, and
 **`unload` takes at most 105 seconds**, per `weaver-admin-Spec` sections 2
 and 3. **admin-con's verb bound is a member of its config that the install
 sets above the box's load bound**, `verb_bound_secs`, 960 unless set, not a
-constant of this crate. **A verb runs to completion**, per the operator's rulings
+constant of this crate. **The model's check has a bound of its own**,
+`check_bound_secs`, 7200 unless set and at most 86400, since one full read of
+the base passes a verb's bound (section 7.6); every other ask takes the verb's. **A verb runs to completion**, per the operator's rulings
 of 2026-10-03 on `toddwbucy/WeaverWeb#14`: an invocation finishes even when
 its caller disappears, so at its bound admin-con leaves the run to the
 service, answers `unknown`, and the next `show` reads the real state. **The
@@ -9632,23 +9738,26 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 4, and falls back below it.** Each control connection
-opens naming version 4 (the prompt box, child 1; section 7.5). A service that speaks an
+**admin-con opens at version 5, and falls back below it.** Each control connection
+opens naming version 5 (the model's check, section 7.6). A service that speaks an
 earlier version alone refuses `version_unknown`, naming the versions it speaks. admin-con
-then opens at the highest of them below 4 for the life of that service's start, which is
+then opens at the highest of them below 5 for the life of that service's start, which is
 the `instance` that connection opened under: a later connection that meets another
-`instance` asks 4 again, since the restarted service may speak it. A refusal naming no
-version below 4 stands as the refusal. At 3 admin-con asks the twelve lines and leaves the
-`prompt` capability out of its hello; at 2 it asks the ten and leaves `gate` out too; at 1
-it asks the eight verbs alone and leaves `loop` out too (section 8), so the console reads
-the loop, gate-con's enrollment or the prompt as "not here yet" on that agent, never as a
+`instance` asks 5 again, since the restarted service may speak it. A refusal naming no
+version below 5 stands as the refusal. At 4 admin-con asks the fifteen lines and leaves
+the `check` capability out of its hello; at 3 it asks the twelve and leaves `prompt` out
+too; at 2 it asks the ten and leaves `gate` out too; at 1 it asks the eight verbs alone
+and leaves `loop` out too (section 8), so the console reads the loop, gate-con's
+enrollment, the prompt or the model's check as "not here yet" on that agent, never as a
 failure. **A trace or log connection opens at 1**, which every service speaks and which
 version 2 leaves unchanged, so neither waits on a refusal at a service of version 1 (the
 loop's carry, child 2).
 At version 2 the grants answer names ten lines, the eight and then `install-loop` and
 `read-loop`; at version 3 twelve, the ten and then `gate-request` and `gate-adopt`; at
-version 4 fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; and
-the hello's ceiling carries every one the answer names.
+version 4 fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; at
+version 5 sixteen, the fifteen and then `check-model`; and the hello's ceiling carries
+every one the answer names. A ceiling of sixteen is the listener's bound exactly
+(`CEILING_BOUND`).
 
 **The bytes are carried, and checked at each end.**
 - **On the link, the bytes are base64 in a frame.** The server sends admin-con an
@@ -9911,7 +10020,10 @@ Every connector line this repository's types can say is said byte for byte, the
 contract's deliberate refusals alone excepted; every service line parses to this
 repository's type for it; and admin-con's invoker, against a server that answers from
 the transcript alone, sends exactly the transcript's lines. The fake service
-(`link::fake_service`) speaks version 4 as section 8.10 sets for a fake. The Planner
+(`link::fake_service`) speaks version 5 (section 7.6), as section 8.10 sets for a fake. The
+transcript is of a version 4 service, so its pin reads version 4's lines alone, and
+version 5's are read from section 8.13 until WeaverAgent's code act carries a transcript
+of them. The Planner
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
@@ -10002,6 +10114,48 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-persons-prompt-asks-go-through-the-held-ask
+```
+
+### 7.6 The model's check
+
+**admin-con asks the model's check of section 8.13 of `weaver-admin-operator-contract`,
+version 5**, as WeaverAgent pull request 750 merged it on 2026-12-10 (WeaverAgent main
+`29021b0f`), on the Planner's brief of 2026-12-10
+(`docs/project/brief-2026-12-10-the-precision-declared-and-confirmed.md`). This section
+is admin-con's half (child 1). The
+declaration's members, the pull's duty and the check at pairing are the stack's later
+children.
+
+- **The check is a verb ask by `check-model`**, `{"check_model":{"principal":...}}` on a
+  control connection opened at version 5, as `restore_named` is a verb ask by `restore`.
+  The service answers it `started`, then `ran` with the root program's exit status and
+  object, or `fault`. A service of version 4 or before is sent no check: admin-con
+  answers `not_started` naming the version it speaks, and nothing reaches the service.
+- **The grants answer names sixteen lines at version 5**, the fifteen and then
+  `check-model`, and the hello's ceiling carries every one it names.
+- **admin-con carries each answer as admin wrote it** and parses no refusal class of
+  admin's (section 2.14): `model_checked` at exit 0, naming `file_type`, `files` and
+  `artifact` and no digest; and at exit 1 `model_mismatch` (naming `check`, `file-type` or
+  `base-sha256`, then `declared`, `found` and `path`), `model_unread` (`path`, `reason`),
+  `agent_running`, `invocation_in_flight`, `config_invalid` and `no_such_agent`. The
+  service's own refusals before a start (`not_granted`, `busy`, `grant_unread`) and a run
+  ended by a signal are a verb's.
+- **The check is bounded by `check_bound_secs`** (section 7.2), 7200 unless set: the check
+  reads every byte of the base, tens of gigabytes for a large one, which passes a verb's
+  bound.
+  Past it admin-con answers `unknown` and leaves the run to the service, as a verb's.
+- **The frame is a `verb` frame naming `check-model`**, taken only by a connector that
+  stated the `check` capability (section 8); the server's ask of it is the check at
+  pairing, a later child.
+
+```graph
+node: web-the-models-check-is-asked-at-version-5
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-models-check-is-asked-at-version-5
 ```
 
 ## 8. Placement and the link
@@ -10323,7 +10477,9 @@ models place, and states it only where that place stands, the hello's
 `no_transfer` saying why where it does not (section 8.3). The fifth is
 `prompt`: the connector takes the `install_prompt`, `read_prompt` and
 `restore_named` frames of section 7.5, and states it only where its service
-opened at version 4. The server holds
+opened at version 4. The sixth is `check`: the connector takes a `verb` frame
+naming `check-model` as the model's check of section 7.6, and states it only
+where its service opened at version 5. The server holds
 the answers with the live connection, fixed for its life, as it holds the
 ceiling.
 
@@ -11814,7 +11970,14 @@ makes three asks:
     paths share counted once
   - `laying`, absent until Confirm, then the members the agent is laid from, read from
     the confirmed tuple (section 6.2): `tuple`, its `dt-` identity, `artifact`,
-    `adapter` (`artifact`, `sha256`, `base_blake3` and `scale`) where the tuple holds
+    `sha256` (the decoder's one part's SHA-256 as a string, or a split's as a list in
+    split order) and `file_type` (`bf16`, `f16` or `q8_0`), which the box's
+    agent-creation tool writes into the serving decode binding as its members
+    `spu-instruction.decoder.model-binding.sha256` and
+    `spu-instruction.decoder.model-binding.file-type` (`weaver-types-Spec` section 2,
+    `ModelBinding`, at WeaverAgent #750; `base-sha256` is no member, but the check's name
+    in a `ModelMismatch`, section 4), `file_type` absent on a tuple confirmed before the
+    precision was declared, `adapter` (`artifact`, `sha256`, `base_blake3` and `scale`) where the tuple holds
     one and absent where it holds none, `devices`, `context_capacity` and
     `turn_context`
   - `ssh_keys`, always an empty list: the appliance ships with SSH off, so no SSH
@@ -12031,7 +12194,8 @@ having read and written nothing.
    sessions still never stand at once.
 6. Only a SHA-256 match renames the partial to its blob. An empty blob's partial is made
    empty, since no byte crosses for it. Each snapshot's relative link is then written
-   under a random name and renamed over its place. A mismatch removes the partial and
+   under a random name and renamed over its place, unless a link naming the same target
+   already stands there, which is left as it stands (the pull's duty, below). A mismatch removes the partial and
    fails, saying so, or, where the removal fails, names the partial that remains and
    why. **A mismatch keeps its precedence**: a later blob's refusal or an unreachable
    console ends the run `fault` naming the mismatch, never `refused`.
@@ -12128,6 +12292,30 @@ the appliance's console.
 `admin-con setup pull` stays as the manual way to place the model, for a box whose
 admin-con service is down or predates the transfer. Confirm writes the tuple only through
 a transfer, which finds a file so placed in the models directory and moves no byte of it.
+
+**The pull's duty** (`weaver-admin-operator-contract` section 8.13 and `weaver-admin-Spec`
+section 4, the model's check at pairing, as WeaverAgent pull request 750 merged them on
+2026-12-10, WeaverAgent main `29021b0f`). The pull lays the artifact under the models place as
+regular files and relative links, and **from the pull's end until the first load it
+changes nothing along any path the model's check resolves**: the check and the load trust
+that no writer but the console changes the model's files in that span, and neither
+detects an in-place change. After the first load nothing in this duty binds any writer.
+Every write the box's side makes under the models place is one of these, and each keeps
+the duty:
+
+- **A second `setup pull`, or a second transfer, over a laid tree** writes nothing: a
+  blob that stands and matches is `present` or `found` and never written, a link naming
+  its target is left, a mode is set only where it differs, and the verified memory is
+  renamed into place only where an entry changed.
+- **A partial** is written only under its own name in `blobs/` while a pull runs, never at
+  a name the check resolves, and only a SHA-256 match renames it to its blob, which
+  stands at a name no laid path resolved before.
+- **The verified memory** is a hidden file at the place's root, never a component of an
+  artifact's path.
+- **Nothing is removed or moved**: the box never removes a file it did not write and has
+  no cleanup of its own.
+- **Confirm asks one transfer per setup and none after the tuple**, and the console's own
+  cache stands on the server, never on the box.
 
 **What the appliance's side waits on.** None of it gates this repository's code. The
 first appliance's pull and its load wait on three asks upstream:
@@ -12594,6 +12782,7 @@ a local address, through the same seam that sets the API's base.
 | the sentinel joins to nothing | perturbation: register the empty string as an identity, a run whose hash failed joins to an artifact it never named |
 | the record's session and digest are absent where unsent | perturbation: fill an absent digest from the landed rows, a row from a record cut short vouches for bytes nobody drained |
 | the record's session and digest agree across a run | perturbation: land a run whose generations name two sessions, the row holds two truths about which record it came from |
+| the effective sampling agrees across a run on its declared members alone: a run of many generations, its `generation_seed`, `tag` and `round` differing by construction, lands as one run with one seed and one sampler, the three kept with their generations, and a run whose generations name two `seed_rule`s or two declared seeds is the defect (section 3.1, WeaverAgent #751) | perturbation, **owed by the ingest act**, which is unbuilt (section 3.1): compare the sampling block whole, and a run of two generations under one declared seed is refused as two conditions |
 | a chip filters only on a column section 2.7 indexes | review, over The Record's filters: a chip on an unindexed column is a sequential scan the surface offers as though it were cheap |
 | the run list is paged and records nothing | perturbation: page on the ingest's clock alone, a tie larger than the page drops its remainder, and record a query row per page, section 2.6 fills with a list nobody reruns |
 | the seated prefix's length is landed and never derived | perturbation: derive it here from the two counts, every row reads the first draw's position as the prefix and every whole-run arm branches one input too late |
@@ -12759,7 +12948,7 @@ a local address, through the same seam that sets the API's base.
 | the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
 | a page names its stage once: the agent page's step bar each of the eight once and no pane, the register and the hand-over one `2 Provision` above the title | perturbations in `src/reading_tests.rs`, `the_agent_page_carries_the_eight_stages_with_run_current`, and `src/agents_tests.rs`, `the_register_names_provision_once_above_its_title`: put a mark back on a pane's header, and each fails (measured 2026-11-29) |
-| what a version does not offer stands in one "Not in this version" note below a setup page's panes, no pane is unbuilt; a confirmed setup's pages hold no control and no "no pick" mark, its picks, context, turn context and card drawn as records; Confirm shows one hash per part kept in Git LFS, labelled as its blob's name | perturbations in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes`, `a_confirmed_setups_pages_are_its_record` and `confirm_shows_one_hash_per_part`: put the fit's pane back on Placement, draw Placement open whatever the state, offer the browse on a confirmed Models page, or draw the blob's row beside the hash's, and each fails (measured 2026-11-29) |
+| what a version does not offer stands in one "Not in this version" note below a setup page's panes, no pane is unbuilt; a confirmed setup's pages hold no control and no "no pick" mark, but Check the model's one form on Confirm (section 6.2), its picks, context, turn context and card drawn as records; Confirm shows one hash per part kept in Git LFS, labelled as its blob's name | perturbations in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes`, `a_confirmed_setups_pages_are_its_record` and `confirm_shows_one_hash_per_part`: put the fit's pane back on Placement, draw Placement open whatever the state, offer the browse on a confirmed Models page, or draw the blob's row beside the hash's, and each fails (measured 2026-11-29) |
 | every page declares its sub-tab, and one table names each sub-tab's tab | perturbation in `src/navigation_tests.rs`, `every_page_declares_its_tab_and_sub_tab`, over every page an admin opens and a scan of every `here` the surfaces declare: put Register back under Agents (measured 2026-11-28), Persons under Agents or The Record under Agents, or leave Passkeys of no tab, and a page fails on its tab; have the agent page declare The Record, the hand-over the Agents list or the agent's page Register, and that page fails on its tab and sub-tab; have the passkeys page name no sub-tab, and it fails on the page and the scan (8 cases, each caught); it walks New agent, the requirements page and the Pair page, each under Agents |
 | the Agents list is the Agents tab's one page: for an admin every agent and every setup waiting for its appliance, by name with one plain state word, and one button, Create new agent, which opens New agent; a setup's row opens its declaration, an agent no setup names its own page under a grant and its register row without one; a load state is said only under a grant; a person who is not an admin sees the agents they hold a grant on, each opening its page, and no button; a paired agent is one row; a name retired and registered again is the live row first and the retired one marked beside its label | perturbation in `src/navigation_tests.rs`, `the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration`, over seven rows registered and retired of one box and name, registered, paired, declaring, confirmed or loaded, and waiting for its appliance: say the load state without a grant, and jane reads loaded to an admin holding none; drop the button's admin condition, and the page of a person without the grant holds it; open an admin's setup row at its agent's page, and mara's row fails; leave the setups in their pairing step out, and otto is missing; list every open setup as a row of its own, and the count fails; sort the retired row before the live one, and the order fails; drop the retired row's note, and it is missing (each measured 2026-11-28) |
 | a page's way forward stands where its condition holds and nowhere else | perturbation in `src/navigation_tests.rs`: let the register's form fill any name, or none, or drop the field's value, and `the_registers_form_fills_a_name_of_its_grammar_alone` fails on the prefill; invert the hand-over's read of the admin's grant, or fix it either way, drop the box sentence under a grant, or point the Grants link at the agent's page, and `the_hand_over_leads_on_to_the_agents_page_or_says_why_not` fails (11 cases, each caught); in `src/surfaces/agents.rs`, read a failed grant read as none held, and `a_grant_read_is_held_not_held_or_unread` fails; render an unread grant as none held, or drop either of its two links, and `the_hand_over_says_an_unread_grant_is_unread` fails (4 cases, each caught); in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: draw Confirm's form with a member unread, or the confirm page's next page before Confirm, and the held page offers it, `src/setup_tests.rs`'s walk naming the second too; drop Confirm's refusal of a member unread before its first record, and the refused post records one (each measured); in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`, once the box is paired the Pair page's way on is the Models page and New agent no longer lists the agent: offer no way on once paired, or list paired setups on New agent too, and it fails (each measured 2026-11-24); in `src/setup_tests.rs`, `a_declaration_opens_once_its_box_is_paired`, every declaration page of an unpaired setup leading to its Pair page and its pick, drop, placement and Confirm refused 409 with no record: serve the page, or take the placement, drop or Confirm, or the pick, or serve the header or the pull fragment, and it fails (each measured 2026-11-24) |
@@ -12812,8 +13001,14 @@ a local address, through the same seam that sets the API's base.
 | Confirm writes the tuple only once its transfer's end is landed `done`, answers at once, refuses a link down, a transfer not offered and a post while one runs with no record, and leaves a failed or stale transfer's setup open (section 6.2, steps 1 to 5) | perturbation in `src/confirm_transfer_tests.rs`, over a stand-in for the listener's transfer: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, the transfer held, the post answers 303 to Confirm with the setup open, no tuple and no outcome, the pane drawing each file's bar and re-fetching it with no form, a second post refused with no ask and no record; released `done`, the tuple and an `ok` outcome, and the fragment's `HX-Redirect` straight to the agent's Loop page: write the tuple without waiting for the end, check no running transfer before the post's record, send no redirect, or send it to the build page, and it fails; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`: a failed file writes no tuple, a `failed` outcome, the page naming the reason with "Confirm again" and no re-fetch, and Confirm again writes the tuple; write the tuple on any landed state, and it fails; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`: refused 503 and 409 naming `admin-con setup pull`, no record, no ask, no row; drop the offer's check, and a record is written; `a_version_moved_during_the_transfer_writes_no_tuple` (each measured 2026-11-29); `a_version_moved_during_the_transfer_writes_no_tuple` and `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not` also read the fragment, which names the refusal, answers 286 and links to the Confirm page, whose form stands; record no refusal on the row, and both fail; `a_stale_page_asks_no_transfer`: a post naming a version the setup no longer holds is refused 409 with no record, no ask and no row; check the version only at the tuple's write, and the transfer is asked (each measured 2026-11-30) |
 | Confirm's tuple write after the transfer re-checks the poster's live admin grant and that they are enabled, not their session (section 6.2, the election of 2026-11-29) | perturbation in `src/confirm_transfer_tests.rs`, `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not`: the poster's session closed while the transfer runs, its end writes the tuple; a second admin's grant withdrawn while theirs runs, its end writes none and its outcome is `failed`; check the session as before, and the first tuple is not written (measured 2026-11-29) |
 | the person whose Confirm writes the tuple holds `operator` on the paired agent from that commit, audited as a grant, never twice, and a refused tuple grants nothing (section 6.2, the operator's ruling of 2026-12-02) | perturbation in `src/confirm_transfer_tests.rs`: `the_person_who_confirms_opens_the_loop_page_the_build_page_links`, over the rig's real listener with the reading surface beside the setup pages, an admin holding no grant on the agent confirms, follows the Build page's link and the loop page answers 200 naming `operator`, the grant authored by them and one `grant add` by the person whose outcome is `ok`; write no grant at Confirm, and the loop page answers 404; `a_grant_held_is_not_granted_again`: a live `operator` grant held before Confirm stays the one, with no `grant add`; drop the check for it, and the tuple is not written; `a_refused_tuple_grants_nothing`: a version moved during the transfer leaves no grant and no `grant add`; write the grant in a transaction of its own before the tuple's, and the grant stands (each measured 2026-12-02) |
-| an admin holding no role on the paired agent is sent to the build page and not to the Loop page, the build page links no loop page for them, and the rail's Loop step leads them to the build page (sections 6.2, 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_admin_holding_no_role_is_not_sent_to_the_loop_page`: send every admin to the Loop page, and the second admin's redirect is a page that answers 404 (measured 2026-12-04) |
+| an admin holding no role on the paired agent is not sent to the Loop page: once a check passed, the check's fragment sends them to the build page, the build page links no loop page for them, and the rail's Loop step leads them to the build page (sections 6.2, 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_admin_holding_no_role_is_not_sent_to_the_loop_page`: send every admin to the Loop page, and the second admin's redirect is a page that answers 404 (measured 2026-12-04, and again on 2026-12-10, when the redirect moved from the transfer's fragment to the check's) |
 | a kept device that a later report lacks is named on the placement page, status fail, and refused at Confirm, naming the ordinal | perturbation end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the check, and Confirm stands after a report carrying one card with card 1 kept (measured); on the placement page, perturbation in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the note, and card 1 kept and lacking goes unnamed (each measured) |
+| a base outside the closed list is refused at Confirm, naming its file type and the list | perturbations in `src/setup_place_tests.rs`, `a_base_outside_the_closed_list_is_refused_at_confirm`, against the fake and a decoder whose header names Q4_K_M (15): admit every file type at the member, and the confirm page draws the Q4_K_M base read, with no refusal; in `src/hugging_face/base_identity.rs`, `the_file_type_is_part_ones_and_a_header_naming_none_is_refused`: read the listing's first file rather than part 1, and the split reads part 2's type; in `src/store/tuple.rs`, `the_closed_list_is_three_by_number_and_word`: map `q8_0` to 8, and its row is red (each measured 2026-12-10). The type is read from the verified pull's own header and kept, or kept refused with its reason (section 6.2, the operator's ruling of 2026-12-10, Q3) |
+| the laying carries the decoder's SHA-256 and its file type, one part's digest a string and a split's a list in split order | perturbations in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none`: send no `file_type`, and the described laying's is absent; in `src/store/tuple.rs`, `one_parts_digest_is_a_string_and_a_splits_a_list`: send a list always, and the one part's row is red (each measured 2026-12-10; section 8.3, WeaverAgent #750's serving decode binding) |
+| a tuple confirmed before the precision was declared stays as it is, its laying carrying no file type and its page saying so, and every tuple written from migration 0065 names one of the list | perturbation in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none`, on a row whose file type is cleared as 0065 leaves an older one: draw it as any unread member, and its page holds "Not read" and Blocked (measured 2026-12-10); at the schema, in `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, a copy with no file type, one outside the list and an update of the type are each refused (section 6.2, CLAUDE.md rule B, the operator's ruling of 2026-12-10, Q4) |
+| Check the model follows Confirm in Confirm's own pane: its post answers at once, the pane draws the check running with no form and polls, a second post while it runs is refused with nothing asked, and once it passes the fragment leads to the agent's Loop page (section 6.2, steps 1 to 4; the operator's ruling of 2026-12-10, Q2) | perturbations in `src/confirm_check_tests.rs`, `check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page`: take no place for the tuple, and the second post is asked; keep no row, and no check is kept (each measured 2026-12-10) |
+| each model's check is kept against the tuple, one row of its kind per outcome, the latest standing, and one that did not pass is named with Check the model again; admin-con's own refusals are refusals, its `fault` a fault and an answer that never came unknown; a superseded setup's pane names the later setup's Confirm page and leads nowhere, its own check passed or not (section 6.2, steps 1, 3 and 4) | perturbation in `src/confirm_check_tests.rs`, `each_check_is_kept_and_one_not_passed_is_named_and_offered_again`: read admin-con's `busy` as a fault, and its row's kind is `fault`; redirect a passed check before its supersession is read, and the superseded setup's passed pane answers an `HX-Redirect`; draw the way on for a superseded pass, and the pane links to the Loop page (each measured 2026-12-10) |
+| an agent's `load` is refused before any frame while its latest tuple has no `model_checked` as its latest check, one refusal record, and an agent whose row records a load at any time, or that has no confirmed tuple, is not held; the row records its first load from a gate-admitted `load` answered at exit 0, its outcome's write tried again, an admission's tries kept inside its deadline, and never from a load state, so a console load after this change's install is held, an agent standing loaded at the install is not; the check goes only to a connection that stated `check`; an unedited `operator` gains `check-model` and an edited one is left (section 6.2; sections 2.13, 7.6 and 8; rule B) | perturbations in `src/confirm_check_tests.rs`, `a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held`: read the gate on no verb, and the first `load` is sent to the connection and waits past the test's bound on an answer; record a first load from a load state, and the console's load standing at the reconnect lets the first `load` through; `the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled`: drop the trigger's keep, and a write clearing the first load clears it; drop the audit's half of the backfill, and the row loaded once is held; record a first load from a load state, and the `idle` row records one; `a_check_goes_only_to_a_connection_that_stated_check`: drop the capability's check, and the unstated connection is asked the check; in `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened; in `src/link/server_asks_tests.rs`, `an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadline`: pause after every failed try, and the admission closes `admission_incomplete` (each measured 2026-12-10) |
 | a store that fails to answer the box's reports is a fault, never an absent report | perturbation in `src/setup_place_tests.rs`, `a_store_that_fails_to_answer_is_a_fault_never_an_absent_report`: read a store's error as no report, and the placement page draws its devices held (measured); end to end, the kept source made to read nothing, and the end-to-end test fails (measured) |
 | a drive not mounted and a state drive whose filesystem is under 9 GiB hold Confirm | perturbation in `src/box_report_tests.rs`, `confirm_holds_for_a_drive_not_mounted_naming_it` and `the_state_drive_holds_confirm_under_9_gib_of_filesystem_and_not_at_it`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the unmounted drive's hold, and Confirm stands with the models drive not mounted; hold at the figure, and a filesystem of exactly 9 GiB holds; move the figure a byte lower, and one a byte under it stands; judge at 10 GiB, and a 10 GiB disk's ext4 size of 10464022528 bytes holds (each measured) |
 | a models directory's free space under the need is a warning, not a hold, on the Pair page and the models page | perturbation in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the warning, and a models drive with 1 byte free under the picks' need is drawn with none; hold Confirm on a models drive's free space under 1 GiB, and the end-to-end Confirm with 1 byte free holds (each measured). The same test reads a second run's report on both pages beside a `drives` row, and the models page naming a refused report, and no report where a `drives` row alone stands |
@@ -12885,6 +13080,7 @@ a local address, through the same seam that sets the API's base.
 | the box resumes from its partial's length, the partial hashed again, after a cut within a run and after an earlier run (section 8.3) | perturbations through the real listener in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a transfer the console cuts after seven bytes is retried from them, each byte counted once, and a partial an earlier run left sends only its rest; retry a cut from zero, and the bytes count twice; take a partial for nothing, and it sends its whole (each measured 2026-11-29) |
 | the box renames only on a SHA-256 match, and a mismatch removes the partial and exits `fault` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a byte flipped in the console's cache file reads `mismatch`, leaves no blob and no partial, and exits `fault`; rename on the length alone, and the command exits 0 with the flipped blob standing (measured 2026-11-29) |
 | a blob standing with its digest is found and not fetched (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_pull_fills_the_directory_with_no_adapter_and_with_one`: once an adapter is picked, a run reads the decoder's parts `present` with nothing sent and the console serves the adapter's file alone, and a run with every file standing serves none; take a standing blob for missing, and the console serves the decoder's parts again (measured 2026-11-29) |
+| from the pull's end to the first load nothing along a path the model's check resolves is changed: a second `setup pull` or a second transfer over a laid tree leaves every entry under the models place, its root included, with the inode, change time, mode and link target the first left, a snapshot link naming its target left as it stands (section 8.3, the pull's duty) | perturbations in `src/setup_pull_tests.rs`, `a_second_pull_over_a_laid_tree_changes_nothing_under_it`, and `src/transfer_box_tests.rs`, `a_second_transfer_over_a_laid_tree_changes_nothing_under_it`: rewrite a link that already names its target, as `link_at` did before, and each snapshot link's inode and change time move (each measured 2026-12-10) |
 | the box refuses before any byte where the free space is short, or where a path is out of its snapshot or a blob out of its shape (section 8.3) | perturbations in `src/setup_pull_tests.rs`, `a_pull_short_of_room_writes_nothing`: a need past the free space exits `fault` naming both, with no `file` line, no file written and no file asked; drop the space check, and the command goes on to ask the console for the file; and in `src/link/setup_pull.rs`, `a_path_out_of_its_snapshot_or_a_blob_out_of_its_shape_is_refused_at_the_plan`: a path with `..`, `.`, an empty component or a control byte, another commit's or repository's, and a blob out of its shape are each refused at the plan; drop the check of a path's part in its snapshot, and the `..` path is planned (each measured 2026-11-29) |
 | one `setup pull` writes into `--into` at a time; a linked folder on the way to a blob is refused before any partial is read or removed; an empty verified file is placed, its folder made though no byte is left to write; a mismatch keeps its precedence over a later refusal, and a partial that cannot be removed is named (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_second_pull_into_the_place_is_refused_while_one_runs`, the place locked, a pull exits `fault` saying another runs, nothing written and no setup ask, its describe included, reaching the console (counted at the listener), and once the lock goes it is `done`; take no lock, and it runs. `a_linked_folder_on_the_way_to_a_blob_is_refused_before_any_partial_is_touched`: the repository's folder a link outside `--into` holding an oversized partial, the pull exits `fault` and the partial stands whole; let the walk from the locked directory follow a link, and it is removed. `a_folder_swapped_after_the_walk_is_never_followed`: the repository's folder swapped for such a link after step 2 opened its blobs folder, the pull exits `fault` and the partial outside stands whole; open the blobs folder by its path again for the read, or let the walk follow a link, and it is removed or cut. `an_empty_verified_file_is_placed`: an empty part is `done`, a link to an empty blob; make no partial for it, and the rename fails the pull. `an_empty_blob_alone_has_its_folder_made`: both parts empty, so one empty blob and no byte left, the pull is `done`; make the folders only where bytes are left, and it exits `fault`. `a_mismatch_keeps_its_precedence_over_a_later_refusal`: the first blob flipped and the second short at the console, the run exits `fault` naming both; return the refusal whatever came before, and it exits `refused`. `a_partial_that_cannot_be_removed_is_named`: whole-length partials of wrong bytes and every partial's unlink under the place made to fail at the call, whatever the test process's privileges, the run names the partial that remains, and it stands; drop the removal's error, and the reason says it is removed (each measured 2026-11-29) |
 | the box never replaces what stands at a snapshot's place unless it is a link: a file there is a fault naming it, before any byte and again at the link, and is left (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_file_at_a_snapshots_place_is_left_and_refused`: a regular file at the decoder's first part's place exits `fault` naming it, with no `file` line and no file asked, and stands with its bytes; a link leading nowhere at the same place is replaced and the part reads through it; take any place as free, and the link is renamed over the file and the command exits 0 (measured 2026-11-29) |
@@ -12941,6 +13137,7 @@ a local address, through the same seam that sets the API's base.
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
+| the model's check is asked of a service at version 5 alone, by `check-model` among sixteen granted lines, each answer carried as admin wrote it, a version 4 service sent none, the service's refusals before a start and a fault a verb's, and the check bounded by its own `check_bound_secs`, 7200 unless set and at most 86400 (section 7.6) | perturbations in `src/link/service_check_tests.rs`, against the fake service: `version_5_names_sixteen_lines`: leave `CHECK_LINES` out of `admin_service::lines`, and version 5 names fifteen; `the_models_check_is_carried_as_admin_answered`: send the check as a plain `verb` ask naming `check-model`, and the service refuses it `verb_unknown`, not one of the eight; `a_version_4_service_is_sent_no_check`: drop `Sent::needs`'s arm for the check, and its line reaches the version 4 service, which refuses it `ask_unknown`; `the_checks_refusals_and_fault_are_a_verbs`: answer every refusal of the check as `unknown`, and the `not_granted` is read `unknown`; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_asks_the_models_check_at_version_5_under_its_own_bound`: take the verb's bound for every ask, and the check is answered `unknown`; in `src/link/admin_con.rs`, `bound_tests`: `the_check_takes_its_own_bound`: answer the verb's bound for the check, and its row is red; `the_checks_bound_is_one_second_to_a_day`: drop the check against `CHECK_BOUND_MAX`, and a bound of a day and a second is taken (each measured 2026-12-10) |
 | the service's transcript is WeaverAgent's byte for byte at commit `b3ab595b`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, and admin-con's invoker sends exactly the transcript's lines (section 7.5) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_version_4_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05). The Planner compares the figure against WeaverAgent's tree at each push word |
 | a person's seed, read of the prompt, listing of the save points and named restore each go through the held ask, only where the person's grants, the connection's ceiling and its `prompt` capability carry the act's line, a plain `restore` needing no `prompt`; each has its first record before its frame and its outcome at its answer, a seed its digest and length beside the first and never its text, a named restore its save point; every answer is checked at the door against what was sent and section 8.12's shapes; the role vocabulary admits the three lines and the seeded roles carry them as the contract's grants split, an edited role left; the agent page's plain forms never offer or take them (section 7.5, 2.13) | perturbations in `src/link/prompt_asks_tests.rs`: `a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `prompt` capability's check in `connection_check`, and the seed is sent; let a named restore need no `prompt`, and it is sent; let a seed's grant be `read-prompt`'s, and the observer's seed is sent; `a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone`: write no record beside a seed's first, and the record is missing; `a_named_restore_reaches_admin_con_and_its_record_names_the_save_point`: write no record beside a named restore's first, and the record is missing; `an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door`: take a seed's answer unchecked, drop the kept prompt's digest check at the door, or drop the ordinals' order, and each such answer is taken; `a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines`: audit a read's refusal as what it found, and it is recorded `ok`; `the_two_records_hold_their_shapes_and_are_append_only`: drop the save point's control character check from migration `0051`, and a save point holding U+0085 is written; `what_the_server_asks_and_reads_is_judged_when_it_is_made`: print the kept text in `PromptBack`'s `Debug`, and the marker is found; in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left`: drop the observer's statement, give the observer `seed`, drop the observer's containment, or drop the operator's cover, and each is named; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the prompt's lines, and `seed` is offered (each measured 2026-12-05) |
 | the Loop page's System prompt box reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt sends the latest saved version, an install naming an older version refused stale before any ask, none offered with no version saved, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence; the box says which saved version the agent holds, matched only up to the latest version it read, and whether the latest is installed; Install prompt's own form names the version it sends; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box takes text and saves it, Install prompt disabled with its line, and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; offer Save by the connection's version, and an older agent's Save reads the version's reason (measured 2026-12-09); `the_box_says_which_saved_version_the_agent_holds`: say the latest installed whatever digest the agent holds, and version 1 held reads as the latest installed; map the agent's digest to no saved version, and "saved version 2" is not found (each measured 2026-12-09); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; offer Install prompt with no version saved (measured 2026-12-09), and it is offered; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05 unless dated); `install_prompt_sends_the_latest_saved_version`: drop the check of the version the form read, and the stale install is asked; say the agent's holding by its digest alone, and "saved version 1" is not found; count a refused seed as installed from here, and the refused install is what was last installed; drop Install prompt's version field from its form, and the form names no version (each measured 2026-12-09); `the_held_digest_is_matched_up_to_the_latest_read`: match the digest against every saved version, at the surface or in the store, and version 2 is named beside a latest of 1 (measured 2026-12-09); `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |

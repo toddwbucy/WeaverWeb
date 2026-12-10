@@ -499,12 +499,13 @@ pub(crate) mod build {
         }
 
         /// The header of a model of `architecture`, the facts the page
-        /// shows.
+        /// shows, its file type BF16 (32), one the serving decode binding
+        /// admits, so a pick of it confirms (Spec 6.2).
         pub fn model(architecture: &str) -> Gguf {
             Gguf::new()
                 .string("general.architecture", architecture)
                 .string("general.type", "model")
-                .u32("general.file_type", 15)
+                .u32("general.file_type", 32)
                 .u32(&format!("{architecture}.context_length"), 131_072)
                 .u32(&format!("{architecture}.block_count"), 40)
                 .u32(&format!("{architecture}.attention.head_count_kv"), 8)

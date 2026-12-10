@@ -215,6 +215,20 @@ fn repos() -> Vec<Repo> {
                 ),
             )],
         },
+        // A model of a file type the serving decode binding does not admit,
+        // Q4_K_M (15), the header's last value standing (Spec 6.2).
+        Repo {
+            name: "org/q4",
+            gated: false,
+            files: vec![(
+                "q4.gguf",
+                with_filler(
+                    Gguf::model("granite").u32("general.file_type", 15).bytes(),
+                    12,
+                    100,
+                ),
+            )],
+        },
         Repo {
             name: "org/float-type",
             gated: false,
@@ -651,7 +665,7 @@ async fn the_header_is_read_by_range_and_one_past_the_bound_is_not_read() {
         &ada,
     )
     .await;
-    assert!(fragment.contains("<td>Q4_K_M</td>"), "{fragment}");
+    assert!(fragment.contains("<td>BF16</td>"), "{fragment}");
     assert!(fragment.contains("<td>131072</td>"), "{fragment}");
     assert!(
         fragment.contains("<td>part 0 of 2, counted from 0</td>"),
@@ -687,7 +701,7 @@ async fn the_header_is_read_by_range_and_one_past_the_bound_is_not_read() {
         "{long}"
     );
     assert!(!long.contains("<form"), "{long}");
-    assert!(!long.contains("Q4_K_M"), "{long}");
+    assert!(!long.contains("BF16"), "{long}");
     let lead = r#"<button type="button" hx-get=""#;
     let at = long.find(lead).expect("a failed read offers to read again");
     let again = &long[at + lead.len()..];
@@ -849,7 +863,7 @@ async fn a_pick_asks_one_pull_and_the_page_shows_its_record() {
     let shown = page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(shown.contains(&pull_id), "{shown}");
     assert!(
-        shown.contains("<td>Q4_K_M</td>"),
+        shown.contains("<td>BF16</td>"),
         "the role keeps its facts: {shown}"
     );
     assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
@@ -987,7 +1001,7 @@ async fn without_a_cache_the_page_says_why_and_offers_no_pick() {
     let why = crate::store::admin::Refusal::NoModelCache.to_string();
     assert!(shown.contains(&why), "{shown}");
     let fragment = part(&rig, &header_of(&setup, "org/lone", "lone.gguf"), &ada).await;
-    assert!(fragment.contains("<td>Q4_K_M</td>"), "{fragment}");
+    assert!(fragment.contains("<td>BF16</td>"), "{fragment}");
     assert!(fragment.contains(&why), "{fragment}");
     assert!(!fragment.contains("<form"), "{fragment}");
     let (status, body) = post_pick(
@@ -1472,7 +1486,7 @@ async fn at_most_four_header_reads_run_at_once() {
     for ask in asks {
         let (status, _, body) = ask.await.unwrap();
         assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(body.contains("<td>Q4_K_M</td>"), "{body}");
+        assert!(body.contains("<td>BF16</td>"), "{body}");
     }
     assert_eq!(fake.header_reads(), 8);
     let most = fake.most_in_flight.load(Ordering::SeqCst);
@@ -2006,6 +2020,14 @@ async fn the_downloads_poll_stops_once_nothing_on_it_can_move() {
         stalled.contains(
             "not read: its hash has not finished in the 30 minutes since the download ended; reload this page to read it again"
         ),
+        "{stalled}"
+    );
+    // The file type's read, past the same wait, says so too (CodeRabbit on
+    // #400), rather than that it runs when the poll has stopped.
+    assert!(
+        stalled.contains(
+            "not read: its read has not finished in the 30 minutes since the download ended; reload this page to read it again"
+        ) && !stalled.contains("its read runs"),
         "{stalled}"
     );
     sqlx::query(

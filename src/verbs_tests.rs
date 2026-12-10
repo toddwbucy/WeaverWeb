@@ -2394,6 +2394,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         "seed",
         "read-prompt",
         "list-save-points",
+        "check-model",
     ])
     .await
     else {
@@ -2416,6 +2417,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
     for line in crate::store::identity::LOOP_LINES
         .into_iter()
         .chain(crate::store::identity::PROMPT_LINES)
+        .chain(crate::store::identity::CHECK_LINES)
     {
         assert!(
             !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),
@@ -2427,7 +2429,8 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
     }
     let (written,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM audit WHERE principal = 'person' \
-         AND action IN ('install-loop', 'read-loop', 'seed', 'read-prompt', 'list-save-points')",
+         AND action IN ('install-loop', 'read-loop', 'seed', 'read-prompt', 'list-save-points', \
+         'check-model')",
     )
     .fetch_one(&o.rig.store().pool)
     .await

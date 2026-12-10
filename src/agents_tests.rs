@@ -191,6 +191,8 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
                 boxes: std::sync::Arc::new(crate::box_report::Kept),
                 enrollment: None,
                 transfers: crate::confirm_transfer_tests::Stand::new(&fresh.store, None),
+                checks: crate::confirm_check_tests::CheckStand::new(),
+                checking: crate::link::checks::Checking::new(),
             },
         ))
         .with_state(fresh.store.clone()),

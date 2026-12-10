@@ -36,6 +36,8 @@ mod claude_tests;
 mod claude_units_tests;
 pub mod config;
 #[cfg(all(test, feature = "passkeys"))]
+mod confirm_check_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod confirm_transfer_tests;
 pub(crate) mod deadline;
 pub mod declaration;

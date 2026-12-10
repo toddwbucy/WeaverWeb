@@ -83,6 +83,17 @@ pub const DRAIN_BOUND: Duration = Duration::from_secs(10);
 /// root names another, so a load that answers in time is never answered
 /// `unknown`.
 pub const VERB_BOUND: Duration = Duration::from_secs(960);
+/// **The bound on the model's check when the config names none** (Spec
+/// 7.2; the contract's section 8.13): two hours. The check is one full
+/// read of the base, about 58.6 GB for a 30B model at 16 bits, ten minutes
+/// at 100 MB/s, and the service bounds no run's length, so admin-con's own
+/// bound allows the slowest disk an appliance is laid on. Past it the
+/// answer is `unknown` and the check runs on, holding the slot, as any verb
+/// past its bound does.
+pub const CHECK_BOUND: Duration = Duration::from_secs(7200);
+/// **The most `check_bound_secs` may name**, a day: a bound past it would
+/// hold an `unknown` answer longer than any read of a base takes.
+pub const CHECK_BOUND_MAX: Duration = Duration::from_secs(86_400);
 /// Verbs running at once on one connection (Spec 7.2): one, so invocation
 /// spans never overlap and an older answer can never follow a newer one.
 pub const VERBS_IN_FLIGHT: usize = 1;
@@ -250,6 +261,26 @@ pub trait Invoker: Send + Sync + 'static {
             message: "this invoker carries no save points by name; restore did not run".into(),
         }))
     }
+    /// **Whether the hello states `check`** (Spec 7.4, 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 5. An invoker that
+    /// carries no model's check says no.
+    fn speaks_check(&self) -> bool {
+        false
+    }
+    /// **Check the model at pairing** (Spec 7.4; the contract's section
+    /// 8.13), a verb ask by `check-model` in everything. An invoker that
+    /// carries no model's check answers `not_started`.
+    fn check_model(
+        &self,
+        _agent: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no model's check; check-model did not run".into(),
+        }))
+    }
 }
 
 /// **An invoker that grants nothing**: an empty `grants`, so the ceiling is
@@ -317,6 +348,17 @@ pub struct AdminConConfig {
         deserialize_with = "seconds"
     )]
     pub verb_bound: Duration,
+    /// **The bound on the model's check**, `check_bound_secs` in the file
+    /// (`CHECK_BOUND` by default, at most `CHECK_BOUND_MAX`): the check reads
+    /// the whole base (Spec 7.2; the contract's section 8.13), so it has a
+    /// bound of its own. Past it admin-con answers `unknown` and the check
+    /// runs on, holding the slot.
+    #[serde(
+        rename = "check_bound_secs",
+        default = "default_check_bound",
+        deserialize_with = "check_seconds"
+    )]
+    pub check_bound: Duration,
     /// The orderly stop's grace, `stop_grace_secs` in the file
     /// (`STOP_GRACE` by default): it covers a verb in flight, a load or an
     /// unload at its bound (Spec 8).
@@ -355,6 +397,23 @@ fn default_verb_bound() -> Duration {
 
 fn default_stop_grace() -> Duration {
     STOP_GRACE
+}
+
+fn default_check_bound() -> Duration {
+    CHECK_BOUND
+}
+
+/// The check's bound: a whole number of seconds, at least one and at most
+/// `CHECK_BOUND_MAX`.
+fn check_seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+    let bound = seconds(d)?;
+    if bound > CHECK_BOUND_MAX {
+        return Err(serde::de::Error::custom(format!(
+            "a check bound past {} seconds",
+            CHECK_BOUND_MAX.as_secs()
+        )));
+    }
+    Ok(bound)
 }
 
 /// A whole number of seconds, at least one.
@@ -412,6 +471,7 @@ const MEMBERS: &[&str] = &[
     "models_dir",
     "backfill_bytes",
     "verb_bound_secs",
+    "check_bound_secs",
     "stop_grace_secs",
 ];
 
@@ -1676,6 +1736,7 @@ pub async fn run<I: Invoker>(
         boundary_bound: cfg.boundary_bound,
         drain_bound: cfg.drain_bound,
         verb_bound: cfg.verb_bound,
+        check_bound: cfg.check_bound,
         stop_grace: cfg.stop_grace,
         slot: slot.clone(),
         transfers: transfers.clone(),
@@ -1715,12 +1776,14 @@ pub async fn run<I: Invoker>(
                 let mut loops = false;
                 let mut gates = false;
                 let mut prompts = false;
+                let mut checks = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
                             loops = invoker.speaks_loop();
                             gates = invoker.speaks_gate();
                             prompts = invoker.speaks_prompt();
+                            checks = invoker.speaks_check();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1779,7 +1842,7 @@ pub async fn run<I: Invoker>(
                     // it speaks version 3, and `prompt` where it speaks version
                     // 4; **`transfer` only where the models place stands**
                     // (Spec 8.3).
-                    capabilities: Some(capabilities(loops, gates, prompts, offered.is_ok())),
+                    capabilities: Some(capabilities(loops, gates, prompts, checks, offered.is_ok())),
                     no_transfer: offered.err().map(str::to_owned),
                 })
             }
@@ -1845,6 +1908,8 @@ struct ServeOptions {
     boundary_bound: Duration,
     drain_bound: Duration,
     verb_bound: Duration,
+    /// The model's check's own bound (`CHECK_BOUND`).
+    check_bound: Duration,
     stop_grace: Duration,
     slot: Arc<Slot>,
     /// **The one transfer** (Spec 8.3).
@@ -1897,14 +1962,37 @@ struct Ask {
 /// checked against each other when the frame came, a read nothing.
 enum AskKind {
     Verb,
-    InstallLoop { sha256: String, bytes: Vec<u8> },
+    InstallLoop {
+        sha256: String,
+        bytes: Vec<u8>,
+    },
     ReadLoop,
     GateRequest,
-    GateAdopt { sha256: String, bytes: Vec<u8> },
-    InstallPrompt { sha256: String, bytes: Vec<u8> },
+    GateAdopt {
+        sha256: String,
+        bytes: Vec<u8>,
+    },
+    InstallPrompt {
+        sha256: String,
+        bytes: Vec<u8>,
+    },
     ReadPrompt,
     SavePoints,
-    RestoreNamed { save_point: String },
+    RestoreNamed {
+        save_point: String,
+    },
+    /// The model's check, asked in a `verb` frame and sent to the service
+    /// as its own ask, `check_model`.
+    CheckModel,
+}
+
+/// **The bound on an ask** (Spec 7.2): the model's check has its own, one
+/// full read of the base passing a verb's; every other ask takes the verb's.
+fn bound_of(kind: &AskKind, verb_bound: Duration, check_bound: Duration) -> Duration {
+    match kind {
+        AskKind::CheckModel => check_bound,
+        _ => verb_bound,
+    }
 }
 
 /// The line of a `read_loop`, which answers in a `loop` frame of its own.
@@ -1924,6 +2012,9 @@ const READ_PROMPT: &str = "read-prompt";
 const LIST_SAVE_POINTS: &str = "list-save-points";
 /// The line of a `restore_named`, which answers in a `verb` frame.
 const RESTORE: &str = "restore";
+/// The line of the model's check, asked in a `verb` frame and sent to the
+/// service as its own ask, `check_model` (the contract's section 8.13).
+const CHECK_MODEL: &str = "check-model";
 
 impl Ask {
     /// **A `show` asked by the server principal is served during the
@@ -2308,7 +2399,7 @@ async fn relay<I: Invoker>(
                 }
             }
             let agent = opts.agent.clone();
-            let bound = opts.verb_bound;
+            let bound = bound_of(&ask.kind, opts.verb_bound, opts.check_bound);
             let stop = shutdown.clone();
             let invoker = invoker.clone();
             let slot = opts.slot.clone();
@@ -2319,7 +2410,12 @@ async fn relay<I: Invoker>(
                 // only a verb whose run began is waited for.
                 if *stop.borrow() {
                     drop(permit);
-                    return (ask.id, ask.verb.clone(), Invocation::NotStarted(ask.verb));
+                    return (
+                        ask.id,
+                        ask.verb.clone(),
+                        Invocation::NotStarted(ask.verb),
+                        bound,
+                    );
                 }
                 // **The invocation runs to its end in a task of its own,
                 // which holds the slot until then** (Spec 7.2): at the bound
@@ -2369,6 +2465,10 @@ async fn relay<I: Invoker>(
                                 .restore_named(&agent, &save_point, &principal)
                                 .await
                                 .map(Done::Verb),
+                            AskKind::CheckModel => invoker
+                                .check_model(&agent, &principal)
+                                .await
+                                .map(Done::Verb),
                         };
                         *slot.running.lock().unwrap() = None;
                         drop(permit);
@@ -2383,7 +2483,7 @@ async fn relay<I: Invoker>(
                     })),
                     Err(_) => None,
                 };
-                (ask.id, verb, Invocation::Ran(outcome))
+                (ask.id, verb, Invocation::Ran(outcome), bound)
             }));
         }
         // **An ask held behind a process an earlier invocation left running
@@ -2405,8 +2505,8 @@ async fn relay<I: Invoker>(
             // seen; the door is not, so nothing written during the
             // invocation is emitted ahead of its answer.
             tokio::select! {
-                Some((id, verb, outcome)) = in_flight.next() => {
-                    if let Err(why) = conn.send(answer(id, &verb, outcome, opts.verb_bound)).await {
+                Some((id, verb, outcome, bound)) = in_flight.next() => {
+                    if let Err(why) = conn.send(answer(id, &verb, outcome, bound)).await {
                         return Ended::Lost(why);
                     }
                 }
@@ -2422,8 +2522,8 @@ async fn relay<I: Invoker>(
                     // the process it started is waited for until reaped by
                     // the orderly stop after the link closes.
                     let finished = tokio::time::timeout(opts.stop_grace, async {
-                        while let Some((id, verb, outcome)) = in_flight.next().await {
-                            if conn.send(answer(id, &verb, outcome, opts.verb_bound)).await.is_err() {
+                        while let Some((id, verb, outcome, bound)) = in_flight.next().await {
+                            if conn.send(answer(id, &verb, outcome, bound)).await.is_err() {
                                 return;
                             }
                         }
@@ -2913,9 +3013,15 @@ async fn admit(
 /// **The capabilities admin-con's hello states** (Spec 8): `close_show`
 /// always, `transfer` where the models place stands (Spec 8.3), `loop`
 /// where its service speaks the operator contract's version 2 or later,
-/// `gate` where it speaks version 3, and `prompt` where it speaks version 4
-/// (Spec 7.4).
-fn capabilities(loops: bool, gates: bool, prompts: bool, transfer: bool) -> Vec<String> {
+/// `gate` where it speaks version 3, `prompt` where it speaks version 4, and
+/// `check` where it speaks version 5 (Spec 7.4).
+fn capabilities(
+    loops: bool,
+    gates: bool,
+    prompts: bool,
+    checks: bool,
+    transfer: bool,
+) -> Vec<String> {
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
     if transfer {
         names.push(capability::TRANSFER.to_owned());
@@ -2928,6 +3034,9 @@ fn capabilities(loops: bool, gates: bool, prompts: bool, transfer: bool) -> Vec<
     }
     if prompts {
         names.push(capability::PROMPT.to_owned());
+    }
+    if checks {
+        names.push(capability::CHECK.to_owned());
     }
     names
 }
@@ -2970,9 +3079,10 @@ async fn handle(
             // own frame** (Spec 7.4): a `verb` frame naming one is the
             // server's defect, answered and not run, since it would reach the
             // service without the bytes or the answer its frame carries.
-            // **`list-save-points` is asked in a `verb` frame**, carrying
-            // nothing beside its line, and goes to the service as its own
-            // ask; `restore` in a `verb` frame stays the plain verb.
+            // **`list-save-points` and `check-model` are asked in a `verb`
+            // frame**, carrying nothing beside their line, and each goes to
+            // the service as its own ask; `restore` in a `verb` frame stays
+            // the plain verb.
             if [
                 INSTALL_LOOP,
                 READ_LOOP,
@@ -2996,10 +3106,10 @@ async fn handle(
                     .err()
                     .map(Ended::Lost);
             }
-            let kind = if verb == LIST_SAVE_POINTS {
-                AskKind::SavePoints
-            } else {
-                AskKind::Verb
+            let kind = match verb.as_str() {
+                LIST_SAVE_POINTS => AskKind::SavePoints,
+                CHECK_MODEL => AskKind::CheckModel,
+                _ => AskKind::Verb,
             };
             admit(conn, queue, ceiling, agent, id, verb, principal, kind).await
         }
@@ -3237,5 +3347,57 @@ async fn handle(
         }
         Incoming::Refused(reason) => Some(Ended::Refused(reason)),
         Incoming::Lost(why) => Some(Ended::Lost(why)),
+    }
+}
+
+#[cfg(test)]
+mod bound_tests {
+    use super::*;
+
+    /// **The model's check takes its own bound and every other ask the
+    /// verb's** (Spec 7.2; the contract's section 8.13): one full read of
+    /// the base passes a verb's bound, so the check is answered within
+    /// `check_bound_secs`.
+    ///
+    /// Perturbation (measured 2026-12-10): answer the verb's bound for the
+    /// check, and its row is red.
+    #[test]
+    fn the_check_takes_its_own_bound() {
+        let (verb, check) = (Duration::from_secs(960), Duration::from_secs(7200));
+        assert_eq!(bound_of(&AskKind::CheckModel, verb, check), check);
+        for kind in [
+            AskKind::Verb,
+            AskKind::ReadLoop,
+            AskKind::SavePoints,
+            AskKind::RestoreNamed {
+                save_point: "0001-a.save-point".into(),
+            },
+        ] {
+            assert_eq!(bound_of(&kind, verb, check), verb);
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Bound {
+        #[serde(deserialize_with = "check_seconds")]
+        b: Duration,
+    }
+
+    /// **`check_bound_secs` is a whole number of seconds from one to a
+    /// day** (Spec 7.2), two hours where the file names none.
+    ///
+    /// Perturbation (measured 2026-12-10): drop the check against
+    /// `CHECK_BOUND_MAX`, and a bound of a day and a second is taken.
+    #[test]
+    fn the_checks_bound_is_one_second_to_a_day() {
+        assert_eq!(CHECK_BOUND, Duration::from_secs(7200));
+        assert_eq!(default_check_bound(), CHECK_BOUND);
+        let parsed = |text: &str| toml::from_str::<Bound>(text).map(|b| b.b);
+        assert_eq!(parsed("b = 1").unwrap(), Duration::from_secs(1));
+        assert_eq!(parsed("b = 86400").unwrap(), CHECK_BOUND_MAX);
+        for refused in ["b = 0", "b = 86401", "b = -1"] {
+            assert!(parsed(refused).is_err(), "{refused}");
+        }
+        assert!(MEMBERS.contains(&"check_bound_secs"));
     }
 }

@@ -44,6 +44,9 @@ pub(crate) struct Rig {
     /// **Confirm's transfer**, a stand-in answering at once unless a test
     /// sets it otherwise, over the rig's listener where it has one.
     pub(crate) transfers: Arc<crate::confirm_transfer_tests::Stand>,
+    /// **The model's check**, a stand-in answering `model_checked` at once
+    /// unless a test sets it otherwise.
+    pub(crate) checks: Arc<crate::confirm_check_tests::CheckStand>,
 }
 
 impl Drop for Rig {
@@ -175,6 +178,7 @@ pub(crate) async fn rig_tuned(
         &fresh.store,
         enrollment.as_ref().map(|(listener, _)| listener.clone()),
     );
+    let checks = crate::confirm_check_tests::CheckStand::new();
     let surface = gate::guard(
         crate::surfaces::script_policy(routes(Seams {
             policy: policy.clone(),
@@ -191,6 +195,8 @@ pub(crate) async fn rig_tuned(
                 }
             }),
             transfers: transfers.clone(),
+            checks: checks.clone(),
+            checking: crate::link::checks::Checking::new(),
         }))
         .with_state(fresh.store.clone()),
         policy,
@@ -203,6 +209,7 @@ pub(crate) async fn rig_tuned(
         puller,
         enrollment,
         transfers,
+        checks,
     })
 }
 

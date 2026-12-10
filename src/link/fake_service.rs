@@ -27,8 +27,8 @@
 //!   `relay_unreachable`) or as one whose window passed (admitting the next);
 //! - on a log connection, send scripted messages, `log_behind`, or close, the
 //!   newest log connection replacing the older;
-//! - speak version 4 (the prompt and a previous state, section 8.12),
-//!   version 3 (gate-con's enrollment, section 8.11), version 2 (the loop
+//! - speak version 5 (the model's check at pairing, section 8.13), version
+//!   4 (the prompt and a previous state, section 8.12), version 3 (gate-con's enrollment, section 8.11), version 2 (the loop
 //!   in and out, section 8.9) or version 1 alone, refusing a later opening
 //!   `version_unknown` with the versions it speaks;
 //! - at version 2, take an `install_loop` and its bytes within its wait,
@@ -49,7 +49,12 @@
 //!   and its bytes, `none`, `unkept` or `unknown` as it holds, or with raw
 //!   bytes a test scripts; answer `save_points` with the listing it holds;
 //!   and take a `restore_named`, recording the name, naming a listed and
-//!   loadable save point (`restore_named`) or refusing `restore_unnamed`.
+//!   loadable save point (`restore_named`) or refusing `restore_unnamed`;
+//! - at version 5, take a `check_model`, counting it, and answer it with
+//!   `started` and a configured object, `model_checked` or a refusal such as
+//!   `model_mismatch` or `model_unread`, at its configured exit, or refuse
+//!   it `not_granted` or `busy` as any verb (WeaverAgent #750, merged, main
+//!   `29021b0f`).
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -121,6 +126,9 @@ pub(crate) enum Act {
     /// A save point named for the next load: what an unscripted
     /// `restore_named` answers.
     RestoreNamed { save_point: String },
+    /// The model's check: the configured exit and object
+    /// ([`State::check`]). What an unscripted `check-model` answers.
+    CheckModel,
     /// Gate-con's key and request made, as `gate-request` makes them: what
     /// an unscripted `gate-request` answers.
     GateRequest,
@@ -268,8 +276,9 @@ pub(crate) struct State {
     pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
-    /// The highest version the fake speaks: 3, 2 for a service of the loop
-    /// and no enrollment, or 1 for one of the eight verbs alone.
+    /// The highest version the fake speaks: 5 by default, 4 for a service
+    /// with no model's check, 3 for one with no prompt, 2 for a service of
+    /// the loop and no enrollment, or 1 for one of the eight verbs alone.
     pub(crate) speaks: u64,
     /// Every version an opening asked, in order, refused or not.
     pub(crate) asked: Vec<u64>,
@@ -288,7 +297,17 @@ pub(crate) struct State {
     pub(crate) save_points: serde_json::Value,
     /// Every save point a `restore_named` named, in order.
     pub(crate) restores: Vec<String>,
+    /// **What a `check_model` answers** (section 8.13): the root program's
+    /// exit and its object. By default exit 0 and `model_checked` naming
+    /// `bf16`, one file and [`FAKE_ARTIFACT`].
+    pub(crate) check: (i32, serde_json::Value),
+    /// How many `check_model` asks the fake took.
+    pub(crate) checks: u64,
 }
+
+/// The artifact the fake's default `model_checked` names.
+pub(crate) const FAKE_ARTIFACT: &str =
+    "models--fake--base/snapshots/0123456789abcdef0123456789abcdef01234567/base.gguf";
 
 /// **The prompt the fake holds for the next load** (section 8.12).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,7 +385,7 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 4,
+            speaks: 5,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
@@ -377,6 +396,16 @@ impl FakeService {
             prompts: Vec::new(),
             save_points: serde_json::json!({"kind": "save_points", "lines": []}),
             restores: Vec::new(),
+            check: (
+                0,
+                serde_json::json!({
+                    "kind": "model_checked",
+                    "file_type": "bf16",
+                    "files": 1,
+                    "artifact": FAKE_ARTIFACT,
+                }),
+            ),
+            checks: 0,
         }));
         let listener = UnixListener::bind(&socket).unwrap();
         let shared = state.clone();
@@ -1030,6 +1059,28 @@ async fn control(
                     .await;
                 });
             }
+            "check_model" if version >= 5 => {
+                let Some(principal) = body.get("principal").and_then(principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                state.lock().unwrap().checks += 1;
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        "check-model".into(),
+                        principal,
+                        Act::CheckModel,
+                    )
+                    .await;
+                });
+            }
             "loop" if version >= 2 => {
                 let Some(principal) = body.get("principal").and_then(principal) else {
                     say(&writer, &malformed()).await;
@@ -1469,6 +1520,17 @@ async fn run(
                     ),
                     None => (1, serde_json::json!({"kind": "restore_unnamed"})),
                 };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::CheckModel => {
+                let (exit_code, answer) = s.check.clone();
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),

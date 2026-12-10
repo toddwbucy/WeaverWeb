@@ -2,6 +2,8 @@
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
+//! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
+//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-its-page-saying-so-and-every-tuple-written-from-migration-0065-names-one-of-the-list
 //!
 //! **The confirm page and Confirm** (Spec 6.2), a child of the setup pages'
 //! module. `GET /setup/{setup}/confirm` draws every member of the
@@ -53,7 +55,7 @@ use super::{
     Frame, MALFORMED_SETUP, Page, Seams, declaration_read, declaration_state, frame, landed, when,
 };
 use crate::box_report::{BoxMembers, BoxReports, gib};
-use crate::link::listener::{TransferAskError, TransferOffer};
+use crate::link::listener::{TransferAskError, TransferOffer, VerbError};
 use crate::link::transfers::{TransferAsk, TransferEnd};
 use crate::store::Store;
 use crate::store::admin::Refusal;
@@ -72,7 +74,28 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
     let page_seams = seams.clone();
     let confirm_seams = seams.clone();
     let transfer_seams = seams.clone();
+    let check_seams = seams.clone();
+    let check_fragment_seams = seams.clone();
     Router::new()
+        .route(
+            "/setup/{setup}/confirm/check",
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
+                    let seams = check_fragment_seams.clone();
+                    async move { check_fragment(store, &seams, headers, &setup).await }
+                },
+            )
+            .post(
+                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
+                    let seams = check_seams.clone();
+                    async move {
+                        let answer = check(store.clone(), &seams, headers.clone(), &setup).await;
+                        let here = Here::Setup(Page::Confirm);
+                        on_the_page(store, &seams, headers, &setup, here, answer).await
+                    }
+                },
+            ),
+        )
         .route(
             "/setup/{setup}/confirm/transfer",
             get(
@@ -302,6 +325,14 @@ fn adapter_view(m: &Members) -> Vec<MemberView> {
     ]
 }
 
+/// The base's file type's pane's title.
+const FILE_TYPE: &str = "The base's file type";
+
+/// **What a tuple confirmed before the precision was declared says** in
+/// the file type's place (Spec 6.2; the operator's ruling of 2026-12-10,
+/// Q4): it holds none and never will, since a tuple never changes.
+pub(crate) const EARLIER: &str = "none: this tuple was confirmed before the precision was declared, so the agent's declaration names no file type; a new setup confirms the agent with its precision";
+
 /// **Every member of the tuple as a pane**, in the Spec's order.
 fn members_view(m: &Members) -> Vec<MemberView> {
     let one = |label: &str, value: String| vec![(label.to_owned(), value)];
@@ -321,6 +352,21 @@ fn members_view(m: &Members) -> Vec<MemberView> {
             "the console's hash of the decoder's cached parts",
             &m.base_blake3,
             |b| one("BLAKE3", b.clone()),
+        ),
+        member(
+            FILE_TYPE,
+            "the verified pull's own header",
+            "the console's read of the decoder's cached header",
+            &m.file_type,
+            |t| {
+                vec![
+                    ("File type".to_owned(), t.word().to_owned()),
+                    (
+                        "llama.cpp's file type".to_owned(),
+                        format!("{} ({})", t.llama(), crate::gguf::precision(t.llama())),
+                    ),
+                ]
+            },
         ),
         member(
             "The context length",
@@ -432,6 +478,8 @@ struct ConfirmPage {
     /// Whether the agent's admin-con takes the transfer, in words, where
     /// it does not.
     offer: Option<String>,
+    /// **Check the model**, once the setup is confirmed (Spec 6.2).
+    check: Option<CheckView>,
 }
 
 /// **The setup's latest transfer as the pane draws it** (Spec 6.2, step
@@ -576,18 +624,18 @@ async fn transfer_fragment(
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     };
-    // **A confirmed setup leads straight to its agent's Loop page** (Spec
-    // 6.2, 6.3; the operator's second walk of 2026-12-03: "we just didnt go
-    // strait to the loop page, I had to click a sperate link"), for a
-    // person holding a role on the agent, as the confirming admin does; an
-    // admin holding none goes to the build page, since the Loop page would
-    // answer them 404.
+    // **A confirmed setup draws Check the model in Confirm's own pane**
+    // (Spec 6.2; the operator's ruling of 2026-12-10, Q2), so the page is
+    // drawn again where the step stands, and no separate link is clicked to
+    // reach it (the operator's second walk of 2026-12-03: "we just didnt go
+    // strait to the loop page, I had to click a sperate link"); the check
+    // once passed leads straight to the agent's Loop page.
     if setup.state == "confirmed" {
-        let next = match super::loop_href_for(&store, &session.person_id, &setup).await {
-            Ok(href) => href.unwrap_or_else(|| format!("/setup/{setup_id}/build")),
-            Err(e) => return fault(e),
-        };
-        return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
+        return (
+            StatusCode::OK,
+            [("HX-Redirect", format!("/setup/{setup_id}/confirm"))],
+        )
+            .into_response();
     }
     let transfer = match transfer_view(&store, seams.transfers.as_ref(), &setup).await {
         Ok(transfer) => transfer,
@@ -619,16 +667,19 @@ pub(super) async fn page(
         Err(e) => return fault(e),
     };
     // A confirmed setup is drawn from its tuple's row alone.
+    let mut earlier = false;
     let (members, confirmed) = if setup.state == "confirmed" {
         match store.deployment_tuple(setup_id).await {
             Ok(Some(c)) => {
                 let t = c.tuple;
+                earlier = t.file_type.is_none();
                 (
                     Members {
                         decoder: Ok(t.decoder),
                         adapter: Ok(t.adapter.as_ref().map(|a| a.model.clone())),
                         adapter_scale: Ok(t.adapter.as_ref().map(|a| a.scale)),
                         base_blake3: Ok(t.base_blake3),
+                        file_type: t.file_type.ok_or_else(|| EARLIER.to_owned()),
                         context_length: Ok(t.context_length),
                         max_tokens_per_turn: t.max_tokens_per_turn,
                         turn_context: Ok(t.turn_context),
@@ -656,11 +707,21 @@ pub(super) async fn page(
             Err(e) => return fault(e),
         }
     };
-    let unread = match members.clone().tuple() {
-        Ok(_) => Vec::new(),
-        Err(unread) => unread,
+    // A confirmed setup's tuple stands, so nothing on its page is unread.
+    let unread = match (&confirmed, members.clone().tuple()) {
+        (Some(_), _) | (None, Ok(_)) => Vec::new(),
+        (None, Err(unread)) => unread,
     };
     let mut members_shown = members_view(&members);
+    // **A tuple confirmed before the precision was declared says so** in
+    // the file type's place (Spec 6.2, rule B): it is no member unread.
+    if earlier {
+        for m in members_shown.iter_mut().filter(|m| m.title == FILE_TYPE) {
+            m.why = None;
+            m.source = "the tuple, confirmed before the precision was declared";
+            m.rows = vec![("File type".to_owned(), EARLIER.to_owned())];
+        }
+    }
     // **The machine's kind is changed from here, after pairing** (the
     // Planner's ruling of 2026-11-24 on the review): one step to the Pair
     // page, whose checkbox writes it and whose loopback warnings read it.
@@ -697,6 +758,13 @@ pub(super) async fn page(
         Ok(open) => open,
         Err(e) => return fault(e),
     };
+    let check = match &confirmed {
+        Some(c) => match check_view(&store, seams, &session.person_id, &setup, &c.tuple_id).await {
+            Ok(check) => Some(check),
+            Err(e) => return fault(e),
+        },
+        None => None,
+    };
     let rendered = ConfirmPage {
         here: "declarations",
         who: session.name.clone(),
@@ -710,6 +778,7 @@ pub(super) async fn page(
         transfer_running: transfer.as_ref().is_some_and(|t| t.running),
         transfer,
         offer,
+        check,
     }
     .render();
     match rendered {
@@ -1014,5 +1083,397 @@ mod tests {
         ] {
             assert!(confirm_ask(&refused).is_err(), "{refused:?}");
         }
+    }
+}
+
+// ---- Check the model ----
+
+/// **Check the model, as Confirm's pane draws it once the setup is
+/// confirmed** (Spec 6.2; the operator's ruling of 2026-12-10, Q2): the
+/// check running, or its latest outcome, or none yet, and the form where
+/// it may be asked.
+struct CheckView {
+    setup_id: String,
+    /// When the running check was posted, where one runs; the fragment
+    /// polls while it does.
+    running: Option<String>,
+    /// The tuple's latest check, where one was kept.
+    latest: Option<CheckRow>,
+    /// Whether the latest check passed: the form is then not offered.
+    passed: bool,
+    /// Why the form is not offered, where it is not: the admin link down,
+    /// or a service that takes no check.
+    held: Option<String>,
+    /// The agent's Loop page, where the check passed and the person holds a
+    /// role there.
+    loop_href: Option<String>,
+    /// The agent's latest confirmed setup, where it is not this one: the
+    /// box holds that setup's declaration and the load's gate reads its
+    /// tuple, so this pane offers no check and warns of no hold
+    /// (CodeRabbit on #400).
+    superseded: Option<String>,
+}
+
+/// **A kept check's outcome in words** (Spec 6.2, step 4).
+struct CheckRow {
+    passed: bool,
+    headline: String,
+    rows: Vec<(String, String)>,
+    answered: String,
+}
+
+impl CheckRow {
+    fn of(check: &crate::store::model_check::ModelCheck) -> Self {
+        use crate::store::model_check::CheckOutcome;
+        let (passed, headline, rows) = match &check.outcome {
+            CheckOutcome::Checked {
+                file_type,
+                files,
+                artifact,
+            } => (
+                check.passed(),
+                format!(
+                    "model_checked: the base on the box is the declared one, at {}",
+                    file_type.word()
+                ),
+                vec![
+                    ("File type".to_owned(), file_type.word().to_owned()),
+                    ("Files read".to_owned(), files.to_string()),
+                    ("Artifact".to_owned(), artifact.clone()),
+                ],
+            ),
+            CheckOutcome::Mismatch {
+                check: which,
+                declared,
+                found,
+                path,
+            } => (
+                false,
+                format!(
+                    "model_mismatch: the {} on the box is not the declared one",
+                    if which == "file-type" {
+                        "file type"
+                    } else {
+                        "base's SHA-256"
+                    }
+                ),
+                vec![
+                    ("Check".to_owned(), which.clone()),
+                    ("Declared".to_owned(), declared.clone()),
+                    ("Found".to_owned(), found.clone()),
+                    ("Path".to_owned(), path.clone()),
+                ],
+            ),
+            CheckOutcome::Unread { path, reason } => (
+                false,
+                "model_unread: the check could not read the base".to_owned(),
+                vec![
+                    ("Path".to_owned(), path.clone()),
+                    ("Reason".to_owned(), reason.clone()),
+                ],
+            ),
+            CheckOutcome::Refused(words) => (false, format!("refused: {words}"), Vec::new()),
+            CheckOutcome::Fault(words) => (false, format!("a fault: {words}"), Vec::new()),
+            CheckOutcome::Unknown(words) => (
+                false,
+                format!("its outcome is unknown: {words}"),
+                Vec::new(),
+            ),
+        };
+        CheckRow {
+            passed,
+            headline,
+            rows,
+            answered: when(check.answered_at),
+        }
+    }
+}
+
+/// The check's view of a confirmed setup, for `person`.
+async fn check_view(
+    store: &Store,
+    seams: &Seams,
+    person: &str,
+    setup: &crate::store::setup::Setup,
+    tuple_id: &str,
+) -> anyhow::Result<CheckView> {
+    // **Whether a check runs is read before its latest row** (CodeRabbit
+    // on #400): a check that lands between the two reads is then drawn
+    // running, and the next poll draws its row, never neither.
+    let running = seams.checking.running(tuple_id).map(when);
+    let latest = store.latest_model_check(tuple_id).await?;
+    let agent = setup
+        .paired
+        .as_ref()
+        .and_then(|(agent, _)| agent.parse::<AgentId>().ok());
+    let held = match agent.as_ref().map(|a| seams.checks.takes(a)) {
+        None => Some("the setup names no paired agent".to_owned()),
+        Some(None) => Some(
+            "The agent's admin link is down: the check is asked of its admin-con once it is connected."
+                .to_owned(),
+        ),
+        Some(Some(false)) => Some(
+            "The agent's admin service speaks an earlier version of the operator contract, which has no model check: update the appliance, then check the model.".to_owned(),
+        ),
+        Some(Some(true)) => None,
+    };
+    let superseded = match agent.as_ref() {
+        Some(agent) => match store.agent_tuple(agent.as_str()).await? {
+            Some((latest, later)) if latest != tuple_id => Some(later),
+            _ => None,
+        },
+        None => None,
+    };
+    let passed = latest.as_ref().is_some_and(|c| c.passed());
+    let loop_href = if passed {
+        super::loop_href_for(store, person, setup).await?
+    } else {
+        None
+    };
+    Ok(CheckView {
+        setup_id: setup.setup_id.clone(),
+        running,
+        latest: latest.as_ref().map(CheckRow::of),
+        passed,
+        held,
+        loop_href,
+        superseded,
+    })
+}
+
+#[derive(Template)]
+#[template(path = "setup_confirm_check.html")]
+struct CheckFragment {
+    check: CheckView,
+}
+
+/// **How many times a check's row is written** before its failure is
+/// logged and the place given up, and the first pause between tries,
+/// doubled after each: 1, 2, 4 and 8 seconds, 15 in all.
+const KEEP_TRIES: u32 = 5;
+const KEEP_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// **Check the model, asked** (Spec 6.2, step 1): the person's own
+/// `check-model` through the held ask, once the setup is confirmed. The
+/// tuple's place is taken first, so a second post while one runs is refused
+/// with nothing asked; the answer is awaited in a task the request cannot
+/// cut, which keeps its row and then gives the place up. The post answers
+/// at once, to the Confirm page, whose pane draws the check running.
+async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) -> Response {
+    if !is_setup_id(setup_id) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    let (session, setup) = match declaration_read(&store, seams, &headers, setup_id).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    if setup.state != "confirmed" {
+        return (
+            StatusCode::CONFLICT,
+            "the model is checked once the setup is confirmed: Confirm first",
+        )
+            .into_response();
+    }
+    let tuple_id = match store.deployment_tuple(setup_id).await {
+        Ok(Some(c)) => c.tuple_id,
+        Ok(None) => {
+            return fault(anyhow::anyhow!(
+                "the setup {setup_id} is confirmed and holds no tuple"
+            ));
+        }
+        Err(e) => return fault(e),
+    };
+    let Some(agent) = setup
+        .paired
+        .as_ref()
+        .and_then(|(agent, _)| agent.parse::<AgentId>().ok())
+    else {
+        return fault(anyhow::anyhow!(
+            "the setup {setup_id} names no paired agent"
+        ));
+    };
+    // **A check is of the agent's tuple alone** (CodeRabbit on #400): it
+    // reads the declaration the box holds now, which the agent's latest
+    // confirmed setup laid, so a superseded setup's page asks nothing, as
+    // the load's gate reads the latest tuple alone.
+    match store.agent_tuple(agent.as_str()).await {
+        Ok(Some((latest, _))) if latest == tuple_id => {}
+        Ok(_) => {
+            return (
+                StatusCode::CONFLICT,
+                "a later setup of this agent is confirmed, so its declaration on the box is that setup's: check the model from its Confirm page",
+            )
+                .into_response();
+        }
+        Err(e) => return fault(e),
+    }
+    let Some(place) = seams.checking.start(&tuple_id) else {
+        return (
+            StatusCode::CONFLICT,
+            "a check of this tuple runs: its outcome is drawn here when it lands",
+        )
+            .into_response();
+    };
+    let asker = crate::link::listener::Asker {
+        session_id: session.session_id,
+        person_id: session.person_id.clone(),
+    };
+    // **The ask and its answer's keeping are one task a dropped request
+    // cannot cut** (Spec 2.13; CodeRabbit on #400): the request waits for
+    // the ask's enqueue alone, and a client gone before it is answered
+    // still has its check's row kept and the place given up.
+    let (enqueued, admitted) = tokio::sync::oneshot::channel();
+    let checks = seams.checks.clone();
+    let person = session.person_id.clone();
+    tokio::spawn(async move {
+        let asked = match checks.ask(asker, agent.clone()).await {
+            Ok(asked) => asked,
+            Err(refusal) => {
+                drop(place);
+                let _ = enqueued.send(Err(refusal));
+                return;
+            }
+        };
+        let _ = enqueued.send(Ok(()));
+        let (first, at) = (asked.first, asked.at);
+        let answer = asked.answer.await;
+        let (exit, outcome) = crate::store::model_check::CheckOutcome::of(&answer);
+        // **The row's write is tried again** (CodeRabbit on #400): it is
+        // keyed by the ask's first record, so a write that landed is never
+        // written twice, and a store that comes back within the tries keeps
+        // the answer rather than leaving an older row standing. The place
+        // is held through them, so the pane draws the check running.
+        let mut tries = 0u32;
+        loop {
+            match store
+                .keep_model_check(
+                    &first,
+                    &tuple_id,
+                    agent.as_str(),
+                    &person,
+                    at,
+                    exit,
+                    &outcome,
+                )
+                .await
+            {
+                Ok(()) => break,
+                Err(e) if tries + 1 < KEEP_TRIES => {
+                    tries += 1;
+                    tracing::warn!(
+                        "{agent}: the check {first} answered and its row was not kept, try {tries}: {e:#}"
+                    );
+                    tokio::time::sleep(KEEP_PAUSE * 2u32.pow(tries - 1)).await;
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "{agent}: the check {first} answered and its row was not kept after {KEEP_TRIES} tries: {e:#}"
+                    );
+                    break;
+                }
+            }
+        }
+        drop(place);
+    });
+    match admitted.await {
+        Ok(Ok(())) => {}
+        Ok(Err(refusal)) => {
+            return match refusal {
+                // **Shed before anything was sent** (CodeRabbit on #400):
+                // the server holds as many asks as it takes, or the
+                // person's share of them, as a verb's post answers it.
+                VerbError::Shed => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("the check was not asked: {refusal}; ask it again shortly"),
+                )
+                    .into_response(),
+                refusal => match crate::surfaces::reading::refusal_status(&refusal) {
+                    StatusCode::NOT_FOUND => (
+                        StatusCode::FORBIDDEN,
+                        "you hold no role on the agent, so the check was not asked",
+                    )
+                        .into_response(),
+                    StatusCode::INTERNAL_SERVER_ERROR => fault(anyhow::Error::new(refusal)),
+                    status => {
+                        (status, format!("the check was not asked: {refusal}")).into_response()
+                    }
+                },
+            };
+        }
+        Err(_) => return fault(anyhow::anyhow!("the check's task ended before its ask")),
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(
+            axum::http::header::LOCATION,
+            format!("/setup/{setup_id}/confirm"),
+        )],
+    )
+        .into_response()
+}
+
+/// **The check's fragment, re-fetched every 3 s while it runs** (Spec 6.2,
+/// step 2): the check running, 200, which keeps the poll; once it passed,
+/// straight to the agent's Loop page; otherwise its outcome, answered 286,
+/// which stops the poll.
+async fn check_fragment(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+) -> Response {
+    if !is_setup_id(setup_id) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    // **Read without refreshing the session's last use**, as the
+    // transfer's fragment is: a poll is not the person's use.
+    let session =
+        match crate::surfaces::gate::session_in_background(&store, &seams.policy, &headers).await {
+            Ok(Some(session)) => session,
+            Ok(None) => return crate::surfaces::record::NoSession.into_response(),
+            Err(e) => return fault(e),
+        };
+    match store.is_admin(&session.person_id).await {
+        Ok(true) => {}
+        Ok(false) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
+        Err(e) => return fault(e),
+    }
+    let setup = match store.setup(setup_id).await {
+        Ok(Some(setup)) => setup,
+        Ok(None) => return refused(&Refusal::NoSuchSetup),
+        Err(e) => return fault(e),
+    };
+    let tuple_id = match store.deployment_tuple(setup_id).await {
+        Ok(Some(c)) => c.tuple_id,
+        Ok(None) => {
+            return (StatusCode::CONFLICT, "the setup is not confirmed").into_response();
+        }
+        Err(e) => return fault(e),
+    };
+    let check = match check_view(&store, seams, &session.person_id, &setup, &tuple_id).await {
+        Ok(check) => check,
+        Err(e) => return fault(e),
+    };
+    // **A check passed leads on** (Spec 6.2): to the agent's Loop page for
+    // a person holding a role on it, else to the build page, since the
+    // Loop page answers such a person 404 (CodeRabbit on #400). **A
+    // superseded setup leads nowhere** though its own check passed: its
+    // pane names the later setup's Confirm page, whose check the gate
+    // reads (CodeRabbit on #400).
+    if check.running.is_none() && check.passed && check.superseded.is_none() {
+        let next = check
+            .loop_href
+            .clone()
+            .unwrap_or_else(|| format!("/setup/{setup_id}/build"));
+        return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
+    }
+    let status = if check.running.is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::from_u16(super::models::POLL_STOPS).expect("286 is a status")
+    };
+    match (CheckFragment { check }).render() {
+        Ok(html) => (status, Html(html)).into_response(),
+        Err(e) => fault(e),
     }
 }

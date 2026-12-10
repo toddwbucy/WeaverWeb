@@ -26,6 +26,7 @@ pub mod admin_service;
 pub mod authority;
 pub mod box_commands;
 pub mod box_line;
+pub mod checks;
 pub mod client;
 pub(crate) mod dir_at;
 #[cfg(test)]
@@ -82,6 +83,8 @@ mod prompt_asks_tests;
 mod run_end_tests;
 #[cfg(test)]
 mod server_asks_tests;
+#[cfg(test)]
+mod service_check_tests;
 #[cfg(test)]
 mod service_invoker_tests;
 #[cfg(test)]

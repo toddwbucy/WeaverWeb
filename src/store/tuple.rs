@@ -3,6 +3,9 @@
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
 //! conforms: web-a-tuples-adapter-members-are-all-present-or-all-absent
 //! conforms: web-the-person-who-confirms-an-agent-holds-operator-on-it
+//! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
+//! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
+//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-its-page-saying-so-and-every-tuple-written-from-migration-0065-names-one-of-the-list
 //!
 //! **The deployment tuple** (Spec 6.2, migration `0029`): every member the
 //! box is laid from, each read from its source, and Confirm, which writes
@@ -24,6 +27,7 @@ use crate::hugging_face::cache::snapshot_path;
 use crate::store::Store;
 use crate::store::admin::{Refusal, grant_authorized};
 use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::base_identity::KeptFileType;
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity;
 use crate::store::setup::MAX_TOKENS_PER_TURN;
@@ -37,6 +41,57 @@ pub struct Part {
     pub blob: String,
     pub sha256: String,
     pub bytes: i64,
+}
+
+/// **The base's file type, of the closed list the serving decode binding
+/// admits** (Spec 6.2; WeaverAgent #750, `weaver-types-Spec`'s
+/// `FileType`): llama.cpp's file types 32, 1 and 7.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileType {
+    #[serde(rename = "bf16")]
+    Bf16,
+    #[serde(rename = "f16")]
+    F16,
+    #[serde(rename = "q8_0")]
+    Q8_0,
+}
+
+impl FileType {
+    /// Every member, in the order the list is named.
+    pub const ALL: [FileType; 3] = [FileType::Bf16, FileType::F16, FileType::Q8_0];
+
+    /// The member a header's `general.file_type` names, where it is one.
+    pub fn of_llama(file_type: u64) -> Option<FileType> {
+        FileType::ALL.into_iter().find(|t| t.llama() == file_type)
+    }
+
+    /// llama.cpp's number for it.
+    pub fn llama(self) -> u64 {
+        match self {
+            FileType::Bf16 => 32,
+            FileType::F16 => 1,
+            FileType::Q8_0 => 7,
+        }
+    }
+
+    /// Its word, as the declaration and the tuple's column spell it.
+    pub fn word(self) -> &'static str {
+        match self {
+            FileType::Bf16 => "bf16",
+            FileType::F16 => "f16",
+            FileType::Q8_0 => "q8_0",
+        }
+    }
+
+    /// The member a word names, where it is one.
+    pub fn parse(word: &str) -> Option<FileType> {
+        FileType::ALL.into_iter().find(|t| t.word() == word)
+    }
+
+    /// The list in words, for a refusal: "bf16, f16 and q8_0".
+    pub fn list() -> String {
+        "bf16, f16 and q8_0".to_owned()
+    }
 }
 
 /// **A model as the tuple names it**: its repository, commit and choice,
@@ -66,6 +121,10 @@ pub struct Tuple {
     /// base alone (the operator's ruling of 2026-11-18).
     pub adapter: Option<Adapter>,
     pub base_blake3: String,
+    /// **The base's file type**, read from the verified pull's own header
+    /// (Spec 6.2, migration `0065`); `None` on a tuple confirmed before the
+    /// precision was declared, and on such a tuple alone.
+    pub file_type: Option<FileType>,
     pub context_length: i64,
     /// The box's max-tokens-per-turn the context length was bounded by.
     pub max_tokens_per_turn: i64,
@@ -87,11 +146,16 @@ pub struct Confirmed {
 }
 
 /// **The members the box is laid from** (Spec 6.2): the decoder's artifact
-/// (its first part), the devices, the context length and the turn context,
-/// and the adapter's where the tuple holds one.
+/// (its first part), each of its parts' SHA-256 in split order, its file
+/// type, the devices, the context length and the turn context, and the
+/// adapter's where the tuple holds one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Laying {
     pub decoder_artifact: String,
+    /// Each part's SHA-256 in split order, one for a model of one part.
+    pub decoder_sha256: Vec<String>,
+    /// `None` on a tuple confirmed before the precision was declared.
+    pub file_type: Option<FileType>,
     pub adapter: Option<LayingAdapter>,
     pub devices: Vec<i32>,
     pub context_length: i64,
@@ -119,6 +183,9 @@ pub struct Members {
     /// Its scale likewise.
     pub adapter_scale: Result<Option<f64>, String>,
     pub base_blake3: Result<String, String>,
+    /// The base's file type, of the closed list, or why not: owed, refused
+    /// by its header, or another type (Spec 6.2).
+    pub file_type: Result<FileType, String>,
     pub context_length: Result<i64, String>,
     /// The box's max-tokens-per-turn, the context length's floor.
     pub max_tokens_per_turn: i64,
@@ -137,6 +204,7 @@ impl Members {
             self.adapter.as_ref().err(),
             self.adapter_scale.as_ref().err(),
             self.base_blake3.as_ref().err(),
+            self.file_type.as_ref().err(),
             self.context_length.as_ref().err(),
             self.turn_context.as_ref().err(),
             self.devices.as_ref().err(),
@@ -152,6 +220,7 @@ impl Members {
                 adapter: Ok(adapter),
                 adapter_scale: Ok(scale),
                 base_blake3: Ok(base_blake3),
+                file_type: Ok(file_type),
                 context_length: Ok(context_length),
                 max_tokens_per_turn,
                 turn_context: Ok(turn_context),
@@ -168,6 +237,7 @@ impl Members {
                     decoder,
                     adapter,
                     base_blake3,
+                    file_type: Some(file_type),
                     context_length,
                     max_tokens_per_turn,
                     turn_context,
@@ -360,6 +430,38 @@ async fn members_on(
             })
         }
     };
+    // **The base's file type, of the closed list** (Spec 6.2): read from the
+    // verified pull's own header and kept (migration `0065`); another type
+    // is refused here, naming it and the list, so Confirm writes nothing.
+    let file_type = match &decoder_row {
+        None => Err("no decoder is picked".to_owned()),
+        Some(row) => match crate::store::base_identity::base_file_type_on(
+            conn,
+            &row.repository,
+            &row.commit,
+            &row.choice,
+        )
+        .await?
+        {
+            None if row.pull_state == "verified" => {
+                Err("the base's file type is owed, and its read runs".to_owned())
+            }
+            None => Err(format!(
+                "the base's file type waits on the decoder's pull, which is {}",
+                row.pull_state
+            )),
+            Some(KeptFileType::Refused(why)) => {
+                Err(format!("the base's file type was not read: {why}"))
+            }
+            Some(KeptFileType::Read(n)) => FileType::of_llama(n).ok_or_else(|| {
+                format!(
+                    "the base's file type is {} (file type {n}), which the serving decode binding does not admit: it admits {}",
+                    crate::gguf::precision(n),
+                    FileType::list()
+                )
+            }),
+        },
+    };
     let maximum = decoder_row.as_ref().map(|row| {
         serde_json::from_value::<Header>(row.header.clone())
             .ok()
@@ -400,6 +502,7 @@ async fn members_on(
         adapter,
         adapter_scale,
         base_blake3,
+        file_type,
         context_length,
         max_tokens_per_turn: MAX_TOKENS_PER_TURN,
         turn_context,
@@ -507,8 +610,8 @@ impl Store {
              decoder_pull, decoder_repository, decoder_commit, decoder_choice, decoder_parts, \
              adapter_pull, adapter_repository, adapter_commit, adapter_choice, adapter_parts, \
              adapter_scale, base_blake3, context_length, max_tokens_per_turn, turn_context, \
-             virtual_machine, devices, box_members) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, \
-             $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
+             virtual_machine, devices, box_members, decoder_file_type) VALUES ($1, $2, $3, $4, \
+             $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
         )
         .bind(tuple_id)
         .bind(setup_id)
@@ -531,6 +634,7 @@ impl Store {
         .bind(tuple.virtual_machine)
         .bind(&tuple.devices)
         .bind(serde_json::to_value(&tuple.box_members)?)
+        .bind(tuple.file_type.map(FileType::word))
         .execute(&mut *tx)
         .await?;
         // **The confirming person holds `operator` on the paired agent**
@@ -596,6 +700,12 @@ impl Store {
                 decoder: model("decoder")?,
                 adapter,
                 base_blake3: r.get("base_blake3"),
+                file_type: match r.try_get::<Option<String>, _>("decoder_file_type")? {
+                    None => None,
+                    Some(word) => Some(FileType::parse(&word).ok_or_else(|| {
+                        anyhow::anyhow!("the tuple's file type {word:?} is not of the list")
+                    })?),
+                },
                 context_length: r.get("context_length"),
                 max_tokens_per_turn: r.get("max_tokens_per_turn"),
                 turn_context: r.get("turn_context"),
@@ -698,10 +808,68 @@ impl Laying {
         };
         Ok(Laying {
             decoder_artifact: decoder.path.clone(),
+            decoder_sha256: t.decoder.parts.iter().map(|p| p.sha256.clone()).collect(),
+            file_type: t.file_type,
             adapter,
             devices: t.devices.clone(),
             context_length: t.context_length,
             turn_context: t.turn_context.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod file_type_tests {
+    use super::FileType;
+    use crate::link::frames::Digests;
+
+    /// **The closed list is #750's three, by llama.cpp's numbers and by
+    /// their words** (Spec 6.2; WeaverAgent #750, `weaver-types-Spec`'s
+    /// `FileType`): `bf16` is 32, `f16` 1 and `q8_0` 7; every other number
+    /// is no member, Q4_K_M's 15 and F32's 0 among them; each word reads
+    /// back to its member and serializes as itself.
+    ///
+    /// Perturbation (measured 2026-12-10): map `q8_0` to 8, and its row is
+    /// red.
+    #[test]
+    fn the_closed_list_is_three_by_number_and_word() {
+        for (t, n, word) in [
+            (FileType::Bf16, 32, "bf16"),
+            (FileType::F16, 1, "f16"),
+            (FileType::Q8_0, 7, "q8_0"),
+        ] {
+            assert_eq!(t.llama(), n);
+            assert_eq!(FileType::of_llama(n), Some(t));
+            assert_eq!(t.word(), word);
+            assert_eq!(FileType::parse(word), Some(t));
+            assert_eq!(serde_json::to_value(t).unwrap(), serde_json::json!(word));
+        }
+        for other in [0, 2, 8, 15, 18, 31, 33] {
+            assert_eq!(FileType::of_llama(other), None, "{other}");
+        }
+        assert_eq!(FileType::parse("BF16"), None);
+    }
+
+    /// **One part's digest is a string and a split's a list** (Spec 8.3;
+    /// WeaverAgent #750, `BaseDigest`), in split order, and each reads back.
+    ///
+    /// Perturbation (measured 2026-12-10): send a list always, and the one
+    /// part's row is red.
+    #[test]
+    fn one_parts_digest_is_a_string_and_a_splits_a_list() {
+        let one = Digests::of(vec!["a".repeat(64)]);
+        assert_eq!(
+            serde_json::to_value(&one).unwrap(),
+            serde_json::json!("a".repeat(64))
+        );
+        let split = Digests::of(vec!["a".repeat(64), "b".repeat(64)]);
+        assert_eq!(
+            serde_json::to_value(&split).unwrap(),
+            serde_json::json!(["a".repeat(64), "b".repeat(64)])
+        );
+        for d in [one, split] {
+            let back: Digests = serde_json::from_value(serde_json::to_value(&d).unwrap()).unwrap();
+            assert_eq!(back, d);
+        }
     }
 }

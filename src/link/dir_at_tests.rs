@@ -154,3 +154,37 @@ fn a_private_partial_resumed_is_made_0600_before_a_byte_is_appended() {
         );
     }
 }
+
+/// **A link's target is read without following it** (Spec 8.3, the pull's
+/// duty): a link answers its target as written, a dangling one too; a
+/// regular file, a folder and a missing name answer none; the longest
+/// target the system makes, one byte short of `PATH_MAX`, is read whole.
+///
+/// Perturbation (measured 2026-12-10): read into a buffer of 256 bytes, and
+/// the long link is read as none.
+#[test]
+fn a_links_target_is_read_without_following_it() {
+    let place = crate::test_dir::tempdir().unwrap();
+    std::fs::write(place.path().join("file"), b"x").unwrap();
+    std::fs::create_dir(place.path().join("folder")).unwrap();
+    std::os::unix::fs::symlink("../../blobs/abc", place.path().join("link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", place.path().join("dangling")).unwrap();
+    let long = "a".repeat(libc::PATH_MAX as usize - 1);
+    std::os::unix::fs::symlink(&long, place.path().join("long")).unwrap();
+    let at = dir(place.path());
+    assert_eq!(
+        at.read_link("link").unwrap().as_deref(),
+        Some(&b"../../blobs/abc"[..])
+    );
+    assert_eq!(
+        at.read_link("dangling").unwrap().as_deref(),
+        Some(&b"nowhere"[..])
+    );
+    for none in ["file", "folder", "missing"] {
+        assert_eq!(at.read_link(none).unwrap(), None, "{none}");
+    }
+    assert_eq!(
+        at.read_link("long").unwrap().as_deref(),
+        Some(long.as_bytes())
+    );
+}

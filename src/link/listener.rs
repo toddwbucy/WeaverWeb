@@ -109,6 +109,18 @@ const SWEEP_RETRY_BASE: Duration = Duration::from_secs(1);
 const SWEEP_RETRY_BASE: Duration = Duration::from_millis(50);
 const SWEEP_RETRY_CAP: Duration = Duration::from_secs(30);
 
+/// **How many times a verb's outcome is written** before its failure is
+/// logged, and the first pause between tries, doubled after each: 1, 2 and
+/// 4 seconds, all inside the outcome's silence bound and the caller's own
+/// deadline. A test's run tries again sooner, at 250, 500 and 1000 ms, long
+/// enough that a test can tell a pause kept inside an admission's deadline
+/// from one that is not.
+const OUTCOME_TRIES: u32 = 4;
+#[cfg(not(test))]
+const OUTCOME_PAUSE: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const OUTCOME_PAUSE: Duration = Duration::from_millis(250);
+
 /// **The bound on one of the sweep's reads of the register**, so a store
 /// that hangs holds neither the revocation channel nor the retry worker:
 /// a read past it counts as one that failed, and is read again.
@@ -533,6 +545,12 @@ struct LiveConnection {
     /// `loops` is held. A named restore needs it too, though its line,
     /// `restore`, is a lifecycle verb's.
     prompts: bool,
+    /// **Whether this connection takes the model's check** (Spec 7.6, 8):
+    /// its hello stated [`capability::CHECK`], which admin-con states only
+    /// where its service opened at the operator contract's version 5, as
+    /// `loops` is held. A check asked of one that did not is refused as
+    /// outside what it carries, whatever the ceiling names.
+    checks: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -797,6 +815,11 @@ pub enum VerbError {
         at: DateTime<Utc>,
         first: Option<String>,
     },
+    /// **A `load` held for the model's check** (Spec 6.2; the operator's
+    /// ruling of 2026-12-10, Q2): the agent has never loaded and its
+    /// tuple's latest check is not `model_checked` at exit 0. Refused with
+    /// one record, naming the setup whose Confirm page runs the check.
+    CheckOwed { setup: String },
 }
 
 impl std::fmt::Display for VerbError {
@@ -854,6 +877,10 @@ impl std::fmt::Display for VerbError {
                     Some(first) => format!("recorded as {first}"),
                     None => "its record still being written".to_owned(),
                 }
+            ),
+            VerbError::CheckOwed { setup } => write!(
+                f,
+                "the model's check is owed: this agent has not loaded, and its tuple's latest check has not answered model_checked, so load was not asked; run Check the model on the setup's Confirm page, /setup/{setup}/confirm"
             ),
         }
     }
@@ -2421,6 +2448,17 @@ impl Listener {
             .map(|c| c.prompts)
     }
 
+    /// **Whether the agent's admin connection takes the model's check**
+    /// (Spec 7.6, 8): its hello stated [`capability::CHECK`]. `None` where
+    /// no admitted admin connection stands; Confirm's pane reads `false` as
+    /// the service at an older version.
+    pub fn takes_checks(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.checks)
+    }
+
     /// **Whether the agent's admin connection's ceiling carries every line
     /// named** (Spec 8): `None` where no admitted admin connection stands.
     pub fn ceiling_carries(&self, agent: &AgentId, lines: &[&str]) -> Option<bool> {
@@ -3327,7 +3365,34 @@ impl Inner {
     /// **A verb's outcome, naming its first** (Spec 2.13), bounded. One that
     /// cannot be written is logged at error and changes nothing else: the
     /// act already happened, or never left.
-    async fn record_outcome(&self, agent: &AgentId, first: &str, ok: bool) {
+    ///
+    /// **The write is tried again** within the same bound (CodeRabbit on
+    /// #400): up to `OUTCOME_TRIES` times, pausing 1, 2 and 4 seconds, and
+    /// after a failed try it stops where the outcome has landed, since the
+    /// one-outcome index refuses a repeat of a try that committed. A `load`
+    /// answered `ok` records the agent's first load in the outcome's own
+    /// insert (migration `0066`), so a store failing for a moment does not
+    /// leave a loaded agent held.
+    ///
+    /// **The tries after the first stay inside `retry_until`**, the
+    /// caller's own deadline where it has one (CodeRabbit on #400): the
+    /// admission's, since its landing follows this write and is refused
+    /// past it. No pause is taken that would end at or past it, and no try
+    /// is polled once it has come, so a failed write hands the landing what
+    /// remains of the deadline, as a single try did. The first try keeps the
+    /// silence bound alone, so an answer near the deadline still has its
+    /// outcome.
+    async fn record_outcome(
+        &self,
+        agent: &AgentId,
+        first: &str,
+        ok: bool,
+        retry_until: Option<tokio::time::Instant>,
+    ) {
+        // **Read before the write is polled** (Spec 7.2): an outcome logged
+        // as unwritten was not sent.
+        let until = tokio::time::Instant::now() + self.silence;
+        let retry_until = retry_until.map_or(until, |by| by.min(until));
         let outcome = async {
             #[cfg(test)]
             {
@@ -3336,11 +3401,44 @@ impl Inner {
                     tokio::time::sleep(delay).await;
                 }
             }
-            self.store.audit_outcome(first, ok).await
+            let failed = match self.store.audit_outcome(first, ok).await {
+                Ok(id) => return Ok(id),
+                Err(e) => e,
+            };
+            let retried = async {
+                let mut failed = failed;
+                let mut tries = 1u32;
+                loop {
+                    if matches!(self.store.audit_outcome_landed(first).await, Ok(true)) {
+                        return Ok(String::new());
+                    }
+                    if tries >= OUTCOME_TRIES {
+                        return Err(failed);
+                    }
+                    let pause = OUTCOME_PAUSE * 2u32.pow(tries - 1);
+                    if tokio::time::Instant::now() + pause >= retry_until {
+                        return Err(failed.context(format!(
+                            "try {tries} failed, and its pause would end past the caller's deadline"
+                        )));
+                    }
+                    tracing::warn!(
+                        "{agent}: the outcome of {first} was not written, try {tries}: {failed:#}"
+                    );
+                    tokio::time::sleep(pause).await;
+                    match self.store.audit_outcome(first, ok).await {
+                        Ok(id) => return Ok(id),
+                        Err(e) => failed = e,
+                    }
+                    tries += 1;
+                }
+            };
+            match deadline::before(retried, retry_until).await {
+                Ok(retried) => retried,
+                Err(Passed) => Err(anyhow::anyhow!(
+                    "its tries after the first did not answer by the caller's deadline"
+                )),
+            }
         };
-        // **Read before the write is polled** (Spec 7.2): an outcome logged
-        // as unwritten was not sent.
-        let until = tokio::time::Instant::now() + self.silence;
         #[cfg(test)]
         hold::bound(Point::Outcome, until);
         match deadline::before(outcome, until).await {
@@ -3583,6 +3681,23 @@ impl Inner {
         } else {
             None
         };
+        // **A load is held for the model's check** (Spec 6.2), read under
+        // the same hold as the grants and only once they carry it, so a
+        // person holding no `load` learns nothing of the agent's check.
+        let check_owed = match &verbs {
+            Some(verbs) if line == "load" && verbs.contains(&granted) => {
+                let owed = async {
+                    #[cfg(test)]
+                    self.pause_at(AskPoint::AtGrants).await;
+                    Store::load_held_on(&mut hold, agent.as_str()).await
+                };
+                match tokio::time::timeout_at(deadline, owed).await {
+                    Ok(owed) => owed.map_err(|e| server("the model's check", e))?,
+                    Err(_) => return Err(stalled("the model's check's read")),
+                }
+            }
+            _ => None,
+        };
         let mut claim = None;
         let refusal: Option<(VerbError, Cow<'static, str>)> = match &verbs {
             None => Some((VerbError::NoGrant, "no grant on the agent".into())),
@@ -3592,6 +3707,20 @@ impl Inner {
                 },
                 "the roles held on the agent do not carry the verb".into(),
             )),
+            Some(_) if check_owed.is_some() => {
+                *authorized = true;
+                let owed = check_owed.clone().expect("matched as some");
+                Some((
+                    VerbError::CheckOwed {
+                        setup: owed.setup_id.clone(),
+                    },
+                    format!(
+                        "the model's check is owed on tuple {}: run Check the model",
+                        owed.tuple_id
+                    )
+                    .into(),
+                ))
+            }
             Some(_) => {
                 *authorized = true;
                 let claimant = Claimant {
@@ -3920,6 +4049,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the prompt capability".into(),
+            ));
+        }
+        // **The model's check only of a connection that stated `check`**
+        // (Spec 7.6, 8), on the same ground: a service below version 5
+        // has no such line.
+        if crate::store::identity::CHECK_LINES.contains(&verb) && !conn.checks {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the check capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -6845,6 +6986,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::PROMPT));
+    // **The model's check goes only to an admin-con that states `check`**
+    // (Spec 7.6, 8).
+    let checks = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::CHECK));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -6911,6 +7058,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         loops,
                         gates,
                         prompts,
+                        checks,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,
@@ -7312,7 +7460,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // contract's evidence alone, written whatever closes
                     // the connection, as a verb's.
                     if let Some((first, ok)) = first.clone().zip(answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, &first, ok).await;
+                        inner
+                            .record_outcome(&agent.agent_id, &first, ok, None)
+                            .await;
                     }
                     // **A failed or unknown outcome is an alert**, raised
                     // without waiting (Spec 2.14).
@@ -7383,7 +7533,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // the answer lands, written whatever closes the
                     // connection, as a verb's is. A read lands nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, first, ok).await;
+                        inner.record_outcome(&agent.agent_id, first, ok, None).await;
                     }
                     if let Some(raised) = answer.raised() {
                         inner.alerts.raise(failure_of(
@@ -7459,7 +7609,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // **Audited as `show` is** (Spec 7.5). A read lands
                     // nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, first, ok).await;
+                        inner.record_outcome(&agent.agent_id, first, ok, None).await;
                     }
                     if let Some(raised) = answer.raised() {
                         inner.alerts.raise(failure_of(
@@ -7550,10 +7700,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // answer near the deadline still has its outcome. What
                     // the close costs: it waits at most one silence bound on
                     // a stalled store, a halt within its grace and aborted
-                    // past it.
+                    // past it. **Its tries after a failed first stay inside
+                    // the admission's deadline** (CodeRabbit on #400), so
+                    // their pauses never take the landing past it.
                     let owed = first.clone().zip(answer.audited());
                     if let Some((first, ok)) = owed {
-                        inner.record_outcome(&agent.agent_id, &first, ok).await;
+                        let retry_until = admission_show
+                            .filter(|(ask, _)| *ask == id)
+                            .map(|(_, deadline)| deadline);
+                        inner
+                            .record_outcome(&agent.agent_id, &first, ok, retry_until)
+                            .await;
                     }
                     // **A failed or unknown outcome is an alert**, and a
                     // refusal that could lose data a prompt or an

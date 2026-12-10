@@ -2,6 +2,7 @@
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
+//! conforms: web-the-models-check-is-asked-at-version-5
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
@@ -9,12 +10,15 @@
 //! connector asks the service which lines are granted, to run a verb, to
 //! install the agent's loop or read it back, to install the agent's system
 //! prompt or read it back, for the save points and to name one for the next
-//! load, for the trace from a position, and for the admin log's lines, and
-//! invokes nothing itself.
+//! load, to check the model at pairing, for the trace from a position, and
+//! for the admin log's lines, and invokes nothing itself. Version 5, the
+//! model's check, is read from section 8.13 as WeaverAgent's #750 merged
+//! it (WeaverAgent main `29021b0f`).
 //!
-//! **Each connection opens at a version the caller names**: version 4,
+//! **Each connection opens at a version the caller names**: version 5,
+//! which adds `check_model` (the contract's section 8.13); version 4,
 //! which adds `install_prompt`, `prompt`, `save_points` and `restore_named`
-//! (the contract's section 8.12); version 3, which adds `gate_request` and
+//! (section 8.12); version 3, which adds `gate_request` and
 //! `gate_adopt` (section 8.11); version 2, which adds `install_loop` and
 //! `loop` (section 8.9); or version 1, the eight verbs alone, for a service
 //! that speaks no later one (Spec 7.4). The connection keeps the version it
@@ -54,10 +58,14 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 4, the
-/// prompt and a previous state (section 8.12) beside gate-con's enrollment
-/// and the loop.
-pub const VERSION: u64 = 4;
+/// **The contract version this connector opens at** (section 8.2): 5, the
+/// model's check at pairing (section 8.13) beside the prompt and a previous
+/// state, gate-con's enrollment and the loop.
+pub const VERSION: u64 = 5;
+
+/// **The version that carries the model's check at pairing** (section
+/// 8.13).
+pub const CHECK_VERSION: u64 = 5;
 
 /// **The version that carries the prompt and the save points** (section
 /// 8.12).
@@ -259,10 +267,14 @@ pub const GATE_LINES: [&str; 2] = ["gate-request", "gate-adopt"];
 /// `restore`, which stands among the eight.
 pub const PROMPT_LINES: [&str; 3] = ["seed", "read-prompt", "list-save-points"];
 
+/// **The one line version 5 adds** (section 8.13), listed after the
+/// fifteen: `check_model` is asked by it.
+pub const CHECK_LINES: [&str; 1] = ["check-model"];
+
 /// **The lines a grants answer may name at `version`**: the eight, at 2 the
 /// two of the loop after them, at 3 the two of gate-con's enrollment after
-/// those, and at 4 the three of the prompt and the save points after those
-/// (section 8.3).
+/// those, at 4 the three of the prompt and the save points after those, and
+/// at 5 the model's check after those, sixteen in all (section 8.3).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
     if version >= LOOP_VERSION {
@@ -273,6 +285,9 @@ pub fn lines(version: u64) -> Vec<&'static str> {
     }
     if version >= PROMPT_VERSION {
         lines.extend(PROMPT_LINES);
+    }
+    if version >= CHECK_VERSION {
+        lines.extend(CHECK_LINES);
     }
     lines
 }
@@ -395,6 +410,13 @@ pub enum Ask {
     /// `restore`.
     RestoreNamed {
         save_point: String,
+        principal: Principal,
+    },
+    /// **The model's check at pairing** (section 8.13), at version 5: the
+    /// root program confirms the serving decode binding's base against its
+    /// declared `file-type` and `sha256`, one full read of the base. A verb
+    /// ask by `check-model`, answered by `ran`; nothing beside the line.
+    CheckModel {
         principal: Principal,
     },
 }

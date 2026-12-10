@@ -578,6 +578,10 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 // **Confirm's transfer** (Spec 6.2, 8.3), asked of the
                 // agent's admin connection the listener holds.
                 transfers: std::sync::Arc::new(link.clone()),
+                // **The model's check** (Spec 6.2, 7.6), asked of the same
+                // connection as the person's own `check-model`.
+                checks: std::sync::Arc::new(link.clone()),
+                checking: weaver_web::link::checks::Checking::new(),
             }),
         ))
         // **The register of agents through the server** (Spec 2.13): the

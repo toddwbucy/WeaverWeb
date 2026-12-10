@@ -48,6 +48,11 @@ pub mod capability {
     /// contract's version 4 (its section 8.12), so a connector whose service
     /// speaks an earlier one is never sent any of them.
     pub const PROMPT: &str = "prompt";
+    /// **The connector carries `check-model` to its service's own ask**
+    /// (Spec 7.4, 8): stated only where its service opened at the operator
+    /// contract's version 5 (its section 8.13). The ask rides a `verb` frame
+    /// and the ceiling names its line only at version 5 too.
+    pub const CHECK: &str = "check";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.

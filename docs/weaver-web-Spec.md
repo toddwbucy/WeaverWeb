@@ -9489,7 +9489,9 @@ the box's own bound, 900 seconds unless the agent's root names another, and
 **`unload` takes at most 105 seconds**, per `weaver-admin-Spec` sections 2
 and 3. **admin-con's verb bound is a member of its config that the install
 sets above the box's load bound**, `verb_bound_secs`, 960 unless set, not a
-constant of this crate. **A verb runs to completion**, per the operator's rulings
+constant of this crate. **The model's check has a bound of its own**,
+`check_bound_secs`, 7200 unless set and at most 86400, since one full read of
+the base passes a verb's bound (section 7.6); every other ask takes the verb's. **A verb runs to completion**, per the operator's rulings
 of 2026-10-03 on `toddwbucy/WeaverWeb#14`: an invocation finishes even when
 its caller disappears, so at its bound admin-con leaves the run to the
 service, answers `unknown`, and the next `show` reads the real state. **The
@@ -9632,23 +9634,26 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 4, and falls back below it.** Each control connection
-opens naming version 4 (the prompt box, child 1; section 7.5). A service that speaks an
+**admin-con opens at version 5, and falls back below it.** Each control connection
+opens naming version 5 (the model's check, section 7.6). A service that speaks an
 earlier version alone refuses `version_unknown`, naming the versions it speaks. admin-con
-then opens at the highest of them below 4 for the life of that service's start, which is
+then opens at the highest of them below 5 for the life of that service's start, which is
 the `instance` that connection opened under: a later connection that meets another
-`instance` asks 4 again, since the restarted service may speak it. A refusal naming no
-version below 4 stands as the refusal. At 3 admin-con asks the twelve lines and leaves the
-`prompt` capability out of its hello; at 2 it asks the ten and leaves `gate` out too; at 1
-it asks the eight verbs alone and leaves `loop` out too (section 8), so the console reads
-the loop, gate-con's enrollment or the prompt as "not here yet" on that agent, never as a
+`instance` asks 5 again, since the restarted service may speak it. A refusal naming no
+version below 5 stands as the refusal. At 4 admin-con asks the fifteen lines and leaves
+the `check` capability out of its hello; at 3 it asks the twelve and leaves `prompt` out
+too; at 2 it asks the ten and leaves `gate` out too; at 1 it asks the eight verbs alone
+and leaves `loop` out too (section 8), so the console reads the loop, gate-con's
+enrollment, the prompt or the model's check as "not here yet" on that agent, never as a
 failure. **A trace or log connection opens at 1**, which every service speaks and which
 version 2 leaves unchanged, so neither waits on a refusal at a service of version 1 (the
 loop's carry, child 2).
 At version 2 the grants answer names ten lines, the eight and then `install-loop` and
 `read-loop`; at version 3 twelve, the ten and then `gate-request` and `gate-adopt`; at
-version 4 fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; and
-the hello's ceiling carries every one the answer names.
+version 4 fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; at
+version 5 sixteen, the fifteen and then `check-model`; and the hello's ceiling carries
+every one the answer names. A ceiling of sixteen is the listener's bound exactly
+(`CEILING_BOUND`).
 
 **The bytes are carried, and checked at each end.**
 - **On the link, the bytes are base64 in a frame.** The server sends admin-con an
@@ -9911,7 +9916,10 @@ Every connector line this repository's types can say is said byte for byte, the
 contract's deliberate refusals alone excepted; every service line parses to this
 repository's type for it; and admin-con's invoker, against a server that answers from
 the transcript alone, sends exactly the transcript's lines. The fake service
-(`link::fake_service`) speaks version 4 as section 8.10 sets for a fake. The Planner
+(`link::fake_service`) speaks version 5 (section 7.6), as section 8.10 sets for a fake. The
+transcript is of a version 4 service, so its pin reads version 4's lines alone, and
+version 5's are read from section 8.13 until WeaverAgent's code act carries a transcript
+of them. The Planner
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
@@ -10002,6 +10010,48 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-persons-prompt-asks-go-through-the-held-ask
+```
+
+### 7.6 The model's check
+
+**admin-con asks the model's check of section 8.13 of `weaver-admin-operator-contract`,
+version 5**, read at WeaverAgent pull request 750, head `d91918c9`, before it merges, on
+the Planner's brief of 2026-12-10 (`docs/project/brief-2026-12-10-the-precision-declared-and-confirmed.md`).
+Every pull request of the stack stays a draft until 750 merges, and the stack is then
+read again against the merged text. This section is admin-con's half (child 1). The
+declaration's members, the pull's duty and the check at pairing are the stack's later
+children.
+
+- **The check is a verb ask by `check-model`**, `{"check_model":{"principal":...}}` on a
+  control connection opened at version 5, as `restore_named` is a verb ask by `restore`.
+  The service answers it `started`, then `ran` with the root program's exit status and
+  object, or `fault`. A service of version 4 or before is sent no check: admin-con
+  answers `not_started` naming the version it speaks, and nothing reaches the service.
+- **The grants answer names sixteen lines at version 5**, the fifteen and then
+  `check-model`, and the hello's ceiling carries every one it names.
+- **admin-con carries each answer as admin wrote it** and parses no refusal class of
+  admin's (section 2.14): `model_checked` at exit 0, naming `file_type`, `files` and
+  `artifact` and no digest; and at exit 1 `model_mismatch` (naming `check`, `file-type` or
+  `base-sha256`, then `declared`, `found` and `path`), `model_unread` (`path`, `reason`),
+  `agent_running`, `invocation_in_flight`, `config_invalid` and `no_such_agent`. The
+  service's own refusals before a start (`not_granted`, `busy`, `grant_unread`) and a run
+  ended by a signal are a verb's.
+- **The check is bounded by `check_bound_secs`** (section 7.2), 7200 unless set: the check
+  reads every byte of the base, tens of gigabytes for a large one, which passes a verb's
+  bound.
+  Past it admin-con answers `unknown` and leaves the run to the service, as a verb's.
+- **The frame is a `verb` frame naming `check-model`**, taken only by a connector that
+  stated the `check` capability (section 8); the server's ask of it is the check at
+  pairing, a later child.
+
+```graph
+node: web-the-models-check-is-asked-at-version-5
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-models-check-is-asked-at-version-5
 ```
 
 ## 8. Placement and the link
@@ -10323,7 +10373,9 @@ models place, and states it only where that place stands, the hello's
 `no_transfer` saying why where it does not (section 8.3). The fifth is
 `prompt`: the connector takes the `install_prompt`, `read_prompt` and
 `restore_named` frames of section 7.5, and states it only where its service
-opened at version 4. The server holds
+opened at version 4. The sixth is `check`: the connector takes a `verb` frame
+naming `check-model` as the model's check of section 7.6, and states it only
+where its service opened at version 5. The server holds
 the answers with the live connection, fixed for its life, as it holds the
 ceiling.
 
@@ -12944,6 +12996,7 @@ a local address, through the same seam that sets the API's base.
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
+| the model's check is asked of a service at version 5 alone, by `check-model` among sixteen granted lines, each answer carried as admin wrote it, a version 4 service sent none, the service's refusals before a start and a fault a verb's, and the check bounded by its own `check_bound_secs`, 7200 unless set and at most 86400 (section 7.6) | perturbations in `src/link/service_check_tests.rs`, against the fake service: `version_5_names_sixteen_lines`: leave `CHECK_LINES` out of `admin_service::lines`, and version 5 names fifteen; `the_models_check_is_carried_as_admin_answered`: send the check as a plain `verb` ask naming `check-model`, and the service refuses it `verb_unknown`, not one of the eight; `a_version_4_service_is_sent_no_check`: drop `Sent::needs`'s arm for the check, and its line reaches the version 4 service, which refuses it `ask_unknown`; `the_checks_refusals_and_fault_are_a_verbs`: answer every refusal of the check as `unknown`, and the `not_granted` is read `unknown`; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_asks_the_models_check_at_version_5_under_its_own_bound`: take the verb's bound for every ask, and the check is answered `unknown`; in `src/link/admin_con.rs`, `bound_tests`: `the_check_takes_its_own_bound`: answer the verb's bound for the check, and its row is red; `the_checks_bound_is_one_second_to_a_day`: drop the check against `CHECK_BOUND_MAX`, and a bound of a day and a second is taken (each measured 2026-12-10) |
 | the service's transcript is WeaverAgent's byte for byte at commit `b3ab595b`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, and admin-con's invoker sends exactly the transcript's lines (section 7.5) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_version_4_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05). The Planner compares the figure against WeaverAgent's tree at each push word |
 | a person's seed, read of the prompt, listing of the save points and named restore each go through the held ask, only where the person's grants, the connection's ceiling and its `prompt` capability carry the act's line, a plain `restore` needing no `prompt`; each has its first record before its frame and its outcome at its answer, a seed its digest and length beside the first and never its text, a named restore its save point; every answer is checked at the door against what was sent and section 8.12's shapes; the role vocabulary admits the three lines and the seeded roles carry them as the contract's grants split, an edited role left; the agent page's plain forms never offer or take them (section 7.5, 2.13) | perturbations in `src/link/prompt_asks_tests.rs`: `a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `prompt` capability's check in `connection_check`, and the seed is sent; let a named restore need no `prompt`, and it is sent; let a seed's grant be `read-prompt`'s, and the observer's seed is sent; `a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone`: write no record beside a seed's first, and the record is missing; `a_named_restore_reaches_admin_con_and_its_record_names_the_save_point`: write no record beside a named restore's first, and the record is missing; `an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door`: take a seed's answer unchecked, drop the kept prompt's digest check at the door, or drop the ordinals' order, and each such answer is taken; `a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines`: audit a read's refusal as what it found, and it is recorded `ok`; `the_two_records_hold_their_shapes_and_are_append_only`: drop the save point's control character check from migration `0051`, and a save point holding U+0085 is written; `what_the_server_asks_and_reads_is_judged_when_it_is_made`: print the kept text in `PromptBack`'s `Debug`, and the marker is found; in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left`: drop the observer's statement, give the observer `seed`, drop the observer's containment, or drop the operator's cover, and each is named; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the prompt's lines, and `seed` is offered (each measured 2026-12-05) |
 | the Loop page's System prompt box reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt sends the latest saved version, an install naming an older version refused stale before any ask, none offered with no version saved, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence; the box says which saved version the agent holds, matched only up to the latest version it read, and whether the latest is installed; Install prompt's own form names the version it sends; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box takes text and saves it, Install prompt disabled with its line, and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; offer Save by the connection's version, and an older agent's Save reads the version's reason (measured 2026-12-09); `the_box_says_which_saved_version_the_agent_holds`: say the latest installed whatever digest the agent holds, and version 1 held reads as the latest installed; map the agent's digest to no saved version, and "saved version 2" is not found (each measured 2026-12-09); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; offer Install prompt with no version saved (measured 2026-12-09), and it is offered; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05 unless dated); `install_prompt_sends_the_latest_saved_version`: drop the check of the version the form read, and the stale install is asked; say the agent's holding by its digest alone, and "saved version 1" is not found; count a refused seed as installed from here, and the refused install is what was last installed; drop Install prompt's version field from its form, and the form names no version (each measured 2026-12-09); `the_held_digest_is_matched_up_to_the_latest_read`: match the digest against every saved version, at the surface or in the store, and version 2 is named beside a latest of 1 (measured 2026-12-09); `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |

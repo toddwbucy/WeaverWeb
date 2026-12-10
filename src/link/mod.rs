@@ -83,6 +83,8 @@ mod run_end_tests;
 #[cfg(test)]
 mod server_asks_tests;
 #[cfg(test)]
+mod service_check_tests;
+#[cfg(test)]
 mod service_invoker_tests;
 #[cfg(test)]
 mod service_prompt_tests;

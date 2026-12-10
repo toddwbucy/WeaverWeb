@@ -6200,7 +6200,7 @@ lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once 
 is confirmed, Confirm's pane draws the Check the model step in its own place, so no
 separate link is clicked to reach it, and the step leads to the Loop page:
 
-1. **One post asks the check** as the person's own `check_model`, through the held ask a
+1. **One post asks the check** as the person's own `check-model` verb, through the held ask a
    person's verb takes (section 2.13): admitted, the session and the grants checked under
    the shared hold, `check-model` in the person's grants on the agent and in the
    connection's ceiling, the connection having stated `check` (section 8), the first

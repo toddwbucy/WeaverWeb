@@ -3189,24 +3189,38 @@ and nothing acknowledged it first, with its outcome. **A repeat landing
 between the page's read and the acknowledgement is refused as stale**
 (409, the outcome `failed`), so nothing is acknowledged unseen.
 
-**A plane the server cannot reach is state on every page, not a record**,
-on the operator's ruling of 2026-10-14 on `toddwbucy/WeaverWeb#15`: how
-the agent behaves when its connector goes away is the box's, and what this
-crate owns is what it shows when it cannot reach a connector, whatever the
-cause (the connector stopped, a route or firewall changed, the box down).
-For each live agent the person holds a grant on (any role, an enabled
-person's, as the alerts are scoped), a plane whose credential is live and
-whose link is not connected, one never connected since registration
-included, is a banner above every signed-in page naming the agent by box
-and name: **"agent unavailable, admin-con down"** for the admin plane and
-**"turns unavailable, gate-con down"** for the gate plane, with since when
-where the row knows it. A retired agent's planes hold no live credential
-and show none, and nothing shows of an agent the person holds no grant on.
-The banner is derived from the register at the read and clears by itself
-once the plane is admitted again; the lost-contact alert stands beside it
-until acknowledged. **The page re-reads it by itself**: the banners are a
-fragment (`GET /availability`) that the vendored htmx re-fetches every 15
-s with no inline script, the agent page's connectors are another
+**A plane the server cannot reach is state, not a record**, on the
+operator's ruling of 2026-10-14 on `toddwbucy/WeaverWeb#15`: how the agent
+behaves when its connector goes away is the box's, and what this crate
+owns is what it shows when it cannot reach a connector, whatever the cause
+(the connector stopped, a route or firewall changed, the box down). For a
+live agent the person holds a grant on (any role, an enabled person's, as
+the alerts are scoped), a plane whose credential is live and whose link is
+not connected, one never connected since registration included, is a
+banner above **that agent's own pages** (its agent page, its verb and
+alert pages, its Loop page and its install, and the pages of a setup that
+paired it), naming the agent by box and name: **"agent unavailable,
+admin-con down"** for the admin plane and **"turns unavailable, gate-con
+down"** for the gate plane, with since when where the row knows it.
+**Another agent's planes are never a banner** (the operator's walk of
+2026-12-10, which found a switched-off appliance's banner on a setup page
+of a different agent): **an agent's status stands on its own rows**
+instead, the Agents list, the register and a setup's pairing rows, one
+word in its status hue from the register row: "connected" (`ok`);
+"offline" where no live plane is connected, "admin-con down" or "gate-con
+down" where one is not (each `hold`); "admin alone", or "admin alone,
+admin-con down" as a fault (section 8); "paired, setup running" (`ok`,
+section 2.12) until either connector's service is first admitted; nothing
+for a retired row.
+A retired agent's planes hold no live credential and show none, and
+nothing shows of an agent the person holds no grant on. The banner is
+derived from the register at the read and clears by itself once the plane
+is admitted again; the lost-contact alert stands beside it until
+acknowledged, and the nav's count of open alerts is on every page as
+before. **The page re-reads it by itself**: the banners are a fragment
+(`GET /availability?agent=<ag-...>`, the page naming its own agent; one
+naming none draws none, an identity not of its shape is refused 400) that
+the vendored htmx re-fetches every 15 s with no inline script, the agent page's connectors are another
 (`GET /agents/{ag}/availability`), and its load state and verbs a third
 (`GET /agents/{ag}/run`, section 2.13), each through the session gate and the
 grant scoping as at the page's load, an agent without a grant answered as
@@ -12911,7 +12925,7 @@ a local address, through the same seam that sets the API's base.
 | an authorization refusal raises no alert, and no alert is raised on behalf of a person holding no grant on the agent | perturbation in `src/alerts_tests.rs`: raise a `refused` alert for no grant or a grant without the verb, past the authorization's gate as well (either guard alone holds), and a refused person's ask raises one; raise a system refusal whether or not the authorization stood, and a person holding no grant whose ask stalls before the check raises a `refused` alert and an operations-log line on the agent |
 | the server's own `show` in flight at a teardown raises no `unknown` | perturbation in `src/alerts_tests.rs`: keep it among the in-flight unknowns, and a cut with the server's `show` in flight raises an `unknown` beside the lost contact |
 | choosing a prompt's option without a grant answers as an unknown agent | perturbation in `src/alerts_tests.rs`: resolve the alert before the grant check, and a person holding no grant tells a real prompt from an unknown one |
-| a plane the server cannot reach is a banner for the agent's grant holders alone, re-read by the page | perturbation in `src/alerts_tests.rs`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time |
+| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, offline, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "offline" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time |
 | a fragment's re-fetch leaves the session's last use as it was | perturbation in `src/alerts_tests.rs`, `a_poll_leaves_the_sessions_last_use_as_it_was`, over the banners, the connectors and Run's panes: refresh the last use at a background read, or read Run's panes through the page's session read, and a poll moves it, so an open tab holds an idle session open |
 | the agent page's load state and verbs are one fragment, re-fetched every 15 s through the grant scoping | perturbation, in `src/transition_tests.rs`, `the_run_panes_re_read_by_themselves`, against the real listener and a fake admin-con: the page wraps both panes in the fragment's trigger; the fragment is the page's own panes, kept from every cache; a state written between two fetches shows at the second, its warnings with it; a person holding no grant reads 404, a malformed identity 400, an ended session 401; drop the trigger from the page, drop the grant check, or render the fragment from another view, and the case fails |
 | an answer refused at the door leaves its act's outcome unknown, and raises its alert | perturbation in `src/alerts_tests.rs`: leave the refused answer's ask out of the teardown's drain, on the admin plane or on the gate plane, and a `load` answered naming another verb, or a turn answered with both a close and a fault, raises only the lost contact |

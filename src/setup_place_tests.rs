@@ -999,7 +999,9 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
         None => format!("/setup/{setup}/build"),
     };
     assert!(
-        shown.contains(&format!(r#"<a href="{next}">Next: Loop</a>"#)),
+        shown.contains(&format!(
+            r#"<a class="btn primary" href="{next}">Next: Loop</a>"#
+        )),
         "{shown}"
     );
 

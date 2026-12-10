@@ -904,7 +904,7 @@ async fn pair_box(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &st
     };
     let (chrome, pair, report) = match async {
         Ok::<_, anyhow::Error>((
-            super::Chrome::of(&store, &session.person_id).await?,
+            super::Chrome::for_setup(&store, &session.person_id, &setup).await?,
             pair::pane(&store, seams, &setup, None).await?,
             pairing_report(&store, seams, &setup).await?,
         ))
@@ -1023,7 +1023,7 @@ async fn page(
         Ok(read) => read,
         Err(answer) => return answer,
     };
-    let chrome = match super::Chrome::of(&store, &session.person_id).await {
+    let chrome = match super::Chrome::for_setup(&store, &session.person_id, &setup).await {
         Ok(chrome) => chrome,
         Err(e) => return fault(e),
     };

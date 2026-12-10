@@ -379,6 +379,10 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     let row = |href: &str, label: &str, state: &str| {
         format!("<td><a href=\"{href}\">{label}</a></td>\n      <td>{state}</td>")
     };
+    // **An agent's row carries its status** beside its word (Spec 2.14, the
+    // operator's walk of 2026-12-10): no connector stands in this rig, so
+    // every agent reads offline; a waiting setup and a retired row carry none.
+    let off = |state: &str| format!("{state} <span class=\"status hold\">offline</span>");
     let retired = format!(
         "<td><a href=\"/admin/agents\">box-d/ivan</a> <span class=\"mono\">retired, {ivan}</span></td>\n      <td>retired</td>"
     );
@@ -398,23 +402,23 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     in_order(
         &list,
         &[
-            row("/admin/agents", "box-d/ivan", "registered"),
+            row("/admin/agents", "box-d/ivan", &off("registered")),
             retired.clone(),
-            row("/admin/agents", "box-c/jane", "registered"),
+            row("/admin/agents", "box-c/jane", &off("registered")),
             row(
                 &format!("/setup/{}/models", setups["karl"]),
                 "box-karl/karl",
-                "paired",
+                &off("paired"),
             ),
             row(
                 &format!("/setup/{}/models", setups["lena"]),
                 "box-lena/lena",
-                "declaring",
+                &off("declaring"),
             ),
             row(
                 &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
-                "loaded",
+                &off("loaded"),
             ),
             row(
                 &format!("/pair/{}", setups["otto"]),
@@ -450,11 +454,11 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     in_order(
         &list,
         &[
-            row(&format!("/agents/{jane}"), "box-c/jane", "loaded"),
+            row(&format!("/agents/{jane}"), "box-c/jane", &off("loaded")),
             row(
                 &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
-                "confirmed",
+                &off("confirmed"),
             ),
         ],
     );
@@ -464,7 +468,11 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     let list = page(&rig.app, "/agents", &bea).await;
     let body = main(&list);
     assert!(
-        body.contains(&row(&format!("/agents/{mara}"), "box-mara/mara", "loaded")),
+        body.contains(&row(
+            &format!("/agents/{mara}"),
+            "box-mara/mara",
+            &off("loaded")
+        )),
         "{body}"
     );
     assert_eq!(

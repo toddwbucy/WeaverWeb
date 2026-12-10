@@ -38,7 +38,7 @@
 <p class="note read">{{ why }}</p>
 {%- else %}
 <form method="post" action="/setup/{{ check.setup_id }}/confirm/check" hx-post="/setup/{{ check.setup_id }}/confirm/check" hx-target="#refusal" hx-swap="innerHTML">
-  <button type="submit">{% if check.latest.is_some() %}Check the model again{% else %}Check the model{% endif %}</button>
+  <button type="submit" class="primary">{% if check.latest.is_some() %}Check the model again{% else %}Check the model{% endif %}</button>
 </form>
 {%- endif %}
 {%- endif %}

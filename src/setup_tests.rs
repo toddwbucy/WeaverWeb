@@ -812,7 +812,8 @@ async fn a_second_open_setup_of_one_name_is_refused() {
 /// mounted**, read only, and names the model cache where it is set (the
 /// operator's second walk of 2026-12-03); the unpaired one draws neither. **No page waits on the image's setup script**:
 /// none holds "the image's setup script", "first boot" or the held setup
-/// command's pane.
+/// command's pane. **The way on is marked**: each page's Next link is drawn
+/// in the primary style (the operator's answer of 2026-12-10).
 #[tokio::test]
 async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     let cache = crate::test_dir::tempdir().unwrap();
@@ -992,9 +993,9 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         (1, "confirm\">Next: Confirm"),
     ] {
         assert!(
-            walked[at]
-                .1
-                .contains(&format!(r#"<a href="/setup/{setup}/{next}</a>"#)),
+            walked[at].1.contains(&format!(
+                r#"<a class="btn primary" href="/setup/{setup}/{next}</a>"#
+            )),
             "{}: {}",
             walked[at].0,
             walked[at].1
@@ -1889,5 +1890,65 @@ async fn a_pairing_write_dropped_at_its_first_record_still_lands() {
     assert!(
         !shown.contains(" checked> The box is a virtual machine"),
         "{shown}"
+    );
+}
+
+/// **Each step's confirming button and its Next link are the primary
+/// button** (the operator's walk of 2026-12-10 and his answer: "yes use the
+/// primary style"): the design system's solid ink, no new hue. A setting's
+/// Save, a removal, a listing and the adapter's alternative stay plain.
+///
+/// Perturbation (measured 2026-12-10): drop the class from Confirm, and
+/// its line is missing.
+#[test]
+fn each_steps_confirming_button_and_its_next_link_are_primary() {
+    for (file, source, line) in [
+        (
+            "pair_start.html",
+            include_str!("surfaces/templates/pair_start.html"),
+            r#"<button type="submit" class="primary">Finalize the pairing</button>"#,
+        ),
+        (
+            "setup_pairing.html",
+            include_str!("surfaces/templates/setup_pairing.html"),
+            r#"<button type="submit" class="primary">Pair</button>"#,
+        ),
+        (
+            "setup_pairing.html",
+            include_str!("surfaces/templates/setup_pairing.html"),
+            r#"<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>"#,
+        ),
+        (
+            "setup_frame.html",
+            include_str!("surfaces/templates/setup_frame.html"),
+            r#"<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>"#,
+        ),
+        (
+            "setup_placement.html",
+            include_str!("surfaces/templates/setup_placement.html"),
+            r#"<button type="submit" class="primary">Save the placement</button>"#,
+        ),
+        (
+            "setup_models.html",
+            include_str!("surfaces/templates/setup_models.html"),
+            r#"<button type="submit" class="primary">Pick this adapter</button>"#,
+        ),
+        (
+            "setup_confirm.html",
+            include_str!("surfaces/templates/setup_confirm.html"),
+            r#"<button type="submit" class="primary">{% if transfer.is_some() %}Confirm again{% else %}Confirm{% endif %}</button>"#,
+        ),
+        (
+            "setup_confirm_check.html",
+            include_str!("surfaces/templates/setup_confirm_check.html"),
+            r#"<button type="submit" class="primary">{% if check.latest.is_some() %}Check the model again{% else %}Check the model{% endif %}</button>"#,
+        ),
+    ] {
+        assert!(source.contains(line), "{file}: {line}");
+    }
+    let pairing = include_str!("surfaces/templates/setup_pairing.html");
+    assert!(
+        pairing.contains(r#"<button type="submit">Save</button>"#),
+        "a setting's Save stays plain"
     );
 }

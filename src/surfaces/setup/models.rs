@@ -602,7 +602,7 @@ async fn page(
     };
     let (chrome, rows, through, pulls, need, reports) = match async {
         Ok::<_, anyhow::Error>((
-            crate::surfaces::Chrome::of(&store, &session.person_id).await?,
+            crate::surfaces::Chrome::for_setup(&store, &session.person_id, &setup).await?,
             store.setup_models(setup_id).await?,
             through(&store, seams).await?,
             pulls_view(

@@ -62,13 +62,19 @@ use crate::store::Store;
 
 /// **What every signed-in page carries above its body** (Spec 2.14): the
 /// person's open alerts across the agents they hold a grant on, for the
-/// nav, and a banner for each plane of those agents the server cannot
-/// reach, both read from the store at the request, so a banner shows while
-/// its plane is down and is gone at the next page after it reconnects. A
-/// page without a session carries none.
+/// nav, and, on a page about one agent alone, a banner for each plane of
+/// that agent the server cannot reach, both read from the store at the
+/// request, so a banner shows while its plane is down and is gone at the
+/// next page after it reconnects. **Another agent's planes are never a
+/// banner here** (the operator's walk of 2026-12-10): an agent switched off
+/// is a status on its own rows, `presence`. A page without a session
+/// carries none.
 #[derive(Debug, Default)]
 pub(crate) struct Chrome {
     pub(crate) open_alerts: i64,
+    /// The agent the page is about, whose banners it draws and re-fetches;
+    /// none on a page about no one agent, which draws no banner.
+    pub(crate) agent: Option<String>,
     pub(crate) banners: Vec<Banner>,
 }
 
@@ -89,6 +95,51 @@ pub(crate) fn tab_of(here: &str) -> &'static str {
     }
 }
 
+/// **An agent's status on its own rows** (the operator's walk of
+/// 2026-12-10; Spec 2.14): where its planes stand, one word in its status
+/// hue, drawn on the Agents list, the register and a setup's pairing rows,
+/// so an agent switched off reads as offline where it is listed and never
+/// as a banner on another agent's page. From the register row alone:
+/// presence is derived and never stored (Spec 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Presence {
+    pub(crate) word: &'static str,
+    pub(crate) hue: &'static str,
+}
+
+/// The row's [`Presence`], in order: none for a row holding no live
+/// credential (retired); "paired, setup running" until either connector's
+/// service is first admitted, `ok` as Spec 2.12 says; "admin alone", or "admin alone, admin-con
+/// down" a fault (Spec 8); "offline" where no live plane is connected;
+/// "admin-con down" or "gate-con down" where one live plane is not; else
+/// "connected".
+pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
+    use crate::link::register::CredentialState::Live;
+    let said = |word, hue| Some(Presence { word, hue });
+    let (admin_live, gate_live) = (row.admin.state == Live, row.gate.state == Live);
+    if !admin_live && !gate_live {
+        return None;
+    }
+    if row.setup_running {
+        return said("paired, setup running", "ok");
+    }
+    if row.admin_alone() {
+        return if row.admin.connected {
+            said("admin alone", "ok")
+        } else {
+            said("admin alone, admin-con down", "fail")
+        };
+    }
+    let admin_down = admin_live && !row.admin.connected;
+    let gate_down = gate_live && !row.gate.connected;
+    match (admin_down, gate_down) {
+        (true, true) => said("offline", "hold"),
+        (true, false) => said("admin-con down", "hold"),
+        (false, true) => said("gate-con down", "hold"),
+        (false, false) => said("connected", "ok"),
+    }
+}
+
 /// One unavailable plane, as its banner says it.
 #[derive(Debug)]
 pub(crate) struct Banner {
@@ -99,18 +150,54 @@ pub(crate) struct Banner {
 }
 
 impl Chrome {
-    /// The person's chrome, scoped by their grants as the alerts are.
+    /// The person's chrome on a page about no one agent: the nav's count of
+    /// open alerts, and no banner.
     pub(crate) async fn of(store: &Store, person: &str) -> anyhow::Result<Self> {
+        Self::about(store, person, None).await
+    }
+
+    /// The person's chrome on a page about `agent`: the nav's count and
+    /// that agent's banners, scoped by the person's grants as the alerts
+    /// are, so an agent they hold no grant on draws none.
+    pub(crate) async fn for_agent(
+        store: &Store,
+        person: &str,
+        agent: &str,
+    ) -> anyhow::Result<Self> {
+        Self::about(store, person, Some(agent)).await
+    }
+
+    /// The person's chrome on a setup's page: about the agent the setup
+    /// paired, if it has one, else about no one agent. Another agent's
+    /// planes are never a banner on it.
+    pub(crate) async fn for_setup(
+        store: &Store,
+        person: &str,
+        setup: &crate::store::setup::Setup,
+    ) -> anyhow::Result<Self> {
+        let paired = setup.paired.as_ref().map(|(agent, _)| agent.as_str());
+        Self::about(store, person, paired).await
+    }
+
+    async fn about(store: &Store, person: &str, agent: Option<&str>) -> anyhow::Result<Self> {
         let open_alerts = store
             .open_alerts_by_agent(person)
             .await?
             .iter()
             .map(|(_, n)| n)
             .sum();
+        let Some(agent) = agent else {
+            return Ok(Self {
+                open_alerts,
+                agent: None,
+                banners: Vec::new(),
+            });
+        };
         let banners = store
             .unavailable_for(person)
             .await?
             .into_iter()
+            .filter(|u| u.agent_id == agent)
             .map(|u| Banner {
                 says: if u.plane == "admin" {
                     "agent unavailable, admin-con down"
@@ -127,6 +214,7 @@ impl Chrome {
             .collect();
         Ok(Self {
             open_alerts,
+            agent: Some(agent.to_owned()),
             banners,
         })
     }

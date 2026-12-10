@@ -873,7 +873,7 @@ pub(crate) async fn page(
     };
     let (admin, chrome, granted) = match (
         store.is_admin(&session.person_id).await,
-        super::Chrome::of(&store, &session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, &agent).await,
         store.verbs_on(&session.person_id, &id).await,
     ) {
         (Ok(admin), Ok(chrome), Ok(granted)) => (admin, chrome, granted),

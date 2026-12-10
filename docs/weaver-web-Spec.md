@@ -258,8 +258,13 @@ Everything identifying the conditions lives in the run's own row:
   analysis seam carries per `weaver-analysis-web-contract` section 2.2 and
   never from the declaration, a declaration naming a path and being editable
   after the run
-- seed, and the full sampler configuration, both taken from the effective sampling the
-  record's `model.request` carries, per `weaver-analysis-web-contract` section 2.2
+- the declared seed, and the sampler's declared members, both taken from the effective
+  sampling the record's `model.request` carries, per `weaver-analysis-web-contract`
+  section 2.2. **The derived seed and its key are per-generation facts and never the
+  run's** (WeaverAgent #751, merged 2026-12-09): each generation draws from a seed
+  derived from the declared one and its key, the decode ask's `tag` and the generation's
+  `round`, so a run of more than one generation differs on them by construction
+  (section 3.1)
 - **the device**, the device model a deposit names, per that contract's same section,
   **absent where the caller named no deposit** and never defaulted, a run whose silicon
   nobody recorded being a run this store holds rather than refuses. **Precision is not
@@ -2253,7 +2258,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   point it names, **a step past the prompt box's brief, ruled by the Planner
   on 2026-12-05**: the first record's action is `restore`, as a plain
   restore's is, so without that row the audit could not say which save point
-  was named; each
+  was named; at its version 5 (section 7.6) a migration adds `check-model` to
+  `operator` alone on the same rule, the contract's grants for the model's
+  check, an observer's rule never granting it; each
   an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
@@ -4278,12 +4285,26 @@ lands its kind gives it one**, per section 2.2, so this clause binds that act ra
 than describing a write available today.
 
 **The effective sampling becomes two columns and that is a derivation this section
-permits.** The row's seed is the sampling's `seed` member as the record spells it, which
-crosses as text because the record spells it unsigned and the column holds it exact, and
-the row's sampler is the sampling whole, the seed among it, so a reader that wants what
-the sampler was reads one member rather than reassembling it. **A sampling that names no
-seed leaves the seed absent and the sampler present**, a declared seed being a condition
-a run may not have had.
+permits.** The row's seed is the sampling's `seed` member as the record spells it, the
+declared seed, which crosses as text because the record spells it unsigned and the
+column holds it exact, and the row's sampler is the sampling's declared members, the
+seed among them, so a reader that wants what the sampler was reads one member rather
+than reassembling it. **A sampling that names no seed leaves the seed absent and the
+sampler present**, a declared seed being a condition a run may not have had.
+
+**The derived seed and its key are per-generation facts** (`weaver-analysis-web-contract`
+section 2.2, as WeaverAgent #751 amended it, merged 2026-12-09; `weaver-spu-Spec`
+section 8.5). The sampling block carries, beside the declared members,
+`generation_seed`, the derived value the generation drew from, and its key under the
+second rule, `tag`, the decode ask's tag or null for loop 0's wind-down, and `round`,
+the generation's round within its decode. **The ingest takes the three with the
+generation they belong to and never into the run's row**, and the agreement rule below
+compares the declared members alone, so a run of many generations, which differs on
+the three by construction, is one condition and not a defect. **`seed_rule` is one per
+build and agrees**, a run whose generations name two rules being the defect the contract
+names. A block with no `seed_rule` was drawn under the first rule, keyed by the
+generation's ordinal, and carries no `tag` or `round`: the ingest reads it as such and
+never as a block missing members.
 
 **The lineage becomes the parent reference and nothing else.** Its `through` is a turn,
 per `weaver-trace-Spec` section 3, and the branch position of section 2.2 is a position
@@ -6102,6 +6123,7 @@ source:
 | the adapter's, likewise, where one is picked | the pull's record, verified |
 | the adapter's scale, where one is picked | the setup, the adapter's pick |
 | the base's identity | the console's hash of the cached parts, above |
+| the base's file type, `bf16`, `f16` or `q8_0` | the verified pull's own header, its first part's `general.file_type`, read from the console's cache |
 | the context length | the setup, bounded by the box's max-tokens-per-turn and the header |
 | the box's max-tokens-per-turn | the console's constant, `MAX_TOKENS_PER_TURN`, 4096 |
 | the turn context | the setup |
@@ -6150,6 +6172,61 @@ says which members it waits on, naming the report, the drive or the ordinal. A p
 Confirm with a member unread is refused, writing nothing. Confirm then goes to the
 agent's Loop page (section 6.3).
 
+**The precision is declared at Confirm** (the operator's rulings of 2026-12-10 on the
+Planner's brief of that day, Q3 and Q4; WeaverAgent #750, `weaver-types-Spec`'s serving
+decode binding). The base's file type is read from the verified pull's own first part in
+the console's cache, never from Hugging Face's listing, and kept beside the pull. It is
+written into the tuple at Confirm and shown on the models page beside the pick. The
+closed list is the one #750's decode binding admits: `bf16` (llama.cpp's file type 32),
+`f16` (1) and `q8_0` (7). **A base of another type is refused at Confirm**, naming the
+type the header carries and the list, and writes nothing; the pick stays on its setup,
+and another base is picked to go on. This tightens Confirm (CLAUDE.md rule B): a pick
+saved before it is read as saved, a setup holding one stays open and its other pages
+read as before, and only its Confirm is refused. A pull verified before this act holds
+no kept type; its type is read from its cached first part when Confirm reads its
+members, and kept then.
+
+**A tuple confirmed before the precision was declared stays as it is**: a tuple is
+immutable and holds no file type. Its laying carries each part's `sha256` and no
+`file_type`, and its confirm page says it was confirmed before the precision was
+declared and that a new setup confirms the agent with its precision.
+
+**Check the model follows Confirm** (the operator's ruling of 2026-12-10, Q2; the model's
+check of section 7.6). The check reads the agent's declaration on the box, which the box
+lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once the setup
+is confirmed, Confirm's pane draws the Check the model step in its own place, so no
+separate link is clicked to reach it, and the step leads to the Loop page:
+
+1. **One post asks the check** as the person's own `check_model`, through the held ask a
+   person's verb takes (section 2.13): admitted, the session and the grants checked under
+   the shared hold, `check-model` in the person's grants on the agent and in the
+   connection's ceiling, the connection having stated `check` (section 8), the first
+   record committed before the frame and the outcome written at the answer. The person
+   who confirmed holds `operator` on the agent from Confirm, which carries it.
+2. **The check is long**: it reads every byte of the base, so the post answers at once and
+   the step's pane re-fetches a fragment every 3 seconds that says the check is running,
+   with no form, until the answer lands. admin-con bounds it by `check_bound_secs`
+   (section 7.2), and an answer past that is `unknown`.
+3. **Each check's outcome is kept against the tuple**, one append-only row per check: the
+   tuple, the person, when, the exit status and the answer's kind, with `file_type`,
+   `files` and `artifact` for `model_checked`; `check`, `declared`, `found` and `path` for
+   `model_mismatch`; and `path` and `reason` for `model_unread`. A fault or `unknown` is
+   kept as such.
+4. **On `model_checked` at exit 0** the pane names the file type and the files read and
+   leads to the agent's Loop page. **On `model_mismatch`** it shows the check that failed
+   (the file type or the base's SHA-256), the declared value, the found value and the
+   path. Any other refusal, a fault or `unknown` is named in words, and Check the model
+   again is offered. The latest row stands.
+
+**An agent's `load` is refused while its tuple has no `model_checked`** (the same ruling).
+The agent's tuple is the one its latest confirmed setup wrote. A person's `load` of an
+agent whose tuple's latest check is not `model_checked` at exit 0 is refused 409 before
+any frame, one refusal record naming the Check the model step. **An agent that has
+already loaded is not held** (rule B): one whose row has recorded a load at any time
+loads as before, so no running deployment is stopped by this act. An agent with no
+confirmed tuple, registered by the host's commands, is not held either. A `restore`
+needs a save point, which only a load makes, so the rule reaches `load` alone.
+
 **Confirm runs the transfer as its last check** (the operator's ruling of 2026-11-29,
 "on the ticketed side connection, yes confirmed"; the transfer itself is section 8.3's).
 Once every member is read, Confirm's post asks admin-con, over the admin connection it
@@ -6193,7 +6270,8 @@ without refreshing the session's last use, as the downloads' fragment is. A gran
 withdrawn or a person disabled while the transfer runs writes no tuple, and the
 outcome is `failed`. While the transfer runs, the pane holds Confirm's
 button back; once it ended, the button reads "Confirm again". Once the setup is
-confirmed the fragment leads straight to the agent's Loop page (section 6.3; the
+confirmed the fragment draws Check the model in the same pane (above), and once the check
+answers `model_checked` it leads straight to the agent's Loop page (section 6.3; the
 operator's second walk of 2026-12-03: "we just didnt go strait to the loop page, I had to
 click a sperate link"), for a person holding a role on the agent, as the confirming admin
 does by Confirm's grant; it leads to the build page where no agent is paired or where the
@@ -6241,7 +6319,8 @@ place and draws no scale row, from the setup before Confirm and from the tuple's
 after it.
 
 **The box is laid from the tuple.** The tuple holds every member the agent is laid from:
-the decoder's artifact, the devices, the context length and the turn context, and where
+the decoder's artifact, each of its parts' SHA-256 in split order, its file type, the
+devices, the context length and the turn context, and where
 it holds an adapter, the adapter's artifact, SHA-256 and scale with the base's identity
 it binds to. A laying with no adapter carries no base identity, since the box checks the
 base's digest only against an adapter's, and an absent adapter is a base-only load (the
@@ -11814,7 +11893,11 @@ makes three asks:
     paths share counted once
   - `laying`, absent until Confirm, then the members the agent is laid from, read from
     the confirmed tuple (section 6.2): `tuple`, its `dt-` identity, `artifact`,
-    `adapter` (`artifact`, `sha256`, `base_blake3` and `scale`) where the tuple holds
+    `sha256` (the decoder's one part's SHA-256 as a string, or a split's as a list in
+    split order) and `file_type` (`bf16`, `f16` or `q8_0`), which the box's
+    agent-creation tool writes into the serving decode binding as `sha256` and
+    `file-type` (WeaverAgent #750), `file_type` absent on a tuple confirmed before the
+    precision was declared, `adapter` (`artifact`, `sha256`, `base_blake3` and `scale`) where the tuple holds
     one and absent where it holds none, `devices`, `context_capacity` and
     `turn_context`
   - `ssh_keys`, always an empty list: the appliance ships with SSH off, so no SSH
@@ -12594,6 +12677,7 @@ a local address, through the same seam that sets the API's base.
 | the sentinel joins to nothing | perturbation: register the empty string as an identity, a run whose hash failed joins to an artifact it never named |
 | the record's session and digest are absent where unsent | perturbation: fill an absent digest from the landed rows, a row from a record cut short vouches for bytes nobody drained |
 | the record's session and digest agree across a run | perturbation: land a run whose generations name two sessions, the row holds two truths about which record it came from |
+| the effective sampling agrees across a run on its declared members alone: a run of many generations, its `generation_seed`, `tag` and `round` differing by construction, lands as one run with one seed and one sampler, the three kept with their generations, and a run whose generations name two `seed_rule`s or two declared seeds is the defect (section 3.1, WeaverAgent #751) | perturbation, **owed by the ingest act**, which is unbuilt (section 3.1): compare the sampling block whole, and a run of two generations under one declared seed is refused as two conditions |
 | a chip filters only on a column section 2.7 indexes | review, over The Record's filters: a chip on an unindexed column is a sequential scan the surface offers as though it were cheap |
 | the run list is paged and records nothing | perturbation: page on the ingest's clock alone, a tie larger than the page drops its remainder, and record a query row per page, section 2.6 fills with a list nobody reruns |
 | the seated prefix's length is landed and never derived | perturbation: derive it here from the two counts, every row reads the first draw's position as the prefix and every whole-run arm branches one input too late |

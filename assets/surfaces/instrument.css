@@ -573,10 +573,30 @@ label { font: var(--type-label); color: var(--dim); }
 .strip-log li > b { font: var(--type-label); color: var(--dim); }
 .strip-log pre { margin: 0; font: var(--type-id); white-space: pre-wrap; overflow-wrap: anywhere; }
 .strip-log .tool-call > summary { cursor: pointer; overflow-wrap: anywhere; }
+/* Claude's reply read as markdown, in the reading font (the operator's walk of 2026-12-10); its
+   tool calls set apart under one quiet fold per run, a rule at its left, each call folded inside. */
+.strip-log .reply { min-width: 0; overflow-wrap: anywhere; }
+.strip-log .reply > :first-child { margin-top: 0; }
+.strip-log .reply > :last-child { margin-bottom: 0; }
+.strip-log .reply p, .strip-log .reply ul, .strip-log .reply ol, .strip-log .reply table, .strip-log .reply pre { margin: 0 0 var(--space-2); }
+.strip-log .reply h1, .strip-log .reply h2 { margin: var(--space-2) 0 var(--space-1); font: var(--type-pane-title); }
+.strip-log .reply h3, .strip-log .reply h4, .strip-log .reply h5, .strip-log .reply h6 { margin: var(--space-2) 0 var(--space-1); font: var(--type-label); }
+.strip-log .reply ul, .strip-log .reply ol { padding-left: var(--space-5); }
+.strip-log .reply code { font: var(--type-path); background: var(--inset); border-radius: var(--radius-sm); padding: 0 var(--space-1); }
+.strip-log .reply pre { padding: var(--space-2); background: var(--inset); border-radius: var(--radius-sm); }
+.strip-log .reply pre code { padding: 0; background: none; }
+.strip-log .reply table { border-collapse: collapse; }
+.strip-log .reply th, .strip-log .reply td { padding: var(--space-1) var(--space-2); border: 1px solid var(--line-soft); text-align: left; vertical-align: top; }
+.strip-log .reply blockquote { margin: 0 0 var(--space-2); padding-left: var(--space-3); border-left: 2px solid var(--line); color: var(--dim); }
+.strip-log .tool-calls { padding-left: var(--space-3); border-left: 2px solid var(--line); color: var(--dim); font: var(--type-path); }
+.strip-log .tool-calls > summary { cursor: pointer; overflow-wrap: anywhere; }
+.strip-log .tool-calls .tool-call { margin-top: var(--space-1); color: var(--fg); }
 .strip-log .turn-files { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
 .strip-log .turn-files li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .strip-compose { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); }
-.strip-compose textarea { flex: 1 1 12em; min-height: 2lh; resize: vertical; }
+/* The message box grows with the message up to a third of the window, then scrolls, and can still
+   be drawn taller or shorter (the operator's walk of 2026-12-10). */
+.strip-compose textarea { flex: 1 1 12em; min-height: 2lh; max-height: 33vh; field-sizing: content; resize: vertical; }
 /* The selection rides as a chip above the input; its removal is a plain link to the page with no
    selection, so it needs no script. Talk to the agent carries none. */
 .strip-compose .tie { flex-basis: 100%; }

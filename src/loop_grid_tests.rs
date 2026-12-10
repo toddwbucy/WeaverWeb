@@ -824,7 +824,25 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
 /// errors, the redraw waiting for a drag, the moves sent in turn, the place
 /// a second drag starts from), and its line is missing; let the name box
-/// post anywhere but its form's route, and its guard is missing.
+/// post anywhere but its form's route, and its guard is missing; read the
+/// `from` form of an import alone, and the side-effect import of a module
+/// that is not served passes (CodeRabbit on #407).
+/// **A module's static imports' specifiers**, in the order they stand:
+/// each `from "<spec>"` and each side-effect `import "<spec>"`.
+fn imports_of(js: &str) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = ["from \"", "import \""]
+        .iter()
+        .flat_map(|opening| {
+            js.match_indices(opening).map(move |(at, _)| {
+                let rest = &js[at + opening.len()..];
+                (at, rest[..rest.find('"').unwrap()].to_owned())
+            })
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, spec)| spec).collect()
+}
+
 #[tokio::test]
 async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
@@ -855,15 +873,25 @@ async fn the_board_scripts_one_write_is_a_move() {
             body
         }
     };
+    // **Every static import, in both its forms** (CodeRabbit on #407): a
+    // side-effect import, `import "./board/x.js";`, is requested by the
+    // browser as surely as one with a `from` clause, so both are read, in
+    // the order they stand; a dynamic `import(` is refused outright.
+    let unserved = "import \"./board/setup.js\";\nimport { a } from \"./board/rules.js\";\n";
+    assert_eq!(
+        imports_of(unserved),
+        ["./board/setup.js", "./board/rules.js"],
+        "a side-effect import is read as an import"
+    );
     let mut module = served("/assets/surfaces/board.js".to_owned()).await;
-    let imported: Vec<String> = module
-        .split("from \"./board/")
-        .skip(1)
-        .map(|rest| {
-            format!(
-                "/assets/surfaces/board/{}",
-                &rest[..rest.find('"').unwrap()]
-            )
+    assert!(!module.contains("import("), "no dynamic import: {module}");
+    let imported: Vec<String> = imports_of(&module)
+        .into_iter()
+        .map(|spec| {
+            let file = spec
+                .strip_prefix("./board/")
+                .unwrap_or_else(|| panic!("the entry imports {spec}, not a board module"));
+            format!("/assets/surfaces/board/{file}")
         })
         .collect();
     let listed: Vec<String> = crate::surfaces::BOARD_MODULES
@@ -875,7 +903,19 @@ async fn the_board_scripts_one_write_is_a_move() {
         "every module imported is served, in order"
     );
     for path in imported {
-        let part = served(path).await;
+        let part = served(path.clone()).await;
+        assert!(!part.contains("import("), "no dynamic import: {path}");
+        // A module's own imports name its siblings, each served.
+        for spec in imports_of(&part) {
+            let file = spec
+                .strip_prefix("./")
+                .unwrap_or_else(|| panic!("{path} imports {spec}, not a sibling"));
+            let sibling = format!("/assets/surfaces/board/{file}");
+            assert!(
+                listed.contains(&sibling),
+                "{path} imports {sibling}, which is not served"
+            );
+        }
         module.push_str(&part);
     }
     assert_eq!(module.matches("fetch(").count(), 1, "{module}");

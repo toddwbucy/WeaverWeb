@@ -702,7 +702,10 @@ fn snapshot_rel(cache: &Cache, place: &Path) -> anyhow::Result<(std::path::PathB
 /// **A snapshot's link written** in the snapshot folder's own descriptor,
 /// walked from the locked place and made where it is missing: written
 /// under a random name and renamed over its place, as the cache's own
-/// `link` does by path.
+/// `link` does by path. **A link that already names its target is left as
+/// it stands** (Spec 8.3, the pull's duty): from the pull's end to the
+/// first load nothing along a path the model's check resolves is changed,
+/// so a second pull or transfer over a laid tree writes no link.
 pub(crate) fn link_at(
     cache: &Cache,
     root: &Dir,
@@ -715,6 +718,9 @@ pub(crate) fn link_at(
         .walk(&folder, make_in(cache))?
         .ok_or_else(|| anyhow::anyhow!("the snapshot's folder could not be made"))?;
     let target = crate::hugging_face::cache::relative_target(&wanted.in_snapshot, &blob.name);
+    if dir.read_link(&name)?.as_deref() == Some(target.as_bytes()) {
+        return Ok(());
+    }
     let mut tag = [0u8; 8];
     getrandom::fill(&mut tag).expect("the operating system's random source answers");
     let staged = format!(".weaver-web-link-{}", crate::store::identity::hex(&tag));

@@ -12131,8 +12131,8 @@ admin-con service is down or predates the transfer. Confirm writes the tuple onl
 a transfer, which finds a file so placed in the models directory and moves no byte of it.
 
 **The pull's duty** (`weaver-admin-operator-contract` section 8.13 and `weaver-admin-Spec`
-section 4, the model's check at pairing, read at WeaverAgent pull request 750, head
-`c65c1de5`, before it merges). The pull lays the artifact under the models place as
+section 4, the model's check at pairing, as WeaverAgent pull request 750 merged them on
+2026-12-10, WeaverAgent main `29021b0f`). The pull lays the artifact under the models place as
 regular files and relative links, and **from the pull's end until the first load it
 changes nothing along any path the model's check resolves**: the check and the load trust
 that no writer but the console changes the model's files in that span, and neither

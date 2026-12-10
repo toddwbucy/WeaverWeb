@@ -288,6 +288,44 @@ async fn the_transfer_fills_the_models_place_with_no_adapter_and_with_one() {
     admin_con.stop().await;
 }
 
+/// **A second transfer over a laid tree changes nothing under it** (Spec
+/// 8.3, the pull's duty; WeaverAgent #750's section 4 step 2): a transfer
+/// asked again over a models place the first laid, every file `found`,
+/// leaves every entry's inode, change time, mode and link target as the
+/// first left them, the snapshot links and the verified memory among them.
+///
+/// Perturbation (measured 2026-12-10): rewrite a link that already names
+/// its target, as `link_at` did before this act, and each snapshot link's
+/// inode and change time move.
+#[tokio::test]
+async fn a_second_transfer_over_a_laid_tree_changes_nothing_under_it() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let models = crate::test_dir::tempdir().unwrap();
+    let (admin_con, agent, fingerprint) =
+        admin_con_on(&rig, on_box.path(), Some(models.path())).await;
+    let (outcome, reason, files) = transferred(&rig, &agent, &fingerprint, &setup).await;
+    assert_eq!((outcome.as_str(), reason), ("done", None), "{files:?}");
+    assert!(files.iter().all(|f| f.result == "pulled"), "{files:?}");
+    let before = crate::setup_pull_tests::stood(models.path());
+    assert!(
+        before.contains_key(Path::new(crate::link::verified::NAME)),
+        "the memory stands: {before:?}"
+    );
+
+    let (outcome, reason, files) = transferred(&rig, &agent, &fingerprint, &setup).await;
+    assert_eq!((outcome.as_str(), reason), ("done", None), "{files:?}");
+    assert!(files.iter().all(|f| f.result == "found"), "{files:?}");
+    assert_eq!(
+        crate::setup_pull_tests::stood(models.path()),
+        before,
+        "the second transfer wrote under the place"
+    );
+    admin_con.stop().await;
+}
+
 /// **A cut transfer resumes, and a wrong byte is never placed** (Spec
 /// 8.3): a file the console cuts after seven bytes is asked again from its
 /// partial and the transfer ends `done`; a byte flipped in the console's

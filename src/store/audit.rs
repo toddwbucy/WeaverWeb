@@ -173,6 +173,17 @@ pub enum Target<'a> {
     /// A saved version of an agent's system prompt, by its row's own
     /// identity (`sp-`), for its save (Spec 6.3, migration `0064`).
     SystemPrompt(&'a str),
+    /// A version of a declared state entry, by the entry's identity
+    /// (`se-`), for its declaring, revising and retiring (Spec 6.4,
+    /// migration `0068`).
+    StateEntry(&'a str),
+    /// A drafted value of a state entry, by its row's identity (`sd-`), for
+    /// its save (Spec 6.4, migration `0068`).
+    StateDraft(&'a str),
+    /// A change Claude Code made over a value it did not read, by its
+    /// identity (`sh-`), for a person's confirm or discard of it (Spec
+    /// 6.4, migration `0068`).
+    StateHeld(&'a str),
 }
 
 impl Target<'_> {
@@ -203,6 +214,9 @@ impl Target<'_> {
             Target::AppPrompt => "app_prompt",
             Target::ClaudeMode => "claude_mode",
             Target::SystemPrompt(_) => "system_prompt",
+            Target::StateEntry(_) => "state_entry",
+            Target::StateDraft(_) => "state_draft",
+            Target::StateHeld(_) => "state_held",
         }
     }
 
@@ -231,6 +245,9 @@ impl Target<'_> {
             | Target::Undo(id)
             | Target::Proposal(id)
             | Target::SystemPrompt(id)
+            | Target::StateEntry(id)
+            | Target::StateDraft(id)
+            | Target::StateHeld(id)
             | Target::Turn(id) => Some(id),
         }
     }

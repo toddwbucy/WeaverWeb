@@ -109,6 +109,16 @@ const SWEEP_RETRY_BASE: Duration = Duration::from_secs(1);
 const SWEEP_RETRY_BASE: Duration = Duration::from_millis(50);
 const SWEEP_RETRY_CAP: Duration = Duration::from_secs(30);
 
+/// **How many times a verb's outcome is written** before its failure is
+/// logged, and the first pause between tries, doubled after each: 1, 2 and
+/// 4 seconds, all inside the outcome's silence bound. A test's run tries
+/// again sooner.
+const OUTCOME_TRIES: u32 = 4;
+#[cfg(not(test))]
+const OUTCOME_PAUSE: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const OUTCOME_PAUSE: Duration = Duration::from_millis(50);
+
 /// **The bound on one of the sweep's reads of the register**, so a store
 /// that hangs holds neither the revocation channel nor the retry worker:
 /// a read past it counts as one that failed, and is read again.
@@ -3353,6 +3363,14 @@ impl Inner {
     /// **A verb's outcome, naming its first** (Spec 2.13), bounded. One that
     /// cannot be written is logged at error and changes nothing else: the
     /// act already happened, or never left.
+    ///
+    /// **The write is tried again** within the same bound (CodeRabbit on
+    /// #400): up to `OUTCOME_TRIES` times, pausing 1, 2 and 4 seconds, and
+    /// after a failed try it stops where the outcome has landed, since the
+    /// one-outcome index refuses a repeat of a try that committed. A `load`
+    /// answered `ok` records the agent's first load in the outcome's own
+    /// insert (migration `0066`), so a store failing for a moment does not
+    /// leave a loaded agent held.
     async fn record_outcome(&self, agent: &AgentId, first: &str, ok: bool) {
         let outcome = async {
             #[cfg(test)]
@@ -3362,7 +3380,24 @@ impl Inner {
                     tokio::time::sleep(delay).await;
                 }
             }
-            self.store.audit_outcome(first, ok).await
+            let mut tries = 0u32;
+            loop {
+                let failed = match self.store.audit_outcome(first, ok).await {
+                    Ok(id) => return Ok(id),
+                    Err(e) => e,
+                };
+                tries += 1;
+                if matches!(self.store.audit_outcome_landed(first).await, Ok(true)) {
+                    return Ok(String::new());
+                }
+                if tries >= OUTCOME_TRIES {
+                    return Err(failed);
+                }
+                tracing::warn!(
+                    "{agent}: the outcome of {first} was not written, try {tries}: {failed:#}"
+                );
+                tokio::time::sleep(OUTCOME_PAUSE * 2u32.pow(tries - 1)).await;
+            }
         };
         // **Read before the write is polled** (Spec 7.2): an outcome logged
         // as unwritten was not sent.

@@ -276,7 +276,7 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page(
     // server, and not a load made at the box's console (CodeRabbit on #400).
     assert!(
         page.contains("before its first load through this server")
-            && page.contains("console does not count"),
+            && page.contains("console after that records no first load"),
         "{page}"
     );
 
@@ -352,7 +352,8 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page(
 ///
 /// Perturbations (measured 2026-12-10): read admin-con's `busy` as a
 /// fault, and its row's kind is `fault`; keep a NUL as sent, and the row
-/// of the reason holding one is never kept.
+/// of the reason holding one is never kept; name no later setup, and a
+/// superseded setup's pane offers the check.
 #[tokio::test]
 async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     let reported = Arc::new(Reported::default());
@@ -548,6 +549,43 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
         7,
         "a superseded setup's post keeps no row"
     );
+    // **A superseded setup's pane offers no check and warns of no hold**:
+    // it names the later setup's Confirm page, whose tuple the gate reads,
+    // with its kept rows or with none (CodeRabbit on #400). A setup
+    // confirmed a second before the original stands for one with no row.
+    let earlier = "st-00000000000000ab";
+    for sql in [
+        "INSERT INTO agent_setup SELECT (jsonb_populate_record(NULL::agent_setup, \
+         to_jsonb(a) || jsonb_build_object('setup_id', $2::text))).* \
+         FROM agent_setup a WHERE setup_id = $1",
+        "INSERT INTO deployment_tuple SELECT (jsonb_populate_record(NULL::deployment_tuple, \
+         to_jsonb(t) || jsonb_build_object('setup_id', $2::text, 'tuple_id', $3::text, \
+         'confirmed_at', t.confirmed_at - interval '1 second'))).* \
+         FROM deployment_tuple t WHERE setup_id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(&setup)
+            .bind(earlier)
+            .bind("dt-00000000000000ab")
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    }
+    let link = format!("<a href=\"/setup/{later}/confirm\">Go to its Confirm page</a>");
+    for superseded in [setup.as_str(), earlier] {
+        let (status, _, pane) = fragment(&rig, superseded, &ada).await;
+        assert_eq!(status.as_u16(), 286, "{superseded}: {pane}");
+        assert!(pane.contains(&link), "{superseded}: {pane}");
+        assert!(
+            !pane.contains("<form") && !pane.contains("that load is refused"),
+            "{superseded}: {pane}"
+        );
+    }
+    let (_, _, latest) = fragment(&rig, later, &ada).await;
+    assert!(
+        latest.contains("that load is refused") && latest.contains("<form"),
+        "the latest setup keeps its warning and its form: {latest}"
+    );
 }
 
 /// The agent a setup is paired with.
@@ -615,7 +653,8 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
 /// Check the model reaches the connection as a `check-model` verb, whose
 /// `model_checked` answer is kept, and the next `load` reaches the
 /// connection. That load, answered at exit 0, records the row's first load,
-/// through the listener, and a later failed check holds no `load`. An agent
+/// through the listener, though the store refuses its outcome's first two
+/// writes, and a later failed check holds no `load`. An agent
 /// that loaded before the act, its row filled by the migration's statement,
 /// is not held either. A connection that did not state `check` is asked no
 /// check.
@@ -623,7 +662,9 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
 /// Perturbations (measured 2026-12-10): read the gate on no verb, and the
 /// first `load` is sent to the connection and waits past the bound; record
 /// a first load from a load state, as the act's first pass did, and the
-/// console's load standing at the reconnect lets the first `load` through.
+/// console's load standing at the reconnect lets the first `load` through;
+/// write a verb's outcome once, and the admitted load, its first two
+/// outcome writes refused, is never recorded.
 #[cfg(feature = "enrollment")]
 #[tokio::test]
 async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held() {
@@ -726,6 +767,9 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         .await
         .unwrap()
     };
+    // The console's load must stand on the row before the gate is asked,
+    // or the 409 below proves nothing (CodeRabbit on #400).
+    let mut standing = false;
     for _ in 0..100 {
         let state: Option<String> =
             sqlx::query_scalar("SELECT load_state FROM agent WHERE agent_id = $1")
@@ -734,10 +778,12 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
                 .await
                 .unwrap();
         if state.as_deref() == Some("idle") {
+            standing = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(standing, "the admission's show records the agent idle");
     let ada_id: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
         .fetch_one(&s.pool)
         .await
@@ -844,6 +890,22 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     );
     let kept = kept_after(s, &tuple, &["au-00000000000000a1".to_owned()]).await;
     assert!(kept.passed(), "{kept:?}");
+    // **The store refuses the admitted load's first two outcome writes**
+    // (CodeRabbit on #400): a sequence's value survives the refused write's
+    // rollback, so the third try lands, and with it the first load. The
+    // rig's database is its own.
+    for sql in [
+        "CREATE SEQUENCE load_outcome_refusals",
+        "CREATE FUNCTION load_outcome_refused_twice() RETURNS trigger AS $$ \
+         BEGIN IF nextval('load_outcome_refusals') <= 2 THEN \
+         RAISE EXCEPTION 'the test refuses this write'; END IF; RETURN NEW; END \
+         $$ LANGUAGE plpgsql",
+        "CREATE TRIGGER load_outcome_refused_twice BEFORE INSERT ON audit \
+         FOR EACH ROW WHEN (NEW.action = 'load' AND NEW.answers IS NOT NULL) \
+         EXECUTE FUNCTION load_outcome_refused_twice()",
+    ] {
+        sqlx::query(sql).execute(&s.pool).await.unwrap();
+    }
 
     let asking = {
         let (listener, agent) = (listener.clone(), agent.clone());
@@ -873,6 +935,11 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(recorded.is_some(), "the admitted load is recorded");
+    let tries: i64 = sqlx::query_scalar("SELECT last_value FROM load_outcome_refusals")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(tries, 3, "recorded on the third try");
     s.keep_model_check(
         "au-00000000000000a2",
         &tuple,

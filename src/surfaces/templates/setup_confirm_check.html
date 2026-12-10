@@ -2,7 +2,9 @@
     step Confirm's pane draws once the setup is confirmed, and the fragment
     it re-fetches every 3 s while the check runs: the check running, with no
     form; its latest outcome in words, with Check the model again where it
-    did not pass; the way on to the agent's Loop page once it did. -#}
+    did not pass; the way on to the agent's Loop page once it did. A setup a
+    later confirmed setup of the agent supersedes offers no check and names
+    the later setup's Confirm page instead, since the gate reads that one. -#}
 <h3>Check the model</h3>
 {%- if let Some(at) = check.running %}
 <p><span class="status hold">running</span> Asked at {{ at }}. admin reads every byte of the base on the box as root and compares its file type and SHA-256 with the declaration; a large base takes many minutes. This pane draws the outcome when it lands.</p>
@@ -25,10 +27,12 @@
 <p><a href="/setup/{{ check.setup_id }}/build">Go to the build page</a>.</p>
 {%- endif %}
 {%- endif %}
-{%- else %}
-<p>The agent's base on the box is checked against the declaration before its first load through this server: its file type, then the SHA-256 of every file, and that load is refused until the check answers model_checked. An agent this server has loaded before, or one that stood loaded when the check came in, is not held; a load made at the box's console does not count.</p>
+{%- else if check.superseded.is_none() %}
+<p>The agent's base on the box is checked against the declaration before its first load through this server: its file type, then the SHA-256 of every file, and that load is refused until the check answers model_checked. An agent this server has loaded before, or one that stood loaded when the server first ran the release that brought this check, is not held; a load made at the box's console after that records no first load.</p>
 {%- endif %}
-{%- if !check.passed %}
+{%- if let Some(later) = check.superseded %}
+<p class="note read">A later setup of this agent is confirmed, and the box holds its declaration: the agent's check and its load are that setup's. <a href="/setup/{{ later }}/confirm">Go to its Confirm page</a>.</p>
+{%- else if !check.passed %}
 {%- if let Some(why) = check.held %}
 <p class="note read">{{ why }}</p>
 {%- else %}

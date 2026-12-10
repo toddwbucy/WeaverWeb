@@ -1107,6 +1107,11 @@ struct CheckView {
     /// The agent's Loop page, where the check passed and the person holds a
     /// role there.
     loop_href: Option<String>,
+    /// The agent's latest confirmed setup, where it is not this one: the
+    /// box holds that setup's declaration and the load's gate reads its
+    /// tuple, so this pane offers no check and warns of no hold
+    /// (CodeRabbit on #400).
+    superseded: Option<String>,
 }
 
 /// **A kept check's outcome in words** (Spec 6.2, step 4).
@@ -1212,6 +1217,13 @@ async fn check_view(
         ),
         Some(Some(true)) => None,
     };
+    let superseded = match agent.as_ref() {
+        Some(agent) => match store.agent_tuple(agent.as_str()).await? {
+            Some((latest, later)) if latest != tuple_id => Some(later),
+            _ => None,
+        },
+        None => None,
+    };
     let passed = latest.as_ref().is_some_and(|c| c.passed());
     let loop_href = if passed {
         super::loop_href_for(store, person, setup).await?
@@ -1225,6 +1237,7 @@ async fn check_view(
         passed,
         held,
         loop_href,
+        superseded,
     })
 }
 

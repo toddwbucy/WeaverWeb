@@ -473,6 +473,19 @@ impl Store {
         Ok(id)
     }
 
+    /// **Whether a first record's outcome has landed**: the read a write
+    /// tried again makes after a failure, since the one-outcome index
+    /// refuses a second outcome where the first try committed and its
+    /// answer was lost.
+    pub async fn audit_outcome_landed(&self, first: &str) -> anyhow::Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM audit WHERE answers = $1)")
+                .bind(first)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
     /// **The `ok` outcome, inside the act's own transaction** (Spec 2.13):
     /// written on the act's connection before its commit, so the effect and
     /// the outcome answering it commit together or not at all. A write

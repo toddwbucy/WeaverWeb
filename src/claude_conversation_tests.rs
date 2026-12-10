@@ -174,7 +174,7 @@ fn passed_row(draft: &str) -> crate::store::claude_conversation::TestRow {
 
 /// The rig over a fake weaver-claude that runs turns, with one agent in the
 /// register.
-async fn rigged(turns: &Turns) -> Option<(Rig, AgentId)> {
+pub(crate) async fn rigged(turns: &Turns) -> Option<(Rig, AgentId)> {
     let fresh = fresh_store().await?;
     let web = app(&fresh.store, Some(passkeys()));
     let answering = turns.clone();
@@ -205,7 +205,7 @@ async fn agent(store: &Store, name: &str) -> AgentId {
     id.parse().unwrap()
 }
 
-fn turn(agent: &AgentId, message: &str) -> String {
+pub(crate) fn turn(agent: &AgentId, message: &str) -> String {
     json!({
         "ask": "send",
         "message": message,

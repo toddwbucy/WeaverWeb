@@ -8796,6 +8796,114 @@ from: weaver-web
 to: web-a-fixed-piece-or-port-is-selected-by-its-query-member
 ```
 
+### 6.4 The Prepare state page
+
+**An agent's path is pairing, then Prepare state, then the loop** (the operator's ruling of
+2026-12-10; `docs/project/brief-2026-12-10-the-prepare-state.md`). Prepare state fills the
+agent's state store as it stands now, through a widened seed: the person declares the
+entries the agent's loop reads, fills each with a value, and seeds the system prompt and
+every entry in one act while the agent is unloaded. The loop then reads an entry with its
+normal `read`.
+
+**The page** (`GET /agents/{agent}/prepare`) stands after the setup and before the Loop
+page; the setup rail gains Prepare state between Confirm and the Loop. It carries three
+panes: the system prompt box, moved whole from the Loop page with its routes under
+`/agents/{agent}/prepare/...` (the Loop page keeps one linked line); the declared entries,
+each in its own box; and Seed. Every write is a plain form that also posts through htmx into
+its own box and answers there, as the system prompt box's do (section 6.3). A person with a
+live grant on the agent reads the page. **Declaring, revising, retiring and saving take the
+grant line Save takes, `seed`**, re-checked inside the write's transaction, so a person who
+may seed the agent prepares what is seeded, and an observer reads.
+
+**A declared entry** (`store::state`, migration `0068`, `state_entry`) is a key, a sentence on
+what it holds, and the shape of its value. The key is 1 to 255 bytes, the agent's bound; the
+sentence 1 to 500 bytes on one line. **The shape is a closed set** (the Planner's answer of
+2026-12-10): `text`, `number`, `true or false`, `list`, `object` and `any JSON`, checked by
+the JSON type of the whole value; a free description stays in the sentence. An entry is
+versioned: a revision of its sentence or shape is its next version, never an edit in place,
+and the key is the entry's in every version, so another key is another entry. **Retiring** an
+entry is its next version, marked retired; it leaves the page and the seed, and its key is
+free for a new entry with a history of its own. **At most one live entry per key, and at most
+32 live entries per agent** (WeaverAgent's planned seed bound of 32 entries, the Planner's word
+of 2026-12-10), each checked under the agent's state lock (an advisory class, `wsta`, with the
+agent's `hashtext`), taken after the identity exclusion. A revision over a version other than
+the newest is stale, and one that changes nothing is refused. **A shape revised leaves the
+drafts as they stand**: a head not of its entry's shape is marked on the page, and Seed is not
+offered while one stands.
+
+**A value** (`state_value`) is one the agent's `write` would take, by the loop contract's
+write grammar, ported from the board's `check_written`: objects, arrays, strings, integers
+from -2^63 to 2^64 - 1, true, false and null, null never the whole value, no number with a
+fraction or an exponent and no -0, nesting at most 64 levels, and at most 61,440 bytes in its
+compact spelling. **The spelling kept is the board's own**: Python's `json.dumps` with
+`ensure_ascii=False` and no spaces, as the board's `encode` writes it, its object members in
+the order written, so the digest Weaver Web keeps is the one the agent takes of what it holds.
+The value is parsed into an ordered tree, never through a map that sorts its keys, and **an
+object naming a key twice is refused**, since the board would keep one of the two and the
+spelling would not be what the person wrote. A lone surrogate in a string is refused. Each
+refusal is one sentence.
+
+**Drafts** (`state_draft`) are an entry's values, versioned per entry as the system prompt's
+saved versions are: each its compact spelling, with its SHA-256 and length checked against it
+by the table, at most 61,440 bytes, and its source: `typed` (typed or pasted), `file`, or
+`claude`. **A person's save lands only over the head it was made from**: the entry live, the
+value of its shape, the newest draft the version the box read (0 for none), a value the same as
+the head's refused. A save over a moved head answers the head now, so the box shows the
+difference between the two (the `similar` crate, the Planner's answer) and lands only by a
+confirm, which is the same save over the head then standing. **A person's draft has its first
+record**; no value enters a record, a log line or an error.
+
+**Claude Code writes a draft as it writes a proposal** (section 2.16): each turn lays the
+heads in a read-only `state/` folder; Claude Code writes `proposed-state.json`, each item
+naming an entry and the head version it read; the server reads it back at the turn's end.
+**Its write is the turn's own**, made in the turn's end with no first record of its own: made
+over the head, it lands as the next version, source `claude`, naming its turn and the person
+whose turn it was; **made over a head it did not read, it is held** (`state_held`) with the
+version it read and the head then standing, and never lands by itself (the operator's rule of
+2026-12-10). The person confirms a held change over the head the difference showed, which
+lands it as the next version, source `claude`, naming its turn and the confirm's record, or
+discards it; each act is a row of `state_held_act`, with its first record (target
+`state_held`). A held change of a retired entry is acted on no more. A refused file is said on
+the page and in the next turn's facts. Claude Code never seeds.
+
+**Seed** is one button, the person's alone, offered only where every condition holds and each
+refusal said: the grant's line; admin-con connected at the version that speaks the seed, with
+its line in the ceiling; the agent unloaded and not in transition; every live entry valued and
+of its shape; the prompt and every head together within the seed frame's bound, which is far
+under 32 values at their own bound, so the page shows the total beside Seed; no change held. It sends the system prompt's latest saved version and each live
+entry's head, in the order first declared, as one held ask, and keeps the answer's save point.
+**A seed replaces all of the agent's state**, and the page says so beside Seed. **The seed's
+record** (`state_seed`, `state_seed_entry`, `state_seed_answer`) stands beside its first record
+as `prompt_install` does: the prompt's version, digest and length, and each entry sent with its
+versions, key, digest and length, in the order sent; the answer's save point in a row of its
+own. Never the prompt or a value. The seed's frame and its answer are WeaverAgent's widened
+seed, and Weaver Web builds them on its merged text alone.
+
+**Every table of the prepared state is append-only by trigger.** Each is new in `0068`, so no
+stored row is read under a new rule. The audit's targets gain three kinds, each by its row's
+identity: `state_entry` (`se-`), `state_draft` (`sd-`) and `state_held` (`sh-`); a seed's first
+record is its verb's, on the agent, as an install's is.
+
+```graph
+node: web-the-prepared-state-is-kept-in-weaver-web
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-prepared-state-is-kept-in-weaver-web
+```
+
+```graph
+node: web-a-state-value-is-the-write-grammars-in-the-boards-spelling
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-state-value-is-the-write-grammars-in-the-boards-spelling
+```
+
 ## 7. The seams
 
 ### 7.1 The gate
@@ -13150,6 +13258,8 @@ a local address, through the same seam that sets the API's base.
 | a person's seed, read of the prompt, listing of the save points and named restore each go through the held ask, only where the person's grants, the connection's ceiling and its `prompt` capability carry the act's line, a plain `restore` needing no `prompt`; each has its first record before its frame and its outcome at its answer, a seed its digest and length beside the first and never its text, a named restore its save point; every answer is checked at the door against what was sent and section 8.12's shapes; the role vocabulary admits the three lines and the seeded roles carry them as the contract's grants split, an edited role left; the agent page's plain forms never offer or take them (section 7.5, 2.13) | perturbations in `src/link/prompt_asks_tests.rs`: `a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `prompt` capability's check in `connection_check`, and the seed is sent; let a named restore need no `prompt`, and it is sent; let a seed's grant be `read-prompt`'s, and the observer's seed is sent; `a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone`: write no record beside a seed's first, and the record is missing; `a_named_restore_reaches_admin_con_and_its_record_names_the_save_point`: write no record beside a named restore's first, and the record is missing; `an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door`: take a seed's answer unchecked, drop the kept prompt's digest check at the door, or drop the ordinals' order, and each such answer is taken; `a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines`: audit a read's refusal as what it found, and it is recorded `ok`; `the_two_records_hold_their_shapes_and_are_append_only`: drop the save point's control character check from migration `0051`, and a save point holding U+0085 is written; `what_the_server_asks_and_reads_is_judged_when_it_is_made`: print the kept text in `PromptBack`'s `Debug`, and the marker is found; in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left`: drop the observer's statement, give the observer `seed`, drop the observer's containment, or drop the operator's cover, and each is named; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the prompt's lines, and `seed` is offered (each measured 2026-12-05) |
 | the Loop page's System prompt box reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt sends the latest saved version, an install naming an older version refused stale before any ask, none offered with no version saved, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence; the box says which saved version the agent holds, matched only up to the latest version it read, and whether the latest is installed; Install prompt's own form names the version it sends; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box takes text and saves it, Install prompt disabled with its line, and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; offer Save by the connection's version, and an older agent's Save reads the version's reason (measured 2026-12-09); `the_box_says_which_saved_version_the_agent_holds`: say the latest installed whatever digest the agent holds, and version 1 held reads as the latest installed; map the agent's digest to no saved version, and "saved version 2" is not found (each measured 2026-12-09); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; offer Install prompt with no version saved (measured 2026-12-09), and it is offered; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05 unless dated); `install_prompt_sends_the_latest_saved_version`: drop the check of the version the form read, and the stale install is asked; say the agent's holding by its digest alone, and "saved version 1" is not found; count a refused seed as installed from here, and the refused install is what was last installed; drop Install prompt's version field from its form, and the form names no version (each measured 2026-12-09); `the_held_digest_is_matched_up_to_the_latest_read`: match the digest against every saved version, at the surface or in the store, and version 2 is named beside a latest of 1 (measured 2026-12-09); `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |
 | the System prompt box saves its text in Weaver Web: each save the agent's next version, with its person, time, digest and length, append-only by trigger and audited, a first record before it and an outcome after, in the order parse, gate, resolve, audited write; a save over an older version than the newest refused stale and one of the newest's text refused unchanged, each keeping the typed text with the base it was sent with, so a second Save of the redrawn form is refused stale again and only a fresh read of the box advances the base; a refusal answered at its status with its typed text though the box's redraw is slow, the redraw read after the bounded step returns, each of its store parts under a bound of its own; the text checked by the agent's rule before any record; who may save is a person whose live grant carries `seed`, rechecked inside the write; with no version saved the box holds the shipped default, marked as not saved; the note to Claude Code names the latest saved version by its version and digest and never its text (section 6.3, 7.5, 2.16) | in `src/store/system_prompt_tests.rs`, `the_shipped_default_is_the_briefs_text`: keep the file's last line break, and the text ends in one; `a_save_lands_as_the_next_version_and_an_edit_is_a_new_one`: drop the version's check, and the stale save lands; drop the unchanged check, and the same text lands again; `a_save_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's save lands; `the_saved_versions_are_append_only`: drop the row trigger, and the update changes the text; in `src/prompt_box_tests.rs`, `save_checks_the_text_and_keeps_a_refused_one`: let the text past its check, and the control character leaves a first record; keep no typed text on a stale save, and the box holds the saved text; `the_prompts_text_is_checked_before_any_record`: the same, and the empty prompt leaves a refusal record; `save_takes_text_on_an_agent_whose_admin_is_older`: offer Save by the connection's version, and the older agent's box is read only; drop the surface's check for `seed`, and the observer's post is refused by the store's recheck rather than with its own line; `a_refused_save_keeps_its_base_until_the_box_is_read_again`: draw the latest version as Save's base on a refused save, or put Install prompt's version in Save's field, and the redrawn form carries base 2; keep another base than the one sent with a text the rule refuses, and its redrawn base is not 1; `a_refused_save_answers_its_refusal_though_its_redraw_is_slow` (the read's answer held past the deadline step four placed): read the box again inside a bounded step, and the stale save answers 503; `a_save_answers_though_the_box_is_not_read_again_in_time`: bound no store part of the redraw, and the stale save waits out the stalled saved-version read; in `src/claude_context_tests.rs`, `the_note_names_the_saved_system_prompt`: write the default's line whatever is saved, and version 2 is not found (each measured 2026-12-09) |
+| an agent's prepared state is kept in Weaver Web: an entry declared, revised and retired as versions, its key the same in each, at most one live per key and at most 32 live, under the agent's state lock; a person's draft landing over the head it was made over, kept in the board's spelling with its digest and length, a save over a moved head answering the head now, an unchanged value and one not of the entry's shape refused, a retired entry taking none; Claude Code's write landing over the head it read, the turn's own with no first record, and held otherwise, a held change confirmed over the head standing or discarded, never acted on twice; every write re-checking the grant carrying `seed` inside its transaction, audited with a first record and an outcome, no value in any record; a seed's record holding versions, digests and lengths alone; every table append-only by trigger and holding its own rules (section 6.4) | in `src/store/state_tests.rs`, `an_entry_is_declared_revised_and_retired_as_versions`: drop the key's check, and the second `verbs` is declared; drop the version's check, and the revision over version 1 is answered unchanged, not stale; read the list by newest version's time, and the revised entry moves to the end; `at_most_32_entries_are_live`: count every version rather than the live entries, and the first retire-then-declare is refused; `a_draft_lands_over_its_head_and_a_moved_head_answers_it`: drop the head's check, and the save over version 1 lands as version 3; drop the shape's check, and the number lands on the text entry; `each_write_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's declaring lands; `claude_codes_write_lands_over_its_head_and_is_held_otherwise`: land a write whatever head it was made over, and the second write is version 2, not held; drop the confirm's head check, and the confirm over version 0 lands; `a_seeds_record_holds_digests_alone_and_the_tables_are_append_only`: drop the drafts' row trigger, and their update is taken; `the_tables_hold_their_own_rules`: drop the person's-record check, and the draft with no first record is taken (each measured 2026-12-10) |
+| a state value is the loop contract's write grammar in the board's own spelling: null never whole, no fraction, exponent or -0, integers from -2^63 to 2^64 - 1, nesting at most 64, at most 61,440 bytes spelled; object members in the order written, a key named twice refused, a lone surrogate refused; the spelling byte for byte the board fixture's `encode` (section 6.4) | in `src/state_value.rs`, `a_value_is_spelled_as_the_board_writes_it`: spell the value again through `serde_json::Value`, whose map sorts its keys, and the first value is spelled with `a` before `b`; `the_spelling_is_the_boards_encode`: spell `/` as `\/`, and the first value's spelling differs from the board's; `a_value_the_grammar_refuses_is_refused`: let -0 through, and it is spelled (each measured 2026-12-10) |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |

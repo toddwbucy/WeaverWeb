@@ -11898,8 +11898,11 @@ makes three asks:
     the confirmed tuple (section 6.2): `tuple`, its `dt-` identity, `artifact`,
     `sha256` (the decoder's one part's SHA-256 as a string, or a split's as a list in
     split order) and `file_type` (`bf16`, `f16` or `q8_0`), which the box's
-    agent-creation tool writes into the serving decode binding as `sha256` and
-    `file-type` (WeaverAgent #750), `file_type` absent on a tuple confirmed before the
+    agent-creation tool writes into the serving decode binding as its members
+    `spu-instruction.decoder.model-binding.sha256` and
+    `spu-instruction.decoder.model-binding.file-type` (`weaver-types-Spec` section 2,
+    `ModelBinding`, at WeaverAgent #750; `base-sha256` is no member, but the check's name
+    in a `ModelMismatch`, section 4), `file_type` absent on a tuple confirmed before the
     precision was declared, `adapter` (`artifact`, `sha256`, `base_blake3` and `scale`) where the tuple holds
     one and absent where it holds none, `devices`, `context_capacity` and
     `turn_context`

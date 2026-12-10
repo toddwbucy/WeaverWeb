@@ -1040,6 +1040,9 @@ fn the_boards_gestures_keep_apart() {
         // The box opened beside it, focused, and following it.
         "    nameForm.hidden = false;\n    boxAt();\n    nameField.focus();",
         "    if (pending()) boxAt();",
+        // The view calls back once it has drawn (`board/view.js`), so the
+        // name box follows its step through a pan or a zoom.
+        "    if (readout) readout.textContent = `${Math.round(scale() * 100)}%`;\n    drawn();",
         // Enter names it.
         "        if (event.key === \"Enter\") {\n          event.preventDefault();\n          nameIt();",
         // Escape takes it away, never during its save.

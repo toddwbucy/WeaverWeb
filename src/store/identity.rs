@@ -28,8 +28,9 @@ pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 /// **A role's verbs are drawn from this vocabulary alone**: the verbs a box
 /// rule may grant (Spec 7.2), `turn`, the loop's two lines at the operator
 /// contract's version 2 (Spec 7.4; migration `0041`), and the prompt's
-/// three lines at its version 4 (Spec 7.5; migration `0051`).
-pub const VOCABULARY: [&str; 14] = [
+/// three lines at its version 4 (Spec 7.5; migration `0051`), and the
+/// model's check at its version 5 (Spec 7.6; migration `0066`).
+pub const VOCABULARY: [&str; 15] = [
     "show",
     "validate",
     "load",
@@ -44,7 +45,14 @@ pub const VOCABULARY: [&str; 14] = [
     "seed",
     "read-prompt",
     "list-save-points",
+    "check-model",
 ];
+
+/// **The model's check** (Spec 7.6, 6.2): in the vocabulary and the
+/// `operator` role, and asked only from Confirm's pane once the setup is
+/// confirmed, by a `verb` frame of a connection that stated `check`; never
+/// among the agent page's plain lifecycle forms.
+pub const CHECK_LINES: [&str; 1] = ["check-model"];
 
 /// **The prompt's three lines** (Spec 7.5): in the vocabulary and the
 /// roles, and asked only from the Loop page, `seed` and `read-prompt` by

@@ -452,10 +452,10 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (agent, _) = s.setup(&setup).await.unwrap().unwrap().paired.unwrap();
+    // **Confirm's own page draws Check the model next** (Spec 6.2, step 4).
     assert_eq!(
         headers.get("HX-Redirect").and_then(|v| v.to_str().ok()),
-        Some(format!("/agents/{agent}/loop").as_str())
+        Some(format!("/setup/{setup}/confirm").as_str())
     );
 }
 
@@ -843,12 +843,13 @@ async fn grant_adds(s: &Store) -> i64 {
 }
 
 /// **An admin holding no role on the agent is not sent to its Loop page**
-/// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, a second
-/// admin, bob, holding no grant on the agent, reads the transfer's fragment
-/// and is sent to the build page, whose text links no loop page, and the
-/// rail's Loop step on every setup page leads bob to the build page, since
-/// the Loop page would answer bob 404; ada is sent to the Loop page, and
-/// her rail's Loop step leads there.
+/// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, the
+/// transfer's fragment sends ada and a second admin, bob, holding no grant
+/// on the agent, to the Confirm page, where Check the model stands; once a
+/// check passed, the check's fragment sends ada to the Loop page and draws
+/// bob the pane with no link to it, and the build page's text links no loop
+/// page; the rail's Loop step on every setup page leads bob to the build
+/// page, since the Loop page would answer bob 404, and ada to the Loop page.
 ///
 /// Perturbation: send every admin to the Loop page, and bob's redirect is
 /// a page that answers 404.
@@ -877,33 +878,60 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
         "bob",
     )
     .await;
-    let redirect = |session: String| {
+    let redirect = |session: String, fragment: &'static str| {
         let app = rig.app.clone();
         let setup = setup.clone();
         async move {
-            let (status, headers, _) = crate::admin_tests::send_as(
+            let (status, headers, body) = crate::admin_tests::send_as(
                 &app,
                 "GET",
-                &format!("/setup/{setup}/confirm/transfer"),
+                &format!("/setup/{setup}/confirm/{fragment}"),
                 None,
                 &session,
             )
             .await;
-            assert_eq!(status, StatusCode::OK);
-            headers
+            let to = headers
                 .get("HX-Redirect")
                 .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
+                .map(str::to_owned);
+            (status, to, body)
         }
     };
-    assert_eq!(
-        redirect(ada.clone()).await.as_deref(),
-        Some(format!("/agents/{agent}/loop").as_str())
-    );
-    assert_eq!(
-        redirect(bob.clone()).await.as_deref(),
-        Some(format!("/setup/{setup}/build").as_str())
-    );
+    let confirm = format!("/setup/{setup}/confirm");
+    for session in [&ada, &bob] {
+        let (status, to, _) = redirect(session.clone(), "transfer").await;
+        assert_eq!(
+            (status, to.as_deref()),
+            (StatusCode::OK, Some(confirm.as_str()))
+        );
+    }
+    let tuple = s.deployment_tuple(&setup).await.unwrap().unwrap().tuple_id;
+    let ada_id: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    s.keep_model_check(
+        "au-00000000000000c1",
+        &tuple,
+        agent.as_str(),
+        &ada_id,
+        chrono::Utc::now(),
+        Some(0),
+        &crate::store::model_check::CheckOutcome::Checked {
+            file_type: crate::store::tuple::FileType::Bf16,
+            files: 2,
+            artifact: "m-00001-of-00002.gguf".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let (status, to, _) = redirect(ada.clone(), "check").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(to, Some(format!("/agents/{agent}/loop")));
+    let (status, to, body) = redirect(bob.clone(), "check").await;
+    assert_eq!((status.as_u16(), to), (286, None), "{body}");
+    assert!(body.contains(">passed</span>"), "{body}");
+    assert!(!body.contains(&format!("/agents/{agent}/loop")), "{body}");
     let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
     assert!(
         !build.contains(&format!("/agents/{agent}/loop\"")),

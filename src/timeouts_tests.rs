@@ -123,6 +123,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "ask_held", Reads), // `shared_hold`, rolled back when dropped
     ("src/link/listener.rs", "ask_held", Reads), // a read in the hold
     ("src/link/listener.rs", "ask_held", Reads), // a read in the hold
+    ("src/link/listener.rs", "ask_held", Reads), // the model's check, a read in the hold
     ("src/link/listener.rs", "ask_held", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "ask_held", CommitsNothing), // the hold's commit
     ("src/link/listener.rs", "reserve", Reads),  // a channel permit

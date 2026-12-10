@@ -107,6 +107,8 @@ async fn rig() -> Option<Rig> {
                 authority: authority.clone(),
             }),
             transfers: crate::confirm_transfer_tests::Stand::new(&fresh.store, None),
+            checks: crate::confirm_check_tests::CheckStand::new(),
+            checking: crate::link::checks::Checking::new(),
         }))
         // The register page, for its label.
         .merge(crate::surfaces::script_policy(

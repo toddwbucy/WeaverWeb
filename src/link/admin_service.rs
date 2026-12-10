@@ -12,8 +12,8 @@
 //! prompt or read it back, for the save points and to name one for the next
 //! load, to check the model at pairing, for the trace from a position, and
 //! for the admin log's lines, and invokes nothing itself. Version 5, the
-//! model's check, is read from section 8.13 at WeaverAgent's #750, head
-//! `d91918c9`, built against before that pull request merges.
+//! model's check, is read from section 8.13 as WeaverAgent's #750 merged
+//! it (WeaverAgent main `29021b0f`).
 //!
 //! **Each connection opens at a version the caller names**: version 5,
 //! which adds `check_model` (the contract's section 8.13); version 4,

@@ -53,8 +53,8 @@
 //! - at version 5, take a `check_model`, counting it, and answer it with
 //!   `started` and a configured object, `model_checked` or a refusal such as
 //!   `model_mismatch` or `model_unread`, at its configured exit, or refuse
-//!   it `not_granted` or `busy` as any verb (WeaverAgent #750, head
-//!   `d91918c9`).
+//!   it `not_granted` or `busy` as any verb (WeaverAgent #750, merged, main
+//!   `29021b0f`).
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its

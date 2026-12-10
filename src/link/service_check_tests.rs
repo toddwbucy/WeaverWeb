@@ -1,8 +1,8 @@
 //! conforms: web-the-models-check-is-asked-at-version-5
 //!
 //! **The model's check at pairing through admin-con's invoker** (Spec 7.4;
-//! `weaver-admin-operator-contract` section 8.13, read at WeaverAgent #750,
-//! head `d91918c9`): `check_model` against the fake service at version 5,
+//! `weaver-admin-operator-contract` section 8.13, as WeaverAgent #750 merged
+//! it, main `29021b0f`): `check_model` against the fake service at version 5,
 //! each answer carried as admin wrote it, and a version 4 service, which is
 //! never sent it.
 

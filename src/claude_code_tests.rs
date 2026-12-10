@@ -34,8 +34,16 @@ use crate::surfaces::gate;
 /// A run's identity as a fake `weaver-claude` answers it.
 const RUN: &str = "cr-0123456789abcdef";
 /// A credential's value no real account holds, long enough to be found
-/// anywhere it lands.
-const VALUE: &str = "sk-ant-api03-NOT-A-REAL-KEY-claude-code-tests-7f3a9c1e5b";
+/// anywhere it lands. **It is shaped like no provider's key**: built from
+/// two pieces held apart, with no key's prefix, so no string in the tree
+/// matches a key pattern (`tests/no_key_shaped_literal.rs`). Nothing here
+/// reads a key's shape, so the canary needs none; it needs only to be a
+/// fixed, known value of its own, 56 bytes as before.
+const VALUE: &str = concat!(
+    "weaver-web-canary-credential-",
+    "0123456789abcdef0123456789a"
+);
+const _: () = assert!(VALUE.len() == 56);
 
 /// **A fake service at a socket**: each connection's one line kept, and
 /// answered with what `answer` makes of it.

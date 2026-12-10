@@ -366,9 +366,11 @@ label { font: var(--type-label); color: var(--dim); }
 .strip-log .turn-files { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); }
 .strip-log .turn-files li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .strip-compose { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); }
-/* The message box grows with the message up to a third of the window, then scrolls, and can still
-   be drawn taller or shorter (the operator's walk of 2026-12-10). */
-.strip-compose textarea { flex: 1 1 12em; min-height: 2lh; max-height: 33vh; field-sizing: content; resize: vertical; }
+/* The message box grows with the message, then scrolls, and can still be drawn taller or shorter
+   (the operator's walk of 2026-12-10): in the laptop pattern's strip, a fixed height, up to a third
+   of the strip, so the log above it keeps its rows (CodeRabbit on #411); in the wide grid's full
+   height column, up to a third of the window. */
+.strip-compose textarea { flex: 1 1 12em; min-height: 2lh; max-height: calc(var(--loop-strip-h) / 3); field-sizing: content; resize: vertical; }
 /* The selection rides as a chip above the input; its removal is a plain link to the page with no
    selection, so it needs no script. Talk to the agent carries none. */
 .strip-compose .tie { flex-basis: 100%; }
@@ -541,6 +543,7 @@ svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id
   .loop-gap { display: block; }
   .loop-strip { grid-area: claude; height: auto; border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
   .loop-strip .strip-log pre { font: var(--type-terminal); }
+  .loop-strip .strip-compose textarea { max-height: 33vh; }
   .loop-contract { display: grid; grid-area: contract; width: auto; justify-self: stretch; z-index: auto; }
   .loop-contract .column-fold { display: flex; }
   .loop-rail.contract { display: none; }

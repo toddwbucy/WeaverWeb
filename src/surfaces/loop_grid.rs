@@ -585,8 +585,13 @@ struct Drawing {
 /// the operator's walk of 2026-12-10, item 8): whose, its turn, that none
 /// of it is drawn, and why.
 pub fn refused_said(refused: &crate::store::loop_proposal::RefusedProposal) -> String {
+    let what = if crate::store::loop_proposal::not_read_back(&refused.said) {
+        "was not read back"
+    } else {
+        "was refused"
+    };
     format!(
-        "Claude Code's proposal of turn {} was refused, so none of it is drawn: {}",
+        "Claude Code's proposal of turn {} {what}, so none of it is drawn: {}",
         refused.turn, refused.said
     )
 }

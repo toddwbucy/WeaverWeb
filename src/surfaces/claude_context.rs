@@ -475,6 +475,14 @@ pub fn proposal_said(
     refused: Option<&crate::store::loop_proposal::RefusedProposal>,
     standing: Option<&crate::store::loop_proposal::Standing>,
 ) -> Option<String> {
+    if let Some(r) = refused
+        && crate::store::loop_proposal::not_read_back(&r.said)
+    {
+        return Some(format!(
+            "Your latest proposed-diagram.json, at turn {}, was not read back, so none of it is on the board: {} To propose it, write the file again.\n",
+            r.turn, r.said
+        ));
+    }
     if let Some(r) = refused {
         return Some(format!(
             "Your latest proposed-diagram.json, at turn {}, was refused, so none of it is on the board: {} To propose it, write the file again with that fixed.\n",

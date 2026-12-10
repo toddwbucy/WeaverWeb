@@ -123,6 +123,8 @@ pub const SAVE_STALE: &str = "A newer version was saved since you read the box. 
 /// **The box not read again within its bound after a write** (#394,
 /// round 2), said after the write's outcome.
 pub const UNREAD: &str = "The box could not be read again in time; read it again.";
+/// After a write's outcome where a store read of the box failed.
+pub const NOT_READ_AGAIN: &str = "The box could not be read again; read it again.";
 /// Above a refused save's text where the box was not read again.
 pub const TYPED_BELOW: &str = "Your text, as typed, not saved:";
 /// A save of the newest version's text again.
@@ -651,6 +653,10 @@ async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> any
     if let Some(stall) = SAVES_STALL_FOR_TEST.with(|s| s.get()) {
         tokio::time::sleep(stall).await;
     }
+    #[cfg(test)]
+    if SAVES_FAIL_FOR_TEST.with(|f| f.get()) {
+        anyhow::bail!("a test fault refused the box's saved-version read");
+    }
     let latest = store.system_prompt_latest(id).await?;
     saves_at(store, id, prompt, latest).await
 }
@@ -942,17 +948,26 @@ async fn in_place(
         format!("{REFUSED_SAID} ({}): {words}", status.as_u16())
     };
     let kept = typed.as_ref().map(|t| t.text.clone());
-    let redrawn = box_read(
-        store,
-        seams,
-        headers,
-        agent,
-        StatusCode::OK,
-        typed,
-        Some(said.clone()),
+    // **The box read again under the redraw's bound** (CodeRabbit on
+    // #411): a slow store read never holds a settled refusal; past the
+    // bound, the words and the text as typed alone, as below.
+    let redrawn = tokio::time::timeout(
+        redraw_bound(seams),
+        box_read(
+            store,
+            seams,
+            headers,
+            agent,
+            StatusCode::OK,
+            typed,
+            Some(said.clone()),
+        ),
     )
     .await;
-    if redrawn.status() == StatusCode::OK && redrawn.extensions().get::<BoxDrawn>().is_some() {
+    if let Ok(redrawn) = redrawn
+        && redrawn.status() == StatusCode::OK
+        && redrawn.extensions().get::<BoxDrawn>().is_some()
+    {
         return redrawn;
     }
     finished(
@@ -1039,6 +1054,9 @@ thread_local! {
     /// A test's stall before the box's saved-version read.
     pub(crate) static SAVES_STALL_FOR_TEST: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };
+    /// A test's failure of the box's saved-version read.
+    pub(crate) static SAVES_FAIL_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// The write's outcome where the box was not read again in time, with a
@@ -1063,6 +1081,21 @@ fn unread(status: StatusCode, agent: &str, outcome: String, typed: Option<String
         status,
         Unread {
             said,
+            kept: TYPED_BELOW,
+            typed,
+        }
+        .render(),
+    )
+}
+
+/// **The write's outcome where the box could not be read again**, a store
+/// read having failed: the outcome, the failure's sentence and a refused
+/// save's text as typed, drawn as the box's answer at the write's status.
+fn not_read_again(status: StatusCode, outcome: String, typed: Option<String>) -> Response {
+    finished(
+        status,
+        Unread {
+            said: format!("{outcome} {NOT_READ_AGAIN}"),
             kept: TYPED_BELOW,
             typed,
         }
@@ -1099,17 +1132,14 @@ async fn redrawn(
             Ok(Ok(None)) => return not_found(),
             Err(_) => return unread(status, &agent, outcome, kept),
             // **The write's outcome stands though the box cannot be read
-            // again**: it is said with the failure, and nothing of the box.
+            // again**: it is said with the failure, and nothing of the box,
+            // drawn as the box's answer so an htmx post shows it as it is,
+            // never as a refusal (CodeRabbit on #411).
             Ok(Err(e)) => {
                 tracing::error!(
                     "{agent}: the prompt box could not be read again after a write: {e:#}"
                 );
-                return (
-                    status,
-                    [(header::CACHE_CONTROL, "no-store")],
-                    format!("{outcome} The box could not be read again: {e:#}"),
-                )
-                    .into_response();
+                return not_read_again(status, outcome, kept);
             }
         };
     let admission = seams.asker.admit_ask(&asker.person_id);
@@ -1122,12 +1152,7 @@ async fn redrawn(
                 tracing::error!(
                     "{agent}: the prompt box's saves could not be read after a write: {e:#}"
                 );
-                return (
-                    status,
-                    [(header::CACHE_CONTROL, "no-store")],
-                    format!("{outcome} The box could not be read again: {e:#}"),
-                )
-                    .into_response();
+                return not_read_again(status, outcome, kept.clone());
             }
         };
         let b = drawn(&agent, &offers, prompt, list, saves, typed, Some(outcome));

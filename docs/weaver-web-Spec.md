@@ -3919,10 +3919,14 @@ edge. It is said in three places: **beside the board**, a status bar "Claude Cod
 of turn N was refused, so none of it is drawn:" and why, for the latest turn that wrote the
 file, until a later turn's file is kept, and on a standing proposal's bar what was left out
 when it was kept; **in the turn's box** in the Claude column, "proposal refused" and why, or
-"proposed" and that it stands over the board, with what was left out; and **to Claude Code**,
-in the agent's facts of each later turn, that its latest file, at turn N, was refused and
-why, or that its proposal of turn N stands, not yet the drawing, with what was left out (cut
-with the wires, section 6.3's order). A turn ended before `0067` has no row and its proposal,
+"proposed" and that it was kept over the board for the operator, with what was left out; and
+**to Claude Code**, in the agent's facts of each later turn, that its latest file, at turn N,
+was refused and why, or that its proposal of turn N stands, not yet the drawing, with what was
+left out (cut with the wires, section 6.3's order). **A file Weaver Web could not read back is
+said as not read, never as a file refused** (CodeRabbit on #411): the service not answering,
+or answering otherwise than the file, is the read's failure, so the bar says the proposal
+"was not read back", the box says "proposal not read" in the hold hue, and the facts ask the
+file written again with no fix of it. A turn ended before `0067` has no row and its proposal,
 if any, is read as it was kept. The app prompt says the file's shape, the label's rule, that
 a refused file is said and where, and that only what the operator accepts becomes the
 drawing. What a person does with a

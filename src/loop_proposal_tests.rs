@@ -228,16 +228,53 @@ async fn a_proposal_file_not_of_its_shape_is_kept_as_nothing() {
 /// the turn's end still lands** (the Planner's note of 2026-12-08 on
 /// child 8): the run's files list the proposal file, the read is answered
 /// with a refusal, not a file, so no proposal is kept and none stands, and
-/// the turn ends as any other.
+/// the turn ends as any other. **It is said as not read back, not as a
+/// file refused** (CodeRabbit on #411): beside the board, the turn's box
+/// says "proposal not read" in the hold hue, and the next turn's facts say
+/// the file was not read back and ask it written again, no fix of it.
 ///
 /// Perturbation: skip the turn's end on an answer that is not a file, and
-/// the turn does not end; keep a proposal on it, and one is kept.
+/// the turn does not end; keep a proposal on it, and one is kept; say every
+/// refusal alike (measured 2026-12-10), and the box says "proposal
+/// refused".
 #[tokio::test]
 async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
+    use crate::store::loop_proposal::NOT_READ_BACK;
     let Some(p) = proposing(&[REFUSED_READ]).await else {
         return;
     };
     p.turn("Propose the steps.", 1).await;
+    let refused =
+        p.o.rig
+            .store()
+            .latest_proposal_refused(&p.karl)
+            .await
+            .unwrap()
+            .expect("the refusal is kept");
+    let bar = crate::surfaces::loop_grid::refused_said(&refused);
+    assert_eq!(
+        bar,
+        format!(
+            "Claude Code's proposal of turn 1 was not read back, so none of it is drawn: {NOT_READ_BACK}"
+        )
+    );
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains(&bar), "{page}");
+    let first = box_of(&p, 1).await;
+    assert!(
+        first.contains(&format!(
+            "<span class=\"status hold\">proposal not read</span> None of the proposed diagram is drawn. {NOT_READ_BACK}"
+        )),
+        "{first}"
+    );
+    p.turn("Propose them again.", 2).await;
+    let facts = facts_of(&sends(&p)[1]);
+    assert!(
+        facts.contains(&format!(
+            "Your latest proposed-diagram.json, at turn 1, was not read back, so none of it is on the board: {NOT_READ_BACK} To propose it, write the file again.\n"
+        )),
+        "{facts}"
+    );
     assert!(p.kept().await.is_empty(), "nothing kept");
     assert!(
         p.o.rig
@@ -252,7 +289,7 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
         .fetch_one(&p.o.rig.store().pool)
         .await
         .unwrap();
-    assert_eq!(ends, 1, "the turn's end landed");
+    assert_eq!(ends, 2, "each turn's end landed");
 }
 
 /// **The whole says what it left** (Spec 6.3; CodeRabbit on #370): with

@@ -770,7 +770,7 @@ pub struct TurnBox {
 
 /// **A turn's proposal kept**, in its box.
 pub const PROPOSAL_KEPT_SAID: &str =
-    "Its proposed diagram stands over the board for the operator to accept or discard.";
+    "Its proposed diagram was kept over the board for the operator to accept or discard.";
 
 /// **A turn's proposal in its box**: the word, its hue and the words.
 pub fn proposal_line(
@@ -782,6 +782,11 @@ pub fn proposal_line(
         ProposalSaid::Kept(Some(left)) => {
             Some(("proposed", "ok", format!("{PROPOSAL_KEPT_SAID} {left}")))
         }
+        ProposalSaid::Refused(why) if crate::store::loop_proposal::not_read_back(&why) => Some((
+            "proposal not read",
+            "hold",
+            format!("None of the proposed diagram is drawn. {why}"),
+        )),
         ProposalSaid::Refused(why) => Some((
             "proposal refused",
             "fail",
@@ -1444,19 +1449,31 @@ mod tests {
 
     /// **The message's field grows with the message and can be drawn
     /// taller** (Spec 6.3; the operator's walk of 2026-12-10): the
-    /// composer's rule sizes the field by its content up to a third of the
-    /// window and keeps it resizable.
+    /// composer's rule sizes the field by its content and keeps it
+    /// resizable: up to a third of the laptop pattern's fixed strip, so the
+    /// log keeps its rows (CodeRabbit on #411), and up to a third of the
+    /// window in the wide grid's full-height column.
     ///
     /// Perturbation (measured 2026-12-10): drop `field-sizing`, and the
-    /// rule is missing.
+    /// rule is missing; bound the field by the window in the strip too, and
+    /// the strip's rule is missing.
     #[test]
     fn the_message_field_grows_with_the_message() {
         let sheet = include_str!("../../assets/surfaces/instrument.css");
         assert!(
             sheet.contains(
-                ".strip-compose textarea { flex: 1 1 12em; min-height: 2lh; max-height: 33vh; field-sizing: content; resize: vertical; }"
+                ".strip-compose textarea { flex: 1 1 12em; min-height: 2lh; max-height: calc(var(--loop-strip-h) / 3); field-sizing: content; resize: vertical; }"
             ),
-            "the composer's rule"
+            "the composer's rule in the strip"
+        );
+        let wide = sheet
+            .split("@container fit (min-width: 3072px) {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("the wide grid's block");
+        assert!(
+            wide.contains(".loop-strip .strip-compose textarea { max-height: 33vh; }"),
+            "the composer's rule in the wide grid"
         );
     }
 

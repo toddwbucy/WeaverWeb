@@ -62,6 +62,14 @@ pub fn label_dropped(n: usize, kind: WireKind) -> String {
 
 /// **A proposal file the follow could not read back**, said for its turn.
 pub const NOT_READ_BACK: &str = "Weaver Web could not read the proposal file back from the agent's folder, so none of it is kept.";
+/// **Whether a refusal is the read's, not the file's** (CodeRabbit on
+/// #411): Weaver Web could not read the file back, the service not
+/// answering or answering otherwise than a file, so the places that say a
+/// refusal say the file was not read back and ask no fix of it.
+pub fn not_read_back(said: &str) -> bool {
+    said == NOT_READ_BACK
+}
+
 /// **A proposal file changed after its run listed it**, said for its turn.
 pub const CHANGED_AFTER: &str =
     "The proposal file changed after the turn's run listed it, so none of it is kept.";

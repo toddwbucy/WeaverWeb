@@ -1262,6 +1262,80 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
     nothing_asked(&mut older.admin_con).await;
 }
 
+/// **An answer in the box keeps its outcome though the box is not read**
+/// (CodeRabbit on #411): a save that landed, its box's saved-version read
+/// then failing, comes back through htmx at 200 as the box's answer, its
+/// outcome with the failure's sentence and never as a refusal, with no
+/// text kept as unsaved; an observer's save, refused by its words alone,
+/// with the box's read stalled past the redraw's bound, answers within the
+/// bound with its refusal and its text as typed.
+///
+/// Perturbations (measured 2026-12-10): answer the failed read by words
+/// alone, and the landed save comes back "Refused (200): Saved: version
+/// 1"; leave the box read beside a refusal unbounded, and the observer's
+/// answer waits out the stall.
+#[tokio::test]
+async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
+    use crate::surfaces::prompt_box::{
+        NOT_READ_AGAIN, REDRAW_BOUND_FOR_TEST, SAVES_FAIL_FOR_TEST, SAVES_STALL_FOR_TEST,
+        TYPED_BELOW,
+    };
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(300);
+    const STALL: std::time::Duration = std::time::Duration::from_secs(5);
+    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+        return;
+    };
+    set_state(&older, "unloaded").await;
+    let s = older.rig.store().clone();
+    let save = format!("/agents/{}/loop/prompt/save", older.karl);
+    SAVES_FAIL_FOR_TEST.with(|f| f.set(true));
+    let (status, box_) = htmx_post(
+        &older.rig.app,
+        &save,
+        "prompt=Be+brief.&base=0".into(),
+        &older.bea_session,
+    )
+    .await;
+    SAVES_FAIL_FOR_TEST.with(|f| f.set(false));
+    assert_eq!(status, StatusCode::OK, "{box_}");
+    assert!(box_.contains("Saved: version 1, sha256 "), "{box_}");
+    assert!(box_.contains(NOT_READ_AGAIN), "{box_}");
+    assert!(!box_.contains("Refused"), "never a refusal: {box_}");
+    assert!(
+        !box_.contains(TYPED_BELOW),
+        "nothing kept as unsaved: {box_}"
+    );
+    assert_eq!(saves(&older).await, 1);
+
+    let (cay, cay_session) = signed_in(&older.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = host::grant_add(&s, &cay, "observer", Some(&older.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    REDRAW_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+    SAVES_STALL_FOR_TEST.with(|s| s.set(Some(STALL)));
+    let asked_at = tokio::time::Instant::now();
+    let (status, box_) = htmx_post(
+        &older.rig.app,
+        &save,
+        "prompt=Keep+this.&base=1".into(),
+        &cay_session,
+    )
+    .await;
+    let took = asked_at.elapsed();
+    REDRAW_BOUND_FOR_TEST.with(|b| b.set(None));
+    SAVES_STALL_FOR_TEST.with(|s| s.set(None));
+    assert_eq!(status, StatusCode::OK, "{box_}");
+    assert!(took < STALL / 2, "answered within the bound: {took:?}");
+    assert!(
+        box_.contains(&format!("Refused (403): {}", why::SEED_NOT_GRANTED)),
+        "{box_}"
+    );
+    assert!(
+        box_.contains("\nKeep this.</textarea>"),
+        "kept as typed: {box_}"
+    );
+    nothing_asked(&mut older.admin_con).await;
+}
+
 /// **Restore names a loadable save point** (Spec 7.5): the frame carries
 /// the person and the name picked, the page says the next load restores it
 /// and lists the save points again; a form naming no save point of its

@@ -131,13 +131,16 @@ pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
             said("admin alone, admin-con down", "fail")
         };
     }
-    let admin_down = admin_live && !row.admin.connected;
-    let gate_down = gate_live && !row.gate.connected;
-    match (admin_down, gate_down) {
-        (true, true) => said("offline", "hold"),
-        (true, false) => said("admin-con down", "hold"),
-        (false, true) => said("gate-con down", "hold"),
+    // **"Offline" is no live plane connected** (CodeRabbit on #411): a row
+    // whose one live plane is down, the other revoked, reads offline, not
+    // as that plane's connector alone.
+    let admin_up = admin_live && row.admin.connected;
+    let gate_up = gate_live && row.gate.connected;
+    match (admin_live && !admin_up, gate_live && !gate_up) {
         (false, false) => said("connected", "ok"),
+        _ if !admin_up && !gate_up => said("offline", "hold"),
+        (true, _) => said("admin-con down", "hold"),
+        (_, true) => said("gate-con down", "hold"),
     }
 }
 
@@ -1458,5 +1461,97 @@ mod tests {
             "inputs the stylesheet does not draw:\n{}",
             missed.join("\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use crate::link::register::{Agent, Credential, CredentialState};
+
+    fn plane(state: CredentialState, connected: bool) -> Credential {
+        Credential {
+            fingerprint: None,
+            authority: None,
+            state,
+            state_at: chrono::Utc::now(),
+            connected,
+            link_at: None,
+            incarnation: None,
+            address: None,
+            address_at: None,
+        }
+    }
+
+    fn row(admin: Credential, gate: Credential) -> Agent {
+        Agent {
+            agent_id: "ag-0000000000000001".parse().unwrap(),
+            name: "karl".to_owned(),
+            r#box: "box-a".to_owned(),
+            author: None,
+            version: 1,
+            registered_at: chrono::Utc::now(),
+            gate,
+            admin,
+            tuple: None,
+            tuple_at: None,
+            load_state: None,
+            load_state_at: None,
+            state_source: None,
+            tuple_source: None,
+            ceiling: None,
+            ceiling_at: None,
+            constituents: None,
+            constituents_at: None,
+            trace_door: None,
+            trace_door_at: None,
+            in_transition_at: None,
+            setup_running: false,
+        }
+    }
+
+    /// **"Offline" is no live plane connected** (Spec 2.14; CodeRabbit on
+    /// #411): a row whose one live plane is down and whose other is revoked
+    /// reads offline, either way round; one live plane down beside one
+    /// connected names its connector; both connected read connected.
+    ///
+    /// Perturbation (measured 2026-12-10): read offline only where both
+    /// planes are live and down, and the row with its admin plane revoked
+    /// reads "gate-con down".
+    #[test]
+    fn offline_is_no_live_plane_connected() {
+        use CredentialState::{Live, Revoked};
+        let word = |admin, gate| super::presence(&row(admin, gate)).map(|p| (p.word, p.hue));
+        for (admin, gate, said) in [
+            (
+                plane(Revoked, false),
+                plane(Live, false),
+                ("offline", "hold"),
+            ),
+            (
+                plane(Live, false),
+                plane(Revoked, false),
+                ("offline", "hold"),
+            ),
+            (plane(Live, false), plane(Live, false), ("offline", "hold")),
+            (
+                plane(Live, false),
+                plane(Live, true),
+                ("admin-con down", "hold"),
+            ),
+            (
+                plane(Live, true),
+                plane(Live, false),
+                ("gate-con down", "hold"),
+            ),
+            (
+                plane(Revoked, false),
+                plane(Live, true),
+                ("connected", "ok"),
+            ),
+            (plane(Live, true), plane(Live, true), ("connected", "ok")),
+        ] {
+            assert_eq!(word(admin, gate), Some(said));
+        }
+        assert_eq!(word(plane(Revoked, true), plane(Revoked, true)), None);
     }
 }

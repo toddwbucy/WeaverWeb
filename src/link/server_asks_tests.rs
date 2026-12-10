@@ -886,6 +886,86 @@ async fn an_admission_answered_near_its_deadline_does_not_complete_past_it() {
     );
 }
 
+/// **An admission's outcome tried again leaves its landing inside the
+/// deadline** (CodeRabbit on #400): the admission's `show` is answered
+/// 3.3 s into a 4 s deadline, and the store refuses every write of its
+/// outcome. The first try fails at once, the pause after it ends before
+/// the deadline and the next would not, so the tries stop there and the
+/// landing completes in time: the connection is admitted, the row carries
+/// the show, and fewer than every try was made.
+///
+/// Perturbation (measured 2026-12-10): pause after every failed try, as
+/// the outcome's retry first did. Its pauses, 250, 500 and 1000 ms in a
+/// test, end past the deadline, and the admission closes
+/// `admission_incomplete`.
+#[tokio::test]
+async fn an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadline() {
+    let Some(lab) = Lab::open_with(Duration::from_secs(4)).await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    // The store refuses this agent's `show` outcomes alone, counting each
+    // try; the suite's store is shared, so the trigger names the agent and
+    // is dropped after.
+    let refused = format!(
+        "CREATE TRIGGER admission_outcome_refused BEFORE INSERT ON audit \
+         FOR EACH ROW WHEN (NEW.action = 'show' AND NEW.answers IS NOT NULL \
+         AND NEW.target_id = '{}') EXECUTE FUNCTION admission_outcome_refused()",
+        karl.id.as_str()
+    );
+    for sql in [
+        "DROP TRIGGER IF EXISTS admission_outcome_refused ON audit",
+        "DROP SEQUENCE IF EXISTS admission_outcome_tries",
+        "CREATE SEQUENCE admission_outcome_tries",
+        "CREATE OR REPLACE FUNCTION admission_outcome_refused() RETURNS trigger AS $$ \
+         BEGIN PERFORM nextval('admission_outcome_tries'); \
+         RAISE EXCEPTION 'the test refuses this write'; END $$ LANGUAGE plpgsql",
+    ] {
+        sqlx::query(sql).execute(&lab.store.pool).await.unwrap();
+    }
+    sqlx::query(sqlx::AssertSqlSafe(refused))
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    let mut admin = hello(&lab, &karl, &["show"]).await;
+    let id = take_show(&mut admin).await;
+    tokio::time::sleep(Duration::from_millis(3300)).await;
+    admin
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(show_answer("karl", "idle", None)),
+            error: None,
+        })
+        .await;
+    let landed = admin.recv().await;
+    let tries: i64 = sqlx::query_scalar("SELECT last_value FROM admission_outcome_tries")
+        .fetch_one(&lab.store.pool)
+        .await
+        .unwrap();
+    for sql in [
+        "DROP TRIGGER admission_outcome_refused ON audit",
+        "DROP FUNCTION admission_outcome_refused()",
+        "DROP SEQUENCE admission_outcome_tries",
+    ] {
+        sqlx::query(sql).execute(&lab.store.pool).await.unwrap();
+    }
+    assert!(
+        matches!(landed, Some(ToClient::Landed { id: l }) if l == id),
+        "the admission landed inside its deadline: {landed:?}"
+    );
+    assert!(
+        (1..4).contains(&tries),
+        "the tries stopped short of the deadline: {tries}"
+    );
+    admin.send(FromClient::CaughtUp).await;
+    lab.wait_for(&karl.id, "connected", |a| a.admin.connected)
+        .await;
+    assert_eq!(
+        lab.agent(&karl.id).await.state_source.as_deref(),
+        Some("show")
+    );
+}
+
 /// A case's answer to the ask its id names.
 type Frame = Box<dyn Fn(u64) -> FromClient>;
 

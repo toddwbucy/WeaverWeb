@@ -111,13 +111,15 @@ const SWEEP_RETRY_CAP: Duration = Duration::from_secs(30);
 
 /// **How many times a verb's outcome is written** before its failure is
 /// logged, and the first pause between tries, doubled after each: 1, 2 and
-/// 4 seconds, all inside the outcome's silence bound. A test's run tries
-/// again sooner.
+/// 4 seconds, all inside the outcome's silence bound and the caller's own
+/// deadline. A test's run tries again sooner, at 250, 500 and 1000 ms, long
+/// enough that a test can tell a pause kept inside an admission's deadline
+/// from one that is not.
 const OUTCOME_TRIES: u32 = 4;
 #[cfg(not(test))]
 const OUTCOME_PAUSE: Duration = Duration::from_secs(1);
 #[cfg(test)]
-const OUTCOME_PAUSE: Duration = Duration::from_millis(50);
+const OUTCOME_PAUSE: Duration = Duration::from_millis(250);
 
 /// **The bound on one of the sweep's reads of the register**, so a store
 /// that hangs holds neither the revocation channel nor the retry worker:
@@ -3371,7 +3373,26 @@ impl Inner {
     /// answered `ok` records the agent's first load in the outcome's own
     /// insert (migration `0066`), so a store failing for a moment does not
     /// leave a loaded agent held.
-    async fn record_outcome(&self, agent: &AgentId, first: &str, ok: bool) {
+    ///
+    /// **The tries after the first stay inside `retry_until`**, the
+    /// caller's own deadline where it has one (CodeRabbit on #400): the
+    /// admission's, since its landing follows this write and is refused
+    /// past it. No pause is taken that would end at or past it, and no try
+    /// is polled once it has come, so a failed write hands the landing what
+    /// remains of the deadline, as a single try did. The first try keeps the
+    /// silence bound alone, so an answer near the deadline still has its
+    /// outcome.
+    async fn record_outcome(
+        &self,
+        agent: &AgentId,
+        first: &str,
+        ok: bool,
+        retry_until: Option<tokio::time::Instant>,
+    ) {
+        // **Read before the write is polled** (Spec 7.2): an outcome logged
+        // as unwritten was not sent.
+        let until = tokio::time::Instant::now() + self.silence;
+        let retry_until = retry_until.map_or(until, |by| by.min(until));
         let outcome = async {
             #[cfg(test)]
             {
@@ -3380,28 +3401,44 @@ impl Inner {
                     tokio::time::sleep(delay).await;
                 }
             }
-            let mut tries = 0u32;
-            loop {
-                let failed = match self.store.audit_outcome(first, ok).await {
-                    Ok(id) => return Ok(id),
-                    Err(e) => e,
-                };
-                tries += 1;
-                if matches!(self.store.audit_outcome_landed(first).await, Ok(true)) {
-                    return Ok(String::new());
+            let failed = match self.store.audit_outcome(first, ok).await {
+                Ok(id) => return Ok(id),
+                Err(e) => e,
+            };
+            let retried = async {
+                let mut failed = failed;
+                let mut tries = 1u32;
+                loop {
+                    if matches!(self.store.audit_outcome_landed(first).await, Ok(true)) {
+                        return Ok(String::new());
+                    }
+                    if tries >= OUTCOME_TRIES {
+                        return Err(failed);
+                    }
+                    let pause = OUTCOME_PAUSE * 2u32.pow(tries - 1);
+                    if tokio::time::Instant::now() + pause >= retry_until {
+                        return Err(failed.context(format!(
+                            "try {tries} failed, and its pause would end past the caller's deadline"
+                        )));
+                    }
+                    tracing::warn!(
+                        "{agent}: the outcome of {first} was not written, try {tries}: {failed:#}"
+                    );
+                    tokio::time::sleep(pause).await;
+                    match self.store.audit_outcome(first, ok).await {
+                        Ok(id) => return Ok(id),
+                        Err(e) => failed = e,
+                    }
+                    tries += 1;
                 }
-                if tries >= OUTCOME_TRIES {
-                    return Err(failed);
-                }
-                tracing::warn!(
-                    "{agent}: the outcome of {first} was not written, try {tries}: {failed:#}"
-                );
-                tokio::time::sleep(OUTCOME_PAUSE * 2u32.pow(tries - 1)).await;
+            };
+            match deadline::before(retried, retry_until).await {
+                Ok(retried) => retried,
+                Err(Passed) => Err(anyhow::anyhow!(
+                    "its tries after the first did not answer by the caller's deadline"
+                )),
             }
         };
-        // **Read before the write is polled** (Spec 7.2): an outcome logged
-        // as unwritten was not sent.
-        let until = tokio::time::Instant::now() + self.silence;
         #[cfg(test)]
         hold::bound(Point::Outcome, until);
         match deadline::before(outcome, until).await {
@@ -7423,7 +7460,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // contract's evidence alone, written whatever closes
                     // the connection, as a verb's.
                     if let Some((first, ok)) = first.clone().zip(answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, &first, ok).await;
+                        inner
+                            .record_outcome(&agent.agent_id, &first, ok, None)
+                            .await;
                     }
                     // **A failed or unknown outcome is an alert**, raised
                     // without waiting (Spec 2.14).
@@ -7494,7 +7533,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // the answer lands, written whatever closes the
                     // connection, as a verb's is. A read lands nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, first, ok).await;
+                        inner.record_outcome(&agent.agent_id, first, ok, None).await;
                     }
                     if let Some(raised) = answer.raised() {
                         inner.alerts.raise(failure_of(
@@ -7570,7 +7609,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // **Audited as `show` is** (Spec 7.5). A read lands
                     // nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, first, ok).await;
+                        inner.record_outcome(&agent.agent_id, first, ok, None).await;
                     }
                     if let Some(raised) = answer.raised() {
                         inner.alerts.raise(failure_of(
@@ -7661,10 +7700,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // answer near the deadline still has its outcome. What
                     // the close costs: it waits at most one silence bound on
                     // a stalled store, a halt within its grace and aborted
-                    // past it.
+                    // past it. **Its tries after a failed first stay inside
+                    // the admission's deadline** (CodeRabbit on #400), so
+                    // their pauses never take the landing past it.
                     let owed = first.clone().zip(answer.audited());
                     if let Some((first, ok)) = owed {
-                        inner.record_outcome(&agent.agent_id, &first, ok).await;
+                        let retry_until = admission_show
+                            .filter(|(ask, _)| *ask == id)
+                            .map(|(_, deadline)| deadline);
+                        inner
+                            .record_outcome(&agent.agent_id, &first, ok, retry_until)
+                            .await;
                     }
                     // **A failed or unknown outcome is an alert**, and a
                     // refusal that could lose data a prompt or an

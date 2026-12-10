@@ -1456,8 +1456,11 @@ async fn check_fragment(
     };
     // **A check passed leads on** (Spec 6.2): to the agent's Loop page for
     // a person holding a role on it, else to the build page, since the
-    // Loop page answers such a person 404 (CodeRabbit on #400).
-    if check.running.is_none() && check.passed {
+    // Loop page answers such a person 404 (CodeRabbit on #400). **A
+    // superseded setup leads nowhere** though its own check passed: its
+    // pane names the later setup's Confirm page, whose check the gate
+    // reads (CodeRabbit on #400).
+    if check.running.is_none() && check.passed && check.superseded.is_none() {
         let next = check
             .loop_href
             .clone()

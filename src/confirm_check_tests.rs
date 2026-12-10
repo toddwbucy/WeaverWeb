@@ -353,7 +353,10 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page(
 /// Perturbations (measured 2026-12-10): read admin-con's `busy` as a
 /// fault, and its row's kind is `fault`; keep a NUL as sent, and the row
 /// of the reason holding one is never kept; name no later setup, and a
-/// superseded setup's pane offers the check.
+/// superseded setup's pane offers the check; redirect a passed check
+/// before its supersession is read, and the superseded setup's passed pane
+/// answers an `HX-Redirect`; draw the way on for a superseded pass, and the
+/// pane links to the Loop page.
 #[tokio::test]
 async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     let reported = Arc::new(Reported::default());
@@ -369,7 +372,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
         rig.puller.cache().cloned(),
         rig.puller.verified(),
     );
-    let (_, ada) = crate::admin_tests::admin(
+    let (ada_id, ada) = crate::admin_tests::admin(
         &rig.app,
         s,
         &mut crate::passkeys_tests::authenticator(),
@@ -585,6 +588,34 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     assert!(
         latest.contains("that load is refused") && latest.contains("<form"),
         "the latest setup keeps its warning and its form: {latest}"
+    );
+    // **Supersession wins over a pass** (CodeRabbit on #400): the original
+    // setup's own check passes while the later setup stands, as an answer
+    // kept after the later setup was confirmed. Its pane still names the
+    // later setup's Confirm page and stops polling, with no redirect and
+    // no way on to the Loop or build page.
+    s.keep_model_check(
+        "au-00000000000000b1",
+        &tuple,
+        &tuple_agent(s, &setup).await,
+        &ada_id,
+        chrono::Utc::now(),
+        Some(0),
+        &CheckOutcome::Checked {
+            file_type: crate::store::tuple::FileType::Bf16,
+            files: 2,
+            artifact: "m".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let (status, redirect, pane) = fragment(&rig, &setup, &ada).await;
+    assert_eq!(redirect, None, "{pane}");
+    assert_eq!(status.as_u16(), 286, "{pane}");
+    assert!(pane.contains("passed") && pane.contains(&link), "{pane}");
+    assert!(
+        !pane.contains("Go to the agent's Loop page") && !pane.contains("Go to the build page"),
+        "{pane}"
     );
 }
 
@@ -927,7 +958,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     // outcome written as the answer lands; a later failed check then holds
     // none.
     let mut recorded = None;
-    for _ in 0..100 {
+    for _ in 0..250 {
         recorded = first_loaded(s.clone(), agent.clone()).await;
         if recorded.is_some() {
             break;

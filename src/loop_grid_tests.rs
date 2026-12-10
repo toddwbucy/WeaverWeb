@@ -1021,7 +1021,11 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (mine !== drawn) return;",
         "if (mine === drawn) window.location.reload();",
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
-        "      if (moving || wiring || naming) {\n        waiting = true;\n        return;\n      }",
+        // The redraw's wait (`board/reading.js`), and what it waits for
+        // (`board.js`).
+        "      if (busy()) {\n        hold();\n        return;\n      }",
+        "busy: () => moving || wiring || naming,",
+        "    hold: () => {\n      waiting = true;\n    },",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the
         // last has settled, so no move is dropped from the queue and each
@@ -2156,7 +2160,7 @@ async fn details_shows_what_is_set_on_the_selection() {
     // **The board's script takes Details with a selection** (Spec 6.3): its
     // rail, its column or none, its gap's hiding and the page's folds, from
     // the page it read.
-    let script = include_str!("../assets/surfaces/board.js");
+    let script = include_str!("../assets/surfaces/board/reading.js");
     let take = &script[script
         .find("const take = (page, classesBefore) => {")
         .expect("take")..];

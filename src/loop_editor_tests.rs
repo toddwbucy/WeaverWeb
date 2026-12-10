@@ -37,6 +37,7 @@ const BOARD_JS: &str = concat!(
     include_str!("../assets/surfaces/board.js"),
     include_str!("../assets/surfaces/board/rules.js"),
     include_str!("../assets/surfaces/board/view.js"),
+    include_str!("../assets/surfaces/board/reading.js"),
     include_str!("../assets/surfaces/board/writing.js"),
 );
 
@@ -1023,8 +1024,11 @@ fn the_boards_gestures_keep_apart() {
     for line in [
         // One wire in hand.
         "placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest(\"svg.flow [data-port]\");",
-        // A redraw waits for the wire, and runs once it is let go.
-        "      if (moving || wiring || naming) {\n        waiting = true;\n        return;\n      }",
+        // A redraw waits for the wire, and runs once it is let go: its wait
+        // in `board/reading.js`, what it waits for in `board.js`.
+        "      if (busy()) {\n        hold();\n        return;\n      }",
+        "busy: () => moving || wiring || naming,",
+        "    hold: () => {\n      waiting = true;\n    },",
         "      // **A redraw held for the wire** runs now that it is let go.\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }",
         // **The name typed at the drop** (#384, round 2). The pending
         // shape, drawn on the board and held through a redraw.

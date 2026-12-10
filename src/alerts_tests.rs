@@ -1080,36 +1080,93 @@ async fn wait_body(
     }
 }
 
-/// **A plane the server cannot reach is a banner on every page of a person
-/// holding a grant on the agent, and on no other person's**: gate-con never
-/// connected shows "turns unavailable, gate-con down" on a page that is not
-/// the agent's; admin-con cut shows "agent unavailable, admin-con down" in
-/// the fragment the page re-fetches; each clears once its plane is
-/// admitted again. A person holding no grant sees none of it.
+/// **A plane the server cannot reach is a banner on its agent's own page
+/// alone, and a status on its rows** (Spec 2.14; the operator's walk of
+/// 2026-12-10): gate-con never connected shows "turns unavailable,
+/// gate-con down" on karl's page, which re-fetches it as karl's, and on no
+/// page about no one agent; karl's row on the Agents list reads
+/// "gate-con down", then "connected" once gate-con is admitted, "admin-con
+/// down" once admin-con is cut, and "offline" once both are, as the
+/// register reads it to the admin; the fragment
+/// says admin-con's banner and clears once it is admitted again. A person
+/// holding no grant sees none of it, and a page from before the scoping,
+/// re-fetching without an agent, draws no banner.
 ///
-/// Perturbation: drop the grant scoping of the unavailable planes, and a
-/// person holding no grant sees karl's banners.
+/// Perturbations (measured 2026-12-10): drop the grant scoping of the
+/// unavailable planes, and a person holding no grant sees karl's banners;
+/// draw every granted agent's banners on an agent's page, and jane's page
+/// carries karl's; read "offline" as "connected", and the row with neither
+/// plane connected reads connected.
 #[tokio::test]
-async fn an_unreachable_plane_is_a_banner_for_its_grant_holders_alone() {
+async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
     let s = o.rig.store().clone();
     let (_, dan) = signed_in(&o.rig.app, &s, &mut authenticator(), "dan").await;
+    let karl_page = format!("/agents/{}", o.karl);
+    let banners = format!("/availability?agent={}", o.karl);
     let (_, _, page) = send_as(&o.rig.app, "GET", "/passkeys", None, &o.bea_session).await;
+    assert!(
+        !page.contains("unavailable") && !page.contains("id=\"availability\""),
+        "no banner on a page about no one agent: {page}"
+    );
+    let (_, _, page) = send_as(&o.rig.app, "GET", &karl_page, None, &o.bea_session).await;
     assert!(
         page.contains("box-a/karl</a>: turns unavailable, gate-con down (never connected)"),
         "{page}"
     );
+    assert!(
+        page.contains(&format!("hx-get=\"{banners}\" hx-trigger=\"every 15s\"")),
+        "the page re-fetches its own agent's banners: {page}"
+    );
     assert!(!page.contains("admin-con down"), "{page}");
-    let (_, _, theirs) = send_as(&o.rig.app, "GET", "/passkeys", None, &dan).await;
-    assert!(!theirs.contains("unavailable"), "{theirs}");
-
-    let gate = dial_gate(&o).await;
+    // Another agent's page carries its own banners, and never karl's.
+    let (jane, _) = o.rig.register(&o.ada_session, "box-b", "jane").await;
+    let granted = host::grant_add(&s, &o.bea, "observer", Some(&jane), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let jane_page = format!("/agents/{jane}");
+    let (_, _, page) = send_as(&o.rig.app, "GET", &jane_page, None, &o.bea_session).await;
+    assert!(
+        page.contains("box-b/jane</a>: agent unavailable, admin-con down"),
+        "{page}"
+    );
+    assert!(
+        !page.contains("box-a/karl</a>:"),
+        "not karl's banner: {page}"
+    );
     let app = o.rig.app.clone();
     let bea = o.bea_session.clone();
-    wait_body(&app, &bea, "/availability", "the gate banner gone", |b| {
+    let ada = o.ada_session.clone();
+    // karl's row on a list, from its label to the row's end.
+    let karls = |b: &str| -> String {
+        let from = b.find("box-a/karl").unwrap_or(b.len());
+        let rest = &b[from..];
+        rest[..rest.find("</tr>").unwrap_or(rest.len())].to_owned()
+    };
+    let row = |b: &str, word: &str, hue: &str| {
+        karls(b).contains(&format!("<span class=\"status {hue}\">{word}</span>"))
+    };
+    let (_, _, list) = send_as(&app, "GET", "/agents", None, &bea).await;
+    assert!(row(&list, "gate-con down", "hold"), "{list}");
+    assert!(
+        list.contains("box-b/jane</a>") && !row(&list, "offline", "hold"),
+        "jane offline, karl not: {list}"
+    );
+    let (_, _, theirs) = send_as(&app, "GET", &banners, None, &dan).await;
+    assert!(!theirs.contains("unavailable"), "{theirs}");
+    let (_, _, unscoped) = send_as(&app, "GET", "/availability", None, &bea).await;
+    assert!(!unscoped.contains("unavailable"), "{unscoped}");
+    let (status, _, _) = send_as(&app, "GET", "/availability?agent=karl", None, &bea).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let gate = dial_gate(&o).await;
+    wait_body(&app, &bea, &banners, "the gate banner gone", |b| {
         !b.contains("gate-con down")
+    })
+    .await;
+    wait_body(&app, &bea, "/agents", "karl connected", |b| {
+        row(b, "connected", "ok")
     })
     .await;
     let Operated {
@@ -1119,20 +1176,32 @@ async fn an_unreachable_plane_is_a_banner_for_its_grant_holders_alone() {
         ..
     } = o;
     drop(admin_con);
-    let down = wait_body(&app, &bea, "/availability", "admin-con down", |b| {
+    let down = wait_body(&app, &bea, &banners, "admin-con down", |b| {
         b.contains("box-a/karl</a>: agent unavailable, admin-con down (since ")
     })
     .await;
     assert!(!down.contains("<html"), "a fragment: {down}");
-    let (status, _, theirs) = send_as(&app, "GET", "/availability", None, &dan).await;
+    wait_body(&app, &bea, "/agents", "karl's admin-con down", |b| {
+        row(b, "admin-con down", "hold")
+    })
+    .await;
+    let (status, _, theirs) = send_as(&app, "GET", &banners, None, &dan).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!theirs.contains("unavailable"), "{theirs}");
+    drop(gate);
+    wait_body(&app, &bea, "/agents", "karl offline", |b| {
+        row(b, "offline", "hold")
+    })
+    .await;
+    // The register says the same of the row, to the admin.
+    let (_, _, register) = send_as(&app, "GET", "/admin/agents", None, &ada).await;
+    assert!(row(&register, "offline", "hold"), "{register}");
     let again = admitted_admin(&admin_config, &["show"]).await;
-    wait_body(&app, &bea, "/availability", "the admin banner gone", |b| {
+    wait_body(&app, &bea, &banners, "the admin banner gone", |b| {
         !b.contains("admin-con down")
     })
     .await;
-    drop((gate, again, rig));
+    drop((again, rig));
 }
 
 /// **The agent's connectors as the listener knows them, re-fetched by its

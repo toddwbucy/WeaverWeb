@@ -853,7 +853,7 @@ async fn answered(
     } else {
         let (admin, chrome) = match (
             store.is_admin(person).await,
-            super::Chrome::of(store, person).await,
+            super::Chrome::for_agent(store, person, &b.agent_id).await,
         ) {
             (Ok(admin), Ok(chrome)) => (admin, chrome),
             // **A write's outcome is never lost to the page's chrome**: a

@@ -475,7 +475,10 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     );
     assert_eq!(pair_audit(s, "pair").await, (1, 1, 0));
     let pairing = page(&rig.app, &format!("/pair/{setup}"), &ada).await;
-    assert!(pairing.contains("paired, setup running"), "{pairing}");
+    assert!(
+        pairing.contains(r#"<span class="status ok">paired, setup running</span>"#),
+        "{pairing}"
+    );
     assert!(
         pairing.contains(&format!(
             r#"<p>Paired: <span class="mono">{}</span>, by pair. The appliance's setup script now lays the agent's account and its folder under this name, then finishes the box's side.</p>"#,
@@ -490,14 +493,17 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     assert!(pairing.contains("not enrolled"), "{pairing}");
     assert!(
         pairing.contains(&format!(
-            r#"<a href="/setup/{setup}/models">Next: Models</a>"#
+            r#"<a class="btn primary" href="/setup/{setup}/models">Next: Models</a>"#
         )),
         "{pairing}"
     );
     let pair = page(&rig.app, "/pair", &ada).await;
     assert!(!pair.contains(&setup), "{pair}");
     let register = page(&rig.app, "/admin/agents", &ada).await;
-    assert!(register.contains("paired, setup running"), "{register}");
+    assert!(
+        register.contains(r#"<span class="status ok">paired, setup running</span>"#),
+        "{register}"
+    );
 
     // **The first admission clears the label**: admin-con's hello with the
     // answer's certificate and the box's own key.
@@ -3194,7 +3200,7 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     );
     assert!(!first.contains(&code), "the page never holds the code");
     assert!(
-        first.contains(r#"<button type="submit">Finalize the pairing</button>"#),
+        first.contains(r#"<button type="submit" class="primary">Finalize the pairing</button>"#),
         "one appliance waits, the button offered: {first}"
     );
     assert!(
@@ -3246,7 +3252,7 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     let pairing = page(&rig.app, &location, &ada).await;
     assert!(
         pairing.contains(&format!(
-            r#"<a href="/setup/{setup}/models">Next: Models</a>"#
+            r#"<a class="btn primary" href="/setup/{setup}/models">Next: Models</a>"#
         )),
         "{pairing}"
     );

@@ -1788,7 +1788,7 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
     );
     assert!(
         models_page.contains(&format!(
-            r#"<a href="/setup/{setup}/adapter">Next: Adapter</a>"#
+            r#"<a class="btn primary" href="/setup/{setup}/adapter">Next: Adapter</a>"#
         )),
         "{models_page}"
     );
@@ -1834,7 +1834,7 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
     assert!(adapter_page.contains("&#38;role=adapter"), "{adapter_page}");
     assert!(
         adapter_page.contains(&format!(
-            r#"<a href="/setup/{setup}/placement">Next: Placement</a>"#
+            r#"<a class="btn primary" href="/setup/{setup}/placement">Next: Placement</a>"#
         )),
         "{adapter_page}"
     );

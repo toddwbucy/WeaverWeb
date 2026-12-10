@@ -690,8 +690,13 @@ async fn the_work_list_names_where_a_cards_asks_and_its_wires_differ() {
 /// to name what a drawn change touches before Assemble, and a proposal's
 /// wire ending on `spu.decoder` or `state`.
 ///
-/// Perturbation: leave the proposal's fixed ends out of the prompt, and it
-/// names no `spu.decoder` end.
+/// The label's rule, that a refused file is said, and the three
+/// sentences on asks in comments, long strings and the way between objects
+/// (the operator's walk of 2026-12-10).
+///
+/// Perturbations: leave the proposal's fixed ends out of the prompt, and it
+/// names no `spu.decoder` end; leave the label's rule out, and "Only a flow
+/// carries a label" is not found (measured 2026-12-10).
 #[test]
 fn the_app_prompt_carries_the_boards_rules() {
     let prompt = crate::claude::run::APP_PROMPT;
@@ -706,6 +711,16 @@ fn the_app_prompt_carries_the_boards_rules() {
         "Where the note says the agent has run",
         "proposal, `turn-ends`, `spu.decoder` or `state`",
         "Leave out the numbers: a wire takes its number\nwhen the operator accepts it.",
+        // **The label's rule and a refusal said** (the operator's walk of
+        // 2026-12-10, item 8; D5), and the three sentences of the
+        // Planner's answers of 2026-12-10.
+        "Only a flow carries a label: a way out",
+        "so `yes`,\n`no room` and `retry-2` are labels and `decode, T=0` is not.",
+        "A label on a call, a write\nor a read is left out, and the rest kept.",
+        "A file Weaver Web refuses is said, with why, on the board, in your turn's\nbox and in your next turn's note",
+        "so an ask written in a comment or a string\ncounts as made",
+        "every line of a long string inside the function is\nindented too, or it counts as top level",
+        "the only way\nbetween objects is state, one object's `write` and a later one's `read`.",
     ] {
         assert!(prompt.contains(rule), "{rule}");
     }

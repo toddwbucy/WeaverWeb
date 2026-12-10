@@ -24,7 +24,9 @@ use sqlx::Row;
 
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::session_stands;
-use crate::store::loop_diagram::{TEE, check_ends, check_label, is_fixed, number_wire};
+use crate::store::loop_diagram::{
+    TEE, WireKind, check_ends, check_label, is_fixed, kind_of, number_wire,
+};
 use crate::store::loop_object::{Card, Refused, Symbol, check_name, check_step_name};
 use crate::store::loop_place::PLACE_MOST;
 use crate::store::loop_text::digest;
@@ -42,6 +44,62 @@ pub const WIRES_MOST: usize = 64;
 /// wire, to state, is the operator's to draw, never Claude Code's.
 pub const PROPOSAL_NO_TEE: &str =
     "A proposal draws no wire from or to the tee; the tee's one wire is the operator's to draw.";
+
+/// **The most of a proposal's words a row keeps**, in bytes (migration
+/// `0067`), cut at a character's edge.
+pub const SAID_MOST: usize = 1024;
+
+/// **A label on a wire that is not a way out, dropped** (the Planner's
+/// answer of 2026-12-10, D5): only a flow carries a label, so a fresh
+/// proposal's label on a call, a write or a read is left out and the
+/// proposal kept, and an accept of a kept one writes the wire without it.
+pub fn label_dropped(n: usize, kind: WireKind) -> String {
+    format!(
+        "Wire {n} is {} and carried a label; only a flow, a way out, carries one, so its label was left out.",
+        kind.word()
+    )
+}
+
+/// **A proposal file the follow could not read back**, said for its turn.
+pub const NOT_READ_BACK: &str = "Weaver Web could not read the proposal file back from the agent's folder, so none of it is kept.";
+/// **A proposal file changed after its run listed it**, said for its turn.
+pub const CHANGED_AFTER: &str =
+    "The proposal file changed after the turn's run listed it, so none of it is kept.";
+
+/// **What became of a turn's proposal file** (Spec 2.16 and 6.3,
+/// migration `0067`), written with the turn's end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The run wrote no proposal file, or the turn was lost.
+    None,
+    /// Kept, with what was left out of it in words.
+    Kept {
+        proposed: Proposed,
+        said: Vec<String>,
+    },
+    /// None of it kept, and why.
+    Refused(String),
+}
+
+/// **A fresh file, parsed**: the proposal and what was left out of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fresh {
+    pub proposed: Proposed,
+    /// Each label left out, in words ([`label_dropped`]).
+    pub dropped: Vec<String>,
+}
+
+/// `text` cut to at most `most` bytes at a character's edge.
+pub fn cut_to(text: &str, most: usize) -> String {
+    if text.len() <= most {
+        return text.to_owned();
+    }
+    let mut end = most.saturating_sub(3);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
+}
 
 /// One step of a proposal, as its file writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,10 +151,23 @@ pub struct Proposed {
 /// object's rule and said once, its symbol one of the three, its place both
 /// coordinates or neither, each from 0 to [`PLACE_MOST`]; each wire's ends
 /// a wire's, different, and a step's end one of the proposal's steps; a
-/// label a way out's; no step named for a fixed piece and no wire at the
+/// label a way out's on a flow, and on any other wire left out with a word
+/// ([`label_dropped`]); no step named for a fixed piece and no wire at the
 /// tee. Anything else is refused whole. This is the rule for a new file.
-pub fn parse(bytes: &[u8]) -> Result<Proposed, Refused> {
-    parse_as(bytes, true)
+pub fn parse(bytes: &[u8]) -> Result<Fresh, Refused> {
+    let mut proposed = parse_as(bytes, true)?;
+    let mut dropped = Vec::new();
+    for (n, w) in proposed.wires.iter_mut().enumerate() {
+        match kind_of(&w.from, &w.to) {
+            Ok(WireKind::Flow) | Err(_) => {}
+            Ok(kind) => {
+                if w.label.take().is_some() {
+                    dropped.push(label_dropped(n + 1, kind));
+                }
+            }
+        }
+    }
+    Ok(Fresh { proposed, dropped })
 }
 
 /// **A kept proposal, read** (CodeRabbit on #384): the rule a file was
@@ -183,8 +254,14 @@ fn parse_as(bytes: &[u8], fresh: bool) -> Result<Proposed, Refused> {
                 ));
             }
         }
+        // **A way out's label keeps its rule** (D5): a fresh file's label
+        // on any other kind is left out by [`parse`], never checked; a kept
+        // file's was checked on every wire, as it was kept.
         if let Some(label) = &w.label {
-            check_label(label).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+            let flow = matches!(kind_of(&w.from, &w.to), Ok(WireKind::Flow));
+            if flow || !fresh {
+                check_label(label).map_err(|e| Refused(format!("Wire {n}: {e}")))?;
+            }
         }
     }
     Ok(proposed)
@@ -253,6 +330,17 @@ pub struct Standing {
     pub proposed: Proposed,
     pub accepted_steps: Vec<String>,
     pub accepted_wires: Vec<usize>,
+    /// **What was left out of it when it was kept**, in words (migration
+    /// `0067`), none for a proposal kept with nothing left out or before.
+    pub said: Option<String>,
+}
+
+/// **A turn's proposal refused** (migration `0067`): the turn's place in
+/// the conversation and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedProposal {
+    pub turn: i32,
+    pub said: String,
 }
 
 /// **The outcome of an act on a proposal.**
@@ -335,8 +423,9 @@ impl Store {
     /// discarded it or accepted the whole of it.
     pub async fn standing_proposal(&self, agent: &AgentId) -> anyhow::Result<Option<Standing>> {
         let Some(row) = sqlx::query(
-            "SELECT p.proposal_id, p.body, t.sequence FROM loop_proposal p \
+            "SELECT p.proposal_id, p.body, t.sequence, w.said FROM loop_proposal p \
              JOIN claude_turn t ON t.turn_id = p.turn_id \
+             LEFT JOIN loop_proposal_said w ON w.turn_id = p.turn_id AND w.outcome = 'kept' \
              WHERE p.agent_id = $1 ORDER BY p.seq DESC LIMIT 1",
         )
         .bind(agent.as_str())
@@ -376,6 +465,33 @@ impl Store {
             proposed,
             accepted_steps,
             accepted_wires,
+            said: row.get("said"),
+        }))
+    }
+
+    /// **The agent's latest proposal refused** (Spec 2.16 and 6.3,
+    /// migration `0067`): where the latest turn whose run wrote the proposal
+    /// file, by its place in the agent's one conversation, had it refused,
+    /// that turn and why; none where a later or the same turn's file was
+    /// kept, or none was refused.
+    pub async fn latest_proposal_refused(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Option<RefusedProposal>> {
+        let row = sqlx::query(
+            "SELECT t.sequence, w.said FROM loop_proposal_said w \
+             JOIN claude_turn t ON t.turn_id = w.turn_id \
+             WHERE w.agent_id = $1 AND w.outcome = 'refused' \
+             AND NOT EXISTS (SELECT 1 FROM loop_proposal p JOIN claude_turn k ON k.turn_id = p.turn_id \
+                             WHERE p.agent_id = $1 AND k.sequence > t.sequence) \
+             ORDER BY t.sequence DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| RefusedProposal {
+            turn: row.get("sequence"),
+            said: row.get("said"),
         }))
     }
 
@@ -466,6 +582,10 @@ impl Store {
             .map_err(|e| anyhow::anyhow!("a kept proposal does not parse: {e}"))?;
         let mut written = 0usize;
         let mut left = Vec::new();
+        // **A kept label today's rule leaves out** (D5, rule B): written
+        // without it and said, after the piece's all-or-nothing, since the
+        // wire itself is written.
+        let mut dropped = Vec::new();
         if act == Act::Accept {
             let (steps, wires): (Vec<&ProposedStep>, Vec<(usize, &ProposedWire)>) = match piece {
                 Piece::All => (
@@ -648,6 +768,16 @@ impl Store {
                     ));
                     continue;
                 }
+                let label = match kind_of(&w.from, &w.to) {
+                    Ok(WireKind::Flow) => w.label.as_deref(),
+                    Ok(kind) => {
+                        if w.label.is_some() {
+                            dropped.push(label_dropped(n, kind));
+                        }
+                        None
+                    }
+                    Err(_) => None,
+                };
                 let wire_id: String = sqlx::query_scalar(
                     "INSERT INTO loop_wire (wire_id, agent_id, from_end, to_end, label, saved_by, proposal_id) \
                      VALUES (weaver_key('bw'), $1, $2, $3, $4, $5, $6) RETURNING wire_id",
@@ -655,7 +785,7 @@ impl Store {
                 .bind(agent.as_str())
                 .bind(&w.from)
                 .bind(&w.to)
-                .bind(&w.label)
+                .bind(label)
                 .bind(person)
                 .bind(proposal_id)
                 .fetch_one(&mut *tx)
@@ -675,6 +805,7 @@ impl Store {
                 tx.rollback().await?;
                 return Ok(ProposalActed::Nothing(left.join(" ")));
             }
+            left.extend(dropped);
         }
         sqlx::query(
             "INSERT INTO loop_proposal_act (act_id, proposal_id, agent_id, piece, act, acted_by) \
@@ -708,14 +839,36 @@ const STEP_STANDS: &str = "SELECT (EXISTS (SELECT 1 FROM loop_object WHERE agent
      AND coalesce((SELECT act FROM loop_removal WHERE agent_id = $1 AND kind = 'step' \
                    AND target = $2 ORDER BY seq DESC LIMIT 1), 'restored') <> 'removed'";
 
-/// **A proposal kept with its turn's end**, in the end's transaction: one
-/// row for the turn, its body the proposal's one spelling.
+/// **What became of a turn's proposal file, kept with its end**, in the
+/// end's transaction: a kept proposal's row, its body the proposal's one
+/// spelling, and, where it was refused or kept with something left out,
+/// the turn's words (migration `0067`), cut to [`SAID_MOST`].
 pub(crate) async fn keep_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     agent: &str,
     turn_id: &str,
-    proposed: &Proposed,
+    outcome: &Outcome,
 ) -> anyhow::Result<()> {
+    let (proposed, said, word) = match outcome {
+        Outcome::None => return Ok(()),
+        Outcome::Kept { proposed, said } => (Some(proposed), said.join(" "), "kept"),
+        Outcome::Refused(said) => (None, said.clone(), "refused"),
+    };
+    if !said.is_empty() {
+        sqlx::query(
+            "INSERT INTO loop_proposal_said (turn_id, agent_id, outcome, said) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT (turn_id) DO NOTHING",
+        )
+        .bind(turn_id)
+        .bind(agent)
+        .bind(word)
+        .bind(cut_to(&said, SAID_MOST))
+        .execute(&mut **tx)
+        .await?;
+    }
+    let Some(proposed) = proposed else {
+        return Ok(());
+    };
     let body = proposed.body();
     sqlx::query(
         "INSERT INTO loop_proposal (proposal_id, agent_id, turn_id, body, body_sha256) \
@@ -746,14 +899,58 @@ mod tests {
     ///
     /// Perturbation: take any JSON as a proposal, and the malformed files
     /// parse.
+    /// **A label is a way out's, on a flow alone** (the Planner's answer
+    /// of 2026-12-10, D5): a fresh file's label on a call, a write or a
+    /// read is left out with a word naming the wire and its kind, and the
+    /// proposal kept; a flow's label keeps its rule, so `decode, T=0` on a
+    /// flow refuses the file whole; a kept file is read as saved, its call's
+    /// label standing.
+    ///
+    /// Perturbations (measured 2026-12-10): check every label by a way
+    /// out's rule, and the file with a call labelled `decode, T=0` is
+    /// refused; drop a flow's label too, and `yes` is gone.
+    #[test]
+    fn a_label_off_a_flow_is_left_out_and_the_file_kept() {
+        let file = r#"{"steps":[{"name":"a","symbol":"decision"},{"name":"b","symbol":"process"}],"wires":[{"from":"turn-in","to":"a"},{"from":"a","to":"spu.decoder","label":"decode, T=0"},{"from":"a","to":"state","label":"keep"},{"from":"state","to":"b","label":"x"},{"from":"a","to":"b","label":"yes"},{"from":"b","to":"turn-ends"}]}"#;
+        let fresh = parse(file.as_bytes()).expect("kept");
+        let labels: Vec<Option<&str>> = fresh
+            .proposed
+            .wires
+            .iter()
+            .map(|w| w.label.as_deref())
+            .collect();
+        assert_eq!(labels, [None, None, None, None, Some("yes"), None]);
+        assert_eq!(
+            fresh.dropped,
+            [
+                label_dropped(2, WireKind::Call),
+                label_dropped(3, WireKind::Write),
+                label_dropped(4, WireKind::Read),
+            ]
+        );
+        let flow = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"turn-in","to":"a","label":"decode, T=0"}]}"#;
+        assert!(
+            parse(flow.as_bytes()).is_err(),
+            "a flow's label keeps its rule"
+        );
+        let kept = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu.decoder","label":"decode"}]}"#;
+        assert_eq!(
+            parse_kept(kept.as_bytes()).unwrap().wires[0]
+                .label
+                .as_deref(),
+            Some("decode"),
+            "read as saved"
+        );
+    }
+
     #[test]
     fn a_proposal_not_of_its_shape_is_refused_whole() {
-        let p = parse(GOOD.as_bytes()).expect("of the shape");
+        let p = parse(GOOD.as_bytes()).expect("of the shape").proposed;
         assert_eq!(p.steps.len(), 2);
         assert_eq!(p.steps[0].place(), Some((300, 120)));
         assert_eq!(p.wires[1].label.as_deref(), Some("yes"));
         assert_eq!(
-            parse(p.body().as_bytes()).unwrap(),
+            parse(p.body().as_bytes()).unwrap().proposed,
             p,
             "its one spelling reads back"
         );
@@ -787,7 +984,14 @@ mod tests {
         // **A fixed piece's end is no step of the proposal's to hold**: a
         // call to the decoder's port, a write and a read parse.
         let fixed = r#"{"steps":[{"name":"a","symbol":"process"}],"wires":[{"from":"a","to":"spu.decoder"},{"from":"a","to":"state"},{"from":"state","to":"a"}]}"#;
-        assert_eq!(parse(fixed.as_bytes()).expect("fixed ends").wires.len(), 3);
+        assert_eq!(
+            parse(fixed.as_bytes())
+                .expect("fixed ends")
+                .proposed
+                .wires
+                .len(),
+            3
+        );
         let long = format!(
             r#"{{"steps":[{{"name":"a","symbol":"process"}}],"wires":[],"pad":"{}"}}"#,
             "x".repeat(PROPOSAL_MOST)

@@ -145,13 +145,18 @@ one file, `proposed-diagram.json`, in the current folder:
 "turn-in", "to": "...", "label": "yes"}]}`. A symbol is `process`, `decision` or
 `in_out`. A step's place, `x` and `y`, is optional, each from 0 to 8000 in the board's
 units. A wire runs from `turn-in`, `state` or a step of the proposal to a step of the
-proposal, `turn-ends`, `spu.decoder` or `state`, and its label is optional. A call to
+proposal, `turn-ends`, `spu.decoder` or `state`. A call to
 `spu.decoder` and a write to `state` start at a step, a read from `state` ends at a step,
-and no wire starts or ends at the tee. Leave out the numbers: a wire takes its number
+and no wire starts or ends at the tee. Only a flow carries a label: a way out, from a
+step or turn in to a step or turn ends. A label starts with a letter or a digit, holds
+letters, digits, spaces, `_` and `-` alone, and is at most 32 characters, so `yes`,
+`no room` and `retry-2` are labels and `decode, T=0` is not. A label on a call, a write
+or a read is left out, and the rest kept. Leave out the numbers: a wire takes its number
 when the operator accepts it. Nothing else may stand in the file, or Weaver Web keeps
-none of it. Weaver Web draws the proposal over the board as yours. The operator then
-accepts all of it, accepts it a piece at a time, or discards it. Only what the operator
-accepts becomes the drawing.
+none of it. A file Weaver Web refuses is said, with why, on the board, in your turn's
+box and in your next turn's note, and none of it is drawn. Weaver Web draws a kept
+proposal over the board as yours. The operator then accepts all of it, accepts it a
+piece at a time, or discards it. Only what the operator accepts becomes the drawing.
 
 ## What a good draft looks like
 
@@ -163,11 +168,17 @@ At its top level, `<name>.py` holds:
 - only the imports `import json`, `import re` and `import weaver_board`, each whole;
 - exactly one function, `def <name>(board, text):`.
 
+The check reads lines, not Python: every line of a long string inside the function is
+indented too, or it counts as top level and the draft is refused.
+
 Constants and helpers live inside that function, because many objects share one file and
 must not collide on a name. The function makes its asks through `board`. The asks it
 makes should be the asks its card's legs name, since Assemble checks them against each
-other. Keep the step to one thing that its card can describe. An object that reaches
-`end` ends the pass, and objects after it are not called.
+other. Assemble reads the asks from the text, so an ask written in a comment or a string
+counts as made: write `board.decode(` and the other asks only where the code makes them.
+Keep the step to one thing that its card can describe. An object that reaches `end` ends
+the pass, and objects after it are not called. Objects share nothing else: the only way
+between objects is state, one object's `write` and a later one's `read`.
 
 `test_<name>.py` runs as a plain script, not under a test framework. It imports
 `fake_harness` and the draft, and runs one pass:

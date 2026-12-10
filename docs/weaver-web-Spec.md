@@ -6182,9 +6182,12 @@ closed list is the one #750's decode binding admits: `bf16` (llama.cpp's file ty
 type the header carries and the list, and writes nothing; the pick stays on its setup,
 and another base is picked to go on. This tightens Confirm (CLAUDE.md rule B): a pick
 saved before it is read as saved, a setup holding one stays open and its other pages
-read as before, and only its Confirm is refused. A pull verified before this act holds
-no kept type; its type is read from its cached first part when Confirm reads its
-members, and kept then.
+read as before, and only its Confirm is refused. **The type is read by the base's
+hasher**, one bounded read of the first part's header (`gguf::BOUND`) before the
+identity's whole read, and kept per repository, commit and choice (migration `0065`),
+or kept refused with the reason where the header names no type or cannot be read. A
+pull verified before this act is owed its type as an identity is owed, read at the
+hasher's next pass, and until it is kept Confirm holds, saying the read runs.
 
 **A tuple confirmed before the precision was declared stays as it is**: a tuple is
 immutable and holds no file type. Its laying carries each part's `sha256` and no

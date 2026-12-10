@@ -10015,10 +10015,10 @@ to: web-a-persons-prompt-asks-go-through-the-held-ask
 ### 7.6 The model's check
 
 **admin-con asks the model's check of section 8.13 of `weaver-admin-operator-contract`,
-version 5**, read at WeaverAgent pull request 750, head `d91918c9`, before it merges, on
-the Planner's brief of 2026-12-10 (`docs/project/brief-2026-12-10-the-precision-declared-and-confirmed.md`).
-Every pull request of the stack stays a draft until 750 merges, and the stack is then
-read again against the merged text. This section is admin-con's half (child 1). The
+version 5**, as WeaverAgent pull request 750 merged it on 2026-12-10 (WeaverAgent main
+`29021b0f`), on the Planner's brief of 2026-12-10
+(`docs/project/brief-2026-12-10-the-precision-declared-and-confirmed.md`). This section
+is admin-con's half (child 1). The
 declaration's members, the pull's duty and the check at pairing are the stack's later
 children.
 

@@ -47,18 +47,17 @@
 // is kept in the browser.
 
 import { JOINS, admits, admitsFrom, endOf, kindOf } from "./board/rules.js";
+import { viewOf } from "./board/view.js";
 
 const view = document.querySelector(".board-view");
 const svg = view && view.querySelector("svg.flow");
 
 if (svg) {
-  const readout = document.querySelector(".board-bar .zoom");
-  const given = svg.viewBox.baseVal;
-  const home = { x: given.x, y: given.y, w: given.width, h: given.height };
-  let box = { ...home };
-  // The zoom's bounds, as a share of the drawing's own size.
-  const LEAST = 0.25;
-  const MOST = 4;
+  // **The view** (`board/view.js`): the name box follows its step through a
+  // pan or a zoom.
+  const { home, box, draw, unitsPerPixel, inDrawing, centre, zoomAt, fit, pan } = viewOf(svg, () => {
+    if (naming) boxAt();
+  });
   // A press that moves farther than this, in pixels, is a drag, not a click.
   const STILL = 4;
   // **Where a move is sent**, on the drawing for an operator alone, and the
@@ -117,56 +116,6 @@ if (svg) {
     drawing = null;
     for (const piece of document.querySelectorAll("#pieces [aria-pressed]")) piece.setAttribute("aria-pressed", "false");
     unlight();
-  };
-
-  const scale = () => home.w / box.w;
-
-  const draw = () => {
-    svg.setAttribute("viewBox", `${box.x} ${box.y} ${box.w} ${box.h}`);
-    if (readout) readout.textContent = `${Math.round(scale() * 100)}%`;
-    // **The name box follows its step** through a pan or a zoom.
-    if (naming) boxAt();
-  };
-
-  // The drawing's units per pixel of the view, the larger of the two since
-  // the drawing is fitted whole (`xMidYMid meet`).
-  const unitsPerPixel = () => {
-    const r = svg.getBoundingClientRect();
-    return Math.max(box.w / r.width, box.h / r.height);
-  };
-
-  // A point of the view in the drawing's units.
-  const inDrawing = (clientX, clientY) => {
-    const m = svg.getScreenCTM();
-    if (!m) return centre();
-    const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
-    return { x: p.x, y: p.y };
-  };
-
-  const centre = () => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
-
-  // Zoom by a factor about a point of the drawing, which stays where it is.
-  const zoomAt = (factor, at) => {
-    const s = Math.min(MOST, Math.max(LEAST, scale() * factor));
-    const f = s / scale();
-    box = {
-      x: at.x - (at.x - box.x) / f,
-      y: at.y - (at.y - box.y) / f,
-      w: box.w / f,
-      h: box.h / f,
-    };
-    draw();
-  };
-
-  const fit = () => {
-    box = { ...home };
-    draw();
-  };
-
-  const pan = (dx, dy) => {
-    box.x += dx;
-    box.y += dy;
-    draw();
   };
 
   // The bar's buttons.
@@ -401,10 +350,10 @@ if (svg) {
     if (editKey(event)) return;
     const step = 0.1;
     const keys = {
-      ArrowLeft: () => pan(-box.w * step, 0),
-      ArrowRight: () => pan(box.w * step, 0),
-      ArrowUp: () => pan(0, -box.h * step),
-      ArrowDown: () => pan(0, box.h * step),
+      ArrowLeft: () => pan(-box().w * step, 0),
+      ArrowRight: () => pan(box().w * step, 0),
+      ArrowUp: () => pan(0, -box().h * step),
+      ArrowDown: () => pan(0, box().h * step),
       "+": () => zoomAt(1.25, centre()),
       "=": () => zoomAt(1.25, centre()),
       "-": () => zoomAt(1 / 1.25, centre()),

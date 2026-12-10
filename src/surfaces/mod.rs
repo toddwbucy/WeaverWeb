@@ -264,11 +264,17 @@ async fn board_module() -> impl IntoResponse {
 /// **The board's modules that `board.js` imports** (Spec 6.3), each a
 /// hand-written file vendored into the binary and served at its own route
 /// with the entry module's headers, under the same script policy. One job
-/// each: `rules.js`, the wiring rules.
-pub(crate) const BOARD_MODULES: [(&str, &str); 1] = [(
-    "/assets/surfaces/board/rules.js",
-    include_str!("../../assets/surfaces/board/rules.js"),
-)];
+/// each: `rules.js`, the wiring rules; `view.js`, the view's pan and zoom.
+pub(crate) const BOARD_MODULES: [(&str, &str); 2] = [
+    (
+        "/assets/surfaces/board/rules.js",
+        include_str!("../../assets/surfaces/board/rules.js"),
+    ),
+    (
+        "/assets/surfaces/board/view.js",
+        include_str!("../../assets/surfaces/board/view.js"),
+    ),
+];
 
 /// One of [`BOARD_MODULES`], as the entry module is served.
 fn board_part(body: &'static str) -> impl IntoResponse {

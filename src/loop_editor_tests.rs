@@ -36,6 +36,7 @@ use crate::verbs_tests::{Operated, operated, send_hx};
 const BOARD_JS: &str = concat!(
     include_str!("../assets/surfaces/board.js"),
     include_str!("../assets/surfaces/board/rules.js"),
+    include_str!("../assets/surfaces/board/view.js"),
 );
 
 /// The board's wiring rules, the module the lighting's table is read from.

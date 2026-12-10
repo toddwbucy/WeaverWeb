@@ -5,7 +5,9 @@
 //! box, child 3), in Build's column of the Loop page, under the three
 //! verbs. The Loop page loads the box from `GET /agents/{agent}/loop/prompt`
 //! through htmx, the fragment alone where the request is htmx's, and a plain
-//! link to the same address draws it on a page of its own.
+//! link to the same address draws it on a page of its own. **Each write
+//! answers in the box** where htmx posted it ([`in_place`]; the operator's
+//! walk of 2026-12-10), and a plain post on the box's own page.
 //!
 //! - **The box takes text on every agent** (the operator's word of
 //!   2026-12-08): it holds the latest version saved in Weaver Web
@@ -877,12 +879,91 @@ async fn answered(
     finished(status, html)
 }
 
-/// The box's HTML at its status, never kept by a cache.
+/// The box's HTML at its status, never kept by a cache, marked as the box
+/// drawn ([`BoxDrawn`]).
 fn finished(status: StatusCode, html: Result<String, askama::Error>) -> Response {
     match html {
-        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Ok(html) => {
+            let mut answer =
+                (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
+            answer.extensions_mut().insert(BoxDrawn);
+            answer
+        }
         Err(e) => fault(e),
     }
+}
+
+/// The mark on an answer that is the box drawn, its fragment or its page,
+/// rather than a refusal's words alone.
+#[derive(Clone, Copy)]
+struct BoxDrawn;
+
+/// A refusal's words, said above the box redrawn in place.
+pub const REFUSED_SAID: &str = "Refused";
+/// An answer past which the write may have run, said above the box.
+pub const NOT_CONFIRMED_SAID: &str = "Not confirmed: read the box again before you write again.";
+
+/// **A write answers in the box** (Spec 6.3; the operator's walk of
+/// 2026-12-10, which found Save leading to a page of its own with no way
+/// back but through the agent's page): where htmx posted Save, Install
+/// prompt or Restore from the box, the answer is the box drawn again in
+/// place at 200, its outcome above it, so the page's htmx swaps it
+/// whatever the write's status. A refusal answered by its words alone is
+/// drawn the same way: the box read again with the words above it and a
+/// refused Save's text kept as typed, or, where the box cannot be read,
+/// the words and that text alone. An answer from a status past which the
+/// write may have run (a fault, a gateway's) says it is not confirmed.
+/// A 401 is the page's to draw, and a post without htmx keeps its own
+/// status and page.
+async fn in_place(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    typed: Option<Typed>,
+    answer: Response,
+) -> Response {
+    if !headers.contains_key("hx-request") || answer.status() == StatusCode::UNAUTHORIZED {
+        return answer;
+    }
+    if answer.extensions().get::<BoxDrawn>().is_some() {
+        let mut answer = answer;
+        *answer.status_mut() = StatusCode::OK;
+        return answer;
+    }
+    let status = answer.status();
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    let said = if status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE {
+        format!("{NOT_CONFIRMED_SAID} ({} {words})", status.as_u16())
+    } else {
+        format!("{REFUSED_SAID} ({}): {words}", status.as_u16())
+    };
+    let kept = typed.as_ref().map(|t| t.text.clone());
+    let redrawn = box_read(
+        store,
+        seams,
+        headers,
+        agent,
+        StatusCode::OK,
+        typed,
+        Some(said.clone()),
+    )
+    .await;
+    if redrawn.status() == StatusCode::OK && redrawn.extensions().get::<BoxDrawn>().is_some() {
+        return redrawn;
+    }
+    finished(
+        StatusCode::OK,
+        Unread {
+            said,
+            kept: TYPED_BELOW,
+            typed: kept,
+        }
+        .render(),
+    )
 }
 
 /// **The box read** (`GET`): for every person holding a grant on the agent,
@@ -1134,6 +1215,19 @@ pub async fn install(
     agent: String,
     body: axum::body::Bytes,
 ) -> Response {
+    let typed = None;
+    let answer = install_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_place(&store, seams, &headers, &agent, typed, answer).await
+}
+
+/// [`install`] as asked, before its answer is drawn in place.
+async fn install_asked(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
     if !crate::store::identity::is_agent_id(&agent) {
         return (
             StatusCode::BAD_REQUEST,
@@ -1228,6 +1322,21 @@ pub async fn install(
 /// after, the save's outcome above it, a refused save keeping the typed
 /// text. The text enters the saved row alone.
 pub async fn save(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    let typed = parse_save(&body)
+        .ok()
+        .map(|(text, base)| Typed { text, base });
+    let answer = save_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_place(&store, seams, &headers, &agent, typed, answer).await
+}
+
+/// [`save`] as asked, before its answer is drawn in place.
+async fn save_asked(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
@@ -1399,6 +1508,19 @@ pub async fn save(
 /// [`RESTORE_ACTION`] for no grant, then the person's `restore_named`; the
 /// list read again after.
 pub async fn restore(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    let typed = None;
+    let answer = restore_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_place(&store, seams, &headers, &agent, typed, answer).await
+}
+
+/// [`restore`] as asked, before its answer is drawn in place.
+async fn restore_asked(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,

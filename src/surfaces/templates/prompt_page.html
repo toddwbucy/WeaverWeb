@@ -2,14 +2,15 @@
 {% block title %}the system prompt - weaver-web{% endblock %}
 {% block body %}
 {#- The system prompt box on a page of its own (Spec 6.3, 7.5): what the
-    Loop page loads into Build's column, drawn here for a browser without
-    script and after Install prompt or Restore. -#}
+    Loop page loads into the Loop page's box, drawn here for a browser
+    without script, its writes answering here; with script each write
+    answers in the box where it was posted. -#}
 <h1>System prompt</h1>
 <p class="lede"><span class="mono">{{ b.agent_id }}</span> <a href="/agents/{{ b.agent_id }}/loop">the Loop page</a></p>
 <div class="stack">
 <section class="pane">
   <header><h2>System prompt and save points</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
-  <div class="body">
+  <div class="body" id="prompt-box">
 {% include "prompt_box.html" %}
   </div>
 </section>

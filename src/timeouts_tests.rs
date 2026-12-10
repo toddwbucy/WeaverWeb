@@ -175,8 +175,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
     ("src/surfaces/prompt_box.rs", "redrawn", Reads), // the offers' store reads after a write, the write answered past it
     ("src/surfaces/prompt_box.rs", "redrawn", Reads), // the saves' and the page's store reads after a write, the write answered past it
-    ("src/surfaces/prompt_box.rs", "install", Join),  // the seed, 202 pending
-    ("src/surfaces/prompt_box.rs", "restore", Join),  // the named restore, 202 pending
+    ("src/surfaces/prompt_box.rs", "install_asked", Join), // the seed, 202 pending
+    ("src/surfaces/prompt_box.rs", "restore_asked", Join), // the named restore, 202 pending
     ("src/surfaces/loop_page.rs", "reload", Join),    // the reload, 202 pending
     ("src/surfaces/reading.rs", "verb_shown", Join),  // a verb's answer, 202
     ("src/surfaces/reading.rs", "turn_shown", Join),  // a turn's answer, 202

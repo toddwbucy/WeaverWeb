@@ -88,7 +88,10 @@ The name is a lower-case letter followed by lower-case letters, digits and `_`, 
 64 characters, never beginning `test_`, never `weaver_board` or `fake_harness`. At its top
 level `<name>.py` holds only `import json`, `import re` and `import weaver_board`, and
 exactly one function, `def <name>(board, text):`, with its constants and helpers inside
-it. Its asks should be the asks its card's legs name.
+it. Its asks should be the asks its card's legs name. The checks read text, not Python:
+an ask written in a comment or a string counts as made, and every line of a long string is
+indented, or it counts as top level. The only way between objects is state, one object's
+`write` and a later one's `read`.
 
 `test_<name>.py` is a plain script: it imports `fake_harness` and the draft, runs
 `fake_harness.run_pass(<name>.<name>, "a turn's text")`, and asserts on how the pass
@@ -152,13 +155,18 @@ one file, `proposed-diagram.json`, in the current folder:
 "turn-in", "to": "...", "label": "yes"}]}`. A symbol is `process`, `decision` or
 `in_out`. A step's place, `x` and `y`, is optional, each from 0 to 8000 in the board's
 units. A wire runs from `turn-in`, `state` or a step of the proposal to a step of the
-proposal, `turn-ends`, `spu.decoder` or `state`, and its label is optional. A call to
+proposal, `turn-ends`, `spu.decoder` or `state`. A call to
 `spu.decoder` and a write to `state` start at a step, a read from `state` ends at a step,
-and no wire starts or ends at the tee. Leave out the numbers: a wire takes its number
+and no wire starts or ends at the tee. Only a flow carries a label: a way out, from a
+step or turn in to a step or turn ends. A label starts with a letter or a digit, holds
+letters, digits, spaces, `_` and `-` alone, and is at most 32 characters, so `yes`,
+`no room` and `retry-2` are labels and `decode, T=0` is not. A label on a call, a write
+or a read is left out, and the rest kept. Leave out the numbers: a wire takes its number
 when the developer accepts it. Nothing else may stand in the file, or Weaver Web keeps
-none of it. Weaver Web draws the proposal over the board as yours. The developer then
-accepts all of it, accepts it a piece at a time, or discards it. Only what the developer
-accepts becomes the drawing.
+none of it. A file Weaver Web refuses is said, with why, on the board, in your turn's
+box and in your next turn's note, and none of it is drawn. Weaver Web draws a kept
+proposal over the board as yours. The developer then accepts all of it, accepts it a
+piece at a time, or discards it. Only what the developer accepts becomes the drawing.
 
 ## The source you may read
 

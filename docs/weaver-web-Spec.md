@@ -3871,7 +3871,14 @@ the proposal), `to` (a step of the proposal, `turn-ends`, `spu.decoder` or `stat
 different, of a kind section 6.3 admits (a call and a write from a step alone, a read to a
 step alone, no wire from or to the tee) and never `turn-in` straight to `turn-ends`, and
 optionally
-`label`, a way out's; at most 16 KiB. **A proposal kept before** the fixed pieces' words,
+`label`; at most 16 KiB. **A label is a way out's, on a flow alone** (the Planner's answer
+of 2026-12-10, D5, on the operator's walk, where Claude Code labelled a call `decode, T=0`
+and the whole file was refused): a flow's label keeps a way out's rule, a letter or digit
+first, then letters, digits, spaces, `_` and `-`, at most 32 characters, and refuses the file
+whole where it breaks it; a label on a call, a write or a read is left out, the proposal
+kept without it and the wire named in words ("Wire 2 is a call and carried a label; ...").
+A wire the board's own form draws keeps any label its form took, and a stored wire is read
+as saved. **A proposal kept before** the fixed pieces' words,
 the tee's wire and the wire kinds were refused (CodeRabbit on #384) is read by the rule it
 was kept under, so it is still drawn and can be discarded: a step's name by an object's
 rule, and a wire's ends either as above or as before the wire kinds, `turn-in` only as a
@@ -3890,15 +3897,35 @@ a proposal's wire that is no fixed piece's is one of its steps, so where a step 
 board bears that name and was drawn otherwise, the accept leaves the proposal's step as
 drawn before and its wire with it, said as naming that step, and never joins the wire to
 the board's step; a step the proposal placed, in an earlier act or in the same one, is
-joined. **The server reads it when the turn ends**: where the
+joined. **A kept label on a call, a write or a read is read as saved** (rule B): the page
+offers the wire with it, and an accept writes the wire without it and says so among what it
+left, the wire itself written, so a piece holding it is not refused for it. **The server
+reads it when the turn ends**: where the
 run's files list the file, the follow asks weaver-claude's `read` for it, the follow's own
 read and unrecorded, before the turn's end is written, and keeps it, where it is of the
 shape and of the size and SHA-256 the run's files listed for it, in its one spelling (`loop_proposal`, one row for the turn, its digest checked by
 the store) in the end's own transaction, so a turn ends with its proposal or without
 either. **A file not of the shape is kept as nothing**, refused whole and logged, as is one
 read otherwise than the run listed it and one the service does not answer; the drawing
-never sees it. The app prompt says the file's
-shape and that only what the operator accepts becomes the drawing. What a person does with a
+never sees it. **A refused file is said, with why** (the operator's walk of 2026-12-10,
+item 8, where a refusal went only to the server's log, so the board drew nothing, the
+operator saw nothing and Claude Code believed it had proposed; migration `0067`,
+`loop_proposal_said`, one append-only row for the turn in the end's own transaction):
+`refused` with the refusal's sentence, Weaver Web's own (the shape's rule, "The proposal
+file changed after the turn's run listed it, so none of it is kept.", or "Weaver Web could
+not read the proposal file back from the agent's folder, so none of it is kept."), and
+`kept` with each label left out where any was; at most 1,024 bytes, cut at a character's
+edge. It is said in three places: **beside the board**, a status bar "Claude Code's proposal
+of turn N was refused, so none of it is drawn:" and why, for the latest turn that wrote the
+file, until a later turn's file is kept, and on a standing proposal's bar what was left out
+when it was kept; **in the turn's box** in the Claude column, "proposal refused" and why, or
+"proposed" and that it stands over the board, with what was left out; and **to Claude Code**,
+in the agent's facts of each later turn, that its latest file, at turn N, was refused and
+why, or that its proposal of turn N stands, not yet the drawing, with what was left out (cut
+with the wires, section 6.3's order). A turn ended before `0067` has no row and its proposal,
+if any, is read as it was kept. The app prompt says the file's shape, the label's rule, that
+a refused file is said and where, and that only what the operator accepts becomes the
+drawing. What a person does with a
 proposal is section 6.3's.
 
 **The conversation is the agent's, kept** (the Planner's rulings of 2026-12-04; migration
@@ -7453,9 +7480,14 @@ a dashed outline at its proposed place or, where it gives none, in a row under t
 and each wire not yet accepted whose ends the board or the layer draws, a dashed line;
 nothing in it is a link, a port, a `data-name` or a row of the drawing, and the layer takes
 no pointer. Every grant holder sees it. A bar under the board says it is not yet the
-drawing and, for a person holding `operator` alone, offers three plain forms: **accept
-all**, **accept one piece** (a select of each step and wire not yet accepted) and
-**discard**. No "edit" stands: a person accepts, then edits the drawing as any other.
+drawing, with what was left out of it when it was kept (section 2.16), and, for a person
+holding `operator` alone, offers three plain forms: **accept all**, **accept one piece** (a
+select of each step and wire not yet accepted) and **discard**. No "edit" stands: a person
+accepts, then edits the drawing as any other. **A refused proposal is said under the
+board** (the operator's walk of 2026-12-10, item 8): where the latest turn that wrote the
+proposal file had it refused, a status bar, `refused` and "Claude Code's proposal of turn N
+was refused, so none of it is drawn:" with why, to every grant holder, until a later turn's
+file is kept; a standing proposal from an earlier turn stays drawn beside it.
 
 **The proposal's route**, `POST /agents/{agent}/loop/proposal`, takes the drawing's
 routes' order (above), with `proposal` (a `pd-` identity), `piece` (`all`, `step:<name>`
@@ -13214,6 +13246,7 @@ a local address, through the same seam that sets the API's base.
 | a selected fixed piece or port reaches Claude Code's facts with its contracts, and a send tied to it carries its contract card first, built by the server from the carried copies, a piece not on the board refused (sections 2.16, 6.3) | perturbation in `src/claude_context_tests.rs`, `a_selected_fixtures_contract_reaches_the_facts`, measured 2026-12-08: say nothing selected for a piece, and the note names no contract |
 | a proposed diagram is drawn as Claude Code's own layer, marked and labelled "proposed by Claude Code, turn N", none of it a step, a link or a port of the drawing, its acts plain forms for a person holding `operator` alone (section 6.3) | perturbation in `src/loop_proposal_tests.rs`, `a_proposal_is_never_drawn_as_the_operators`, measured 2026-12-08: draw the layer with no mark and no label, and the page holds neither |
 | a proposal file not of its shape is refused whole and kept as nothing, and one of its shape is kept with its turn's end in its one spelling (section 2.16) | perturbations, each measured 2026-12-08: in `src/store/loop_proposal.rs`, `a_proposal_not_of_its_shape_is_refused_whole`, and in `src/loop_proposal_tests.rs`, `a_proposal_file_not_of_its_shape_is_kept_as_nothing`: take any JSON as a proposal, and the malformed files parse and the second turn's is kept. A proposal file's read answered with anything but a file keeps nothing and the turn's end still lands: `a_proposal_read_answered_with_an_error_keeps_nothing`, against the fake weaver-claude answering the read with a refusal: keep a proposal on that answer, and one is kept (measured 2026-12-08). A proposal file read otherwise than its run listed it keeps nothing: `a_proposal_read_otherwise_than_listed_keeps_nothing`: skip the check against the listing, and the read's proposal is kept (CodeRabbit on #370) |
+| a refused proposal file is said with why beside the board, in its turn's box and in the agent's facts of the next turn, until a later file is kept; a label on a call, a write or a read is left out with a word and the proposal kept, a flow's label keeping its rule, and a kept proposal's such label read as saved and left out of an accept's write (sections 2.16, 6.3) | perturbations, each measured 2026-12-10: in `src/loop_proposal_tests.rs`, `a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code`: keep no row for a refused file, and no refusal is read; leave the refusal out of the note, and the second send's facts hold none; read the latest refusal whatever was kept later, and the page still says it after turn 2; `a_label_on_a_call_is_left_out_and_the_proposal_kept`: check every label by a way out's rule, and nothing is kept; keep the words out of the row, and the bar does not say it; `a_kept_label_on_a_call_is_left_out_of_the_accept`: write a kept label whatever the wire's kind, and the call is written labelled; in `src/store/loop_proposal.rs`, `a_label_off_a_flow_is_left_out_and_the_file_kept`: drop a flow's label too, and `yes` is gone |
 | accepting a proposal, whole or one piece, writes the person's own drawn cards, places and wires, each naming the proposal, each act audited as the person's, an observer refused with one record, a piece accepted twice refused, and a discard a record that draws nothing (section 6.3) | perturbation in `src/loop_proposal_tests.rs`, `accepting_writes_the_operators_acts_naming_the_proposal`, measured 2026-12-08: write the drawn card with no link to the proposal, and its row names none; the whole that left a piece answers 200 saying what it left: answer it as a plain write, and the accept is 204 with nothing said (CodeRabbit on #370); a wire joins only the steps its proposal placed, earlier or in the same act, a proposal's step a board's step bears left with its wire, each said: in `a_proposals_step_a_board_step_bears_is_left_with_its_wires`, drop the check of who drew a step, and the wire alone is written against the board's step; with `src/store/loop_proposal.rs` as at the stack's head, the same (each measured 2026-12-08, CodeRabbit on #384, round 5) |
 | the app prompt edited on IAM's Claude Code page in append-only audited versions, sent with every send in use at its start, its digest on the turn, given to a run in a file of its own and never on the line (section 2.16, 8.4) | perturbations, each measured 2026-12-05: in `src/claude_code_tests.rs`, `the_app_prompt_is_edited_on_the_page_in_audited_versions`: skip the version check, and the stale save lands; keep the text the browser sent, and the stored text holds its carriage returns; in `src/claude_column_tests.rs`, `every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest`: send no app prompt, and the send carries none; in `src/claude_tests.rs`, `a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own`: give every run the shipped text, and the file holds it, not the text sent; `a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own` too: follow a link where the app prompts' folder stands, and the sweep removes the file it names; draw the editor's text in use from a read of its own apart from its versions' (`in_use_of` answering the shipped text always), and the page test's saved text is not in the field |
 | Claude Code's two modes: switched on IAM's Claude Code page in append-only audited versions for an admin alone, app in a fresh install; each mode's own app prompt, numbered and restored within it; each send carrying the mode in use and its app prompt, a switch beginning a fresh session said in the transcript; each mode's command line, development's with no safe mode, `bypassPermissions` and the denials, app's denying WebSearch; a mode the config does not admit refused before any program runs, and a config admitting app alone where it names none (sections 2.16, 6.3 and 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `each_mode_runs_its_own_command_line`: admit every mode, and the development send runs under an app-only config; keep safe mode in development, and its line holds `--safe-mode`; `a_config_naming_no_modes_admits_app_alone`: drop the check that `modes` admits app, and a config admitting development alone passes; in `src/claude_code_tests.rs`, `the_mode_is_switched_on_the_page_and_each_mode_keeps_its_app_prompt`: skip the switch's version check, and the stale switch lands; number the versions across modes, and the development mode's first save is not version 1; in `src/claude_column_tests.rs`, `every_send_carries_the_mode_and_a_switch_begins_a_fresh_session`: continue the latest session whatever its mode, and the turn after the switch continues the app session; say the lost-session notice at every new session, and the switch's notice is missing; send no mode, and the send after the switch carries app; in `src/claude_column_tests.rs`, `a_send_refused_in_a_mode_not_admitted_opens_no_session`: open the switch's session before the send, and the turn after the switch back begins an empty session's next; `a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named`: keep the mode and app prompt the ask named, at the core's reset and its fill alike, and the send carries development; a session's mode recorded on it and one opening order (migration `0057`): `first_turns_in_two_modes_never_share_a_session` (give every send that opens a session one fixed session), `a_refused_first_send_opens_no_session` (open the first session with the conversation, as app), `a_session_whose_answer_was_lost_is_never_resumed` (held by two guards: open the first session with the conversation in the mode in use and resume a session where no turn ran whatever its mode), the send's mode and app prompt read in one statement (`claude_send_start`; read app mode's prompt whatever the mode, and the switch test's development send carries app's), a provenance not readable (decode it strictly, and a send answered with a number writes no turn), a provenance not named and an app turn's memory (draw no line for one not named; bind the digests in every mode), `a_stop_never_depends_on_the_mode` (read the send's start for every ask), `two_sends_after_one_switch_each_record_the_session_they_ran_in` (send a session other than the one the turn opens), `a_lost_sessions_next_and_a_turns_opening_never_deadlock` (insert the lost session's next without the conversation's lock: deadlock detected; the turn opens only once the recovery is seen waiting), and the switch test (record every session as app, and the turn after the switch opens yet another) |

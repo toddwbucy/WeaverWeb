@@ -522,6 +522,9 @@ struct GridPage {
     /// **Claude Code's standing proposal** (child 7), its acts an
     /// operator's alone.
     proposal: Option<ProposalView>,
+    /// **Claude Code's latest proposal refused**, in words (the operator's
+    /// walk of 2026-12-10, item 8), none where a later one was kept.
+    proposal_refused: Option<String>,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
     /// **The platform parts' links on the board** (Todd's walk of
@@ -574,6 +577,18 @@ struct Drawing {
     /// **Claude Code's standing proposal** (child 7), drawn as its own
     /// layer and never as the drawing.
     proposal: Option<crate::store::loop_proposal::Standing>,
+    /// **Claude Code's latest proposal refused** (migration `0067`).
+    refused: Option<crate::store::loop_proposal::RefusedProposal>,
+}
+
+/// **Claude Code's refused proposal, said beside the board** (Spec 6.3;
+/// the operator's walk of 2026-12-10, item 8): whose, its turn, that none
+/// of it is drawn, and why.
+pub fn refused_said(refused: &crate::store::loop_proposal::RefusedProposal) -> String {
+    format!(
+        "Claude Code's proposal of turn {} was refused, so none of it is drawn: {}",
+        refused.turn, refused.said
+    )
 }
 
 /// **Claude Code's proposal in words, beside the board** (child 7): whose
@@ -585,6 +600,8 @@ struct ProposalView {
     action: String,
     operator: bool,
     pieces: Vec<(String, String)>,
+    /// What was left out of it when it was kept (migration `0067`).
+    said: Option<String>,
 }
 
 impl ProposalView {
@@ -626,6 +643,7 @@ impl ProposalView {
             action: format!("{page_href}/proposal"),
             operator,
             pieces,
+            said: standing.said.clone(),
         }
     }
 }
@@ -938,6 +956,7 @@ pub(crate) async fn page(
             removed: store.removed_steps(&id).await?,
             history: store.history(&id, HISTORY_MOST).await?,
             proposal: store.standing_proposal(&id).await?,
+            refused: store.latest_proposal_refused(&id).await?,
         };
         // **Every object at its head** with its test (act J3, child 3):
         // the version a save reads and Assemble takes.
@@ -1157,6 +1176,7 @@ pub(crate) async fn page(
         .proposal
         .as_ref()
         .map(|s| ProposalView::of(s, &page_href, operator));
+    let proposal_refused = drawing.refused.as_ref().map(refused_said);
     // **What Weaver Web knows of what is laid** (the Planner's note of
     // 2026-12-08): with no install record of its own, a loop saved here
     // or none, the frame says so, and never that the agent runs nothing.
@@ -1708,6 +1728,7 @@ pub(crate) async fn page(
         undo_href: format!("{page_href}/undo"),
         page_href: page_href.clone(),
         proposal,
+        proposal_refused,
         symbols: &SYMBOLS,
         asks: ASKS.join(", "),
         parts: PartLinks::of(&pick_href, part),

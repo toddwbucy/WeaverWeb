@@ -1,7 +1,9 @@
 {#- **One turn of an agent's conversation with Claude Code** (Spec 6.3,
     2.16; `surfaces::claude_conversation`): its writer, the message and
     the chip it rode with, then Claude's reply as the store holds it, each
-    tool call folded, and at its end the files the run wrote and the test
+    tool call folded, and at its end the files the run wrote, what became
+    of the proposed diagram it wrote, kept or refused with why (the
+    operator's walk of 2026-12-10, item 8), and the test
     of each draft pair among them. A running turn's box re-reads itself
     every second through htmx, and after its end while a pair awaits its
     test; the box answered then carries no trigger, so the re-reading
@@ -54,6 +56,9 @@
     {%- endif %}
     {%- if missing %}
     <p class="row">Claude Code wrote the missing primitives it found.{% if writes %} <form method="post" action="/admin/claude-code/missing" hx-post="/admin/claude-code/missing" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="agent" value="{{ agent_id }}"><button type="submit" class="verb">Missing primitives</button></form>{% endif %}</p>
+    {%- endif %}
+    {%- if let Some((word, hue, words)) = proposal %}
+    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>
     {%- endif %}
     {%- for test in tests %}
     <p><span class="status {{ test.hue }}">{{ test.word }}</span> the test of <span class="mono">{{ test.draft }}</span>: {{ test.said }}</p>

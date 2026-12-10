@@ -210,6 +210,7 @@ async fn a_proposal_file_not_of_its_shape_is_kept_as_nothing() {
     assert_eq!(kept[0].1, 1, "the first turn's");
     let spelled = crate::store::loop_proposal::parse(PROPOSED.as_bytes())
         .unwrap()
+        .proposed
         .body();
     assert_eq!(kept[0].2, spelled);
     let standing =
@@ -791,4 +792,203 @@ async fn a_proposals_step_a_board_step_bears_is_left_with_its_wires() {
         1,
         "the proposal's own steps join"
     );
+}
+
+/// **A proposal with a label on a call**, as Claude Code wrote one on the
+/// operator's walk of 2026-12-10: its second wire, to the decoder's port,
+/// labelled with words no label may hold.
+const LABELLED_CALL: &str = r#"{"steps":[{"name":"ask_model","symbol":"process"}],"wires":[{"from":"turn-in","to":"ask_model"},{"from":"ask_model","to":"spu.decoder","label":"decode, T=0"},{"from":"ask_model","to":"turn-ends"}]}"#;
+
+/// **The box of the turn of `sequence`**, as bea reads it, decoded.
+async fn box_of(p: &Proposing, sequence: i32) -> String {
+    let turn: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn WHERE sequence = $1")
+        .bind(sequence)
+        .fetch_one(&p.o.rig.store().pool)
+        .await
+        .unwrap();
+    let uri = format!("/agents/{}/claude/turns/{turn}", p.o.karl);
+    let (status, _, answer) = send_as(&p.surface, "GET", &uri, None, &p.o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    decoded(&answer)
+}
+
+/// The sends weaver-claude was asked, in order, as JSON.
+fn sends(p: &Proposing) -> Vec<serde_json::Value> {
+    p._claude
+        .seen()
+        .into_iter()
+        .filter(|line| line.contains("\"send\""))
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect()
+}
+
+/// The agent's facts a send carried.
+fn facts_of(send: &serde_json::Value) -> String {
+    send["context"]
+        .as_array()
+        .expect("a context")
+        .iter()
+        .find(|c| c["text"]["name"] == crate::surfaces::claude_context::AGENT_TEXT)
+        .and_then(|c| c["text"]["text"].as_str())
+        .unwrap_or_else(|| panic!("no facts in {send}"))
+        .to_owned()
+}
+
+/// **A refused proposal is said on the board, in its turn's box and to
+/// Claude Code** (Spec 2.16 and 6.3; the operator's walk of 2026-12-10,
+/// item 8): the first turn's file names a step it does not hold, so none
+/// of it is kept, and the refusal's row holds why; the Loop page says
+/// beside the board that turn 1's proposal was refused with why, and the
+/// turn's box says "proposal refused" with it; the second turn's send
+/// carries it in the agent's facts. The second turn's file is kept, so the
+/// board no longer says the refusal, its box says "proposed", and the third
+/// send's facts name the proposal standing.
+///
+/// Perturbations (measured 2026-12-10): keep no row for a refused file, and
+/// no refusal is read; leave the refusal out of the note, and the
+/// second send's facts hold none; read the latest refusal whatever was kept
+/// later, and the page still says it after turn 2.
+#[tokio::test]
+async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code() {
+    use crate::surfaces::loop_grid::refused_said;
+    let Some(p) = proposing(&[MALFORMED, PROPOSED]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let why = "Wire 1 names nowhere, which is no step of the proposal.";
+    let refused =
+        p.o.rig
+            .store()
+            .latest_proposal_refused(&p.karl)
+            .await
+            .unwrap()
+            .expect("the refusal is kept");
+    assert_eq!((refused.turn, refused.said.as_str()), (1, why));
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains("id=\"proposal-refused\""), "{page}");
+    assert!(page.contains(&refused_said(&refused)), "{page}");
+    let first = box_of(&p, 1).await;
+    assert!(
+        first.contains(&format!(
+            "<span class=\"status fail\">proposal refused</span> None of the proposed diagram is drawn. {why}"
+        )),
+        "{first}"
+    );
+
+    p.turn("Propose them again.", 2).await;
+    let sent = sends(&p);
+    assert_eq!(sent.len(), 2);
+    assert!(
+        facts_of(&sent[1]).contains(&format!(
+            "Your latest proposed-diagram.json, at turn 1, was refused, so none of it is on the board: {why}"
+        )),
+        "{}",
+        facts_of(&sent[1])
+    );
+    assert!(
+        !facts_of(&sent[0]).contains("proposed-diagram.json"),
+        "the first turn knew of none"
+    );
+    let page = p.page(&p.o.bea_session).await;
+    assert!(!page.contains("id=\"proposal-refused\""), "{page}");
+    assert!(page.contains("id=\"proposal\""), "{page}");
+    let second = box_of(&p, 2).await;
+    assert!(
+        second.contains(&format!(
+            "<span class=\"status ok\">proposed</span> {}",
+            crate::surfaces::claude_conversation::PROPOSAL_KEPT_SAID
+        )),
+        "{second}"
+    );
+    p.turn("Thanks.", 3).await;
+    let sent = sends(&p);
+    assert!(
+        facts_of(&sent[2])
+            .contains("Your proposal of turn 2 stands over the board, not yet the drawing"),
+        "{}",
+        facts_of(&sent[2])
+    );
+}
+
+/// **A label on a wire that is not a flow is left out, and the proposal
+/// kept** (the Planner's answer of 2026-12-10, D5): Claude Code's file
+/// labels its call to the decoder's port `decode, T=0`; the proposal is
+/// kept with no label on that wire, the board's bar and the turn's box say
+/// the label was left out, and accepting the whole draws the call with no
+/// label.
+///
+/// Perturbations (measured 2026-12-10): check every label by a way out's
+/// rule, and nothing is kept; keep the dropped label's words out of the
+/// row, and the bar does not say it.
+#[tokio::test]
+async fn a_label_on_a_call_is_left_out_and_the_proposal_kept() {
+    use crate::store::loop_diagram::WireKind;
+    use crate::store::loop_proposal::label_dropped;
+    let Some(p) = proposing(&[LABELLED_CALL]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let kept = p.kept().await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(!kept[0].2.contains("decode, T=0"), "{}", kept[0].2);
+    let left = label_dropped(2, WireKind::Call);
+    let page = p.page(&p.o.bea_session).await;
+    assert!(
+        page.contains(&format!("Left out when it was kept: {left}")),
+        "{page}"
+    );
+    let first = box_of(&p, 1).await;
+    assert!(
+        first.contains(&format!(
+            "<span class=\"status ok\">proposed</span> {} {left}",
+            crate::surfaces::claude_conversation::PROPOSAL_KEPT_SAID
+        )),
+        "{first}"
+    );
+    let (status, body) = p.act(&p.o.bea_session, &kept[0].0, "all", "accept").await;
+    assert!(status.is_success(), "{status} {body}");
+    let call: Option<String> = sqlx::query_scalar(
+        "SELECT label FROM loop_wire WHERE from_end = 'ask_model' AND to_end = 'spu.decoder'",
+    )
+    .fetch_one(&p.o.rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(call, None);
+}
+
+/// **A kept proposal's label on a call is read as saved and left out of
+/// an accept's write** (rule B; D5): a proposal kept before the rule, its
+/// call labelled `decode` (a way out's characters, which the older rule
+/// took on any wire), still stands and is offered with its label; accepting
+/// the whole writes its step and the call with no label and says so, a
+/// success.
+///
+/// Perturbation (measured 2026-12-10): write a kept label whatever the
+/// wire's kind, and the call is written labelled.
+#[tokio::test]
+async fn a_kept_label_on_a_call_is_left_out_of_the_accept() {
+    use crate::store::loop_diagram::WireKind;
+    use crate::store::loop_proposal::label_dropped;
+    let Some(p) = proposing(&[REFUSED_READ]).await else {
+        return;
+    };
+    p.turn("Propose the steps.", 1).await;
+    let s = p.o.rig.store().clone();
+    let older = r#"{"steps":[{"name":"ask_model","symbol":"process"}],"wires":[{"from":"ask_model","to":"spu.decoder","label":"decode"}]}"#;
+    let pd = keep_older(&s, &p.karl, older, 1).await;
+    let page = p.page(&p.o.bea_session).await;
+    assert!(
+        page.contains(", labelled decode</option>"),
+        "read as saved: {page}"
+    );
+    let (status, body) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&label_dropped(1, WireKind::Call)), "{body}");
+    let call: Option<String> = sqlx::query_scalar(
+        "SELECT label FROM loop_wire WHERE from_end = 'ask_model' AND to_end = 'spu.decoder'",
+    )
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(call, None);
 }

@@ -3242,6 +3242,7 @@ mod tests {
             },
             accepted_steps: Vec::new(),
             accepted_wires: Vec::new(),
+            said: None,
         }
     }
 
@@ -4950,6 +4951,7 @@ mod tests {
             },
             accepted_steps: Vec::new(),
             accepted_wires: Vec::new(),
+            said: None,
         };
         draw_proposal(&mut board, &standing);
         let layer = board.proposal.as_ref().expect("the proposal is drawn");

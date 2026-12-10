@@ -678,6 +678,32 @@ pub struct TurnBox {
     /// Whether the reader may stop the run and read its files: the admin
     /// grant.
     pub writes: bool,
+    /// **What became of the proposal file the run wrote** (Spec 6.3; the
+    /// operator's walk of 2026-12-10, item 8): its status word and hue and
+    /// its words, none where the run wrote none.
+    pub proposal: Option<(&'static str, &'static str, String)>,
+}
+
+/// **A turn's proposal kept**, in its box.
+pub const PROPOSAL_KEPT_SAID: &str =
+    "Its proposed diagram stands over the board for the operator to accept or discard.";
+
+/// **A turn's proposal in its box**: the word, its hue and the words.
+pub fn proposal_line(
+    said: Option<crate::store::claude_conversation::ProposalSaid>,
+) -> Option<(&'static str, &'static str, String)> {
+    use crate::store::claude_conversation::ProposalSaid;
+    match said? {
+        ProposalSaid::Kept(None) => Some(("proposed", "ok", PROPOSAL_KEPT_SAID.to_owned())),
+        ProposalSaid::Kept(Some(left)) => {
+            Some(("proposed", "ok", format!("{PROPOSAL_KEPT_SAID} {left}")))
+        }
+        ProposalSaid::Refused(why) => Some((
+            "proposal refused",
+            "fail",
+            format!("None of the proposed diagram is drawn. {why}"),
+        )),
+    }
 }
 
 /// A digest as the line shows it: its first twelve characters.
@@ -783,6 +809,7 @@ impl TurnBox {
         TurnBox {
             agent_id: agent.to_owned(),
             said: said_of(&turn.events),
+            proposal: proposal_line(turn.proposal),
             running: end.is_none(),
             polls: end.is_none() || awaited > 0,
             tests: turn.tests.into_iter().map(test_line).collect(),
@@ -1315,6 +1342,7 @@ mod tests {
                     .collect(),
             }),
             events: Vec::new(),
+            proposal: None,
             tests: if tested {
                 vec![crate::store::claude_conversation::TestRow {
                     draft: "put_turn".into(),

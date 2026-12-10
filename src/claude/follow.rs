@@ -176,13 +176,13 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             // again: weaver-claude may let the ended run go meanwhile.
             Some(end) if !more => {
                 let proposed = if end == TurnEnd::Lost {
-                    None
+                    crate::store::loop_proposal::Outcome::None
                 } else {
                     proposal_of(&client, &turn, &files).await
                 };
                 loop {
                     match store
-                        .claude_turn_end_proposed(&turn, end, dropped, &files, proposed.as_ref())
+                        .claude_turn_end_proposed(&turn, end, dropped, &files, &proposed)
                         .await
                     {
                         Ok(landed) => {
@@ -210,21 +210,29 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
     }
 }
 
-/// **The diagram a run proposed** (Spec 2.16 and 6.3, migration `0061`):
-/// where the run's files list the one proposal file at the agent's folder's
-/// root, it is read once, as the follow's own read, and kept only where it
-/// is of a proposal's shape (`store::loop_proposal::parse`) and of the
-/// size and digest the run's files listed; a file not of the shape, read
-/// otherwise than listed, or one the service does not answer, is kept as
-/// nothing and logged.
+/// **The diagram a run proposed** (Spec 2.16 and 6.3, migrations `0061`
+/// and `0067`): where the run's files list the one proposal file at the
+/// agent's folder's root, it is read once, as the follow's own read, and
+/// kept only where it is of a proposal's shape
+/// (`store::loop_proposal::parse`) and of the size and digest the run's
+/// files listed, with each label it left out in words; a file not of the
+/// shape, read otherwise than listed, or one the service does not answer,
+/// is refused with why, logged, and said on the board, in the turn's box
+/// and to Claude Code at its next turn (the operator's walk of
+/// 2026-12-10, item 8).
 async fn proposal_of(
     client: &Client,
     turn: &OpenTurn,
     files: &[Written],
-) -> Option<crate::store::loop_proposal::Proposed> {
-    use crate::store::loop_proposal::{PROPOSAL_FILE, parse};
+) -> crate::store::loop_proposal::Outcome {
+    use crate::store::loop_object::Refused;
+    use crate::store::loop_proposal::{
+        CHANGED_AFTER, NOT_READ_BACK, Outcome, PROPOSAL_FILE, parse,
+    };
     use base64::Engine as _;
-    let listed = files.iter().find(|f| f.path == PROPOSAL_FILE)?;
+    let Some(listed) = files.iter().find(|f| f.path == PROPOSAL_FILE) else {
+        return Outcome::None;
+    };
     let ask = ConsoleAsk::Claude(Ask::Read {
         path: PROPOSAL_FILE.to_owned(),
         agent: Some(turn.agent.clone()),
@@ -238,7 +246,7 @@ async fn proposal_of(
                         "the proposal of {} was answered not in base64; none is kept",
                         turn.turn_id
                     );
-                    return None;
+                    return Outcome::Refused(NOT_READ_BACK.to_owned());
                 }
             }
         }
@@ -247,7 +255,7 @@ async fn proposal_of(
                 "the proposal of {} was not read ({other:?}); none is kept",
                 turn.turn_id
             );
-            return None;
+            return Outcome::Refused(NOT_READ_BACK.to_owned());
         }
     };
     // **The bytes the run wrote, or none** (CodeRabbit on #370): the read
@@ -267,16 +275,19 @@ async fn proposal_of(
             "the proposal of {} was read otherwise than its run listed it; none is kept",
             turn.turn_id
         );
-        return None;
+        return Outcome::Refused(CHANGED_AFTER.to_owned());
     }
     match parse(&bytes) {
-        Ok(proposed) => Some(proposed),
-        Err(why) => {
+        Ok(fresh) => Outcome::Kept {
+            proposed: fresh.proposed,
+            said: fresh.dropped,
+        },
+        Err(Refused(why)) => {
             tracing::warn!(
                 "the proposal of {} is not of its shape, so none is kept: {why}",
                 turn.turn_id
             );
-            None
+            Outcome::Refused(why)
         }
     }
 }

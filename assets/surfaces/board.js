@@ -46,17 +46,21 @@
 // name box's, to the route its form names, each through htmx, and nothing
 // is kept in the browser.
 
+import { JOINS, admits, admitsFrom, endOf, kindOf } from "./board/rules.js";
+import { viewOf } from "./board/view.js";
+import { readerOf } from "./board/reading.js";
+import { namerOf } from "./board/naming.js";
+import { writerOf } from "./board/writing.js";
+
 const view = document.querySelector(".board-view");
 const svg = view && view.querySelector("svg.flow");
 
 if (svg) {
-  const readout = document.querySelector(".board-bar .zoom");
-  const given = svg.viewBox.baseVal;
-  const home = { x: given.x, y: given.y, w: given.width, h: given.height };
-  let box = { ...home };
-  // The zoom's bounds, as a share of the drawing's own size.
-  const LEAST = 0.25;
-  const MOST = 4;
+  // **The view** (`board/view.js`): the name box follows its step through a
+  // pan or a zoom.
+  const { home, box, draw, unitsPerPixel, inDrawing, centre, zoomAt, fit, pan } = viewOf(svg, () => {
+    if (pending()) boxAt();
+  });
   // A press that moves farther than this, in pixels, is a drag, not a click.
   const STILL = 4;
   // **Where a move is sent**, on the drawing for an operator alone, and the
@@ -76,80 +80,9 @@ if (svg) {
   // its piece and its words and, for a kind once clicked, its from end;
   // none while nothing is picked.
   let drawing = null;
-  // **The name box** (#384, round 2), on the page for an operator alone:
-  // its form, the route its form names and its field; and **a step
-  // pending**, its symbol, its place, its shape drawn on the board and
-  // whether its save is in flight; none while no box is open.
-  const nameForm = placeHref ? document.querySelector(".board form.name-box") : null;
-  const sketchesHref = nameForm ? nameForm.getAttribute("action") : null;
-  const nameField = nameForm ? nameForm.querySelector('input[name="name"]') : null;
-  const nameSaid = nameForm ? nameForm.querySelector(".name-said") : null;
-  let naming = null;
   const said = document.querySelector(".board-bar .draw-said");
   const say = (words) => {
     if (said) said.textContent = words;
-  };
-
-  // **The ends each kind of wire joins** (Spec 6.3; the board as the
-  // harness, child 3's `store::loop_diagram::kind_of`, which the server
-  // checks again): `step` is any step's name, every other word a fixed
-  // piece's end. A flow never runs from turn in straight to turn ends, and
-  // no wire joins an end to itself.
-  const KINDS = {
-    flow: { from: ["step", "turn-in"], to: ["step", "turn-ends"] },
-    call: { from: ["step"], to: ["spu.decoder"] },
-    write: { from: ["step"], to: ["state"] },
-    read: { from: ["state"], to: ["step"] },
-    keeps: { from: ["tee"], to: ["state"] },
-  };
-  // **What each kind joins, in words**, said where a click takes nothing.
-  const JOINS = {
-    flow: "a flow runs from a step or turn in to a step or turn ends",
-    call: "a call runs from a step to the decoder's port",
-    write: "a write runs from a step to state",
-    read: "a read runs from state to a step",
-    keeps: "the tee's one wire runs from the tee to state",
-  };
-  const FIXED = ["turn-in", "turn-ends", "spu.decoder", "tee", "state"];
-  const roleOf = (end) => (FIXED.includes(end) ? end : "step");
-  const admitsFrom = (kind, from) => KINDS[kind].from.includes(roleOf(from));
-  const admits = (kind, from, to) =>
-    admitsFrom(kind, from) &&
-    KINDS[kind].to.includes(roleOf(to)) &&
-    from !== to &&
-    !(from === "turn-in" && to === "turn-ends");
-  // **The kind two ends make**, or none where no kind admits them.
-  const kindOf = (from, to) => Object.keys(KINDS).find((kind) => admits(kind, from, to)) || null;
-
-  // **The end a node of the drawing stands for**, on the side asked: a
-  // step's name; the gate's turn in as a from end and turn ends as a to
-  // end; the decoder's port; the tee; state. None for anything else, the
-  // SPU's box and a dashed port among them.
-  const endOf = (node, side) => {
-    // **Only a standing step is an end** (CodeRabbit on #384): code whose
-    // step was removed, or that no step drew, stays drawn and is none.
-    const step = node.closest("svg.flow a.object");
-    if (step) return step.hasAttribute("data-stands") ? step.dataset.name : null;
-    // **A port clicked** (CodeRabbit on #384): a step's by its name, the
-    // gate's as turn in or turn ends by the side asked, the tee's and
-    // state's by their word, as a drag from it reads it.
-    const port = node.closest("svg.flow [data-port]");
-    if (port) {
-      const said = port.dataset.port;
-      if (said === "turn-in") return side === "from" ? "turn-in" : "turn-ends";
-      return said;
-    }
-    // **A fixed piece's link taken from the keyboard** (CodeRabbit on
-    // #384): Enter clicks the link, whose group inside it carries the end;
-    // a dashed port's group carries none.
-    const end =
-      node.closest("svg.flow [data-end]") ||
-      (node.matches && node.matches("svg.flow a") ? node.querySelector(":scope > [data-end]") : null);
-    const word = end && end.dataset.end;
-    if (word === "gate") return side === "from" ? "turn-in" : "turn-ends";
-    if (word === "decoder") return "spu.decoder";
-    if (word === "tee" || word === "state") return word;
-    return null;
   };
 
   // **Whether the tee's one wire stands** (CodeRabbit on #384): its port
@@ -177,56 +110,6 @@ if (svg) {
     drawing = null;
     for (const piece of document.querySelectorAll("#pieces [aria-pressed]")) piece.setAttribute("aria-pressed", "false");
     unlight();
-  };
-
-  const scale = () => home.w / box.w;
-
-  const draw = () => {
-    svg.setAttribute("viewBox", `${box.x} ${box.y} ${box.w} ${box.h}`);
-    if (readout) readout.textContent = `${Math.round(scale() * 100)}%`;
-    // **The name box follows its step** through a pan or a zoom.
-    if (naming) boxAt();
-  };
-
-  // The drawing's units per pixel of the view, the larger of the two since
-  // the drawing is fitted whole (`xMidYMid meet`).
-  const unitsPerPixel = () => {
-    const r = svg.getBoundingClientRect();
-    return Math.max(box.w / r.width, box.h / r.height);
-  };
-
-  // A point of the view in the drawing's units.
-  const inDrawing = (clientX, clientY) => {
-    const m = svg.getScreenCTM();
-    if (!m) return centre();
-    const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
-    return { x: p.x, y: p.y };
-  };
-
-  const centre = () => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
-
-  // Zoom by a factor about a point of the drawing, which stays where it is.
-  const zoomAt = (factor, at) => {
-    const s = Math.min(MOST, Math.max(LEAST, scale() * factor));
-    const f = s / scale();
-    box = {
-      x: at.x - (at.x - box.x) / f,
-      y: at.y - (at.y - box.y) / f,
-      w: box.w / f,
-      h: box.h / f,
-    };
-    draw();
-  };
-
-  const fit = () => {
-    box = { ...home };
-    draw();
-  };
-
-  const pan = (dx, dy) => {
-    box.x += dx;
-    box.y += dy;
-    draw();
   };
 
   // The bar's buttons.
@@ -461,10 +344,10 @@ if (svg) {
     if (editKey(event)) return;
     const step = 0.1;
     const keys = {
-      ArrowLeft: () => pan(-box.w * step, 0),
-      ArrowRight: () => pan(box.w * step, 0),
-      ArrowUp: () => pan(0, -box.h * step),
-      ArrowDown: () => pan(0, box.h * step),
+      ArrowLeft: () => pan(-box().w * step, 0),
+      ArrowRight: () => pan(box().w * step, 0),
+      ArrowUp: () => pan(0, -box().h * step),
+      ArrowDown: () => pan(0, box().h * step),
       "+": () => zoomAt(1.25, centre()),
       "=": () => zoomAt(1.25, centre()),
       "-": () => zoomAt(1 / 1.25, centre()),
@@ -476,278 +359,37 @@ if (svg) {
     act();
   });
 
-  // **A page read**: the address's page, parsed, or an error. The script's
-  // one read, a GET.
-  const read = async (href) => {
-    const answer = await fetch(href, { credentials: "same-origin" });
-    if (!answer.ok) throw new Error(String(answer.status));
-    return new DOMParser().parseFromString(await answer.text(), "text/html");
-  };
-
-  // **The selection taken from a page read**: the panel with its Contract
-  // card, a drawn card's next version inside it, so that form never stands
-  // under another's panel; the Claude column's chip and its tabs' links, so a
-  // send is about the object selected (act J3, child 3), the step's turn
-  // standing on its Contract card inside the panel; Details, what is set
-  // on the selection (the operator's walk 3 of 2026-12-08); and each
-  // object's marks.
-  const take = (page, classesBefore) => {
-    const picked = page.getElementById("picked");
-    const here = document.getElementById("picked");
-    if (!picked || !here) throw new Error("no selection");
-    here.replaceWith(document.importNode(picked, true));
-    // **Details with the selection**: its rail, its column where the page
-    // read draws one and none where it draws none, its gap shown or hidden
-    // and the page's folds, so Details stands folded where the selection
-    // has nothing to set.
-    const freshRail = page.querySelector(".loop-rail.details");
-    const rail = document.querySelector(".loop-rail.details");
-    if (freshRail && rail) rail.replaceWith(document.importNode(freshRail, true));
-    const freshDetails = page.getElementById("loop-details");
-    const details = document.getElementById("loop-details");
-    if (details) details.remove();
-    const railNow = document.querySelector(".loop-rail.details");
-    if (freshDetails && railNow) railNow.after(document.importNode(freshDetails, true));
-    const freshGap = page.querySelector(".loop-gap.gd");
-    const gap = document.querySelector(".loop-gap.gd");
-    if (freshGap && gap) gap.hidden = freshGap.hidden;
-    const freshPage = page.querySelector(".loop-page");
-    const loopPage = document.querySelector(".loop-page");
-    // **A fold made while the read was in flight stands** (CodeRabbit on
-    // #384): a class the person changed since the read began keeps their
-    // change; every other takes the page read's, and Details' own fold, the
-    // selection's, always does.
-    if (freshPage && loopPage) {
-      const before = new Set(classesBefore || []);
-      const now = new Set(loopPage.classList);
-      const fresh = new Set(freshPage.classList);
-      const kept = [...new Set([...before, ...now, ...fresh])].filter((c) =>
-        c !== "fold-details" && before.has(c) !== now.has(c) ? now.has(c) : fresh.has(c),
-      );
-      loopPage.className = kept.join(" ");
-    }
-    for (const id of ["tie", "strip-tabs"]) {
-      const fresh = page.getElementById(id);
-      const stale = document.getElementById(id);
-      if (fresh && stale) stale.replaceWith(document.importNode(fresh, true));
-    }
-    // **Every selectable drawing's marks** (CodeRabbit on #370): a step's,
-    // a fixture's and a wire's, so a wire selected before never stays
-    // ringed beside another selection.
-    for (const drawn of svg.querySelectorAll("a.object, a.staged, a.wire, a[data-fixture]")) {
-      const marked = page.querySelector(`svg.flow a[href="${CSS.escape(drawn.getAttribute("href"))}"]`);
-      if (!marked) continue;
-      drawn.setAttribute("class", marked.getAttribute("class"));
-      drawn.setAttribute("aria-label", marked.getAttribute("aria-label"));
-      const leg = marked.querySelector("[marker-end]");
-      const mine = drawn.querySelector("[marker-end]");
-      if (leg && mine) mine.setAttribute("marker-end", leg.getAttribute("marker-end"));
-    }
-    // **The lit ends stand through a selection**, whose marks replace a
-    // step's class.
-    light();
-  };
-
-  // **A click selects the object**: the link's own page is read with a GET,
-  // and its selection taken from it, so the board keeps its pan and zoom.
-  // Where the read fails, the link is followed as it is with no script.
-  // **Only the latest selection lands**: each read takes a number, and a
-  // read a later click has passed changes nothing, neither the panel, the
-  // marks and the address, nor, where it fails, the page.
-  let latest = 0;
-  // Each selection that lands, counted, so a redraw it passed reads again.
-  let landed = 0;
-  const select = async (href) => {
-    const ticket = ++latest;
-    const pageNow = document.querySelector(".loop-page");
-    const classesBefore = pageNow ? [...pageNow.classList] : [];
-    try {
-      const page = await read(href);
-      if (ticket !== latest) return;
-      take(page, classesBefore);
-      history.replaceState(null, "", href);
-      // **The column forms go back to the address the page now shows**, so
-      // a fold or an opening after a selection keeps the selection.
-      const back = window.location.pathname + window.location.search;
-      for (const input of document.querySelectorAll('form[action="/loop/columns"] input[name="back"]')) {
-        input.value = back;
-      }
-      landed += 1;
-      return true;
-    } catch {
-      if (ticket === latest) window.location.assign(href);
-      return false;
-    }
-  };
-
-  // **The board redrawn from the page's own address**, after a move: the
-  // drawing's contents, its origin and its size taken from the page read,
-  // the view's pan and zoom kept. Where the read fails, the page is loaded
-  // again. **A redraw a selection passed reads again**, at the address the
-  // selection left, so the marks are never an older selection's. **Only the
-  // latest redraw lands**: each takes a number, and one a later redraw has
-  // passed installs nothing, so two moves' redraws finishing out of order
-  // never leave the older place standing; the latest retries and reloads.
-  // **A redraw waits for a drag**: one landing while an object is held
-  // would take the held node off the board, so it runs again at the release.
-  let drawn = 0;
+  // **A redraw held** while an object, a wire or the name box is in hand,
+  // run again at its release.
   let waiting = false;
-  // **A node's key**, which survives a redraw: a step's by its name, a
-  // fixture's by its word; none for anything else.
-  const keyOf = (el) => {
-    const node = el.closest && el.closest("svg.flow a.object, svg.flow a[data-fixture]");
-    if (!node) return null;
-    return node.dataset.fixture ? `fixture:${node.dataset.fixture}` : `step:${node.dataset.name}`;
-  };
-  const nodeOf = (key) => {
-    const [kind, word] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
-    return kind === "fixture"
-      ? svg.querySelector(`a[data-fixture="${CSS.escape(word)}"]`)
-      : svg.querySelector(`a.object[data-name="${CSS.escape(word)}"]`);
-  };
-  // **Each node's latest place sent and not yet settled** (CodeRabbit on
-  // #370), kept outside the nodes a redraw replaces: a later arrow builds
-  // on it, and a redraw stands the node there. A move settled drops its
-  // entry where no later one replaced it; a refused move drops it, so the
-  // server's reread stands.
-  const sentPlaces = new Map();
-  const redraw = async () => {
-    const mine = ++drawn;
-    const seen = landed;
-    const here = window.location.pathname + window.location.search;
-    try {
-      const page = await read(here);
-      if (mine !== drawn) return;
-      if (seen !== landed) {
-        redraw();
-        return;
-      }
-      // **A redraw waits for a wire in hand too** (CodeRabbit on #370),
-      // so its preview stands until it is let go.
-      if (moving || wiring || naming) {
-        waiting = true;
-        return;
-      }
-      const fresh = page.querySelector(".board-view svg.flow");
-      if (!fresh) throw new Error("no board");
-      // **The focus follows its node** (CodeRabbit on #370): a step or
-      // fixture focused before the redraw is focused again in its new
-      // drawing, else the view, unless the focus has gone elsewhere.
-      const had = document.activeElement && svg.contains(document.activeElement) ? keyOf(document.activeElement) : null;
-      svg.replaceChildren(...[...fresh.childNodes].map((n) => document.importNode(n, true)));
-      const size = fresh.viewBox.baseVal;
-      home.x = size.x;
-      home.y = size.y;
-      home.w = size.width;
-      home.h = size.height;
-      draw();
-      // **The moves still in flight stand where they were sent**, over the
-      // place the page read drew.
-      for (const [key, at] of sentPlaces) {
-        const node = nodeOf(key);
-        if (!node) continue;
-        node.dataset.dx = String(at.x - Number(node.dataset.x));
-        node.dataset.dy = String(at.y - Number(node.dataset.y));
-        standAt(node, shiftOf(node));
-      }
-      // **The lit ends stand through a redraw**, on the new drawing.
-      light();
-      const lost = !document.activeElement || document.activeElement === document.body;
-      if (had !== null && lost) (nodeOf(had) || view).focus();
-    } catch {
-      if (mine === drawn) window.location.reload();
-    }
-  };
+  // **The reads** (`board/reading.js`): a selection, and the board redrawn.
+  const { select, redraw, keyOf, sentPlaces } = readerOf({
+    svg,
+    view,
+    home,
+    draw,
+    light,
+    standAt,
+    shiftOf,
+    busy: () => moving || wiring || pending(),
+    hold: () => {
+      waiting = true;
+    },
+  });
 
-  // **A move sent**: the name and its place, through htmx as a form's
-  // values, its answer swapping nothing; then the board redrawn, so it
-  // shows the place the server kept, or the old one where it refused.
-  // **A move not kept is said** in the bar: a refusal or a failed send,
-  // htmx's two error events, raised on the body, the source of a request
-  // sent with none, and counted only where they name the move's address,
-  // so a failure of another request on the page never says a kept move
-  // was lost. **Moves are sent one at a time**, each after the last has
-  // settled: the library queues a second call on the body while one is in
-  // flight, answers it at once and replaces any call already queued, so a
-  // third move would drop the second and the second's outcome would go
-  // unwatched; sent in turn, each move's listeners stand while its own
-  // request is the body's only one, and its outcome is its own.
-  const NOT_KEPT = ["htmx:responseError", "htmx:sendError"];
-  let moves = Promise.resolve();
-  const place = (name, x, y, fixture) => {
-    const turn = moves.then(() => send(name, x, y, fixture));
-    moves = turn.catch(() => {});
-    return turn;
-  };
-  // **A node's move**: a step's by its name, a fixture's by its word under
-  // `fixture` (child 8), the one route either way.
-  const placeNode = (node, sent) => {
-    const key = keyOf(node);
-    sentPlaces.set(key, sent);
-    const turn = node.dataset.fixture
-      ? place(node.dataset.fixture, sent.x, sent.y, true)
-      : place(node.dataset.name, sent.x, sent.y, false);
-    const settled = () => {
-      // **Only this move's own entry goes** (CodeRabbit's second pass on
-      // #370), kept or not: a newer move queued behind it keeps its place.
-      if (sentPlaces.get(key) === sent) sentPlaces.delete(key);
-    };
-    turn.then(settled, settled);
-    return turn;
-  };
-  const send = async (name, x, y, fixture) => {
-    let kept = true;
-    const lost = (event) => {
-      const info = event.detail && event.detail.pathInfo;
-      if (event.target !== document.body || !info || info.requestPath !== placeHref) return;
-      kept = false;
-    };
-    for (const kind of NOT_KEPT) document.body.addEventListener(kind, lost);
-    try {
-      const values = fixture ? { fixture: name, x, y } : { name, x, y };
-      await window.htmx.ajax("POST", placeHref, { values, swap: "none" });
-    } catch {
-      kept = false;
-    } finally {
-      redraw();
-    }
-    for (const kind of NOT_KEPT) document.body.removeEventListener(kind, lost);
-    if (!kept) say(`The move of ${name} was not saved: the board shows the place the server kept.`);
-    return kept;
-  };
-
-  // **The drawing's other writes** (child 4): a wire added, a step
-  // removed, the person's last act undone, each to its own route with the
-  // values its form in Contract posts, sent in turn with the moves; then the
-  // selection read again and the board redrawn, so both are the server's.
-  // A write to any other address is never sent.
-  const WRITES = [wiresHref, removeHref, undoHref];
-  const act = (href, values, what) => {
-    const turn = moves.then(() => write(href, values, what));
-    moves = turn.catch(() => {});
-    return turn;
-  };
-  const write = async (href, values, what) => {
-    if (!href || !WRITES.includes(href)) return;
-    let kept = true;
-    const lost = (event) => {
-      const info = event.detail && event.detail.pathInfo;
-      if (event.target !== document.body || !info || info.requestPath !== href) return;
-      kept = false;
-    };
-    for (const kind of NOT_KEPT) document.body.addEventListener(kind, lost);
-    try {
-      await window.htmx.ajax("POST", href, { values, swap: "none" });
-    } catch {
-      kept = false;
-    } finally {
-      await select(window.location.pathname + window.location.search);
-      redraw();
-    }
-    for (const kind of NOT_KEPT) document.body.removeEventListener(kind, lost);
-    say(kept ? `${what}: saved.` : `${what} was not saved: the board shows what the server kept.`);
-  };
-  const wire = (from, to) => act(wiresHref, { from, to, label: "" }, `The wire from ${from} to ${to}`);
+  // **The writes** (`board/writing.js`): the move and the drawing's three,
+  // sent in turn.
+  const { placeNode, act, wire } = writerOf({
+    placeHref,
+    wiresHref,
+    removeHref,
+    undoHref,
+    keyOf,
+    sentPlaces,
+    redraw,
+    select,
+    say,
+  });
 
   // An object on the board, or its row in the objects table. A drag's
   // release is no click; a click from the keyboard (`detail` 0) always is.
@@ -787,123 +429,22 @@ if (svg) {
     select(link.getAttribute("href"));
   });
 
-  // **A step pending at its place** (#384, round 2): its symbol's shape,
-  // dashed, the size of a step's, drawn on the board until it is named or
-  // taken away; no record is written for it.
-  const SHAPES = {
-    process: (x, y) => `${x - 60},${y - 12} ${x + 60},${y - 12} ${x + 60},${y + 12} ${x - 60},${y + 12}`,
-    decision: (x, y) => `${x},${y - 14} ${x + 60},${y} ${x},${y + 14} ${x - 60},${y}`,
-    in_out: (x, y) => `${x - 52},${y - 12} ${x + 60},${y - 12} ${x + 52},${y + 12} ${x - 60},${y + 12}`,
-  };
-  // **The box beside its step**: right of the shape, inside the view.
-  const boxAt = () => {
-    const m = svg.getScreenCTM();
-    if (!naming || !m) return;
-    const p = new DOMPoint(naming.at.x + 64, naming.at.y - 14).matrixTransform(m);
-    const v = view.getBoundingClientRect();
-    const b = nameForm.parentElement.getBoundingClientRect();
-    const x = Math.max(v.left, Math.min(p.x, v.right - nameForm.offsetWidth));
-    const y = Math.max(v.top, Math.min(p.y, v.bottom - nameForm.offsetHeight));
-    nameForm.style.setProperty("--name-x", `${Math.round(x - b.left)}px`);
-    nameForm.style.setProperty("--name-y", `${Math.round(y - b.top)}px`);
-  };
-  // **The pending step taken away**, writing nothing, and a redraw held
-  // for it run. Never while its save is in flight: that save's answer
-  // closes it.
-  const unname = () => {
-    if (!naming || naming.saving) return false;
-    naming.node.remove();
-    naming = null;
-    nameForm.hidden = true;
-    nameSaid.textContent = "";
-    if (waiting) {
-      waiting = false;
-      redraw();
-    }
-    return true;
-  };
-  // **A shape put at a place at once**, drawn pending, and the name box
-  // opened beside it, focused. An earlier pending step goes first.
-  const pendAt = (symbol, words, at) => {
-    if (naming && !unname()) {
-      say("A step's name is being saved: wait for its answer.");
-      return;
-    }
-    if (!nameForm || !SHAPES[symbol]) {
-      say("This page offers no name box, so no step is placed here.");
-      return;
-    }
-    const node = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
-    node.setAttribute("class", "pending-step");
-    node.setAttribute("points", SHAPES[symbol](at.x, at.y));
-    svg.append(node);
-    naming = { symbol, at, node, saving: false };
-    for (const [field, value] of [
-      ["symbol", symbol],
-      ["x", String(at.x)],
-      ["y", String(at.y)],
-    ]) {
-      nameForm.querySelector(`input[name="${field}"]`).value = value;
-    }
-    nameField.value = "";
-    nameSaid.textContent = "";
-    nameForm.hidden = false;
-    boxAt();
-    nameField.focus();
-    say(`A ${words} at its place: type its name, Enter saves it, Escape takes it away.`);
-  };
-  // **A pending step named**: the box's form posted as its fields stand,
-  // through htmx, to the route the form names and no other. Saved, the box
-  // closes, the new step's Contract card is selected and the board redrawn
-  // from the server; refused, the box stays open with the refusal's
-  // sentence; empty, it is taken away and nothing is written.
-  const TAKEN = "A step of that name is drawn already: name this one otherwise. Nothing was saved.";
-  const NOT_SENT = "The name was not sent: try again, or Escape takes the step away.";
-  const nameIt = async () => {
-    if (!naming || naming.saving) return;
-    const name = nameField.value.trim();
-    if (!name) {
-      unname();
-      view.focus();
-      say("");
-      return;
-    }
-    nameField.value = name;
-    const mine = naming;
-    mine.saving = true;
-    const values = {};
-    for (const input of nameForm.querySelectorAll("input[name]")) values[input.name] = input.value;
-    let answer = null;
-    const heard = (event) => {
-      const info = event.detail && event.detail.pathInfo;
-      if (event.target !== document.body || !info || info.requestPath !== sketchesHref) return;
-      answer = event.detail.xhr;
-    };
-    document.body.addEventListener("htmx:afterRequest", heard);
-    try {
-      if (sketchesHref && sketchesHref === nameForm.getAttribute("action")) {
-        await window.htmx.ajax("POST", sketchesHref, { values, swap: "none" });
+  // **The name box** (`board/naming.js`), and a redraw held for its
+  // pending step run once it is taken away.
+  const { nameForm, nameField, pending, boxAt, unname, pendAt, nameIt } = namerOf({
+    svg,
+    view,
+    placeHref,
+    say,
+    select,
+    redraw,
+    released: () => {
+      if (waiting) {
+        waiting = false;
+        redraw();
       }
-    } catch {
-      answer = null;
-    }
-    document.body.removeEventListener("htmx:afterRequest", heard);
-    mine.saving = false;
-    const status = answer ? answer.status : 0;
-    if (status >= 200 && status < 300) {
-      unname();
-      const landed = new URL(answer.responseURL || window.location.href, window.location.href);
-      const object = landed.searchParams.get("object");
-      const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
-      const here = window.location.pathname + (object ? `?object=${encodeURIComponent(object)}` : "");
-      await select(here + (talk ? `${object ? "&" : "?"}strip=talk` : ""));
-      redraw();
-      say(`The step ${name}: saved at its place.`);
-      return;
-    }
-    nameSaid.textContent = status === 409 ? TAKEN : status === 0 ? NOT_SENT : answer.responseText.trim();
-    nameField.focus();
-  };
+    },
+  });
 
   // **An end clicked with a kind of wire in hand**: the first must be one
   // the kind starts at, the second one it may go to, which posts the wire;

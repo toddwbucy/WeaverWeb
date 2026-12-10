@@ -106,18 +106,18 @@ CREATE TRIGGER model_check_refuses_truncate
   FOR EACH STATEMENT EXECUTE FUNCTION model_check_is_append_only();
 
 -- **The agent row records its first load** (Spec 6.2, rule B): the first
--- time its load state is one a loaded agent holds, `idle` or `active`,
--- whichever writer lands it, kept and never cleared. The load's gate holds
--- no agent whose row records one, so no deployment that ran before this act
--- is stopped by it.
+-- `load` the gate admitted that admin answered at exit 0, as the audit's
+-- outcome `ok` names it, kept and never cleared. A load state alone records
+-- nothing: a load made at the box's console, standing when the server
+-- reconnects or not, leaves the agent held until a check passes, and is not
+-- stopped. The load's gate holds no agent whose row records one, so no
+-- deployment that ran before this act, which the statement after the
+-- triggers fills, is stopped by it.
 ALTER TABLE agent ADD COLUMN first_loaded_at TIMESTAMPTZ;
 
-CREATE FUNCTION agent_records_its_first_load() RETURNS trigger AS $$
+CREATE FUNCTION agent_keeps_its_first_load() RETURNS trigger AS $$
 BEGIN
-  IF NEW.first_loaded_at IS NULL AND NEW.load_state IN ('idle', 'active') THEN
-    NEW.first_loaded_at := COALESCE(NEW.load_state_at, now());
-  END IF;
-  IF TG_OP = 'UPDATE' AND OLD.first_loaded_at IS NOT NULL THEN
+  IF OLD.first_loaded_at IS NOT NULL THEN
     NEW.first_loaded_at := OLD.first_loaded_at;
   END IF;
   RETURN NEW;
@@ -125,8 +125,24 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER agent_keeps_its_first_load
-  BEFORE INSERT OR UPDATE ON agent
-  FOR EACH ROW EXECUTE FUNCTION agent_records_its_first_load();
+  BEFORE UPDATE ON agent
+  FOR EACH ROW EXECUTE FUNCTION agent_keeps_its_first_load();
+
+-- Only the server's held ask writes a `load` and its outcome: no other
+-- writer of the audit names that action, and the ask passed the gate.
+CREATE FUNCTION audit_records_an_agents_first_load() RETURNS trigger AS $$
+BEGIN
+  UPDATE agent SET first_loaded_at = NEW.at
+  WHERE agent_id = NEW.target_id AND first_loaded_at IS NULL;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER audit_records_an_agents_first_load
+  AFTER INSERT ON audit
+  FOR EACH ROW
+  WHEN (NEW.action = 'load' AND NEW.outcome = 'ok' AND NEW.target_kind = 'agent')
+  EXECUTE FUNCTION audit_records_an_agents_first_load();
 
 -- **The rows standing now**: one whose state is loaded now, and one whose
 -- `load` admin answered at exit 0 at any time, as the audit's outcome `ok`

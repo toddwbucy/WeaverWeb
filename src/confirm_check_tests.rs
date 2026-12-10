@@ -272,6 +272,13 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page(
     assert!(page.contains("<h3>Check the model</h3>"), "{page}");
     assert!(page.contains(&action), "{page}");
     assert!(page.contains(">Check the model</button>"), "{page}");
+    // The pane says whom the check holds: a first load through this
+    // server, and not a load made at the box's console (CodeRabbit on #400).
+    assert!(
+        page.contains("before its first load through this server")
+            && page.contains("console does not count"),
+        "{page}"
+    );
 
     rig.checks.hold();
     let (status, body, location) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
@@ -600,17 +607,23 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
 /// and an agent that has loaded is not held** (Spec 6.2; the operator's
 /// ruling of 2026-12-10, Q2; rule B), end to end against the real listener:
 /// a box enrolled through the pairing, its setup confirmed, its admin
-/// connection admitted with its state `unloaded`, stating `check`. The
+/// connection admitted with its state `idle`, stating `check`: a load made
+/// at the box's console stands at the reconnect, and is not stopped. The
 /// confirming admin holds `operator` from Confirm, which carries `load` and
 /// `check-model`. A `load` is refused `CheckOwed` with one refusal record and
 /// no frame; after a check kept `model_mismatch` it still is; the page's
 /// Check the model reaches the connection as a `check-model` verb, whose
 /// `model_checked` answer is kept, and the next `load` reaches the
-/// connection. Once the row records a load, a later failed check holds no
-/// `load`. A connection that did not state `check` is asked no check.
+/// connection. That load, answered at exit 0, records the row's first load,
+/// through the listener, and a later failed check holds no `load`. An agent
+/// that loaded before the act, its row filled by the migration's statement,
+/// is not held either. A connection that did not state `check` is asked no
+/// check.
 ///
-/// Perturbation (measured 2026-12-10): read the gate on no verb, and the
-/// first `load` is sent to the connection and waits past the bound.
+/// Perturbations (measured 2026-12-10): read the gate on no verb, and the
+/// first `load` is sent to the connection and waits past the bound; record
+/// a first load from a load state, as the act's first pass did, and the
+/// console's load standing at the reconnect lets the first `load` through.
 #[cfg(feature = "enrollment")]
 #[tokio::test]
 async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held() {
@@ -668,7 +681,8 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     let tuple = tuple_of(s, &setup).await;
 
-    // The admin connection, its admission's `show` answered unloaded.
+    // The admin connection, its admission's `show` answered idle: a load
+    // made at the box's console stands at the reconnect.
     // The adopted config names its key's file; the test's connector takes
     // the key itself.
     let config = std::fs::read_to_string(on_box.path().join("admin-con.toml")).unwrap();
@@ -696,13 +710,34 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
             id: show,
             outcome: Some(crate::verbs_tests::answer(
                 "show",
-                json!({"kind": "state", "state": "unloaded"}),
+                json!({"kind": "state", "state": "idle"}),
                 0,
             )),
             error: None,
         })
         .await;
     let mut admin_con = admin_con.heartbeating();
+    let first_loaded = |s: Store, agent: AgentId| async move {
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "SELECT first_loaded_at FROM agent WHERE agent_id = $1",
+        )
+        .bind(agent.as_str())
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+    };
+    for _ in 0..100 {
+        let state: Option<String> =
+            sqlx::query_scalar("SELECT load_state FROM agent WHERE agent_id = $1")
+                .bind(agent.as_str())
+                .fetch_one(&s.pool)
+                .await
+                .unwrap();
+        if state.as_deref() == Some("idle") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let ada_id: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
         .fetch_one(&s.pool)
         .await
@@ -753,6 +788,11 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         other => panic!("the load is held: {other:?}"),
     }
     assert_eq!(refusals(s.clone()).await, 1);
+    assert_eq!(
+        first_loaded(s.clone(), agent.clone()).await,
+        None,
+        "a load state records no first load"
+    );
     assert!(
         !asked_within(&mut admin_con, "load", Duration::from_millis(500)).await,
         "no load frame left"
@@ -821,19 +861,18 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     );
     assert_eq!(asking.await.unwrap().unwrap().exit_code, Some(0));
 
-    // **Once the row records a load, a later failed check holds none.**
-    sqlx::query("UPDATE agent SET load_state = 'idle', load_state_at = now() WHERE agent_id = $1")
-        .bind(agent.as_str())
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE agent SET load_state = 'unloaded', load_state_at = now() WHERE agent_id = $1",
-    )
-    .bind(agent.as_str())
-    .execute(&s.pool)
-    .await
-    .unwrap();
+    // **The gate's load, answered at exit 0, records the first load**, its
+    // outcome written as the answer lands; a later failed check then holds
+    // none.
+    let mut recorded = None;
+    for _ in 0..100 {
+        recorded = first_loaded(s.clone(), agent.clone()).await;
+        if recorded.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(recorded.is_some(), "the admitted load is recorded");
     s.keep_model_check(
         "au-00000000000000a2",
         &tuple,
@@ -845,6 +884,43 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     )
     .await
     .unwrap();
+    assert_eq!(s.load_held(agent.as_str()).await.unwrap(), None);
+    let asking = {
+        let (listener, agent) = (listener.clone(), agent.clone());
+        let asker = Asker {
+            session_id,
+            person_id: ada_id.clone(),
+        };
+        tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
+    };
+    let load = verb_named(&mut admin_con, "load").await;
+    answered(
+        &admin_con,
+        load,
+        crate::verbs_tests::answer("load", json!({"kind": "loaded"}), 0),
+    );
+    assert_eq!(asking.await.unwrap().unwrap().exit_code, Some(0));
+
+    // **An agent that loaded before the act is not held**: its row as the
+    // migration found it, no first load recorded and its latest check
+    // failed, is held; the migration's own statement fills it, and its
+    // `load` reaches the connection.
+    let after: &'static str = include_str!("../migrations/0066_the_models_check.sql")
+        .split("-- **The rows standing now**")
+        .nth(1)
+        .unwrap();
+    let filling = &after[after.find('\n').unwrap()..];
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "ALTER TABLE agent DISABLE TRIGGER agent_keeps_its_first_load; \
+         UPDATE agent SET first_loaded_at = NULL WHERE agent_id = '{}'; \
+         ALTER TABLE agent ENABLE TRIGGER agent_keeps_its_first_load",
+        agent.as_str()
+    )))
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    assert!(s.load_held(agent.as_str()).await.unwrap().is_some());
+    sqlx::raw_sql(filling).execute(&s.pool).await.unwrap();
     assert_eq!(s.load_held(agent.as_str()).await.unwrap(), None);
     let asking = {
         let (listener, agent) = (listener.clone(), agent.clone());
@@ -913,16 +989,18 @@ async fn a_check_goes_only_to_a_connection_that_stated_check() {
 
 /// **The agent row keeps its first load, and the rows standing at the
 /// migration are filled** (Spec 6.2; rule B; migration `0066`): a row whose
-/// load state becomes `idle` records the time, kept when it unloads and
-/// never cleared; a row never loaded records none. Over rows written before
-/// the trigger, the migration's own statement fills a row loaded now and a
-/// row whose `load` the audit answers `ok`, and leaves a row whose `load`
-/// failed and a row never loaded, so no deployment that ran before the act
-/// is held.
+/// load state becomes `idle` records nothing, since a load made at the box's
+/// console passed no gate; a `load` the audit answers `ok` records its time,
+/// kept when the agent unloads and never cleared; one answered `failed`
+/// records none. Over rows written before the triggers, the migration's own
+/// statement fills a row loaded now and a row whose `load` the audit answers
+/// `ok`, and leaves a row whose `load` failed and a row never loaded, so no
+/// deployment that ran before the act is held.
 ///
 /// Perturbations (each measured 2026-12-10): drop the trigger's keep, and a
 /// write clearing the first load clears it; drop the audit's half of the
-/// statement, and the row loaded once is held.
+/// statement, and the row loaded once is held; record a first load from a
+/// load state, as the act's first pass did, and the `idle` row records one.
 #[tokio::test]
 async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
     // The statement alone, from the line after its comment's first.
@@ -979,8 +1057,50 @@ async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
             .unwrap();
         }
     };
+    // A `load` and its outcome, as the held ask writes them.
+    let audited = |id: AgentId, outcome: &'static str| {
+        let s = s.clone();
+        async move {
+            let asked: String = sqlx::query_scalar(
+                "INSERT INTO audit (principal, method, target_kind, target_id, action) \
+                 VALUES ('server', 'server', 'agent', $1, 'load') RETURNING audit_id",
+            )
+            .bind(id.as_str())
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO audit (principal, method, target_kind, target_id, action, answers, outcome) \
+                 VALUES ('server', 'server', 'agent', $1, 'load', $2, $3)",
+            )
+            .bind(id.as_str())
+            .bind(&asked)
+            .bind(outcome)
+            .execute(&s.pool)
+            .await
+            .unwrap();
+        }
+    };
     state(ids[0].clone(), "idle").await;
+    assert_eq!(
+        first(ids[0].clone()).await,
+        None,
+        "a load state records none"
+    );
+    audited(ids[0].clone(), "failed").await;
+    assert_eq!(
+        first(ids[0].clone()).await,
+        None,
+        "a failed load records none"
+    );
+    audited(ids[0].clone(), "ok").await;
     let loaded = first(ids[0].clone()).await.expect("the first load is kept");
+    audited(ids[0].clone(), "ok").await;
+    assert_eq!(
+        first(ids[0].clone()).await,
+        Some(loaded),
+        "the first stands"
+    );
     state(ids[0].clone(), "unloaded").await;
     assert_eq!(first(ids[0].clone()).await, Some(loaded), "kept on unload");
     sqlx::query("UPDATE agent SET first_loaded_at = NULL WHERE agent_id = $1")
@@ -997,9 +1117,9 @@ async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
         "no tuple"
     );
 
-    // **Rows written before the trigger**: loaded now; unloaded with a
+    // **Rows written before the triggers**: loaded now; unloaded with a
     // load answered ok; unloaded with a load that failed; never loaded.
-    sqlx::query("ALTER TABLE agent DISABLE TRIGGER agent_keeps_its_first_load")
+    sqlx::query("ALTER TABLE audit DISABLE TRIGGER audit_records_an_agents_first_load")
         .execute(&s.pool)
         .await
         .unwrap();
@@ -1011,31 +1131,14 @@ async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
     ] {
         state(id.clone(), "unloaded").await;
         let Some(outcome) = outcome else { continue };
-        let asked: String = sqlx::query_scalar(
-            "INSERT INTO audit (principal, method, target_kind, target_id, action) \
-             VALUES ('server', 'server', 'agent', $1, 'load') RETURNING audit_id",
-        )
-        .bind(id.as_str())
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO audit (principal, method, target_kind, target_id, action, answers, outcome) \
-             VALUES ('server', 'server', 'agent', $1, 'load', $2, $3)",
-        )
-        .bind(id.as_str())
-        .bind(&asked)
-        .bind(outcome)
-        .execute(&s.pool)
-        .await
-        .unwrap();
+        audited(id.clone(), outcome).await;
     }
-    sqlx::query("ALTER TABLE agent ENABLE TRIGGER agent_keeps_its_first_load")
+    sqlx::query("ALTER TABLE audit ENABLE TRIGGER audit_records_an_agents_first_load")
         .execute(&s.pool)
         .await
         .unwrap();
     for id in &ids[1..] {
-        assert_eq!(first(id.clone()).await, None, "written before the trigger");
+        assert_eq!(first(id.clone()).await, None, "written before the triggers");
     }
     sqlx::raw_sql(filling).execute(&s.pool).await.unwrap();
     assert!(first(ids[1].clone()).await.is_some(), "loaded now");

@@ -824,31 +824,100 @@ fn members<'p>(page: &'p str, tag: &str, name: &str) -> Vec<&'p str> {
 /// latest fill, the tab kept, the origin, the latest redraw, the move's own
 /// errors, the redraw waiting for a drag, the moves sent in turn, the place
 /// a second drag starts from), and its line is missing; let the name box
-/// post anywhere but its form's route, and its guard is missing.
+/// post anywhere but its form's route, and its guard is missing; read the
+/// `from` form of an import alone, and the side-effect import of a module
+/// that is not served passes (CodeRabbit on #407).
+/// **A module's static imports' specifiers**, in the order they stand:
+/// each `from "<spec>"` and each side-effect `import "<spec>"`.
+fn imports_of(js: &str) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = ["from \"", "import \""]
+        .iter()
+        .flat_map(|opening| {
+            js.match_indices(opening).map(move |(at, _)| {
+                let rest = &js[at + opening.len()..];
+                (at, rest[..rest.find('"').unwrap()].to_owned())
+            })
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, spec)| spec).collect()
+}
+
 #[tokio::test]
 async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
         return;
     };
-    let (status, headers, module) = send_as(
-        &o.rig.app,
-        "GET",
-        "/assets/surfaces/board.js",
-        None,
-        &o.ada_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    // **The script as the browser takes it**: the entry module and every
+    // module it imports, each read from its own route with the entry
+    // module's headers, so a count below spans all of them. A module
+    // imported and not served, or served and not imported, fails here.
+    let served = |path: String| {
+        let app = o.rig.app.clone();
+        let session = o.ada_session.clone();
+        async move {
+            let (status, headers, body) = send_as(&app, "GET", &path, None, &session).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(
+                headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+                "text/javascript; charset=utf-8",
+                "{path}"
+            );
+            assert_eq!(
+                headers
+                    .get(axum::http::header::CONTENT_SECURITY_POLICY)
+                    .unwrap(),
+                "script-src 'self'",
+                "{path}"
+            );
+            body
+        }
+    };
+    // **Every static import, in both its forms** (CodeRabbit on #407): a
+    // side-effect import, `import "./board/x.js";`, is requested by the
+    // browser as surely as one with a `from` clause, so both are read, in
+    // the order they stand; a dynamic `import(` is refused outright.
+    let unserved = "import \"./board/setup.js\";\nimport { a } from \"./board/rules.js\";\n";
     assert_eq!(
-        headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
-        "text/javascript; charset=utf-8"
+        imports_of(unserved),
+        ["./board/setup.js", "./board/rules.js"],
+        "a side-effect import is read as an import"
     );
+    let mut module = served("/assets/surfaces/board.js".to_owned()).await;
+    assert!(!module.contains("import("), "no dynamic import: {module}");
+    let imported: Vec<String> = imports_of(&module)
+        .into_iter()
+        .map(|spec| {
+            let file = spec
+                .strip_prefix("./board/")
+                .unwrap_or_else(|| panic!("the entry imports {spec}, not a board module"));
+            format!("/assets/surfaces/board/{file}")
+        })
+        .collect();
+    let listed: Vec<String> = crate::surfaces::BOARD_MODULES
+        .iter()
+        .map(|(path, _)| (*path).to_owned())
+        .collect();
     assert_eq!(
-        headers
-            .get(axum::http::header::CONTENT_SECURITY_POLICY)
-            .unwrap(),
-        "script-src 'self'"
+        imported, listed,
+        "every module imported is served, in order"
     );
+    for path in imported {
+        let part = served(path.clone()).await;
+        assert!(!part.contains("import("), "no dynamic import: {path}");
+        // A module's own imports name its siblings, each served.
+        for spec in imports_of(&part) {
+            let file = spec
+                .strip_prefix("./")
+                .unwrap_or_else(|| panic!("{path} imports {spec}, not a sibling"));
+            let sibling = format!("/assets/surfaces/board/{file}");
+            assert!(
+                listed.contains(&sibling),
+                "{path} imports {sibling}, which is not served"
+            );
+        }
+        module.push_str(&part);
+    }
     assert_eq!(module.matches("fetch(").count(), 1, "{module}");
     assert!(
         module.contains("fetch(href, { credentials: \"same-origin\" })"),
@@ -992,7 +1061,11 @@ async fn the_board_scripts_one_write_is_a_move() {
         "if (mine !== drawn) return;",
         "if (mine === drawn) window.location.reload();",
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
-        "      if (moving || wiring || naming) {\n        waiting = true;\n        return;\n      }",
+        // The redraw's wait (`board/reading.js`), and what it waits for
+        // (`board.js`).
+        "      if (busy()) {\n        hold();\n        return;\n      }",
+        "busy: () => moving || wiring || pending(),",
+        "    hold: () => {\n      waiting = true;\n    },",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the
         // last has settled, so no move is dropped from the queue and each
@@ -2127,7 +2200,7 @@ async fn details_shows_what_is_set_on_the_selection() {
     // **The board's script takes Details with a selection** (Spec 6.3): its
     // rail, its column or none, its gap's hiding and the page's folds, from
     // the page it read.
-    let script = include_str!("../assets/surfaces/board.js");
+    let script = include_str!("../assets/surfaces/board/reading.js");
     let take = &script[script
         .find("const take = (page, classesBefore) => {")
         .expect("take")..];

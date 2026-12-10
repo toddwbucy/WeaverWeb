@@ -4926,8 +4926,9 @@ destinations are the charter's section 3 and are not restated.
 
 **The surfaces serve their own assets from `/assets/surfaces/`**: the
 stylesheet `instrument.css`, the vendored htmx, the passkey module, the
-trace module of section 2.13's live view and the board module of section
-6.3, five assets; and from `/assets/fonts/` the four font files the
+trace module of section 2.13's live view, the board module of section 6.3
+with the five modules it imports, and the columns module of section 6.3,
+eleven assets; and from `/assets/fonts/` the four font files the
 stylesheet's `@font-face` rules name, Atkinson Hyperlegible Next and Mono in
 their Latin and Latin Extended ranges (the unified design of 2026-12-04), so
 no page fetches a font from the web. The
@@ -6792,7 +6793,8 @@ drag from a port to a step, to the gate for turn ends, to the decoder's port for
 to state for a write, posts the wire, an end the kind does not admit taking nothing. An
 observer's board carries no port.
 
-**The editor's script** (`assets/surfaces/board.js`) writes through the drawing's own
+**The editor's script** (`assets/surfaces/board.js`, its writes in
+`assets/surfaces/board/writing.js`) writes through the drawing's own
 routes alone, the ones its forms in Contract post to, each address on the drawing for an
 operator alone (`data-wires`, `data-remove`, `data-undo`, beside the move's
 `data-place`): a wire (`POST /agents/{agent}/loop/wires`, its from end, its to end and an
@@ -6906,8 +6908,8 @@ its own width. **No terminal is told of a width**: Claude Code runs as a batch r
 streams, and its answers are HTML that reflows at any width.
 
 With the board, the tab named Build becomes Loop and opens the agent's own loop page, for a person holding a role on the agent; for any other person it opens the build page, since the Loop page would answer them 404. The
-server draws the board as SVG, so it reads with no script; one served script, `board.js`,
-adds pan, zoom, select and drag under `script-src 'self'`, and saves go through htmx as
+server draws the board as SVG, so it reads with no script; one script, `board.js` and the
+modules it imports, adds pan, zoom, select and drag under `script-src 'self'`, and saves go through htmx as
 everywhere else. The grid, its collapse plan and the board's vocabulary are the design
 system's (`docs/design/system/components/LoopPage` and `Board`, act J1, and the loop's
 frame, the trace and the harness's lines, act J2).
@@ -6985,7 +6987,13 @@ seams are open on the running agent, and anything of STE100 at run time, likewis
 otherwise selects nothing, and a part wins over an object in the same query; the strip's
 tabs keep the part. **The board's script** (`assets/surfaces/board.js`, served
 at `GET /assets/surfaces/board.js` under `script-src 'self'`, no build step) adds what a
-link cannot. Pan and zoom move the drawing's `viewBox`, so the dot grid moves with it,
+link cannot. `board.js` is the entry module the page loads, and it holds the gestures:
+the pointer, the keyboard and Pieces, whose shared state stands in one scope. It imports
+five modules, one job each, each served from a fixed list at its own route under
+`/assets/surfaces/board/` with the entry module's headers and under the same policy:
+`rules.js`, the ends each kind of wire joins; `view.js`, the `viewBox`, its pan and zoom;
+`reading.js`, the page read, the selection and the redraw; `naming.js`, the name box;
+and `writing.js`, the writes. Pan and zoom move the drawing's `viewBox`, so the dot grid moves with it,
 and stay inside the board's view: a drag pans, the wheel and a pinch zoom at the pointer
 and never scroll or zoom the page, the bar's buttons zoom out, in and fit, and in the
 focused view the arrows pan, `+` and `-` zoom and `0` fits. A click on an object, on a
@@ -7826,8 +7834,8 @@ parsed first (400), as every reading page does (section 2.13). Reads are not aud
    person holding `operator` on the agent the textarea is a form with Save, carrying
    the version read (0 where none is stored); for every other holder it is drawn read
    only, with no form. The surfaces answer `script-src 'self'`, and today's editor is the
-   browser's own textarea; the board's one served script, `board.js`, comes with the
-   board (above), under the same policy.
+   browser's own textarea; the board's script, `board.js` and the modules it imports,
+   comes with the board (above), under the same policy.
 2. **Which loop ran** (`3 Run`): the register row's `loop_ran` (section 2.12), read at
    the page's read. "The compiled loop ran at the last load."; "The wires ran at the
    last load, sha256 `<hex>`," followed by "the saved version `<n>`." where a stored

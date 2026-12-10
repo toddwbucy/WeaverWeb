@@ -30,8 +30,20 @@ use crate::surfaces::loop_board::WIRED_SAID;
 use crate::surfaces::loop_sketch::NOT_THE_SKETCH_FORM;
 use crate::verbs_tests::{Operated, operated, send_hx};
 
-/// The board's script, as the server serves it.
-const BOARD_JS: &str = include_str!("../assets/surfaces/board.js");
+/// The board's script, as the server serves it: the entry module and each
+/// module it imports, in that order (`surfaces::BOARD_MODULES`), so a line
+/// is found in whichever module holds it.
+const BOARD_JS: &str = concat!(
+    include_str!("../assets/surfaces/board.js"),
+    include_str!("../assets/surfaces/board/rules.js"),
+    include_str!("../assets/surfaces/board/view.js"),
+    include_str!("../assets/surfaces/board/reading.js"),
+    include_str!("../assets/surfaces/board/naming.js"),
+    include_str!("../assets/surfaces/board/writing.js"),
+);
+
+/// The board's wiring rules, the module the lighting's table is read from.
+const RULES_JS: &str = include_str!("../assets/surfaces/board/rules.js");
 
 /// The grid page for `session`, a query after `?` where given, decoded.
 async fn grid(o: &Operated, session: &str, query: &str) -> String {
@@ -451,7 +463,7 @@ async fn only_a_standing_step_is_an_end() {
     assert!(board.contains("data-port=\"greet\""), "{board}");
     assert!(!board.contains("data-port=\"lone_code\""), "{board}");
     for line in [
-        "    if (step) return step.hasAttribute(\"data-stands\") ? step.dataset.name : null;",
+        "  if (step) return step.hasAttribute(\"data-stands\") ? step.dataset.name : null;",
         "...[...svg.querySelectorAll(\"a.object[data-stands]\")].map((a) => a.dataset.name)",
         ": svg.querySelector(`a.object[data-stands][data-name=\"${CSS.escape(end)}\"]`);",
         "      if (!step.hasAttribute(\"data-stands\")) {\n        say(`No step stands at ${step.dataset.name}: a wire reaches a standing step alone.`);",
@@ -623,13 +635,13 @@ fn the_lit_ends_are_the_ends_the_server_admits() {
     for line in [
         "const roleOf = (end) => (FIXED.includes(end) ? end : \"step\");",
         "const admitsFrom = (kind, from) => KINDS[kind].from.includes(roleOf(from));",
-        "  const admits = (kind, from, to) =>\n    admitsFrom(kind, from) &&\n    KINDS[kind].to.includes(roleOf(to)) &&\n    from !== to &&\n    !(from === \"turn-in\" && to === \"turn-ends\");",
+        "export const admits = (kind, from, to) =>\n  admitsFrom(kind, from) &&\n  KINDS[kind].to.includes(roleOf(to)) &&\n  from !== to &&\n  !(from === \"turn-in\" && to === \"turn-ends\");",
         "const kindOf = (from, to) => Object.keys(KINDS).find((kind) => admits(kind, from, to)) || null;",
         // The end a node stands for.
-        "    if (step) return step.hasAttribute(\"data-stands\") ? step.dataset.name : null;",
-        "    if (word === \"gate\") return side === \"from\" ? \"turn-in\" : \"turn-ends\";",
-        "    if (word === \"decoder\") return \"spu.decoder\";",
-        "    if (word === \"tee\" || word === \"state\") return word;\n    return null;",
+        "  if (step) return step.hasAttribute(\"data-stands\") ? step.dataset.name : null;",
+        "  if (word === \"gate\") return side === \"from\" ? \"turn-in\" : \"turn-ends\";",
+        "  if (word === \"decoder\") return \"spu.decoder\";",
+        "  if (word === \"tee\" || word === \"state\") return word;\n  return null;",
         // The lit ends, by the side in hand.
         "if (end && (from ? admits(kind, from, end) : admitsFrom(kind, end))) node.classList.add(\"lit\");",
     ] {
@@ -722,8 +734,10 @@ fn words(list: &str) -> Vec<String> {
 }
 
 pub(crate) fn lighting() -> Lighting {
-    let at = BOARD_JS.find("const KINDS = {\n").expect("the kinds");
-    let table = &BOARD_JS[at..at + BOARD_JS[at..].find("\n  };").expect("its end")];
+    let at = RULES_JS
+        .find("export const KINDS = {\n")
+        .expect("the kinds");
+    let table = &RULES_JS[at..at + RULES_JS[at..].find("\n};").expect("its end")];
     let between = |line: &str, open: &str| -> Vec<String> {
         let rest =
             &line[line.find(open).unwrap_or_else(|| panic!("{open}: {line}")) + open.len()..];
@@ -738,8 +752,11 @@ pub(crate) fn lighting() -> Lighting {
             (kind, between(line, "from: ["), between(line, "to: ["))
         })
         .collect();
-    let at = BOARD_JS.find("const FIXED = [").expect("the fixed ends") + "const FIXED = [".len();
-    let fixed = words(&BOARD_JS[at..at + BOARD_JS[at..].find(']').unwrap()]);
+    let at = RULES_JS
+        .find("export const FIXED = [")
+        .expect("the fixed ends")
+        + "export const FIXED = [".len();
+    let fixed = words(&RULES_JS[at..at + RULES_JS[at..].find(']').unwrap()]);
     Lighting { kinds, fixed }
 }
 
@@ -1008,8 +1025,11 @@ fn the_boards_gestures_keep_apart() {
     for line in [
         // One wire in hand.
         "placeHref && !drawing && !wiring && held.size === 0 && !moving && event.target.closest(\"svg.flow [data-port]\");",
-        // A redraw waits for the wire, and runs once it is let go.
-        "      if (moving || wiring || naming) {\n        waiting = true;\n        return;\n      }",
+        // A redraw waits for the wire, and runs once it is let go: its wait
+        // in `board/reading.js`, what it waits for in `board.js`.
+        "      if (busy()) {\n        hold();\n        return;\n      }",
+        "busy: () => moving || wiring || pending(),",
+        "    hold: () => {\n      waiting = true;\n    },",
         "      // **A redraw held for the wire** runs now that it is let go.\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }",
         // **The name typed at the drop** (#384, round 2). The pending
         // shape, drawn on the board and held through a redraw.
@@ -1019,7 +1039,10 @@ fn the_boards_gestures_keep_apart() {
         "    if (naming && !unname()) {",
         // The box opened beside it, focused, and following it.
         "    nameForm.hidden = false;\n    boxAt();\n    nameField.focus();",
-        "    if (naming) boxAt();",
+        "    if (pending()) boxAt();",
+        // The view calls back once it has drawn (`board/view.js`), so the
+        // name box follows its step through a pan or a zoom.
+        "    if (readout) readout.textContent = `${Math.round(scale() * 100)}%`;\n    drawn();",
         // Enter names it.
         "        if (event.key === \"Enter\") {\n          event.preventDefault();\n          nameIt();",
         // Escape takes it away, never during its save.
@@ -1034,7 +1057,10 @@ fn the_boards_gestures_keep_apart() {
         // Refused: the box stays open with the refusal's sentence.
         "    nameSaid.textContent = status === 409 ? TAKEN : status === 0 ? NOT_SENT : answer.responseText.trim();\n    nameField.focus();",
         // A redraw held for the pending step runs once it is gone.
-        "    nameSaid.textContent = \"\";\n    if (waiting) {\n      waiting = false;\n      redraw();\n    }\n    return true;",
+        // The pending step taken away runs a redraw held for it: the call in
+        // `board/naming.js`, what it runs in `board.js`.
+        "    nameSaid.textContent = \"\";\n    released();\n    return true;",
+        "    released: () => {\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }\n    },",
         // One piece in hand: a pick lets the last go, and a piece picked
         // again is let go.
         "    stopEditing();\n    letGo();\n    const words = piece.textContent.trim();",

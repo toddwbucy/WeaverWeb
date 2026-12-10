@@ -162,6 +162,11 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/fonts/{file}", get(font));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
+    // **The board's modules**, each at its own fixed route: no path
+    // parameter, so nothing outside the list is served.
+    let router = BOARD_MODULES.iter().fold(router, |router, &(path, body)| {
+        router.route(path, get(move || async move { board_part(body) }))
+    });
     script_policy(router)
 }
 
@@ -253,6 +258,44 @@ async fn board_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/board.js"),
+    )
+}
+
+/// **The board's modules that `board.js` imports** (Spec 6.3), each a
+/// hand-written file vendored into the binary and served at its own route
+/// with the entry module's headers, under the same script policy. One job
+/// each: `rules.js`, the wiring rules; `view.js`, the view's pan and zoom;
+/// `reading.js`, the board's reads; `naming.js`, the name box; `writing.js`,
+/// the board's writes.
+pub(crate) const BOARD_MODULES: [(&str, &str); 5] = [
+    (
+        "/assets/surfaces/board/rules.js",
+        include_str!("../../assets/surfaces/board/rules.js"),
+    ),
+    (
+        "/assets/surfaces/board/view.js",
+        include_str!("../../assets/surfaces/board/view.js"),
+    ),
+    (
+        "/assets/surfaces/board/reading.js",
+        include_str!("../../assets/surfaces/board/reading.js"),
+    ),
+    (
+        "/assets/surfaces/board/naming.js",
+        include_str!("../../assets/surfaces/board/naming.js"),
+    ),
+    (
+        "/assets/surfaces/board/writing.js",
+        include_str!("../../assets/surfaces/board/writing.js"),
+    ),
+];
+
+/// One of [`BOARD_MODULES`], as the entry module is served.
+fn board_part(body: &'static str) -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        body,
     )
 }
 

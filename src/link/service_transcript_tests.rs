@@ -157,10 +157,17 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
+            // **The transcript is of a version 4 service** (WeaverAgent's
+            // `b3ab595b`): version 5's lines, the model's check, are read
+            // from section 8.13 at #750 until WeaverAgent's code act writes
+            // a transcript of them, so a refusal here names 4 as the highest.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert!(versions.contains(&admin_service::VERSION), "{versions:?}");
+                assert!(
+                    versions.contains(&admin_service::PROMPT_VERSION),
+                    "{versions:?}"
+                );
             }
             continue;
         }

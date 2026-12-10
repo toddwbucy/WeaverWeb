@@ -208,6 +208,18 @@ impl Invoker for Service {
         self.invoker.speaks_prompt()
     }
 
+    fn speaks_check(&self) -> bool {
+        self.invoker.speaks_check()
+    }
+
+    async fn check_model(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::check_model(&self.invoker, agent, principal).await
+    }
+
     async fn install_prompt(
         &self,
         agent: &str,
@@ -664,6 +676,7 @@ async fn admin_con_answers_an_ask_outside_its_ceiling_and_keeps_the_connection()
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -1568,6 +1581,7 @@ async fn an_ask_during_the_replay_waits_behind_one_frame_not_a_step() {
         transfer_pace: Default::default(),
         backfill_bytes: 16 * 1024 * 1024,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -1665,6 +1679,7 @@ async fn an_ordinary_verb_asked_during_the_replay_waits_for_caught_up_and_the_dr
         transfer_pace: Default::default(),
         backfill_bytes: 4 * 1024 * 1024,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -1767,6 +1782,7 @@ async fn a_stop_against_a_server_that_stopped_reading_returns_within_the_grace()
         transfer_pace: Default::default(),
         backfill_bytes: 32 * 1024 * 1024,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -1813,6 +1829,7 @@ async fn a_stop_during_an_opening_that_waits_on_its_read_returns_within_the_grac
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -3217,6 +3234,7 @@ async fn no_opening_is_taken_while_an_openings_hold_stands() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -3418,6 +3436,7 @@ async fn an_openings_show_asked_late_is_still_served_first() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -3550,6 +3569,7 @@ async fn the_openings_hold_covers_the_servers_deadline() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -3659,6 +3679,7 @@ async fn a_hello_answered_late_still_leaves_the_verification_its_reserve() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: Duration::from_secs(2),
@@ -3797,6 +3818,7 @@ async fn a_faulting_openings_show_keeps_the_hold() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -3873,6 +3895,7 @@ async fn a_late_openings_show_still_runs_before_a_queued_verb() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -3955,6 +3978,7 @@ async fn a_closed_door_hello_holds_ordinary_asks_until_its_show() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -4020,6 +4044,7 @@ async fn a_show_answered_but_not_landed_keeps_the_hold() {
         transfer_pace: Default::default(),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -5287,6 +5312,7 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
         admin_socket: Some(trace.socket.clone()),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -5409,6 +5435,7 @@ fn prompt_config(server: &FakeServer, trace: &Trace) -> AdminConConfig {
         admin_socket: Some(trace.socket.clone()),
         backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
         verb_bound: admin_con::VERB_BOUND,
+        check_bound: admin_con::CHECK_BOUND,
         stop_grace: GRACE,
         grants_bound: Duration::from_secs(super::client::HELLO_SECS),
         boundary_bound: admin_con::BOUNDARY_BOUND,
@@ -5631,6 +5658,127 @@ async fn admin_con_carries_the_prompt_and_a_previous_state_at_version_4() {
         "a version 3 service: no prompt stated"
     );
     assert!(!ceiling.unwrap_or_default().contains(&"seed".to_owned()));
+    con.stop().await;
+}
+
+/// **admin-con asks the model's check at version 5, under its own bound**
+/// (Spec 7.6, 7.2, 8; the contract's section 8.13): its hello states `check`
+/// beside a ceiling of sixteen carrying `check-model`; a `verb` frame naming
+/// `check-model` that runs past the verb's bound but within the check's is
+/// answered with `model_checked` as the service wrote it, while a verb
+/// running as long answers `unknown`. On a version 4 service the hello
+/// states no `check` and the ceiling carries no `check-model`.
+///
+/// Perturbation (measured 2026-12-10): take the verb's bound for every ask,
+/// and the check is answered `unknown`.
+#[tokio::test]
+async fn admin_con_asks_the_models_check_at_version_5_under_its_own_bound() {
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let mut sixteen = PROMPT_FIFTEEN.to_vec();
+    sixteen.push("check-model");
+    let invoker = Service::new(&sixteen, "unloaded");
+    let mut cfg = prompt_config(&server, &trace);
+    cfg.verb_bound = Duration::from_millis(300);
+    cfg.check_bound = Duration::from_secs(10);
+    let con = Running::start(cfg, invoker.clone());
+    let (hello, mut reader, mut write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::CHECK.to_owned()),
+        "the hello states check"
+    );
+    let ceiling = ceiling.expect("a ceiling");
+    assert_eq!(ceiling.len(), 16, "{ceiling:?}");
+    assert!(ceiling.contains(&"check-model".to_owned()), "{ceiling:?}");
+
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 100,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer_to(&mut reader, 100).await,
+        FromClient::Verb { error: None, .. }
+    ));
+    write.write_all(&landed(100)).await.unwrap();
+
+    invoker.slow("check-model", Duration::from_millis(1500));
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 1,
+            verb: "check-model".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 1).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.verb, "check-model");
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            let answer = outcome.answer.expect("an answer");
+            assert_eq!(answer["kind"], "model_checked");
+            assert_eq!(answer["artifact"], super::fake_service::FAKE_ARTIFACT);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(invoker.fake.with(|s| s.checks), 1);
+
+    invoker.slow("validate", Duration::from_millis(1500));
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 2,
+            verb: "validate".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 2).await {
+        FromClient::Verb {
+            error: Some(fault), ..
+        } => assert_eq!(fault.kind, VerbFault::UNKNOWN, "{fault:?}"),
+        other => panic!("{other:?}"),
+    }
+    con.stop().await;
+
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&sixteen, "unloaded");
+    invoker.fake.with(|s| s.speaks = 4);
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, _reader, _write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        !capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::CHECK.to_owned()),
+        "a version 4 service: no check stated"
+    );
+    let ceiling = ceiling.unwrap_or_default();
+    assert_eq!(ceiling.len(), 15, "{ceiling:?}");
+    assert!(!ceiling.contains(&"check-model".to_owned()));
     con.stop().await;
 }
 

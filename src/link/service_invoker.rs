@@ -3,6 +3,7 @@
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
+//! conforms: web-the-models-check-is-asked-at-version-5
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -41,15 +42,15 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 4, and the fall back below it** (Spec 7.4, 8.2): every control
-//! connection opens at version 4. A service that speaks an earlier one
+//! **Version 5, and the fall back below it** (Spec 7.4, 8.2): every control
+//! connection opens at version 5. A service that speaks an earlier one
 //! alone refuses `version_unknown` naming the versions it speaks; admin-con
-//! then opens at the highest of them below 4, and keeps opening at it for
+//! then opens at the highest of them below 5, and keeps opening at it for
 //! as long as the service holds the same `instance`, the start it opened
 //! under. A connection whose `instance` is another is a restarted service,
-//! which may speak 4, so the next opening asks 4 again. At 4 the grants name
-//! fifteen lines, the twelve and `seed`, `read-prompt` and
-//! `list-save-points`; at 3 the twelve, the ten and `gate-request` and
+//! which may speak 5, so the next opening asks 5 again. At 5 the grants name
+//! sixteen lines, the fifteen and `check-model`; at 4 the fifteen, the
+//! twelve and `seed`, `read-prompt` and `list-save-points`; at 3 the twelve, the ten and `gate-request` and
 //! `gate-adopt`; at 2 the ten, the eight and `install-loop` and `read-loop`;
 //! at 1 the eight. **An ask a connection's version does not carry is never
 //! sent**: it is `not_started`, naming the version, with nothing written.
@@ -74,12 +75,19 @@
 //! is, answered by `ran`, so it takes no baseline and a drop is `unknown`;
 //! and `restore_named` is a verb ask by `restore` in everything, its save
 //! point checked against the contract's shape before it is sent.
+//!
+//! **The model's check at pairing** (the contract's section 8.13) is a verb
+//! ask by `check-model` in everything, `check_model` carrying nothing beside
+//! its principal. Its answer is the root program's object, carried as it
+//! came: `ModelChecked`, or a refusal such as `ModelMismatch` or
+//! `ModelUnread`, which the server reads (admin-con parses no refusal class
+//! of admin's).
 
 use crate::link::admin_con::Invoker;
 use crate::link::admin_service::{
-    self, ANSWER_WAIT, Ask, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND, GATE_VERSION,
-    LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, Opened, PROMPT_BOUND, PROMPT_VERSION,
-    PromptAnswer, Purpose, Refused, RunAnswer, VERSION, word,
+    self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND,
+    GATE_VERSION, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, Opened, PROMPT_BOUND,
+    PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -273,6 +281,7 @@ enum Sent<'a> {
         save_point: &'a str,
         principal: &'a Principal,
     },
+    CheckModel(&'a Principal),
 }
 
 impl Sent<'_> {
@@ -288,6 +297,7 @@ impl Sent<'_> {
             Sent::SavePoints(_) | Sent::RestoreNamed { .. } => {
                 Some((PROMPT_VERSION, "no save points by name"))
             }
+            Sent::CheckModel(_) => Some((CHECK_VERSION, "no model's check")),
         }
     }
 }
@@ -654,6 +664,12 @@ impl ServiceInvoker {
             } => {
                 conn.ask(&Ask::RestoreNamed {
                     save_point: save_point.to_owned(),
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::CheckModel(principal) => {
+                conn.ask(&Ask::CheckModel {
                     principal: principal.clone(),
                 })
                 .await
@@ -1192,6 +1208,28 @@ impl ServiceInvoker {
         }
     }
 
+    /// **The model's check at pairing** (Spec 7.4; the contract's section
+    /// 8.13): the service's `check_model`, a verb ask by `check-model` in
+    /// everything, its baseline and its drop table included. Its answer is
+    /// the root program's object as it came, one full read of the base, so
+    /// admin-con's own bound on it is `check_bound_secs` and not the verb's
+    /// (`admin_con::CHECK_BOUND`).
+    pub async fn check_model(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "check-model";
+        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
+        match self
+            .ask_verb(agent, VERB, Sent::CheckModel(principal))
+            .await
+        {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
     /// **The prompt read back** (Spec 7.4; the contract's section 8.12):
     /// the service's `prompt`, a read as `loop` is. A header's bytes are
     /// read exactly to its count and checked against its digest: a short
@@ -1371,6 +1409,20 @@ impl Invoker for ServiceInvoker {
     /// 4** (Spec 7.4, the contract's section 8.12), read as `loop` is.
     fn speaks_prompt(&self) -> bool {
         self.version().is_some_and(|v| v >= PROMPT_VERSION)
+    }
+
+    /// **`check` is stated where the grants' connection opened at version
+    /// 5** (Spec 7.4, the contract's section 8.13), read as `loop` is.
+    fn speaks_check(&self) -> bool {
+        self.version().is_some_and(|v| v >= CHECK_VERSION)
+    }
+
+    async fn check_model(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::check_model(self, agent, principal).await
     }
 
     async fn install_prompt(

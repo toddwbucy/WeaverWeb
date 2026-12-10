@@ -1024,7 +1024,7 @@ async fn the_board_scripts_one_write_is_a_move() {
         // The redraw's wait (`board/reading.js`), and what it waits for
         // (`board.js`).
         "      if (busy()) {\n        hold();\n        return;\n      }",
-        "busy: () => moving || wiring || naming,",
+        "busy: () => moving || wiring || pending(),",
         "    hold: () => {\n      waiting = true;\n    },",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the

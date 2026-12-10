@@ -38,6 +38,7 @@ const BOARD_JS: &str = concat!(
     include_str!("../assets/surfaces/board/rules.js"),
     include_str!("../assets/surfaces/board/view.js"),
     include_str!("../assets/surfaces/board/reading.js"),
+    include_str!("../assets/surfaces/board/naming.js"),
     include_str!("../assets/surfaces/board/writing.js"),
 );
 
@@ -1027,7 +1028,7 @@ fn the_boards_gestures_keep_apart() {
         // A redraw waits for the wire, and runs once it is let go: its wait
         // in `board/reading.js`, what it waits for in `board.js`.
         "      if (busy()) {\n        hold();\n        return;\n      }",
-        "busy: () => moving || wiring || naming,",
+        "busy: () => moving || wiring || pending(),",
         "    hold: () => {\n      waiting = true;\n    },",
         "      // **A redraw held for the wire** runs now that it is let go.\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }",
         // **The name typed at the drop** (#384, round 2). The pending
@@ -1038,7 +1039,7 @@ fn the_boards_gestures_keep_apart() {
         "    if (naming && !unname()) {",
         // The box opened beside it, focused, and following it.
         "    nameForm.hidden = false;\n    boxAt();\n    nameField.focus();",
-        "    if (naming) boxAt();",
+        "    if (pending()) boxAt();",
         // Enter names it.
         "        if (event.key === \"Enter\") {\n          event.preventDefault();\n          nameIt();",
         // Escape takes it away, never during its save.
@@ -1053,7 +1054,10 @@ fn the_boards_gestures_keep_apart() {
         // Refused: the box stays open with the refusal's sentence.
         "    nameSaid.textContent = status === 409 ? TAKEN : status === 0 ? NOT_SENT : answer.responseText.trim();\n    nameField.focus();",
         // A redraw held for the pending step runs once it is gone.
-        "    nameSaid.textContent = \"\";\n    if (waiting) {\n      waiting = false;\n      redraw();\n    }\n    return true;",
+        // The pending step taken away runs a redraw held for it: the call in
+        // `board/naming.js`, what it runs in `board.js`.
+        "    nameSaid.textContent = \"\";\n    released();\n    return true;",
+        "    released: () => {\n      if (waiting) {\n        waiting = false;\n        redraw();\n      }\n    },",
         // One piece in hand: a pick lets the last go, and a piece picked
         // again is let go.
         "    stopEditing();\n    letGo();\n    const words = piece.textContent.trim();",

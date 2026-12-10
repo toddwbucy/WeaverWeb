@@ -265,8 +265,9 @@ async fn board_module() -> impl IntoResponse {
 /// hand-written file vendored into the binary and served at its own route
 /// with the entry module's headers, under the same script policy. One job
 /// each: `rules.js`, the wiring rules; `view.js`, the view's pan and zoom;
-/// `reading.js`, the board's reads; `writing.js`, the board's writes.
-pub(crate) const BOARD_MODULES: [(&str, &str); 4] = [
+/// `reading.js`, the board's reads; `naming.js`, the name box; `writing.js`,
+/// the board's writes.
+pub(crate) const BOARD_MODULES: [(&str, &str); 5] = [
     (
         "/assets/surfaces/board/rules.js",
         include_str!("../../assets/surfaces/board/rules.js"),
@@ -278,6 +279,10 @@ pub(crate) const BOARD_MODULES: [(&str, &str); 4] = [
     (
         "/assets/surfaces/board/reading.js",
         include_str!("../../assets/surfaces/board/reading.js"),
+    ),
+    (
+        "/assets/surfaces/board/naming.js",
+        include_str!("../../assets/surfaces/board/naming.js"),
     ),
     (
         "/assets/surfaces/board/writing.js",

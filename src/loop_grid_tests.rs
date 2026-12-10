@@ -830,25 +830,54 @@ async fn the_board_scripts_one_write_is_a_move() {
     let Some(o) = rigged().await else {
         return;
     };
-    let (status, headers, module) = send_as(
-        &o.rig.app,
-        "GET",
-        "/assets/surfaces/board.js",
-        None,
-        &o.ada_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    // **The script as the browser takes it**: the entry module and every
+    // module it imports, each read from its own route with the entry
+    // module's headers, so a count below spans all of them. A module
+    // imported and not served, or served and not imported, fails here.
+    let served = |path: String| {
+        let app = o.rig.app.clone();
+        let session = o.ada_session.clone();
+        async move {
+            let (status, headers, body) = send_as(&app, "GET", &path, None, &session).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(
+                headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+                "text/javascript; charset=utf-8",
+                "{path}"
+            );
+            assert_eq!(
+                headers
+                    .get(axum::http::header::CONTENT_SECURITY_POLICY)
+                    .unwrap(),
+                "script-src 'self'",
+                "{path}"
+            );
+            body
+        }
+    };
+    let mut module = served("/assets/surfaces/board.js".to_owned()).await;
+    let imported: Vec<String> = module
+        .split("from \"./board/")
+        .skip(1)
+        .map(|rest| {
+            format!(
+                "/assets/surfaces/board/{}",
+                &rest[..rest.find('"').unwrap()]
+            )
+        })
+        .collect();
+    let listed: Vec<String> = crate::surfaces::BOARD_MODULES
+        .iter()
+        .map(|(path, _)| (*path).to_owned())
+        .collect();
     assert_eq!(
-        headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
-        "text/javascript; charset=utf-8"
+        imported, listed,
+        "every module imported is served, in order"
     );
-    assert_eq!(
-        headers
-            .get(axum::http::header::CONTENT_SECURITY_POLICY)
-            .unwrap(),
-        "script-src 'self'"
-    );
+    for path in imported {
+        let part = served(path).await;
+        module.push_str(&part);
+    }
     assert_eq!(module.matches("fetch(").count(), 1, "{module}");
     assert!(
         module.contains("fetch(href, { credentials: \"same-origin\" })"),

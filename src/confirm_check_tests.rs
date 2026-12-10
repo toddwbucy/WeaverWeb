@@ -630,10 +630,6 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     .fetch_one(&s.pool)
     .await
     .unwrap();
-    let asker = Asker {
-        session_id,
-        person_id: ada_id.clone(),
-    };
     for _ in 0..100 {
         if listener.takes_checks(&agent) == Some(true) {
             break;

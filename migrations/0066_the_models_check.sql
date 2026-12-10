@@ -41,7 +41,10 @@ WHERE name = 'operator'
 -- **One row per check's outcome**, keyed by the ask's first record in the
 -- audit, by its identity's shape alone, as `prompt_install` is (0051): a
 -- key into the audit would make its TRUNCATE fail on the key before its
--- trigger refuses it. The latest row of a tuple stands.
+-- trigger refuses it. The tuple is named by its shape alone for the same
+-- reason: `deployment_tuple`'s TRUNCATE is refused by its trigger (0029),
+-- and a key into it would refuse it first. The latest row of a tuple
+-- stands.
 --
 -- `kind` is admin's answer where admin answered, and the server's word
 -- where it did not: `refused` for any other refusal of admin's or of
@@ -49,7 +52,7 @@ WHERE name = 'operator'
 -- `refusal`; `fault` for a fault; `unknown` where the answer never came.
 CREATE TABLE model_check (
   first_record audit_id PRIMARY KEY CHECK (first_record IS NOT NULL),
-  tuple_id TEXT NOT NULL REFERENCES deployment_tuple (tuple_id),
+  tuple_id TEXT NOT NULL CHECK (tuple_id ~ '^dt-[0-9a-f]{16}$'),
   agent_id agent_id NOT NULL REFERENCES agent (agent_id),
   person_id person_id NOT NULL REFERENCES person (person_id),
   asked_at TIMESTAMPTZ NOT NULL,

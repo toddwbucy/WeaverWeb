@@ -218,7 +218,9 @@ async fn confirmed_setup() -> Option<(
 /// 2026-11-29, grammar item 4; Spec 6.2): Models, Adapter, Placement,
 /// Confirm, Build and the Pair page of a confirmed setup hold
 /// no form, input, select, text area or button in their workspace and no
-/// "no pick" mark; Models and Adapter show the picks as records, the
+/// "no pick" mark, but Check the model's one form and button on Confirm,
+/// the step that follows Confirm in its own pane (the operator's ruling of
+/// 2026-12-10, Q2); Models and Adapter show the picks as records, the
 /// decoder's repository and the adapter's with its scale, and Placement the
 /// context length, the turn context and the card kept.
 ///
@@ -239,7 +241,23 @@ async fn a_confirmed_setups_pages_are_its_record() {
         format!("/pair/{setup}"),
     ] {
         let page = read(&rig.app, &uri, &ada).await;
-        let main = between(&page, "<main", "</main>").unwrap();
+        let whole = between(&page, "<main", "</main>").unwrap();
+        // **Check the model's form alone stands on Confirm**: its pane is
+        // taken out, after its one form and button are counted.
+        let main = if uri.ends_with("/confirm") {
+            let check = between(whole, r#"<div id="check""#, "</form>")
+                .expect("Confirm draws Check the model once confirmed");
+            assert!(
+                check.contains(&format!(r#"action="/setup/{setup}/confirm/check""#)),
+                "{check}"
+            );
+            assert_eq!(whole.matches("<form").count(), 1, "{whole}");
+            assert_eq!(whole.matches("<button").count(), 1, "{whole}");
+            whole.replacen(check, "", 1)
+        } else {
+            whole.to_owned()
+        };
+        let main = main.as_str();
         for control in ["<form", "<input", "<select", "<textarea", "<button"] {
             assert!(!main.contains(control), "{uri}: {control}: {main}");
         }

@@ -1,9 +1,13 @@
 {#- **One turn of an agent's conversation with Claude Code** (Spec 6.3,
     2.16; `surfaces::claude_conversation`): its writer, the message and
-    the chip it rode with, then Claude's reply as the store holds it, each
-    tool call folded, and at its end the files the run wrote, what became
-    of the proposed diagram it wrote, kept or refused with why (the
-    operator's walk of 2026-12-10, item 8), and the test
+    the chip it rode with, then Claude's reply as the store holds it, its
+    text as markdown in the reading font (`surfaces::markdown`, raw HTML,
+    links and images made text there, so `|safe` carries the writer's
+    escaped HTML alone) and each run of tool calls set apart and folded as
+    one, each call folded inside it (the operator's walk of 2026-12-10),
+    and at its end the files the run wrote, what became of the proposed
+    diagram it wrote, kept or refused with why (the operator's walk of
+    2026-12-10, item 8), and the test
     of each draft pair among them. A running turn's box re-reads itself
     every second through htmx, and after its end while a pair awaits its
     test; the box answered then carries no trigger, so the re-reading
@@ -27,20 +31,24 @@
   </div>
   <b>Claude Code</b>
   <div>
-    {%- for part in said %}
+    {%- for part in shown %}
     {%- match part %}
-    {%- when Said::Text with (text) %}
-    <pre>{{ text }}</pre>
-    {%- when Said::Tool with { name, input, result, error } %}
-    <details class="tool-call"><summary><span class="mono">{{ name }}</span> <span class="mono">{{ input }}</span>{% if *error %} <span class="status fail">error</span>{% endif %}</summary>
-      {%- match result %}
-      {%- when Some with (text) %}
-      <pre>{{ text }}</pre>
-      {%- when None %}
-      <p class="note read">No result yet.</p>
-      {%- endmatch %}
+    {%- when Shown::Reply with (html) %}
+    <div class="reply">{{ html|safe }}</div>
+    {%- when Shown::Tools with (run) %}
+    <details class="tool-calls"><summary>{{ run.said }}{% if run.errors %} <span class="status fail">error</span>{% endif %}</summary>
+      {%- for call in run.calls %}
+      <details class="tool-call"><summary><span class="mono">{{ call.name }}</span> <span class="mono">{{ call.input }}</span>{% if call.error %} <span class="status fail">error</span>{% endif %}</summary>
+        {%- match call.result %}
+        {%- when Some with (text) %}
+        <pre>{{ text }}</pre>
+        {%- when None %}
+        <p class="note read">No result yet.</p>
+        {%- endmatch %}
+      </details>
+      {%- endfor %}
     </details>
-    {%- when Said::Error with (words) %}
+    {%- when Shown::Error with (words) %}
     <p><span class="status fail">error</span> {{ words }}</p>
     {%- endmatch %}
     {%- endfor %}

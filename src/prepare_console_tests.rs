@@ -295,11 +295,39 @@ async fn an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts() 
     );
     assert!(
         facts.contains(
-            "Selected on the Prepare state page: the entry \"greeting\", among the prepared state above."
+            "Selected on the Prepare state page: the entry \"greeting\", among the prepared state below."
         ),
         "{facts}"
     );
     ended(&s, 1).await;
+    // **The page and the entry open the note** (CodeRabbit on #431), so
+    // in the least room a note is carried in they stand and the facts
+    // after them are cut.
+    use crate::claude::asks::Context;
+    use crate::surfaces::claude_context::{AGENT_FLOOR, AGENT_TEXT, Asked, agent_context};
+    let least = agent_context(
+        &s,
+        &karl,
+        None,
+        None,
+        Asked {
+            page: crate::store::claude_conversation::TurnPage::Prepare,
+            entry: Some("greeting"),
+        },
+        AGENT_TEXT.len() + AGENT_FLOOR,
+    )
+    .await
+    .unwrap();
+    let Some(Context::Text { text, .. }) = least else {
+        panic!("a note in the least room: {least:?}");
+    };
+    assert!(
+        text.starts_with(
+            "Asked from: the Prepare state page.\nSelected on the Prepare state page: the entry \"greeting\", among the prepared state below.\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("(The note is cut here, for room.)"), "{text}");
     let chip: Option<String> = sqlx::query_scalar("SELECT chip FROM claude_turn")
         .fetch_one(&s.pool)
         .await
@@ -381,11 +409,39 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
     }
     assert!(
         on_prepare.contains(&format!(
-            "<div id=\"entries-note\" hx-swap-oob=\"true\"><p class=\"note\" role=\"status\">{ENTRIES_NOTE} <a href=\"{prepare_href}\" hx-get=\"{prepare_href}\" hx-select=\"#state-entries\" hx-target=\"#state-entries\" hx-swap=\"outerHTML\" hx-select-oob=\"#entries-note\">Read the entries again</a></p></div>"
+            "<div id=\"entries-note\" hx-swap-oob=\"true\"><p class=\"note\" role=\"status\">{ENTRIES_NOTE} <a href=\"{prepare_href}\" hx-get=\"{prepare_href}\" hx-target=\"#state-entries\" hx-swap=\"innerHTML\">Read the entries again</a></p></div>"
         )),
         "{on_prepare}"
     );
     assert!(!on_loop.contains("entries-note"), "{on_loop}");
+
+    // **The note's link reads the entries again through htmx**: the
+    // answer is the pane's content, with the note cleared out of band
+    // (CodeRabbit on #431).
+    let request = axum::http::Request::builder()
+        .uri(&prepare_href)
+        .header(
+            axum::http::header::COOKIE,
+            format!("__Host-weaver_session={}", o.ada_session),
+        )
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(app.clone(), request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
+        .await
+        .unwrap();
+    let read_again = decoded(std::str::from_utf8(&bytes).unwrap());
+    assert!(!read_again.contains("<!doctype html>"), "{read_again}");
+    assert!(read_again.contains("live entries."), "{read_again}");
+    assert!(
+        read_again.ends_with("<div id=\"entries-note\" hx-swap-oob=\"true\"></div>\n")
+            || read_again.ends_with("<div id=\"entries-note\" hx-swap-oob=\"true\"></div>"),
+        "{read_again}"
+    );
 
     // **The page's own load** draws the box without the note.
     let (_, page) = read(&app, &prepare_href, &o.ada_session).await;

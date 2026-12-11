@@ -192,6 +192,24 @@ pub async fn agent_context(
         anyhow::bail!("the agent a turn names is not in the register");
     };
     let mut text = String::new();
+    // **The page the turn was asked from opens the note** (Spec 2.16; the
+    // Prepare console, 2026-12-11), with the Prepare state page's
+    // selection, its entry, so the tail's cut reaches them last
+    // (CodeRabbit on #431). The Loop page's selection stays at the tail,
+    // cut first, since its card rides first in the context.
+    let _ = writeln!(text, "Asked from: {}.", asked.page.said());
+    if asked.page == TurnPage::Prepare {
+        match asked.entry {
+            Some(key) => {
+                let _ = writeln!(
+                    text,
+                    "Selected on the Prepare state page: the entry {}, among the prepared state below.",
+                    serde_json::Value::String(key.to_owned())
+                );
+            }
+            None => text.push_str("Selected on the Prepare state page: nothing.\n"),
+        }
+    }
     let _ = writeln!(text, "Agent: {} ({}).", row.name, id.as_str());
     match row.load_state.as_deref() {
         Some("unloaded") => text.push_str("Load state: unloaded, in maintenance.\n"),
@@ -472,21 +490,7 @@ pub async fn agent_context(
         }
     }
     text.push('\n');
-    // **The page the turn was asked from** (Spec 2.16; the Prepare
-    // console, 2026-12-11), and its selection: the Loop page's object,
-    // drawn card or piece, or the Prepare state page's entry.
-    let _ = writeln!(text, "Asked from: {}.", asked.page.said());
     if asked.page == TurnPage::Prepare {
-        match asked.entry {
-            Some(key) => {
-                let _ = writeln!(
-                    text,
-                    "Selected on the Prepare state page: the entry {}, among the prepared state above.",
-                    serde_json::Value::String(key.to_owned())
-                );
-            }
-            None => text.push_str("Selected on the Prepare state page: nothing.\n"),
-        }
         return Ok(Some(Context::Text {
             name: AGENT_TEXT.to_owned(),
             text: bounded(text, bound),

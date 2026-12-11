@@ -18,7 +18,7 @@
     replaces the box whole. The re-read names the page the box stands on,
     and on the Prepare state page an ended turn's whose state file was read
     back carries the entries pane's note out of band, whose link reads the
-    page again and takes its entries and its empty note from it. No inline
+    entries again through htmx, the answer clearing the note. No inline
     script. -#}
 {%- if begins_session %}<li><b>new session</b><span class="note read">{{ session_began }}</span></li>
 <li id="session-next" hx-swap-oob="delete"></li>
@@ -95,5 +95,5 @@
 <li id="conversation-empty" hx-swap-oob="delete"></li>
 {%- endif %}
 {%- if let Some(note) = entries_note %}
-<div id="entries-note" hx-swap-oob="true"><p class="note" role="status">{{ note }} <a href="{{ prepare_href }}" hx-get="{{ prepare_href }}" hx-select="#state-entries" hx-target="#state-entries" hx-swap="outerHTML" hx-select-oob="#entries-note">Read the entries again</a></p></div>
+<div id="entries-note" hx-swap-oob="true"><p class="note" role="status">{{ note }} <a href="{{ prepare_href }}" hx-get="{{ prepare_href }}" hx-target="#state-entries" hx-swap="innerHTML">Read the entries again</a></p></div>
 {%- endif %}

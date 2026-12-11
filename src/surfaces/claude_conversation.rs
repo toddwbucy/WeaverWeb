@@ -795,6 +795,15 @@ pub struct TurnBox {
 /// **The entries pane's note at a turn's end**, on the Prepare state page.
 pub const ENTRIES_NOTE: &str = "Claude Code's turn has ended and its state file was read back. The entries here are as they were drawn: read them again to see what it changed.";
 
+/// **Whether a box carries the entries pane's note** (Spec 6.4): on the
+/// Prepare state page, for an ended turn whose state file was read back,
+/// whether the box answers a re-read or the turn's own post, since a turn
+/// can end before its post draws its box and then is never re-read
+/// (CodeRabbit on #431).
+pub fn entries_note(viewing: TurnPage, running: bool, state_read: bool) -> Option<&'static str> {
+    (viewing == TurnPage::Prepare && !running && state_read).then_some(ENTRIES_NOTE)
+}
+
 /// **A turn's state file in its box** (Spec 6.4): the word, its hue and
 /// the words, from the outcome `state_proposal_said` keeps.
 pub fn state_line(said: Option<(String, String)>) -> Option<(&'static str, &'static str, String)> {
@@ -1280,8 +1289,8 @@ async fn turn_box(
 /// The turn's box as the person reads it, or 404 where it is not theirs to
 /// read; `posted` where it answers the turn's post, so the conversation's
 /// first turn clears the column's empty line; `viewing` the page it stands
-/// on, whose re-read of an ended turn whose state file was read back on the
-/// Prepare state page carries the entries pane's note.
+/// on, whose box of an ended turn whose state file was read back on the
+/// Prepare state page carries the entries pane's note ([`entries_note`]).
 async fn drawn(
     store: &Store,
     person: &str,
@@ -1312,9 +1321,7 @@ async fn drawn(
     let mode = view.mode;
     let mut turn_box = TurnBox::of(agent.as_str(), view, writes, viewing);
     turn_box.clears_empty = posted && first;
-    if !posted && viewing == TurnPage::Prepare && !turn_box.running {
-        turn_box.entries_note = turn_box.state.as_ref().map(|_| ENTRIES_NOTE);
-    }
+    turn_box.entries_note = entries_note(viewing, turn_box.running, turn_box.state.is_some());
     if let Some(before) = before {
         turn_box.begins_session = true;
         turn_box.session_began = session_began(before, mode);
@@ -1776,6 +1783,27 @@ mod tests {
                 Vec::new()
             },
         }
+    }
+
+    /// **The entries pane's note** stands on the Prepare state page alone,
+    /// for an ended turn whose state file was read back, whether the box
+    /// answers a re-read or the turn's own post (CodeRabbit on #431): a
+    /// turn ended before its post drew its box is never re-read.
+    ///
+    /// `drawn` sets the note from this alone, whatever `posted`, so a
+    /// post's answer of an ended turn carries it as a re-read does.
+    ///
+    /// Perturbation (measured 2026-12-11): drop `!running` from
+    /// `entries_note`, and a running turn's box carries the note.
+    #[test]
+    fn the_entries_note_stands_for_an_ended_turn_on_prepare_alone() {
+        assert_eq!(
+            entries_note(TurnPage::Prepare, false, true),
+            Some(ENTRIES_NOTE)
+        );
+        assert_eq!(entries_note(TurnPage::Prepare, true, true), None);
+        assert_eq!(entries_note(TurnPage::Prepare, false, false), None);
+        assert_eq!(entries_note(TurnPage::Loop, false, true), None);
     }
 
     /// **An ended turn's box re-reads itself while a draft pair it wrote

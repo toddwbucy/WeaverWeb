@@ -2,17 +2,17 @@
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 4, carried byte for byte from
-//! its commit `b3ab595b`, the merge of `toddwbucy/WeaverAgent#733` (the same
-//! file as at the act 5 stack's tree `9b94a603`), and pinned here by
-//! SHA-256. Each line is one JSON object: the `case`, who
+//! own transcript of its service, versions 1 to 5, carried byte for byte from
+//! its commit `59b9eb01`, the merge of `toddwbucy/WeaverAgent#757`, and pinned
+//! here by SHA-256. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this
 //! repository's types can say is said byte for byte; every line the service
-//! sends parses to this repository's type for it; and admin-con's own
-//! invoker, asking version 4's three reads and a restore of a server that
-//! answers from the transcript alone, sends exactly the transcript's lines.
+//! sends parses to this repository's type for it, version 5's answers to the
+//! model's check read as the check's outcomes; and admin-con's own invoker,
+//! asking version 4's three reads and a restore of a server that answers
+//! from the transcript alone, sends exactly the transcript's lines.
 
 use super::admin_con::Invoker;
 use super::admin_service::{
@@ -31,7 +31,7 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "ce6d1b321813389b9c813c2b388e630bd287c24e55c6d27806554a63b612636e";
+    "2855e7c7b054f0ff1dba6a537631bce20635cd9f02df197a650f4c62953ea980";
 
 /// The connector's lines the contract writes to be refused, which no type
 /// of this repository can say: a purpose it does not have, an ask it does
@@ -61,7 +61,7 @@ fn said() -> Vec<Said> {
         .collect()
 }
 
-/// **The transcript is its pin**, 81 lines, each from the connector or the
+/// **The transcript is its pin**, 98 lines, each from the connector or the
 /// service.
 ///
 /// Perturbation (measured 2026-12-05): one byte of the fixture changed, and
@@ -70,7 +70,7 @@ fn said() -> Vec<Said> {
 fn the_transcript_is_its_pin() {
     assert_eq!(admin_service::sha256_hex(TRANSCRIPT), TRANSCRIPT_SHA256);
     let said = said();
-    assert_eq!(said.len(), 81);
+    assert_eq!(said.len(), 98);
     assert!(
         said.iter()
             .all(|s| s.from == "connector" || s.from == "service")
@@ -81,9 +81,9 @@ fn the_transcript_is_its_pin() {
 /// byte**: parsed to the opening's type or to an ask and written again by
 /// the one writer the connector uses, it is the transcript's line; the lines
 /// no type can say are exactly the contract's deliberate refusals. So the
-/// member order, the names and the nesting of every ask of versions 1 to 4,
-/// `install_prompt`, `prompt`, `save_points` and `restore_named` among them,
-/// are the service's.
+/// member order, the names and the nesting of every ask of versions 1 to 5,
+/// `install_prompt`, `prompt`, `save_points`, `restore_named` and
+/// `check_model` among them, are the service's.
 ///
 /// Perturbation (measured 2026-12-05): order `restore_named`'s members
 /// principal first, and its line is named.
@@ -124,6 +124,10 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
             "restore_named",
             asks.iter().any(|a| matches!(a, Ask::RestoreNamed { .. })),
         ),
+        (
+            "check_model",
+            asks.iter().any(|a| matches!(a, Ask::CheckModel { .. })),
+        ),
     ] {
         assert!(found, "the transcript's {name} was said");
     }
@@ -134,7 +138,11 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
 /// log lines, and every other as a control line; version 4's lines read as
 /// what they are: the versions spoken up to 4, the grants within the
 /// fifteen, `prompt` answering none, the listing a `ran` of
-/// `list-save-points`, and the restore a `ran` of `restore` at exit 1.
+/// `list-save-points`, and the restore a `ran` of `restore` at exit 1; and
+/// version 5's: the grants within the sixteen, the model's check a `ran` of
+/// `check-model` read as the check's outcome (checked, a mismatch and an
+/// unread base, its reason one of the contract's words), and the check
+/// asked at version 4 refused as an ask unknown.
 ///
 /// Perturbation (measured 2026-12-05): spell `ControlLine::Prompt` under
 /// another tag, and the prompt's none fails to parse.
@@ -157,17 +165,13 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 4 service** (WeaverAgent's
-            // `b3ab595b`): version 5's lines, the model's check, are read
-            // from section 8.13 at #750 until WeaverAgent's code act writes
-            // a transcript of them, so a refusal here names 4 as the highest.
+            // **The transcript is of a version 5 service** (WeaverAgent's
+            // `59b9eb01`), so a refusal here names 5, the model's check, as
+            // the highest.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert!(
-                    versions.contains(&admin_service::PROMPT_VERSION),
-                    "{versions:?}"
-                );
+                assert_eq!(versions.iter().max(), Some(&5), "{versions:?}");
             }
             continue;
         }
@@ -220,6 +224,61 @@ fn every_service_line_parses() {
     assert!(matches!(
         of("install prompt not granted")[..],
         [ControlLine::Refused(r)] if r.word == admin_service::word::NOT_GRANTED
+    ));
+    match of("grants at version 5")[..] {
+        [ControlLine::Grants { verbs }] => {
+            let lines = admin_service::lines(5);
+            assert!(
+                verbs.iter().all(|v| lines.contains(&v.as_str())),
+                "{verbs:?}"
+            );
+            assert!(verbs.iter().any(|v| v == "check-model"), "{verbs:?}");
+        }
+        ref other => panic!("{other:?}"),
+    }
+    use crate::store::model_check::{CheckOutcome, reason_said};
+    let checked = |case: &str| -> CheckOutcome {
+        match of(case)[..] {
+            [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+                assert_eq!(ran.verb, "check-model", "{case}");
+                let outcome = crate::link::frames::VerbOutcome {
+                    verb: ran.verb.clone(),
+                    agent: "a1".into(),
+                    exit_code: Some(ran.exit_code),
+                    answer: Some(ran.answer.clone()),
+                    raw_stdout: None,
+                    stderr: Some(ran.stderr.clone()),
+                };
+                CheckOutcome::of(&Ok(outcome)).1
+            }
+            ref other => panic!("{case}: {other:?}"),
+        }
+    };
+    assert!(
+        matches!(
+            checked("model checked"),
+            CheckOutcome::Checked { files: 1, .. }
+        ),
+        "{:?}",
+        checked("model checked")
+    );
+    assert!(
+        matches!(
+            checked("model mismatch"),
+            CheckOutcome::Mismatch { ref check, .. } if check == "file-type"
+        ),
+        "{:?}",
+        checked("model mismatch")
+    );
+    match checked("model unread") {
+        CheckOutcome::Unread { reason, .. } => {
+            assert!(reason_said(&reason).is_some(), "{reason}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        of("check model at version 4")[..],
+        [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_UNKNOWN
     ));
 }
 
@@ -295,29 +354,37 @@ fn replay_server() -> (
     (dir, socket, strays)
 }
 
-/// **admin-con's invoker speaks the transcript's version 4 lines**: against
-/// a server answering from the transcript alone, it opens at 4, reads the
-/// grants, reads the prompt (none), lists the save points (empty), and
-/// names a save point (`restore_unnamed`, after the baseline every verb
-/// takes), and every line it sent is one of the transcript's.
+/// **admin-con's invoker speaks the transcript's lines**: against a server
+/// answering from the transcript alone, it opens at 5, reads the grants
+/// (`check-model` alone, the transcript's grant at 5), asks the model's
+/// check (`model_checked` at exit 0), reads the prompt (none), lists the
+/// save points (empty), and names a save point (`restore_unnamed`, after the
+/// baseline every verb takes), and every line it sent is one of the
+/// transcript's.
 ///
 /// Perturbation (measured 2026-12-05): send the listing as a `verb` ask of
 /// `list-save-points`, and the server finds no such line of the transcript
 /// and the stray is named.
 #[tokio::test]
-async fn the_invoker_speaks_the_transcripts_version_4_lines() {
+async fn the_invoker_speaks_the_transcripts_lines() {
     let (_dir, socket, strays) = replay_server();
     let invoker = ServiceInvoker::new(&socket, "a1", SOON);
     let grants = tokio::time::timeout(SOON, invoker.grants())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        grants,
-        ["show", "restore", "read-prompt", "list-save-points"]
-    );
-    assert_eq!(invoker.version(), Some(4));
+    assert_eq!(grants, ["check-model"]);
+    assert_eq!(invoker.version(), Some(5));
     assert!(invoker.speaks_prompt());
+    let person = Principal::Person {
+        person_id: "pe-0123456789abcdef".into(),
+    };
+    let checked = tokio::time::timeout(SOON, invoker.check_model("a1", &person))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(checked.exit_code, Some(0), "{checked:?}");
+    assert_eq!(checked.answer.unwrap()["kind"], "model_checked");
     let read = tokio::time::timeout(SOON, invoker.read_prompt("a1", &Principal::Server))
         .await
         .unwrap();

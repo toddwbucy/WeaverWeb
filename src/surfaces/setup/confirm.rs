@@ -1157,19 +1157,26 @@ impl CheckRow {
                         "base's SHA-256"
                     }
                 ),
-                vec![
-                    ("Check".to_owned(), which.clone()),
-                    ("Declared".to_owned(), declared.clone()),
-                    ("Found".to_owned(), found.clone()),
-                    ("Path".to_owned(), path.clone()),
-                ],
+                {
+                    let (declared, found) =
+                        crate::store::model_check::mismatch_words(which, declared, found);
+                    vec![
+                        ("Check".to_owned(), which.clone()),
+                        ("Declared".to_owned(), declared),
+                        ("Found".to_owned(), found),
+                        ("Path".to_owned(), path.clone()),
+                    ]
+                },
             ),
             CheckOutcome::Unread { path, reason } => (
                 false,
                 "model_unread: the check could not read the base".to_owned(),
                 vec![
                     ("Path".to_owned(), path.clone()),
-                    ("Reason".to_owned(), reason.clone()),
+                    (
+                        "Reason".to_owned(),
+                        crate::store::model_check::reason_words(reason),
+                    ),
                 ],
             ),
             CheckOutcome::Refused(words) => (false, format!("refused: {words}"), Vec::new()),

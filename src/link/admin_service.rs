@@ -3,6 +3,7 @@
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
 //! conforms: web-the-models-check-is-asked-at-version-5
+//! conforms: web-the-state-is-seeded-at-version-6
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
@@ -10,13 +11,16 @@
 //! connector asks the service which lines are granted, to run a verb, to
 //! install the agent's loop or read it back, to install the agent's system
 //! prompt or read it back, for the save points and to name one for the next
-//! load, to check the model at pairing, for the trace from a position, and
-//! for the admin log's lines, and invokes nothing itself. Version 5, the
-//! model's check, is read from section 8.13 as WeaverAgent's #750 merged
-//! it (WeaverAgent main `29021b0f`).
+//! load, to check the model at pairing, to seed the agent's state, for the
+//! trace from a position, and for the admin log's lines, and invokes nothing
+//! itself. Version 5, the model's check, is read from section 8.13 as
+//! WeaverAgent's #750 merged it (WeaverAgent main `29021b0f`); version 6,
+//! the widened seed, from section 8.14 as WeaverAgent's #762 merged it
+//! (WeaverAgent main `8d4b9556`).
 //!
-//! **Each connection opens at a version the caller names**: version 5,
-//! which adds `check_model` (the contract's section 8.13); version 4,
+//! **Each connection opens at a version the caller names**: version 6,
+//! which adds `seed_state` (the contract's section 8.14); version 5,
+//! which adds `check_model` (section 8.13); version 4,
 //! which adds `install_prompt`, `prompt`, `save_points` and `restore_named`
 //! (section 8.12); version 3, which adds `gate_request` and
 //! `gate_adopt` (section 8.11); version 2, which adds `install_loop` and
@@ -24,9 +28,10 @@
 //! that speaks no later one (Spec 7.4). The connection keeps the version it
 //! opened at.
 //!
-//! **A loop's and a prompt's bytes travel raw beside their line** (sections
-//! 8.9 and 8.12): an `install_loop` or `install_prompt` line naming `length`
-//! and `sha256`, then exactly `length` bytes, written within `BYTES_WAIT`; a
+//! **A loop's, a prompt's and a seed's bytes travel raw beside their line**
+//! (sections 8.9, 8.12 and 8.14): an `install_loop`, `install_prompt` or
+//! `seed_state` line naming `length` and `sha256`, then exactly `length`
+//! bytes, written within `BYTES_WAIT`; a
 //! `loop` or `prompt` answer's header, then exactly the bytes it names, read
 //! within `BYTES_WAIT` and no more.
 //!
@@ -58,10 +63,14 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 5, the
-/// model's check at pairing (section 8.13) beside the prompt and a previous
-/// state, gate-con's enrollment and the loop.
-pub const VERSION: u64 = 5;
+/// **The contract version this connector opens at** (section 8.2): 6, the
+/// widened seed (section 8.14) beside the model's check at pairing, the
+/// prompt and a previous state, gate-con's enrollment and the loop.
+pub const VERSION: u64 = 6;
+
+/// **The version that carries the widened seed** (section 8.14): the
+/// agent's system prompt and its state's entries in one `seed_state`.
+pub const SEED_VERSION: u64 = 6;
 
 /// **The version that carries the model's check at pairing** (section
 /// 8.13).
@@ -160,6 +169,24 @@ pub fn check_prompt(text: &str) -> Result<usize, PromptUnfit> {
         return Err(PromptUnfit::PastBound { carried });
     }
     Ok(carried)
+}
+
+/// **A seed's frame the server may send, or admin-con carry** (section
+/// 8.14): of the frame's shape and bounds (`state_value::seed_frame`), its
+/// prompt by the install's rule ([`check_prompt`]). The frame read, or the
+/// first sentence it fails.
+pub fn check_seed(bytes: &[u8]) -> Result<crate::state_value::SeedFrame, String> {
+    let frame = crate::state_value::seed_frame(bytes).map_err(str::to_owned)?;
+    match check_prompt(&frame.prompt) {
+        Ok(_) => Ok(frame),
+        Err(PromptUnfit::Empty) => Err("its prompt is empty".to_owned()),
+        Err(PromptUnfit::ControlCharacter) => {
+            Err("its prompt holds a control character".to_owned())
+        }
+        Err(PromptUnfit::PastBound { carried }) => Err(format!(
+            "its prompt is {carried} bytes as the agent carries it, past {PROMPT_BOUND}"
+        )),
+    }
 }
 
 /// **The longest save point a `restore_named` names**, a published name or
@@ -274,7 +301,8 @@ pub const CHECK_LINES: [&str; 1] = ["check-model"];
 /// **The lines a grants answer may name at `version`**: the eight, at 2 the
 /// two of the loop after them, at 3 the two of gate-con's enrollment after
 /// those, at 4 the three of the prompt and the save points after those, and
-/// at 5 the model's check after those, sixteen in all (section 8.3).
+/// at 5 the model's check after those, sixteen in all (section 8.3). Version
+/// 6 adds no line: `seed_state` is asked by `seed` (section 8.14).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
     if version >= LOOP_VERSION {
@@ -417,6 +445,15 @@ pub enum Ask {
     /// declared `file-type` and `sha256`, one full read of the base. A verb
     /// ask by `check-model`, answered by `ran`; nothing beside the line.
     CheckModel {
+        principal: Principal,
+    },
+    /// **The agent's state, seeded** (section 8.14), at version 6: the
+    /// line, then exactly `length` raw bytes, one JSON object of the system
+    /// prompt and the entries (`state_value::seed_frame`), whose digest is
+    /// `sha256`. A verb ask by `seed`, as `install_prompt` is.
+    SeedState {
+        length: u64,
+        sha256: String,
         principal: Principal,
     },
 }

@@ -990,13 +990,18 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
 }
 
 /// **weaver-claude as a fake that can hold or lose a send**: once `hold`
-/// is set it answers no send until two have arrived, so both turns drew
-/// their session first; with `lose` set it closes the next send's
-/// connection unanswered, as a reply lost after the run began.
+/// is set it answers no send until [`Held::release_once_asked`] opens its
+/// gate, which waits for both turns' ask rows, each written after its turn
+/// drew its session, so both turns drew their session before either
+/// commits (a turn's send waits for the one before it to be answered, the
+/// agent reserved from its laying to its answer); with `lose` set it closes
+/// the next send's connection unanswered, as a reply lost after the run
+/// began.
 struct Held {
     _dir: tempfile::TempDir,
     socket: std::path::PathBuf,
     hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
     lose: std::sync::Arc<std::sync::atomic::AtomicBool>,
     seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
@@ -1010,19 +1015,24 @@ impl Held {
         let socket = dir.path().join(crate::test_dir::SOCKET);
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let hold = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(AtomicBool::new(false));
         let lose = Arc::new(AtomicBool::new(false));
-        let both = Arc::new(tokio::sync::Barrier::new(2));
         let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         tokio::spawn({
-            let (turns, hold, lose, seen) =
-                (turns.clone(), hold.clone(), lose.clone(), seen.clone());
+            let (turns, hold, gate, lose, seen) = (
+                turns.clone(),
+                hold.clone(),
+                gate.clone(),
+                lose.clone(),
+                seen.clone(),
+            );
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
-                    let (turns, hold, lose, both, seen) = (
+                    let (turns, hold, gate, lose, seen) = (
                         turns.clone(),
                         hold.clone(),
+                        gate.clone(),
                         lose.clone(),
-                        both.clone(),
                         seen.clone(),
                     );
                     tokio::spawn(async move {
@@ -1037,8 +1047,8 @@ impl Held {
                             if lose.swap(false, Ordering::SeqCst) {
                                 return;
                             }
-                            if hold.load(Ordering::SeqCst) {
-                                both.wait().await;
+                            while hold.load(Ordering::SeqCst) && !gate.load(Ordering::SeqCst) {
+                                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                             }
                         }
                         let mut answered = turns.answer(&line).into_bytes();
@@ -1052,9 +1062,31 @@ impl Held {
             _dir: dir,
             socket,
             hold,
+            gate,
             lose,
             seen,
         }
+    }
+
+    /// **Opens the held sends once each turn asking one of `messages` has
+    /// its ask's row**, written after the turn drew its session.
+    fn release_once_asked(&self, store: &crate::store::Store, messages: &'static [&'static str]) {
+        let (pool, gate) = (store.pool.clone(), self.gate.clone());
+        tokio::spawn(async move {
+            for _ in 0..500 {
+                let asked: i64 =
+                    sqlx::query_scalar("SELECT count(*) FROM claude_ask WHERE message = ANY($1)")
+                        .bind(messages)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                if asked >= messages.len() as i64 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            gate.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
     }
 
     /// Each send's message and session, in arrival order.
@@ -1167,6 +1199,7 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
     *turns.modes.lock().unwrap() = vec!["app", "development"];
     switched(&app, &o.ada_session, "development", "0").await;
     held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    held.release_once_asked(store, &["Two.", "Three."]);
     let ((s2, a2), (s3, a3)) = tokio::join!(turn("Two."), turn("Three."));
     assert_eq!((s2, s3), (StatusCode::OK, StatusCode::OK), "{a2} {a3}");
     ended(store, 3).await;
@@ -1206,6 +1239,7 @@ async fn first_turns_in_two_modes_never_share_a_session() {
     let store = o.rig.store();
     switched(&app, &o.ada_session, "development", "0").await;
     held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    held.release_once_asked(store, &["Dev.", "App."]);
     let first = tokio::spawn({
         let (app, karl, session) = (app.clone(), o.karl.clone(), o.ada_session.clone());
         async move {
@@ -2139,8 +2173,12 @@ async fn a_turns_stop_keeps_its_agents_folder() {
     }
 }
 
-/// weaver-claude answering a send with a line that is no answer.
-fn garbled(_: &str) -> String {
+/// weaver-claude answering a send with a line that is no answer, the
+/// prepared state laid before it.
+fn garbled(line: &str) -> String {
+    if line.contains(r#""ask":"lay_state""#) {
+        return r#"{"laid":{"written":0,"removed":0}}"#.to_owned();
+    }
     "not an answer".to_owned()
 }
 

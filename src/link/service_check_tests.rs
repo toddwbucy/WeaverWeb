@@ -78,7 +78,7 @@ async fn check(invoker: &ServiceInvoker) -> Result<VerbOutcome, VerbFault> {
 /// `admin_service::lines`, and version 5 names fifteen.
 #[test]
 fn version_5_names_sixteen_lines() {
-    assert_eq!(admin_service::VERSION, 5);
+    assert_eq!(admin_service::VERSION, 6);
     assert_eq!(admin_service::CHECK_VERSION, 5);
     assert_eq!(admin_service::lines(5), SIXTEEN.to_vec());
     for older in 1..5 {
@@ -108,7 +108,7 @@ async fn the_models_check_is_carried_as_admin_answered() {
     let fake = FakeService::start(&SIXTEEN, "unloaded");
     let (invoker, entries) = invoker(&fake);
     assert_eq!(invoker.grants().await.unwrap(), SIXTEEN);
-    assert_eq!(invoker.version(), Some(5));
+    assert_eq!(invoker.version(), Some(6));
     assert!(Invoker::speaks_check(&invoker));
 
     let done = check(&invoker).await.unwrap();
@@ -172,7 +172,7 @@ async fn a_version_4_service_is_sent_no_check() {
     assert!(fault.message.contains("speaks version 4"), "{fault:?}");
     assert_eq!(invoker.version(), Some(4));
     assert!(!Invoker::speaks_check(&invoker));
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [5, 4]);
+    assert_eq!(fake.with(|s| s.asked.clone())[..2], [6, 4]);
     assert_eq!(fake.with(|s| s.checks), 0);
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

@@ -634,6 +634,11 @@ impl Shown {
                 output,
             }),
             Answer::Refused { word, message } => Shown::Refused { word, message },
+            // **A laying is the server's own ask**, never a panel form's.
+            Answer::Laid { .. } => Shown::Refused {
+                word: "other".to_owned(),
+                message: "the service answered a laying, which no form asks".to_owned(),
+            },
             // **The memory is drawn by its own views** (`claude_memory`),
             // never through a panel form.
             Answer::Memory { .. } => Shown::Refused {

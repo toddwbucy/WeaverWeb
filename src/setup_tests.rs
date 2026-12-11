@@ -835,9 +835,17 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         "{shown}"
     );
     new_agent.push(("the Pair page, paired".to_owned(), shown));
-    // The adapter's page is walked last of the five, so the indexes the
-    // checks below read stand as they stood before it.
-    for p in ["models", "placement", "confirm", "build", "adapter"] {
+    // The adapter's page and the Prepare state step are walked last of the
+    // six, so the indexes the checks below read stand as they stood before
+    // them.
+    for p in [
+        "models",
+        "placement",
+        "confirm",
+        "build",
+        "adapter",
+        "prepare",
+    ] {
         let uri = format!("/setup/{setup}/{p}");
         walked.push((uri.clone(), page(&rig.app, &uri, &ada).await));
     }
@@ -874,19 +882,26 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
             "{uri}: no setup rail"
         );
     }
-    // Every page of a setup carries the rail of its five pages in order,
+    // Every page of a setup carries the rail of its six pages in order,
     // the current one marked, each served, and none of them Pairing.
     let models = &walked[0].1;
     let rail = between(models, r#"<nav class="rail""#, "</nav>").unwrap();
-    let order: Vec<usize> = ["Models", "Adapter", "Placement", "Confirm", "Loop"]
-        .iter()
-        .map(|t| {
-            rail.find(&format!("\">{t}</a>"))
-                .unwrap_or_else(|| panic!("{t}: {rail}"))
-        })
-        .collect();
+    let order: Vec<usize> = [
+        "Models",
+        "Adapter",
+        "Placement",
+        "Confirm",
+        "Prepare state",
+        "Loop",
+    ]
+    .iter()
+    .map(|t| {
+        rail.find(&format!("\">{t}</a>"))
+            .unwrap_or_else(|| panic!("{t}: {rail}"))
+    })
+    .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{rail}");
-    assert_eq!(rail.matches(r#"<a class="step"#).count(), 5, "{rail}");
+    assert_eq!(rail.matches(r#"<a class="step"#).count(), 6, "{rail}");
     assert!(
         rail.contains(&format!(
             r#"<a class="step here" href="/setup/{setup}/models">"#
@@ -906,8 +921,9 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         format!(r#"<a href="/pair/{setup}">Previous: Pair</a>"#),
         previous("Adapter"),
         previous("Placement"),
-        previous("Confirm"),
+        format!(r#"<a href="/setup/{setup}/prepare">Previous: Prepare state</a>"#),
         previous("Models"),
+        previous("Confirm"),
     ];
     for (at, foot) in feet.iter().enumerate() {
         let pager = between(&walked[at].1, r#"<nav class="pager""#, "</nav>")
@@ -991,6 +1007,7 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         (0, "adapter\">Next: Adapter"),
         (4, "placement\">Next: Placement"),
         (1, "confirm\">Next: Confirm"),
+        (5, "build\">Next: Loop"),
     ] {
         assert!(
             walked[at].1.contains(&format!(

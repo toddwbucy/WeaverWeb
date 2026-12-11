@@ -654,3 +654,20 @@ input[type=password] { height: var(--control-h); padding: 0 var(--space-3); bord
 .not-in-version h2 { margin: 0 0 var(--space-2); font: var(--type-label); font-weight: 600; color: var(--dim); }
 .not-in-version ul { margin: 0; padding-left: var(--space-5); }
 .not-in-version li + li { margin-top: var(--space-1); }
+
+/* **The Prepare state page's values** (Spec 6.4, child 3): a head shown
+   indented, the versions, the value form, and the difference a save over a
+   moved head answers, the head's lines in the fail hue and the value's in
+   the ok hue, each marked by its sign as well as its hue. */
+.state-value pre, .state-diff pre { margin: 0; padding: var(--space-2) var(--space-3); background: var(--inset); font: var(--type-id); white-space: pre; overflow-x: auto; max-height: 24rem; }
+.state-versions table { font: var(--type-cell); }
+.state-draft textarea { width: 100%; height: auto; min-height: 12rem; padding: var(--space-2) var(--space-3); font: var(--type-id); }
+.state-file { display: flex; align-items: center; gap: var(--space-2); }
+.state-file[hidden] { display: none; }
+input[type=file] { font: var(--type-control); }
+.state-diff { border: 1px solid var(--hold); background: var(--hold-soft); padding: var(--space-2); }
+.state-diff .diff-head { background: var(--fail-soft); color: var(--fail-word); }
+.state-diff .diff-yours { background: var(--ok-soft); color: var(--ok-word); }
+/* A change Claude Code made over a head it did not read, held for the person (child 4). */
+.state-held { margin-top: var(--space-2); }
+.state-held form { display: inline-block; margin: var(--space-2) var(--space-2) 0 0; }

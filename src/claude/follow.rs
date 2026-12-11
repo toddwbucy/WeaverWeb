@@ -175,14 +175,24 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             // A failed write is written again with the end read, never read
             // again: weaver-claude may let the ended run go meanwhile.
             Some(end) if !more => {
-                let proposed = if end == TurnEnd::Lost {
-                    crate::store::loop_proposal::Outcome::None
+                let (proposed, state) = if end == TurnEnd::Lost {
+                    (crate::store::loop_proposal::Outcome::None, None)
                 } else {
-                    proposal_of(&client, &turn, &files).await
+                    (
+                        proposal_of(&client, &turn, &files).await,
+                        state_of(&client, &turn, &files).await,
+                    )
                 };
                 loop {
                     match store
-                        .claude_turn_end_proposed(&turn, end, dropped, &files, &proposed)
+                        .claude_turn_end_read(
+                            &turn,
+                            end,
+                            dropped,
+                            &files,
+                            &proposed,
+                            state.as_ref(),
+                        )
                         .await
                     {
                         Ok(landed) => {
@@ -210,57 +220,43 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
     }
 }
 
-/// **The diagram a run proposed** (Spec 2.16 and 6.3, migrations `0061`
-/// and `0067`): where the run's files list the one proposal file at the
-/// agent's folder's root, it is read once, as the follow's own read, and
-/// kept only where it is of a proposal's shape
-/// (`store::loop_proposal::parse`) and of the size and digest the run's
-/// files listed, with each label it left out in words; a file not of the
-/// shape, read otherwise than listed, or one the service does not answer,
-/// is refused with why, logged, and said on the board, in the turn's box
-/// and to Claude Code at its next turn (the operator's walk of
-/// 2026-12-10, item 8).
-async fn proposal_of(
+/// **Why a file the run listed was not read as it listed it.**
+#[derive(Debug)]
+enum Unread {
+    /// The service answered its bytes not in base64.
+    NotBase64,
+    /// The service did not answer the read with the file.
+    NotRead(String),
+    /// The bytes read are not of the size and digest the run listed.
+    Otherwise,
+}
+
+/// **A file the run's files list at the agent's folder's root, read once**
+/// as the follow's own read: none where the run did not list it; its bytes
+/// only where they are of the size and digest the run listed (CodeRabbit
+/// on #370), so a file changed after the run ended is never taken.
+async fn read_listed(
     client: &Client,
     turn: &OpenTurn,
     files: &[Written],
-) -> crate::store::loop_proposal::Outcome {
-    use crate::store::loop_object::Refused;
-    use crate::store::loop_proposal::{
-        CHANGED_AFTER, NOT_READ_BACK, Outcome, PROPOSAL_FILE, parse,
-    };
+    path: &str,
+) -> Option<Result<Vec<u8>, Unread>> {
     use base64::Engine as _;
-    let Some(listed) = files.iter().find(|f| f.path == PROPOSAL_FILE) else {
-        return Outcome::None;
-    };
+    let listed = files.iter().find(|f| f.path == path)?;
     let ask = ConsoleAsk::Claude(Ask::Read {
-        path: PROPOSAL_FILE.to_owned(),
+        path: path.to_owned(),
         agent: Some(turn.agent.clone()),
     });
     let bytes = match client.ask(&ask).await {
         Ok(Answer::File { bytes, .. }) => {
             match base64::engine::general_purpose::STANDARD.decode(bytes.as_bytes()) {
                 Ok(bytes) => bytes,
-                Err(_) => {
-                    tracing::warn!(
-                        "the proposal of {} was answered not in base64; none is kept",
-                        turn.turn_id
-                    );
-                    return Outcome::Refused(NOT_READ_BACK.to_owned());
-                }
+                Err(_) => return Some(Err(Unread::NotBase64)),
             }
         }
-        other => {
-            tracing::warn!(
-                "the proposal of {} was not read ({other:?}); none is kept",
-                turn.turn_id
-            );
-            return Outcome::Refused(NOT_READ_BACK.to_owned());
-        }
+        Ok(Answer::Refused { word, .. }) => return Some(Err(Unread::NotRead(word))),
+        other => return Some(Err(Unread::NotRead(format!("{other:?}")))),
     };
-    // **The bytes the run wrote, or none** (CodeRabbit on #370): the read
-    // must answer the size and digest the run's files listed, so a file
-    // changed after the run ended is never kept as its proposal.
     let digest = {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(&bytes))
@@ -270,13 +266,58 @@ async fn proposal_of(
             .sha256
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case(&digest));
-    if !same {
-        tracing::warn!(
-            "the proposal of {} was read otherwise than its run listed it; none is kept",
-            turn.turn_id
-        );
-        return Outcome::Refused(CHANGED_AFTER.to_owned());
-    }
+    Some(if same {
+        Ok(bytes)
+    } else {
+        Err(Unread::Otherwise)
+    })
+}
+
+/// **The diagram a run proposed** (Spec 2.16 and 6.3, migrations `0061`
+/// and `0067`): where the run's files list the one proposal file at the
+/// agent's folder's root, it is read once ([`read_listed`]), and kept only
+/// where it is of a proposal's shape (`store::loop_proposal::parse`) and of
+/// the size and digest the run's files listed, with each label it left out
+/// in words; a file not of the shape, read otherwise than listed, or one
+/// the service does not answer, is refused with why, logged, and said on
+/// the board, in the turn's box and to Claude Code at its next turn (the
+/// operator's walk of 2026-12-10, item 8).
+async fn proposal_of(
+    client: &Client,
+    turn: &OpenTurn,
+    files: &[Written],
+) -> crate::store::loop_proposal::Outcome {
+    use crate::store::loop_object::Refused;
+    use crate::store::loop_proposal::{
+        CHANGED_AFTER, NOT_READ_BACK, Outcome, PROPOSAL_FILE, parse,
+    };
+    let Some(read) = read_listed(client, turn, files, PROPOSAL_FILE).await else {
+        return Outcome::None;
+    };
+    let bytes = match read {
+        Ok(bytes) => bytes,
+        Err(Unread::NotBase64) => {
+            tracing::warn!(
+                "the proposal of {} was answered not in base64; none is kept",
+                turn.turn_id
+            );
+            return Outcome::Refused(NOT_READ_BACK.to_owned());
+        }
+        Err(Unread::NotRead(other)) => {
+            tracing::warn!(
+                "the proposal of {} was not read ({other}); none is kept",
+                turn.turn_id
+            );
+            return Outcome::Refused(NOT_READ_BACK.to_owned());
+        }
+        Err(Unread::Otherwise) => {
+            tracing::warn!(
+                "the proposal of {} was read otherwise than its run listed it; none is kept",
+                turn.turn_id
+            );
+            return Outcome::Refused(CHANGED_AFTER.to_owned());
+        }
+    };
     match parse(&bytes) {
         Ok(fresh) => Outcome::Kept {
             proposed: fresh.proposed,
@@ -289,6 +330,37 @@ async fn proposal_of(
             );
             Outcome::Refused(why)
         }
+    }
+}
+
+/// **The state drafts a run wrote** (Spec 6.4, migration `0069`): where the
+/// run's files list `proposed-state.json` at the agent's folder's root, it
+/// is read once ([`read_listed`]) and parsed
+/// (`store::state_proposal::parse`); a file not of its shape, read
+/// otherwise than listed, or one the service does not answer is refused
+/// whole in Weaver Web's sentence, which the turn's end keeps for the page
+/// and the next turn's facts. None where the run did not write it.
+async fn state_of(
+    client: &Client,
+    turn: &OpenTurn,
+    files: &[Written],
+) -> Option<crate::store::state_proposal::ReadBack> {
+    use crate::store::state_proposal::{PROPOSED_STATE_FILE, ReadBack, parse};
+    let refused = |why: String| {
+        tracing::warn!("the state file of {} is refused: {why}", turn.turn_id);
+        Some(ReadBack::Refused(why))
+    };
+    match read_listed(client, turn, files, PROPOSED_STATE_FILE).await? {
+        Ok(bytes) => match parse(&bytes) {
+            Ok(items) => Some(ReadBack::Items(items)),
+            Err(why) => refused(why),
+        },
+        Err(Unread::NotBase64 | Unread::NotRead(_)) => refused(format!(
+            "{PROPOSED_STATE_FILE} could not be read back, so none of it was taken; it is at most 1 MiB."
+        )),
+        Err(Unread::Otherwise) => refused(format!(
+            "{PROPOSED_STATE_FILE} changed after the run listed it, so none of it was taken."
+        )),
     }
 }
 

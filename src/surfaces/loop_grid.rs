@@ -111,11 +111,13 @@ use crate::surfaces::step_contracts::{self, CodeAgainst, Laid, StepCard, WireCar
 
 /// Why Run end to end is drawn disabled.
 pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.";
-/// **The system prompt box's link** (Spec 6.3, 7.5), where htmx has not
+/// **The system prompt box's line** (Spec 6.3, 6.4, 7.5): the box and the
+/// save points stand on the Prepare state page, which the line links.
 /// loaded the box in its place.
-pub const PROMPT_LINK: &str = "Read the system prompt and the save points";
+pub const PROMPT_LINK: &str = "The system prompt and the save points are on the Prepare state page";
 /// **The system prompt as State's panel says it**: read in the box.
-pub const PROMPT_IN_THE_BOX: &str = "read in Build's System prompt box, from the agent";
+pub const PROMPT_IN_THE_BOX: &str =
+    "read in the Prepare state page's System prompt box, from the agent";
 /// What Claude Code's tab says where the switch is off.
 pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
 /// Why Talk to the agent's tab holds no composer: the agent's gate-con is

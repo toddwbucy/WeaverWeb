@@ -172,6 +172,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/alerts.rs", "choose", Join),   // the decision, 202 pending
     ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
     ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
+    ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
     ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
     ("src/surfaces/prompt_box.rs", "in_place", Reads), // the box read again beside a refusal's words, the words and the text as typed answered past it
     ("src/surfaces/prompt_box.rs", "redrawn", Reads), // the offers' store reads after a write, the write answered past it

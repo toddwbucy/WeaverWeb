@@ -355,6 +355,50 @@ assert r.ended_by == "end", r
     assert!(rig.scratch_empty(), "the test's folder outlived it");
 }
 
+/// **A pass may start with the agent's prepared state preloaded** (Spec
+/// 6.4, Prepare state child 4): `run_pass(..., state=...)` writes each
+/// value into the stand-in's state before the pass, so a read finds it, the
+/// test's own dict left as it was; a key not text is refused.
+///
+/// Perturbation (measured 2026-12-11): preload nothing, the pin moved with
+/// it, and the read finds neither head.
+#[tokio::test]
+async fn a_pass_starts_with_the_prepared_state_preloaded() {
+    let rig = Rig::new(limits()).await;
+    let wire = r#"import weaver_board
+
+def on_turn(board, text):
+    print("READ", board.read("plan"), board.read("name"))
+    board.end()
+"#;
+    let test = r#"import fake_harness
+import wire
+
+heads = {"plan": {"x": 1, "seen": [1, 2]}, "name": "Karl"}
+r = fake_harness.run_pass(wire.on_turn, "read", state=heads)
+assert r.ended_by == "end" and r.broken is None, r
+assert heads == {"plan": {"x": 1, "seen": [1, 2]}, "name": "Karl"}, heads
+try:
+    fake_harness.run_pass(wire.on_turn, "read", number=2, state={1: 2})
+except ValueError as e:
+    print("REFUSED", e)
+"#;
+    rig.plant("wire", wire, test);
+    let (state, exit, _, output, _) = tested(rig.test("wire").await);
+    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
+    assert!(
+        output.contains(
+            "READ {'found': True, 'value': {'x': 1, 'seen': [1, 2]}} {'found': True, 'value': 'Karl'}"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("REFUSED a preloaded key is text: 1"),
+        "{output}"
+    );
+    assert!(rig.scratch_empty(), "the test's folder outlived it");
+}
+
 /// **A draft that fails is answered with its exit and its output.**
 #[tokio::test]
 async fn a_draft_that_fails_answers_its_exit_and_output() {

@@ -168,6 +168,15 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             }
             row.run_id = Some(run.clone());
         }
+        // **The prepared state is laid by the server alone**, before a
+        // turn's send (Spec 6.4): a post naming it is refused before any
+        // record.
+        ConsoleAsk::Claude(Ask::LayState { .. }) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "lay_state is the server's own ask, sent before a turn",
+            ));
+        }
         ConsoleAsk::Claude(Ask::Read { path, .. }) => {
             if path.len() > PATH_BOUND {
                 return Err((StatusCode::BAD_REQUEST, "a path is at most 4096 bytes"));
@@ -411,7 +420,37 @@ pub(crate) async fn asked_then(
                 return fault(e);
             }
         }
+        // **A turn's agent's prepared state is laid before its send**
+        // (Spec 6.4): every live entry's file under `state/`, and a turn
+        // whose laying is refused is not sent. **The agent is reserved from
+        // the laying to the send's answer** (CodeRabbit on #416), so another
+        // turn's laying never lands between them: once the send is answered
+        // its run is the service's current one, and a later laying is
+        // refused `busy` until it ends.
+        let reservation = match (&turn, &ask) {
+            (
+                Some(_),
+                ConsoleAsk::Claude(Ask::Send {
+                    agent: Some(agent), ..
+                }),
+            ) => Some(reserved(agent)),
+            _ => None,
+        };
+        let held = match &reservation {
+            Some(r) => Some(r.lock().await),
+            None => None,
+        };
+        if turn.is_some()
+            && let ConsoleAsk::Claude(Ask::Send {
+                agent: Some(agent), ..
+            }) = &ask
+            && let Err(why) = lay_state(&store, &client, agent).await
+        {
+            failed(&store, &first).await;
+            return (StatusCode::BAD_GATEWAY, why).into_response();
+        }
         let answered = client.ask(&ask).await;
+        drop(held);
         drop(ask);
         let answer = match answered {
             Ok(answer) => answer,
@@ -741,6 +780,69 @@ pub fn test_context(test: &crate::store::claude_conversation::TestRow) -> Contex
 }
 
 /// The ask's `failed` outcome, its failure to be written logged.
+/// **The agent's prepared state laid for a turn** (Spec 6.4; the Planner's
+/// answer of 2026-12-11): each live entry with its head, in the order first
+/// declared, sent as `lay_state` asks that each name every live entry
+/// (`claude::laying`); the first that is not answered as laid says why the
+/// turn is not sent. No value enters the sentence or a log line.
+/// **The agent's reservation from a turn's laying to its send's answer**,
+/// one per agent the server has sent a turn to, kept for the process's
+/// life: the register bounds them.
+fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static HELD: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(agent.to_owned())
+        .or_default()
+        .clone()
+}
+
+async fn lay_state(store: &Store, client: &Client, agent: &str) -> Result<(), String> {
+    use crate::claude::asks::StateFile;
+    use crate::claude::laying::{asks, file_text};
+    let not_read = |e: anyhow::Error| {
+        tracing::error!("the prepared state of {agent} was not read for a turn: {e:#}");
+        "the agent's prepared state could not be read, so the turn was not sent".to_owned()
+    };
+    let id: AgentId = agent.parse().map_err(|e| not_read(anyhow::Error::msg(e)))?;
+    let entries = store.state_entries(&id).await.map_err(not_read)?;
+    let mut live = Vec::with_capacity(entries.len());
+    let mut files = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        let head = store
+            .state_draft_head(&entry.entry_id)
+            .await
+            .map_err(not_read)?;
+        live.push(entry.entry_id.clone());
+        files.push(StateFile {
+            entry: entry.entry_id.clone(),
+            text: file_text(
+                &entry.entry_id,
+                &entry.key,
+                &entry.sentence,
+                entry.shape.word(),
+                head.as_ref().map_or(0, |h| h.version),
+                head.as_ref().map(|h| h.value.as_str()),
+            ),
+        });
+    }
+    for ask in asks(agent, &live, files) {
+        let why = match client.ask(&ConsoleAsk::Claude(ask)).await {
+            Ok(Answer::Laid { .. }) => continue,
+            Ok(Answer::Refused { word, message }) => format!("{word}: {message}"),
+            Ok(_) => "the service answered with another kind of answer".to_owned(),
+            Err(unanswered) => unanswered.to_string(),
+        };
+        tracing::warn!("the prepared state of {agent} was not laid for a turn: {why}");
+        return Err(format!(
+            "the agent's prepared state was not laid for the turn ({why}), so the turn was not sent"
+        ));
+    }
+    Ok(())
+}
+
 async fn failed(store: &Store, first: &str) {
     if let Err(e) = store.audit_outcome(first, false).await {
         tracing::error!("the outcome record of {first} was not written: {e:#}");

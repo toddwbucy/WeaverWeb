@@ -74,6 +74,7 @@ impl Service {
             Ask::Missing { agent } => self.runner.missing(agent.as_deref()).await,
             Ask::Memory { agent } => self.runner.memory(agent.as_deref()).await,
             Ask::Stop { run } => self.runner.stop(&run).await,
+            Ask::LayState { agent, live, heads } => self.runner.lay_state(&agent, &live, &heads),
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,
             Ask::CredentialClear => self.runner.clear().await,

@@ -601,6 +601,25 @@ impl Store {
         files: &[Written],
         proposed: &crate::store::loop_proposal::Outcome,
     ) -> anyhow::Result<bool> {
+        self.claude_turn_end_read(open, end, dropped, files, proposed, None)
+            .await
+    }
+
+    /// **A turn's end with what its run wrote for the board and the
+    /// prepared state** (Spec 2.16, 6.3 and 6.4, migrations `0061` and
+    /// `0069`): as [`Store::claude_turn_end_proposed`], and Claude Code's
+    /// state file read back taken in the end's own transaction, each item
+    /// landed over its head or held over another, and what became of the
+    /// file kept, so a turn ends with all of it or none.
+    pub async fn claude_turn_end_read(
+        &self,
+        open: &OpenTurn,
+        end: TurnEnd,
+        dropped: u64,
+        files: &[Written],
+        proposed: &crate::store::loop_proposal::Outcome,
+        state: Option<&crate::store::state_proposal::ReadBack>,
+    ) -> anyhow::Result<bool> {
         let files = serde_json::to_value(end_files(files))?;
         let mut tx = self.pool.begin().await?;
         let events: i64 =
@@ -626,6 +645,10 @@ impl Store {
             return Ok(false);
         }
         crate::store::loop_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, proposed).await?;
+        if let Some(state) = state {
+            crate::store::state_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, state)
+                .await?;
+        }
         if end == TurnEnd::Lost {
             Store::audit_failed_in(&mut tx, &open.follow_record).await?;
             tx.commit().await?;

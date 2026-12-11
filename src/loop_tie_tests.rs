@@ -49,6 +49,7 @@ async fn serving() -> Fake {
         };
         match (asked["ask"].as_str(), asked["path"].as_str()) {
             (Some("send"), _) => format!(r#"{{"sent":{{"run":"{RUN}"}}}}"#),
+            (Some("lay_state"), _) => r#"{"laid":{"written":0,"removed":0}}"#.to_owned(),
             (Some("read"), Some("put_turn.py")) => file("put_turn.py", PYTHON),
             (Some("read"), Some("test_put_turn.py")) => file("test_put_turn.py", TEST),
             (Some("run"), _) => serde_json::to_string(&written(
@@ -180,8 +181,11 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
         .await
         .unwrap();
     assert_eq!(chip.as_deref(), Some("put_turn"));
+    // The prepared state is laid before the send (Spec 6.4).
     let seen = fake.seen();
-    let asked: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
+    let laid: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
+    assert_eq!(laid["ask"], "lay_state");
+    let asked: serde_json::Value = serde_json::from_str(&seen[1]).unwrap();
     assert_eq!(asked["ask"], "send");
     assert_eq!(
         asked["context"][0]["text"]["name"],

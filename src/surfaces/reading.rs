@@ -157,10 +157,11 @@ pub fn routes(seams: Seams) -> Router<Store> {
         seams.clone(),
     );
     let choose_seams = seams.clone();
-    let loop_seams = seams.clone();
+    let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
         .merge(super::loop_page::routes(loop_seams))
+        .merge(super::prepare::routes(prepare_seams))
         .route(
             "/agents",
             get(move |State(store): State<Store>, headers: HeaderMap| {

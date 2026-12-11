@@ -3594,7 +3594,7 @@ credential, so section 9's privilege row holds unchanged and the two binaries ar
 it scans like any other.
 
 **The asks.** One request line of JSON, its `ask` member naming it, and one answer line whose one
-member names its kind (`sent`, `run`, `file`, `missing`, `memory`, `credential`, `tested` or `refused`), over
+member names its kind (`sent`, `run`, `file`, `missing`, `memory`, `laid`, `credential`, `tested` or `refused`), over
 a connection the service admits only where the peer's uid, read from the socket at its
 accept, is the one its config names; any other is answered `refused` with the word
 `not_admitted` and closed. A refusal carries a word and a message, and a message never
@@ -3612,6 +3612,7 @@ line was not written whole as not sent. Every bound is a constant with its entry
 | `missing` | `weaver-claude` | nothing, or `agent` | the missing-primitives report the last run wrote in the folder, read against its shape | 256 KiB |
 | `memory` | `weaver-claude` | nothing, or `agent` (migration `0056`) | Claude Code's memory, read only (section 2.16): its user-level memory, and with `agent` the files of its memory of that agent's folder, sorted by name, each with its size, its SHA-256 where it is a regular file and its text where that is UTF-8 with no NUL; a link named and never followed, and every folder from Claude Code's config folder down to the memory folder standing as a folder and not a link, or that memory reads as none (a run's provenance reads it so too); each file's digest and text taken from one read; and the two digests a run's provenance takes (`shared_sha256`, `agent_sha256`), each none where its memory stands not, an agent whose folder stands not having none; `cut` where files or text past the bounds were left out, a file's text past 64 KiB among them; an agent not of its shape is `malformed` | a file's text 64 KiB, 512 KiB of text in all, 64 files named |
 | `stop` | `weaver-claude` | a run's identity | the run ended | 10 s, then its process group is killed |
+| `lay_state` | `weaver-claude` | `agent`, `live` (every live entry's `se-` identity, at most 32, none twice) and `heads` (each `entry`, one `live` names, none twice, and `text`, that entry's file); the server's own ask before a turn's `send`, which a console post naming it is refused (400) before any record (section 6.4) | `laid`: the files written and removed. Each of `heads` is laid read-only (0444) as `state/<entry>.json` in the agent's folder, `state/` made where missing and walked without following a link, a file already holding its text written again only where its mode was widened, otherwise a staging copy renamed over it; then every file or link in `state/` whose name is not `<entry>.json` of an entry `live` names is removed, a link never followed and a folder left. Each ask stands on its own (the Planner's answer of 2026-12-11): one repeated leaves the same folder, and a laying split over several, each naming `live` whole, removes nothing an earlier one laid. Refused `busy` while a run is in flight, `malformed` out of its shape | one entry's `text` 72 KiB (`STATE_FILE_BOUND`: a value at its bound with its key and sentence, each escaped at worst six bytes a byte); the line the request bound |
 | `credential_set`, `credential_check`, `credential_clear`, `credential_status` | `weaver-claude` | the kind and, for `credential_set` alone, the value | the status below, never the value | value 8 KiB, check 30 s |
 | `test` | `weaver-wire-test` | a draft's name: a lower-case letter, then lower-case letters, digits and `_`, at most 64, neither `test_` first nor a fixture's module (`bad_name`); and `agent`, optional, the agent whose folder in the drafts folder holds the draft, by its `ag-` identity (act of 2026-12-05, child 5d), refused `malformed` not of its shape, `not_found` where that folder is missing or holds no such pair, saying that drafts written before 2026-12-05 stand at the drafts folder's root and that asking Claude Code in the agent's Loop page column writes the pair again (one folder per agent, no fallback to the root; the Planner's ruling of 2026-12-05), and `a_link` where a link stands in its place; absent, the drafts folder's root | `tested`: the draft, its end (`passed`, `failed`, `cut`), its exit, its time in milliseconds, its output's tail, standard output and error together, the count of every byte it wrote, the Python version the runner checked (`python`, major and minor) and the SHA-256 of the wire and of the test it ran (`wire_sha256`, `test_sha256`), each absent from a runner built before them, what an object's pass is recorded against (section 6.3); refused `wrong_python` where the Python is not the version the config names, `no_isolation` where the test cannot be held apart (section 8.4), and `failed` where it cannot start for another reason | 120 s, 256 KiB of output kept, one test at a time (a second is `busy`); a draft file 1 MiB, read as `read` reads one; **the answer's line at most 1,573,888 bytes** (`ANSWER_BOUND`): JSON escapes a control byte to six, as `\u0001`, so the kept output answers in at most six times its bytes, and 1 KiB holds the rest, so a client reads the answer within that and not within 256 KiB |
 
@@ -3766,7 +3767,13 @@ carries, after the person's own context and before the last turn's tests, one na
 "this agent, as Weaver Web knows it", filled from the store at the send: the agent's name
 and identity, its load state, its confirmed deployment record (decoder, adapter, context
 length and turn context) or that none is confirmed, what it last reported loaded, its
-state declaration or none, its saved loop and what it was assembled from or that none is
+state declaration or none, **its prepared state** (section 6.4, Prepare state child 4):
+each live entry in the order first declared by its key quoted as JSON, its identity, its
+shape, its head's version or that none is saved, and its file under `state/`, with how to
+write `proposed-state.json`, each change held for the person on a live entry by its key,
+turn, the version read and the head then standing, and what became of Claude Code's last
+state file, no value among them, or that no entry is declared; its saved loop and what it
+was assembled from or that none is
 saved, **the agent's system prompt saved in Weaver Web** by its version and full SHA-256, or
 that the shipped default stands with none saved, never its text (the operator's word of
 2026-12-08; section 6.3), the drawing's wires standing, **each by its number** (section 6.3, the board as
@@ -3816,7 +3823,9 @@ run's bound, as the send counts it, cut saying so; under 256 bytes of room it is
 and the send goes as the person wrote it. **It is cut from its tail**: the selection's line
 first, since the selected item's card already rides first in the context, then the drawn
 cards from the last, then the objects from the last, an item's place going with it, then
-the work list and the wires, then the loop and the facts above it. The objects stand before the drawn cards, since an object
+the work list and the wires, then the loop, then the prepared state, which is written
+whole (at most 32 entries of one line, their held changes and one sentence of at most
+4,096 bytes), then the facts above it. The objects stand before the drawn cards, since an object
 is what a loop is assembled from and a drawn card is only its card. No object or drawn
 card past the bound is written. **The reference folder**: before each run `weaver-claude` lays
 `reference/` in the run's folder, walked without following a link, holding read-only
@@ -6271,8 +6280,9 @@ separate link is clicked to reach it, and the step leads to the Loop page:
    keyed by the ask's first record so a landed row is never written twice; the step draws
    the check running meanwhile.
 4. **On `model_checked` at exit 0** the pane names the file type and the files read and
-   leads to the agent's Loop page for a person holding a role on it, and to the build page
-   for one holding none, whom the Loop page answers 404. **On `model_mismatch`** it shows the check that failed
+   leads to the next page on the path, the agent's Prepare state page (section 6.4), for a
+   person holding a role on it, and to the setup's Prepare state step for one holding
+   none, whom the agent's page answers 404. **On `model_mismatch`** it shows the check that failed
    (the file type or the base's SHA-256), the declared value, the found value and the
    path, the found value as the contract's section 8.13 writes it (at #757, commit
    `59b9eb01`): for the file type a GGUF's `general.file_type` in decimal, a safetensors
@@ -6353,12 +6363,13 @@ withdrawn or a person disabled while the transfer runs writes no tuple, and the
 outcome is `failed`. While the transfer runs, the pane holds Confirm's
 button back; once it ended, the button reads "Confirm again". Once the setup is
 confirmed the fragment draws Check the model in the same pane (above), and once the check
-answers `model_checked` it leads straight to the agent's Loop page (section 6.3; the
-operator's second walk of 2026-12-03: "we just didnt go strait to the loop page, I had to
-click a sperate link"), for a person holding a role on the agent, as the confirming admin
-does by Confirm's grant; it leads to the build page where no agent is paired or where the
-person holds no role on it, since the Loop page answers such a person as an unknown agent
-(404), and the build page then links no loop page. A `done` transfer of a setup still
+answers `model_checked` it leads straight to the next page on the path (the operator's
+second walk of 2026-12-03: "we just didnt go strait to the loop page, I had to click a
+sperate link"), which since the operator's ruling of 2026-12-10 is the agent's Prepare
+state page (section 6.4), for a person holding a role on the agent, as the confirming
+admin does by Confirm's grant; it leads to the setup's Prepare state step where no agent
+is paired or where the person holds no role on it, since the agent's pages answer such a
+person as an unknown agent (404), and that step then links none of them. A `done` transfer of a setup still
 open is re-fetched 30 seconds more for the tuple's write, and the pane then says to
 Confirm again. Where the agent's admin link is down or its admin-con takes no
 transfer, the pane says so beside the button before any post.
@@ -6975,7 +6986,8 @@ frame, the trace and the harness's lines, act J2).
 the page in its grid, in `main.workspace.full`, read by every grant holder as every
 reading page is. **The Loop tab**: the setup's last step is named Loop, and where Confirm
 stands and the box is paired it opens this page; before that it opens the build page's
-stub. On this page an admin reading an agent whose setup is paired sees the setup's steps
+stub. Prepare state, the step before it (section 6.4), opens the agent's Prepare state
+page or the setup's own step alike. On this page an admin reading an agent whose setup is paired sees the setup's steps
 in the rail, the Loop tab marked; anyone else sees the stage's mark alone. **The head**
 names the agent, its maintenance mark (in maintenance where the register row says
 `unloaded`, live where it names another state, and that the state was never read where it
@@ -7028,8 +7040,8 @@ reported in `show`; an adapter port's, the adapter as declared and that a decode
 it is refused until per-decode selection lands; the STE100 port's, that nothing launches
 it today and that no ask of the loop's names it; state's, the store and the election from
 the declaration saved under the agent's name, or that none is saved, that a write's value
-crosses the tee whole whatever the election, and that the system prompt is read in Build's
-System prompt box, from the agent; the tee's (child 8), what it is, the passages its two
+crosses the tee whole whatever the election, and that the system prompt is read in the
+Prepare state page's System prompt box, from the agent; the tee's (child 8), what it is, the passages its two
 contracts say of it, quoted from the copies carried (a test finds each in its copy), the
 election as declared, which is what the board can check, that a write's value crosses it
 whole, and that whether a tee stands on the running agent and what it took Weaver Web
@@ -7082,13 +7094,15 @@ the harness seats it at the front of the context at every load. **Writing the pr
 server's alone** (the operator's word of 2026-12-08,
 `brief-2026-12-08-the-system-prompt-drafts.md`): the box takes text on every agent,
 whatever its admin service speaks, and keeps it here, versioned per agent; only putting it on
-the agent waits for version 4. **The Loop page loads the box from its own address**,
-`GET /agents/{agent}/loop/prompt`, through htmx, the fragment alone where htmx asks for it,
+the agent waits for version 4. **The Prepare state page loads the box from its own
+address** (section 6.4; it stood in the Loop page's Build column until the operator's
+ruling of 2026-12-10 moved it, and the Loop page keeps one line linking it),
+`GET /agents/{agent}/prepare/prompt`, through htmx, the fragment alone where htmx asks for it,
 and a plain link to the same address draws it on a page of its own for a browser without
 script. **Each write answers in the box** (the operator's walk of 2026-12-10, which found
 Save leading to that page with no way back but through the agent's page): Save, Install
 prompt and Restore each post through htmx into `#prompt-box`, the element holding the box on
-the Loop page and on its own page alike, and the box comes back at 200 with the write's
+the Prepare state page and on its own page alike, and the box comes back at 200 with the write's
 outcome above it, whatever the write's status, so the page's htmx swaps it. A refusal
 answered by its words alone comes back as the box read again with "Refused (status): words"
 above it and a refused Save's text kept as typed, or the words and that text alone where the
@@ -7106,7 +7120,7 @@ text.
   it. Its text, on the operator's word of 2026-12-08, is "You are a helpful assistant. Answer
   each request clearly and briefly. If you do not know, say so. Do not invent facts.", on two
   lines.
-- **Save** (`POST /agents/{agent}/loop/prompt/save`, the fields `prompt` and `base`, each once,
+- **Save** (`POST /agents/{agent}/prepare/prompt/save`, the fields `prompt` and `base`, each once,
   `base` the version the text was edited from, 0 where none) is a write of this store,
   offered on every agent whatever its admin service speaks. **Who may save: a person whose
   live grant on the agent carries `seed`**, the line Install prompt asks, so whoever may put a
@@ -7162,7 +7176,7 @@ text.
   first record and its outcome. If the audit grows too fast for that, the way out is a Read
   button, as the loop's Read back is (section 7.4), with the box drawn empty until it is
   pressed.
-- **Install prompt** (`POST /agents/{agent}/loop/prompt`, one field `version`, once, the
+- **Install prompt** (`POST /agents/{agent}/prepare/prompt`, one field `version`, once, the
   latest saved version the page showed) **sends the latest saved version** and nothing typed:
   the session, the admission and any grant (a refusal record for none), then the latest saved
   version resolved with no record, refused where none is saved ("No version is saved yet: save
@@ -7179,7 +7193,7 @@ text.
   shortened or none. The last is marked as what the next load restores, and a line says older
   save points are left out where `cut` is set. **A loadable row has a radio; one that is not
   shows its reason in the radio's place and cannot be picked.**
-- **Restore this save point** (`POST /agents/{agent}/loop/restore`, one field `save_point`,
+- **Restore this save point** (`POST /agents/{agent}/prepare/restore`, one field `save_point`,
   once, of a save point's shape) asks the person's `restore_named`, and the list reads again.
   admin makes the save point named the latest under the next ordinal (the operator contract's
   section 8.12), so the list read again marks it, its last line, as what the next load
@@ -8882,6 +8896,191 @@ from: weaver-web
 to: web-a-fixed-piece-or-port-is-selected-by-its-query-member
 ```
 
+### 6.4 The Prepare state page
+
+**An agent's path is pairing, then Prepare state, then the loop** (the operator's ruling of
+2026-12-10; `docs/project/brief-2026-12-10-the-prepare-state.md`). Prepare state fills the
+agent's state store as it stands now, through a widened seed: the person declares the
+entries the agent's loop reads, fills each with a value, and seeds the system prompt and
+every entry in one act while the agent is unloaded. The loop then reads an entry with its
+normal `read`.
+
+**The page** (`GET /agents/{agent}/prepare`) stands after the setup and before the Loop
+page; the setup rail gains Prepare state between Confirm and the Loop. It carries three
+panes: the system prompt box, moved whole from the Loop page with its routes under
+`/agents/{agent}/prepare/...` (the Loop page keeps one linked line); the declared entries,
+each in its own box; and Seed. Every write is a plain form that also posts through htmx into
+its own box and answers there, as the system prompt box's do (section 6.3). A person with a
+live grant on the agent reads the page. **Declaring, revising, retiring and saving take the
+grant line Save takes, `seed`**, re-checked inside the write's transaction, so a person who
+may seed the agent prepares what is seeded, and an observer reads.
+
+**The page's writes** (`src/surfaces/prepare.rs`) are four: declare
+(`POST /agents/{agent}/prepare/entries`, the fields `key`, `sentence` and `shape`, each
+once), revise or retire (`POST /agents/{agent}/prepare/entries/{entry}`, the fields
+`act` and `version`, the version read, with `sentence` and `shape` for `revise` and neither
+for `retire`), and save a value (`POST /agents/{agent}/prepare/entries/{entry}/drafts`,
+the fields `value`, `source`, `typed` or `file`, and `read`, the draft version the box read,
+0 for none). Each takes the admin writes' order (section 2.13): the form and its fields
+checked before any record (400, a key, sentence or shape refused in one sentence and kept
+in its form), then the grant with one refusal record naming the entry (none 404 as an
+unknown agent, a grant lacking `seed` 403), then the entry resolved among the agent's live
+entries (unknown 404, no record), then the first record, the write and its outcome, the
+entries read again after. A refusal after the record (a key taken, the agent full, a
+version since moved, a revision changing nothing, an entry retired meanwhile) answers 409
+with the record's outcome failed, and a refused declaration or revision keeps what was
+typed with the version it was read at, which only a fresh read of the page advances. Each
+answer is the entries' box where htmx asked and the page otherwise, and a write's outcome
+is said in the box alone where the page around it cannot be read. Declare is disabled with
+its reason while 32 entries are live.
+
+**An entry's value in its box** shows the head in its indented spelling (`state_value::
+indented`, two spaces a level, its members in the order written, its strings as spelled; a
+view, never kept) and the newest 20 versions, each with its source, who saved it, when, its
+digest's head and its length. The value form is a text field, typed or pasted, read at the
+head; a file is read into the field by the page's module (`assets/surfaces/prepare.js`,
+at most 1 MiB, marking the source `file` until the field is typed in), its picker hidden
+without script, so no upload reaches the server. A save's value is checked by the write
+grammar before any record (400, kept in its form, its refusal the grammar's sentence); its
+grant's refusal record names the draft's identity (`state_draft`); the entry is resolved
+among the live ones (unknown 404, no record) and **the value checked against the entry's
+shape before any record** (400, kept); then the first record and the save. **A save over a
+moved head answers 409** with the difference between the head standing now and the value
+saved, each indented, by lines (the `similar` crate without its default features, `text`
+alone), the head's lines marked `-` and the value's `+`, three lines of context about each
+change and an elided line between groups, cut past 400 lines with a sentence; and Confirm,
+a form carrying the same value over the head the difference was drawn against. The form
+above it keeps what was typed with the version first read, so only Confirm lands it over the
+moved head. A value the same as the head's, a shape revised meanwhile and an entry retired
+meanwhile are refused after the record, 409. **The setup's Prepare state step** (`/setup/{setup}/prepare`) stands on the
+rail for a setup whose agent the person cannot open yet, and links the agent's page where
+they can; a passed check of the model leads to the agent's page, or to this step (section
+6.2).
+
+**A declared entry** (`store::state`, migration `0068`, `state_entry`) is a key, a sentence on
+what it holds, and the shape of its value. The key is 1 to 255 bytes, the agent's bound; the
+sentence 1 to 500 bytes on one line. **The shape is a closed set** (the Planner's answer of
+2026-12-10): `text`, `number`, `true or false`, `list`, `object` and `any JSON`, checked by
+the JSON type of the whole value; a free description stays in the sentence. An entry is
+versioned: a revision of its sentence or shape is its next version, never an edit in place,
+and the key is the entry's in every version, so another key is another entry. **Retiring** an
+entry is its next version, marked retired; it leaves the page and the seed, and its key is
+free for a new entry with a history of its own. **At most one live entry per key, and at most
+32 live entries per agent** (WeaverAgent's planned seed bound of 32 entries, the Planner's word
+of 2026-12-10), each checked under the agent's state lock (an advisory class, `wsta`, with the
+agent's `hashtext`), taken after the identity exclusion. A revision over a version other than
+the newest is stale, and one that changes nothing is refused. **A shape revised leaves the
+drafts as they stand**: a head not of its entry's shape is marked on the page, and Seed is not
+offered while one stands.
+
+**A value** (`state_value`) is one the agent's `write` would take, by the loop contract's
+write grammar, ported from the board's `check_written`: objects, arrays, strings, integers
+from -2^63 to 2^64 - 1, true, false and null, null never the whole value, no number with a
+fraction or an exponent and no -0, nesting at most 64 levels, and at most 61,440 bytes in its
+compact spelling. **The spelling kept is the board's own**: Python's `json.dumps` with
+`ensure_ascii=False` and no spaces, as the board's `encode` writes it, its object members in
+the order written, so the digest Weaver Web keeps is the one the agent takes of what it holds.
+The value is parsed into an ordered tree, never through a map that sorts its keys, and **an
+object naming a key twice is refused**, since the board would keep one of the two and the
+spelling would not be what the person wrote. A lone surrogate in a string is refused. Each
+refusal is one sentence.
+
+**Drafts** (`state_draft`) are an entry's values, versioned per entry as the system prompt's
+saved versions are: each its compact spelling, with its SHA-256 and length checked against it
+by the table, at most 61,440 bytes, and its source: `typed` (typed or pasted), `file`, or
+`claude`. **A person's save lands only over the head it was made from**: the entry live, the
+value of its shape, the newest draft the version the box read (0 for none), a value the same as
+the head's refused. A save over a moved head answers the head now, so the box shows the
+difference between the two (the `similar` crate, the Planner's answer) and lands only by a
+confirm, which is the same save over the head then standing. **A person's draft has its first
+record**; no value enters a record, a log line or an error.
+
+**Claude Code writes a draft as it writes a proposal** (section 2.16): each turn lays the
+heads in a read-only `state/` folder; Claude Code writes `proposed-state.json`, each item
+naming an entry and the head version it read; the server reads it back at the turn's end.
+**Its write is the turn's own**, made in the turn's end with no first record of its own, and
+only while the turn's person still holds the admin grant and is enabled, checked again in the
+end's transaction under the identity exclusion, else none of the file lands or is held and its
+row says why: made over the head, it lands as the next version, source `claude`, naming its turn and the person
+whose turn it was; **made over a head it did not read, it is held** (`state_held`) with the
+version it read and the head then standing, and never lands by itself (the operator's rule of
+2026-12-10). The person confirms a held change over the head the difference showed, which
+lands it as the next version, source `claude`, naming its turn and the confirm's record, or
+discards it; each act is a row of `state_held_act`, with its first record (target
+`state_held`). A held change of a retired entry is acted on no more. **On the page** a held
+change stands in its entry's box for every reader: the turn it came from, the version it read,
+the head standing then, and the difference against the head now; Confirm (over that head) and
+Discard are plain forms for a grant carrying `seed`, in the admin writes' order, a change acted
+on already or of a retired entry answering as unknown (404) with no record. **The file**
+(`store::state_proposal`) is a JSON list of at most 32 items, each exactly `entry` (an entry's
+identity), `read` (the head version its value was made over, 0 for none) and `value`, no entry
+named twice; it is read back as the proposal is, only where the run listed it and only at the
+size and digest listed, and at most the service's read bound of 1 MiB. A file not of that
+shape, read otherwise than listed, or not read back is refused whole; otherwise each value is
+checked by the write grammar on its own, and an item whose value it refuses, whose entry is
+not live, or whose value is not of its entry's shape lands nothing while the others land or are
+held. **What became of each file is one row** (`state_proposal_said`, migration `0069`, the
+Planner's answer of 2026-12-11), written in the turn's end: `refused` with why, `read` naming
+each item that landed nothing and why, or `landed`, every item landed or held; Weaver Web's
+sentences alone, never a value, never a quotation of the file. The newest row is said at the
+head of the entries on the page and in the next turn's facts. **The laying** (`claude::laying`,
+the `lay_state` ask of section 2.16) comes before each turn's `send`, after the ask's first
+record: each live entry, in the order first declared, is one file, a line of JSON of its
+`entry`, `key`, `sentence`, `shape`, the head's `version` (0 for none) and the head's `value` as
+spelled (`null` for none). The asks each name every live entry and carry the files that fit
+under the request bound, so a retired entry's file goes at the first; the first not answered
+`laid` says why, the ask's record ends failed and the turn is not sent (502), no value in the
+sentence or a log line. Claude Code never seeds.
+
+**Seed** is one button, the person's alone, offered only where every condition holds and each
+refusal said: the grant's line; admin-con connected at the version that speaks the seed, with
+its line in the ceiling; the agent unloaded and not in transition; every live entry valued and
+of its shape; the prompt and every head together within the seed frame's bound, which is far
+under 32 values at their own bound, so the page shows the total beside Seed; no change held. It sends the system prompt's latest saved version and each live
+entry's head, in the order first declared, as one held ask (`seed_state`, section 7.7), and keeps the answer's save point.
+**Its form names the prompt's version and the seed's digest the page read** (`POST
+/agents/{agent}/prepare/seed`, a plain form that also posts through htmx into the pane), so a
+seed is only of what the page showed. In the admin writes' order: the form (400); the session,
+the admission and any grant on the agent, none answered as an unknown agent with one refusal
+record naming `state seed`; then the seed the store holds now, each failing condition refused
+before any record with its sentence (`surfaces::prepare::seed_why`): no prompt saved, an entry
+with no value or not of its shape, or a frame past 262,144 bytes (422), a change held (409); a
+seed that is not the one the page showed is refused 409. The held ask then checks the grant
+carrying `seed`, the ceiling and the `seed` capability under its hold (section 2.13). **The
+answer's save point is kept by the ask's own task**, which the request cannot cut, beside the
+seed's record. admin's `prompt_refused` naming `entries` is said in Weaver Web's sentence.
+**A seed replaces all of the agent's state**, and the page says so beside Seed. **The seed's
+record** (`state_seed`, `state_seed_entry`, `state_seed_answer`) stands beside its first record
+as `prompt_install` does: the prompt's version, digest and length, and each entry sent with its
+versions, key, digest and length, in the order sent; the answer's save point in a row of its
+own. Never the prompt or a value. The seed's frame and its answer are WeaverAgent's widened
+seed, and Weaver Web builds them on its merged text alone.
+
+**Every table of the prepared state is append-only by trigger.** Each is new in `0068`, so no
+stored row is read under a new rule. The audit's targets gain three kinds, each by its row's
+identity: `state_entry` (`se-`), `state_draft` (`sd-`) and `state_held` (`sh-`); a seed's first
+record is its verb's, on the agent, as an install's is.
+
+```graph
+node: web-the-prepared-state-is-kept-in-weaver-web
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-prepared-state-is-kept-in-weaver-web
+```
+
+```graph
+node: web-a-state-value-is-the-write-grammars-in-the-boards-spelling
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-state-value-is-the-write-grammars-in-the-boards-spelling
+```
+
 ## 7. The seams
 
 ### 7.1 The gate
@@ -9832,25 +10031,26 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 5, and falls back below it.** Each control connection
-opens naming version 5 (the model's check, section 7.6). A service that speaks an
+**admin-con opens at version 6, and falls back below it.** Each control connection
+opens naming version 6 (the state's seed, section 7.7). A service that speaks an
 earlier version alone refuses `version_unknown`, naming the versions it speaks. admin-con
-then opens at the highest of them below 5 for the life of that service's start, which is
+then opens at the highest of them below 6 for the life of that service's start, which is
 the `instance` that connection opened under: a later connection that meets another
-`instance` asks 5 again, since the restarted service may speak it. A refusal naming no
-version below 5 stands as the refusal. At 4 admin-con asks the fifteen lines and leaves
-the `check` capability out of its hello; at 3 it asks the twelve and leaves `prompt` out
+`instance` asks 6 again, since the restarted service may speak it. A refusal naming no
+version below 6 stands as the refusal. At 5 admin-con leaves the `seed` capability out of
+its hello; at 4 it asks the fifteen lines and leaves
+the `check` capability out too; at 3 it asks the twelve and leaves `prompt` out
 too; at 2 it asks the ten and leaves `gate` out too; at 1 it asks the eight verbs alone
 and leaves `loop` out too (section 8), so the console reads the loop, gate-con's
-enrollment, the prompt or the model's check as "not here yet" on that agent, never as a
-failure. **A trace or log connection opens at 1**, which every service speaks and which
+enrollment, the prompt, the model's check or the state's seed as "not here yet" on that
+agent, never as a failure. **A trace or log connection opens at 1**, which every service speaks and which
 version 2 leaves unchanged, so neither waits on a refusal at a service of version 1 (the
 loop's carry, child 2).
 At version 2 the grants answer names ten lines, the eight and then `install-loop` and
 `read-loop`; at version 3 twelve, the ten and then `gate-request` and `gate-adopt`; at
 version 4 fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; at
-version 5 sixteen, the fifteen and then `check-model`; and the hello's ceiling carries
-every one the answer names. A ceiling of sixteen is the listener's bound exactly
+version 5 sixteen, the fifteen and then `check-model`; at version 6 the same sixteen, its
+one ask being `seed`'s; and the hello's ceiling carries every one the answer names. A ceiling of sixteen is the listener's bound exactly
 (`CEILING_BOUND`).
 
 **The bytes are carried, and checked at each end.**
@@ -10107,18 +10307,21 @@ section is checked again then.
 - **No log line carries the prompt's text.** The install's line names its digest.
 
 **The service's transcript is carried and pinned.** `tests/fixtures/service-transcript.ndjson`
-is WeaverAgent's kept transcript of its service, versions 1 to 5 (contract section 8.10),
-byte for byte at commit `59b9eb01`, the merge of WeaverAgent's #757: 98 lines, SHA-256
-`2855e7c7b054f0ff1dba6a537631bce20635cd9f02df197a650f4c62953ea980`. Its pin is a test.
+is WeaverAgent's kept transcript of its service, versions 1 to 6 (contract section 8.10),
+byte for byte at commit `8d4b9556`, the merge of WeaverAgent's #762: 114 lines, SHA-256
+`ac67cf57a8618c51aec7ad96d90c820f74bee65a98c5add02241d22804a5f02c`. Its pin is a test.
 Every connector line this repository's types can say is said byte for byte, the
 contract's deliberate refusals alone excepted; every service line parses to this
 repository's type for it; and admin-con's invoker, against a server that answers from
 the transcript alone, sends exactly the transcript's lines. The fake service
-(`link::fake_service`) speaks version 5 (section 7.6), as section 8.10 sets for a fake. The
+(`link::fake_service`) speaks version 6 (section 7.7), as section 8.10 sets for a fake. The
 transcript's version 5 lines are read as the model's check: its grant, a check passed, a
 mismatch and an unread base, each read by the check's own reading (section 6.2, step 3),
 the unread reason one of the contract's words, and the check asked at version 4 refused as
-an ask unknown. The Planner
+an ask unknown. Its version 6 lines are read as the state's seed: the `seed_state` line said
+byte for byte, its frame the one this server writes for the contract's example (162 bytes,
+the digest the line names), `state_seeded` read by the answer's own check, the refusal naming
+`entries` said in its sentence, and the seed asked at version 5 refused as an ask unknown. The Planner
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
@@ -10251,6 +10454,51 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-models-check-is-asked-at-version-5
+```
+
+### 7.7 The state's seed
+
+**admin-con carries the widened seed of section 8.14 of `weaver-admin-operator-contract`,
+version 6**, as WeaverAgent pull request 762 merged it on 2026-12-11 (WeaverAgent main
+`8d4b9556`), on the Planner's word of 2026-12-11 for the Prepare state stack's fifth child.
+The page's half is section 6.4's Seed.
+
+- **The frame** (`state_value::seed_frame_bytes`) is one JSON object, `prompt` then
+  `entries`, each entry `key` then `value`, compact, the prompt and each key spelled as a
+  value's string is and each value in its stored spelling (section 6.4). The contract's
+  example, its prompt and two entries, is 162 bytes of the digest the transcript's line names.
+- **It is checked as the contract has a connector check it, at both ends**
+  (`admin_service::check_seed`, over `state_value::seed_frame`): at most 262,144 bytes; the
+  two members in their order; at most 32 entries, each exactly `key` then `value`; each key
+  1 to 255 bytes and named once; each value of the write grammar, never `null`, at most
+  61,440 bytes in its compact spelling; and the prompt by the install's rule (section 7.5).
+  The server builds a seed (`link::state_seed::StateSeed`) and reads it back by this check
+  before any record, so a seed past the bound is said on the page and never sent. admin-con
+  checks the frame's digest and this rule again before a byte reaches the service, a frame
+  that fails answered `not_started` and never written.
+- **The ask is a verb ask by `seed`**, `{"seed_state":{"length":N,"sha256":...,
+  "principal":...}}` then the bytes, on a control connection opened at version 6, as
+  `install_prompt` is. A service of version 5 or before is sent none: admin-con answers
+  `not_started` naming the version it speaks.
+- **The answer is checked at the door**: at exit 0 `state_seeded`, naming the prompt's digest
+  and length sent, a save point, and each entry's key, digest and length in the order sent;
+  an answer naming anything else is refused as a defect. At exit 1 admin's refusal is carried
+  as admin wrote it, `prompt_refused` naming `entries` among them.
+- **The record** beside the ask's first is the seed's (`state_seed`, `state_seed_entry`;
+  section 6.4): the prompt's version, digest and length and each entry's versions, key,
+  digest and length, written before the frame; the answer's save point in
+  `state_seed_answer`. Never the prompt or a value.
+- **The frame is a `seed_state` frame**, taken only by a connector that stated the `seed`
+  capability (section 8), its bytes in base64 within the link's 4 MiB line.
+
+```graph
+node: web-the-state-is-seeded-at-version-6
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-state-is-seeded-at-version-6
 ```
 
 ## 8. Placement and the link
@@ -10574,7 +10822,9 @@ models place, and states it only where that place stands, the hello's
 `restore_named` frames of section 7.5, and states it only where its service
 opened at version 4. The sixth is `check`: the connector takes a `verb` frame
 naming `check-model` as the model's check of section 7.6, and states it only
-where its service opened at version 5. The server holds
+where its service opened at version 5. The seventh is `seed`: the connector
+takes the `seed_state` frame of section 7.7, and states it only where its
+service opened at version 6. The server holds
 the answers with the live connection, fixed for its life, as it holds the
 ceiling.
 
@@ -12825,7 +13075,12 @@ answers `{"found": true, "value": v}` with the newest value written under its ke
 `{"found": false}`, so a wire's test reads back in a later pass what an earlier one wrote,
 the contract's keyed read across passes (the Planner's answer of 2026-12-04). A test may
 give a write's answer as `false`, which keeps nothing, and a read's answer, which is sent
-as it is, `null` among them. Each is pinned by its SHA-256 in a constant, and the runner refuses to
+as it is, `null` among them. **A pass may start with the prepared state preloaded**
+(section 6.4, Prepare state child 4): `run_pass(..., state={key: value})` writes each value
+into that dict before the pass, as the board writes a value and from a copy, so the test's
+own dict is left as it was, as a seeded agent starts with its seed; a key not text is
+refused. The app prompts say so, with what `state/` holds and how `proposed-state.json` is
+written. Each is pinned by its SHA-256 in a constant, and the runner refuses to
 start where either is not its pin. A wire's test imports the wire, `fake_harness` and
 through it `weaver_board`. **Beside them, and not in the binary, the frames file**
 `tests/fixtures/loop-frames.json`: the loop seam's frames, valid and broken, which
@@ -13096,12 +13351,12 @@ a local address, through the same seam that sets the API's base.
 | Confirm writes the tuple only once its transfer's end is landed `done`, answers at once, refuses a link down, a transfer not offered and a post while one runs with no record, and leaves a failed or stale transfer's setup open (section 6.2, steps 1 to 5) | perturbation in `src/confirm_transfer_tests.rs`, over a stand-in for the listener's transfer: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, the transfer held, the post answers 303 to Confirm with the setup open, no tuple and no outcome, the pane drawing each file's bar and re-fetching it with no form, a second post refused with no ask and no record; released `done`, the tuple and an `ok` outcome, and the fragment's `HX-Redirect` straight to the agent's Loop page: write the tuple without waiting for the end, check no running transfer before the post's record, send no redirect, or send it to the build page, and it fails; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`: a failed file writes no tuple, a `failed` outcome, the page naming the reason with "Confirm again" and no re-fetch, and Confirm again writes the tuple; write the tuple on any landed state, and it fails; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`: refused 503 and 409 naming `admin-con setup pull`, no record, no ask, no row; drop the offer's check, and a record is written; `a_version_moved_during_the_transfer_writes_no_tuple` (each measured 2026-11-29); `a_version_moved_during_the_transfer_writes_no_tuple` and `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not` also read the fragment, which names the refusal, answers 286 and links to the Confirm page, whose form stands; record no refusal on the row, and both fail; `a_stale_page_asks_no_transfer`: a post naming a version the setup no longer holds is refused 409 with no record, no ask and no row; check the version only at the tuple's write, and the transfer is asked (each measured 2026-11-30) |
 | Confirm's tuple write after the transfer re-checks the poster's live admin grant and that they are enabled, not their session (section 6.2, the election of 2026-11-29) | perturbation in `src/confirm_transfer_tests.rs`, `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not`: the poster's session closed while the transfer runs, its end writes the tuple; a second admin's grant withdrawn while theirs runs, its end writes none and its outcome is `failed`; check the session as before, and the first tuple is not written (measured 2026-11-29) |
 | the person whose Confirm writes the tuple holds `operator` on the paired agent from that commit, audited as a grant, never twice, and a refused tuple grants nothing (section 6.2, the operator's ruling of 2026-12-02) | perturbation in `src/confirm_transfer_tests.rs`: `the_person_who_confirms_opens_the_loop_page_the_build_page_links`, over the rig's real listener with the reading surface beside the setup pages, an admin holding no grant on the agent confirms, follows the Build page's link and the loop page answers 200 naming `operator`, the grant authored by them and one `grant add` by the person whose outcome is `ok`; write no grant at Confirm, and the loop page answers 404; `a_grant_held_is_not_granted_again`: a live `operator` grant held before Confirm stays the one, with no `grant add`; drop the check for it, and the tuple is not written; `a_refused_tuple_grants_nothing`: a version moved during the transfer leaves no grant and no `grant add`; write the grant in a transaction of its own before the tuple's, and the grant stands (each measured 2026-12-02) |
-| an admin holding no role on the paired agent is not sent to the Loop page: once a check passed, the check's fragment sends them to the build page, the build page links no loop page for them, and the rail's Loop step leads them to the build page (sections 6.2, 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_admin_holding_no_role_is_not_sent_to_the_loop_page`: send every admin to the Loop page, and the second admin's redirect is a page that answers 404 (measured 2026-12-04, and again on 2026-12-10, when the redirect moved from the transfer's fragment to the check's) |
+| an admin holding no role on the paired agent is not sent to its pages: once a check passed, the check's fragment sends them to the setup's Prepare state step, neither that step nor the build page links the agent's pages for them, and the rail's Prepare state and Loop steps lead them to the setup's steps (sections 6.2, 6.3, 6.4) | perturbation in `src/confirm_transfer_tests.rs`, `an_admin_holding_no_role_is_not_sent_to_the_agents_pages`: send every admin to the agent's page, and the second admin's redirect is a page that answers 404 (measured 2026-12-04; again on 2026-12-10, when the redirect moved from the transfer's fragment to the check's; and on 2026-12-11, when it moved to Prepare state) |
 | a kept device that a later report lacks is named on the placement page, status fail, and refused at Confirm, naming the ordinal | perturbation end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the check, and Confirm stands after a report carrying one card with card 1 kept (measured); on the placement page, perturbation in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the note, and card 1 kept and lacking goes unnamed (each measured) |
 | a base outside the closed list is refused at Confirm, naming its file type and the list | perturbations in `src/setup_place_tests.rs`, `a_base_outside_the_closed_list_is_refused_at_confirm`, against the fake and a decoder whose header names Q4_K_M (15): admit every file type at the member, and the confirm page draws the Q4_K_M base read, with no refusal; in `src/hugging_face/base_identity.rs`, `the_file_type_is_part_ones_and_a_header_naming_none_is_refused`: read the listing's first file rather than part 1, and the split reads part 2's type; in `src/store/tuple.rs`, `the_closed_list_is_three_by_number_and_word`: map `q8_0` to 8, and its row is red (each measured 2026-12-10). The type is read from the verified pull's own header and kept, or kept refused with its reason (section 6.2, the operator's ruling of 2026-12-10, Q3) |
 | the laying carries the decoder's SHA-256 and its file type, one part's digest a string and a split's a list in split order | perturbations in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none`: send no `file_type`, and the described laying's is absent; in `src/store/tuple.rs`, `one_parts_digest_is_a_string_and_a_splits_a_list`: send a list always, and the one part's row is red (each measured 2026-12-10; section 8.3, WeaverAgent #750's serving decode binding) |
 | a tuple confirmed before the precision was declared stays as it is, its laying carrying no file type and its page saying so, and every tuple written from migration 0065 names one of the list | perturbation in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none`, on a row whose file type is cleared as 0065 leaves an older one: draw it as any unread member, and its page holds "Not read" and Blocked (measured 2026-12-10); at the schema, in `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, a copy with no file type, one outside the list and an update of the type are each refused (section 6.2, CLAUDE.md rule B, the operator's ruling of 2026-12-10, Q4) |
-| Check the model follows Confirm in Confirm's own pane: its post answers at once, the pane draws the check running with no form and polls, a second post while it runs is refused with nothing asked, and once it passes the fragment leads to the agent's Loop page (section 6.2, steps 1 to 4; the operator's ruling of 2026-12-10, Q2) | perturbations in `src/confirm_check_tests.rs`, `check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page`: take no place for the tuple, and the second post is asked; keep no row, and no check is kept (each measured 2026-12-10) |
+| Check the model follows Confirm in Confirm's own pane: its post answers at once, the pane draws the check running with no form and polls, a second post while it runs is refused with nothing asked, and once it passes the fragment leads to the agent's Prepare state page (sections 6.2, steps 1 to 4, and 6.4; the operator's rulings of 2026-12-10, Q2 and the path) | perturbations in `src/confirm_check_tests.rs`, `check_the_model_follows_confirm_and_once_passed_leads_to_prepare_state`: take no place for the tuple, and the second post is asked; keep no row, and no check is kept (each measured 2026-12-10) |
 | each model's check is kept against the tuple, one row of its kind per outcome, the latest standing, and one that did not pass is named with Check the model again; admin-con's own refusals are refusals, its `fault` a fault and an answer that never came unknown; a superseded setup's pane names the later setup's Confirm page and leads nowhere, its own check passed or not (section 6.2, steps 1, 3 and 4) | perturbation in `src/confirm_check_tests.rs`, `each_check_is_kept_and_one_not_passed_is_named_and_offered_again`: read admin-con's `busy` as a fault, and its row's kind is `fault`; redirect a passed check before its supersession is read, and the superseded setup's passed pane answers an `HX-Redirect`; draw the way on for a superseded pass, and the pane links to the Loop page (each measured 2026-12-10) |
 | a model's check not passed says the contract's words in plain words: each of `model_unread`'s twelve reasons with what it means, a word outside the list said as it came and marked, and a mismatch's found value as section 8.13 writes it, the digest counts at a digest of the wrong shape (section 6.2, step 4) | perturbations measured 2026-12-11: in `src/store/model_check.rs`, `each_reason_and_found_value_is_said_as_the_contract_writes_it`: drop `ambiguous` from the list, and its word is said as outside it; in both tests: say digits alone as a GGUF's file type only, though a safetensors `dtype` may be digits, and the found value's words are wrong; in the first: change one meaning in the list, and its meaning, pinned as the contract writes it, is missing; label every value not digits as the safetensors dtypes, and `hello!` is labelled; in `src/confirm_check_tests.rs`, `each_check_is_kept_and_one_not_passed_is_named_and_offered_again`: draw the reason as it came, and `header-bound`'s plain words are missing; never read a digest mismatch as counts, and `1 digests` is missing |
 | an agent's `load` is refused before any frame while its latest tuple has no `model_checked` as its latest check, one refusal record, and an agent whose row records a load at any time, or that has no confirmed tuple, is not held; the row records its first load from a gate-admitted `load` answered at exit 0, its outcome's write tried again, an admission's tries kept inside its deadline, and never from a load state, so a console load after this change's install is held, an agent standing loaded at the install is not; the check goes only to a connection that stated `check`; an unedited `operator` gains `check-model` and an edited one is left (section 6.2; sections 2.13, 7.6 and 8; rule B) | perturbations in `src/confirm_check_tests.rs`, `a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held`: read the gate on no verb, and the first `load` is sent to the connection and waits past the test's bound on an answer; record a first load from a load state, and the console's load standing at the reconnect lets the first `load` through; `the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled`: drop the trigger's keep, and a write clearing the first load clears it; drop the audit's half of the backfill, and the row loaded once is held; record a first load from a load state, and the `idle` row records one; `a_check_goes_only_to_a_connection_that_stated_check`: drop the capability's check, and the unstated connection is asked the check; in `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened; in `src/link/server_asks_tests.rs`, `an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadline`: pause after every failed try, and the admission closes `admission_incomplete` (each measured 2026-12-10) |
@@ -13234,11 +13489,21 @@ a local address, through the same seam that sets the API's base.
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
 | the model's check is asked of a service at version 5 alone, by `check-model` among sixteen granted lines, each answer carried as admin wrote it, a version 4 service sent none, the service's refusals before a start and a fault a verb's, and the check bounded by its own `check_bound_secs`, 7200 unless set and at most 86400 (section 7.6) | perturbations in `src/link/service_check_tests.rs`, against the fake service: `version_5_names_sixteen_lines`: leave `CHECK_LINES` out of `admin_service::lines`, and version 5 names fifteen; `the_models_check_is_carried_as_admin_answered`: send the check as a plain `verb` ask naming `check-model`, and the service refuses it `verb_unknown`, not one of the eight; `a_version_4_service_is_sent_no_check`: drop `Sent::needs`'s arm for the check, and its line reaches the version 4 service, which refuses it `ask_unknown`; `the_checks_refusals_and_fault_are_a_verbs`: answer every refusal of the check as `unknown`, and the `not_granted` is read `unknown`; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_asks_the_models_check_at_version_5_under_its_own_bound`: take the verb's bound for every ask, and the check is answered `unknown`; in `src/link/admin_con.rs`, `bound_tests`: `the_check_takes_its_own_bound`: answer the verb's bound for the check, and its row is red; `the_checks_bound_is_one_second_to_a_day`: drop the check against `CHECK_BOUND_MAX`, and a bound of a day and a second is taken (each measured 2026-12-10) |
-| the service's transcript is WeaverAgent's byte for byte at commit `59b9eb01`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, and admin-con's invoker sends exactly the transcript's lines (section 7.5) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05); `every_service_line_parses`: read `model_unread` under another kind, and the transcript's unread base reads as a refusal (measured 2026-12-11). The Planner compares the figure against WeaverAgent's tree at each push word |
+| the service's transcript is WeaverAgent's byte for byte at commit `8d4b9556`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, and admin-con's invoker sends exactly the transcript's lines (section 7.5) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05); `every_service_line_parses`: read `model_unread` under another kind, and the transcript's unread base reads as a refusal (measured 2026-12-11). The Planner compares the figure against WeaverAgent's tree at each push word |
 | a person's seed, read of the prompt, listing of the save points and named restore each go through the held ask, only where the person's grants, the connection's ceiling and its `prompt` capability carry the act's line, a plain `restore` needing no `prompt`; each has its first record before its frame and its outcome at its answer, a seed its digest and length beside the first and never its text, a named restore its save point; every answer is checked at the door against what was sent and section 8.12's shapes; the role vocabulary admits the three lines and the seeded roles carry them as the contract's grants split, an edited role left; the agent page's plain forms never offer or take them (section 7.5, 2.13) | perturbations in `src/link/prompt_asks_tests.rs`: `a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `prompt` capability's check in `connection_check`, and the seed is sent; let a named restore need no `prompt`, and it is sent; let a seed's grant be `read-prompt`'s, and the observer's seed is sent; `a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone`: write no record beside a seed's first, and the record is missing; `a_named_restore_reaches_admin_con_and_its_record_names_the_save_point`: write no record beside a named restore's first, and the record is missing; `an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door`: take a seed's answer unchecked, drop the kept prompt's digest check at the door, or drop the ordinals' order, and each such answer is taken; `a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines`: audit a read's refusal as what it found, and it is recorded `ok`; `the_two_records_hold_their_shapes_and_are_append_only`: drop the save point's control character check from migration `0051`, and a save point holding U+0085 is written; `what_the_server_asks_and_reads_is_judged_when_it_is_made`: print the kept text in `PromptBack`'s `Debug`, and the marker is found; in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left`: drop the observer's statement, give the observer `seed`, drop the observer's containment, or drop the operator's cover, and each is named; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the prompt's lines, and `seed` is offered (each measured 2026-12-05) |
-| the Loop page's System prompt box reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt sends the latest saved version, an install naming an older version refused stale before any ask, none offered with no version saved, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence; the box says which saved version the agent holds, matched only up to the latest version it read, and whether the latest is installed; Install prompt's own form names the version it sends; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box takes text and saves it, Install prompt disabled with its line, and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; offer Save by the connection's version, and an older agent's Save reads the version's reason (measured 2026-12-09); `the_box_says_which_saved_version_the_agent_holds`: say the latest installed whatever digest the agent holds, and version 1 held reads as the latest installed; map the agent's digest to no saved version, and "saved version 2" is not found (each measured 2026-12-09); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; offer Install prompt with no version saved (measured 2026-12-09), and it is offered; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05 unless dated); `install_prompt_sends_the_latest_saved_version`: drop the check of the version the form read, and the stale install is asked; say the agent's holding by its digest alone, and "saved version 1" is not found; count a refused seed as installed from here, and the refused install is what was last installed; drop Install prompt's version field from its form, and the form names no version (each measured 2026-12-09); `the_held_digest_is_matched_up_to_the_latest_read`: match the digest against every saved version, at the surface or in the store, and version 2 is named beside a latest of 1 (measured 2026-12-09); `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |
+| the System prompt box, on the Prepare state page since 2026-12-10, reads back the prompt in its four answers and lists the save points newest last, the last marked as what the next load restores, a loadable row with its radio and one that is not with its reason in its place; Install prompt sends the latest saved version, an install naming an older version refused stale before any ask, none offered with no version saved, a prompt the rule refuses never asked or recorded, admin's `prompt_refused` naming `frame` said in the Planner's sentence; the box says which saved version the agent holds, matched only up to the latest version it read, and whether the latest is installed; Install prompt's own form names the version it sends; Restore names a save point of its shape alone; each verb is offered or disabled with its first failing condition in one short line; htmx is answered the box alone; on a service before version 4 the box takes text and saves it, Install prompt disabled with its line, and its line and the list's in plain words (section 6.3, 7.5) | in `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: test the agent's state before the grant, and an observer on a running agent reads the state's reason; let an install ignore the transition, and it is offered in one; offer Save by the connection's version, and an older agent's Save reads the version's reason (measured 2026-12-09); `the_box_says_which_saved_version_the_agent_holds`: say the latest installed whatever digest the agent holds, and version 1 held reads as the latest installed; map the agent's digest to no saved version, and "saved version 2" is not found (each measured 2026-12-09); in `src/prompt_box_tests.rs`, `each_verb_is_offered_or_disabled_with_its_first_reason`: draw Install prompt offered whatever its reason, and the observer's page carries an enabled button; let Restore ignore the agent's state, and the running agent's page names one reason; `the_box_reads_back_its_four_answers_and_lists_the_save_points`: draw a row's radio whatever its reason, and the latest carries one; drop the last row's mark, and it is not found; answer htmx the whole page, and the fragment opens with the page; offer Install prompt with no version saved (measured 2026-12-09), and it is offered; `restore_names_a_loadable_save_point`: take any save point at the form, and the empty name is asked (each measured 2026-12-05 unless dated); `install_prompt_sends_the_latest_saved_version`: drop the check of the version the form read, and the stale install is asked; say the agent's holding by its digest alone, and "saved version 1" is not found; count a refused seed as installed from here, and the refused install is what was last installed; drop Install prompt's version field from its form, and the form names no version (each measured 2026-12-09); `the_held_digest_is_matched_up_to_the_latest_read`: match the digest against every saved version, at the surface or in the store, and version 2 is named beside a latest of 1 (measured 2026-12-09); `each_verb_is_offered_or_disabled_with_its_first_reason`: say the box's line on the list too, and the older service's page names the prompt twice and the save points never (the operator's walk of 2026-12-08) |
 | the System prompt box saves its text in Weaver Web: each save the agent's next version, with its person, time, digest and length, append-only by trigger and audited, a first record before it and an outcome after, in the order parse, gate, resolve, audited write; a save over an older version than the newest refused stale and one of the newest's text refused unchanged, each keeping the typed text with the base it was sent with, so a second Save of the redrawn form is refused stale again and only a fresh read of the box advances the base; a refusal answered at its status with its typed text though the box's redraw is slow, the redraw read after the bounded step returns, each of its store parts under a bound of its own; the text checked by the agent's rule before any record; who may save is a person whose live grant carries `seed`, rechecked inside the write; with no version saved the box holds the shipped default, marked as not saved; the note to Claude Code names the latest saved version by its version and digest and never its text (section 6.3, 7.5, 2.16) | in `src/store/system_prompt_tests.rs`, `the_shipped_default_is_the_briefs_text`: keep the file's last line break, and the text ends in one; `a_save_lands_as_the_next_version_and_an_edit_is_a_new_one`: drop the version's check, and the stale save lands; drop the unchanged check, and the same text lands again; `a_save_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's save lands; `the_saved_versions_are_append_only`: drop the row trigger, and the update changes the text; in `src/prompt_box_tests.rs`, `save_checks_the_text_and_keeps_a_refused_one`: let the text past its check, and the control character leaves a first record; keep no typed text on a stale save, and the box holds the saved text; `the_prompts_text_is_checked_before_any_record`: the same, and the empty prompt leaves a refusal record; `save_takes_text_on_an_agent_whose_admin_is_older`: offer Save by the connection's version, and the older agent's box is read only; drop the surface's check for `seed`, and the observer's post is refused by the store's recheck rather than with its own line; `a_refused_save_keeps_its_base_until_the_box_is_read_again`: draw the latest version as Save's base on a refused save, or put Install prompt's version in Save's field, and the redrawn form carries base 2; keep another base than the one sent with a text the rule refuses, and its redrawn base is not 1; `a_refused_save_answers_its_refusal_though_its_redraw_is_slow` (the read's answer held past the deadline step four placed): read the box again inside a bounded step, and the stale save answers 503; `a_save_answers_though_the_box_is_not_read_again_in_time`: bound no store part of the redraw, and the stale save waits out the stalled saved-version read; in `src/claude_context_tests.rs`, `the_note_names_the_saved_system_prompt`: write the default's line whatever is saved, and version 2 is not found (each measured 2026-12-09) |
+| an agent's prepared state is kept in Weaver Web: an entry declared, revised and retired as versions, its key the same in each, at most one live per key and at most 32 live, under the agent's state lock; a person's draft landing over the head it was made over, kept in the board's spelling with its digest and length, a save over a moved head answering the head now, an unchanged value and one not of the entry's shape refused, a retired entry taking none; Claude Code's write landing over the head it read, the turn's own with no first record, and held otherwise, a held change confirmed over the head standing or discarded, never acted on twice; every write re-checking the grant carrying `seed` inside its transaction, audited with a first record and an outcome, no value in any record; a seed's record holding versions, digests and lengths alone; every table append-only by trigger and holding its own rules (section 6.4) | in `src/store/state_tests.rs`, `an_entry_is_declared_revised_and_retired_as_versions`: drop the key's check, and the second `verbs` is declared; drop the version's check, and the revision over version 1 is answered unchanged, not stale; read the list by newest version's time, and the revised entry moves to the end; `at_most_32_entries_are_live`: count every version rather than the live entries, and the first retire-then-declare is refused; `a_draft_lands_over_its_head_and_a_moved_head_answers_it`: drop the head's check, and the save over version 1 lands as version 3; drop the shape's check, and the number lands on the text entry; `each_write_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's declaring lands; `claude_codes_write_lands_over_its_head_and_is_held_otherwise`: land a write whatever head it was made over, and the second write is version 2, not held; drop the confirm's head check, and the confirm over version 0 lands; `a_seeds_record_holds_digests_alone_and_the_tables_are_append_only`: drop the drafts' row trigger, and their update is taken; `the_tables_hold_their_own_rules`: drop the person's-record check, and the draft with no first record is taken (each measured 2026-12-10) |
+| a state value is the loop contract's write grammar in the board's own spelling: null never whole, no fraction, exponent or -0, integers from -2^63 to 2^64 - 1, nesting at most 64, at most 61,440 bytes spelled; object members in the order written, a key named twice refused, a lone surrogate refused; the spelling byte for byte the board fixture's `encode` (section 6.4) | in `src/state_value.rs`, `a_value_is_spelled_as_the_board_writes_it`: spell the value again through `serde_json::Value`, whose map sorts its keys, and the first value is spelled with `a` before `b`; `the_spelling_is_the_boards_encode`: spell `/` as `\/`, and the first value's spelling differs from the board's; `a_value_the_grammar_refuses_is_refused`: let -0 through, and it is spelled (each measured 2026-12-10) |
+| the Prepare state page carries the system prompt box, the declared entries and Seed for every grant holder, its forms for a grant carrying `seed` alone; declaring, revising and retiring answer in the entries' box, each refused before any record where its form or a field does not fit, with one refusal record where the grant lacks `seed`, a refusal after the record answering that record failed and keeping what was typed with the version read; Declare disabled while 32 entries are live; a head not of its entry's shape marked (section 6.4) | perturbations in `src/prepare_tests.rs`, each measured 2026-12-11: `the_page_carries_three_panes_for_every_grant_holder`, offer the forms whatever the grant, and the observer's page carries the declare form; `declaring_revising_and_retiring_answer_in_the_box`, keep the head's version in a stale revision's form, and the form no longer carries the version read, and leave a refused declaration's record unanswered, and its first record stands alone; `a_write_whose_fields_do_not_fit_is_refused_before_any_record`, leave the sentence to the store's check, and a sentence on two lines answers 500; `the_grant_carrying_seed_is_checked_with_one_refusal_record`, check any grant, and the observer's declaration writes a first record and is refused as an ended authority; `the_agent_full_offers_no_declare`, offer Declare whatever the count, and the full page offers it; `a_head_not_of_its_shape_is_marked`, mark no head, and the revised entry's box carries no mark |
+| an entry's value is saved from its box, typed, pasted or read from a file by the page's module, over the head the box read: it shows indented with its members in the order written and its versions newest first; a form or value the grammar refuses, or a value not of its entry's shape, is refused before any record and kept; a save over a moved head answers the difference against the head standing and lands only by Confirm over that head; a value the same as the head's is refused with its record answered failed; the grant carrying `seed` is checked with one refusal record naming the draft (section 6.4) | perturbations measured 2026-12-11: in `src/prepare_tests.rs`, `a_value_saved_lands_as_versions_and_shows_in_its_box`: read the value form at the version before the head, and the box after the first save carries read 0; `a_save_over_a_moved_head_answers_the_difference_and_lands_by_confirm`: confirm over the version the box first read, and Confirm carries read 0; compare the head with itself, and the difference holds no line; `a_value_that_does_not_fit_is_refused_before_any_record`: leave the shape to the store, and a value not of its shape answers 409 after a record; take any grant for the save, and the observer's save writes a first record and is refused as an ended authority; in `src/state_value.rs`, `a_spelling_indented_keeps_its_order_and_its_strings`: read no string as a string, and a comma and braces inside one break its line |
+| a change Claude Code made over a head it did not read stands in its entry's box for every reader, with its turn, the version it read, the head then and the difference against the head now, and lands only by a Confirm over that head, as the next version, source `claude`, naming its turn; Discard sets it aside; a change acted on or of a retired entry answers as unknown with no record; each act has its first record, and a grant not carrying `seed` is refused with one | `src/prepare_tests.rs`, `a_change_claude_code_made_over_another_head_is_held_and_lands_by_confirm`: draw the change's Confirm over the head Claude Code read rather than the head now, and the moved Confirm's box offers version 1 again; resolve a held change without its entry, and the retired entry's change writes a first record and answers 409 (each measured 2026-12-11) |
+| Claude Code's `proposed-state.json` is read back at its turn's end only as its run listed it: an item made over its head lands as the next version, source `claude`, naming its turn and the person whose turn it was; one made over another head is held; a value the grammar refuses, an entry not live and a value not of its shape land nothing; a file not of its shape or read otherwise than listed is refused whole; what became of each file is one row, said on the page in Weaver Web's sentences, never quoting the file | `src/prepare_tests.rs`, `claude_codes_state_file_lands_holds_and_says_what_landed_nothing`: land every item whatever head it was made over, and turn 3's item lands as version 3 rather than held; take a file read otherwise than listed, and turn 4's item lands; `src/store/state_proposal.rs`, `a_file_not_of_its_shape_is_refused_whole_and_each_value_on_its_own`: take an entry named twice, and the file naming it twice parses; refuse the file for one value the grammar refuses, and the file of the shape is refused (each measured 2026-12-11) |
+| each turn's agent's prepared state is laid before its send by `lay_state` asks that each name every live entry and carry the files that fit under the line bound; each ask stands on its own, a retired entry's file removed at the first, and a laying refused refuses the turn | `src/claude/laying.rs`, `a_laying_splits_under_the_bound_each_ask_naming_every_live_entry`: name in each ask only the entries it carries, and the second ask's live set misses the first's; `src/claude_tests.rs`, `the_prepared_state_is_laid_by_asks_that_each_name_every_live_entry`: keep every file whatever `live` names, and the retired entry's file stands; remove what the ask does not carry rather than what `live` does not name, and the second ask removes the first's files; `src/prepare_tests.rs`, `a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send`: send the turn whatever the laying answered, and the refused laying's turn is sent (each measured 2026-12-11) |
+| each turn's note to Claude Code carries the agent's prepared state, before the loop's line so the tail's cut reaches it late, with no value; the fake harness may start a pass with the prepared state preloaded | `src/prepare_tests.rs`, `the_turns_note_carries_the_prepared_state_early_and_no_value`: write the prepared state after the selection's line, at the note's tail, and it stands after the loop's; `src/wire_test_tests.rs`, `a_pass_starts_with_the_prepared_state_preloaded`: preload nothing (the pin moved with it), and the read finds neither head (each measured 2026-12-11) |
+| Prepare state stands on the setup's rail between Confirm and the Loop, opening the agent's Prepare state page where the person may open it and the setup's step otherwise, and a passed check of the model leads there (sections 6.2, 6.4) | perturbation in `src/confirm_transfer_tests.rs`, `the_loop_tab_opens_the_agents_loop_page_in_its_grid`: put Prepare state after the Loop, and the Prepare state page's rail is out of order (measured 2026-12-11); and the row of an admin holding no role on the paired agent |
 | each of the System prompt box's writes answers in the box where htmx posted it, at 200 with its outcome above it, a refusal by its words alone drawn as the box with the words above and a refused Save's text kept as typed, a plain post keeping its own status | perturbation in `src/prompt_box_tests.rs`, `each_write_answers_in_the_box_where_htmx_posted_it`: answer htmx at the write's own status, and the unchanged save comes back 422, which the page's htmx does not swap; answer a bare refusal by its words alone, and the observer's typed text is lost; drop Save's `hx-post`, and its form is not the box's (each measured 2026-12-10) |
+| Seed on the Prepare state page sends the system prompt's latest saved version and every live entry's head, in the order first declared, as section 8.14's frame through admin-con's `seed_state` at version 6, a verb ask by `seed` with no new grant line: offered only where the grant carrying `seed`, a connected admin-con stating `seed`, the ceiling, a load state read and unloaded and no transition hold, each refusal its first failing condition in one short line; refused before any record or frame with no prompt saved, an entry valueless or not of its shape (422), a change held for a confirm (409), or the frame past 262,144 bytes, said beside the disabled button (422); refused stale (409) where the prompt's version or the frame's digest is not the page's; the frame checked again by admin-con's intake and its invoker before a byte reaches the service, and never sent to a service below version 6 or by a connection that did not state `seed`; the record keeps the prompt's version, digest and length and each entry's versions, key, digest and length in order, and the answer's save point, never a value; admin's `state_seeded` is checked at the door against what was sent, entries in order, and admin's refusal naming `entries` is said in Weaver Web's sentence (sections 6.4, 7.2, 7.7) | perturbations, each measured 2026-12-11: in `src/state_value.rs`, `a_seeds_frame_is_written_and_read_as_the_contract_writes_it`: write a space after a value's colon, and the frame is not the contract's 162 bytes; in `src/link/state_seed.rs`, `a_seed_is_the_contracts_frame_and_names_each_entry`: keep each entry's digest over the frame, and the entries' digests are not the transcript's; `a_seed_that_cannot_be_sent_is_refused_when_it_is_made`: drop the frame's bound in `StateSeed::new`, and the five values are read back refused rather than past the bound; in `src/link/service_seed_tests.rs`, against the fake service: `version_6_names_version_5s_sixteen_lines`: open at 5, and the version pin fails; `the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it`: send the seed as an `install_prompt`, and the service answers `prompt_seeded` over the whole frame; `a_seed_is_checked_before_a_byte_is_sent`: drop the frame's check in `seed_state`, and the null value reaches the service; `a_version_5_service_is_sent_no_seed`: drop `Sent::needs`'s arm for the seed, and its line reaches the version 5 service, which refuses it `ask_malformed`; in `src/link/admin_con_tests.rs`, `admin_con_carries_the_states_seed_at_version_6`: drop the frame's rule at admin-con's intake, and the null value reaches the invoker, refused by its own check rather than as a malformed frame; in `src/prepare_seed_tests.rs`: `seeds_offer_is_its_first_failing_condition`: offer Seed on a connection that did not state `seed`, and the version 5 row is offered; `seed_sends_the_prompt_and_every_head_and_keeps_the_save_point`: drop the digest's comparison, and the stale post is asked of admin-con; keep no save point in the seed's task, and the answer's row is missing; compare the answer's entries as a set at the door, and the swapped answer is taken; `a_seed_past_the_frames_bound_is_refused_before_it_is_sent`: drop the frame's bound in `StateSeed::new`, and the page says the frame is refused rather than past the bound; `a_seed_goes_only_to_a_connection_that_stated_seed`: drop the `seed` capability's check in `connection_check`, and the seed is asked of the version 5 connection; in `src/prepare_tests.rs`, `seed_is_refused_while_a_change_is_held`: drop the held change's check in `prepared`, and the post is refused as stale instead |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |

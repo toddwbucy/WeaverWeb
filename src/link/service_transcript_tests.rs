@@ -2,17 +2,19 @@
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 5, carried byte for byte from
-//! its commit `59b9eb01`, the merge of `toddwbucy/WeaverAgent#757`, and pinned
+//! own transcript of its service, versions 1 to 6, carried byte for byte from
+//! its commit `8d4b9556`, the merge of `toddwbucy/WeaverAgent#762`, and pinned
 //! here by SHA-256. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this
 //! repository's types can say is said byte for byte; every line the service
 //! sends parses to this repository's type for it, version 5's answers to the
-//! model's check read as the check's outcomes; and admin-con's own invoker,
-//! asking version 4's three reads and a restore of a server that answers
-//! from the transcript alone, sends exactly the transcript's lines.
+//! model's check read as the check's outcomes and version 6's to the seed as
+//! the seed's; and admin-con's own invoker, asking the model's check, the
+//! state's seed, version 4's three reads and a restore of a server that
+//! answers from the transcript alone, sends exactly the transcript's lines
+//! and the seed's frame of the digest its line names.
 
 use super::admin_con::Invoker;
 use super::admin_service::{
@@ -22,7 +24,7 @@ use super::frames::{Principal, VerbFault};
 use super::service_invoker::{PromptRead, ServiceInvoker};
 use super::tests::SOON;
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 
 /// The transcript, as carried.
@@ -31,17 +33,20 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "2855e7c7b054f0ff1dba6a537631bce20635cd9f02df197a650f4c62953ea980";
+    "ac67cf57a8618c51aec7ad96d90c820f74bee65a98c5add02241d22804a5f02c";
 
 /// The connector's lines the contract writes to be refused, which no type
 /// of this repository can say: a purpose it does not have, an ask it does
-/// not have, and an ask naming `length` that frames no bytes.
-const UNSAYABLE: [&str; 5] = [
+/// not have, an ask naming `length` that frames no bytes, and a seed
+/// naming no frame.
+const UNSAYABLE: [&str; 7] = [
     "opening refused: purpose",
     "ask unknown",
     "length outside install_loop",
     "length outside install_loop and gate_adopt",
     "length outside the three framed asks",
+    "length outside the four framed asks",
+    "seed state at version 5",
 ];
 
 /// One line of the transcript.
@@ -61,7 +66,7 @@ fn said() -> Vec<Said> {
         .collect()
 }
 
-/// **The transcript is its pin**, 98 lines, each from the connector or the
+/// **The transcript is its pin**, 114 lines, each from the connector or the
 /// service.
 ///
 /// Perturbation (measured 2026-12-05): one byte of the fixture changed, and
@@ -70,7 +75,7 @@ fn said() -> Vec<Said> {
 fn the_transcript_is_its_pin() {
     assert_eq!(admin_service::sha256_hex(TRANSCRIPT), TRANSCRIPT_SHA256);
     let said = said();
-    assert_eq!(said.len(), 98);
+    assert_eq!(said.len(), 114);
     assert!(
         said.iter()
             .all(|s| s.from == "connector" || s.from == "service")
@@ -81,9 +86,9 @@ fn the_transcript_is_its_pin() {
 /// byte**: parsed to the opening's type or to an ask and written again by
 /// the one writer the connector uses, it is the transcript's line; the lines
 /// no type can say are exactly the contract's deliberate refusals. So the
-/// member order, the names and the nesting of every ask of versions 1 to 5,
-/// `install_prompt`, `prompt`, `save_points`, `restore_named` and
-/// `check_model` among them, are the service's.
+/// member order, the names and the nesting of every ask of versions 1 to 6,
+/// `install_prompt`, `prompt`, `save_points`, `restore_named`,
+/// `check_model` and `seed_state` among them, are the service's.
 ///
 /// Perturbation (measured 2026-12-05): order `restore_named`'s members
 /// principal first, and its line is named.
@@ -128,6 +133,10 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
             "check_model",
             asks.iter().any(|a| matches!(a, Ask::CheckModel { .. })),
         ),
+        (
+            "seed_state",
+            asks.iter().any(|a| matches!(a, Ask::SeedState { .. })),
+        ),
     ] {
         assert!(found, "the transcript's {name} was said");
     }
@@ -165,13 +174,13 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 5 service** (WeaverAgent's
-            // `59b9eb01`), so a refusal here names 5, the model's check, as
+            // **The transcript is of a version 6 service** (WeaverAgent's
+            // `8d4b9556`), so a refusal here names 6, the state's seed, as
             // the highest.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert_eq!(versions.iter().max(), Some(&5), "{versions:?}");
+                assert_eq!(versions.iter().max(), Some(&6), "{versions:?}");
             }
             continue;
         }
@@ -280,13 +289,101 @@ fn every_service_line_parses() {
         of("check model at version 4")[..],
         [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_UNKNOWN
     ));
+    match of("grants at version 6")[..] {
+        [ControlLine::Grants { verbs }] => {
+            let lines = admin_service::lines(6);
+            assert!(
+                verbs.iter().all(|v| lines.contains(&v.as_str())),
+                "{verbs:?}"
+            );
+            assert!(verbs.iter().any(|v| v == "seed"), "{verbs:?}");
+        }
+        ref other => panic!("{other:?}"),
+    }
+    // **The seed's answer names the contract's example as this server
+    // writes it**: the prompt's digest and length, and each entry's key,
+    // digest and length in the order sent, as the door checks them.
+    let seed = super::state_seed::tests::example();
+    match of("state seeded")[..] {
+        [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+            assert_eq!((ran.verb.as_str(), ran.exit_code), ("seed", 0));
+            let answer = &ran.answer;
+            assert_eq!(answer["kind"], "state_seeded");
+            let (_, sha256, bytes) = seed.prompt();
+            assert_eq!(answer["sha256"], sha256);
+            assert_eq!(answer["bytes"], bytes);
+            assert!(admin_service::is_save_point(
+                answer["save_point"].as_str().unwrap()
+            ));
+            let entries: Vec<(String, String, i64)> = answer["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| {
+                    (
+                        e["key"].as_str().unwrap().to_owned(),
+                        e["sha256"].as_str().unwrap().to_owned(),
+                        e["bytes"].as_i64().unwrap(),
+                    )
+                })
+                .collect();
+            let sent: Vec<(String, String, i64)> = seed
+                .entries()
+                .iter()
+                .map(|e| (e.key.clone(), e.sha256.clone(), i64::from(e.bytes)))
+                .collect();
+            assert_eq!(entries, sent);
+        }
+        ref other => panic!("{other:?}"),
+    }
+    match of("state refused: entries")[..] {
+        [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+            assert_eq!((ran.verb.as_str(), ran.exit_code), ("seed", 1));
+            let outcome = crate::link::frames::VerbOutcome {
+                verb: ran.verb.clone(),
+                agent: "a1".into(),
+                exit_code: Some(ran.exit_code),
+                answer: Some(ran.answer.clone()),
+                raw_stdout: None,
+                stderr: Some(ran.stderr.clone()),
+            };
+            assert_eq!(
+                crate::surfaces::prepare::seed_refusal_said(&outcome),
+                crate::surfaces::prepare::ENTRIES_REFUSED
+            );
+        }
+        ref other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        of("length outside the four framed asks")[..],
+        [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_MALFORMED
+    ));
+    assert!(matches!(
+        of("seed state at version 5")[..],
+        [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_UNKNOWN
+    ));
+    // **The seed's line names the example's frame**: its length and digest
+    // are those of the frame this server writes for the example.
+    let line = said()
+        .into_iter()
+        .find(|s| s.case == "state seeded" && s.from == "connector")
+        .unwrap();
+    match serde_json::from_str::<Ask>(&line.line).unwrap() {
+        Ask::SeedState { length, sha256, .. } => {
+            assert_eq!(length as usize, seed.size());
+            assert_eq!(sha256, seed.sha256());
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 /// **A server that answers from the transcript alone**: each line a
 /// connection sends is found among the transcript's connector lines, first
 /// under the version its connection opened at and then under any, and is
-/// answered by the service lines that follow it there. A line the
-/// transcript does not hold is recorded and the connection closed.
+/// answered by the service lines that follow it there. A line naming
+/// `length` has exactly that many bytes read after it, which must be of the
+/// digest it names. A line the transcript does not hold, or bytes short or
+/// of another digest, is recorded and the connection closed.
 fn replay_server() -> (
     tempfile::TempDir,
     std::path::PathBuf,
@@ -335,6 +432,23 @@ fn replay_server() -> (
                     if let Ok(opening) = serde_json::from_str::<OpeningLine>(&line) {
                         opened = opening.weaver_admin.version;
                     }
+                    // **A framed ask's bytes** (section 8.9): read to the
+                    // count its line names and checked against its digest.
+                    let framed = serde_json::from_str::<serde_json::Value>(&line)
+                        .ok()
+                        .and_then(|v| v.as_object().and_then(|o| o.values().next().cloned()))
+                        .filter(|body| body.get("length").is_some());
+                    if let Some(body) = framed {
+                        let length = body["length"].as_u64().unwrap_or(0) as usize;
+                        let mut bytes = vec![0u8; length];
+                        let read = reader.read_exact(&mut bytes).await;
+                        if read.is_err()
+                            || body["sha256"].as_str() != Some(&admin_service::sha256_hex(&bytes))
+                        {
+                            strays.lock().unwrap().push(format!("{line}: its bytes"));
+                            return;
+                        }
+                    }
                     let found = table
                         .iter()
                         .find(|(v, l, _)| *v == opened && *l == line)
@@ -355,9 +469,11 @@ fn replay_server() -> (
 }
 
 /// **admin-con's invoker speaks the transcript's lines**: against a server
-/// answering from the transcript alone, it opens at 5, reads the grants
-/// (`check-model` alone, the transcript's grant at 5), asks the model's
-/// check (`model_checked` at exit 0), reads the prompt (none), lists the
+/// answering from the transcript alone, it opens at 6, reads the grants
+/// (`seed` alone, the transcript's grant at 6), asks the model's check
+/// (`model_checked` at exit 0), seeds the contract's example
+/// (`state_seeded` at exit 0, its frame of the digest its line names),
+/// reads the prompt (none), lists the
 /// save points (empty), and names a save point (`restore_unnamed`, after the
 /// baseline every verb takes), and every line it sent is one of the
 /// transcript's.
@@ -373,9 +489,10 @@ async fn the_invoker_speaks_the_transcripts_lines() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(grants, ["check-model"]);
-    assert_eq!(invoker.version(), Some(5));
+    assert_eq!(grants, ["seed"]);
+    assert_eq!(invoker.version(), Some(6));
     assert!(invoker.speaks_prompt());
+    assert!(invoker.speaks_seed());
     let person = Principal::Person {
         person_id: "pe-0123456789abcdef".into(),
     };
@@ -385,6 +502,16 @@ async fn the_invoker_speaks_the_transcripts_lines() {
         .unwrap();
     assert_eq!(checked.exit_code, Some(0), "{checked:?}");
     assert_eq!(checked.answer.unwrap()["kind"], "model_checked");
+    let seed = super::state_seed::tests::example();
+    let seeded = tokio::time::timeout(
+        SOON,
+        invoker.seed_state("a1", seed.sha256(), &seed.bytes, &person),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(seeded.exit_code, Some(0), "{seeded:?}");
+    assert_eq!(seeded.answer.unwrap()["kind"], "state_seeded");
     let read = tokio::time::timeout(SOON, invoker.read_prompt("a1", &Principal::Server))
         .await
         .unwrap();

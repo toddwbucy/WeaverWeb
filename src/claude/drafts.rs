@@ -249,50 +249,106 @@ pub(crate) fn lay_reference(drafts: &Path, held: Option<&Dir>) -> Result<(), Ref
         .walk(Path::new(REFERENCE_DIR), Make::Yes)
         .map_err(|e| failed(&e))?
         .ok_or_else(|| failed(&"it was not made"))?;
-    use std::os::unix::fs::PermissionsExt;
-    let read_only = || std::fs::Permissions::from_mode(0o444);
     for (name, bytes, _) in REFERENCE {
-        // **A copy that holds its bytes stands, read-only**: its mode is
-        // set again where it was widened, on the descriptor opened without
-        // following a link.
-        if let Ok(file) = at.open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
-            let mut found = Vec::new();
-            let read = (&file).take(bytes.len() as u64 + 1).read_to_end(&mut found);
-            if read.is_ok() && found == *bytes {
-                let mode = file
-                    .metadata()
-                    .map_err(|e| failed(&e))?
-                    .permissions()
-                    .mode();
-                if mode & 0o7777 != 0o444 {
-                    file.set_permissions(read_only()).map_err(|e| failed(&e))?;
-                }
-                continue;
-            }
-        }
-        // **Each laying is its own**: a staging name drawn for this call
-        // alone, so two sends laying at once never write through each
-        // other's, and a failure removes only its own. The mode is set on
-        // the descriptor, which no umask narrows.
-        let mut nonce = [0u8; 8];
-        getrandom::fill(&mut nonce).map_err(|e| failed(&e))?;
-        let laying = format!(".{name}.laying.{}", hex(&nonce));
-        let mut file = at
-            .open(
-                &laying,
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-                0o400,
-            )
-            .map_err(|e| failed(&e))?;
-        let written = std::io::Write::write_all(&mut file, bytes)
-            .and_then(|()| file.set_permissions(read_only()));
-        drop(file);
-        if let Err(e) = written.and_then(|()| at.rename(&laying, name)) {
-            let _ = at.unlink(&laying);
-            return Err(failed(&e));
-        }
+        lay_read_only(&at, name, bytes).map_err(|e| failed(&e))?;
     }
     Ok(())
+}
+
+/// **One file laid read-only** in `at`, from `bytes`: a copy that holds
+/// them stands, its mode set again to 0444 where it was widened, on the
+/// descriptor opened without following a link; otherwise a temporary file
+/// of mode 0444, under a staging name drawn for this call alone, renamed
+/// over it, so two layings at once never write through each other's and a
+/// failure removes only its own. The mode is set on the descriptor, which
+/// no umask narrows. Answers whether it wrote.
+fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let read_only = || std::fs::Permissions::from_mode(0o444);
+    if let Ok(file) = at.open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+        let mut found = Vec::new();
+        let read = (&file).take(bytes.len() as u64 + 1).read_to_end(&mut found);
+        if read.is_ok() && found == bytes {
+            let mode = file.metadata()?.permissions().mode();
+            if mode & 0o7777 != 0o444 {
+                file.set_permissions(read_only())?;
+            }
+            return Ok(false);
+        }
+    }
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(std::io::Error::other)?;
+    let laying = format!(".{name}.laying.{}", hex(&nonce));
+    let mut file = at.open(
+        &laying,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        0o400,
+    )?;
+    let written = std::io::Write::write_all(&mut file, bytes)
+        .and_then(|()| file.set_permissions(read_only()));
+    drop(file);
+    if let Err(e) = written.and_then(|()| at.rename(&laying, name)) {
+        let _ = at.unlink(&laying);
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// The folder in an agent's folder the prepared state is laid in.
+pub const STATE_DIR: &str = "state";
+
+/// **The prepared state laid** (Spec 6.4, Prepare state child 4) in the
+/// agent's folder `held`: `state/` made where missing, walked without
+/// following a link; each of `heads` laid read-only as `<entry>.json`
+/// ([`lay_read_only`]); and every file or link in `state/` that is not
+/// `<entry>.json` of an entry `live` names removed, a staging name left by
+/// a laying cut short among them. A folder in it is left as it stands.
+/// The ask's members are checked before (`run::Runner::lay_state`).
+/// Answers the files written and removed; refused `unreadable` where the
+/// folder cannot be laid.
+pub(crate) fn lay_state(
+    held: &Dir,
+    live: &[String],
+    heads: &[super::asks::StateFile],
+) -> Result<(u64, u64), Refusal> {
+    let failed = |e: &dyn std::fmt::Display| {
+        Refusal::new(
+            "unreadable",
+            format!("the prepared state could not be laid: {e}"),
+        )
+    };
+    let at = held
+        .walk(Path::new(STATE_DIR), Make::Yes)
+        .map_err(|e| failed(&e))?
+        .ok_or_else(|| failed(&"its folder was not made"))?;
+    let mut written = 0u64;
+    for head in heads {
+        if lay_read_only(&at, &format!("{}.json", head.entry), head.text.as_bytes())
+            .map_err(|e| failed(&e))?
+        {
+            written += 1;
+        }
+    }
+    let kept: std::collections::BTreeSet<String> =
+        live.iter().map(|entry| format!("{entry}.json")).collect();
+    let listed = Held::of(&at).ok_or_else(|| failed(&"its folder could not be listed"))?;
+    let mut removed = 0u64;
+    for name in listed.try_names().map_err(|e| failed(&e))? {
+        let Ok(name) = name.into_string() else {
+            continue;
+        };
+        if kept.contains(&name) {
+            continue;
+        }
+        match at.standing(&name).map_err(|e| failed(&e))? {
+            Some(Standing::File(_) | Standing::Link) => {
+                at.unlink(&name).map_err(|e| failed(&e))?;
+                removed += 1;
+            }
+            Some(Standing::Other) | None => {}
+        }
+    }
+    Ok((written, removed))
 }
 
 /// **A planted file in the folder held**, as [`planted`], read through the
@@ -381,27 +437,47 @@ impl Held {
     }
 
     /// The folder's names, `.` and `..` left out, read from a duplicate of
-    /// its descriptor.
+    /// its descriptor, best effort: a listing that fails reads as empty,
+    /// which a walk over the folder's files may take.
     fn names(&self) -> Vec<CString> {
+        self.try_names().unwrap_or_default()
+    }
+
+    /// **The folder's names, or why they could not be read**: a duplicate,
+    /// an opening or a read that fails is the error, so a caller that acts
+    /// on the whole listing (removing what it does not name) never takes a
+    /// failure for an empty folder (CodeRabbit on #416).
+    fn try_names(&self) -> std::io::Result<Vec<CString>> {
         // SAFETY: `fcntl` duplicates the descriptor or returns -1.
         let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if dup < 0 {
-            return Vec::new();
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: `fdopendir` takes ownership of `dup` on success.
         let stream = unsafe { libc::fdopendir(dup) };
         if stream.is_null() {
+            let failed = std::io::Error::last_os_error();
             // SAFETY: `fdopendir` failed, so `dup` is still ours to close.
             unsafe { libc::close(dup) };
-            return Vec::new();
+            return Err(failed);
         }
         let mut names = Vec::new();
         loop {
+            // SAFETY: `errno` is this thread's; cleared so a null from
+            // `readdir` tells its end from its failure.
+            unsafe { *libc::__errno_location() = 0 };
             // SAFETY: `readdir` on a stream `fdopendir` opened; the entry
             // it returns is valid until the next call, and is copied out
             // before it.
             let entry = unsafe { libc::readdir(stream) };
             if entry.is_null() {
+                // SAFETY: read right after the call that set it.
+                let errno = unsafe { *libc::__errno_location() };
+                if errno != 0 {
+                    // SAFETY: the stream is open and closed once.
+                    unsafe { libc::closedir(stream) };
+                    return Err(std::io::Error::from_raw_os_error(errno));
+                }
                 break;
             }
             // SAFETY: `d_name` is NUL-terminated within its entry.
@@ -412,7 +488,7 @@ impl Held {
         }
         // SAFETY: the stream is open and closed once, closing `dup`.
         unsafe { libc::closedir(stream) };
-        names
+        Ok(names)
     }
 }
 

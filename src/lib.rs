@@ -106,6 +106,10 @@ pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]
 mod passkeys_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod prepare_seed_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod prepare_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
@@ -140,6 +144,7 @@ pub mod stage;
 mod stage_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod standing_tests;
+pub mod state_value;
 pub mod store;
 pub mod surfaces;
 pub mod survey;

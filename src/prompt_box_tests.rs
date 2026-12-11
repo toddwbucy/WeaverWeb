@@ -1,8 +1,8 @@
 //! conforms: web-the-loop-page-seeds-reads-and-restores-by-name
 //! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
-//! **The system prompt box and restore by name on the Loop page** (Spec
-//! 6.3, 7.5; the prompt box, child 3): the box reads back its four answers
+//! **The system prompt box and restore by name on the Prepare state page**
+//! (Spec 6.4, 7.5; the prompt box, child 3): the box reads back its four answers
 //! and the save points' list, Install prompt seeds the text written and a
 //! refusal keeps it in the box, a prompt the rule refuses is never asked,
 //! Restore names a loadable save point, and every verb is offered or
@@ -216,7 +216,7 @@ fn asked(
     let (app, session, uri, method) = (
         o.rig.app.clone(),
         session.to_owned(),
-        format!("/agents/{}/loop/{path}", o.karl),
+        format!("/agents/{}/prepare/{path}", o.karl),
         method.to_owned(),
     );
     tokio::spawn(async move { send_as(&app, &method, &uri, form, &session).await })
@@ -353,11 +353,11 @@ async fn the_box_reads_back_its_four_answers_and_lists_the_save_points() {
         "{page}"
     );
 
-    // **htmx asks for the box alone**, which the Loop page lays in Build's
-    // column: no page around it.
+    // **htmx asks for the box alone**, which the Prepare state page lays in
+    // its first pane: no page around it.
     let (app, uri, cookie) = (
         o.rig.app.clone(),
-        format!("/agents/{}/loop/prompt", o.karl),
+        format!("/agents/{}/prepare/prompt", o.karl),
         format!("__Host-weaver_session={session}"),
     );
     let fragment = tokio::spawn(async move {
@@ -478,7 +478,7 @@ async fn install_prompt_sends_the_latest_saved_version() {
     };
     let session = o.bea_session.clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let path = format!("/agents/{}/loop/prompt", o.karl);
+    let path = format!("/agents/{}/prepare/prompt", o.karl);
     let (status, _, said) = send_as(
         &o.rig.app,
         "POST",
@@ -712,7 +712,7 @@ async fn save_checks_the_text_and_keeps_a_refused_one() {
         let (status, _, said) = send_as(
             &o.rig.app,
             "POST",
-            &format!("/agents/{}/loop/prompt/save", o.karl),
+            &format!("/agents/{}/prepare/prompt/save", o.karl),
             Some(form.into()),
             &session,
         )
@@ -744,7 +744,7 @@ async fn save_takes_text_on_an_agent_whose_admin_is_older() {
     set_state(&older, "unloaded").await;
     let s = older.rig.store().clone();
     let karl: AgentId = older.karl.parse().unwrap();
-    let path = format!("/agents/{}/loop/prompt", older.karl);
+    let path = format!("/agents/{}/prepare/prompt", older.karl);
     let session = older.bea_session.clone();
     let (status, _, page) = send_as(&older.rig.app, "GET", &path, None, &session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -896,11 +896,11 @@ async fn htmx_post(
     (status, decoded(std::str::from_utf8(&bytes).unwrap()))
 }
 
-/// **Each write answers in the box where htmx posted it** (Spec 6.3; the
+/// **Each write answers in the box where htmx posted it** (Spec 6.4; the
 /// operator's walk of 2026-12-10, which found Save leading to a page of its
 /// own): Save, Install prompt and Restore each post through htmx into
-/// `#prompt-box`, which holds the box on the Loop page and on its own page
-/// alike; a save lands and the box comes back at 200, a fragment with its
+/// `#prompt-box`, which holds the box on the Prepare state page and on its
+/// own page alike; a save lands and the box comes back at 200, a fragment with its
 /// outcome above it; a save the store refuses unchanged, 422 to a plain
 /// post, comes back at 200 with its line and the text as typed; an
 /// observer's save, refused by its words alone, comes back as the box with
@@ -919,13 +919,13 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
     };
     set_state(&older, "unloaded").await;
     let s = older.rig.store().clone();
-    let path = format!("/agents/{}/loop/prompt", older.karl);
+    let path = format!("/agents/{}/prepare/prompt", older.karl);
     let session = older.bea_session.clone();
     for (action, form) in [
         (format!("{path}/save"), "the box's Save"),
         (path.clone(), "the box's Install prompt"),
         (
-            format!("/agents/{}/loop/restore", older.karl),
+            format!("/agents/{}/prepare/restore", older.karl),
             "the box's Restore",
         ),
     ] {
@@ -1022,7 +1022,7 @@ async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
     set_state(&older, "unloaded").await;
     let s = older.rig.store().clone();
     let karl: AgentId = older.karl.parse().unwrap();
-    let path = format!("/agents/{}/loop/prompt", older.karl);
+    let path = format!("/agents/{}/prepare/prompt", older.karl);
     let save = format!("{path}/save");
     let bea = older.bea_session.clone();
     let post = |session: &str, form: String| {
@@ -1100,7 +1100,7 @@ async fn the_held_digest_is_matched_up_to_the_latest_read() {
     };
     let s = older.rig.store().clone();
     let karl: AgentId = older.karl.parse().unwrap();
-    let save = format!("/agents/{}/loop/prompt/save", older.karl);
+    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
     for (text, base) in [("Be brief.", 0), ("Be kind.", 1)] {
         let (status, _, page) = send_as(
             &older.rig.app,
@@ -1217,7 +1217,7 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
         return;
     };
     set_state(&older, "unloaded").await;
-    let save = format!("/agents/{}/loop/prompt/save", older.karl);
+    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
     let (status, _, page) = send_as(
         &older.rig.app,
         "POST",
@@ -1287,7 +1287,7 @@ async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
     };
     set_state(&older, "unloaded").await;
     let s = older.rig.store().clone();
-    let save = format!("/agents/{}/loop/prompt/save", older.karl);
+    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
     SAVES_FAIL_FOR_TEST.with(|f| f.set(true));
     let (status, box_) = htmx_post(
         &older.rig.app,
@@ -1407,7 +1407,7 @@ async fn restore_names_a_loadable_save_point() {
         let (status, _, said) = send_as(
             &o.rig.app,
             "POST",
-            &format!("/agents/{}/loop/restore", o.karl),
+            &format!("/agents/{}/prepare/restore", o.karl),
             Some(form.into()),
             &session,
         )
@@ -1425,8 +1425,8 @@ async fn restore_names_a_loadable_save_point() {
 /// box still reads back; a connection that did not state `prompt` draws the
 /// version line in place of the box's answer and the list, both verbs
 /// disabled and nothing asked, while the box still takes text (the
-/// operator's word of 2026-12-08). The Loop page loads the box from its
-/// address.
+/// operator's word of 2026-12-08). The Loop page keeps one line linking
+/// the box on the Prepare state page.
 ///
 /// Perturbations: draw Install prompt offered whatever its reason, and the
 /// observer's page carries an enabled button; let Restore ignore the
@@ -1496,7 +1496,7 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     assert_eq!(status, StatusCode::OK, "{loop_page}");
     assert!(
         loop_page.contains(&format!(
-            "id=\"prompt-box\" hx-get=\"/agents/{0}/loop/prompt\" hx-trigger=\"load\" hx-swap=\"innerHTML\"><p class=\"note read\"><a href=\"/agents/{0}/loop/prompt\">{1}</a>",
+            "id=\"system-prompt\">\n    <summary>System prompt <span class=\"backing built\">built</span></summary><div class=\"body\"><p class=\"note read\"><a href=\"/agents/{0}/prepare#system-prompt\">{1}</a>",
             o.karl,
             crate::surfaces::loop_grid::PROMPT_LINK
         )),
@@ -1510,7 +1510,7 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     let (status, _, page) = send_as(
         &older.rig.app,
         "GET",
-        &format!("/agents/{}/loop/prompt", older.karl),
+        &format!("/agents/{}/prepare/prompt", older.karl),
         None,
         &older.bea_session,
     )
@@ -1597,7 +1597,7 @@ async fn the_prompts_text_is_checked_before_any_record() {
             .unwrap()
         }
     };
-    let path = format!("/agents/{}/loop/prompt/save", o.karl);
+    let path = format!("/agents/{}/prepare/prompt/save", o.karl);
     for refused in ["prompt=&base=0", "prompt=a%01b&base=0"] {
         let (status, _, _) = send_as(
             &o.rig.app,
@@ -1627,7 +1627,7 @@ async fn the_prompts_text_is_checked_before_any_record() {
     let (status, _, _) = send_as(
         &o.rig.app,
         "POST",
-        &format!("/agents/{}/loop/prompt", o.karl),
+        &format!("/agents/{}/prepare/prompt", o.karl),
         Some("version=1".into()),
         &o.ada_session,
     )

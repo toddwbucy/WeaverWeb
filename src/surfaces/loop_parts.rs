@@ -212,8 +212,7 @@ pub const STE100_RUNS_FROM: &str =
 pub const STE100_ASKED: &str = "no: the loop contract's eleven asks hold none for it";
 
 /// **The prompt at load**: seated by the harness when the agent loads.
-pub const PROMPT_AT_LOAD: &str =
-    "seated at load: the system prompt is read in Build's System prompt box, from the agent";
+pub const PROMPT_AT_LOAD: &str = "seated at load: the system prompt is read in the Prepare state page's System prompt box, from the agent";
 /// **Residency**, on the harness's card since the board stands for it.
 pub const RESIDENCY_AT_LOAD: &str = "the harness admits the model at the load's enter and releases it at its leave, on the SPU's organ channel; never a step's call";
 /// Where that is read from.

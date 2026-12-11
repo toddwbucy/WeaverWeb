@@ -19,7 +19,7 @@
 {%- if let Some(outcome) = b.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
 {%- endif %}
-<form method="post" action="/agents/{{ b.agent_id }}/loop/prompt/save" hx-post="/agents/{{ b.agent_id }}/loop/prompt/save" hx-target="#prompt-box" hx-swap="innerHTML">
+<form method="post" action="/agents/{{ b.agent_id }}/prepare/prompt/save" hx-post="/agents/{{ b.agent_id }}/prepare/prompt/save" hx-target="#prompt-box" hx-swap="innerHTML">
 <input type="hidden" name="base" value="{{ b.base }}">
 <div class="loop-drop"><label for="prompt-text">The system prompt's text</label><textarea id="prompt-text" name="prompt" rows="6" spellcheck="false" autocomplete="off" aria-describedby="prompt-bound"{% if !b.save_offered %} readonly{% endif %}>
 {{ b.text }}</textarea></div>
@@ -33,7 +33,7 @@
 </form>
 <p class="note read">{{ b.read_said }}</p>
 <p class="note read">{{ b.installed_said }}</p>
-<form method="post" action="/agents/{{ b.agent_id }}/loop/prompt" hx-post="/agents/{{ b.agent_id }}/loop/prompt" hx-target="#prompt-box" hx-swap="innerHTML">
+<form method="post" action="/agents/{{ b.agent_id }}/prepare/prompt" hx-post="/agents/{{ b.agent_id }}/prepare/prompt" hx-target="#prompt-box" hx-swap="innerHTML">
 <input type="hidden" name="version" value="{{ b.version }}">
 {%- if b.install_offered %}
 <button type="submit" class="verb">Install prompt</button>
@@ -46,7 +46,7 @@
 <p class="note">{{ said }}</p>
 {%- endif %}
 {%- if !b.rows.is_empty() %}
-<form method="post" action="/agents/{{ b.agent_id }}/loop/restore" hx-post="/agents/{{ b.agent_id }}/loop/restore" hx-target="#prompt-box" hx-swap="innerHTML">
+<form method="post" action="/agents/{{ b.agent_id }}/prepare/restore" hx-post="/agents/{{ b.agent_id }}/prepare/restore" hx-target="#prompt-box" hx-swap="innerHTML">
 <table>
 <thead><tr><th>pick</th><th>name</th><th>taken</th><th>how</th><th>prompt</th></tr></thead>
 <tbody>

@@ -281,6 +281,29 @@ pub trait Invoker: Send + Sync + 'static {
             message: "this invoker carries no model's check; check-model did not run".into(),
         }))
     }
+    /// **Whether the hello states `seed`** (Spec 7.5, 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 6. An invoker that
+    /// carries no state seed says no, and is never sent its frame.
+    fn speaks_seed(&self) -> bool {
+        false
+    }
+    /// **Seed the agent's state** (Spec 7.5; the contract's section 8.14),
+    /// a verb ask by `seed` in everything, its frame already checked by
+    /// admin-con against `sha256` and the frame's rules. An invoker that
+    /// carries no state seed answers `not_started`.
+    fn seed_state(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no state seed; seed did not run".into(),
+        }))
+    }
 }
 
 /// **An invoker that grants nothing**: an empty `grants`, so the ceiling is
@@ -1777,6 +1800,7 @@ pub async fn run<I: Invoker>(
                 let mut gates = false;
                 let mut prompts = false;
                 let mut checks = false;
+                let mut seeds = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
@@ -1784,6 +1808,7 @@ pub async fn run<I: Invoker>(
                             gates = invoker.speaks_gate();
                             prompts = invoker.speaks_prompt();
                             checks = invoker.speaks_check();
+                            seeds = invoker.speaks_seed();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1840,9 +1865,17 @@ pub async fn run<I: Invoker>(
                     // service the grants came from speaks version 2**
                     // (Spec 7.4), read just after the grants, and `gate` where
                     // it speaks version 3, and `prompt` where it speaks version
-                    // 4; **`transfer` only where the models place stands**
+                    // 4, `check` where it speaks 5 and `seed` where it speaks
+                    // 6; **`transfer` only where the models place stands**
                     // (Spec 8.3).
-                    capabilities: Some(capabilities(loops, gates, prompts, checks, offered.is_ok())),
+                    capabilities: Some(capabilities(
+                        loops,
+                        gates,
+                        prompts,
+                        checks,
+                        seeds,
+                        offered.is_ok(),
+                    )),
                     no_transfer: offered.err().map(str::to_owned),
                 })
             }
@@ -1984,6 +2017,12 @@ enum AskKind {
     /// The model's check, asked in a `verb` frame and sent to the service
     /// as its own ask, `check_model`.
     CheckModel,
+    /// The agent's state seeded: the frame's digest and bytes, decoded and
+    /// checked against each other and the frame's rules when it came.
+    SeedState {
+        sha256: String,
+        bytes: Vec<u8>,
+    },
 }
 
 /// **The bound on an ask** (Spec 7.2): the model's check has its own, one
@@ -2003,7 +2042,8 @@ const INSTALL_LOOP: &str = "install-loop";
 const GATE_REQUEST: &str = "gate-request";
 /// The line of a `gate_adopt`, which answers in a `verb` frame.
 const GATE_ADOPT: &str = "gate-adopt";
-/// The line of an `install_prompt`, which answers in a `verb` frame.
+/// The line of an `install_prompt` and of a `seed_state`, each answered in
+/// a `verb` frame.
 const SEED: &str = "seed";
 /// The line of a `read_prompt`, which answers in a `prompt` frame of its own.
 const READ_PROMPT: &str = "read-prompt";
@@ -2467,6 +2507,10 @@ async fn relay<I: Invoker>(
                                 .map(Done::Verb),
                             AskKind::CheckModel => invoker
                                 .check_model(&agent, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::SeedState { sha256, bytes } => invoker
+                                .seed_state(&agent, &sha256, &bytes, &principal)
                                 .await
                                 .map(Done::Verb),
                         };
@@ -3020,6 +3064,7 @@ fn capabilities(
     gates: bool,
     prompts: bool,
     checks: bool,
+    seeds: bool,
     transfer: bool,
 ) -> Vec<String> {
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
@@ -3037,6 +3082,9 @@ fn capabilities(
     }
     if checks {
         names.push(capability::CHECK.to_owned());
+    }
+    if seeds {
+        names.push(capability::SEED.to_owned());
     }
     names
 }
@@ -3269,6 +3317,56 @@ async fn handle(
                         kind: VerbFault::NOT_STARTED.into(),
                         message: format!(
                             "the install_prompt frame was malformed: {why}; seed did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, SEED, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::SeedState {
+            id,
+            principal,
+            sha256,
+            bytes,
+        }) => {
+            // **Checked as the contract has a connector check a seed** (Spec
+            // 7.5; the contract's section 8.14): bytes that do not decode,
+            // do not match the digest, or are not a frame of the seed's
+            // shape and bounds (`admin_service::check_seed`) are the
+            // server's defect, answered `not_started` and never written to
+            // the service.
+            let checked = bytes.decode().map_err(String::from).and_then(|bytes| {
+                if crate::link::admin_service::sha256_hex(&bytes) != sha256 {
+                    Err("its bytes are not the digest it names".to_owned())
+                } else {
+                    crate::link::admin_service::check_seed(&bytes).map(|_| bytes)
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        SEED.to_owned(),
+                        principal,
+                        AskKind::SeedState { sha256, bytes },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's seed_state was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the seed_state frame was malformed: {why}; seed did not run"
                         ),
                     };
                     conn.send(fault_frame(id, SEED, fault))

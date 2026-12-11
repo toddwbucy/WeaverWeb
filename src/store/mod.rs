@@ -59,6 +59,10 @@ pub mod prompt_record;
 pub mod read;
 pub mod setup;
 pub mod setup_ask;
+pub mod state;
+pub mod state_proposal;
+#[cfg(all(test, feature = "passkeys"))]
+pub(crate) mod state_tests;
 pub mod system_prompt;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod system_prompt_tests;

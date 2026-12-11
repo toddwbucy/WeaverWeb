@@ -362,7 +362,8 @@ impl Store {
         let rows = sqlx::query(
             "SELECT version, CASE WHEN version = max(version) OVER () THEN value ELSE '' END \
              AS value, sha256, bytes, source, turn_id, person_id, saved_at \
-             FROM state_draft WHERE entry_id = $1 ORDER BY version DESC LIMIT $2",
+             FROM (SELECT * FROM state_draft WHERE entry_id = $1 \
+                   ORDER BY version DESC LIMIT $2) newest ORDER BY version DESC",
         )
         .bind(entry_id)
         .bind(most)

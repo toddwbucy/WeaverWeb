@@ -422,7 +422,24 @@ pub(crate) async fn asked_then(
         }
         // **A turn's agent's prepared state is laid before its send**
         // (Spec 6.4): every live entry's file under `state/`, and a turn
-        // whose laying is refused is not sent.
+        // whose laying is refused is not sent. **The agent is reserved from
+        // the laying to the send's answer** (CodeRabbit on #416), so another
+        // turn's laying never lands between them: once the send is answered
+        // its run is the service's current one, and a later laying is
+        // refused `busy` until it ends.
+        let reservation = match (&turn, &ask) {
+            (
+                Some(_),
+                ConsoleAsk::Claude(Ask::Send {
+                    agent: Some(agent), ..
+                }),
+            ) => Some(reserved(agent)),
+            _ => None,
+        };
+        let held = match &reservation {
+            Some(r) => Some(r.lock().await),
+            None => None,
+        };
         if turn.is_some()
             && let ConsoleAsk::Claude(Ask::Send {
                 agent: Some(agent), ..
@@ -433,6 +450,7 @@ pub(crate) async fn asked_then(
             return (StatusCode::BAD_GATEWAY, why).into_response();
         }
         let answered = client.ask(&ask).await;
+        drop(held);
         drop(ask);
         let answer = match answered {
             Ok(answer) => answer,
@@ -767,6 +785,20 @@ pub fn test_context(test: &crate::store::claude_conversation::TestRow) -> Contex
 /// declared, sent as `lay_state` asks that each name every live entry
 /// (`claude::laying`); the first that is not answered as laid says why the
 /// turn is not sent. No value enters the sentence or a log line.
+/// **The agent's reservation from a turn's laying to its send's answer**,
+/// one per agent the server has sent a turn to, kept for the process's
+/// life: the register bounds them.
+fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static HELD: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(agent.to_owned())
+        .or_default()
+        .clone()
+}
+
 async fn lay_state(store: &Store, client: &Client, agent: &str) -> Result<(), String> {
     use crate::claude::asks::StateFile;
     use crate::claude::laying::{asks, file_text};

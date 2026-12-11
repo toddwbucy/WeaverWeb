@@ -1259,6 +1259,35 @@ impl Stating {
     }
 }
 
+/// **A turn's laying and its send are never split by another turn's
+/// laying** (Spec 6.4; CodeRabbit on #416): two turns asked of one agent at
+/// once each lay the state and send, and every laying arrives, is
+/// answered and is followed by its own send before the other turn's
+/// laying arrives, so a run reads the laying its own turn made.
+///
+/// Perturbation (measured 2026-12-11): take no reservation, and the second
+/// turn's laying arrives while the first's is being laid.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turns_laying_and_its_send_are_never_split_by_another_turn() {
+    use crate::claude_code_tests::ask;
+    use crate::claude_conversation_tests::turn;
+    let Some(st) = stating().await else {
+        return;
+    };
+    *st.fake.lay_delay.lock().unwrap() = Some(std::time::Duration::from_millis(300));
+    let one = turn(&st.karl, "one");
+    let two = turn(&st.karl, "two");
+    let (a, b) = tokio::join!(
+        ask(&st.surface, &one, &st.o.ada_session),
+        ask(&st.surface, &two, &st.o.ada_session)
+    );
+    let order = st.fake.order.lock().unwrap().clone();
+    assert_eq!(order.len(), 6, "{order:?}; {a:?}; {b:?}");
+    for each in order.chunks(3) {
+        assert_eq!(each, ["lay_begun", "lay_state", "send"], "{order:?}");
+    }
+}
+
 /// **Claude Code's state file is read back at its turn's end** (Spec 6.4,
 /// migration `0069`): an item made over its head lands as the next
 /// version, source `claude`, naming its turn; one made over another head

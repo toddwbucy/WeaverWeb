@@ -51,6 +51,11 @@ pub(crate) struct Turns {
     pub(crate) hold: Arc<Mutex<bool>>,
     /// Each run ask's run and `since`, in order.
     pub(crate) asked: Arc<Mutex<Vec<(String, u64)>>>,
+    /// Each `lay_state` ask's arrival (`lay_begun`) and answer, and each
+    /// `send`, in order.
+    pub(crate) order: Arc<Mutex<Vec<&'static str>>>,
+    /// Where set, how long a laying takes before it is answered.
+    pub(crate) lay_delay: Arc<Mutex<Option<std::time::Duration>>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,6 +78,8 @@ impl Turns {
             refuse_lay: Arc::new(Mutex::new(false)),
             hold: Arc::new(Mutex::new(false)),
             asked: Arc::new(Mutex::new(Vec::new())),
+            order: Arc::new(Mutex::new(Vec::new())),
+            lay_delay: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -80,6 +87,7 @@ impl Turns {
         let ask: serde_json::Value = serde_json::from_str(line).unwrap();
         match ask["ask"].as_str().unwrap() {
             "send" => {
+                self.order.lock().unwrap().push("send");
                 let mode = ask["mode"].as_str().unwrap_or("app");
                 if !self.modes.lock().unwrap().contains(&mode) {
                     return json!({"refused": {"word": "mode_not_admitted", "message": "not admitted"}}).to_string();
@@ -159,6 +167,15 @@ impl Turns {
             // **The prepared state laid before each turn** (Spec 6.4): each
             // ask kept, so a test reads what was laid.
             "lay_state" => {
+                self.order.lock().unwrap().push("lay_begun");
+                let delay = *self.lay_delay.lock().unwrap();
+                if let Some(delay) = delay {
+                    // Set only on a multi-threaded runtime: the worker's
+                    // other tasks (the fake's accept among them) move off
+                    // it while the laying takes its time.
+                    tokio::task::block_in_place(|| std::thread::sleep(delay));
+                }
+                self.order.lock().unwrap().push("lay_state");
                 self.laid.lock().unwrap().push(ask.clone());
                 if *self.refuse_lay.lock().unwrap() {
                     return json!({"refused": {"word": "busy", "message": "a run is in flight"}})

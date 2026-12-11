@@ -1145,3 +1145,256 @@ async fn a_change_claude_code_made_over_another_head_is_held_and_lands_by_confir
         ]
     );
 }
+
+/// **The rig whose turns write the state file**: karl operated as
+/// [`prepared`] makes it, Claude Code's surface over a fake weaver-claude
+/// mounted beside the app, each run ending listing `proposed-state.json`
+/// at the size and digest of `listed` and its read answering `body`.
+struct Stating {
+    o: Operated,
+    karl: AgentId,
+    surface: axum::Router,
+    body: std::sync::Arc<std::sync::Mutex<(String, String)>>,
+    turns: usize,
+    _claude: crate::claude_code_tests::Fake,
+    _wire_test: crate::claude_code_tests::Fake,
+}
+
+async fn stating() -> Option<Stating> {
+    use crate::claude::client::Client;
+    use crate::claude_code_tests::{Fake, policy};
+    use crate::claude_conversation_tests::Turns;
+    use crate::store::state_proposal::PROPOSED_STATE_FILE;
+    use crate::surfaces::claude_code::{Seams, routes};
+    use base64::Engine as _;
+    use serde_json::json;
+    let (o, _, _) = prepared().await?;
+    let s = o.rig.store().clone();
+    let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec![PROPOSED_STATE_FILE];
+    let body = std::sync::Arc::new(std::sync::Mutex::new((String::new(), String::new())));
+    let held = body.clone();
+    let claude = Fake::start(move |line| {
+        let asked: serde_json::Value = serde_json::from_str(line).unwrap();
+        let (listed, read) = held.lock().unwrap().clone();
+        if asked["ask"] == "read" {
+            assert_eq!(asked["path"], PROPOSED_STATE_FILE);
+            return json!({"file": {
+                "path": PROPOSED_STATE_FILE,
+                "size": read.len(),
+                "bytes": base64::engine::general_purpose::STANDARD.encode(read.as_bytes()),
+            }})
+            .to_string();
+        }
+        let answered = turns.answer(line);
+        if asked["ask"] != "run" {
+            return answered;
+        }
+        let mut answer: serde_json::Value = serde_json::from_str(&answered).unwrap();
+        if let Some(files) = answer["run"]["files"].as_array_mut() {
+            for f in files.iter_mut() {
+                f["size"] = json!(listed.len());
+                f["sha256"] = json!(crate::store::loop_text::digest(&listed));
+            }
+        }
+        answer.to_string()
+    })
+    .await;
+    let wire_test = Fake::start(|_| json!({"missing": {"missing": []}}).to_string()).await;
+    let surface = o.rig.app.clone().merge(crate::surfaces::gate::guard(
+        crate::surfaces::script_policy(routes(Seams {
+            policy: policy(),
+            client: Client::new(claude.socket.clone(), wire_test.socket.clone()),
+        }))
+        .with_state(s),
+        policy(),
+    ));
+    let karl = o.karl.parse().unwrap();
+    Some(Stating {
+        o,
+        karl,
+        surface,
+        body,
+        turns: 0,
+        _claude: claude,
+        _wire_test: wire_test,
+    })
+}
+
+impl Stating {
+    /// One turn whose run wrote `body`, listed as `listed`, waited until it
+    /// ended.
+    async fn turn(&mut self, listed: &str, body: &str) {
+        use crate::claude_code_tests::ask;
+        use crate::claude_conversation_tests::{ended, turn};
+        *self.body.lock().unwrap() = (listed.to_owned(), body.to_owned());
+        let (status, _, said) = ask(
+            &self.surface,
+            &turn(&self.karl, "write"),
+            &self.o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        self.turns += 1;
+        ended(self.o.rig.store(), self.turns as i64).await;
+    }
+}
+
+/// **Claude Code's state file is read back at its turn's end** (Spec 6.4,
+/// migration `0069`): an item made over its head lands as the next
+/// version, source `claude`, naming its turn; one made over another head
+/// is held; a value the grammar refuses, an entry not live and a value not
+/// of its entry's shape each land nothing, and the turn keeps a sentence
+/// naming each, which the page says; a file not of its shape, and one read
+/// otherwise than the run listed it, are refused whole and said so.
+///
+/// Perturbations (measured 2026-12-11): land every item whatever head it
+/// was made over, and turn 3's item lands as version 3 rather than held;
+/// take a file read otherwise than listed, and turn 4's item lands.
+#[tokio::test]
+async fn claude_codes_state_file_lands_holds_and_says_what_landed_nothing() {
+    use crate::state_value::NOT_AN_INTEGER;
+    use crate::store::state::Source;
+    use crate::store::state_proposal::{ALL_LANDED, Outcome};
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let (count, _) = declare(&s, &bea, &karl, "count", Shape::Number).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\":1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    let nobody = "se-00000000000000aa";
+    let first = format!(
+        r#"[{{"entry":"{plan}","read":1,"value":{{"x":2, "y":[1]}}}},
+            {{"entry":"{name}","read":0,"value":"Karl"}},
+            {{"entry":"{count}","read":0,"value":"three"}},
+            {{"entry":"{nobody}","read":0,"value":1}},
+            {{"entry":"{count}x","read":0,"value":1}}]"#
+    );
+    // The fifth item names no entry's identity, which refuses the whole.
+    st.turn(&first, &first).await;
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!((said.turn_sequence, said.outcome), (1, Outcome::Refused));
+    assert!(
+        said.said
+            .ends_with("item 5 names no entry's identity or a version under 0.")
+    );
+    assert_eq!(s.state_draft_head(&plan).await.unwrap().unwrap().version, 1);
+
+    // An entry named twice refuses the whole too, so the last item names
+    // another entry: the grammar's refusal is checked on a file of the
+    // shape.
+    let (other, _) = declare(&s, &bea, &karl, "other", Shape::Number).await;
+    let second = format!(
+        r#"[{{"entry":"{plan}","read":1,"value":{{"x":2, "y":[1]}}}},
+            {{"entry":"{name}","read":0,"value":"Karl"}},
+            {{"entry":"{count}","read":0,"value":"three"}},
+            {{"entry":"{nobody}","read":0,"value":1}},
+            {{"entry":"{other}","read":0,"value":1.5}}]"#
+    );
+    st.turn(&second, &second).await;
+    let head = s.state_draft_head(&plan).await.unwrap().unwrap();
+    let turn_2: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn WHERE sequence = 2")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            head.version,
+            head.value.as_str(),
+            head.source,
+            head.turn_id.as_deref()
+        ),
+        (
+            2,
+            "{\"x\":2,\"y\":[1]}",
+            Source::Claude,
+            Some(turn_2.as_str())
+        )
+    );
+    assert_eq!(head.person_id, st.o.ada);
+    assert_eq!(
+        s.state_draft_head(&name).await.unwrap().unwrap().value,
+        "\"Karl\""
+    );
+    assert_eq!(s.state_draft_head(&count).await.unwrap(), None);
+    assert_eq!(s.state_draft_head(&other).await.unwrap(), None);
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!((said.turn_sequence, said.outcome), (2, Outcome::Read));
+    assert_eq!(
+        said.said,
+        format!(
+            "Item 3 ({count}) landed nothing: its value is not of the entry's declared shape. \
+             Item 4 ({nobody}) landed nothing: no live entry of this agent has that identity. \
+             Item 5 ({other}) landed nothing: {NOT_AN_INTEGER}"
+        )
+    );
+    let (status, _, page) = plain(
+        &st.o.rig.app,
+        "GET",
+        &page_of(karl.as_str()),
+        None,
+        &st.o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!(
+            "<span class=\"status hold\">Claude Code</span> Claude Code's state file of turn 2 was read, and some of it landed nothing: Item 3 ({count})"
+        )),
+        "{page}"
+    );
+
+    // **Made over a head it did not read**, an item is held.
+    let third = format!(r#"[{{"entry":"{plan}","read":1,"value":{{"x":9}}}}]"#);
+    st.turn(&third, &third).await;
+    assert_eq!(s.state_draft_head(&plan).await.unwrap().unwrap().version, 2);
+    let held = s.state_held_open(&karl).await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(
+        (
+            held[0].entry_id.as_str(),
+            held[0].base,
+            held[0].head_then,
+            held[0].value.as_str()
+        ),
+        (plan.as_str(), 1, 2, "{\"x\":9}")
+    );
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!(
+        (said.outcome, said.said.as_str()),
+        (Outcome::Landed, ALL_LANDED)
+    );
+
+    // **A file read otherwise than its run listed it** is refused whole.
+    let fourth = format!(r#"[{{"entry":"{name}","read":1,"value":"Kay"}}]"#);
+    st.turn("[]", &fourth).await;
+    assert_eq!(s.state_draft_head(&name).await.unwrap().unwrap().version, 1);
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!(
+        (said.turn_sequence, said.outcome, said.said.as_str()),
+        (
+            4,
+            Outcome::Refused,
+            "proposed-state.json changed after the run listed it, so none of it was taken."
+        )
+    );
+    let (_, _, page) = plain(
+        &st.o.rig.app,
+        "GET",
+        &page_of(karl.as_str()),
+        None,
+        &st.o.bea_session,
+    )
+    .await;
+    assert!(
+        page.contains("Claude Code's state file of turn 4 was refused: proposed-state.json changed after the run listed it"),
+        "{page}"
+    );
+}

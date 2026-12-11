@@ -19,6 +19,9 @@
 <p class="note" role="status">{{ outcome }}</p>
 {%- endif %}
 <p class="note read">{{ e.count_said }}</p>
+{%- if let Some((refused, said)) = e.claude_said %}
+<p class="note">{% if *refused %}<span class="status hold">Claude Code</span>{% else %}<span class="status ok">Claude Code</span>{% endif %} {{ said }}</p>
+{%- endif %}
 {%- if e.rows.is_empty() %}
 <p class="note">{{ e.none_declared }}</p>
 {%- endif %}

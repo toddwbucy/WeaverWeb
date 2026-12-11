@@ -525,6 +525,9 @@ struct EntriesView {
     typed: Typed,
     shapes: Vec<&'static str>,
     none_declared: &'static str,
+    /// What became of Claude Code's last `proposed-state.json`: whether
+    /// something of it landed nothing, and the sentence.
+    claude_said: Option<(bool, String)>,
 }
 
 #[derive(Template)]
@@ -690,6 +693,10 @@ async fn entries_view(
     }
     let full = entries.len() >= ENTRIES_MOST;
     let top = said.at.is_none().then_some(said.outcome).flatten();
+    let claude_said = store
+        .state_proposal_said(&reader.id)
+        .await?
+        .map(|s| claude_said_of(&s));
     Ok(EntriesView {
         agent_id: agent.to_owned(),
         count_said: format!("{} of {ENTRIES_MOST} live entries.", entries.len()),
@@ -705,7 +712,27 @@ async fn entries_view(
         }),
         shapes: Shape::ALL.iter().map(|s| s.word()).collect(),
         none_declared: NONE_DECLARED,
+        claude_said,
     })
+}
+
+/// **What became of Claude Code's last state file, in words** (Spec 6.4),
+/// and whether something of it landed nothing.
+fn claude_said_of(s: &crate::store::state_proposal::Said) -> (bool, String) {
+    use crate::store::state_proposal::Outcome;
+    let refused = s.outcome != Outcome::Landed;
+    let lead = match s.outcome {
+        Outcome::Refused => "was refused",
+        Outcome::Read => "was read, and some of it landed nothing",
+        Outcome::Landed => "was read",
+    };
+    (
+        refused,
+        format!(
+            "Claude Code's state file of turn {} {lead}: {}",
+            s.turn_sequence, s.said
+        ),
+    )
 }
 
 /// **A held change as its box draws it**: what it was made over, and the

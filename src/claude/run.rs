@@ -1515,6 +1515,27 @@ mod tests {
         assert!(at("## The board comes first") < at("## The source you may read"));
     }
 
+    /// **Both prompts say the console stands on two pages as one
+    /// conversation** (the Prepare console, 2026-12-11, child 3): the Loop
+    /// page and the Prepare state page, the note's `Asked from:` line, the
+    /// note the same whichever page asked, and both files read back from
+    /// either; the development text names the developer where the
+    /// application's names the operator.
+    ///
+    /// Perturbation (measured 2026-12-11): drop the passage from the
+    /// development text, and the test fails.
+    #[test]
+    fn both_prompts_say_the_console_stands_on_two_pages() {
+        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let said = |who: &str| {
+            format!(
+                "You stand on two pages as one conversation: the Loop page, where the loop is drawn and its files are made, and the Prepare state page, where the agent's prepared state is kept. The {who} may ask from either. The note's line `Asked from:` names the page and what is selected on it, an object or piece on the Loop page or an entry on the Prepare state page; the rest of the note is the same whichever page asked, and both files you may write, a proposed drawing and a proposed state, are read back whichever page asked."
+            )
+        };
+        assert!(flat(APP_PROMPT).contains(&said("operator")));
+        assert!(flat(DEVELOPMENT_APP_PROMPT).contains(&said("developer")));
+    }
+
     /// **The gate's two ends are said as a save writes them** (CodeRabbit
     /// on #384, round 5): both prompts and the note's wires tell Claude
     /// Code that an object's card writes `turn-in` and `turn-ends`, as the

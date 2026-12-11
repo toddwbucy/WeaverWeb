@@ -642,6 +642,80 @@ async fn claude_codes_write_lands_over_its_head_and_is_held_otherwise() {
     );
 }
 
+/// **A retired entry's held change is offered no more, and a turn's file
+/// lands nothing once its person's authority is gone** (Spec 6.4;
+/// CodeRabbit on #416): retired, the entry's open change leaves the agent's
+/// open list, which Seed's held gate and the page read, and its discard is
+/// unknown; with the turn's person disabled, a file's item over the head
+/// lands no draft and is held nowhere, and the file's row says so.
+///
+/// Perturbations (measured 2026-12-11): drop the live-entry filter from
+/// the open list, and the retired entry's change is still open; drop the
+/// turn's authority check, and the item over the head lands as version 2.
+#[tokio::test]
+async fn a_retired_entrys_held_change_and_a_turn_whose_authority_went_land_nothing() {
+    use crate::store::state_proposal::{AUTHORITY_GONE, Item, Outcome, ReadBack, keep_in};
+    let Some((rig, karl, ada, turn_id)) = one_turn().await else {
+        return;
+    };
+    let s = rig.store().clone();
+    let (notes, _) = declare(&s, &ada, &karl, "notes", Shape::Text).await;
+    let (plan, _) = declare(&s, &ada, &karl, "plan", Shape::Text).await;
+    assert_eq!(
+        from_claude(&s, &karl, &notes, 0, "\"first\"", &turn_id, &ada).await,
+        FromClaude::Landed(1)
+    );
+    let FromClaude::Held(held) =
+        from_claude(&s, &karl, &notes, 0, "\"second\"", &turn_id, &ada).await
+    else {
+        panic!("a write over a head it did not read was not held");
+    };
+    assert_eq!(s.state_held_open(&karl).await.unwrap().len(), 1);
+    assert_eq!(
+        revise(&s, &ada, &karl, &notes, 1, Revision::Retire).await,
+        Wrote::Done(2)
+    );
+    assert!(
+        s.state_held_open(&karl).await.unwrap().is_empty(),
+        "a retired entry's change is open no more"
+    );
+    assert_eq!(
+        held_act(&s, &ada, &karl, &held, None).await.1,
+        Wrote::Unknown
+    );
+
+    assert_eq!(
+        from_claude(&s, &karl, &plan, 0, "\"one\"", &turn_id, &ada).await,
+        FromClaude::Landed(1)
+    );
+    sqlx::query("UPDATE person SET enabled = false WHERE person_id = $1")
+        .bind(&ada)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let mut tx = s.pool.begin().await.unwrap();
+    keep_in(
+        &mut tx,
+        karl.as_str(),
+        &turn_id,
+        &ReadBack::Items(vec![Item {
+            entry: plan.clone(),
+            read: 1,
+            value: Ok(written("\"two\"").unwrap()),
+        }]),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(s.state_draft_head(&plan).await.unwrap().unwrap().version, 1);
+    assert!(s.state_held_open(&karl).await.unwrap().is_empty());
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!(
+        (said.outcome, said.said.as_str()),
+        (Outcome::Refused, AUTHORITY_GONE)
+    );
+}
+
 /// **A seed's record holds digests and sizes alone, and every table of
 /// the prepared state is append-only** (migration `0068`): the record names
 /// the prompt's version, digest and length and each entry in the order
@@ -749,7 +823,14 @@ async fn a_seeds_record_holds_digests_alone_and_the_tables_are_append_only() {
                 .await
                 .unwrap_err()
                 .to_string();
-            assert!(refused.contains("append-only"), "{statement}: {refused}");
+            // **The named table's own trigger** (CodeRabbit on #416): a
+            // cascade would also fire a child's, so the refusal must name
+            // the operation and this table.
+            let op = statement.split_whitespace().next().unwrap();
+            assert!(
+                refused.contains(&format!("append-only: {op} on {table} is refused")),
+                "{statement}: {refused}"
+            );
         }
     }
 }

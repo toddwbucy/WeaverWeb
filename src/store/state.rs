@@ -312,9 +312,9 @@ async fn insert_draft(
     .bind(draft_id)
     .bind(entry_id)
     .bind(version)
-    .bind(&value.spelling)
+    .bind(value.spelling())
     .bind(value.sha256())
-    .bind(value.spelling.len() as i32)
+    .bind(value.spelling().len() as i32)
     .bind(source.word())
     .bind(turn_id)
     .bind(person)
@@ -354,10 +354,14 @@ impl Store {
     }
 
     /// **An entry's newest `most` drafts**, newest first: the box's head
-    /// and its versions.
+    /// with its value, and its older versions by digest and length alone,
+    /// each `value` empty (CodeRabbit on #416), since the page lists them and
+    /// draws no value of theirs; [`Store::state_draft_version`] reads one's
+    /// value where a difference needs it.
     pub async fn state_drafts(&self, entry_id: &str, most: i64) -> anyhow::Result<Vec<Draft>> {
         let rows = sqlx::query(
-            "SELECT version, value, sha256, bytes, source, turn_id, person_id, saved_at \
+            "SELECT version, CASE WHEN version = max(version) OVER () THEN value ELSE '' END \
+             AS value, sha256, bytes, source, turn_id, person_id, saved_at \
              FROM state_draft WHERE entry_id = $1 ORDER BY version DESC LIMIT $2",
         )
         .bind(entry_id)
@@ -384,13 +388,18 @@ impl Store {
         row.as_ref().map(draft_of).transpose()
     }
 
-    /// **The agent's held changes not acted on**, oldest first.
+    /// **The agent's held changes not acted on, on its live entries**,
+    /// oldest first. A retired entry's held change stays in the store as
+    /// its history, and is never offered, said, or a reason to refuse the
+    /// seed, since no page can act on it (CodeRabbit on #416).
     pub async fn state_held_open(&self, agent: &AgentId) -> anyhow::Result<Vec<Held>> {
         let rows = sqlx::query(
             "SELECT h.held_id, h.entry_id, h.base, h.head_then, h.value, h.sha256, h.bytes, \
              h.turn_id, t.sequence AS turn_sequence, h.made_at FROM state_held h \
              JOIN claude_turn t ON t.turn_id = h.turn_id WHERE h.agent_id = $1 \
              AND NOT EXISTS (SELECT 1 FROM state_held_act a WHERE a.held_id = h.held_id) \
+             AND NOT (SELECT e.retired FROM state_entry e WHERE e.entry_id = h.entry_id \
+                      ORDER BY e.version DESC LIMIT 1) \
              ORDER BY h.made_at, h.held_id",
         )
         .bind(agent.as_str())
@@ -690,8 +699,10 @@ impl Store {
     }
 
     /// **A person discards a held change**, after its first record
-    /// ([`DISCARD`], target the held change): the change not acted on, the
-    /// act written. Nothing lands.
+    /// ([`DISCARD`], target the held change): the change not acted on and
+    /// its entry live under the state lock, as a confirm's, so a retirement
+    /// that won the lock leaves it unknown (CodeRabbit on #416); the act
+    /// written. Nothing lands.
     pub async fn discard_state_held(
         &self,
         session_id: i64,
@@ -706,7 +717,14 @@ impl Store {
             return Ok(Wrote::AuthorityGone);
         }
         lock_state(&mut tx, agent).await?;
-        if held_open_in(&mut tx, agent, held_id).await?.is_none() {
+        let Some((entry_id, _, _)) = held_open_in(&mut tx, agent, held_id).await? else {
+            tx.rollback().await?;
+            return Ok(Wrote::Unknown);
+        };
+        if !matches!(
+            entry_head_in(&mut tx, agent, &entry_id).await?,
+            Some((_, false))
+        ) {
             tx.rollback().await?;
             return Ok(Wrote::Unknown);
         }
@@ -827,9 +845,9 @@ pub async fn from_claude_in(
     .bind(agent.as_str())
     .bind(base)
     .bind(head)
-    .bind(&value.spelling)
+    .bind(value.spelling())
     .bind(value.sha256())
-    .bind(value.spelling.len() as i32)
+    .bind(value.spelling().len() as i32)
     .bind(turn_id)
     .execute(&mut **tx)
     .await?;
@@ -848,9 +866,11 @@ pub enum Revision<'a> {
 pub const NOT_A_SENTENCE: &str = "An entry's sentence is 1 to 500 bytes on one line.";
 
 /// **An entry's sentence, checked**: 1 to 500 bytes on one line, the
-/// table's own rule, so the page refuses it before any record.
+/// table's own rule, so the page refuses it before any record; and no NUL,
+/// which a `TEXT` column cannot hold, so it is refused here rather than by
+/// the database (CodeRabbit on #416). No stored row holds one.
 pub fn sentence_fits(sentence: &str) -> bool {
-    !sentence.is_empty() && sentence.len() <= 500 && !sentence.contains(['\n', '\r'])
+    !sentence.is_empty() && sentence.len() <= 500 && !sentence.contains(['\n', '\r', '\0'])
 }
 
 /// A sentence, checked: 1 to 500 bytes on one line.

@@ -8998,8 +8998,10 @@ record**; no value enters a record, a log line or an error.
 **Claude Code writes a draft as it writes a proposal** (section 2.16): each turn lays the
 heads in a read-only `state/` folder; Claude Code writes `proposed-state.json`, each item
 naming an entry and the head version it read; the server reads it back at the turn's end.
-**Its write is the turn's own**, made in the turn's end with no first record of its own: made
-over the head, it lands as the next version, source `claude`, naming its turn and the person
+**Its write is the turn's own**, made in the turn's end with no first record of its own, and
+only while the turn's person still holds the admin grant and is enabled, checked again in the
+end's transaction under the identity exclusion, else none of the file lands or is held and its
+row says why: made over the head, it lands as the next version, source `claude`, naming its turn and the person
 whose turn it was; **made over a head it did not read, it is held** (`state_held`) with the
 version it read and the head then standing, and never lands by itself (the operator's rule of
 2026-12-10). The person confirms a held change over the head the difference showed, which
@@ -10305,7 +10307,7 @@ section is checked again then.
 - **No log line carries the prompt's text.** The install's line names its digest.
 
 **The service's transcript is carried and pinned.** `tests/fixtures/service-transcript.ndjson`
-is WeaverAgent's kept transcript of its service, versions 1 to 5 (contract section 8.10),
+is WeaverAgent's kept transcript of its service, versions 1 to 6 (contract section 8.10),
 byte for byte at commit `8d4b9556`, the merge of WeaverAgent's #762: 114 lines, SHA-256
 `ac67cf57a8618c51aec7ad96d90c820f74bee65a98c5add02241d22804a5f02c`. Its pin is a test.
 Every connector line this repository's types can say is said byte for byte, the

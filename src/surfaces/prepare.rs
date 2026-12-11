@@ -662,7 +662,7 @@ async fn entries_view(
         // save is the one the person confirms over.
         let diff = match (drafting, head) {
             (Some((_, d, true)), Some(h)) => written(&d.value).ok().map(|w| {
-                let (lines, cut) = difference(&h.value, &w.spelling);
+                let (lines, cut) = difference(&h.value, w.spelling());
                 DiffView {
                     head: h.version,
                     lines,
@@ -718,7 +718,14 @@ async fn entries_view(
         });
     }
     let full = entries.len() >= ENTRIES_MOST;
-    let top = said.at.is_none().then_some(said.outcome).flatten();
+    // **An outcome no row owns is the pane's** (CodeRabbit on #416): one
+    // said at no entry, or at one retired since it was resolved, whose box
+    // the list no longer draws.
+    let owned = said
+        .at
+        .as_deref()
+        .is_some_and(|at| entries.iter().any(|e| e.entry_id == at));
+    let top = (!owned).then_some(said.outcome).flatten();
     let claude_said = store
         .state_proposal_said(&reader.id)
         .await?
@@ -1424,10 +1431,14 @@ pub async fn draft(
                 format!("Saved {key}'s value: version {version}."),
                 Kept::Nothing,
             )),
-            Wrote::Stale(head) => Some((
+            // **No version named here** (CodeRabbit on #416): the
+            // difference is drawn against the head read when the box is
+            // drawn, which a save since may have moved past the one the
+            // store refused over, and its Confirm names that head.
+            Wrote::Stale(_) => Some((
                 StatusCode::CONFLICT,
                 format!(
-                    "{key}'s value moved since the box was read: version {head} stands now. The difference is below, the head's lines marked - and yours +; Confirm saves yours over it."
+                    "{key}'s value moved since the box was read. The difference is below, against the version standing now, the head's lines marked - and yours +; Confirm saves yours over it."
                 ),
                 Kept::Moved,
             )),
@@ -1589,10 +1600,10 @@ pub async fn held_act(
                 format!("Discarded Claude Code's change to {key}; nothing landed."),
                 (),
             )),
-            (HeldAsked::Confirm(_), Wrote::Stale(head)) => Some((
+            (HeldAsked::Confirm(_), Wrote::Stale(_)) => Some((
                 StatusCode::CONFLICT,
                 format!(
-                    "{key}'s value moved since the box was read: version {head} stands now. The difference is drawn again against it; Confirm lands the change over it."
+                    "{key}'s value moved since the box was read. The difference is drawn again against the version standing now; Confirm lands the change over it."
                 ),
                 (),
             )),

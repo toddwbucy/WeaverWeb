@@ -333,7 +333,7 @@ pub(crate) fn lay_state(
         live.iter().map(|entry| format!("{entry}.json")).collect();
     let listed = Held::of(&at).ok_or_else(|| failed(&"its folder could not be listed"))?;
     let mut removed = 0u64;
-    for name in listed.names() {
+    for name in listed.try_names().map_err(|e| failed(&e))? {
         let Ok(name) = name.into_string() else {
             continue;
         };
@@ -437,27 +437,47 @@ impl Held {
     }
 
     /// The folder's names, `.` and `..` left out, read from a duplicate of
-    /// its descriptor.
+    /// its descriptor, best effort: a listing that fails reads as empty,
+    /// which a walk over the folder's files may take.
     fn names(&self) -> Vec<CString> {
+        self.try_names().unwrap_or_default()
+    }
+
+    /// **The folder's names, or why they could not be read**: a duplicate,
+    /// an opening or a read that fails is the error, so a caller that acts
+    /// on the whole listing (removing what it does not name) never takes a
+    /// failure for an empty folder (CodeRabbit on #416).
+    fn try_names(&self) -> std::io::Result<Vec<CString>> {
         // SAFETY: `fcntl` duplicates the descriptor or returns -1.
         let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if dup < 0 {
-            return Vec::new();
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: `fdopendir` takes ownership of `dup` on success.
         let stream = unsafe { libc::fdopendir(dup) };
         if stream.is_null() {
+            let failed = std::io::Error::last_os_error();
             // SAFETY: `fdopendir` failed, so `dup` is still ours to close.
             unsafe { libc::close(dup) };
-            return Vec::new();
+            return Err(failed);
         }
         let mut names = Vec::new();
         loop {
+            // SAFETY: `errno` is this thread's; cleared so a null from
+            // `readdir` tells its end from its failure.
+            unsafe { *libc::__errno_location() = 0 };
             // SAFETY: `readdir` on a stream `fdopendir` opened; the entry
             // it returns is valid until the next call, and is copied out
             // before it.
             let entry = unsafe { libc::readdir(stream) };
             if entry.is_null() {
+                // SAFETY: read right after the call that set it.
+                let errno = unsafe { *libc::__errno_location() };
+                if errno != 0 {
+                    // SAFETY: the stream is open and closed once.
+                    unsafe { libc::closedir(stream) };
+                    return Err(std::io::Error::from_raw_os_error(errno));
+                }
                 break;
             }
             // SAFETY: `d_name` is NUL-terminated within its entry.
@@ -468,7 +488,7 @@ impl Held {
         }
         // SAFETY: the stream is open and closed once, closing `dup`.
         unsafe { libc::closedir(stream) };
-        names
+        Ok(names)
     }
 }
 

@@ -45,9 +45,11 @@ pub const KEY_TWICE: &str = "A written value's object names each key once.";
 /// A lone surrogate in a string.
 pub const LONE_SURROGATE: &str = "A written value's strings hold no lone surrogate.";
 
-/// **An entry's key, checked**: 1 to [`KEY_BYTES`] bytes.
+/// **An entry's key, checked**: 1 to [`KEY_BYTES`] bytes, and no NUL, which
+/// a `TEXT` column cannot hold, so it is refused here rather than by the
+/// database (CodeRabbit on #416). No stored row holds one.
 pub fn check_key(key: &str) -> Result<(), &'static str> {
-    if key.is_empty() || key.len() > KEY_BYTES {
+    if key.is_empty() || key.len() > KEY_BYTES || key.contains('\0') {
         return Err(NOT_A_KEY);
     }
     Ok(())
@@ -126,12 +128,19 @@ enum Top {
 /// board's own, and its whole value's JSON type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
-    /// The compact spelling, at most [`WRITTEN_BOUND`] bytes.
-    pub spelling: String,
+    /// The compact spelling, at most [`WRITTEN_BOUND`] bytes. Private, so a
+    /// checked spelling is never replaced beside the top it was checked
+    /// with (CodeRabbit on #416): a new value is a new [`written`].
+    spelling: String,
     top: Top,
 }
 
 impl Written {
+    /// The compact spelling, as checked.
+    pub fn spelling(&self) -> &str {
+        &self.spelling
+    }
+
     /// The spelling's SHA-256, lower-case hex: the digest the agent takes.
     pub fn sha256(&self) -> String {
         crate::link::admin_service::sha256_hex(self.spelling.as_bytes())

@@ -1522,7 +1522,11 @@ async fn run(
                         serde_json::json!({"kind": "prompt_refused", "cause": "encoding"}),
                     )
                 } else {
-                    let save_point = format!("{:04}-seed.save-point", s.prompts.len());
+                    // One sequence for both seeding asks (CodeRabbit on
+                    // #416): each is counted at its intake, so the sum
+                    // names every save point once in either order.
+                    let save_point =
+                        format!("{:04}-seed.save-point", s.prompts.len() + s.seeds.len());
                     let length = bytes.len();
                     s.prompt = FakePrompt::Kept {
                         bytes,
@@ -1567,7 +1571,7 @@ async fn run(
                             .entries
                             .iter()
                             .map(|(key, value)| {
-                                serde_json::json!({"key": key, "sha256": value.sha256(), "bytes": value.spelling.len()})
+                                serde_json::json!({"key": key, "sha256": value.sha256(), "bytes": value.spelling().len()})
                             })
                             .collect();
                         let answer = serde_json::json!({

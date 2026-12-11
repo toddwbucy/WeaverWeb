@@ -68,7 +68,7 @@ impl StateSeed {
         let frame = admin_service::check_seed(&bytes).map_err(SeedUnfit::Frame)?;
         let mut entries = Vec::with_capacity(heads.len());
         for ((entry, draft), (key, value)) in heads.iter().zip(&frame.entries) {
-            if *key != entry.key || value.spelling != draft.value {
+            if *key != entry.key || value.spelling() != draft.value {
                 return Err(SeedUnfit::Frame(format!(
                     "the value of {:?} read back is not its stored spelling",
                     entry.key
@@ -80,7 +80,7 @@ impl StateSeed {
                 draft_version: draft.version,
                 key: entry.key.clone(),
                 sha256: value.sha256(),
-                bytes: i32::try_from(value.spelling.len())
+                bytes: i32::try_from(value.spelling().len())
                     .map_err(|_| SeedUnfit::Frame("a value's length".into()))?,
             });
         }

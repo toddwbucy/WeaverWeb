@@ -121,6 +121,10 @@ fn bounded(said: String) -> String {
     format!("{}{mark}", &said[..at])
 }
 
+/// **A file whose turn's person no longer stands as an admin**, in a
+/// sentence: nothing of it lands or is held.
+pub const AUTHORITY_GONE: &str = "Nothing of it landed: the person whose turn it was no longer holds the admin grant, or is disabled.";
+
 /// Every item of a file landed or was held, in a sentence.
 pub const ALL_LANDED: &str =
     "Every item landed, or was held for the person where its head had moved.";
@@ -129,7 +133,12 @@ pub const ALL_LANDED: &str =
 /// refused whole is one row; each item checked by the grammar is taken
 /// through [`from_claude_in`] as the person's whose turn it was, and the
 /// row names each item that landed nothing, or says every one landed or
-/// was held. Every identity is minted in the transaction.
+/// was held. Every identity is minted in the transaction. **The turn's own
+/// authority is checked again first** (CodeRabbit on #416), under the
+/// identity exclusion held shared as a person's write holds it: a turn is
+/// its person's admin write, so where that person no longer holds a live
+/// admin grant or is disabled, nothing of the file lands or is held, and
+/// the row says so.
 pub(crate) async fn keep_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     agent: &str,
@@ -145,6 +154,21 @@ pub(crate) async fn keep_in(
                     .bind(turn_id)
                     .fetch_one(&mut **tx)
                     .await?;
+            sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+                .bind(crate::store::identity::IDENTITY_LOCK_KEY)
+                .execute(&mut **tx)
+                .await?;
+            let stands: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM role_grant g JOIN person p \
+                 ON p.person_id = g.person_id WHERE g.person_id = $1 AND g.role = 'admin' \
+                 AND g.revoked_at IS NULL AND p.enabled)",
+            )
+            .bind(&person)
+            .fetch_one(&mut **tx)
+            .await?;
+            if !stands {
+                return keep_said(tx, agent, turn_id, "refused", AUTHORITY_GONE).await;
+            }
             let mut nothing = Vec::new();
             for (n, item) in items.iter().enumerate() {
                 let value = match &item.value {
@@ -195,6 +219,17 @@ pub(crate) async fn keep_in(
             }
         }
     };
+    keep_said(tx, agent, turn_id, outcome, &said).await
+}
+
+/// The file's one row: its outcome and its sentence, bounded.
+async fn keep_said(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    agent: &str,
+    turn_id: &str,
+    outcome: &str,
+    said: &str,
+) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO state_proposal_said (turn_id, agent_id, outcome, said) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (turn_id) DO NOTHING",
@@ -202,7 +237,7 @@ pub(crate) async fn keep_in(
     .bind(turn_id)
     .bind(agent)
     .bind(outcome)
-    .bind(bounded(said))
+    .bind(bounded(said.to_owned()))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -276,7 +311,7 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!((items[0].entry.as_str(), items[0].read), (E1, 2));
         assert_eq!(
-            items[0].value.as_ref().map(|w| w.spelling.as_str()),
+            items[0].value.as_ref().map(|w| w.spelling()),
             Ok("{\"b\":1,\"a\":[true]}"),
             "the members in the order written"
         );

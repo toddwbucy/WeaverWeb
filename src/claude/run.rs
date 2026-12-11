@@ -483,7 +483,7 @@ pub struct Runner {
     /// Holds a credential write or check, so they never interleave.
     credential: tokio::sync::Mutex<()>,
     /// Holds a laying of the prepared state, so two never remove each
-    /// other's staging files.
+    /// other's staging files, and a run's start, so none starts mid-laying.
     laying: Mutex<()>,
 }
 
@@ -694,6 +694,11 @@ impl Runner {
         let (ended_tx, ended_rx) = watch::channel(false);
         let events = Arc::new(Mutex::new(Events::default()));
         {
+            // **No run starts while the state is being laid** (CodeRabbit
+            // on #416): the laying is held across the check and the set, as
+            // `lay_state` holds it across its own check and its writing, so
+            // the two exclude each other and a run reads a whole laying.
+            let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
             let mut inner = self.inner();
             if inner.current.is_some() {
                 drop(inner);
@@ -960,6 +965,9 @@ impl Runner {
                 "each head names a live entry once, its text at most {STATE_FILE_BOUND} bytes"
             )));
         }
+        // The laying is taken before the run's check and held to its end, so
+        // a `send` that sets its run waits for it (see `send`).
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
         if self.inner().current.is_some() {
             return Err(Refusal::new(
                 "busy",
@@ -968,7 +976,6 @@ impl Runner {
         }
         let (_, dir) = self.folder_dir(Some(agent), true)?;
         let dir = dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))?;
-        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
         let (written, removed) = drafts::lay_state(&dir, live, heads)?;
         Ok(Answer::Laid { written, removed })
     }

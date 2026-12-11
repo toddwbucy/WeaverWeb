@@ -331,6 +331,7 @@ async fn a_write_whose_fields_do_not_fit_is_refused_before_any_record() {
     };
     let app = &o.rig.app;
     let declare_at = format!("/agents/{}/prepare/entries", o.karl);
+    let first = records(&o).await.len();
     for (body, why) in [
         ("key=a&sentence=b", NOT_THE_FORM),
         ("key=a&sentence=b&shape=text&shape=text", NOT_THE_FORM),
@@ -353,6 +354,17 @@ async fn a_write_whose_fields_do_not_fit_is_refused_before_any_record() {
             "key=notes&sentence=Holds+notes.&shape=prose".to_owned(),
             NOT_A_SHAPE,
         ),
+        // **A NUL**, which a `TEXT` column cannot hold, refused as the key
+        // or the sentence it is in, never by the database (CodeRabbit on
+        // #416).
+        (
+            "key=a%00b&sentence=Holds+a+key.&shape=text".to_owned(),
+            NOT_A_KEY,
+        ),
+        (
+            "key=notes&sentence=Holds%00notes.&shape=text".to_owned(),
+            NOT_A_SENTENCE,
+        ),
     ] {
         let (status, _, said) = htmx(app, &declare_at, &body, &o.bea_session).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {said}");
@@ -373,6 +385,9 @@ async fn a_write_whose_fields_do_not_fit_is_refused_before_any_record() {
             && said.contains("value=\"Holds notes.\""),
         "{said}"
     );
+    // **No invalid declaration wrote a record** (CodeRabbit on #416), its
+    // baseline taken before the first.
+    assert_eq!(records(&o).await.len(), first, "no declaration's record");
     let karl: AgentId = o.karl.parse().unwrap();
     let (entry, _) = declare(o.rig.store(), &o.bea, &karl, "notes", Shape::Text).await;
     let entry_at = format!("/agents/{}/prepare/entries/{entry}", o.karl);
@@ -734,7 +749,7 @@ async fn a_save_over_a_moved_head_answers_the_difference_and_lands_by_confirm() 
     let (status, _, said) = htmx(app, &at, &value_form(yours, "typed", 0), &o.bea_session).await;
     assert_eq!(status, StatusCode::CONFLICT, "{said}");
     assert!(
-        said.contains("plan's value moved since the box was read: version 1 stands now."),
+        said.contains("plan's value moved since the box was read. The difference is"),
         "{said}"
     );
     for line in [
@@ -860,6 +875,7 @@ async fn a_value_that_does_not_fit_is_refused_before_any_record() {
 
     let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &cay).await;
     assert!(!page.contains("/drafts\""), "{page}");
+    let first = draft_records(&o).await.len();
     let (status, _, said) = htmx(app, &at, &value_form("8", "typed", 1), &cay).await;
     assert_eq!(
         (status, said.as_str()),
@@ -867,14 +883,11 @@ async fn a_value_that_does_not_fit_is_refused_before_any_record() {
     );
     let (status, _, _) = htmx(app, &at, &value_form("8", "typed", 1), &dee).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let refused: Vec<_> = draft_records(&o)
-        .await
-        .into_iter()
-        .filter(|(_, _, refusal)| refusal.is_some())
-        .collect();
+    // **The two refusals and nothing else** (CodeRabbit on #416): the whole
+    // suffix since the baseline, so a first record beside a refusal fails.
     assert_eq!(
-        refused,
-        vec![
+        draft_records(&o).await[first..],
+        [
             (DRAFT.to_owned(), None, Some(NOT_GRANTED.to_owned())),
             (
                 DRAFT.to_owned(),
@@ -1057,7 +1070,7 @@ async fn a_change_claude_code_made_over_another_head_is_held_and_lands_by_confir
     let (status, _, said) = htmx(app, &at, "act=confirm&read=1", &session).await;
     assert_eq!(status, StatusCode::CONFLICT, "{said}");
     assert!(
-        said.contains("plan's value moved since the box was read: version 2 stands now."),
+        said.contains("plan's value moved since the box was read. The difference is"),
         "{said}"
     );
     let region = held_region(&said);
@@ -1158,7 +1171,7 @@ struct Stating {
     body: std::sync::Arc<std::sync::Mutex<(String, String)>>,
     turns: usize,
     fake: crate::claude_conversation_tests::Turns,
-    _claude: crate::claude_code_tests::Fake,
+    claude: crate::claude_code_tests::Fake,
     _wire_test: crate::claude_code_tests::Fake,
 }
 
@@ -1222,7 +1235,7 @@ async fn stating() -> Option<Stating> {
         body,
         turns: 0,
         fake,
-        _claude: claude,
+        claude,
         _wire_test: wire_test,
     })
 }
@@ -1460,6 +1473,16 @@ async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send(
         text(1)
     );
 
+    let sends = |st: &Stating| {
+        st.claude
+            .seen()
+            .iter()
+            .filter(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()["ask"] == "send"
+            })
+            .count()
+    };
+    assert_eq!(sends(&st), 1, "the first turn was sent");
     *st.fake.refuse_lay.lock().unwrap() = true;
     let (status, _, said) = ask(&st.surface, &turn(&karl, "again"), &st.o.ada_session).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{said}");
@@ -1472,7 +1495,10 @@ async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send(
         .fetch_one(&s.pool)
         .await
         .unwrap();
-    assert_eq!(turns, 1, "the refused laying's turn was not sent");
+    assert_eq!(turns, 1, "the refused laying's turn was not recorded");
+    // **Claude Code never received it** (CodeRabbit on #416): no `send`
+    // reached the fake beside the first.
+    assert_eq!(sends(&st), 1, "the refused laying's turn was not sent");
 }
 
 /// **The turn's note carries the prepared state** (Spec 6.4, 2.16): each
@@ -1500,7 +1526,7 @@ async fn the_turns_note_carries_the_prepared_state_early_and_no_value() {
     st.turn(&over, &over).await;
     st.turn("[]", "[]").await;
     let sends: Vec<serde_json::Value> = st
-        ._claude
+        .claude
         .seen()
         .iter()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())

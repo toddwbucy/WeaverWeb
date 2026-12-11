@@ -485,12 +485,18 @@ pub async fn agent_context(
 /// **The agent's prepared state in the note** (Spec 6.4): each live entry,
 /// in the order first declared, by its key (quoted as JSON, so one line),
 /// identity, shape, head version and file; each change held for the person
-/// on a live entry; and what became of Claude Code's last state file. No
-/// value enters it: the values are in the files.
+/// on a live entry; and what became of Claude Code's last state file,
+/// said with no live entry left too (CodeRabbit on #416), so a file refused
+/// or naming no entry is never silent. No value enters it: the values are
+/// in the files.
 pub async fn prepared_said(store: &Store, id: &AgentId) -> anyhow::Result<String> {
     let entries = store.state_entries(id).await?;
     if entries.is_empty() {
-        return Ok(format!("{NO_PREPARED}\n"));
+        let mut text = format!("{NO_PREPARED}\n");
+        if let Some(said) = store.state_proposal_said(id).await? {
+            let _ = writeln!(text, "{}", super::prepare::claude_said_of(&said).1);
+        }
+        return Ok(text);
     }
     let quoted = |key: &str| serde_json::Value::String(key.to_owned()).to_string();
     let mut text = String::new();

@@ -896,11 +896,11 @@ async fn htmx_post(
     (status, decoded(std::str::from_utf8(&bytes).unwrap()))
 }
 
-/// **Each write answers in the box where htmx posted it** (Spec 6.3; the
+/// **Each write answers in the box where htmx posted it** (Spec 6.4; the
 /// operator's walk of 2026-12-10, which found Save leading to a page of its
 /// own): Save, Install prompt and Restore each post through htmx into
-/// `#prompt-box`, which holds the box on the Loop page and on its own page
-/// alike; a save lands and the box comes back at 200, a fragment with its
+/// `#prompt-box`, which holds the box on the Prepare state page and on its
+/// own page alike; a save lands and the box comes back at 200, a fragment with its
 /// outcome above it; a save the store refuses unchanged, 422 to a plain
 /// post, comes back at 200 with its line and the text as typed; an
 /// observer's save, refused by its words alone, comes back as the box with
@@ -919,13 +919,13 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
     };
     set_state(&older, "unloaded").await;
     let s = older.rig.store().clone();
-    let path = format!("/agents/{}/loop/prompt", older.karl);
+    let path = format!("/agents/{}/prepare/prompt", older.karl);
     let session = older.bea_session.clone();
     for (action, form) in [
         (format!("{path}/save"), "the box's Save"),
         (path.clone(), "the box's Install prompt"),
         (
-            format!("/agents/{}/loop/restore", older.karl),
+            format!("/agents/{}/prepare/restore", older.karl),
             "the box's Restore",
         ),
     ] {
@@ -1287,7 +1287,7 @@ async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
     };
     set_state(&older, "unloaded").await;
     let s = older.rig.store().clone();
-    let save = format!("/agents/{}/loop/prompt/save", older.karl);
+    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
     SAVES_FAIL_FOR_TEST.with(|f| f.set(true));
     let (status, box_) = htmx_post(
         &older.rig.app,

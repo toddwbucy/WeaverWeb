@@ -7102,7 +7102,7 @@ and a plain link to the same address draws it on a page of its own for a browser
 script. **Each write answers in the box** (the operator's walk of 2026-12-10, which found
 Save leading to that page with no way back but through the agent's page): Save, Install
 prompt and Restore each post through htmx into `#prompt-box`, the element holding the box on
-the Loop page and on its own page alike, and the box comes back at 200 with the write's
+the Prepare state page and on its own page alike, and the box comes back at 200 with the write's
 outcome above it, whatever the write's status, so the page's htmx swaps it. A refusal
 answered by its words alone comes back as the box read again with "Refused (status): words"
 above it and a refused Save's text kept as typed, or the words and that text alone where the

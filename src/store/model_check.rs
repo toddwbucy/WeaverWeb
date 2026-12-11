@@ -238,9 +238,20 @@ pub fn reason_words(word: &str) -> String {
 /// `dtype`s sorted and comma-joined, or `absent`, digits alone said as
 /// either, since a `dtype` may be digits; for the base's digest at a
 /// digest of the wrong shape, `declared` and `found` are the count of
-/// digests and the count of files. Any other value is said as it came.
+/// digests and the count of files. Any other value, a file type in
+/// neither shape among them, is said as it came.
 pub fn mismatch_words(check: &str, declared: &str, found: &str) -> (String, String) {
     let decimal = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    // A safetensors `dtype` is 1 to 16 bytes of capitals, digits and `_`
+    // (the contract's section 8.13); `found` is the distinct ones,
+    // comma-joined.
+    let dtypes = |v: &str| {
+        v.split(',').all(|d| {
+            (1..=16).contains(&d.len())
+                && d.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+    };
     match check {
         "file-type" => (
             declared.to_owned(),
@@ -252,8 +263,12 @@ pub fn mismatch_words(check: &str, declared: &str, found: &str) -> (String, Stri
                 // safetensors `dtype` is 1 to 16 capitals, digits and `_`,
                 // so `1` is a GGUF's file type or a dtype of that name.
                 format!("{found}, a GGUF's general.file_type or a safetensors dtype of that name")
-            } else {
+            } else if dtypes(found) {
                 format!("{found}, the safetensors dtypes")
+            } else {
+                // **A value of neither shape is said as it came** (CodeRabbit
+                // on #420), labelled as no format.
+                found.to_owned()
             },
         ),
         "base-sha256" if decimal(declared) && decimal(found) => {
@@ -505,27 +520,61 @@ mod words_tests {
     /// none twice, and a word outside the list is said as it came, marked;
     /// a mismatch's found value is said as the contract writes it.
     ///
-    /// Perturbation (measured 2026-12-11): drop `ambiguous` from the list,
-    /// and its word is said as outside it.
+    /// Perturbations (measured 2026-12-11): drop `ambiguous` from the list,
+    /// and its word is said as outside it; change one meaning in the list,
+    /// and its pinned meaning is missing; label every value that is not
+    /// digits as the safetensors dtypes, and `hello!` is labelled.
     #[test]
     fn each_reason_and_found_value_is_said_as_the_contract_writes_it() {
         let words = [
-            "off-mount",
-            "custody",
-            "unresolved",
-            "not-regular",
-            "off-root",
-            "loop",
-            "unreadable",
-            "changed",
-            "replaced",
-            "header-bound",
-            "header-unparsed",
-            "ambiguous",
+            (
+                "off-mount",
+                "the artifact's path is relative, holds . or .., or lies off both models roots",
+            ),
+            (
+                "custody",
+                "a directory above the root is not root's or is writable by its group or others, a file has a second hard link, or a file or directory of the artifact is one the agent's account owns or can write, or carries an access ACL",
+            ),
+            (
+                "unresolved",
+                "a path does not resolve, a file is named with a trailing slash, or a split lacks a shard",
+            ),
+            ("not-regular", "a file is not a regular file"),
+            (
+                "off-root",
+                "a path leads off the root: an escape, a crossed mount, or an absolute or magic link",
+            ),
+            (
+                "loop",
+                "a link loops, or a directory of the walk is one already open on its path",
+            ),
+            (
+                "unreadable",
+                "a file resolved and could not be opened or read",
+            ),
+            (
+                "changed",
+                "an entry was added, removed or renamed in a directory of the walk between its two listings, or a file ended before the size it had at its open or held a byte past it",
+            ),
+            (
+                "replaced",
+                "a path no longer names the object the check opened",
+            ),
+            ("header-bound", "a header runs past 100,000,000 bytes"),
+            (
+                "header-unparsed",
+                "a header does not parse, a split's later shard is of the other format, or a safetensors dtype is out of its shape or one shard names more than 16 of them",
+            ),
+            (
+                "ambiguous",
+                "a directory's top level holds no container, or several that are not one split",
+            ),
         ];
-        for word in words {
-            let said = reason_said(word).unwrap_or_else(|| panic!("{word}"));
-            assert_eq!(reason_words(word), format!("{word}: {said}"));
+        // **Each meaning pinned as the contract writes it** (CodeRabbit on
+        // #420), not read back from the list under test.
+        for (word, meaning) in words {
+            assert_eq!(reason_said(word), Some(meaning), "{word}");
+            assert_eq!(reason_words(word), format!("{word}: {meaning}"));
         }
         let mut seen: Vec<&str> = REASONS.iter().map(|(w, _)| *w).collect();
         seen.sort_unstable();
@@ -546,6 +595,13 @@ mod words_tests {
             mismatch_words("file-type", "bf16", "BF16,F32"),
             ("bf16".into(), "BF16,F32, the safetensors dtypes".into())
         );
+        for odd in ["hello!", "bf16", "BF16,", "F8_E4M3_AND_MORE_X"] {
+            assert_eq!(
+                mismatch_words("file-type", "bf16", odd),
+                ("bf16".into(), odd.into()),
+                "{odd}"
+            );
+        }
         assert!(
             mismatch_words("file-type", "bf16", "absent")
                 .1

@@ -10,10 +10,13 @@
 // next page as a stylesheet. Served under `script-src 'self'`; no inline
 // script, no other request, nothing stored in the browser. With no script
 // the gaps stand still and the page keeps its fold and open forms.
+// **The Prepare state page's Claude Code panel** resizes by its gap too
+// (the Prepare console, 2026-12-11), its three panes giving or taking the
+// difference as the board does, its width kept apart from the Loop page's.
 
-const page = document.querySelector(".loop-page");
-const grid = document.querySelector(".loop-grid");
-const board = document.getElementById("board");
+const page = document.querySelector(".loop-page, .prepare-page");
+const grid = document.querySelector(".loop-grid, .prepare-grid");
+const board = document.getElementById("board") || document.getElementById("prepare-panes");
 
 // Each column's custom property, floor and ceiling (the server's own,
 // `surfaces::columns`), whether it folds, and which way a drag grows it.
@@ -22,6 +25,7 @@ const COLUMNS = {
   contract: { prop: "--loop-contract-w", floor: 480, ceiling: 1200, folds: true, grows: -1, id: "loop-contract" },
   details: { prop: "--loop-details-w", floor: 360, ceiling: 960, folds: true, grows: -1, id: "loop-details" },
   claude: { prop: "--claude-w", floor: 892, ceiling: 1600, folds: false, grows: -1, id: "strip" },
+  "prepare-claude": { prop: "--claude-w", floor: 892, ceiling: 1600, folds: false, grows: -1, id: "claude" },
 };
 // The board never goes below its floor; a key moves a gap one step; a drag
 // this far under a column's floor folds it.

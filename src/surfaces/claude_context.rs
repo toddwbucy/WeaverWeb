@@ -55,6 +55,7 @@ use std::fmt::Write as _;
 use crate::claude::asks::Context;
 use crate::store::AgentId;
 use crate::store::Store;
+use crate::store::claude_conversation::TurnPage;
 use crate::store::loop_diagram::{Wire, WireKind, asks_against_wires, end_said, kind_of};
 use crate::store::loop_object::Card;
 use crate::surfaces::loop_board::{
@@ -155,6 +156,14 @@ pub const NO_WORK: &str = "The work list: no step is drawn yet, so there is noth
 pub const ENDS_BY_WIRES_SAID: &str =
     "  Its card leaves its ends to its wires; an object's card for it writes";
 
+/// **Where a turn was asked from**, as the note says it: the page, and on
+/// the Prepare state page the key of the entry selected there.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asked<'a> {
+    pub page: TurnPage,
+    pub entry: Option<&'a str>,
+}
+
 /// **The least room the note is carried in**: where the person's own
 /// context leaves less, the note is left out, and the send goes as the
 /// person wrote it.
@@ -164,12 +173,15 @@ pub const AGENT_FLOOR: usize = 256;
 /// drawn card the person's selection names, if any, within `room`: the
 /// bytes the run's context bound leaves beside the person's own context,
 /// as the send's bound counts them (`claude_code::carried`). None where the room is under
-/// [`AGENT_FLOOR`] beside the note's name.
+/// [`AGENT_FLOOR`] beside the note's name. `asked` names the page the
+/// turn was asked from, and on the Prepare state page the entry selected
+/// there, whose line stands in the Loop page's selection's place.
 pub async fn agent_context(
     store: &Store,
     id: &AgentId,
     selected: Option<&str>,
     part: Option<&str>,
+    asked: Asked<'_>,
     room: usize,
 ) -> anyhow::Result<Option<Context>> {
     let bound = room.saturating_sub(AGENT_TEXT.len()).min(AGENT_BOUND);
@@ -460,6 +472,26 @@ pub async fn agent_context(
         }
     }
     text.push('\n');
+    // **The page the turn was asked from** (Spec 2.16; the Prepare
+    // console, 2026-12-11), and its selection: the Loop page's object,
+    // drawn card or piece, or the Prepare state page's entry.
+    let _ = writeln!(text, "Asked from: {}.", asked.page.said());
+    if asked.page == TurnPage::Prepare {
+        match asked.entry {
+            Some(key) => {
+                let _ = writeln!(
+                    text,
+                    "Selected on the Prepare state page: the entry {}, among the prepared state above.",
+                    serde_json::Value::String(key.to_owned())
+                );
+            }
+            None => text.push_str("Selected on the Prepare state page: nothing.\n"),
+        }
+        return Ok(Some(Context::Text {
+            name: AGENT_TEXT.to_owned(),
+            text: bounded(text, bound),
+        }));
+    }
     match (selected, part) {
         (None, Some(part)) => text.push_str(&part_said(part)),
         (Some(name), _) if sketches.iter().any(|k| k.name == name) => {

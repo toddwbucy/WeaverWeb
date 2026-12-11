@@ -13,7 +13,10 @@
     the head standing.
     **Claude Code's held changes** (child 4): each, for every reader, with
     the turn it came from and the difference against the head now; Confirm
-    over that head and Discard for a person whose grant carries seed. -#}
+    over that head and Discard for a person whose grant carries seed.
+    **Claude Code's tie** (the Prepare console, 2026-12-11): where the
+    panel writes, each box links the page with its entry selected, the
+    panel's chip. -#}
 <div>
 {%- if let Some(outcome) = e.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
@@ -29,6 +32,9 @@
 <details class="loop-box" open id="entry-{{ r.entry_id }}">
   <summary><span class="mono">{{ r.key }}</span> <span class="pill">{{ r.shape }}</span></summary>
   <div class="body">
+    {%- if e.ask_about %}
+    <p class="note read"><a href="/agents/{{ e.agent_id }}/prepare?entry={{ r.entry_id }}#claude">Ask Claude Code about {{ r.key }}</a></p>
+    {%- endif %}
     {%- if let Some(said) = r.said %}
     <p class="note" role="status">{{ said }}</p>
     {%- endif %}

@@ -27,7 +27,7 @@ use crate::verbs_tests::{Operated, operated};
 
 /// The rig: ada holding admin and operator on karl, bea operator alone,
 /// and the column over a fake weaver-claude that runs turns.
-async fn rigged(turns: &Turns) -> Option<(Operated, axum::Router, Fake, Fake)> {
+pub(crate) async fn rigged(turns: &Turns) -> Option<(Operated, axum::Router, Fake, Fake)> {
     rigged_testing(turns, tested_answers).await
 }
 
@@ -49,7 +49,7 @@ async fn rigged_testing(
 }
 
 /// A turn posted from the column through htmx, as the composer posts it.
-async fn post_turn(
+pub(crate) async fn post_turn(
     app: &axum::Router,
     karl: &str,
     fields: &[(&str, &str)],
@@ -66,7 +66,7 @@ async fn post_turn(
 }
 
 /// The `ct-` identity of the first turn's box an answer holds.
-fn turn_of(answer: &str) -> String {
+pub(crate) fn turn_of(answer: &str) -> String {
     let from = answer
         .find("id=\"turn-ct-")
         .unwrap_or_else(|| panic!("a turn's box: {answer}"))
@@ -146,7 +146,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     let running = tag_of(&answer, &format!("turn-{turn}"));
     assert!(
         running.contains(&format!(
-            "hx-get=\"/agents/{}/claude/turns/{turn}\" hx-trigger=\"every 1s\" hx-swap=\"outerHTML\"",
+            "hx-get=\"/agents/{}/claude/turns/{turn}?page=loop\" hx-trigger=\"every 1s\" hx-swap=\"outerHTML\"",
             o.karl
         )),
         "{running}"

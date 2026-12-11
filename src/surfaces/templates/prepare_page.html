@@ -1,5 +1,6 @@
 {% extends "instrument.html" %}
 {% block title %}{{ name }}, Prepare state - weaver-web{% endblock %}
+{% block head %}<link rel="stylesheet" href="/loop/columns.css">{% endblock %}
 {% block rail %}
 {#- **Prepare state on the setup's rail** (Spec 6.4): the setup's pages in
     the path's order where an admin reads an agent whose setup is paired,
@@ -15,9 +16,15 @@
 {% endblock %}
 {% block body %}
 {#- **The Prepare state page** (Spec 6.4): three panes, the system prompt
-    box, the declared entries and Seed. -#}
+    box, the declared entries and Seed, then the Claude Code panel the Loop
+    page shares (`claude_panel.html`; the Prepare console, 2026-12-11),
+    under the panes on a narrower page and beside them on a wide one, where
+    its gap resizes it to a width this page keeps apart from the Loop
+    page's (`columns.js`, `surfaces::columns`). -#}
 <h1>Prepare state</h1>
-<div class="stack">
+<div class="prepare-page">
+<div class="prepare-grid">
+<div class="stack" id="prepare-panes">
 <section class="pane" id="system-prompt">
   <header><h2>System prompt and save points</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
   {#- **The box and the save points** (Spec 6.4, 7.5), moved here from the
@@ -28,6 +35,10 @@
 </section>
 <section class="pane" id="entries">
   <header><h2>State entries</h2><span class="backing built">built</span><span class="source">Weaver Web's store</span></header>
+  {#- **The note at a turn's end** (the operator's answer of 2026-12-11):
+      an ended turn's box, re-read here, replaces it out of band where its
+      state file was read back, saying to read the entries again. -#}
+  <div id="entries-note"></div>
   <div class="body" id="state-entries">
 {% include "prepare_entries.html" %}
   </div>
@@ -39,5 +50,12 @@
   </div>
 </section>
 </div>
+<div class="loop-gap" data-column="prepare-claude" data-word="Resize Claude Code" role="separator" aria-orientation="vertical" aria-label="Resize Claude Code" aria-controls="claude" tabindex="0"></div>
+<section class="prepare-claude" id="claude" aria-label="Claude Code">
+{% include "claude_panel.html" %}
+</section>
+</div>
+</div>
 <script type="module" src="/assets/surfaces/prepare.js"></script>
+<script type="module" src="/assets/surfaces/columns.js"></script>
 {% endblock %}

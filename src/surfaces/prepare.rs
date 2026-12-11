@@ -52,18 +52,21 @@ pub use seed::{
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
+use serde::Deserialize;
 
 use crate::state_value::{ENTRIES_MOST, Shape, check_key, indented, written};
 use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::claude_conversation::TurnPage;
 use crate::store::identity::Author;
 use crate::store::state::{
     CONFIRM, DECLARE, DISCARD, DRAFT, Draft, Entry, Held, NOT_A_SENTENCE, PersonSource, RETIRE,
     REVISE, Revision, WRITE_LINE, Wrote, sentence_fits,
 };
 use crate::store::{AgentId, Store};
+use crate::surfaces::claude_conversation::{ClaudePanel, ConversationView, Tie, conversation_of};
 use crate::surfaces::prompt_box::{strict, version_of};
 use crate::surfaces::reading::{Seams, fault, not_found, readable, session_of};
 use crate::surfaces::setup::{RailStep, prepare_rail};
@@ -121,9 +124,12 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .route(
             PAGE_PATH,
             axum::routing::get(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(query): Query<PageQuery>| {
                     let seams = page_seams.clone();
-                    async move { page(store, &seams, headers, agent).await }
+                    async move { page(store, &seams, headers, agent, query).await }
                 },
             ),
         )
@@ -409,6 +415,9 @@ struct Said {
     drafting: Option<(String, Drafted, bool)>,
     /// A seed's outcome, said in the Seed pane.
     seed: Option<String>,
+    /// **The entry selected for Claude Code**, by its identity, from the
+    /// page's query: the panel's tie where it is one of the entries drawn.
+    tie: Option<String>,
 }
 
 /// **One declared entry as its box draws it.**
@@ -549,6 +558,24 @@ struct EntriesView {
     /// What became of Claude Code's last `proposed-state.json`: whether
     /// something of it landed nothing, and the sentence.
     claude_said: Option<(bool, String)>,
+    /// **Whether each entry offers itself to Claude Code**, the panel's
+    /// tie: where the panel writes.
+    ask_about: bool,
+}
+
+/// **The panel's tie**: the entry selected, where it is one drawn, its
+/// chip's removal the page with none selected.
+fn tie_of(agent: &str, entry: Option<&str>, rows: &[Row]) -> Option<Tie> {
+    let entry = entry?;
+    let row = rows.iter().find(|r| r.entry_id == entry)?;
+    Some(Tie {
+        name: row.key.clone(),
+        card: String::new(),
+        part: false,
+        kind: "Entry",
+        clear: format!("/agents/{agent}/prepare#claude"),
+        entry: Some(row.entry_id.clone()),
+    })
 }
 
 #[derive(Template)]
@@ -563,6 +590,8 @@ struct Page {
     label: String,
     roles: String,
     steps: Vec<RailStep>,
+    /// **The Claude Code panel** (Spec 6.3, 6.4), shared with the Loop page.
+    claude: ClaudePanel,
     s: seed::SeedView,
     e: EntriesView,
 }
@@ -731,6 +760,7 @@ async fn entries_view(
         .await?
         .map(|s| claude_said_of(&s));
     Ok(EntriesView {
+        ask_about: false,
         agent_id: agent.to_owned(),
         count_said: format!("{} of {ENTRIES_MOST} live entries.", entries.len()),
         rows,
@@ -813,17 +843,37 @@ fn finished(status: StatusCode, html: Result<String, askama::Error>) -> Response
 }
 
 /// **The page read** (`GET`).
-pub async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+/// **The page's query**: `entry`, the entry selected for Claude Code, by
+/// its identity.
+#[derive(Deserialize, Default)]
+pub struct PageQuery {
+    #[serde(default)]
+    entry: Option<String>,
+}
+
+pub async fn page(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: PageQuery,
+) -> Response {
     answered(
         &store,
         seams,
         &headers,
         &agent,
         StatusCode::OK,
-        Said::default(),
+        Said {
+            tie: query.entry,
+            ..Said::default()
+        },
     )
     .await
 }
+
+/// **The rule under Claude Code's title on this page** (Spec 6.4).
+pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you, and a drawing of the loop is drawn on the Loop page until it is accepted. Nothing reaches the agent until Seed, or Assemble, Apply and Reload.";
 
 /// **The page, or the entries' box where htmx asked, read for a reader**
 /// at `status` with `said`: a person without a grant meets the unknown
@@ -869,15 +919,22 @@ async fn answered(
     if seeding && headers.contains_key("hx-request") {
         return finished(status, SeedFragment { s }.render());
     }
-    let e = match entries_view(store, agent, &reader, said).await {
+    let tie_entry = said.tie.clone();
+    let mut e = match entries_view(store, agent, &reader, said).await {
         Ok(e) => e,
         Err(e) => return not_read(status, wrote, e),
     };
+    // **Each entry is offered to Claude Code** where the panel writes:
+    // the switch is on and the person holds the admin grant.
+    let admin = match store.is_admin(&reader.person).await {
+        Ok(admin) => admin,
+        Err(err) => return not_read(status, wrote, err),
+    };
+    e.ask_about = seams.cfg.claude_code && admin;
     if headers.contains_key("hx-request") {
         return finished(status, Fragment { e }.render());
     }
     let read = async {
-        let admin = store.is_admin(&reader.person).await?;
         let chrome = super::Chrome::of(store, &reader.person).await?;
         // **The rail shows the setup as it stands now**, for an admin, as
         // the Loop page's does.
@@ -886,9 +943,25 @@ async fn answered(
         } else {
             None
         };
-        Ok::<_, anyhow::Error>((admin, chrome, setup))
+        // **The agent's one conversation with Claude Code** (Spec 2.16),
+        // from the store alone, where the switch is on.
+        let conversation = if seams.cfg.claude_code {
+            conversation_of(
+                store,
+                &reader.person,
+                &reader.id,
+                agent,
+                admin,
+                TurnPage::Prepare,
+            )
+            .await?
+            .unwrap_or_default()
+        } else {
+            ConversationView::default()
+        };
+        Ok::<_, anyhow::Error>((chrome, setup, conversation))
     };
-    let (admin, chrome, setup) = match read.await {
+    let (chrome, setup, conversation) = match read.await {
         Ok(read) => read,
         Err(err) if seeding => {
             tracing::error!("the Prepare state page's chrome could not be read: {err:#}");
@@ -914,6 +987,16 @@ async fn answered(
             label: format!("{}/{}", row.r#box, row.name),
             roles: roles.join(", "),
             steps: setup.as_ref().map(prepare_rail).unwrap_or_default(),
+            claude: ClaudePanel::of(
+                agent,
+                CLAUDE_RULES,
+                super::loop_grid::STRIP_OFF,
+                seams.cfg.claude_code,
+                admin,
+                tie_of(agent, tie_entry.as_deref(), &e.rows),
+                conversation,
+                TurnPage::Prepare,
+            ),
             s,
             e,
         }

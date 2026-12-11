@@ -591,6 +591,23 @@ svg.flow .staged.selected .label, svg.flow .staged.selected [data-end="tee"] .id
   .loop-head .actions { margin-left: 0; }
 }
 
+/* The Prepare state page (the Prepare console, 2026-12-11): its three panes, then the Claude Code
+   panel the Loop page shares. Under 2108px, the panes' floor (the board's, 1200px), a gap and the
+   panel's 892px, the panel stands under the panes at twice the strip's height; from it, beside them
+   at the window's height, its gap resizing it, its width this page's own (`--claude-w` on
+   `.prepare-grid`, kept apart from the Loop page's by surfaces::columns). */
+.prepare-page { container: prepare / inline-size; }
+.prepare-grid { display: grid; gap: var(--gap-w); grid-template-columns: minmax(0, 1fr); align-items: start; }
+.prepare-grid > * { min-width: 0; }
+.prepare-claude { display: flex; flex-direction: column; height: calc(2 * var(--loop-strip-h)); background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
+@container prepare (min-width: 2108px) {
+  .prepare-grid { gap: 0; grid-template-columns: minmax(var(--board-floor), 1fr) var(--gap-w) minmax(var(--claude-floor), var(--claude-w)); }
+  .prepare-grid > .loop-gap { display: block; align-self: stretch; }
+  .prepare-claude { position: sticky; top: 0; height: calc(100dvh - 2 * var(--masthead-h) - var(--rail-h)); }
+  .prepare-claude .strip-compose textarea { max-height: 33vh; }
+}
+
 /* ---- served surfaces: rules the served pages need that no preview draws ---- */
 /* The page's title and lede (Workspace): the title in the title type, the lede in dim. */
 .workspace > h1 { margin: 0 0 var(--space-1); font: var(--type-title); }

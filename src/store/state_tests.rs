@@ -65,7 +65,7 @@ async fn failed_unless_done(s: &Store, first: &str, wrote: &Wrote) {
     }
 }
 
-async fn revise(
+pub(crate) async fn revise(
     s: &Store,
     person: &str,
     agent: &AgentId,
@@ -472,7 +472,7 @@ async fn one_turn() -> Option<(crate::claude_code_tests::Rig, AgentId, String, S
 }
 
 /// Claude Code's write of `text` over `base`, in its own transaction.
-async fn from_claude(
+pub(crate) async fn from_claude(
     s: &Store,
     karl: &AgentId,
     entry_id: &str,

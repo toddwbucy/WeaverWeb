@@ -30,6 +30,12 @@
 //!   head standing and the value saved (the `similar` crate), the head's
 //!   lines marked `-` and the value's `+`, with Confirm, which is the same
 //!   save over the head then standing; nothing lands before it.
+//! - **Claude Code's held changes** (child 4): a change Claude Code made
+//!   over a head it did not read stands in its entry's box, with the turn it
+//!   came from, the version it read, and the difference against the head
+//!   standing now; Confirm lands it over that head, Discard sets it aside,
+//!   each a plain form in the same order, its first record naming the held
+//!   change. It never lands by itself.
 //! - **Seed**, whose wire is WeaverAgent's widened seed and is built on its
 //!   merged text alone: this version offers no button and says why, and
 //!   says beside it that a seed replaces all of the agent's state.
@@ -45,8 +51,8 @@ use crate::state_value::{ENTRIES_MOST, Shape, check_key, indented, written};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::Author;
 use crate::store::state::{
-    DECLARE, DRAFT, Draft, Entry, NOT_A_SENTENCE, PersonSource, RETIRE, REVISE, Revision,
-    WRITE_LINE, Wrote, sentence_fits,
+    CONFIRM, DECLARE, DISCARD, DRAFT, Draft, Entry, Held, NOT_A_SENTENCE, PersonSource, RETIRE,
+    REVISE, Revision, WRITE_LINE, Wrote, sentence_fits,
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::prompt_box::{strict, version_of};
@@ -62,6 +68,10 @@ pub const ENTRY_PATH: &str = "/agents/{agent}/prepare/entries/{entry}";
 /// Saving an entry's value's address.
 pub const DRAFT_PATH: &str = "/agents/{agent}/prepare/entries/{entry}/drafts";
 
+/// A held change's address: Confirm and Discard post here.
+pub const HELD_PATH: &str = "/agents/{agent}/prepare/held/{held}";
+/// A held change's form refused, in one sentence.
+pub const NOT_THE_HELD_FORM: &str = "The form is not a held change's form.";
 /// The versions a box lists, newest first.
 pub const VERSIONS_SHOWN: i64 = 20;
 /// The lines of a difference drawn, past which it is cut and said so.
@@ -97,7 +107,7 @@ pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the 
 /// surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (page_seams, declare_seams, entry_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let draft_seams = seams.clone();
+    let (draft_seams, held_seams) = (seams.clone(), seams.clone());
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     let prompt_save_seams = seams;
     Router::new()
@@ -143,6 +153,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = draft_seams.clone();
                     async move { draft(store, &seams, headers, agent, entry, body).await }
+                },
+            ),
+        )
+        .route(
+            HELD_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path((agent, held)): Path<(String, String)>,
+                      body: Bytes| {
+                    let seams = held_seams.clone();
+                    async move { held_act(store, &seams, headers, agent, held, body).await }
                 },
             ),
         )
@@ -274,6 +296,25 @@ pub fn parse_draft(body: &[u8]) -> Result<Drafted, &'static str> {
     })
 }
 
+/// **What a held change's form asks**: Confirm over the draft version the
+/// difference showed (0 for none), or Discard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldAsked {
+    Confirm(i64),
+    Discard,
+}
+
+/// **A held change's form**: `act` once; `confirm` with `read` from 0,
+/// `discard` with none.
+pub fn parse_held(body: &[u8]) -> Result<HeldAsked, &'static str> {
+    let [act, read] = fields(body, ["act", "read"]).ok_or(NOT_THE_HELD_FORM)?;
+    match (act.as_deref(), read.as_deref().map(version_of)) {
+        (Some("confirm"), Some(Some(read))) => Ok(HeldAsked::Confirm(read)),
+        (Some("discard"), None) => Ok(HeldAsked::Discard),
+        _ => Err(NOT_THE_HELD_FORM),
+    }
+}
+
 /// A person's source as its form names it.
 fn source_word(source: PersonSource) -> &'static str {
     match source {
@@ -303,6 +344,16 @@ fn is_entry_id(entry: &str) -> bool {
     entry.len() == 19
         && entry.starts_with("se-")
         && entry[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `held` is of a held change's identity's shape, `sh-` and 16 hex
+/// digits, as the table holds it.
+fn is_held_id(held: &str) -> bool {
+    held.len() == 19
+        && held.starts_with("sh-")
+        && held[3..]
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -369,6 +420,21 @@ struct Row {
     form_read: i64,
     /// Where a save met a moved head, the difference and Confirm.
     diff: Option<DiffView>,
+    /// Claude Code's changes held over a head it did not read, oldest
+    /// first.
+    held: Vec<HeldView>,
+}
+
+/// **A change Claude Code made over a head it did not read**, as its
+/// entry's box draws it (Spec 6.4): the turn, the version it read, the
+/// head then and now, and the difference against the head now, which
+/// Confirm lands over.
+struct HeldView {
+    held_id: String,
+    said: String,
+    head: i64,
+    lines: Vec<DiffLine>,
+    cut: Option<String>,
 }
 
 /// **One version of an entry's value** as its box lists it.
@@ -524,6 +590,7 @@ async fn entries_view(
     said: Said,
 ) -> anyhow::Result<EntriesView> {
     let entries = store.state_entries(&reader.id).await?;
+    let held_open = store.state_held_open(&reader.id).await?;
     let mut rows = Vec::with_capacity(entries.len());
     for entry in &entries {
         let drafts = store.state_drafts(&entry.entry_id, VERSIONS_SHOWN).await?;
@@ -577,6 +644,11 @@ async fn entries_view(
             }),
             _ => None,
         };
+        let held = held_open
+            .iter()
+            .filter(|h| h.entry_id == entry.entry_id)
+            .map(|h| held_view(h, head))
+            .collect();
         let by = author_words(store.author(Some(&entry.person_id)).await?);
         let here = said.at.as_deref() == Some(entry.entry_id.as_str());
         let (form_sentence, form_shape, form_version) = match &said.revising {
@@ -613,6 +685,7 @@ async fn entries_view(
             form_source,
             form_read,
             diff,
+            held,
         });
     }
     let full = entries.len() >= ENTRIES_MOST;
@@ -633,6 +706,35 @@ async fn entries_view(
         shapes: Shape::ALL.iter().map(|s| s.word()).collect(),
         none_declared: NONE_DECLARED,
     })
+}
+
+/// **A held change as its box draws it**: what it was made over, and the
+/// difference from the head standing now (none: from nothing).
+fn held_view(held: &Held, head: Option<&Draft>) -> HeldView {
+    let now = head.map_or(0, |h| h.version);
+    let read = match held.base {
+        0 => "no value".to_owned(),
+        n => format!("version {n}"),
+    };
+    let then = match held.head_then {
+        0 => "none".to_owned(),
+        n => format!("version {n}"),
+    };
+    let (lines, cut) = difference(head.map_or("", |h| h.value.as_str()), &held.value);
+    HeldView {
+        held_id: held.held_id.clone(),
+        said: format!(
+            "Claude Code's turn {} changed this value over {read}, but {then} stood then, so the change is held for you: it lands only by Confirm. The difference is against {}, its lines marked - and the change's +.",
+            held.turn_sequence,
+            match now {
+                0 => "no value".to_owned(),
+                n => format!("version {n}, the head now"),
+            }
+        ),
+        head: now,
+        lines,
+        cut,
+    }
 }
 
 /// The agent full, in one sentence.
@@ -1286,6 +1388,166 @@ pub async fn draft(
         outcome: Some(outcome),
         at: (!gone).then(|| entry_id.clone()),
         drafting: (kept != Kept::Nothing).then(|| (entry_id.clone(), drafted, kept == Kept::Moved)),
+        ..Said::default()
+    };
+    answered(&store, seams, &headers, &agent, status, said).await
+}
+
+/// **Confirm or discard a change Claude Code made over a head it did not
+/// read** (`POST`, Spec 6.4): the identities and the form (400), the
+/// session, the grant with one refusal record (none 404 as unknown, no
+/// `seed` 403), the held change resolved among the agent's open ones whose
+/// entry is live (unknown 404, no record), then the first record
+/// ([`CONFIRM`] or [`DISCARD`], target the held change) and the act. A
+/// Confirm lands the change over the draft version the difference showed;
+/// over a head moved since, it answers 409 and the box draws the
+/// difference again against the head then standing.
+pub async fn held_act(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    held_id: String,
+    body: Bytes,
+) -> Response {
+    if !crate::store::identity::is_agent_id(&agent) || !is_held_id(&held_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent or the held change asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let asked = match parse_held(&body) {
+        Ok(asked) => asked,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let action = match asked {
+        HeldAsked::Confirm(_) => CONFIRM,
+        HeldAsked::Discard => DISCARD,
+    };
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateHeld(&held_id),
+        action,
+    )
+    .await
+    {
+        return answer;
+    }
+    // **A held change is resolved by the store**: open, the agent's, and
+    // of an entry still live, since a retired entry's change is acted on
+    // no more.
+    let resolved = async {
+        let held = store.state_held_open(&id).await?;
+        let entries = store.state_entries(&id).await?;
+        Ok::<_, anyhow::Error>(
+            held.into_iter()
+                .find(|h| h.held_id == held_id)
+                .and_then(|h| {
+                    entries
+                        .into_iter()
+                        .find(|e| e.entry_id == h.entry_id)
+                        .map(|e| (h.entry_id, e.key))
+                }),
+        )
+    };
+    let (entry_id, key) = match resolved.await {
+        Ok(Some(found)) => found,
+        Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    };
+    let draft_id = match asked {
+        HeldAsked::Confirm(_) => match store.mint_key("sd").await {
+            Ok(draft_id) => Some(draft_id),
+            Err(e) => return fault(e),
+        },
+        HeldAsked::Discard => None,
+    };
+    let step_store = store.clone();
+    let step_held = held_id.clone();
+    let stepped = super::admin::step_four_with(&seams.policy, async move {
+        let store = step_store;
+        let first = store
+            .state_first(&session.person_id, Target::StateHeld(&step_held), action)
+            .await
+            .map_err(|e| fault(e.context("the first record could not be written")))?;
+        let wrote = match (asked, draft_id.as_deref()) {
+            (HeldAsked::Confirm(read), Some(draft_id)) => {
+                store
+                    .confirm_state_held(
+                        session.session_id,
+                        &session.person_id,
+                        &id,
+                        &step_held,
+                        read,
+                        draft_id,
+                        &first,
+                    )
+                    .await
+            }
+            _ => {
+                store
+                    .discard_state_held(
+                        session.session_id,
+                        &session.person_id,
+                        &id,
+                        &step_held,
+                        &first,
+                    )
+                    .await
+            }
+        };
+        let gone = format!(
+            "Claude Code's change to {key} was acted on already, or {key} was retired, so nothing was written."
+        );
+        written_or_refused(&store, &first, wrote, |wrote| match (asked, wrote) {
+            (HeldAsked::Confirm(_), Wrote::Done(version)) => Some((
+                StatusCode::OK,
+                format!("Confirmed Claude Code's change to {key}: version {version}."),
+                (),
+            )),
+            (HeldAsked::Discard, Wrote::Done(_)) => Some((
+                StatusCode::OK,
+                format!("Discarded Claude Code's change to {key}; nothing landed."),
+                (),
+            )),
+            (HeldAsked::Confirm(_), Wrote::Stale(head)) => Some((
+                StatusCode::CONFLICT,
+                format!(
+                    "{key}'s value moved since the box was read: version {head} stands now. The difference is drawn again against it; Confirm lands the change over it."
+                ),
+                (),
+            )),
+            (HeldAsked::Confirm(_), Wrote::Misfit) => Some((
+                StatusCode::CONFLICT,
+                format!(
+                    "Claude Code's change to {key} is not of the entry's shape now, so nothing was written; discard it."
+                ),
+                (),
+            )),
+            (_, Wrote::Unknown) => Some((StatusCode::CONFLICT, gone.clone(), ())),
+            _ => None,
+        })
+        .await
+    })
+    .await;
+    let (status, outcome, ()) = match stepped {
+        Ok(stepped) => stepped,
+        Err(answer) => return answer,
+    };
+    let said = Said {
+        outcome: Some(outcome),
+        at: Some(entry_id),
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, said).await

@@ -893,3 +893,255 @@ async fn a_value_that_does_not_fit_is_refused_before_any_record() {
         1
     );
 }
+
+/// karl operated as [`prepared`] makes it, with one turn of Claude Code's
+/// conversation on it ended, asked by ada, an admin, through Claude Code's
+/// surface over a fake service mounted beside the app: the rig, cay's
+/// session and the turn's identity. bea holds `operator`, which carries
+/// `seed`.
+async fn turned() -> Option<(Operated, String, String)> {
+    use crate::claude::client::Client;
+    use crate::claude_code_tests::{Fake, ask, policy};
+    use crate::claude_conversation_tests::{Turns, ended, turn};
+    use crate::surfaces::claude_code::{Seams, routes};
+    let (o, cay_session, _) = prepared().await?;
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let turns = Turns::new();
+    let answering = turns.clone();
+    let claude = Fake::start(move |line| answering.answer(line)).await;
+    let wire_test =
+        Fake::start(|_| serde_json::json!({"missing": {"missing": []}}).to_string()).await;
+    let surface = o.rig.app.clone().merge(crate::surfaces::gate::guard(
+        crate::surfaces::script_policy(routes(Seams {
+            policy: policy(),
+            client: Client::new(claude.socket.clone(), wire_test.socket.clone()),
+        }))
+        .with_state(s.clone()),
+        policy(),
+    ));
+    let (status, _, said) = ask(&surface, &turn(&karl, "one"), &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    ended(&s, 1).await;
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    Some((o, cay_session, turn_id))
+}
+
+/// **The held change's region** of a page or box: from its opening to the
+/// end of its forms, so a check reads the held change's own fields and
+/// never the value form's beside it.
+fn held_region(said: &str) -> &str {
+    let at = said
+        .find("class=\"state-diff state-held\"")
+        .expect("a held change");
+    let region = &said[at..];
+    let end = region.find("Discard it</button>").expect("Discard");
+    &region[..end + "Discard it</button>".len()]
+}
+
+/// The records of held changes: each action, its outcome and its refusal,
+/// oldest first.
+async fn held_records(s: &crate::store::Store) -> Vec<(String, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT action, outcome, refusal FROM audit WHERE target_kind = 'state_held' \
+         ORDER BY at, audit_id",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap()
+}
+
+/// **A change Claude Code made over a head it did not read is held, and
+/// lands only by Confirm** (Spec 6.4): its entry's box says the turn, the
+/// version it read and the head then, and draws the difference against
+/// the head now, for every reader; Confirm and Discard are offered where
+/// the grant carries `seed`. A Confirm over a head moved since answers 409
+/// with the difference drawn again, its first record failed; one over the
+/// head lands the change as the next version, source `claude`, naming its
+/// turn. Discard sets a change aside and nothing lands. A change acted on
+/// already, or of a retired entry, answers 404 with no record; a form not
+/// a held change's answers 400 with none; cay, an observer, is offered no
+/// form and refused with one record.
+///
+/// Perturbations (measured 2026-12-11): draw the difference against the
+/// head Claude Code read rather than the head now, and the moved Confirm's
+/// box still offers `read` 1; resolve a held change without its entry,
+/// and the retired entry's change writes a first record.
+#[tokio::test]
+async fn a_change_claude_code_made_over_another_head_is_held_and_lands_by_confirm() {
+    use crate::store::state::{CONFIRM, DISCARD, FromClaude, Revision, Source, Wrote};
+    use crate::store::state_tests::{from_claude, revise};
+    let Some((o, cay_session, turn_id)) = turned().await else {
+        return;
+    };
+    let s = o.rig.store();
+    let app = &o.rig.app;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (ada, session) = (o.bea.clone(), o.bea_session.clone());
+    let (entry, _) = declare(s, &ada, &karl, "plan", Shape::Object).await;
+    let (_, wrote) = save(
+        s,
+        &ada,
+        &karl,
+        &entry,
+        0,
+        "{\"step\":1}",
+        PersonSource::Typed,
+    )
+    .await;
+    assert_eq!(wrote, Wrote::Done(1));
+    let FromClaude::Held(held) =
+        from_claude(s, &karl, &entry, 0, "{\"step\":2}", &turn_id, &ada).await
+    else {
+        panic!("held")
+    };
+    let page = page_of(karl.as_str());
+    let (status, _, said) = plain(app, "GET", &page, None, &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let at = format!("/agents/{karl}/prepare/held/{held}");
+    let region = held_region(&said);
+    for line in [
+        "<span class=\"status hold\">held</span> Claude Code's turn 1 changed this value over no value, but version 1 stood then, so the change is held for you: it lands only by Confirm. The difference is against version 1, the head now, its lines marked - and the change's +.",
+        "<span class=\"diff-head\">-   \"step\": 1</span>",
+        "<span class=\"diff-yours\">+   \"step\": 2</span>",
+        &format!("<form method=\"post\" action=\"{at}\""),
+        "<input type=\"hidden\" name=\"read\" value=\"1\">",
+        "Confirm Claude Code's change</button>",
+        "Discard it</button>",
+    ] {
+        assert!(region.contains(line), "{line}: {region}");
+    }
+    let (status, _, said) = plain(app, "GET", &page, None, &cay_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Claude Code's turn 1 changed this value"),
+        "{said}"
+    );
+    assert!(!said.contains("Confirm Claude Code's change"), "{said}");
+
+    // **A form not a held change's, or an identity not of its shape**, is
+    // refused before any record.
+    for (uri, body) in [
+        (at.clone(), "act=confirm"),
+        (at.clone(), "act=discard&read=1"),
+        (at.clone(), "act=keep&read=1"),
+        (
+            format!("/agents/{karl}/prepare/held/sh-0123"),
+            "act=discard",
+        ),
+    ] {
+        let (status, _, said) = htmx(app, &uri, body, &session).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {body}: {said}");
+    }
+    assert!(held_records(s).await.is_empty());
+
+    // **A Confirm over a head moved since** answers 409, its box drawing
+    // the difference again against the head now.
+    let (_, wrote) = save(
+        s,
+        &ada,
+        &karl,
+        &entry,
+        1,
+        "{\"step\":3}",
+        PersonSource::Typed,
+    )
+    .await;
+    assert_eq!(wrote, Wrote::Done(2));
+    let (status, _, said) = htmx(app, &at, "act=confirm&read=1", &session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(
+        said.contains("plan's value moved since the box was read: version 2 stands now."),
+        "{said}"
+    );
+    let region = held_region(&said);
+    for line in [
+        "<span class=\"diff-head\">-   \"step\": 3</span>",
+        "<input type=\"hidden\" name=\"read\" value=\"2\">",
+        "The difference is against version 2, the head now",
+    ] {
+        assert!(region.contains(line), "{line}: {region}");
+    }
+    assert_eq!(
+        s.state_draft_head(&entry).await.unwrap().unwrap().version,
+        2
+    );
+
+    let (status, _, said) = htmx(app, &at, "act=confirm&read=2", &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Confirmed Claude Code's change to plan: version 3."),
+        "{said}"
+    );
+    assert!(!said.contains("state-held"), "{said}");
+    let head = s.state_draft_head(&entry).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            head.version,
+            head.value.as_str(),
+            head.source,
+            head.turn_id.as_deref()
+        ),
+        (3, "{\"step\":2}", Source::Claude, Some(turn_id.as_str()))
+    );
+
+    // **A Discard sets a change aside**, and nothing lands; acted on, it
+    // is unknown, with no record.
+    let FromClaude::Held(second) =
+        from_claude(s, &karl, &entry, 1, "{\"step\":4}", &turn_id, &ada).await
+    else {
+        panic!("held")
+    };
+    let at_second = format!("/agents/{karl}/prepare/held/{second}");
+    let (status, _, said) = htmx(app, &at_second, "act=discard", &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Discarded Claude Code's change to plan; nothing landed."),
+        "{said}"
+    );
+    assert!(!said.contains("state-held"), "{said}");
+    assert_eq!(
+        s.state_draft_head(&entry).await.unwrap().unwrap().version,
+        3
+    );
+    let (status, _, _) = htmx(app, &at_second, "act=discard", &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // **cay, an observer, is refused with one record.**
+    let FromClaude::Held(third) =
+        from_claude(s, &karl, &entry, 1, "{\"step\":5}", &turn_id, &ada).await
+    else {
+        panic!("held")
+    };
+    let at_third = format!("/agents/{karl}/prepare/held/{third}");
+    let (status, _, said) = htmx(app, &at_third, "act=discard", &cay_session).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert_eq!(said, NOT_GRANTED);
+
+    // **A retired entry's change is acted on no more**: unknown, no
+    // record.
+    assert_eq!(
+        revise(s, &ada, &karl, &entry, 1, Revision::Retire).await,
+        Wrote::Done(2)
+    );
+    let (status, _, _) = htmx(app, &at_third, "act=confirm&read=3", &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    assert_eq!(
+        held_records(s).await,
+        [
+            (CONFIRM.to_owned(), None, None),
+            (CONFIRM.to_owned(), Some("failed".to_owned()), None),
+            (CONFIRM.to_owned(), None, None),
+            (CONFIRM.to_owned(), Some("ok".to_owned()), None),
+            (DISCARD.to_owned(), None, None),
+            (DISCARD.to_owned(), Some("ok".to_owned()), None),
+            (DISCARD.to_owned(), None, Some(NOT_GRANTED.to_owned())),
+        ]
+    );
+}

@@ -1002,6 +1002,8 @@ struct Held {
     socket: std::path::PathBuf,
     hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
     gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set where the gate opened on every turn's ask row, not at its bound.
+    on_rows: std::sync::Arc<std::sync::atomic::AtomicBool>,
     lose: std::sync::Arc<std::sync::atomic::AtomicBool>,
     seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
@@ -1063,15 +1065,17 @@ impl Held {
             socket,
             hold,
             gate,
+            on_rows: Arc::new(AtomicBool::new(false)),
             lose,
             seen,
         }
     }
 
     /// **Opens the held sends once each turn asking one of `messages` has
-    /// its ask's row**, written after the turn drew its session.
+    /// its ask's row**, written after the turn drew its session; at its
+    /// bound (10 s) it opens anyway, and [`Held::opened_on_rows`] says no.
     fn release_once_asked(&self, store: &crate::store::Store, messages: &'static [&'static str]) {
-        let (pool, gate) = (store.pool.clone(), self.gate.clone());
+        let (pool, gate, on_rows) = (store.pool.clone(), self.gate.clone(), self.on_rows.clone());
         tokio::spawn(async move {
             for _ in 0..500 {
                 let asked: i64 =
@@ -1081,12 +1085,19 @@ impl Held {
                         .await
                         .unwrap();
                 if asked >= messages.len() as i64 {
+                    on_rows.store(true, std::sync::atomic::Ordering::SeqCst);
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
             gate.store(true, std::sync::atomic::Ordering::SeqCst);
         });
+    }
+
+    /// Whether the gate opened on every turn's ask row: each turn drew its
+    /// session while the first send was held, before any was answered.
+    fn opened_on_rows(&self) -> bool {
+        self.on_rows.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Each send's message and session, in arrival order.
@@ -1171,8 +1182,12 @@ async fn session_modes(store: &crate::store::Store) -> Vec<(i32, Option<String>)
 /// ordinal under its lock, so each turn records the session sent with its
 /// own message.
 ///
-/// Perturbation (measured 2026-12-05): send a session other than the one
-/// the turn opens, and no turn records the session sent with its message.
+/// Perturbations (measured 2026-12-11, against the fake's gate on both
+/// turns' ask rows): send a session other than the one the turn opens, and
+/// no turn records the session sent with its message; give every send that
+/// opens a session one fixed session, and the two sends share it; draw the
+/// session under the agent's reservation, held to the handler's end, and
+/// the first held send goes unanswered as a turn.
 #[tokio::test]
 async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
     let turns = Turns::new();
@@ -1201,11 +1216,21 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
     held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
     held.release_once_asked(store, &["Two.", "Three."]);
     let ((s2, a2), (s3, a3)) = tokio::join!(turn("Two."), turn("Three."));
-    assert_eq!((s2, s3), (StatusCode::OK, StatusCode::OK), "{a2} {a3}");
-    ended(store, 3).await;
-
+    assert!(
+        held.opened_on_rows(),
+        "both turns drew their session while the first send was held"
+    );
     let mut sent = held.sends();
     assert_ne!(sent[1].1, sent[2].1, "each send drew a session of its own");
+    // **Each held send was answered as a turn**: a turn that could draw
+    // its session only once the other's send ended leaves that send held
+    // past its wait, answered as not confirmed.
+    assert!(
+        a2.contains("id=\"turn-") && a3.contains("id=\"turn-"),
+        "each held send was answered as a turn: {a2} {a3}"
+    );
+    assert_eq!((s2, s3), (StatusCode::OK, StatusCode::OK), "{a2} {a3}");
+    ended(store, 3).await;
     sent.sort();
     assert_eq!(
         recorded(store).await,
@@ -1227,8 +1252,12 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
 /// it runs an admin switches to app, and a send in app, finding no session
 /// open yet, draws its own; each opens at its turn's commit, of its mode.
 ///
-/// Perturbation (measured 2026-12-05): give every send that opens a session
-/// one fixed session, and the two first turns share it.
+/// Perturbations (measured 2026-12-11, against the fake's gate on both
+/// turns' ask rows): give every send that opens a session one fixed
+/// session, and the two first turns share it; send a session other than
+/// the one the turn opens, and the turns' sessions are not the ones sent;
+/// draw the session under the agent's reservation, held to the handler's
+/// end, and the first held send goes unanswered as a turn.
 #[tokio::test]
 async fn first_turns_in_two_modes_never_share_a_session() {
     let turns = Turns::new();
@@ -1262,14 +1291,21 @@ async fn first_turns_in_two_modes_never_share_a_session() {
     )
     .await;
     let (s1, a1) = first.await.unwrap();
-    assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{a1} {a2}");
-    ended(store, 2).await;
-
+    assert!(
+        held.opened_on_rows(),
+        "both turns drew their session while the first send was held"
+    );
     let mut sent = held.sends();
     assert_ne!(
         sent[0].1, sent[1].1,
         "the app send drew a session of its own"
     );
+    assert!(
+        a1.contains("id=\"turn-") && a2.contains("id=\"turn-"),
+        "each held send was answered as a turn: {a1} {a2}"
+    );
+    assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{a1} {a2}");
+    ended(store, 2).await;
     sent.sort();
     assert_eq!(recorded(store).await, sent);
     let modes: Vec<(String, String)> = sqlx::query_as(

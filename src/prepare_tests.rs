@@ -595,6 +595,10 @@ async fn a_value_saved_lands_as_versions_and_shows_in_its_box() {
         page.contains("<script type=\"module\" src=\"/assets/surfaces/prepare.js\"></script>"),
         "{page}"
     );
+    // **The picker stays hidden without script**, its display rule not
+    // overriding the attribute.
+    let sheet = include_str!("../assets/surfaces/instrument.css");
+    assert!(sheet.contains(".state-file[hidden] { display: none; }"));
 
     let (status, _, said) = htmx(
         app,

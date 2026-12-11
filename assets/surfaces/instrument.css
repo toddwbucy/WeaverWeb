@@ -866,7 +866,10 @@ input[type=password] { height: var(--control-h); padding: 0 var(--space-3); bord
    the ok hue, each marked by its sign as well as its hue. */
 .state-value pre, .state-diff pre { margin: 0; padding: var(--space-2) var(--space-3); background: var(--inset); font: var(--type-id); white-space: pre; overflow-x: auto; max-height: 24rem; }
 .state-versions table { font: var(--type-cell); }
-.state-draft textarea { width: 100%; font: var(--type-id); }
+.state-draft textarea { width: 100%; height: auto; min-height: 12rem; padding: var(--space-2) var(--space-3); font: var(--type-id); }
+.state-file { display: flex; align-items: center; gap: var(--space-2); }
+.state-file[hidden] { display: none; }
+input[type=file] { font: var(--type-control); }
 .state-diff { border: 1px solid var(--hold); background: var(--hold-soft); padding: var(--space-2); }
 .state-diff .diff-head { background: var(--fail-soft); color: var(--fail-word); }
 .state-diff .diff-yours { background: var(--ok-soft); color: var(--ok-word); }

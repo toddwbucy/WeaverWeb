@@ -531,12 +531,14 @@ pub(crate) fn census(text: &str) -> Vec<String> {
 
 /// **The input types the stylesheet draws** (the operator's walk of
 /// 2026-11-19). A field is `text` or `password`, the two types the field
-/// rules draw on `inset`; every other input is `hidden`, `checkbox` or
-/// `radio`, which carry no typed text.
+/// rules draw on `inset`; every other input is `hidden`, `checkbox`,
+/// `radio` or `file`, which carry no typed text. A `file` input (the
+/// Prepare state page's picker, Spec 6.4) names its file in the page's
+/// own text colour on the page's background, under its own rule.
 #[cfg(test)]
 pub(crate) const FIELD_TYPES: [&str; 2] = ["text", "password"];
 #[cfg(test)]
-pub(crate) const OTHER_TYPES: [&str; 3] = ["hidden", "checkbox", "radio"];
+pub(crate) const OTHER_TYPES: [&str; 4] = ["hidden", "checkbox", "radio", "file"];
 
 /// The inputs in `text` whose type the stylesheet does not draw: no
 /// `type`, or one outside [`FIELD_TYPES`] and [`OTHER_TYPES`].
@@ -1339,8 +1341,9 @@ mod tests {
     /// read). The stylesheet is the design system's, so the rule is held in
     /// the templates. A field is `text` or `password`, the
     /// two types the field rules draw on `inset`. Every other input is
-    /// `hidden`, `checkbox` or `radio`, which carry no typed text. An input
-    /// with no type, or of any other type, fails here.
+    /// `hidden`, `checkbox`, `radio` or `file`, which carry no typed text,
+    /// a `file` input under a rule of its own. An input with no type, or of
+    /// any other type, fails here.
     #[test]
     fn every_input_carries_a_type_the_stylesheet_draws() {
         use super::{FIELD_TYPES, input_tags, undrawn_inputs};
@@ -1357,6 +1360,11 @@ mod tests {
                 "the stylesheet's field rule names {selector} on the inset background"
             );
         }
+        assert!(
+            css.lines()
+                .any(|rule| rule.starts_with("input[type=file] {")),
+            "the stylesheet draws input[type=file] under a rule of its own"
+        );
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/surfaces/templates");
         let mut paths: Vec<_> = std::fs::read_dir(&dir)
             .expect("the templates' directory")

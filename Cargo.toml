@@ -98,6 +98,12 @@ blake3 = "1.8"
 # with the full case folding of Unicode 16.0's CaseFolding.txt, and adds one
 # crate, unicode-normalization and tinyvec being in the tree through sqlx.
 caseless = "0.2"
+# **The difference a save over a moved head shows** (Spec 6.4, the
+# Prepare state's drafts; the Planner's answer of 2026-12-10): the head
+# standing and the value saved, each in its indented spelling, compared
+# line by line. Without its default features, `text` alone, so it adds one
+# crate and no other.
+similar = { version = "3.2", default-features = false, features = ["text"] }
 unicode-normalization = "0.1"
 # Every bearer the server issues is read from the operating system's random
 # source (design section 6). getrandom directly, already in the tree through

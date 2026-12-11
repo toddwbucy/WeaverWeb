@@ -160,6 +160,7 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/htmx.min.js", get(htmx))
         .route("/assets/surfaces/trace.js", get(trace_module))
         .route("/assets/surfaces/board.js", get(board_module))
+        .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/fonts/{file}", get(font));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
@@ -247,6 +248,17 @@ async fn trace_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/trace.js"),
+    )
+}
+
+/// **The Prepare state page's module** (Spec 6.4, child 3), one
+/// hand-written file vendored into the binary: an entry's value read from
+/// a file into its box's field. It writes nothing.
+async fn prepare_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/prepare.js"),
     )
 }
 

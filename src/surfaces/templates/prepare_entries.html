@@ -5,7 +5,12 @@
     them declares another, each a plain form that also posts through htmx
     into this box and answers here; a refused form keeps what was typed
     with the version it was read at. An observer reads, and no form is
-    offered. -#}
+    offered.
+    **An entry's value** (child 3): the head indented and the versions, and
+    the value form, typed or pasted, or read from a file by `prepare.js`
+    (hidden without script). A save over a moved head draws the difference,
+    the head's lines - and the value's +, and Confirm, the same save over
+    the head standing. -#}
 <div>
 {%- if let Some(outcome) = e.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
@@ -27,7 +32,44 @@
     {%- if let Some(misfit) = r.misfit %}
     <p class="note"><span class="status hold">not of its shape</span> {{ misfit }}</p>
     {%- endif %}
+    {%- if let Some(shown) = r.value_shown %}
+    <details class="state-value"><summary>Its value</summary><pre class="mono">{{ shown }}</pre></details>
+    {%- endif %}
+    <details class="state-versions"><summary>Versions</summary>
+      <p class="note read">{{ r.versions_said }}</p>
+      {%- if !r.versions.is_empty() %}
+      <table><thead><tr><th>Version</th><th>Source</th><th>Saved by</th><th>At</th><th>sha256</th><th>Bytes</th></tr></thead><tbody>
+        {%- for v in r.versions %}
+        <tr><td>{{ v.version }}</td><td>{{ v.source }}</td><td>{{ v.by }}</td><td>{{ v.at }}</td><td class="mono">{{ v.sha256 }}</td><td>{{ v.bytes }}</td></tr>
+        {%- endfor %}
+      </tbody></table>
+      {%- endif %}
+    </details>
     {%- if e.may_write %}
+    {%- if let Some(d) = r.diff %}
+    <div class="state-diff" role="region" aria-label="The difference against version {{ d.head }}">
+      <pre class="mono">
+        {%- for l in d.lines %}<span class="{{ l.class }}">{{ l.sign }} {{ l.text }}</span>
+{% endfor -%}
+      </pre>
+      {%- if let Some(cut) = d.cut %}
+      <p class="note read">{{ cut }}</p>
+      {%- endif %}
+      <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-target="#state-entries" hx-swap="innerHTML">
+        <input type="hidden" name="value" value="{{ d.value }}">
+        <input type="hidden" name="source" value="{{ d.source }}">
+        <input type="hidden" name="read" value="{{ d.head }}">
+        <button type="submit" class="verb primary">Confirm: save yours over version {{ d.head }}</button>
+      </form>
+    </div>
+    {%- endif %}
+    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-target="#state-entries" hx-swap="innerHTML" class="state-draft">
+      <input type="hidden" name="source" value="{{ r.form_source }}">
+      <input type="hidden" name="read" value="{{ r.form_read }}">
+      <label>Its value, as JSON <textarea name="value" class="mono" rows="8" spellcheck="false" required>{{ r.form_value }}</textarea></label>
+      <label class="state-file" hidden>Or read it from a file <input type="file" data-state-file accept=".json,application/json,text/plain"></label>
+      <button type="submit" class="verb">Save the value</button>
+    </form>
     <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="#state-entries" hx-swap="innerHTML">
       <input type="hidden" name="act" value="revise">
       <input type="hidden" name="version" value="{{ r.form_version }}">

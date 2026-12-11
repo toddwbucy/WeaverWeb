@@ -351,6 +351,20 @@ impl Store {
         row.as_ref().map(draft_of).transpose()
     }
 
+    /// **An entry's newest `most` drafts**, newest first: the box's head
+    /// and its versions.
+    pub async fn state_drafts(&self, entry_id: &str, most: i64) -> anyhow::Result<Vec<Draft>> {
+        let rows = sqlx::query(
+            "SELECT version, value, sha256, bytes, source, turn_id, person_id, saved_at \
+             FROM state_draft WHERE entry_id = $1 ORDER BY version DESC LIMIT $2",
+        )
+        .bind(entry_id)
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(draft_of).collect()
+    }
+
     /// **One version of an entry's draft**, or none: what a diff reads.
     pub async fn state_draft_version(
         &self,

@@ -20,7 +20,7 @@ use crate::loop_tests::decoded;
 use crate::passkeys_tests::{ORIGIN, authenticator};
 use crate::state_value::{ENTRIES_MOST, NOT_A_KEY, Shape};
 use crate::store::AgentId;
-use crate::store::state::{DECLARE, NOT_A_SENTENCE, PersonSource, REVISE};
+use crate::store::state::{DECLARE, DRAFT, NOT_A_SENTENCE, PersonSource, REVISE};
 use crate::store::state_tests::{declare, save};
 use crate::surfaces::prepare::{
     NO_VALUE, NONE_DECLARED, NOT_A_SHAPE, NOT_GRANTED, NOT_THE_FORM, OBSERVER_SAID, SEED_NOT_YET,
@@ -538,5 +538,358 @@ async fn a_head_not_of_its_shape_is_marked() {
             Shape::Number.misfit()
         )),
         "{said}"
+    );
+}
+
+/// The records of the entries' values: each action, its outcome and its
+/// refusal, oldest first.
+async fn draft_records(o: &Operated) -> Vec<(String, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT action, outcome, refusal FROM audit WHERE target_kind = 'state_draft' \
+         ORDER BY at, audit_id",
+    )
+    .fetch_all(&o.rig.store().pool)
+    .await
+    .unwrap()
+}
+
+/// A value's form, url-encoded.
+fn value_form(value: &str, source: &str, read: i64) -> String {
+    crate::admin_tests::form(&[
+        ("value", value),
+        ("source", source),
+        ("read", &read.to_string()),
+    ])
+}
+
+/// **A value saved lands as the entry's next version and shows in its
+/// box** (Spec 6.4, child 3): typed through htmx it answers the box alone
+/// with its outcome, the head indented with its members in the order
+/// written, the versions listed newest first with their sources, and the
+/// form read at the new head; from a file it is the next version, marked
+/// so; a plain post answers the page. Each save has its first record and
+/// its outcome. The page carries the module that reads a file into the
+/// field, its picker hidden without script.
+///
+/// Perturbation (measured 2026-12-11): read the value form at the version
+/// before the head, and the box after the first save carries read 0.
+#[tokio::test]
+async fn a_value_saved_lands_as_versions_and_shows_in_its_box() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (entry, _) = declare(o.rig.store(), &o.bea, &karl, "greeting", Shape::Object).await;
+    let at = format!("/agents/{}/prepare/entries/{entry}/drafts", o.karl);
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
+    assert!(
+        page.contains("<input type=\"hidden\" name=\"read\" value=\"0\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<label class=\"state-file\" hidden>Or read it from a file <input type=\"file\" data-state-file"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<script type=\"module\" src=\"/assets/surfaces/prepare.js\"></script>"),
+        "{page}"
+    );
+    // **The picker stays hidden without script**, its display rule not
+    // overriding the attribute.
+    let sheet = include_str!("../assets/surfaces/instrument.css");
+    assert!(sheet.contains(".state-file[hidden] { display: none; }"));
+
+    let (status, _, said) = htmx(
+        app,
+        &at,
+        &value_form("{ \"b\": 1, \"a\": [true] }", "typed", 0),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(!said.contains("id=\"seed\""), "the box alone: {said}");
+    assert!(
+        said.contains("Saved greeting's value: version 1."),
+        "{said}"
+    );
+    assert!(
+        said.contains("<pre class=\"mono\">{\n  \"b\": 1,\n  \"a\": [\n    true\n  ]\n}</pre>"),
+        "{said}"
+    );
+    assert!(said.contains("<tr><td>1</td><td>typed</td>"), "{said}");
+    assert!(
+        said.contains("<input type=\"hidden\" name=\"read\" value=\"1\">"),
+        "{said}"
+    );
+
+    let (status, _, said) = htmx(
+        app,
+        &at,
+        &value_form("{\"b\":2}", "file", 1),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Saved greeting's value: version 2."),
+        "{said}"
+    );
+    assert!(
+        said.contains("<p class=\"note read\">2 versions.</p>"),
+        "{said}"
+    );
+    let (two, one) = (
+        said.find("<tr><td>2</td><td>file</td>").expect("version 2"),
+        said.find("<tr><td>1</td><td>typed</td>")
+            .expect("version 1"),
+    );
+    assert!(two < one, "newest first: {said}");
+
+    let (status, _, page) = plain(
+        app,
+        "POST",
+        &at,
+        Some(value_form("{\"b\":3}", "typed", 2)),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("id=\"seed\""), "the page: {page}");
+    assert!(
+        page.contains("Saved greeting's value: version 3."),
+        "{page}"
+    );
+    let head = o
+        .rig
+        .store()
+        .state_draft_head(&entry)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((head.version, head.value.as_str()), (3, "{\"b\":3}"));
+    assert_eq!(
+        draft_records(&o).await,
+        [DRAFT, DRAFT, DRAFT]
+            .iter()
+            .flat_map(|a| [
+                (a.to_string(), None, None),
+                (a.to_string(), Some("ok".to_owned()), None)
+            ])
+            .collect::<Vec<_>>()
+    );
+
+    let (status, _, module) = plain(
+        app,
+        "GET",
+        "/assets/surfaces/prepare.js",
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for line in [
+        "form.elements.namedItem(\"value\").value = text;",
+        "form.elements.namedItem(\"source\").value = \"file\";",
+        "document.body.addEventListener(\"htmx:afterSettle\", show);",
+        "if (source) source.value = \"typed\";",
+    ] {
+        assert!(module.contains(line), "{line}");
+    }
+}
+
+/// **A save over a moved head answers the difference and lands only by
+/// Confirm** (Spec 6.4): a save read at no value meets version 1, answers
+/// 409 with the head's lines marked `-` and the value's `+` about the
+/// lines both hold, keeps what was typed, lands nothing, and answers its
+/// first record as failed; Confirm, the same value over version 1, lands
+/// it as version 2.
+///
+/// Perturbations (measured 2026-12-11): confirm over the version the box
+/// first read, and Confirm meets the moved head again; draw no difference,
+/// and the head's line is missing.
+#[tokio::test]
+async fn a_save_over_a_moved_head_answers_the_difference_and_lands_by_confirm() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (entry, _) = declare(s, &o.bea, &karl, "plan", Shape::Object).await;
+    let (_, wrote) = save(
+        s,
+        &o.bea,
+        &karl,
+        &entry,
+        0,
+        "{\"step\":1,\"keep\":true}",
+        PersonSource::Typed,
+    )
+    .await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    let at = format!("/agents/{}/prepare/entries/{entry}/drafts", o.karl);
+    let yours = "{\"step\":2,\"keep\":true}";
+    let (status, _, said) = htmx(app, &at, &value_form(yours, "typed", 0), &o.bea_session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(
+        said.contains("plan's value moved since the box was read: version 1 stands now."),
+        "{said}"
+    );
+    for line in [
+        "<span class=\"diff-same\">  {</span>",
+        "<span class=\"diff-head\">-   \"step\": 1,</span>",
+        "<span class=\"diff-yours\">+   \"step\": 2,</span>",
+        "<span class=\"diff-same\">    \"keep\": true</span>",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    let diff = &said[said.find("class=\"state-diff\"").expect("the difference")..];
+    let diff = &diff[..diff.find("</div>").unwrap()];
+    assert!(
+        diff.contains(&format!(
+            "<input type=\"hidden\" name=\"value\" value=\"{yours}\">"
+        )) && diff.contains("<input type=\"hidden\" name=\"read\" value=\"1\">")
+            && diff.contains("Confirm: save yours over version 1</button>"),
+        "{diff}"
+    );
+    assert!(
+        said.contains(&format!("spellcheck=\"false\" required>{yours}</textarea>")),
+        "{said}"
+    );
+    assert_eq!(
+        s.state_draft_head(&entry).await.unwrap().unwrap().version,
+        1
+    );
+    assert_eq!(
+        draft_records(&o).await[2..],
+        [
+            (DRAFT.to_owned(), None, None),
+            (DRAFT.to_owned(), Some("failed".to_owned()), None),
+        ]
+    );
+
+    let (status, _, said) = htmx(app, &at, &value_form(yours, "typed", 1), &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(said.contains("Saved plan's value: version 2."), "{said}");
+    assert!(!said.contains("class=\"state-diff\""), "{said}");
+    let head = s.state_draft_head(&entry).await.unwrap().unwrap();
+    assert_eq!((head.version, head.value.as_str()), (2, yours));
+}
+
+/// **A value that does not fit is refused before any record, and the grant
+/// carrying seed is checked with one refusal record** (Spec 6.4): a form
+/// not the value form, a value the write grammar refuses and a value not of
+/// its entry's shape each answer 400 with no record, the latter two keeping
+/// what was typed; an entry not live answers 404 with no record; a value
+/// the same as the head's is refused with its first record answered
+/// failed. cay, an observer, is offered no value form and refused with one
+/// record; dee, holding no grant, meets the unknown agent with one record.
+///
+/// Perturbations (measured 2026-12-11): leave the shape to the store, and
+/// a value not of its shape answers 409 after a record; take any grant for
+/// the save, and cay's save writes a first record and is refused as an
+/// ended authority.
+#[tokio::test]
+async fn a_value_that_does_not_fit_is_refused_before_any_record() {
+    use crate::state_value::NOT_JSON;
+    use crate::surfaces::prepare::NOT_THE_VALUE_FORM;
+    let Some((o, cay, dee)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (entry, _) = declare(o.rig.store(), &o.bea, &karl, "count", Shape::Number).await;
+    let at = format!("/agents/{}/prepare/entries/{entry}/drafts", o.karl);
+    for refused in [
+        "value=1&source=paste&read=0",
+        "value=1&source=typed",
+        "value=1&source=typed&read=0&read=1",
+    ] {
+        let (status, _, said) = htmx(app, &at, refused, &o.bea_session).await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::BAD_REQUEST, NOT_THE_VALUE_FORM),
+            "{refused}"
+        );
+    }
+    let (status, _, said) =
+        htmx(app, &at, &value_form("{\"a\":", "typed", 0), &o.bea_session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+    assert!(said.contains(NOT_JSON), "{said}");
+    assert!(said.contains("required>{\"a\":</textarea>"), "{said}");
+    let (status, _, said) = htmx(
+        app,
+        &at,
+        &value_form("\"seven\"", "typed", 0),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+    assert!(said.contains(&Shape::Number.misfit()), "{said}");
+    let elsewhere = format!(
+        "/agents/{}/prepare/entries/se-0123456789abcdef/drafts",
+        o.karl
+    );
+    let (status, _, _) = htmx(
+        app,
+        &elsewhere,
+        &value_form("7", "typed", 0),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(draft_records(&o).await.is_empty());
+
+    let (status, _, said) = htmx(app, &at, &value_form("7", "typed", 0), &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let (status, _, said) = htmx(app, &at, &value_form(" 7 ", "typed", 1), &o.bea_session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(
+        said.contains("Nothing changed: the value is count's head."),
+        "{said}"
+    );
+    assert_eq!(
+        draft_records(&o).await[2..],
+        [
+            (DRAFT.to_owned(), None, None),
+            (DRAFT.to_owned(), Some("failed".to_owned()), None),
+        ]
+    );
+
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &cay).await;
+    assert!(!page.contains("/drafts\""), "{page}");
+    let (status, _, said) = htmx(app, &at, &value_form("8", "typed", 1), &cay).await;
+    assert_eq!(
+        (status, said.as_str()),
+        (StatusCode::FORBIDDEN, NOT_GRANTED)
+    );
+    let (status, _, _) = htmx(app, &at, &value_form("8", "typed", 1), &dee).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let refused: Vec<_> = draft_records(&o)
+        .await
+        .into_iter()
+        .filter(|(_, _, refusal)| refusal.is_some())
+        .collect();
+    assert_eq!(
+        refused,
+        vec![
+            (DRAFT.to_owned(), None, Some(NOT_GRANTED.to_owned())),
+            (
+                DRAFT.to_owned(),
+                None,
+                Some("no grant on the agent".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(
+        o.rig
+            .store()
+            .state_draft_head(&entry)
+            .await
+            .unwrap()
+            .unwrap()
+            .version,
+        1
     );
 }

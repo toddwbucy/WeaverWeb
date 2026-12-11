@@ -23,6 +23,13 @@
 //!   and its outcome. A refused declaration or revision keeps what was
 //!   typed in its form with the version it was read at, which only a fresh
 //!   read of the page advances.
+//! - **An entry's value** (child 3): each box shows its head indented and
+//!   its versions, and for a person whose grant carries `seed` a form
+//!   saving a value typed, pasted or read from a file, over the head the
+//!   box read. A save over a moved head answers the difference between the
+//!   head standing and the value saved (the `similar` crate), the head's
+//!   lines marked `-` and the value's `+`, with Confirm, which is the same
+//!   save over the head then standing; nothing lands before it.
 //! - **Seed**, whose wire is WeaverAgent's widened seed and is built on its
 //!   merged text alone: this version offers no button and says why, and
 //!   says beside it that a seed replaces all of the agent's state.
@@ -34,12 +41,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-use crate::state_value::{ENTRIES_MOST, Shape, check_key, written};
+use crate::state_value::{ENTRIES_MOST, Shape, check_key, indented, written};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::Author;
 use crate::store::state::{
-    DECLARE, Draft, Entry, NOT_A_SENTENCE, RETIRE, REVISE, Revision, WRITE_LINE, Wrote,
-    sentence_fits,
+    DECLARE, DRAFT, Draft, Entry, NOT_A_SENTENCE, PersonSource, RETIRE, REVISE, Revision,
+    WRITE_LINE, Wrote, sentence_fits,
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::prompt_box::{strict, version_of};
@@ -52,6 +59,15 @@ pub const PAGE_PATH: &str = "/agents/{agent}/prepare";
 pub const DECLARE_PATH: &str = "/agents/{agent}/prepare/entries";
 /// Revising or retiring an entry's address.
 pub const ENTRY_PATH: &str = "/agents/{agent}/prepare/entries/{entry}";
+/// Saving an entry's value's address.
+pub const DRAFT_PATH: &str = "/agents/{agent}/prepare/entries/{entry}/drafts";
+
+/// The versions a box lists, newest first.
+pub const VERSIONS_SHOWN: i64 = 20;
+/// The lines of a difference drawn, past which it is cut and said so.
+pub const DIFF_LINES: usize = 400;
+/// The form posted is not the value form, or names a field twice.
+pub const NOT_THE_VALUE_FORM: &str = "The form is not the value form.";
 
 /// The form posted is not the entry form, or names a field twice.
 pub const NOT_THE_FORM: &str = "The form is not the entry form.";
@@ -81,6 +97,7 @@ pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the 
 /// surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (page_seams, declare_seams, entry_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let draft_seams = seams.clone();
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     let prompt_save_seams = seams;
     Router::new()
@@ -114,6 +131,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = entry_seams.clone();
                     async move { revise(store, &seams, headers, agent, entry, body).await }
+                },
+            ),
+        )
+        .route(
+            DRAFT_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path((agent, entry)): Path<(String, String)>,
+                      body: Bytes| {
+                    let seams = draft_seams.clone();
+                    async move { draft(store, &seams, headers, agent, entry, body).await }
                 },
             ),
         )
@@ -215,6 +244,44 @@ pub fn parse_entry(body: &[u8]) -> Result<(i64, Asked), &'static str> {
     }
 }
 
+/// **A value as the form posted it**: the text, its source and the draft
+/// version the box read (0 for none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drafted {
+    pub value: String,
+    pub source: PersonSource,
+    pub read: i64,
+}
+
+/// **The value form**: `value`, `source` (`typed` or `file`) and `read`,
+/// each once, `read` from 0.
+pub fn parse_draft(body: &[u8]) -> Result<Drafted, &'static str> {
+    let [value, source, read] =
+        fields(body, ["value", "source", "read"]).ok_or(NOT_THE_VALUE_FORM)?;
+    let source = match source.as_deref() {
+        Some("typed") => PersonSource::Typed,
+        Some("file") => PersonSource::File,
+        _ => return Err(NOT_THE_VALUE_FORM),
+    };
+    let read = read
+        .as_deref()
+        .and_then(version_of)
+        .ok_or(NOT_THE_VALUE_FORM)?;
+    Ok(Drafted {
+        value: value.ok_or(NOT_THE_VALUE_FORM)?,
+        source,
+        read,
+    })
+}
+
+/// A person's source as its form names it.
+fn source_word(source: PersonSource) -> &'static str {
+    match source {
+        PersonSource::Typed => "typed",
+        PersonSource::File => "file",
+    }
+}
+
 /// What an entry's form asks, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
@@ -267,6 +334,9 @@ struct Said {
     at: Option<String>,
     typed: Option<Typed>,
     revising: Option<(String, String, String, i64)>,
+    /// A refused value as posted, at its entry, and whether the head moved
+    /// under it, so its box draws the difference and Confirm.
+    drafting: Option<(String, Drafted, bool)>,
 }
 
 /// **One declared entry as its box draws it.**
@@ -287,6 +357,93 @@ struct Row {
     form_sentence: String,
     form_shape: String,
     form_version: i64,
+    /// The head's value indented, where one is saved.
+    value_shown: Option<String>,
+    /// The newest versions, newest first, and how many stand.
+    versions: Vec<VersionRow>,
+    versions_said: String,
+    /// The value form's text, source and the version it was read at: the
+    /// head's, or a refused save's as posted.
+    form_value: String,
+    form_source: &'static str,
+    form_read: i64,
+    /// Where a save met a moved head, the difference and Confirm.
+    diff: Option<DiffView>,
+}
+
+/// **One version of an entry's value** as its box lists it.
+struct VersionRow {
+    version: i64,
+    source: &'static str,
+    by: String,
+    at: String,
+    sha256: String,
+    bytes: i32,
+}
+
+/// **The difference a save over a moved head answers** (Spec 6.4): the
+/// head standing and the value saved, each indented, line by line; and
+/// Confirm, the same save over that head.
+struct DiffView {
+    head: i64,
+    lines: Vec<DiffLine>,
+    cut: Option<String>,
+    value: String,
+    source: &'static str,
+}
+
+/// One line of a difference: `-` the head's, `+` the value's, a space
+/// both's, and an elision between its groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLine {
+    pub sign: &'static str,
+    pub class: &'static str,
+    pub text: String,
+}
+
+/// **The difference between the head's spelling and the value's**, each
+/// indented, by lines (the `similar` crate), three lines of context about
+/// each change and an elided line between groups; past [`DIFF_LINES`] it
+/// is cut, with a sentence saying so.
+pub fn difference(head: &str, value: &str) -> (Vec<DiffLine>, Option<String>) {
+    use similar::{ChangeTag, TextDiff};
+    let (head, value) = (indented(head), indented(value));
+    let diff = TextDiff::from_lines(&head, &value);
+    let mut lines = Vec::new();
+    let mut total = 0usize;
+    for (n, group) in diff.grouped_ops(3).iter().enumerate() {
+        if n > 0 {
+            total += 1;
+            if lines.len() < DIFF_LINES {
+                lines.push(DiffLine {
+                    sign: " ",
+                    class: "diff-gap",
+                    text: "...".to_owned(),
+                });
+            }
+        }
+        for op in group {
+            for change in diff.iter_changes(op) {
+                total += 1;
+                if lines.len() >= DIFF_LINES {
+                    continue;
+                }
+                let (sign, class) = match change.tag() {
+                    ChangeTag::Delete => ("-", "diff-head"),
+                    ChangeTag::Insert => ("+", "diff-yours"),
+                    ChangeTag::Equal => (" ", "diff-same"),
+                };
+                lines.push(DiffLine {
+                    sign,
+                    class,
+                    text: change.value().trim_end_matches('\n').to_owned(),
+                });
+            }
+        }
+    }
+    let cut = (total > lines.len())
+        .then(|| format!("The difference is cut at its first {DIFF_LINES} of {total} lines."));
+    (lines, cut)
 }
 
 /// **The entries' box.**
@@ -369,8 +526,57 @@ async fn entries_view(
     let entries = store.state_entries(&reader.id).await?;
     let mut rows = Vec::with_capacity(entries.len());
     for entry in &entries {
-        let head = store.state_draft_head(&entry.entry_id).await?;
-        let (head_said, misfit) = head_of(entry, head.as_ref());
+        let drafts = store.state_drafts(&entry.entry_id, VERSIONS_SHOWN).await?;
+        let head = drafts.first();
+        let (head_said, misfit) = head_of(entry, head);
+        let mut versions = Vec::with_capacity(drafts.len());
+        for d in &drafts {
+            versions.push(VersionRow {
+                version: d.version,
+                source: d.source.word(),
+                by: author_words(store.author(Some(&d.person_id)).await?),
+                at: d.saved_at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+                sha256: short(&d.sha256).to_owned(),
+                bytes: d.bytes,
+            });
+        }
+        let head_version = head.map_or(0, |h| h.version);
+        let versions_said = match head_version {
+            0 => NO_VALUE.to_owned(),
+            n if n > VERSIONS_SHOWN => {
+                format!("{n} versions; the newest {VERSIONS_SHOWN} are listed.")
+            }
+            1 => "1 version.".to_owned(),
+            n => format!("{n} versions."),
+        };
+        let drafting = said
+            .drafting
+            .as_ref()
+            .filter(|(id, _, _)| *id == entry.entry_id);
+        let (form_value, form_source, form_read) = match drafting {
+            Some((_, d, _)) => (d.value.clone(), source_word(d.source), d.read),
+            None => (
+                head.map(|h| indented(&h.value)).unwrap_or_default(),
+                "typed",
+                head_version,
+            ),
+        };
+        // **The difference is drawn against the head standing now**, and
+        // Confirm saves over that head, so a head moved again since the
+        // save is the one the person confirms over.
+        let diff = match (drafting, head) {
+            (Some((_, d, true)), Some(h)) => written(&d.value).ok().map(|w| {
+                let (lines, cut) = difference(&h.value, &w.spelling);
+                DiffView {
+                    head: h.version,
+                    lines,
+                    cut,
+                    value: d.value.clone(),
+                    source: source_word(d.source),
+                }
+            }),
+            _ => None,
+        };
         let by = author_words(store.author(Some(&entry.person_id)).await?);
         let here = said.at.as_deref() == Some(entry.entry_id.as_str());
         let (form_sentence, form_shape, form_version) = match &said.revising {
@@ -400,6 +606,13 @@ async fn entries_view(
             form_sentence,
             form_shape,
             form_version,
+            value_shown: head.map(|h| indented(&h.value)),
+            versions,
+            versions_said,
+            form_value,
+            form_source,
+            form_read,
+            diff,
         });
     }
     let full = entries.len() >= ENTRIES_MOST;
@@ -561,12 +774,12 @@ fn not_read(status: StatusCode, wrote: Option<String>, e: anyhow::Error) -> Resp
 
 /// **The grant on a write, before any reference is resolved**: none answers
 /// as an unknown agent, one not carrying `seed` is refused, each with one
-/// refusal record naming the entry's identity.
+/// refusal record naming the write's target.
 async fn granted(
     store: &Store,
     person: &str,
     id: &AgentId,
-    entry_id: &str,
+    target: Target<'_>,
     action: &str,
 ) -> Result<(), Response> {
     let verbs = store.verbs_on(person, id).await.map_err(fault)?;
@@ -582,10 +795,7 @@ async fn granted(
         method: PersonMethod::Session,
     };
     Err(
-        match store
-            .audit_refusal(principal, Target::StateEntry(entry_id), action, why)
-            .await
-        {
+        match store.audit_refusal(principal, target, action, why).await {
             Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
             Ok(_) => (status, why).into_response(),
             Err(e) => fault(e.context("the refusal could not be recorded")),
@@ -646,7 +856,15 @@ pub async fn declare(
         Ok(entry_id) => entry_id,
         Err(e) => return fault(e),
     };
-    if let Err(answer) = granted(&store, &session.person_id, &id, &entry_id, DECLARE).await {
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateEntry(&entry_id),
+        DECLARE,
+    )
+    .await
+    {
         return answer;
     }
     match store.agent(&id).await {
@@ -705,15 +923,15 @@ pub async fn declare(
 }
 
 /// **A write's outcome, its refusals' records closed**: `said` maps each
-/// outcome the write may answer to its status, its words and whether what
-/// was typed is kept; the session's or grant's end answers 403 and any
+/// outcome the write may answer to its status, its words and what of the
+/// form is kept; the session's or grant's end answers 403 and any
 /// other a fault. A refused write's first record is answered as failed.
-async fn written_or_refused(
+async fn written_or_refused<T>(
     store: &Store,
     first: &str,
     wrote: anyhow::Result<Wrote>,
-    said: impl Fn(&Wrote) -> Option<(StatusCode, String, bool)>,
-) -> Result<(StatusCode, String, bool), Response> {
+    said: impl Fn(&Wrote) -> Option<(StatusCode, String, T)>,
+) -> Result<(StatusCode, String, T), Response> {
     let unknown = crate::store::commit::outcome_unknown(&wrote);
     match wrote {
         Ok(Wrote::AuthorityGone) => {
@@ -809,7 +1027,15 @@ pub async fn revise(
         Ok(session) => session,
         Err(answer) => return answer,
     };
-    if let Err(answer) = granted(&store, &session.person_id, &id, &entry_id, action).await {
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateEntry(&entry_id),
+        action,
+    )
+    .await
+    {
         return answer;
     }
     let key = match store.state_entries(&id).await {
@@ -899,6 +1125,172 @@ pub async fn revise(
     answered(&store, seams, &headers, &agent, status, said).await
 }
 
+/// What a value's save keeps of its form.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Nothing,
+    Typed,
+    /// What was typed, and the difference against the moved head.
+    Moved,
+}
+
+/// **Save an entry's value** (`POST`): the identities and the form (400),
+/// the value checked by the write grammar before any record (400, kept in
+/// its form), the session, the grant, the entry resolved among the agent's
+/// live entries (unknown 404, no record) and the value of its shape (400,
+/// kept, no record), then the first record ([`DRAFT`], target the draft's
+/// identity) and the save over the version read. A save over a moved head
+/// answers 409 with the difference and Confirm, which posts the same value
+/// over the head then standing.
+pub async fn draft(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    entry_id: String,
+    body: Bytes,
+) -> Response {
+    if !crate::store::identity::is_agent_id(&agent) || !is_entry_id(&entry_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent or the entry asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let drafted = match parse_draft(&body) {
+        Ok(drafted) => drafted,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let refused = |why: String, drafted: Drafted| Said {
+        outcome: Some(why),
+        at: Some(entry_id.clone()),
+        drafting: Some((entry_id.clone(), drafted, false)),
+        ..Said::default()
+    };
+    let value = match written(&drafted.value) {
+        Ok(value) => value,
+        Err(why) => {
+            let said = refused(why.to_owned(), drafted);
+            return answered(
+                &store,
+                seams,
+                &headers,
+                &agent,
+                StatusCode::BAD_REQUEST,
+                said,
+            )
+            .await;
+        }
+    };
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let draft_id = match store.mint_key("sd").await {
+        Ok(draft_id) => draft_id,
+        Err(e) => return fault(e),
+    };
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateDraft(&draft_id),
+        DRAFT,
+    )
+    .await
+    {
+        return answer;
+    }
+    let entry = match store.state_entries(&id).await {
+        Ok(entries) => match entries.into_iter().find(|e| e.entry_id == entry_id) {
+            Some(entry) => entry,
+            None => return not_found(),
+        },
+        Err(e) => return fault(e),
+    };
+    if !entry.shape.fits(&value) {
+        let said = refused(entry.shape.misfit(), drafted);
+        return answered(
+            &store,
+            seams,
+            &headers,
+            &agent,
+            StatusCode::BAD_REQUEST,
+            said,
+        )
+        .await;
+    }
+    let key = entry.key.clone();
+    let misfit = entry.shape.misfit();
+    let step_store = store.clone();
+    let step_entry = entry_id.clone();
+    let (source, read) = (drafted.source, drafted.read);
+    let stepped = super::admin::step_four_with(&seams.policy, async move {
+        let store = step_store;
+        let first = store
+            .state_first(&session.person_id, Target::StateDraft(&draft_id), DRAFT)
+            .await
+            .map_err(|e| fault(e.context("the first record could not be written")))?;
+        let wrote = store
+            .save_state_draft(
+                session.session_id,
+                &session.person_id,
+                &id,
+                &step_entry,
+                &draft_id,
+                &value,
+                source,
+                read,
+                &first,
+            )
+            .await;
+        written_or_refused(&store, &first, wrote, |wrote| match wrote {
+            Wrote::Done(version) => Some((
+                StatusCode::OK,
+                format!("Saved {key}'s value: version {version}."),
+                Kept::Nothing,
+            )),
+            Wrote::Stale(head) => Some((
+                StatusCode::CONFLICT,
+                format!(
+                    "{key}'s value moved since the box was read: version {head} stands now. The difference is below, the head's lines marked - and yours +; Confirm saves yours over it."
+                ),
+                Kept::Moved,
+            )),
+            Wrote::Unchanged => Some((
+                StatusCode::CONFLICT,
+                format!("Nothing changed: the value is {key}'s head."),
+                Kept::Typed,
+            )),
+            Wrote::Misfit => Some((StatusCode::CONFLICT, misfit.clone(), Kept::Typed)),
+            Wrote::Unknown => Some((
+                StatusCode::CONFLICT,
+                format!("{key} was retired, so nothing was written."),
+                Kept::Nothing,
+            )),
+            _ => None,
+        })
+        .await
+    })
+    .await;
+    let (status, outcome, kept) = match stepped {
+        Ok(stepped) => stepped,
+        Err(answer) => return answer,
+    };
+    let gone = status == StatusCode::CONFLICT && kept == Kept::Nothing;
+    let said = Said {
+        outcome: Some(outcome),
+        at: (!gone).then(|| entry_id.clone()),
+        drafting: (kept != Kept::Nothing).then(|| (entry_id.clone(), drafted, kept == Kept::Moved)),
+        ..Said::default()
+    };
+    answered(&store, seams, &headers, &agent, status, said).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,9 +1335,60 @@ mod tests {
         ] {
             assert_eq!(parse_entry(refused), Err(NOT_THE_FORM), "{refused:?}");
         }
+        assert_eq!(
+            parse_draft(b"value=%7B%22a%22%3A1%7D&source=file&read=0"),
+            Ok(Drafted {
+                value: "{\"a\":1}".into(),
+                source: PersonSource::File,
+                read: 0,
+            })
+        );
+        for refused in [
+            &b"value=1&source=typed"[..],
+            b"value=1&source=pasted&read=0",
+            b"value=1&source=typed&read=-1",
+            b"source=typed&read=0",
+            b"value=1&source=typed&read=0&act=x",
+        ] {
+            assert_eq!(parse_draft(refused), Err(NOT_THE_VALUE_FORM), "{refused:?}");
+        }
         assert!(is_entry_id("se-0123456789abcdef"));
         for refused in ["se-0123456789ABCDEF", "sd-0123456789abcdef", "se-0123"] {
             assert!(!is_entry_id(refused), "{refused}");
         }
+    }
+
+    /// **A difference past its bound is cut and says so**, and lines both
+    /// hold beyond three of a change are elided.
+    #[test]
+    fn a_difference_is_bounded_and_elides_what_both_hold() {
+        let list = |change: usize| {
+            let items: Vec<String> = (0..1000)
+                .map(|n| {
+                    if n == change {
+                        "-1".to_owned()
+                    } else {
+                        n.to_string()
+                    }
+                })
+                .collect();
+            format!("[{}]", items.join(","))
+        };
+        let (lines, cut) = difference(&list(5000), &list(500));
+        assert!(cut.is_none());
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.sign == "-" || l.sign == "+")
+                .count(),
+            2
+        );
+        assert_eq!(lines.len(), 8, "{lines:?}");
+        let (lines, cut) = difference("[1]", &format!("[{}]", vec!["2"; 1000].join(",")));
+        assert_eq!(lines.len(), DIFF_LINES);
+        assert_eq!(
+            cut.as_deref(),
+            Some("The difference is cut at its first 400 of 1003 lines.")
+        );
     }
 }

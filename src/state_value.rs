@@ -178,6 +178,64 @@ pub fn written(text: &str) -> Result<Written, &'static str> {
     })
 }
 
+/// **A compact spelling indented**, two spaces a level, for the page to
+/// show and the difference to compare line by line: each member and item
+/// on its own line, `": "` after a key, an empty object or list kept as
+/// `{}` or `[]`, and every string as it was spelled, so the members stand
+/// in the order written. Only a spelling [`written`] made is indented
+/// faithfully; it is the page's view and never kept.
+pub fn indented(spelling: &str) -> String {
+    let mut out = String::with_capacity(spelling.len() * 2);
+    let mut depth = 0usize;
+    let mut chars = spelling.chars().peekable();
+    let newline = |out: &mut String, depth: usize| {
+        out.push('\n');
+        for _ in 0..depth {
+            out.push_str("  ");
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                out.push('"');
+                while let Some(c) = chars.next() {
+                    out.push(c);
+                    match c {
+                        '\\' => {
+                            if let Some(escaped) = chars.next() {
+                                out.push(escaped);
+                            }
+                        }
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            '{' | '[' => {
+                out.push(c);
+                if matches!(chars.peek(), Some('}' | ']')) {
+                    out.push(chars.next().unwrap_or(if c == '{' { '}' } else { ']' }));
+                } else {
+                    depth += 1;
+                    newline(&mut out, depth);
+                }
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                newline(&mut out, depth);
+                out.push(c);
+            }
+            ',' => {
+                out.push(',');
+                newline(&mut out, depth);
+            }
+            ':' => out.push_str(": "),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// A parser writing the spelling as it reads.
 struct Parser<'a> {
     s: &'a [u8],
@@ -610,5 +668,23 @@ mod tests {
             assert_eq!(Shape::of(shape.word()), Some(shape));
         }
         assert_eq!(Shape::of("free text"), None);
+    }
+
+    /// **A spelling indented keeps its members in the order written and
+    /// its strings as spelled**: braces, commas, colons and an escaped
+    /// quote inside a string stay in it, and an empty object or list stays
+    /// on its line.
+    ///
+    /// Perturbation (measured 2026-12-11): break lines at a comma inside a
+    /// string too, and the string `"a, b"` is split.
+    #[test]
+    fn a_spelling_indented_keeps_its_order_and_its_strings() {
+        let w = written(r#"{"b":[1,{}],"a":"x, {y}: \"z\"","c":[],"d":{"e":true}}"#).unwrap();
+        assert_eq!(
+            indented(&w.spelling),
+            "{\n  \"b\": [\n    1,\n    {}\n  ],\n  \"a\": \"x, {y}: \\\"z\\\"\",\n  \"c\": [],\n  \"d\": {\n    \"e\": true\n  }\n}"
+        );
+        assert_eq!(indented(r#""a, b""#), r#""a, b""#);
+        assert_eq!(indented("12"), "12");
     }
 }

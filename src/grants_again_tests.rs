@@ -260,8 +260,10 @@ async fn a_held_ask_refuses_the_press() {
     let Some((rig, laid, karl, session)) = granted(&["show"], true).await else {
         return;
     };
-    let (ceiling, first) = row(&rig, &karl).await;
-    assert_eq!(ceiling, Some(vec!["show".to_owned()]));
+    // Asked only once the connection is ready, a moment after its row:
+    // asked before, the person's show is refused as not connected.
+    assert_eq!(ceiling_of(&rig, &karl, 1).await, vec!["show".to_owned()]);
+    let (_, first) = row(&rig, &karl).await;
     laid.service
         .with(|s| s.slow = Some(("show".to_owned(), Duration::from_secs(2))));
     // The server's own `show` at the door's opening may have run already:
@@ -375,5 +377,60 @@ async fn reading_the_grants_again_loses_no_contact() {
         !alerts.iter().any(|a| a.kind == "lost_contact"),
         "no contact was lost: {:?}",
         alerts.iter().map(|a| &a.summary).collect::<Vec<_>>()
+    );
+}
+
+/// **A connection closing to read the grants again takes no new work**
+/// (Spec 7.2; CodeRabbit on #433): from the close's request to its
+/// teardown the connection still stands, and a transfer, a verb or a held
+/// ask taken in that window would end lost or of unknown outcome. Asked
+/// in the same breath as the close, before its teardown can run, a
+/// transfer is refused as not connected, and the press's own check says
+/// the same.
+///
+/// Perturbation (measured 2026-12-11): find the connection by `ready`
+/// alone in `Listener::ask_transfer`, and the transfer is answered by the
+/// closing connection's hello (not offered).
+#[tokio::test]
+async fn a_connection_closing_to_read_the_grants_takes_no_new_work() {
+    let Some((rig, _laid, karl, _session)) = granted(&["show"], true).await else {
+        return;
+    };
+    assert_eq!(ceiling_of(&rig, &karl, 1).await, vec!["show".to_owned()]);
+    let id: AgentId = karl.parse().unwrap();
+    let incarnation = row(&rig, &karl).await.1.expect("admitted");
+    let described = crate::link::frames::Described {
+        agent: "karl".to_owned(),
+        agent_id: karl.clone(),
+        replacement: false,
+        models: None,
+        bytes: 0,
+        laying: None,
+        ssh_keys: Vec::new(),
+    };
+    // The server's own `show` at the door's opening may still be
+    // outstanding: asked until the close is taken.
+    let mut closed = rig.listener.read_grants_again(&id, incarnation);
+    for _ in 0..250 {
+        if closed != Err(crate::link::listener::GrantsAgain::Busy) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        closed = rig.listener.read_grants_again(&id, incarnation);
+    }
+    // No await between the close's request and the asks, so no teardown
+    // has run.
+    assert_eq!(closed, Ok(()));
+    assert_eq!(
+        rig.listener
+            .ask_transfer(&id, "st-0000000000000001", "tr-0000000000000001", described)
+            .err(),
+        Some(crate::link::listener::TransferAskError::NotConnected)
+    );
+    let granted: std::collections::BTreeSet<String> =
+        SIXTEEN.iter().map(|g| (*g).to_owned()).collect();
+    assert_eq!(
+        rig.listener.grants_again_offered(&id, &granted).err(),
+        Some(crate::link::listener::GrantsAgain::NotConnected)
     );
 }

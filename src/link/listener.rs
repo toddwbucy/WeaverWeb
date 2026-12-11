@@ -596,6 +596,18 @@ struct LiveConnection {
     heard: Arc<Mutex<std::time::Instant>>,
 }
 
+impl LiveConnection {
+    /// **Whether the connection takes new work**: admitted, and no close
+    /// to read the grants again asked of it (Spec 7.2; CodeRabbit on
+    /// #433), since that close ends the connection at its teardown and
+    /// work taken in between would end lost or of unknown outcome. Every
+    /// site that places a frame, a held ask or a transfer on a connection
+    /// finds it by this.
+    fn takes_work(&self) -> bool {
+        self.ready && !self.regrant.load(Ordering::Relaxed)
+    }
+}
+
 /// What the connection holds of one verb ask until its answer.
 struct Asked {
     verb: String,
@@ -2560,7 +2572,7 @@ impl Listener {
         let live = self.inner.live.lock().unwrap();
         let conn = live
             .get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready && !c.torn)
+            .filter(|c| c.takes_work() && !c.torn)
             .ok_or(GrantsAgain::NotConnected)?;
         let lines = crate::link::admin_service::lines(crate::link::admin_service::SEED_VERSION);
         let ceiling = conn.ceiling.as_deref();
@@ -2628,7 +2640,7 @@ impl Listener {
         let live = self.inner.live.lock().unwrap();
         let connection = match live
             .get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready && !c.torn)
+            .filter(|c| c.takes_work() && !c.torn)
         {
             None => return Err(TransferAskError::NotConnected),
             Some(c) if !c.takes_transfer => {
@@ -3608,7 +3620,7 @@ impl Inner {
             let live = self.live.lock().unwrap();
             let conn = live
                 .get(&(agent.clone(), plane))
-                .filter(|c| c.ready)
+                .filter(|c| c.takes_work())
                 .ok_or(AskError::NotConnected)?;
             // **The ceiling is the live connection's own**, checked under
             // the same lock that found the connection (Spec 8).
@@ -3644,7 +3656,7 @@ impl Inner {
         let found = {
             let live = self.live.lock().unwrap();
             live.get(&(agent.clone(), plane))
-                .filter(|c| c.ready && c.incarnation == incarnation)
+                .filter(|c| c.takes_work() && c.incarnation == incarnation)
                 .map(|conn| {
                     conn.pending.lock().unwrap().insert(id, reply_tx);
                     // **Every ask is recorded with its verb**, so its
@@ -4010,7 +4022,7 @@ impl Inner {
         let found = {
             let live = self.live.lock().unwrap();
             live.get(&(agent.clone(), plane))
-                .filter(|c| c.ready && c.incarnation == incarnation)
+                .filter(|c| c.takes_work() && c.incarnation == incarnation)
                 .map(|conn| {
                     conn.pending.lock().unwrap().insert(id, reply_tx);
                     conn.claims.lock().unwrap().remove(&id);
@@ -4069,7 +4081,7 @@ impl Inner {
         let found = {
             let live = self.live.lock().unwrap();
             live.get(&(agent.clone(), plane))
-                .filter(|c| c.ready)
+                .filter(|c| c.takes_work())
                 .map(|conn| {
                     (
                         conn.incarnation,
@@ -4147,7 +4159,7 @@ impl Inner {
         let live = self.live.lock().unwrap();
         let Some(conn) = live
             .get(&(agent.clone(), plane))
-            .filter(|c| c.ready && c.incarnation == reserved.incarnation)
+            .filter(|c| c.takes_work() && c.incarnation == reserved.incarnation)
         else {
             return Err(not_connected());
         };
@@ -4308,7 +4320,7 @@ impl Inner {
         let live = self.live.lock().unwrap();
         let conn = live
             .get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready && !c.torn && c.incarnation == incarnation)
+            .filter(|c| c.takes_work() && !c.torn && c.incarnation == incarnation)
             .ok_or(GrantsAgain::NotConnected)?;
         if self.outstanding(agent, conn) {
             return Err(GrantsAgain::Busy);

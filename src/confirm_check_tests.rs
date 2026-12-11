@@ -406,8 +406,40 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             "model_unread",
             vec![
                 "the check could not read the base",
-                "the header runs past its bound",
+                "the header runs past its bound: not a word of the contract's list, said as admin sent it",
             ],
+        ),
+        // **Each reason of the contract's list is said in plain words**
+        // (contract section 8.13, WeaverAgent #757).
+        (
+            Answering::Outcome(
+                1,
+                json!({"kind": "model_unread", "path": "m-00001-of-00002.gguf",
+                       "reason": "header-bound"}),
+            ),
+            "model_unread",
+            vec!["header-bound: a header runs past 100,000,000 bytes"],
+        ),
+        // **A mismatch's found value as the contract says it**: a GGUF's
+        // file type in decimal, and at a digest of the wrong shape the two
+        // counts.
+        (
+            Answering::Outcome(
+                1,
+                json!({"kind": "model_mismatch", "check": "file-type", "declared": "bf16",
+                       "found": "1", "path": "m-00001-of-00002.gguf"}),
+            ),
+            "model_mismatch",
+            vec!["1, the GGUF's general.file_type"],
+        ),
+        (
+            Answering::Outcome(
+                1,
+                json!({"kind": "model_mismatch", "check": "base-sha256", "declared": "1",
+                       "found": "2", "path": "m-00001-of-00002.gguf"}),
+            ),
+            "model_mismatch",
+            vec!["1 digests", "2 files"],
         ),
         // A reason holding a NUL, which PostgreSQL's text holds none of,
         // is kept with it written out (CodeRabbit on #400).
@@ -483,14 +515,14 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             .await
             .unwrap()
     };
-    assert_eq!(count(s.clone()).await, 7);
+    assert_eq!(count(s.clone()).await, 10);
     rig.checks.answer(Answering::NotGranted);
     let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("do not carry check-model"), "{body}");
     assert_eq!(
         count(s.clone()).await,
-        7,
+        10,
         "a refusal before the ask keeps no row"
     );
     // **An ask shed before anything was sent is 503, to try again**, as a
@@ -499,7 +531,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains("ask it again shortly"), "{body}");
-    assert_eq!(count(s.clone()).await, 7, "a shed ask keeps no row");
+    assert_eq!(count(s.clone()).await, 10, "a shed ask keeps no row");
     // **A superseded setup's page asks nothing** (CodeRabbit on #400): a
     // later setup of the agent, confirmed a second later, holds the tuple
     // the box lays, so the earlier setup's post is refused 409 before the
@@ -549,7 +581,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     );
     assert_eq!(
         count(s.clone()).await,
-        7,
+        10,
         "a superseded setup's post keeps no row"
     );
     // **A superseded setup's pane offers no check and warns of no hold**:

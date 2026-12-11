@@ -165,6 +165,100 @@ impl CheckOutcome {
     }
 }
 
+/// **`ModelUnread`'s reasons, each in plain words** (the operator
+/// contract's section 8.13, as `toddwbucy/WeaverAgent#757` closed it at
+/// `59b9eb01`): a closed list, so the pane says each word with what it
+/// means. A word outside the list is never sent.
+pub const REASONS: [(&str, &str); 12] = [
+    (
+        "off-mount",
+        "the artifact's path is relative, holds . or .., or lies off both models roots",
+    ),
+    (
+        "custody",
+        "a directory above the root is not root's or is writable by its group or others, a file has a second hard link, or a file or directory of the artifact is one the agent's account owns or can write, or carries an access ACL",
+    ),
+    (
+        "unresolved",
+        "a path does not resolve, a file is named with a trailing slash, or a split lacks a shard",
+    ),
+    ("not-regular", "a file is not a regular file"),
+    (
+        "off-root",
+        "a path leads off the root: an escape, a crossed mount, or an absolute or magic link",
+    ),
+    (
+        "loop",
+        "a link loops, or a directory of the walk is one already open on its path",
+    ),
+    (
+        "unreadable",
+        "a file resolved and could not be opened or read",
+    ),
+    (
+        "changed",
+        "an entry was added, removed or renamed in a directory of the walk between its two listings, or a file ended before the size it had at its open or held a byte past it",
+    ),
+    (
+        "replaced",
+        "a path no longer names the object the check opened",
+    ),
+    ("header-bound", "a header runs past 100,000,000 bytes"),
+    (
+        "header-unparsed",
+        "a header does not parse, a split's later shard is of the other format, or a safetensors dtype is out of its shape or one shard names more than 16 of them",
+    ),
+    (
+        "ambiguous",
+        "a directory's top level holds no container, or several that are not one split",
+    ),
+];
+
+/// **A reason in plain words**, where it is one of the contract's.
+pub fn reason_said(word: &str) -> Option<&'static str> {
+    REASONS
+        .iter()
+        .find(|(w, _)| *w == word)
+        .map(|(_, said)| *said)
+}
+
+/// **A reason as the pane says it**: the word and what it means; a word
+/// outside the list, which admin never sends, said as it came and marked
+/// so. A row kept before the list closed reads by the same rule.
+pub fn reason_words(word: &str) -> String {
+    match reason_said(word) {
+        Some(said) => format!("{word}: {said}"),
+        None => format!("{word}: not a word of the contract's list, said as admin sent it"),
+    }
+}
+
+/// **A mismatch's declared and found values as the pane says them** (the
+/// contract's section 8.13): for the file type, `found` is a GGUF's
+/// `general.file_type` in decimal, a safetensors artifact's distinct
+/// `dtype`s sorted and comma-joined, or `absent`; for the base's digest at a
+/// digest of the wrong shape, `declared` and `found` are the count of
+/// digests and the count of files. Any other value is said as it came.
+pub fn mismatch_words(check: &str, declared: &str, found: &str) -> (String, String) {
+    let decimal = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    match check {
+        "file-type" => (
+            declared.to_owned(),
+            if found == "absent" {
+                "absent: a GGUF naming no general.file_type, or safetensors headers naming no tensor"
+                    .to_owned()
+            } else if decimal(found) {
+                format!("{found}, the GGUF's general.file_type")
+            } else {
+                format!("{found}, the safetensors dtypes")
+            },
+        ),
+        "base-sha256" if decimal(declared) && decimal(found) => {
+            (format!("{declared} digests"), format!("{found} files"))
+        }
+        _ => (declared.to_owned(), found.to_owned()),
+    }
+}
+
 /// **A text the row can store**: each NUL written as `\u0000`, since
 /// PostgreSQL's `text` holds none, then cut to the row's bound at a
 /// character boundary. Every other character is kept as admin sent it.
@@ -396,5 +490,68 @@ impl Store {
         .bind(agent_id)
         .fetch_optional(&self.pool)
         .await?)
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    /// **Each of the contract's twelve reasons is said in plain words**,
+    /// none twice, and a word outside the list is said as it came, marked;
+    /// a mismatch's found value is said as the contract writes it.
+    ///
+    /// Perturbation (measured 2026-12-11): drop `ambiguous` from the list,
+    /// and its word is said as outside it.
+    #[test]
+    fn each_reason_and_found_value_is_said_as_the_contract_writes_it() {
+        let words = [
+            "off-mount",
+            "custody",
+            "unresolved",
+            "not-regular",
+            "off-root",
+            "loop",
+            "unreadable",
+            "changed",
+            "replaced",
+            "header-bound",
+            "header-unparsed",
+            "ambiguous",
+        ];
+        for word in words {
+            let said = reason_said(word).unwrap_or_else(|| panic!("{word}"));
+            assert_eq!(reason_words(word), format!("{word}: {said}"));
+        }
+        let mut seen: Vec<&str> = REASONS.iter().map(|(w, _)| *w).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), 12);
+        assert_eq!(
+            reason_words("gone"),
+            "gone: not a word of the contract's list, said as admin sent it"
+        );
+        assert_eq!(
+            mismatch_words("file-type", "bf16", "1"),
+            ("bf16".into(), "1, the GGUF's general.file_type".into())
+        );
+        assert_eq!(
+            mismatch_words("file-type", "bf16", "BF16,F32"),
+            ("bf16".into(), "BF16,F32, the safetensors dtypes".into())
+        );
+        assert!(
+            mismatch_words("file-type", "bf16", "absent")
+                .1
+                .starts_with("absent: ")
+        );
+        assert_eq!(
+            mismatch_words("base-sha256", "1", "2"),
+            ("1 digests".into(), "2 files".into())
+        );
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        assert_eq!(
+            mismatch_words("base-sha256", &a, &b),
+            (a.clone(), b.clone())
+        );
     }
 }

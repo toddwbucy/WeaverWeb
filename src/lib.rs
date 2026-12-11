@@ -106,6 +106,8 @@ pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]
 mod passkeys_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod prepare_console_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod prepare_seed_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_tests;

@@ -55,7 +55,7 @@ struct Raw<'a> {
 
 /// Whether `entry` is of an entry's identity's shape, `se-` and 16 hex
 /// digits, as the table holds it.
-fn is_entry_id(entry: &str) -> bool {
+pub(crate) fn is_entry_id(entry: &str) -> bool {
     entry.len() == 19
         && entry.starts_with("se-")
         && entry[3..]

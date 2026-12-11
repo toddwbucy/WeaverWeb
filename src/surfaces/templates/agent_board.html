@@ -265,7 +265,7 @@
     agent page draws it, its text in no record. A page's load asks
     nothing. -#}
 <section class="loop-strip" id="strip" aria-label="Claude Code and the agent">
-  <nav class="strip-tabs" id="strip-tabs" aria-label="The column's tabs"><a href="{{ strip.claude_href }}"{% if !strip.talk %} class="here" aria-current="page"{% endif %}>Claude Code <span class="pill">edits the loop</span></a><a href="{{ strip.talk_href }}"{% if strip.talk %} class="here" aria-current="page"{% endif %}><svg class="gate-mark" viewBox="0 0 26 18" aria-hidden="true"><rect x="1" y="1" width="24" height="16"/><path d="M5 1v16M21 1v16"/></svg>Talk to the agent <span class="pill">through the gate</span></a></nav>
+  <nav class="strip-tabs" id="strip-tabs" aria-label="The column's tabs"><a href="{{ strip.claude_href }}"{% if !strip.talk %} class="here" aria-current="page"{% endif %}>Claude Code <span class="pill">edits the loop and the state</span></a><a href="{{ strip.talk_href }}"{% if strip.talk %} class="here" aria-current="page"{% endif %}><svg class="gate-mark" viewBox="0 0 26 18" aria-hidden="true"><rect x="1" y="1" width="24" height="16"/><path d="M5 1v16M21 1v16"/></svg>Talk to the agent <span class="pill">through the gate</span></a></nav>
   {%- if strip.talk %}
   <p class="strip-band"><span class="status hold">test turn</span> A test chat with {{ name }} itself, through its gate. Nothing here edits the loop. Every turn lands in the trace.</p>
   {%- if let Some(said) = strip.talk_said %}

@@ -72,6 +72,54 @@ pub struct TurnRow {
     /// (migration `0058`): not decoded, not of its shape or not of the
     /// turn's mode, so the turn records none and says so.
     pub provenance_unreadable: bool,
+    /// **The page the turn was asked from** (migration `0070`).
+    pub page: TurnPage,
+}
+
+/// **The page a turn was asked from** (Spec 2.16, migration `0070`): the
+/// Loop page or the Prepare state page, each drawing the agent's one
+/// conversation. A turn saved before `0070` has none and is read as the
+/// Loop page's, where every earlier turn was asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TurnPage {
+    #[default]
+    Loop,
+    Prepare,
+}
+
+impl TurnPage {
+    /// The stored word, and the form's.
+    pub fn word(self) -> &'static str {
+        match self {
+            TurnPage::Loop => "loop",
+            TurnPage::Prepare => "prepare",
+        }
+    }
+
+    /// The page a stored or posted word names.
+    pub fn of(word: &str) -> Option<TurnPage> {
+        match word {
+            "loop" => Some(TurnPage::Loop),
+            "prepare" => Some(TurnPage::Prepare),
+            _ => None,
+        }
+    }
+
+    /// The page's name in a sentence.
+    pub fn said(self) -> &'static str {
+        match self {
+            TurnPage::Loop => "the Loop page",
+            TurnPage::Prepare => "the Prepare state page",
+        }
+    }
+
+    /// The page's address for an agent.
+    pub fn href(self, agent: &str) -> String {
+        match self {
+            TurnPage::Loop => format!("/agents/{agent}/loop"),
+            TurnPage::Prepare => format!("/agents/{agent}/prepare"),
+        }
+    }
 }
 
 /// **A turn with no end**, which a follow takes up: its run, its follow's
@@ -155,6 +203,12 @@ pub struct TurnView {
     /// `0061` and `0067`), none where it wrote none or before `0067` with
     /// none kept.
     pub proposal: Option<ProposalSaid>,
+    /// **The page the turn was asked from** (migration `0070`), the Loop
+    /// page's for a turn saved before it.
+    pub page: TurnPage,
+    /// **What became of the state file its run wrote** (migration `0069`):
+    /// its outcome's word and its sentence, none where it wrote none.
+    pub state: Option<(String, String)>,
 }
 
 /// **A turn's proposal in words** (migration `0067`).
@@ -488,9 +542,10 @@ impl Store {
         sqlx::query(
             "INSERT INTO claude_turn (turn_id, conversation_id, sequence, session_ordinal, \
              ask_id, run_id, person_id, chip, follow_record, app_prompt_sha256, mode, \
-             shared_memory_sha256, agent_memory_sha256, source_commits, provenance_unreadable) \
+             shared_memory_sha256, agent_memory_sha256, source_commits, provenance_unreadable, \
+             page) \
              SELECT $1, $2, COALESCE(MAX(sequence), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, \
-             $11, $12, $13, $14 \
+             $11, $12, $13, $14, $15 \
              FROM claude_turn WHERE conversation_id = $2",
         )
         .bind(&turn.turn_id)
@@ -526,6 +581,7 @@ impl Store {
                 .transpose()?,
         )
         .bind(turn.provenance_unreadable)
+        .bind(turn.page.word())
         .execute(&mut *conn)
         .await?;
         Ok(follow)
@@ -742,13 +798,14 @@ impl Store {
              a.message, \
              t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files, \
              (k.proposal_id IS NOT NULL) AS proposal_kept, w.outcome AS proposal_outcome, \
-             w.said AS proposal_said \
+             w.said AS proposal_said, t.page, s.outcome AS state_outcome, s.said AS state_said \
              FROM claude_turn t \
              JOIN person p ON p.person_id = t.person_id \
              JOIN claude_ask a ON a.ask_id = t.ask_id \
              LEFT JOIN claude_turn_end x ON x.turn_id = t.turn_id \
              LEFT JOIN loop_proposal k ON k.turn_id = t.turn_id \
              LEFT JOIN loop_proposal_said w ON w.turn_id = t.turn_id \
+             LEFT JOIN state_proposal_said s ON s.turn_id = t.turn_id \
              WHERE t.conversation_id = $1 AND ($2::text IS NULL OR t.turn_id = $2) \
              ORDER BY t.sequence DESC LIMIT $3",
         )
@@ -800,6 +857,13 @@ impl Store {
                 events: Vec::new(),
                 tests: Vec::new(),
                 proposal,
+                page: row
+                    .get::<Option<String>, _>("page")
+                    .and_then(|word| TurnPage::of(&word))
+                    .unwrap_or_default(),
+                state: row
+                    .get::<Option<String>, _>("state_outcome")
+                    .zip(row.get::<Option<String>, _>("state_said")),
             });
         }
         turns.reverse();

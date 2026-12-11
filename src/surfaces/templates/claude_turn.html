@@ -1,30 +1,36 @@
 {#- **One turn of an agent's conversation with Claude Code** (Spec 6.3,
     2.16; `surfaces::claude_conversation`): its writer, the message and
-    the chip it rode with, then Claude's reply as the store holds it, its
+    the chip it rode with and the page it was asked from, then Claude's reply as the store holds it, its
     text as markdown in the reading font (`surfaces::markdown`, raw HTML,
     links and images made text there, so `|safe` carries the writer's
     escaped HTML alone) and each run of tool calls set apart and folded as
     one, each call folded inside it (the operator's walk of 2026-12-10),
     and at its end the files the run wrote, what became of the proposed
     diagram it wrote, kept or refused with why (the operator's walk of
-    2026-12-10, item 8), and the test
+    2026-12-10, item 8), what became of the state file it wrote, each
+    outcome linked to the page that draws it (the Prepare console,
+    2026-12-11), and the test
     of each draft pair among them. A running turn's box re-reads itself
     every second through htmx, and after its end while a pair awaits its
     test; the box answered then carries no trigger, so the re-reading
     stops. Its
     forms' answers land under the log, outside the box, since a re-read
-    replaces the box whole. No inline script. -#}
+    replaces the box whole. The re-read names the page the box stands on,
+    and on the Prepare state page an ended turn's whose state file was read
+    back carries the entries pane's note out of band, whose link reads the
+    page again and takes its entries and its empty note from it. No inline
+    script. -#}
 {%- if begins_session %}<li><b>new session</b><span class="note read">{{ session_began }}</span></li>
 <li id="session-next" hx-swap-oob="delete"></li>
 {% endif -%}
-<li id="turn-{{ turn_id }}"{% if polls %} hx-get="/agents/{{ agent_id }}/claude/turns/{{ turn_id }}" hx-trigger="{{ every }}" hx-swap="outerHTML"{% endif %}>
+<li id="turn-{{ turn_id }}"{% if polls %} hx-get="/agents/{{ agent_id }}/claude/turns/{{ turn_id }}?page={{ viewing }}" hx-trigger="{{ every }}" hx-swap="outerHTML"{% endif %}>
   <b>{{ writer }}</b>
   <div>
     {%- if let Some(chip) = chip %}
     <p class="chips"><span class="chip"><span class="kind">about</span> <span class="mono">{{ chip }}</span></span></p>
     {%- endif %}
     <pre>{{ message }}</pre>
-    <p class="note read">{{ when }}</p>
+    <p class="note read">{{ when }}, {{ asked_from }}</p>
     {%- if !provenance.is_empty() %}
     <p class="note read">{{ provenance }}</p>
     {%- endif %}
@@ -66,7 +72,10 @@
     <p class="row">Claude Code wrote the missing primitives it found.{% if writes %} <form method="post" action="/admin/claude-code/missing" hx-post="/admin/claude-code/missing" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="agent" value="{{ agent_id }}"><button type="submit" class="verb">Missing primitives</button></form>{% endif %}</p>
     {%- endif %}
     {%- if let Some((word, hue, words)) = proposal %}
-    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>
+    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }} <a href="{{ loop_href }}">On the Loop page</a></p>
+    {%- endif %}
+    {%- if let Some((word, hue, words)) = state %}
+    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }} <a href="{{ prepare_href }}">On the Prepare state page</a></p>
     {%- endif %}
     {%- for test in tests %}
     <p><span class="status {{ test.hue }}">{{ test.word }}</span> the test of <span class="mono">{{ test.draft }}</span>: {{ test.said }}</p>
@@ -84,4 +93,7 @@
 </li>
 {%- if clears_empty %}
 <li id="conversation-empty" hx-swap-oob="delete"></li>
+{%- endif %}
+{%- if let Some(note) = entries_note %}
+<div id="entries-note" hx-swap-oob="true"><p class="note" role="status">{{ note }} <a href="{{ prepare_href }}" hx-get="{{ prepare_href }}" hx-select="#state-entries" hx-target="#state-entries" hx-swap="outerHTML" hx-select-oob="#entries-note">Read the entries again</a></p></div>
 {%- endif %}

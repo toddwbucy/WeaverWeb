@@ -1,9 +1,11 @@
-  <header class="strip-head"><h2>Claude Code</h2><span class="source">weaver-claude and weaver-wire-test</span><p class="note read">{{ claude.rules }}</p>{% if claude.writes %}<div id="claude-mode" hx-post="{{ claude.mode }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}</header>
+  <header class="strip-head"><h2>Claude Code</h2>{% if let Some(label) = claude.label %}<span class="pill">{{ label }}</span>{% endif %}<span class="source">weaver-claude and weaver-wire-test</span><p class="note read">{{ claude.rules }}</p>{% if claude.writes %}<div id="claude-mode" hx-post="{{ claude.mode }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}</header>
   {#- **The Claude Code panel** (Spec 6.3, 2.16): one component, the
       agent's one conversation with Claude Code, drawn the same on each
       page that includes it from its `claude` member
       (`surfaces::claude_conversation::ClaudePanel`): the head with the
-      rule and the mode line, the log, the composer and the memory. #}
+      rule and the mode line, the log, the composer and the memory. The
+      composer posts the page it stands on, and on the Prepare state page
+      its tie is an entry. #}
   {%- if let Some(said) = claude.said %}
   <ol class="strip-log"><li><b>Claude Code</b><span class="note read">{{ said }}</span></li></ol>
   {%- else %}
@@ -20,11 +22,11 @@
     {%- endif %}
     {%- for entry in claude.conversation.entries %}
     {%- match entry %}
-    {%- when Entry::Turn with (html) %}
+    {%- when crate::surfaces::claude_conversation::Entry::Turn with (html) %}
     {{ html|safe }}
-    {%- when Entry::Notice with (words) %}
+    {%- when crate::surfaces::claude_conversation::Entry::Notice with (words) %}
     <li><b>new session</b><span class="note read">{{ words }}</span></li>
-    {%- when Entry::Next with (words) %}
+    {%- when crate::surfaces::claude_conversation::Entry::Next with (words) %}
     <li id="session-next"><b>new session</b><span class="note read">{{ words }}</span></li>
     {%- endmatch %}
     {%- endfor %}
@@ -35,14 +37,20 @@
     {#- **The tie to the selection** (act J3, child 3): the selected
         object's or drawn card's name and card, sent with the message; the
         board's script replaces it with the selection. -#}
+    <input type="hidden" name="page" value="{{ claude.page }}">
     <div id="tie" class="tie">
     {%- if let Some(t) = claude.tie %}
+    {%- if let Some(entry) = t.entry %}
+    <p class="chips"><span class="chip"><span class="kind">{{ t.kind }}</span> <span class="mono">{{ t.name }}</span><a href="{{ t.clear }}" aria-label="Remove {{ t.name }}: the facts no longer name it as selected">x</a></span> <span class="note read">About the entry {{ t.name }}: the facts name it as selected.</span></p>
+    <input type="hidden" name="entry" value="{{ entry }}">
+    {%- else %}
     <p class="chips"><span class="chip"><span class="kind">{{ t.kind }}</span> <span class="mono">{{ t.name }}</span><a href="{{ t.clear }}" aria-label="Remove {{ t.name }}: its card no longer goes with the message">x</a></span> <span class="note read">About {{ t.name }}: its card goes with the message.</span></p>
     {%- if t.part %}
     <input type="hidden" name="part" value="{{ t.name }}">
     {%- else %}
     <input type="hidden" name="object" value="{{ t.name }}">
     <input type="hidden" name="card" value="{{ t.card }}">
+    {%- endif %}
     {%- endif %}
     {%- endif %}
     </div>

@@ -3818,7 +3818,21 @@ what crosses it (Todd's walk of main, 2026-12-08, item 4). A send tied to a piec
 piece alone, one of the board's selectable pieces or refused, and the server carries the
 piece's contract card first in the context, "the contract card of the platform's" and the
 piece, built from the contracts' carried copies (`surfaces::contracts::card_lines`), never
-from the browser's text. The note is at most 32 KiB and never more than the room the person's own context leaves in the
+from the browser's text. **The page asked from opens the selection's line** (the Prepare
+console, 2026-12-11; section 6.4): "Asked from:" the Loop page or the Prepare state page,
+one conversation standing on both and the facts the same set on either, so Claude Code never
+reasons from stale facts about the half it was not shown. On the Prepare state page what is
+selected is the entry the send is tied to, said by its key "among the prepared state above",
+or nothing, and the Loop page's selection is not said. A send's form names its page, `loop`
+or `prepare`, a form naming none the Loop page's, as every form before the page was
+carried; an entry tie is taken only from the Prepare state page and beside no object, card
+or piece, and only for one of the agent's live entries, read at the send, else refused before
+any record with its sentence. **The turn records its page** (`claude_turn.page`, migration
+`0070`, `loop` or `prepare`); a row saved before it has none and is read as the Loop page's,
+where every earlier turn was asked. Its chip is the entry's key. Both files are read back
+whichever page asked: a turn from the Loop page may propose state, which lands or is held on
+the Prepare state page, and a turn from the Prepare state page may propose a drawing, drawn
+on the Loop page until accepted. The note is at most 32 KiB and never more than the room the person's own context leaves in the
 run's bound, as the send counts it, cut saying so; under 256 bytes of room it is left out
 and the send goes as the person wrote it. **It is cut from its tail**: the selection's line
 first, since the selected item's card already rides first in the context, then the drawn
@@ -7655,7 +7669,8 @@ the wide grid stands, beside Details, and the bottom strip under the
 board at the laptop width (the bands, above). It has two tabs, Claude Code and Talk to the agent, each a plain link to the
 page carrying the query member `strip` (`strip=talk` for Talk to the agent) and the
 selected object, so a tab is chosen with no script; Claude Code's is shown by default.
-**Each tab is marked as what it is**: Claude Code's carries "edits the loop" and, under
+**Each tab is marked as what it is**: Claude Code's carries "edits the loop and the state"
+(the operator's answer of 2026-12-11, the same label on the Prepare state page) and, under
 its title, its rule, "Edits this loop's files. Changes reach the agent only through
 Assemble, Apply and Reload."; Talk to the agent's carries the gate's symbol and "through
 the gate", and opens with a band, a test turn mark and "A test chat with" the agent
@@ -7665,7 +7680,8 @@ and it carries no chip. **Claude Code's tab**, where the `claude_code` switch is
 `src/surfaces/claude_conversation.rs`; section 2.16): a log of turns drawn from the store,
 so a page's load asks weaver-claude nothing, and for a person holding the admin grant one
 composer. **Each turn is one box**: its writer, the message and the chip of the object it
-rode with, its start, then Claude's reply as the store holds it: **the assistant's text as
+rode with, its start and **the page it was asked from** ("asked from the Loop page" or
+"asked from the Prepare state page"; the operator's answer of 2026-12-11), then Claude's reply as the store holds it: **the assistant's text as
 markdown in the reading font**, and **each run of tool calls set apart**, folded as one under
 a line naming its count and its tools ("3 tool calls: Read, Write"), with a rule at its left
 and its error marked where any call erred, each call folded again inside it (its name, its
@@ -7683,7 +7699,11 @@ at the turn's end its state and the files the run wrote, each offering Read to a
 then the test of each draft pair among them (section 2.16; child 5d), its end and its exit
 and time or why it was not tested, its output folded; while a pair awaits its test the
 ended box says so and keeps re-reading itself, for at most 15 minutes after the end.
-**A running turn's box re-reads itself every second** through htmx, `GET
+**Both outcomes are said, each linked to the page that draws it**, on whichever page the box
+stands (the Prepare console, 2026-12-11): the proposal's line (section 2.16) with "On the
+Loop page" and the state file's (section 6.4) with "On the Prepare state page". The re-read
+names the page the box stands on (`?page=`, `loop` where it names none, another word
+refused 400). **A running turn's box re-reads itself every second** through htmx, `GET
 /agents/{agent}/claude/turns/{turn}`, the session read without refreshing its last use and
 the grant checked at each read; the box an ended turn answers carries no trigger once no
 pair awaits its test, so the re-reading stops, with no script and no socket. A running turn offers an admin
@@ -9031,6 +9051,42 @@ spelled (`null` for none). The asks each name every live entry and carry the fil
 under the request bound, so a retired entry's file goes at the first; the first not answered
 `laid` says why, the ask's record ends failed and the turn is not sent (502), no value in the
 sentence or a log line. Claude Code never seeds.
+
+**Claude Code on the page** (the Prepare console, 2026-12-11;
+`docs/project/brief-2026-12-11-the-prepare-console.md`): where the `claude_code` switch is
+on, the Claude Code panel the Loop page's strip draws (`claude_panel.html`, section 6.3)
+stands after the three panes, the agent's one conversation drawn from the store on both
+pages, its label "edits the loop and the state" and its rule under the title, "Prepares this
+agent's state and edits its loop's files: a change of state lands as the entry's next draft
+or is held here for you, and a drawing of the loop is drawn on the Loop page until it is
+accepted. Nothing reaches the agent until Seed, or Assemble, Apply and Reload."; the Talk
+tab stays the Loop page's alone (the operator's answer of 2026-12-11). The composer posts the
+page `prepare`. **The entry chip**: for a person holding the admin grant, each entry's box
+links "Ask Claude Code about" its key, the page with `entry` (its identity) in the query;
+the page so drawn carries the entry as the composer's tie, its chip's removal the page with
+none, and an `entry` not among the live entries drawn ties nothing. **The layout**: under
+2,108px, the board's floor of 1,200px, a gap and the panel's 892px, the panel stands under
+the panes at twice the strip's height; from it, beside them at the window's height, its gap
+resizing it by the Loop page's script (`columns.js`) to a width **this page keeps apart from
+the Loop page's** (the operator's answer of 2026-12-11): `q` in the columns' cookie
+(`surfaces::columns`), drawn as `--claude-w` on `.prepare-grid` only where kept, so the
+Loop page's rule is as before; a width per person is a later act's. **At a turn's end**, an
+ended turn's box re-read on this page, where its state file was read back, carries out of
+band the entries pane's note, "Claude Code's turn has ended and its state file was read back.
+The entries here are as they were drawn: read them again to see what it changed.", with a
+link that reads the page again and takes its entries and its empty note from it; the pane is
+never redrawn by itself, which would drop a value being typed (#428). The page's own load,
+and a re-read on the Loop page, carry no note.
+
+```graph
+node: web-the-console-stands-on-the-loop-page-and-the-prepare-page-as-one-conversation
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-console-stands-on-the-loop-page-and-the-prepare-page-as-one-conversation
+```
 
 **Seed** is one button, the person's alone, offered only where every condition holds and each
 refusal said: the grant's line; admin-con connected at the version that speaks the seed, with
@@ -12827,7 +12883,10 @@ two connectors report.
 **`weaver-claude` and `weaver-wire-test` run as units of their own on the console's
 machine**, beside the server and never started by it, on the operator's answers of
 2026-11-30. What the console asks them is section 2.16's. This section holds how they
-run: their units, their egress, the environment Claude Code is given, and the runner.
+run: their units, their egress, the environment Claude Code is given, and the runner. A
+send's ask is the same whichever page it was asked from: the page and an entry tie ride in
+the agent's facts (section 2.16), never as a member of the ask, so neither service learns a
+page and neither unit changes with the Prepare console (2026-12-11).
 
 **Why two units and not one.** A unit cannot take its network away from one child, and
 starting a unit takes a privilege the server must not hold. So the test runner is a
@@ -13501,6 +13560,7 @@ a local address, through the same seam that sets the API's base.
 | Claude Code's `proposed-state.json` is read back at its turn's end only as its run listed it: an item made over its head lands as the next version, source `claude`, naming its turn and the person whose turn it was; one made over another head is held; a value the grammar refuses, an entry not live and a value not of its shape land nothing; a file not of its shape or read otherwise than listed is refused whole; what became of each file is one row, said on the page in Weaver Web's sentences, never quoting the file | `src/prepare_tests.rs`, `claude_codes_state_file_lands_holds_and_says_what_landed_nothing`: land every item whatever head it was made over, and turn 3's item lands as version 3 rather than held; take a file read otherwise than listed, and turn 4's item lands; `src/store/state_proposal.rs`, `a_file_not_of_its_shape_is_refused_whole_and_each_value_on_its_own`: take an entry named twice, and the file naming it twice parses; refuse the file for one value the grammar refuses, and the file of the shape is refused (each measured 2026-12-11) |
 | each turn's agent's prepared state is laid before its send by `lay_state` asks that each name every live entry and carry the files that fit under the line bound; each ask stands on its own, a retired entry's file removed at the first, and a laying refused refuses the turn | `src/claude/laying.rs`, `a_laying_splits_under_the_bound_each_ask_naming_every_live_entry`: name in each ask only the entries it carries, and the second ask's live set misses the first's; `src/claude_tests.rs`, `the_prepared_state_is_laid_by_asks_that_each_name_every_live_entry`: keep every file whatever `live` names, and the retired entry's file stands; remove what the ask does not carry rather than what `live` does not name, and the second ask removes the first's files; `src/prepare_tests.rs`, `a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send`: send the turn whatever the laying answered, and the refused laying's turn is sent (each measured 2026-12-11) |
 | each turn's note to Claude Code carries the agent's prepared state, before the loop's line so the tail's cut reaches it late, with no value; the fake harness may start a pass with the prepared state preloaded | `src/prepare_tests.rs`, `the_turns_note_carries_the_prepared_state_early_and_no_value`: write the prepared state after the selection's line, at the note's tail, and it stands after the loop's; `src/wire_test_tests.rs`, `a_pass_starts_with_the_prepared_state_preloaded`: preload nothing (the pin moved with it), and the read finds neither head (each measured 2026-12-11) |
+| `web-the-console-stands-on-the-loop-page-and-the-prepare-page-as-one-conversation`: the Claude Code panel stands on the Prepare state page and the Loop page as the agent's one conversation, each turn recording the page it was asked from (a row before `0070` the Loop page's), its facts naming that page and, on the Prepare state page, the entry tied to the send, an entry tie refused from the Loop page, beside an object or piece, or for no live entry; each box says the page and both outcomes, each linked to its page; on the Prepare state page an ended turn's re-read carries the entries pane's note out of band and the Loop page's none; the Prepare state page's panel keeps a width of its own (sections 2.16, 6.3, 6.4) | `src/prepare_console_tests.rs`, `the_panel_on_prepare_draws_the_one_conversation_and_records_its_page`: record every turn as the Loop page's, and the turn posted from Prepare reads `loop`; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts`: name no page in the facts, and the send carries no "Asked from" line; `a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note`: carry the note whatever the page, and the Loop page's re-read carries it; `src/surfaces/columns.rs`, `the_prepare_pages_panel_keeps_a_width_of_its_own`: keep the Prepare page's width in `c`, and resizing it moves the Loop page's (each measured 2026-12-11) |
 | Prepare state stands on the setup's rail between Confirm and the Loop, opening the agent's Prepare state page where the person may open it and the setup's step otherwise, and a passed check of the model leads there (sections 6.2, 6.4) | perturbation in `src/confirm_transfer_tests.rs`, `the_loop_tab_opens_the_agents_loop_page_in_its_grid`: put Prepare state after the Loop, and the Prepare state page's rail is out of order (measured 2026-12-11); and the row of an admin holding no role on the paired agent |
 | each of the System prompt box's writes answers in the box where htmx posted it, at 200 with its outcome above it, a refusal by its words alone drawn as the box with the words above and a refused Save's text kept as typed, a plain post keeping its own status | perturbation in `src/prompt_box_tests.rs`, `each_write_answers_in_the_box_where_htmx_posted_it`: answer htmx at the write's own status, and the unchanged save comes back 422, which the page's htmx does not swap; answer a bare refusal by its words alone, and the observer's typed text is lost; drop Save's `hx-post`, and its form is not the box's (each measured 2026-12-10) |
 | Seed on the Prepare state page sends the system prompt's latest saved version and every live entry's head, in the order first declared, as section 8.14's frame through admin-con's `seed_state` at version 6, a verb ask by `seed` with no new grant line: offered only where the grant carrying `seed`, a connected admin-con stating `seed`, the ceiling, a load state read and unloaded and no transition hold, each refusal its first failing condition in one short line; refused before any record or frame with no prompt saved, an entry valueless or not of its shape (422), a change held for a confirm (409), or the frame past 262,144 bytes, said beside the disabled button (422); refused stale (409) where the prompt's version or the frame's digest is not the page's; the frame checked again by admin-con's intake and its invoker before a byte reaches the service, and never sent to a service below version 6 or by a connection that did not state `seed`; the record keeps the prompt's version, digest and length and each entry's versions, key, digest and length in order, and the answer's save point, never a value; admin's `state_seeded` is checked at the door against what was sent, entries in order, and admin's refusal naming `entries` is said in Weaver Web's sentence (sections 6.4, 7.2, 7.7) | perturbations, each measured 2026-12-11: in `src/state_value.rs`, `a_seeds_frame_is_written_and_read_as_the_contract_writes_it`: write a space after a value's colon, and the frame is not the contract's 162 bytes; in `src/link/state_seed.rs`, `a_seed_is_the_contracts_frame_and_names_each_entry`: keep each entry's digest over the frame, and the entries' digests are not the transcript's; `a_seed_that_cannot_be_sent_is_refused_when_it_is_made`: drop the frame's bound in `StateSeed::new`, and the five values are read back refused rather than past the bound; in `src/link/service_seed_tests.rs`, against the fake service: `version_6_names_version_5s_sixteen_lines`: open at 5, and the version pin fails; `the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it`: send the seed as an `install_prompt`, and the service answers `prompt_seeded` over the whole frame; `a_seed_is_checked_before_a_byte_is_sent`: drop the frame's check in `seed_state`, and the null value reaches the service; `a_version_5_service_is_sent_no_seed`: drop `Sent::needs`'s arm for the seed, and its line reaches the version 5 service, which refuses it `ask_malformed`; in `src/link/admin_con_tests.rs`, `admin_con_carries_the_states_seed_at_version_6`: drop the frame's rule at admin-con's intake, and the null value reaches the invoker, refused by its own check rather than as a malformed frame; in `src/prepare_seed_tests.rs`: `seeds_offer_is_its_first_failing_condition`: offer Seed on a connection that did not state `seed`, and the version 5 row is offered; `seed_sends_the_prompt_and_every_head_and_keeps_the_save_point`: drop the digest's comparison, and the stale post is asked of admin-con; keep no save point in the seed's task, and the answer's row is missing; compare the answer's entries as a set at the door, and the swapped answer is taken; `a_seed_past_the_frames_bound_is_refused_before_it_is_sent`: drop the frame's bound in `StateSeed::new`, and the page says the frame is refused rather than past the bound; `a_seed_goes_only_to_a_connection_that_stated_seed`: drop the `seed` capability's check in `connection_check`, and the seed is asked of the version 5 connection; in `src/prepare_tests.rs`, `seed_is_refused_while_a_change_is_held`: drop the held change's check in `prepared`, and the post is refused as stale instead |

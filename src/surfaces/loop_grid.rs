@@ -85,12 +85,13 @@
 //! Today's panes, where the wire file and Read back stand, are one plain
 //! link away at `loop_page::PANES_PATH`.
 
-use super::claude_conversation::{ClaudePanel, ConversationView, Entry, Tie, conversation_of};
+use super::claude_conversation::{ClaudePanel, ConversationView, Tie, conversation_of};
 use askama::Template;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::store::Store;
+use crate::store::claude_conversation::TurnPage;
 use crate::store::loop_diagram::{STATE, TEE, end_said};
 use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
@@ -990,7 +991,16 @@ pub(crate) async fn page(
     // store alone: a page's load asks weaver-claude nothing, and a page
     // showing Talk reads none of it.
     let conversation = if seams.cfg.claude_code && tab_of(query.as_deref()) != Some("talk") {
-        match conversation_of(&store, &session.person_id, &id, &agent, admin).await {
+        match conversation_of(
+            &store,
+            &session.person_id,
+            &id,
+            &agent,
+            admin,
+            TurnPage::Loop,
+        )
+        .await
+        {
             Ok(Some(view)) => view,
             Ok(None) => return not_found(),
             Err(e) => return fault(e),
@@ -1443,6 +1453,7 @@ pub(crate) async fn page(
                 "Drawn card"
             },
             clear: format!("{page_href}#strip"),
+            entry: None,
         })
     });
     // **A piece of the platform selected ties too** (Todd's walk of main,
@@ -1456,6 +1467,7 @@ pub(crate) async fn page(
             part: true,
             kind: "Platform",
             clear: format!("{page_href}#strip"),
+            entry: None,
         })
     });
     // **Assemble**, a person holding `operator`'s alone: the board's order,
@@ -1649,6 +1661,7 @@ pub(crate) async fn page(
         admin,
         tie,
         conversation,
+        TurnPage::Loop,
     );
     let page = GridPage {
         here: "agents",

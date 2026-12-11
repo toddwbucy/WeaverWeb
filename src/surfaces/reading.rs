@@ -157,6 +157,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
         seams.clone(),
     );
     let choose_seams = seams.clone();
+    let grants_seams = seams.clone();
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
@@ -228,6 +229,20 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       Form(placed): Form<TurnAsk>| {
                     let seams = turn_seams.clone();
                     async move { act(store, &seams, headers, agent, Asking::Turn(placed.text)).await }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/grants",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::grants_again::GrantsForm>| {
+                    let seams = grants_seams.clone();
+                    async move {
+                        super::grants_again::read_again(store, &seams, headers, agent, form).await
+                    }
                 },
             ),
         )
@@ -589,6 +604,9 @@ struct RunView {
     state_at: String,
     /// Every lifecycle verb, each offered or disabled with why.
     verbs: Vec<VerbView>,
+    /// **Read the grants again**, rendered, where a verb the person's grants
+    /// carry is above the connection's ceiling (Spec 7.2).
+    grants_again: Option<String>,
     /// Whether any verb is offered.
     offered: bool,
     /// Whether any offered verb carries a warning, and so whether the pane
@@ -597,6 +615,10 @@ struct RunView {
     /// The commit admin's state table was read at, which that line names.
     state_table_at: &'static str,
 }
+
+/// Why a verb the person's grants carry is not offered where the
+/// connection's ceiling lacks it.
+const ABOVE_THE_CEILING: &str = "above the ceiling";
 
 /// **The verbs admin-con's live connection declares it may run**: the
 /// ceiling's copy on the row while the admin plane is connected, none
@@ -658,7 +680,7 @@ impl RunView {
                 } else if !row.admin.connected {
                     Some("admin-con not connected")
                 } else if !ceiling.iter().any(|c| c == verb) {
-                    Some("above the ceiling")
+                    Some(ABOVE_THE_CEILING)
                 } else {
                     None
                 };
@@ -672,8 +694,17 @@ impl RunView {
                 }
             })
             .collect();
+        let grants_again = verbs
+            .iter()
+            .any(|v| v.why == Some(ABOVE_THE_CEILING))
+            .then(|| {
+                let agent = row.agent_id.as_str();
+                super::grants_again::form(agent, &format!("/agents/{agent}"))
+            })
+            .flatten();
         let none = || "none held".to_owned();
         RunView {
+            grants_again,
             agent_id: row.agent_id.as_str().to_owned(),
             load_state: row
                 .load_state

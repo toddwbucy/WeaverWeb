@@ -36,6 +36,9 @@
     {%- endmatch %}
     {%- endfor %}
     </div>
+    {%- if let Some(form) = run.grants_again %}
+    <div class="body">{{ form|safe }}</div>
+    {%- endif %}
     <div class="body">
     {%- if run.warned %}
     <p class="note table">A warning reads admin's state table (<code>weaver-admin-operator-contract</code> section 4.1 at WeaverAgent <span class="mono">{{ run.state_table_at }}</span>) against the row's last reading, dated: the verb stays offered, and the box decides.</p>

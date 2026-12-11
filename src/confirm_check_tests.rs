@@ -42,6 +42,8 @@ pub(crate) enum Answering {
 /// listener's.
 pub(crate) struct CheckStand {
     takes: Mutex<Option<bool>>,
+    /// Whether a standing connection's ceiling carries `check-model`.
+    ceiling: Mutex<bool>,
     answering: Mutex<Answering>,
     hold: tokio::sync::watch::Sender<bool>,
     listener: Mutex<Option<Listener>>,
@@ -54,6 +56,7 @@ impl CheckStand {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             takes: Mutex::new(Some(true)),
+            ceiling: Mutex::new(true),
             answering: Mutex::new(Answering::Outcome(
                 0,
                 json!({"kind": "model_checked", "file_type": "bf16", "files": 2,
@@ -68,6 +71,11 @@ impl CheckStand {
 
     pub(crate) fn takes_as(&self, takes: Option<bool>) {
         *self.takes.lock().unwrap() = takes;
+    }
+
+    /// Whether a standing connection's ceiling carries `check-model`.
+    pub(crate) fn carries_as(&self, carries: bool) {
+        *self.ceiling.lock().unwrap() = carries;
     }
 
     pub(crate) fn answer(&self, answering: Answering) {
@@ -94,6 +102,19 @@ impl CheckAsk for CheckStand {
         match self.listener.lock().unwrap().as_ref() {
             Some(listener) => listener.takes_checks(agent),
             None => *self.takes.lock().unwrap(),
+        }
+    }
+
+    /// The listener's ceiling where asks go through it, else the stand's
+    /// wherever a connection stands.
+    fn carries(&self, agent: &AgentId) -> Option<bool> {
+        match self.listener.lock().unwrap().as_ref() {
+            Some(listener) => listener.carries(agent),
+            None => self
+                .takes
+                .lock()
+                .unwrap()
+                .map(|_| *self.ceiling.lock().unwrap()),
         }
     }
 
@@ -662,9 +683,14 @@ async fn tuple_agent(s: &Store, setup: &str) -> String {
         .unwrap()
 }
 
-/// **The form is held where the agent's admin link is down or its service
-/// takes no check** (Spec 6.2, 7.6): each says so in the pane, offering no
-/// form, and the page stands.
+/// **The form is held where the agent's admin link is down, its service
+/// takes no check, or its connection's ceiling lacks the check** (Spec 6.2,
+/// 7.6, 7.2): each says so in the pane, offering no check, and the page
+/// stands. Beside the ceiling's reason stands "Read the grants again", for
+/// the confirming admin, whose `operator` carries `check-model`.
+///
+/// Perturbation (measured 2026-12-11): read the ceiling's reason on no
+/// connection's ceiling, and the pane offers the check.
 #[tokio::test]
 async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
     let reported = Arc::new(Reported::default());
@@ -703,7 +729,23 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
             !page.contains(">Check the model</button>"),
             "{takes:?}: {page}"
         );
+        assert!(!page.contains("Read the grants again"), "{takes:?}: {page}");
     }
+    rig.checks.takes_as(Some(true));
+    rig.checks.carries_as(false);
+    let agent = tuple_agent(s, &setup).await;
+    let page = read(&rig.app, &confirm, &ada).await;
+    assert!(
+        page.contains(crate::surfaces::grants_again::CHECK_NOT_CEILING),
+        "{page}"
+    );
+    assert!(!page.contains(">Check the model</button>"), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<form method=\"post\" action=\"/agents/{agent}/grants\"><input type=\"hidden\" name=\"back\" value=\"{confirm}\">"
+        )),
+        "{page}"
+    );
 }
 
 /// **An agent's `load` is refused while its tuple has no `model_checked`,

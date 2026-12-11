@@ -27,6 +27,7 @@ pub mod gate;
 #[cfg(test)]
 pub(crate) mod gate_tests;
 pub mod grants;
+pub mod grants_again;
 pub mod hugging_face;
 #[cfg(feature = "passkeys")]
 pub mod keys;

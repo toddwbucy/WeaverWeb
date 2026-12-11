@@ -24,6 +24,11 @@ pub trait CheckAsk: Send + Sync {
     /// Whether the agent's admin connection stated `check`; `None` where no
     /// admitted admin connection stands.
     fn takes(&self, agent: &AgentId) -> Option<bool>;
+    /// **Whether the agent's admin connection's ceiling carries
+    /// `check-model`** (Spec 7.2): `None` where no admitted admin connection
+    /// stands. A check outside it is refused, so the pane says so and offers
+    /// to read the grants again.
+    fn carries(&self, agent: &AgentId) -> Option<bool>;
     /// **The person's check, admitted and asked** as their own
     /// `check-model`: the grants, the ceiling and the capability checked
     /// under the shared hold, its first record committed before the frame.
@@ -33,6 +38,10 @@ pub trait CheckAsk: Send + Sync {
 impl CheckAsk for Listener {
     fn takes(&self, agent: &AgentId) -> Option<bool> {
         self.takes_checks(agent)
+    }
+
+    fn carries(&self, agent: &AgentId) -> Option<bool> {
+        self.ceiling_carries(agent, &crate::store::identity::CHECK_LINES)
     }
 
     fn ask(&self, asker: Asker, agent: AgentId) -> BoxFuture<'_, Result<CheckAsked, VerbError>> {

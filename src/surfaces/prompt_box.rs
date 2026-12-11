@@ -1169,7 +1169,7 @@ async fn redrawn(
 /// `Err(answer)` for a refusal answered at its own status alone. A write
 /// sent and not answered may have run, so it is said not confirmed before
 /// any refusal's mapping.
-fn written(
+pub(crate) fn written(
     asked: Result<
         Result<Result<VerbOutcome, VerbError>, tokio::task::JoinError>,
         tokio::time::error::Elapsed,

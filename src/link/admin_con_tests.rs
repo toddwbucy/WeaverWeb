@@ -212,6 +212,20 @@ impl Invoker for Service {
         self.invoker.speaks_check()
     }
 
+    fn speaks_seed(&self) -> bool {
+        self.invoker.speaks_seed()
+    }
+
+    async fn seed_state(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::seed_state(&self.invoker, agent, sha256, bytes, principal).await
+    }
+
     async fn check_model(
         &self,
         agent: &str,
@@ -5779,6 +5793,143 @@ async fn admin_con_asks_the_models_check_at_version_5_under_its_own_bound() {
     let ceiling = ceiling.unwrap_or_default();
     assert_eq!(ceiling.len(), 15, "{ceiling:?}");
     assert!(!ceiling.contains(&"check-model".to_owned()));
+    con.stop().await;
+}
+
+/// **admin-con carries the state's seed at version 6** (Spec 7.7, 8; the
+/// contract's section 8.14): its hello states `seed` where its service
+/// opened at 6; a `seed_state` frame reaches the service as its own ask,
+/// the frame's bytes exactly, answered `state_seeded` in a `verb` frame;
+/// a frame whose bytes are not the digest it names, or whose frame is not
+/// of the seed's rules, is answered `not_started` as malformed, nothing of
+/// it reaching the service; and a service of version 5 leaves `seed` out
+/// of the hello.
+///
+/// Perturbation (measured 2026-12-11): drop the frame's rule at admin-con's
+/// intake, and the frame whose value is null reaches the invoker, which
+/// answers `not_started` naming its own check rather than the frame's
+/// malformation.
+#[tokio::test]
+async fn admin_con_carries_the_states_seed_at_version_6() {
+    use super::frames::WireBytes;
+    let example = crate::state_value::tests::EXAMPLE_FRAME.as_bytes();
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let mut sixteen = PROMPT_FIFTEEN.to_vec();
+    sixteen.push("check-model");
+    let invoker = Service::new(&sixteen, "unloaded");
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, mut reader, mut write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::SEED.to_owned()),
+        "the hello states seed"
+    );
+    let ceiling = ceiling.expect("a ceiling");
+    assert!(ceiling.contains(&"seed".to_owned()), "{ceiling:?}");
+
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 100,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer_to(&mut reader, 100).await,
+        FromClient::Verb { error: None, .. }
+    ));
+    write.write_all(&landed(100)).await.unwrap();
+
+    let person = Principal::Person {
+        person_id: "pe-0123456789abcdef".into(),
+    };
+    write
+        .write_all(&frame_line(&ToClient::SeedState {
+            id: 1,
+            principal: person.clone(),
+            sha256: super::admin_service::sha256_hex(example),
+            bytes: WireBytes::of(example),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 1).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.verb, "seed");
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            let answer = outcome.answer.expect("an answer");
+            assert_eq!(answer["kind"], "state_seeded");
+            assert_eq!(answer["entries"].as_array().map(Vec::len), Some(2));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        invoker.fake.with(|s| s.seeds.clone()),
+        vec![example.to_vec()]
+    );
+
+    let null = br#"{"prompt":"p","entries":[{"key":"k","value":null}]}"#;
+    for (id, sha256, bytes) in [
+        (2, "a".repeat(64), example),
+        (3, super::admin_service::sha256_hex(null), &null[..]),
+    ] {
+        write
+            .write_all(&frame_line(&ToClient::SeedState {
+                id,
+                principal: person.clone(),
+                sha256,
+                bytes: WireBytes::of(bytes),
+            }))
+            .await
+            .unwrap();
+        match answer_to(&mut reader, id).await {
+            FromClient::Verb {
+                error: Some(fault), ..
+            } => {
+                assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+                assert!(
+                    fault.message.contains("seed_state frame was malformed"),
+                    "{fault:?}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        invoker.fake.with(|s| s.seeds.len()),
+        1,
+        "nothing more reached the service"
+    );
+    con.stop().await;
+
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&sixteen, "unloaded");
+    invoker.fake.with(|s| s.speaks = 5);
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, _reader, _write) = server.admit_hello(15).await;
+    let FromClient::Hello { capabilities, .. } = hello else {
+        panic!("{hello:?}");
+    };
+    let capabilities = capabilities.unwrap_or_default();
+    assert!(
+        !capabilities.contains(&super::frames::capability::SEED.to_owned()),
+        "a version 5 service: no seed stated"
+    );
+    assert!(capabilities.contains(&super::frames::capability::CHECK.to_owned()));
     con.stop().await;
 }
 

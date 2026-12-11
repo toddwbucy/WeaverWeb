@@ -862,7 +862,7 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![5, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 2]);
     assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
@@ -898,7 +898,7 @@ const TWELVE: [&str; 12] = [
 
 /// **A version 3 service is opened at 3 and grants the twelve lines**, the
 /// ten and then `gate-request` and `gate-adopt`, though its grants name the
-/// fifteen; asked at 5 and opened at 3; it speaks the loop and the
+/// fifteen; asked at 6 and opened at 3; it speaks the loop and the
 /// enrollment and not the prompt.
 ///
 /// Perturbation: let `admin_service::lines` stop at the ten, and the two
@@ -910,7 +910,7 @@ async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![5, 3]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 3]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
@@ -937,7 +937,7 @@ const FIFTEEN: [&str; 15] = [
 /// **A version 4 service is opened at 4 and grants the fifteen lines**,
 /// the twelve and then `seed`, `read-prompt` and `list-save-points` (the
 /// contract's section 8.12), though its grants name `check-model` too;
-/// asked at 5 and opened at 4; it speaks the loop, the enrollment and the
+/// asked at 6 and opened at 4; it speaks the loop, the enrollment and the
 /// prompt, and not the model's check.
 ///
 /// Perturbation: let `admin_service::lines` stop at the twelve, and the
@@ -951,7 +951,7 @@ async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
     assert_eq!(invoker.version(), Some(4));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![5, 4]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 4]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(!invoker.speaks_check());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
@@ -1002,11 +1002,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![5, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![5, 1, 1],
+        vec![6, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -1026,7 +1026,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 5, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 6, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before

@@ -54,6 +54,7 @@ use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
     TupleWrite,
 };
+use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold, verbs_granted_in};
 use crate::store::alerts::{AlertKind, InboxRow, Raise, STDERR_BOUND, TakenEntry, bounded as cut};
 use crate::store::audit::{self, PersonMethod, Target};
@@ -551,6 +552,12 @@ struct LiveConnection {
     /// `loops` is held. A check asked of one that did not is refused as
     /// outside what it carries, whatever the ceiling names.
     checks: bool,
+    /// **Whether this connection takes the state's seed** (Spec 7.5, 8): its
+    /// hello stated [`capability::SEED`], which admin-con states only where
+    /// its service opened at the operator contract's version 6, as `loops`
+    /// is held. A seed asked of one that did not is refused as outside what
+    /// it carries, whatever the ceiling names.
+    seeds: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -620,6 +627,12 @@ enum Expect {
     SavePoints,
     /// `restore_named`, whose `name` or `save_point` is the value asked.
     RestoredNamed(String),
+    /// `state_seeded`, naming the prompt's digest and length sent, a save
+    /// point, and each entry's key, digest and length, in the order sent.
+    StateSeeded {
+        prompt: (String, i32),
+        entries: Vec<(String, String, i32)>,
+    },
 }
 
 /// The connection's map from an ask's id to its record.
@@ -922,6 +935,17 @@ pub enum Act {
     /// **The save point the next load restores, named** (Spec 7.5), by
     /// `restore`.
     RestoreNamed(SaveName),
+    /// **The agent's state, seeded** (Spec 6.4, 7.5): the system prompt and
+    /// every live entry's head in one `seed_state`, by `seed`.
+    SeedState(StateSeed),
+}
+
+/// **The capability an act needs of its connection beyond its line** (Spec
+/// 7.5, 8): version 4's asks need `prompt`, the state's seed `seed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    Prompt,
+    Seed,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1067,7 +1091,8 @@ impl Act {
             | Act::InstallPrompt(_)
             | Act::ReadPrompt
             | Act::SavePoints
-            | Act::RestoreNamed(_) => Plane::Admin,
+            | Act::RestoreNamed(_)
+            | Act::SeedState(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1086,6 +1111,17 @@ impl Act {
             }
             Act::SavePoints => Expect::SavePoints,
             Act::RestoreNamed(name) => Expect::RestoredNamed(name.as_str().to_owned()),
+            Act::SeedState(seed) => {
+                let (_, sha256, bytes) = seed.prompt();
+                Expect::StateSeeded {
+                    prompt: (sha256.to_owned(), bytes),
+                    entries: seed
+                        .entries()
+                        .iter()
+                        .map(|e| (e.key.clone(), e.sha256.clone(), e.bytes))
+                        .collect(),
+                }
+            }
             _ => Expect::Nothing,
         }
     }
@@ -1098,14 +1134,19 @@ impl Act {
         matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points"))
     }
 
-    /// **Whether the act is one of version 4's** (Spec 7.5, 8), asked only
-    /// of a connection that stated `prompt`: a named restore among them,
-    /// though its line is `restore`'s.
-    fn needs_prompt(&self) -> bool {
-        matches!(
-            self,
-            Act::InstallPrompt(_) | Act::ReadPrompt | Act::SavePoints | Act::RestoreNamed(_)
-        )
+    /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
+    /// asked only of a connection that stated `prompt`, a named restore
+    /// among them though its line is `restore`'s; the state's seed only of
+    /// one that stated `seed`, though its line is `seed`, as an install's
+    /// is.
+    fn needs(&self) -> Option<Needs> {
+        match self {
+            Act::InstallPrompt(_) | Act::ReadPrompt | Act::SavePoints | Act::RestoreNamed(_) => {
+                Some(Needs::Prompt)
+            }
+            Act::SeedState(_) => Some(Needs::Seed),
+            _ => None,
+        }
     }
 
     /// **The record beside the act's first**, where it carries what the
@@ -1126,6 +1167,13 @@ impl Act {
             Act::RestoreNamed(name) => Some(Beside::Restore {
                 save_point: name.as_str().to_owned(),
             }),
+            Act::SeedState(seed) => {
+                let (version, sha256, bytes) = seed.prompt();
+                Some(Beside::State {
+                    prompt: (version, sha256.to_owned(), bytes),
+                    entries: seed.entries().to_vec(),
+                })
+            }
             _ => None,
         }
     }
@@ -1145,6 +1193,7 @@ impl Act {
             Act::ReadPrompt => "read-prompt",
             Act::SavePoints => "list-save-points",
             Act::RestoreNamed(_) => "restore",
+            Act::SeedState(_) => "seed",
         }
     }
 
@@ -1222,6 +1271,14 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
+            Act::SeedState(StateSeed { sha256, bytes, .. }) => ToClient::SeedState {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                bytes: WireBytes::of(&bytes),
+            },
             // **The listing rides a `verb` frame** (Spec 7.5): it carries
             // nothing beside its line.
             Act::SavePoints => ToClient::Verb {
@@ -1256,6 +1313,10 @@ enum Beside {
     },
     Restore {
         save_point: String,
+    },
+    State {
+        prompt: (i64, String, i32),
+        entries: Vec<crate::store::state::SeedEntry>,
     },
 }
 
@@ -2459,6 +2520,17 @@ impl Listener {
             .map(|c| c.checks)
     }
 
+    /// **Whether the agent's admin connection takes the state's seed** (Spec
+    /// 7.5, 8): its hello stated [`capability::SEED`]. `None` where no
+    /// admitted admin connection stands; the Prepare state page reads
+    /// `false` as the service at an older version.
+    pub fn takes_seeds(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.seeds)
+    }
+
     /// **Whether the agent's admin connection's ceiling carries every line
     /// named** (Spec 8): `None` where no admitted admin connection stands.
     pub fn ceiling_carries(&self, agent: &AgentId, lines: &[&str]) -> Option<bool> {
@@ -3625,7 +3697,7 @@ impl Inner {
         let verb = line.as_str();
         let expects = act.expects();
         let beside = act.beside();
-        let needs_prompt = act.needs_prompt();
+        let needs = act.needs();
         let reserved = self.reserve(agent, plane).await;
         // **One deadline from the place to the commit** (6b1's rule: nothing
         // waits unboundedly on the store), an instant read at each await.
@@ -3733,7 +3805,7 @@ impl Inner {
                     plane,
                     &reserved,
                     act.ceilinged(),
-                    needs_prompt,
+                    needs,
                     claimant,
                 ) {
                     Ok(claimed) => {
@@ -3825,6 +3897,19 @@ impl Inner {
                     deadline::before(
                         self.store
                             .record_restore_named(first, agent, person, save_point),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::State { prompt, entries } => {
+                    deadline::before(
+                        self.store.state_seed_record(
+                            first,
+                            agent,
+                            person,
+                            (prompt.0, &prompt.1, prompt.2),
+                            entries,
+                        ),
                         deadline,
                     )
                     .await
@@ -3973,7 +4058,7 @@ impl Inner {
         plane: Plane,
         reserved: &Slot,
         ceilinged: Option<&str>,
-        needs_prompt: bool,
+        needs: Option<Needs>,
         claimant: Claimant<'_>,
     ) -> Result<Option<Claim>, (VerbError, Cow<'static, str>)> {
         let not_connected = || {
@@ -4042,7 +4127,7 @@ impl Inner {
         // **Version 4's asks only of a connection that stated `prompt`**
         // (Spec 7.5, 8), on the same ground: a named restore among them,
         // which a plain `restore` is not.
-        if needs_prompt && !conn.prompts {
+        if needs == Some(Needs::Prompt) && !conn.prompts {
             return Err((
                 VerbError::OutsideCeiling {
                     verb: verb.to_owned(),
@@ -4061,6 +4146,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the check capability".into(),
+            ));
+        }
+        // **The state's seed only of a connection that stated `seed`** (Spec
+        // 7.5, 8), on the same ground: a service below version 6 carries
+        // `seed` for the prompt alone.
+        if needs == Some(Needs::Seed) && !conn.seeds {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the seed capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -5113,6 +5210,36 @@ impl Answer {
                 } else {
                     Err(
                         "its prompt_seeded does not name the digest and length sent and a save point",
+                    )
+                }
+            }
+            Expect::StateSeeded { prompt, entries } => {
+                // **Every entry named as sent, in the order sent** (the
+                // contract's section 8.14): its key, the digest of its
+                // compact spelling and that spelling's length.
+                let named_entries =
+                    named("entries")
+                        .and_then(|e| e.as_array())
+                        .is_some_and(|said| {
+                            said.len() == entries.len()
+                                && said.iter().zip(entries).all(|(s, (key, sha256, bytes))| {
+                                    s.get("key").and_then(|k| k.as_str()) == Some(key.as_str())
+                                        && s.get("sha256").and_then(|d| d.as_str())
+                                            == Some(sha256.as_str())
+                                        && s.get("bytes").and_then(|b| b.as_u64())
+                                            == u64::try_from(*bytes).ok()
+                                })
+                        });
+                let seeded = text("kind") == Some("state_seeded")
+                    && text("sha256") == Some(prompt.0.as_str())
+                    && named("bytes").and_then(|b| b.as_u64()) == u64::try_from(prompt.1).ok()
+                    && text("save_point").is_some_and(crate::link::admin_service::is_save_point)
+                    && named_entries;
+                if seeded {
+                    Ok(())
+                } else {
+                    Err(
+                        "its state_seeded does not name the prompt's digest and length sent, a save point and each entry as sent",
                     )
                 }
             }
@@ -6992,6 +7119,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CHECK));
+    // **The state's seed goes only to an admin-con that states `seed`**
+    // (Spec 7.5, 8).
+    let seeds = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::SEED));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -7059,6 +7192,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         gates,
                         prompts,
                         checks,
+                        seeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,

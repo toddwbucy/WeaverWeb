@@ -54,7 +54,13 @@
 //!   `started` and a configured object, `model_checked` or a refusal such as
 //!   `model_mismatch` or `model_unread`, at its configured exit, or refuse
 //!   it `not_granted` or `busy` as any verb (WeaverAgent #750, merged, main
-//!   `29021b0f`).
+//!   `29021b0f`);
+//! - at version 6, take a `seed_state` and its bytes within its wait,
+//!   keeping them, and judge the digest and the frame as the root program
+//!   does: exit 0 `state_seeded` naming the prompt's digest and length, a
+//!   save point and each entry's key, digest and length in the order sent,
+//!   the prompt kept for the next load, or exit 1 `prompt_refused` naming
+//!   `digest` or `entries` (WeaverAgent #762, merged, main `8d4b9556`).
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -129,6 +135,9 @@ pub(crate) enum Act {
     /// The model's check: the configured exit and object
     /// ([`State::check`]). What an unscripted `check-model` answers.
     CheckModel,
+    /// The state's seed, the frame and the digest its ask named: what an
+    /// unscripted `seed_state` answers.
+    SeedState { bytes: Vec<u8>, sha256: String },
     /// Gate-con's key and request made, as `gate-request` makes them: what
     /// an unscripted `gate-request` answers.
     GateRequest,
@@ -276,8 +285,9 @@ pub(crate) struct State {
     pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
-    /// The highest version the fake speaks: 5 by default, 4 for a service
-    /// with no model's check, 3 for one with no prompt, 2 for a service of
+    /// The highest version the fake speaks: 6 by default, 5 for a service
+    /// with no state seed, 4 for one with no model's check, 3 for one with
+    /// no prompt, 2 for a service of
     /// the loop and no enrollment, or 1 for one of the eight verbs alone.
     pub(crate) speaks: u64,
     /// Every version an opening asked, in order, refused or not.
@@ -303,6 +313,8 @@ pub(crate) struct State {
     pub(crate) check: (i32, serde_json::Value),
     /// How many `check_model` asks the fake took.
     pub(crate) checks: u64,
+    /// The bytes of every `seed_state` whose bytes all arrived, in order.
+    pub(crate) seeds: Vec<Vec<u8>>,
 }
 
 /// The artifact the fake's default `model_checked` names.
@@ -385,7 +397,7 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 5,
+            speaks: 6,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
@@ -406,6 +418,7 @@ impl FakeService {
                 }),
             ),
             checks: 0,
+            seeds: Vec::new(),
         }));
         let listener = UnixListener::bind(&socket).unwrap();
         let shared = state.clone();
@@ -785,7 +798,8 @@ async fn control(
         // (section 8.2).
         let framed = (version >= 2 && name == "install_loop")
             || (version >= 3 && name == "gate_adopt")
-            || (version >= 4 && name == "install_prompt");
+            || (version >= 4 && name == "install_prompt")
+            || (version >= 6 && name == "seed_state");
         if body.get("length").is_some() && !framed {
             say(&writer, &malformed()).await;
             close(&writer).await;
@@ -1009,6 +1023,50 @@ async fn control(
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
                     let act = Act::Seed { bytes, sha256 };
+                    run(&state, &writer, &outstanding, "seed".into(), principal, act).await;
+                });
+            }
+            "seed_state" if framed => {
+                // **Section 8.9's frame at the seed's bound** (section
+                // 8.14): a frame of another shape, or bytes late, is refused
+                // `ask_malformed` and closes the connection.
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=crate::state_value::SEED_FRAME_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(length), Some(sha256), Some(principal)) = (length, sha256, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().seeds.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::SeedState { bytes, sha256 };
                     run(&state, &writer, &outstanding, "seed".into(), principal, act).await;
                 });
             }
@@ -1475,6 +1533,57 @@ async fn run(
                         0,
                         serde_json::json!({"kind": "prompt_seeded", "sha256": digest, "bytes": length, "save_point": save_point}),
                     )
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::SeedState { bytes, sha256 } => {
+                // **The root program's judge** (section 8.14): the digest,
+                // then the frame; a seed that passes keeps its prompt under a
+                // save point published for it, and names each entry.
+                let digest = admin_service::sha256_hex(&bytes);
+                let frame = admin_service::check_seed(&bytes);
+                let (exit_code, answer) = match frame {
+                    _ if digest != sha256 => (
+                        1,
+                        serde_json::json!({"kind": "prompt_refused", "cause": "digest"}),
+                    ),
+                    Err(_) => (
+                        1,
+                        serde_json::json!({"kind": "prompt_refused", "cause": "entries"}),
+                    ),
+                    Ok(frame) => {
+                        let save_point =
+                            format!("{:04}-seed.save-point", s.prompts.len() + s.seeds.len());
+                        let prompt = frame.prompt.into_bytes();
+                        let prompt_digest = admin_service::sha256_hex(&prompt);
+                        let entries: Vec<serde_json::Value> = frame
+                            .entries
+                            .iter()
+                            .map(|(key, value)| {
+                                serde_json::json!({"key": key, "sha256": value.sha256(), "bytes": value.spelling.len()})
+                            })
+                            .collect();
+                        let answer = serde_json::json!({
+                            "kind": "state_seeded",
+                            "sha256": prompt_digest,
+                            "bytes": prompt.len(),
+                            "save_point": save_point,
+                            "entries": entries,
+                        });
+                        s.prompt = FakePrompt::Kept {
+                            bytes: prompt,
+                            sha256: prompt_digest,
+                            save_point,
+                        };
+                        (0, answer)
+                    }
                 };
                 Final::Ran(Ran {
                     run: run.clone(),

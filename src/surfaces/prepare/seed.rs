@@ -137,6 +137,9 @@ pub(super) struct SeedView {
     pub(super) prompt_version: i64,
     pub(super) frame: String,
     pub(super) outcome: Option<String>,
+    /// **Read the grants again**, rendered, where the reason names the
+    /// ceiling (Spec 7.2).
+    pub(super) grants_again: Option<String>,
 }
 
 /// **The pane read** for `person`, with a seed's `outcome` where one was
@@ -181,6 +184,11 @@ pub(super) async fn seed_view(
         Err(_) => (None, 0, String::new()),
     };
     let why = carried_why.or(seed.as_ref().err().copied());
+    let grants_again = crate::surfaces::grants_again::form_beside(
+        id.as_str(),
+        &format!("/agents/{}/prepare", id.as_str()),
+        &[why],
+    );
     Ok(SeedView {
         agent_id: id.as_str().to_owned(),
         replaces: super::SEED_REPLACES,
@@ -190,6 +198,7 @@ pub(super) async fn seed_view(
         prompt_version,
         frame,
         outcome,
+        grants_again,
     })
 }
 

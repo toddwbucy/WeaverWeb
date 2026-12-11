@@ -1,0 +1,4 @@
+{#- **Read the grants again** (Spec 7.2): a plain form beside a reason
+    that names the connection's ceiling, posting to the agent's grants
+    route and going back to the page it stands on. -#}
+<form method="post" action="/agents/{{ agent }}/grants"><input type="hidden" name="back" value="{{ back }}"><button type="submit" class="verb">Read the grants again</button> <span class="note read">{{ said }}</span></form>

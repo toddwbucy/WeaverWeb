@@ -21,4 +21,7 @@
 <button type="submit" class="verb" disabled aria-describedby="state-seed-why">Seed</button><span class="why" id="state-seed-why">{{ s.why }}</span>
 {%- endif %}
 </form>
+{%- if let Some(form) = s.grants_again %}
+{{ form|safe }}
+{%- endif %}
 </div>

@@ -2708,6 +2708,28 @@ it decides are stated here and in section 2.8, and the reasons are there.
   the turn never reached the gate (`busy`, `not_started`, `unloaded`,
   `line_too_long`), none otherwise. A socket write that cannot complete
   within the silence bound is the peer gone silent, on either plane.
+- **As built on 2026-12-11, a person's "Read the grants again"**
+  (section 7.2): `POST /agents/{ag}/grants` takes the admin writes'
+  order. It parses the identity (400, no record), then the session, then
+  the gate: a live grant on the agent, none answered as an unknown agent
+  (404, one refusal record), so the route is no oracle; one admin line
+  the person's grants carry outside the live connection's ceiling, none
+  refused 403 with one record; the agent's admin connection admitted, 503
+  with one record where it is not; and nothing outstanding on it, no ask's
+  reply or record, no person's claim or held slot and no transfer, 409
+  with one record where something is. The first record then names the
+  person, `session`, the agent and `read grants again`, before the close;
+  the close checks the same connection and the same outstanding set again
+  under the live map's lock as it pulls, and the outcome is `ok`, or
+  `failed` with 409 where an ask arrived between. The answer is a 303 to
+  the page the form came from, one of the agent's own page, its run and
+  its Prepare state page, or a setup's Confirm page, and the agent's page
+  for any other value. The form stands beside every reason a page gives
+  that names the connection's ceiling, for a person whose grants carry the
+  line the reason names: the Seed pane's, the prompt box's,
+  the agent page's Verbs pane where a verb is above the ceiling, and the
+  setup's Check the model pane, which says "The connection's ceiling
+  lacks check-model." where the live ceiling lacks it.
 - **The audit record, append-only**: every record names its principal, the
   person, the server or the host, how that principal was authenticated (a
   session, an enrollment token or a passkey assertion for a person, the last
@@ -9379,6 +9401,42 @@ ordering of `show` answers against trace events, the four clauses of section
 receipt with their source, and nothing the agent writes to the trace while
 it is closed ever writes the row, per the rule for a door's opening below.
 
+**The grants are read again at the next hello** (the walk of
+2026-12-11). The ceiling is fixed for a connection's life, and admin-con
+reads the service's `grants` at no other time. An admin-con that said
+hello before the agent's rules stood on the box, as at an appliance's
+pairing, declares an empty ceiling until its connection ends: the walk
+measured an agent paired at one moment, its ceiling written empty under a
+second later and never again, and a `check-model` asked nine minutes on
+refused outside the connection's ceiling. **The server closes the admin
+connection to have the grants read again**, and admin-con's next hello,
+on its reconnect backoff, asks the service and declares what it names
+then, written on the row at that admission as every ceiling is. The close
+is the server's own (`closed to read the grants again`), so no contact is
+lost and no alert is raised (section 2.14). It is taken two ways, and
+never across anything outstanding on the connection, which a close would
+turn `unknown`: **a person's press** of "Read the grants again"
+(section 2.13), and **the empty ceiling's retry**, where an admission's
+hello declared an empty ceiling and stated a capability, so a service
+stands that answered: the listener closes it after 30 seconds, then
+after 60, 120 and so on to at most 10 minutes between, the count kept
+per agent and cleared at the first admission declaring a ceiling that is
+not empty. An admission whose hello stated no capability, admin-con with
+no agent laid, is never retried, since its ceiling is empty by its
+config. A retry that finds something outstanding waits its step again.
+Restarting the service after the agent's rules are laid stays the act's
+own, on the box's side.
+
+```graph
+node: web-the-grants-are-read-again-at-the-next-hello
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-grants-are-read-again-at-the-next-hello
+```
+
 ```graph
 node: web-ceiling-is-what-the-services-grants-name
 kind: assertion
@@ -13249,6 +13307,7 @@ a local address, through the same seam that sets the API's base.
 | the ceremonies in flight are bounded, each expiring and used once | perturbation in `src/passkeys_tests.rs`, on a paused clock: drop the cap, and a sixty-fifth ceremony starts; take a ceremony without removing it, and it finishes twice; drop the expiry, and a ceremony past five minutes is taken; keep expired ceremonies against the cap, and the table refuses while none is live |
 | the WebAuthn library links into the server binary alone | measurement and perturbation in `tests/connectors_link.rs`: `ldd` on the connectors as `cargo test` builds them finds no `libcrypto`, and on the server binary finds it, which shows the reading; and the package's normal graph without the default features holds no `openssl-sys` and no `webauthn-rs`, the build CLAUDE.md gives for agent boxes. Make the library a dependency the feature does not carry, and the graph holds it |
 | the admission's `show` is required only where the ceiling grants it | perturbation: ask `show` at every admission, and an agent whose ceiling grants no `show` is closed `admission_incomplete` at every reconnection and never stays admitted; skip it where it is granted, and the row reads the last process's state as current |
+| an admin connection is closed to read the grants again by a person's press or an empty ceiling's retry, never across an outstanding ask, never for a hello stating no capability, and the close loses no contact (sections 7.2, 2.13) | perturbations in `src/grants_again_tests.rs`: pull no close, and the ceiling never holds the sixteen lines granted since; answer nothing outstanding, and a press beside a held `show` is answered 303; retry any empty ceiling, and an admin-con with no agent laid is closed; take the close out of the server's own, and a lost-contact alert names it |
 | the ceiling declared in the hello is exactly what the weaver-admin service's `grants` answer names, among the eight verbs (section 7.2) | perturbation in `src/link/service_invoker_tests.rs`, against the fake service, `the_grants_are_the_services_list_and_every_refusal_names_its_word`: answer `grants` with the eight verbs whatever the service names, and a verb it does not grant is declared (measured 2026-11-27) |
 | admin-con opens the trace on the weaver-admin service's socket, and every refusal of the opening is a closed door, never a refusal of the position, with one entry per change of a word that says admin-con is at fault (section 7.2) | in `src/link/admin_con_tests.rs`, against the fake service spliced to the fake relay: `a_relay_that_died_closes_the_door_with_no_mark_and_no_alert` (the service's `open`, a close before the header, then `relay_unreachable`), and `a_refused_trace_opening_is_a_closed_door_with_one_entry_per_change`, and `every_word_refusing_a_trace_opening_is_a_closed_door` over the seven words a trace opening can meet, spelled as the contract's table has them; perturbation: map `relay_unreachable` to the relay's refusal, and the first test's window carries a mark of the offset's refusal (measured 2026-11-27) |
 | a close before the trace's header is confirmed once, and a relay whose window passed is admitted at the same offset with no mark; under a deadline only with room, and a confirming opening with no header by the margin is a closed door with the position kept (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, `a_close_before_the_header_is_opened_once_more_and_a_passed_window_admits_it`: drop the confirmation, and the close is read as the refusal, the file relayed again from its start (`[1, 2, 1, 2, 3]` for `[1, 2, 3]`; measured 2026-11-27); under a deadline, against the fake service, `a_close_under_a_deadline_is_confirmed_only_with_room`: drop the room's check, and a second opening is made with too little room and admitted; `a_confirming_opening_that_runs_out_of_time_is_a_closed_door`: read the timeout as the relay's refusal again, and a slow relay is a refusal of the position; drop the margin, and the second opening runs to the caller's own deadline (each measured 2026-11-27) |

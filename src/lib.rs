@@ -52,6 +52,8 @@ mod entries_tests;
 pub mod fault;
 pub mod gguf;
 #[cfg(all(test, feature = "passkeys"))]
+mod grants_again_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod grants_tests;
 pub mod host;
 #[cfg(test)]

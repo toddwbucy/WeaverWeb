@@ -517,6 +517,9 @@ struct LiveConnection {
     /// Set by an ask whose enqueue could not complete within the bound,
     /// so the close that follows is named as the peer gone silent.
     silent: Arc<std::sync::atomic::AtomicBool>,
+    /// **Set before a close that reads the grants again** (Spec 7.2), so
+    /// the close that follows is named [`GRANTS_READ_AGAIN`].
+    regrant: Arc<std::sync::atomic::AtomicBool>,
     /// False from the install until the admission committed and the hello
     /// answer was enqueued; an ask treats a not-ready connection as absent,
     /// so no frame of its own enters the ordered channel ahead of the
@@ -1798,6 +1801,10 @@ struct Inner {
     /// **The transfers Confirm asked, by agent** (Spec 8.3): each one's
     /// ticket digest, plan, bound, progress and waiter.
     asked_transfers: crate::link::transfers::Transfers,
+    /// **How many times in a row each agent's empty ceiling was closed to
+    /// read the grants again** (Spec 7.2), the retry's step: cleared by an
+    /// admission whose hello declared a ceiling that is not empty.
+    regrants: Mutex<HashMap<AgentId, u32>>,
     /// A test's bound on a Confirm transfer in milliseconds, none where 0.
     #[cfg(test)]
     confirm_bound_ms: AtomicU64,
@@ -1824,6 +1831,10 @@ struct Inner {
     /// `SETUP_ANSWER_SECS`, none where 0.
     #[cfg(test)]
     setup_answer_ms: AtomicU64,
+    /// A test's first wait of the empty ceiling's retry in milliseconds in
+    /// place of [`GRANTS_AGAIN`], none where 0.
+    #[cfg(test)]
+    grants_again_ms: AtomicU64,
     /// A test's hello answer bound in milliseconds in place of
     /// `HELLO_ANSWER_SECS`, none where 0.
     #[cfg(test)]
@@ -2149,6 +2160,7 @@ impl Listener {
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
+                regrants: Mutex::new(HashMap::new()),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
                 #[cfg(test)]
@@ -2163,6 +2175,8 @@ impl Listener {
                 setup_asks: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 setup_answer_ms: AtomicU64::new(0),
+                #[cfg(test)]
+                grants_again_ms: AtomicU64::new(0),
                 #[cfg(test)]
                 hello_answer_ms: AtomicU64::new(0),
                 #[cfg(test)]
@@ -2529,6 +2543,47 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.seeds)
+    }
+
+    /// **Whether a person's "Read the grants again" would close the
+    /// agent's admin connection now** (Spec 7.2, 2.13): an admitted admin
+    /// connection stands, one admin line `granted` carries is outside its
+    /// ceiling, and nothing is outstanding on it. Its incarnation where it
+    /// would, which [`Listener::read_grants_again`] closes only if it still
+    /// stands. Nothing is closed here, so the person's first record is
+    /// written between the two.
+    pub fn grants_again_offered(
+        &self,
+        agent: &AgentId,
+        granted: &BTreeSet<String>,
+    ) -> Result<i64, GrantsAgain> {
+        let live = self.inner.live.lock().unwrap();
+        let conn = live
+            .get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready && !c.torn)
+            .ok_or(GrantsAgain::NotConnected)?;
+        let lines = crate::link::admin_service::lines(crate::link::admin_service::SEED_VERSION);
+        let ceiling = conn.ceiling.as_deref();
+        let outside = granted.iter().any(|verb| {
+            lines.contains(&verb.as_str()) && !ceiling.is_some_and(|c| c.contains(verb))
+        });
+        if !outside {
+            return Err(GrantsAgain::NothingOutside);
+        }
+        if self.inner.outstanding(agent, conn) {
+            return Err(GrantsAgain::Busy);
+        }
+        Ok(conn.incarnation)
+    }
+
+    /// **Close the agent's admin connection so admin-con's next hello reads
+    /// the grants again** (Spec 7.2): only the connection of `incarnation`,
+    /// still admitted, with nothing outstanding on it, checked under the
+    /// live map's lock as the close is pulled. The close is named
+    /// [`GRANTS_READ_AGAIN`], one of the server's own, so no contact is
+    /// lost; admin-con redials on its backoff.
+    pub fn read_grants_again(&self, agent: &AgentId, incarnation: i64) -> Result<(), GrantsAgain> {
+        self.inner.close_to_read_grants(agent, incarnation)
     }
 
     /// **Whether the agent's admin connection's ceiling carries every line
@@ -2920,6 +2975,15 @@ impl Listener {
     #[cfg(test)]
     pub fn opens_free(&self) -> usize {
         self.inner.opens.available_permits()
+    }
+
+    /// A test's lever: the empty ceiling's first wait, shortened from
+    /// [`GRANTS_AGAIN`].
+    #[cfg(test)]
+    pub fn set_grants_again(&self, first: Duration) {
+        self.inner
+            .grants_again_ms
+            .store(first.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// A test's lever: the setup answer bound, shortened from
@@ -4227,6 +4291,36 @@ impl Inner {
     /// fingerprints by the time its notification arrives, so a lookup in
     /// the register would find nothing to close and leave the old
     /// connections relaying.
+    /// **Whether anything is outstanding on an admin connection** (Spec
+    /// 7.2): an ask's reply or record, a person's claim or held slot, or a
+    /// transfer. A close would turn any of them `unknown`, so the grants are
+    /// not read again across one.
+    fn outstanding(&self, agent: &AgentId, conn: &LiveConnection) -> bool {
+        !conn.pending.lock().unwrap().is_empty()
+            || !conn.asks.lock().unwrap().is_empty()
+            || !conn.claims.lock().unwrap().is_empty()
+            || conn.person_slots.available_permits() < PERSON_SLOTS
+            || self.asked_transfers.running(agent.as_str()).is_some()
+    }
+
+    /// The close behind [`Listener::read_grants_again`].
+    fn close_to_read_grants(&self, agent: &AgentId, incarnation: i64) -> Result<(), GrantsAgain> {
+        let live = self.live.lock().unwrap();
+        let conn = live
+            .get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready && !c.torn && c.incarnation == incarnation)
+            .ok_or(GrantsAgain::NotConnected)?;
+        if self.outstanding(agent, conn) {
+            return Err(GrantsAgain::Busy);
+        }
+        conn.regrant.store(true, Ordering::Relaxed);
+        let _ = conn.close.send(true);
+        tracing::info!(
+            "{agent} (admin): closing incarnation {incarnation} to read the grants again"
+        );
+        Ok(())
+    }
+
     fn close_fingerprint(&self, fingerprint: &str) {
         let closes: Vec<(AgentId, Plane, watch::Sender<bool>)> = {
             let live = self.live.lock().unwrap();
@@ -5421,10 +5515,99 @@ impl TurnAnswer {
 /// duplicate's refusal never admits, so it has no teardown to raise from.
 /// Every other reason, the connector dropping, a silent peer, a malformed
 /// frame, a store unavailable, an admission incomplete, is lost contact.
-const SERVERS_OWN_CLOSES: [&str; 2] = [
+const SERVERS_OWN_CLOSES: [&str; 3] = [
     "closed by revocation, rotation or halt",
     "the row names another connection",
+    GRANTS_READ_AGAIN,
 ];
+
+/// **Why an admin connection the server closed to read the grants again
+/// ended** (Spec 7.2): a person's "Read the grants again", or the retry of
+/// an empty ceiling. admin-con redials, and its next hello asks the
+/// service's `grants` again. The server's own close, so no contact is lost.
+pub const GRANTS_READ_AGAIN: &str = "closed to read the grants again";
+
+/// **The empty ceiling's first wait** (Spec 7.2): an admission whose
+/// hello declared an empty ceiling from a speaking service is closed to read
+/// the grants again after it, then after twice it, and so on.
+pub const GRANTS_AGAIN: Duration = Duration::from_secs(30);
+/// The longest wait between two reads of an empty ceiling.
+pub const GRANTS_AGAIN_MOST: Duration = Duration::from_secs(600);
+
+/// **Why the grants were not read again** (Spec 7.2), each a person's
+/// refusal with its own answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantsAgain {
+    /// No admitted admin connection stands for the agent.
+    NotConnected,
+    /// Every admin line the person's grants carry is inside the ceiling.
+    NothingOutside,
+    /// An ask, a held ask or a transfer is outstanding on the connection.
+    Busy,
+}
+
+impl std::fmt::Display for GrantsAgain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            GrantsAgain::NotConnected => "the agent's admin-con is not connected",
+            GrantsAgain::NothingOutside => {
+                "every verb your grants carry is inside the connection's ceiling"
+            }
+            GrantsAgain::Busy => {
+                "an ask is outstanding on the agent's admin connection; read the grants again once it is answered"
+            }
+        })
+    }
+}
+
+/// **An empty ceiling read again** (Spec 7.2): waits the retry's step for
+/// the agent, [`GRANTS_AGAIN`] doubled for each close before it in a row and
+/// at most [`GRANTS_AGAIN_MOST`], then closes the connection of
+/// `incarnation`. Never across an outstanding ask: the wait is taken again.
+/// Ends with the connection.
+async fn read_grants_again_later(
+    inner: Arc<Inner>,
+    agent: AgentId,
+    incarnation: i64,
+    mut closed: watch::Receiver<bool>,
+) {
+    let tries = inner
+        .regrants
+        .lock()
+        .unwrap()
+        .get(&agent)
+        .copied()
+        .unwrap_or(0);
+    #[allow(unused_mut)]
+    let mut first = GRANTS_AGAIN;
+    #[cfg(test)]
+    {
+        let ms = inner.grants_again_ms.load(Ordering::Relaxed);
+        if ms > 0 {
+            first = Duration::from_millis(ms);
+        }
+    }
+    let wait = first
+        .saturating_mul(1u32 << tries.min(10))
+        .min(GRANTS_AGAIN_MOST.max(first));
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = closed.changed() => return,
+        }
+        if *closed.borrow() {
+            return;
+        }
+        match inner.close_to_read_grants(&agent, incarnation) {
+            Ok(()) => {
+                *inner.regrants.lock().unwrap().entry(agent).or_insert(0) += 1;
+                return;
+            }
+            Err(GrantsAgain::Busy) => continue,
+            Err(_) => return,
+        }
+    }
+}
 
 /// **What an alert says of a failure**, before it is raised.
 struct Raised {
@@ -6864,6 +7047,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     let (raw_tx, mut raw_rx) = oneshot::channel::<Transfer>();
     let (close_tx, mut close_rx) = watch::channel(false);
     let silent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let regrant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let heard = Arc::new(Mutex::new(std::time::Instant::now()));
     // **A write that cannot complete within the silence bound is the peer
     // gone silent**, whatever fills the channel: persons' asks hold few
@@ -7185,6 +7369,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         close: close_tx.clone(),
 
                         silent: silent.clone(),
+                        regrant: regrant.clone(),
                         ready: false,
                         ceiling: ceiling.clone(),
                         close_shows,
@@ -7275,6 +7460,25 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         agent.agent_id
     );
     inner.alerts.restored(&agent.agent_id, plane.as_str());
+    // **An empty ceiling from a speaking service is read again** (Spec
+    // 7.2): a hello that stated any capability came from the service's
+    // invoker, so the agent is laid and its rules were read too early, since
+    // no role grants nothing. An admin-con with no agent laid states none
+    // and is left alone. A ceiling that is not empty ends the retry.
+    if plane == Plane::Admin
+        && let Some(declared) = &ceiling
+    {
+        if declared.is_empty() && (loops || gates || prompts || checks || seeds) {
+            tokio::spawn(read_grants_again_later(
+                inner.clone(),
+                agent.agent_id.clone(),
+                incarnation,
+                close_tx.subscribe(),
+            ));
+        } else if !declared.is_empty() {
+            inner.regrants.lock().unwrap().remove(&agent.agent_id);
+        }
+    }
 
     // The hello is answered, then on the admin plane `show` is asked
     // before the connection's first event is read (Spec 7.2, 2.12).
@@ -8394,6 +8598,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 }
             }
         }
+    }
+    // **A close that reads the grants again is named so** (Spec 7.2):
+    // every site that saw the close pulled names it as a revocation's, and
+    // the flag set before the pull renames it here, where the teardown
+    // takes its reason.
+    if reason == "closed by revocation, rotation or halt" && regrant.load(Ordering::Relaxed) {
+        reason = GRANTS_READ_AGAIN;
     }
     if reason.starts_with("silent") {
         send(

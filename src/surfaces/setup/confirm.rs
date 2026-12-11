@@ -1113,6 +1113,9 @@ struct CheckView {
     /// tuple, so this pane offers no check and warns of no hold
     /// (CodeRabbit on #400).
     superseded: Option<String>,
+    /// **Read the grants again**, rendered, where the connection's ceiling
+    /// lacks `check-model` (Spec 7.2).
+    grants_again: Option<String>,
 }
 
 /// **A kept check's outcome in words** (Spec 6.2, step 4).
@@ -1225,6 +1228,30 @@ async fn check_view(
         ),
         Some(Some(true)) => None,
     };
+    // **A ceiling that lacks the check is said, with the way to read it
+    // again** (Spec 7.2): the check would be refused outside it.
+    let lacks_check = match (&held, agent.as_ref()) {
+        (None, Some(agent)) => seams.checks.carries(agent) == Some(false),
+        _ => false,
+    };
+    let held = if lacks_check {
+        Some(crate::surfaces::grants_again::CHECK_NOT_CEILING.to_owned())
+    } else {
+        held
+    };
+    // **The form only where the person's grants carry the check**, as on
+    // every other page the form stands on: a press without one is refused.
+    let grants_again = match agent.as_ref() {
+        Some(agent)
+            if lacks_check && store.verbs_on(person, agent).await?.contains("check-model") =>
+        {
+            crate::surfaces::grants_again::form(
+                agent.as_str(),
+                &format!("/setup/{}/confirm", setup.setup_id),
+            )
+        }
+        _ => None,
+    };
     let superseded = match agent.as_ref() {
         Some(agent) => match store.agent_tuple(agent.as_str()).await? {
             Some((latest, later)) if latest != tuple_id => Some(later),
@@ -1246,6 +1273,7 @@ async fn check_view(
         held,
         prepare_href,
         superseded,
+        grants_again,
     })
 }
 

@@ -474,6 +474,9 @@ pub struct BoxView {
     /// The last row's mark and the cut's line, in their constants' words.
     pub next_said: &'static str,
     pub cut_said: &'static str,
+    /// **Read the grants again**, rendered, where one of the box's reasons
+    /// names the ceiling (Spec 7.2).
+    pub grants_again: Option<String>,
 }
 
 #[derive(Template)]
@@ -803,7 +806,13 @@ fn drawn(
     let restore_why = offers
         .restore
         .or_else(|| (!rows.iter().any(|r| r.not_loadable.is_none())).then_some(why::NONE_LOADABLE));
+    let grants_again = crate::surfaces::grants_again::form_beside(
+        agent,
+        &format!("/agents/{agent}/prepare"),
+        &[offers.install, offers.read, offers.list, offers.restore],
+    );
     BoxView {
+        grants_again,
         agent_id: agent.to_owned(),
         text,
         saved_said,

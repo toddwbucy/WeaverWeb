@@ -36,6 +36,9 @@
 {%- else if !check.passed %}
 {%- if let Some(why) = check.held %}
 <p class="note read">{{ why }}</p>
+{%- if let Some(form) = check.grants_again %}
+{{ form|safe }}
+{%- endif %}
 {%- else %}
 <form method="post" action="/setup/{{ check.setup_id }}/confirm/check" hx-post="/setup/{{ check.setup_id }}/confirm/check" hx-target="#refusal" hx-swap="innerHTML">
   <button type="submit" class="primary">{% if check.latest.is_some() %}Check the model again{% else %}Check the model{% endif %}</button>

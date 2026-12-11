@@ -33,10 +33,9 @@
   </div>
 </section>
 <section class="pane" id="seed">
-  <header><h2>Seed</h2><span class="backing unbuilt">unbuilt</span></header>
-  <div class="body">
-    <p class="note">{{ seed_replaces }}</p>
-    <button type="button" class="verb" disabled aria-describedby="seed-why">Seed</button><span class="why" id="seed-why">{{ seed_why }}</span>
+  <header><h2>Seed</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  <div class="body" id="seed-box">
+{% include "prepare_seed.html" %}
   </div>
 </section>
 </div>

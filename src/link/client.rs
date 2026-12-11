@@ -862,6 +862,7 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::GateRequest { .. } => "gate_request",
         ToClient::GateAdopt { .. } => "gate_adopt",
         ToClient::InstallPrompt { .. } => "install_prompt",
+        ToClient::SeedState { .. } => "seed_state",
         ToClient::ReadPrompt { .. } => "read_prompt",
         ToClient::RestoreNamed { .. } => "restore_named",
         ToClient::Ack { .. } => "ack",

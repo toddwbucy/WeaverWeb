@@ -36,9 +36,18 @@
 //!   standing now; Confirm lands it over that head, Discard sets it aside,
 //!   each a plain form in the same order, its first record naming the held
 //!   change. It never lands by itself.
-//! - **Seed**, whose wire is WeaverAgent's widened seed and is built on its
-//!   merged text alone: this version offers no button and says why, and
-//!   says beside it that a seed replaces all of the agent's state.
+//! - **Seed** (child 5, `seed`): one button, the person's alone, sending
+//!   the system prompt's latest saved version and every live entry's head
+//!   through admin-con's `seed_state` (the operator contract's section
+//!   8.14, version 6), offered only where every condition holds and each
+//!   refusal said, the frame's length beside it, and beside it that a seed
+//!   replaces all of the agent's state.
+
+mod seed;
+pub use seed::{
+    ENTRIES_REFUSED, NOT_THE_SEED_FORM, SEED_ACTION, SEED_NOT_CONFIRMED, SEED_PATH, SEED_STALE,
+    carried, parse_seed, refusal_said as seed_refusal_said, why as seed_why,
+};
 
 use askama::Template;
 use axum::Router;
@@ -98,8 +107,6 @@ pub const NONE_DECLARED: &str = "No entry is declared yet.";
 pub const NO_VALUE: &str = "No value saved yet.";
 /// Beside Seed: what a seed does (WeaverAgent's planned answer 4).
 pub const SEED_REPLACES: &str = "A seed replaces all of the agent's state: its system prompt and every entry, written in one act while the agent is unloaded.";
-/// Why Seed is not offered in this version.
-pub const SEED_NOT_YET: &str = "Seed waits for the agent's widened seed.";
 /// A write's outcome where the page could not be read again after it.
 pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the page again.";
 
@@ -107,7 +114,7 @@ pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the 
 /// surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (page_seams, declare_seams, entry_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let (draft_seams, held_seams) = (seams.clone(), seams.clone());
+    let (draft_seams, held_seams, state_seed_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     let prompt_save_seams = seams;
     Router::new()
@@ -165,6 +172,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = held_seams.clone();
                     async move { held_act(store, &seams, headers, agent, held, body).await }
+                },
+            ),
+        )
+        .route(
+            SEED_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = state_seed_seams.clone();
+                    async move { seed::seed(store, &seams, headers, agent, body).await }
                 },
             ),
         )
@@ -388,6 +407,8 @@ struct Said {
     /// A refused value as posted, at its entry, and whether the head moved
     /// under it, so its box draws the difference and Confirm.
     drafting: Option<(String, Drafted, bool)>,
+    /// A seed's outcome, said in the Seed pane.
+    seed: Option<String>,
 }
 
 /// **One declared entry as its box draws it.**
@@ -542,9 +563,14 @@ struct Page {
     label: String,
     roles: String,
     steps: Vec<RailStep>,
-    seed_replaces: &'static str,
-    seed_why: &'static str,
+    s: seed::SeedView,
     e: EntriesView,
+}
+
+#[derive(Template)]
+#[template(path = "prepare_seed_fragment.html")]
+struct SeedFragment {
+    s: seed::SeedView,
 }
 
 #[derive(Template)]
@@ -803,7 +829,8 @@ async fn answered(
     status: StatusCode,
     said: Said,
 ) -> Response {
-    let wrote = said.outcome.clone();
+    let wrote = said.outcome.clone().or_else(|| said.seed.clone());
+    let seed_said = said.seed.clone();
     let (session, id, roles) = match readable(store, &seams.policy, headers, agent).await {
         Ok(read) => read,
         Err(answer) => return answer,
@@ -824,6 +851,17 @@ async fn answered(
         id,
         may_write: granted.contains(WRITE_LINE),
     };
+    let seeding = seed_said.is_some();
+    let s = match seed::seed_view(store, &seams.asker, &reader.person, &reader.id, seed_said).await
+    {
+        Ok(s) => s,
+        Err(e) => return not_read(status, wrote, e),
+    };
+    // **A seed answers in its own pane** where htmx asked, the entries
+    // standing as they were.
+    if seeding && headers.contains_key("hx-request") {
+        return finished(status, SeedFragment { s }.render());
+    }
     let e = match entries_view(store, agent, &reader, said).await {
         Ok(e) => e,
         Err(e) => return not_read(status, wrote, e),
@@ -845,6 +883,10 @@ async fn answered(
     };
     let (admin, chrome, setup) = match read.await {
         Ok(read) => read,
+        Err(err) if seeding => {
+            tracing::error!("the Prepare state page's chrome could not be read: {err:#}");
+            return finished(status, SeedFragment { s }.render());
+        }
         Err(err) if e.outcome.is_some() || e.rows.iter().any(|r| r.said.is_some()) => {
             // **A write's outcome is never lost to the page's chrome**: it
             // is said in the box alone where the chrome cannot be read.
@@ -865,8 +907,7 @@ async fn answered(
             label: format!("{}/{}", row.r#box, row.name),
             roles: roles.join(", "),
             steps: setup.as_ref().map(prepare_rail).unwrap_or_default(),
-            seed_replaces: SEED_REPLACES,
-            seed_why: SEED_NOT_YET,
+            s,
             e,
         }
         .render(),

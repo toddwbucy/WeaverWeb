@@ -53,6 +53,11 @@ pub mod capability {
     /// contract's version 5 (its section 8.13). The ask rides a `verb` frame
     /// and the ceiling names its line only at version 5 too.
     pub const CHECK: &str = "check";
+    /// **The connector takes the `seed_state` frame** (Spec 7.5, 8): stated
+    /// only where its service opened at the operator contract's version 6
+    /// (its section 8.14), so a connector whose service speaks an earlier
+    /// one is never sent it. Its line is `seed`, as `install_prompt`'s is.
+    pub const SEED: &str = "seed";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
@@ -794,6 +799,18 @@ pub enum ToClient {
     /// decoded (`admin_service::PROMPT_BOUND`), which admin-con checks against `sha256` before it writes
     /// one to the service; answered by a `verb` frame.
     InstallPrompt {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
+    },
+    /// **The agent's state, seeded** (Spec 7.5): sent only to an admin-con
+    /// that stated `seed` and whose ceiling carries `seed`. The bytes are
+    /// the seed's frame (`state_value::seed_frame`: the system prompt and
+    /// every entry) in base64, at most 262,144 decoded, which admin-con
+    /// checks against `sha256` and the frame's rules before it writes one
+    /// to the service; answered by a `verb` frame.
+    SeedState {
         id: u64,
         principal: Principal,
         sha256: String,

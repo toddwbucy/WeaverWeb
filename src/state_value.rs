@@ -178,6 +178,131 @@ pub fn written(text: &str) -> Result<Written, &'static str> {
     })
 }
 
+/// **A seed's frame's bound**, 262,144 bytes: the `length` an operator
+/// contract `seed_state` names at most (section 8.14, version 6).
+pub const SEED_FRAME_BOUND: usize = 262_144;
+/// A seed's frame not of its shape.
+pub const NOT_THE_FRAME: &str =
+    "A seed's frame is one JSON object of prompt then entries, each entry exactly key then value.";
+/// A seed's frame naming a key twice.
+pub const KEY_SEEDED_TWICE: &str = "A seed names each key once.";
+/// A seed's frame past the entries a seed carries.
+pub const TOO_MANY_SEEDED: &str = "A seed carries at most 32 entries.";
+/// A seed's frame past its bound.
+pub const FRAME_TOO_LONG: &str = "A seed's frame is at most 262,144 bytes.";
+
+/// **A seed's frame, read** (the operator contract's section 8.14): its
+/// prompt's text and each entry's key and value, in the order written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedFrame {
+    pub prompt: String,
+    pub entries: Vec<(String, Written)>,
+}
+
+/// **A seed's frame, written** (section 8.14): one JSON object, `prompt`
+/// then `entries`, each entry `key` then `value`, in the board's compact
+/// spelling with no space, the prompt and each key spelled as a value's
+/// string is, each value as given. The caller gives spellings [`written`]
+/// made, and reads the bytes back with [`seed_frame`] for every bound.
+pub fn seed_frame_bytes<'a>(
+    prompt: &str,
+    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<u8> {
+    let mut out = String::from("{\"prompt\":");
+    spell_string(&mut out, prompt);
+    out.push_str(",\"entries\":[");
+    for (i, (key, spelling)) in entries.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"key\":");
+        spell_string(&mut out, key);
+        out.push_str(",\"value\":");
+        out.push_str(spelling);
+        out.push('}');
+    }
+    out.push_str("]}");
+    out.into_bytes()
+}
+
+/// **A seed's frame, checked as a connector checks one before it sends**
+/// (section 8.14): at most [`SEED_FRAME_BOUND`] bytes of one JSON object
+/// with two members, `prompt` (a string) then `entries` (a list of at most
+/// [`ENTRIES_MOST`] objects, each exactly `key` then `value`); each key 1 to
+/// [`KEY_BYTES`] bytes and named once; each value of the write grammar,
+/// never null, at most [`WRITTEN_BOUND`] bytes in its compact spelling.
+/// The prompt's own rule is the install's (`admin_service::check_prompt`),
+/// which the caller applies to [`SeedFrame::prompt`]. Each refusal is one of
+/// this module's sentences.
+pub fn seed_frame(bytes: &[u8]) -> Result<SeedFrame, &'static str> {
+    if bytes.len() > SEED_FRAME_BOUND {
+        return Err(FRAME_TOO_LONG);
+    }
+    let mut p = Parser {
+        s: bytes,
+        at: 0,
+        out: String::new(),
+    };
+    p.space();
+    p.expect(b'{')?;
+    p.member("prompt")?;
+    if p.peek() != Some(b'"') {
+        return Err(NOT_THE_FRAME);
+    }
+    let prompt = p.string()?;
+    p.space();
+    p.expect(b',')?;
+    p.member("entries")?;
+    p.expect(b'[')?;
+    p.space();
+    let mut entries: Vec<(String, Written)> = Vec::new();
+    if p.peek() == Some(b']') {
+        p.at += 1;
+    } else {
+        loop {
+            if entries.len() == ENTRIES_MOST {
+                return Err(TOO_MANY_SEEDED);
+            }
+            p.expect(b'{')?;
+            p.member("key")?;
+            if p.peek() != Some(b'"') {
+                return Err(NOT_THE_FRAME);
+            }
+            let key = p.string()?;
+            check_key(&key)?;
+            if entries.iter().any(|(k, _)| *k == key) {
+                return Err(KEY_SEEDED_TWICE);
+            }
+            p.space();
+            p.expect(b',')?;
+            p.member("value")?;
+            let value = p.seeded()?;
+            p.space();
+            p.expect(b'}')?;
+            p.space();
+            entries.push((key, value));
+            match p.peek() {
+                Some(b',') => {
+                    p.at += 1;
+                    p.space();
+                }
+                Some(b']') => {
+                    p.at += 1;
+                    break;
+                }
+                _ => return Err(NOT_THE_FRAME),
+            }
+        }
+    }
+    p.space();
+    p.expect(b'}')?;
+    p.space();
+    if p.at != p.s.len() {
+        return Err(NOT_THE_FRAME);
+    }
+    Ok(SeedFrame { prompt, entries })
+}
+
 /// **A compact spelling indented**, two spaces a level, for the page to
 /// show and the difference to compare line by line: each member and item
 /// on its own line, `": "` after a key, an empty object or list kept as
@@ -262,6 +387,53 @@ impl Parser<'_> {
         } else {
             Err(NOT_JSON)
         }
+    }
+
+    /// The byte `b` next, or the frame is not of its shape.
+    fn expect(&mut self, b: u8) -> Result<(), &'static str> {
+        if self.peek() == Some(b) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(NOT_THE_FRAME)
+        }
+    }
+
+    /// **The member `name`'s key and its colon**, with the space about
+    /// them, or the frame is not of its shape.
+    fn member(&mut self, name: &str) -> Result<(), &'static str> {
+        self.space();
+        if self.peek() != Some(b'"') || self.string()? != name {
+            return Err(NOT_THE_FRAME);
+        }
+        self.space();
+        self.expect(b':')?;
+        self.space();
+        Ok(())
+    }
+
+    /// **An entry's value in a seed's frame**: a value of the write
+    /// grammar as [`written`] reads one, never null, its spelling the
+    /// board's.
+    fn seeded(&mut self) -> Result<Written, &'static str> {
+        let top = match self.peek() {
+            Some(b'n') => return Err(NULL_WHOLE),
+            Some(b'"') => Top::Text,
+            Some(b'{') => Top::Object,
+            Some(b'[') => Top::List,
+            Some(b't') | Some(b'f') => Top::TrueOrFalse,
+            Some(b'-' | b'0'..=b'9') => Top::Number,
+            _ => return Err(NOT_JSON),
+        };
+        self.out.clear();
+        self.value(0)?;
+        if self.out.len() > WRITTEN_BOUND {
+            return Err(TOO_LONG);
+        }
+        Ok(Written {
+            spelling: std::mem::take(&mut self.out),
+            top,
+        })
     }
 
     /// The spelling past its bound stops the read: nothing longer is kept.
@@ -519,7 +691,7 @@ fn spell_string(out: &mut String, s: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// **A value is spelled as the board's `encode` writes it**: no space,
@@ -686,5 +858,108 @@ mod tests {
         );
         assert_eq!(indented(r#""a, b""#), r#""a, b""#);
         assert_eq!(indented("12"), "12");
+    }
+
+    /// The contract's example frame (section 8.14), 162 bytes, as the
+    /// service transcript's `seed_state` line names it.
+    pub(crate) const EXAMPLE_FRAME: &str = r#"{"prompt":"You are a careful assistant.","entries":[{"key":"approved-verbs","value":{"verbs":["add","check"]}},{"key":"rules","value":"Answer in one sentence."}]}"#;
+
+    /// **A seed's frame is written and read as the contract writes it**:
+    /// the example's prompt and two entries written are its 162 bytes, of
+    /// the digest the transcript names, and read back are the same prompt,
+    /// keys and spellings; spaces between its tokens are read, and a seed
+    /// of no entry is the prompt alone.
+    ///
+    /// Perturbation (measured 2026-12-11): write a space after the frame's
+    /// colons, and the 162 bytes are not the example's.
+    #[test]
+    fn a_seeds_frame_is_written_and_read_as_the_contract_writes_it() {
+        let written_frame = seed_frame_bytes(
+            "You are a careful assistant.",
+            [
+                ("approved-verbs", r#"{"verbs":["add","check"]}"#),
+                ("rules", r#""Answer in one sentence.""#),
+            ],
+        );
+        assert_eq!(written_frame, EXAMPLE_FRAME.as_bytes());
+        assert_eq!(written_frame.len(), 162);
+        assert_eq!(
+            crate::link::admin_service::sha256_hex(&written_frame),
+            "e15cdda360dbe4582c7ffe62a86cbb8faf9831a0935676fedcfa73d80440c3ab"
+        );
+        let read = seed_frame(EXAMPLE_FRAME.as_bytes()).unwrap();
+        assert_eq!(read.prompt, "You are a careful assistant.");
+        let entries: Vec<(&str, &str)> = read
+            .entries
+            .iter()
+            .map(|(k, w)| (k.as_str(), w.spelling.as_str()))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("approved-verbs", r#"{"verbs":["add","check"]}"#),
+                ("rules", r#""Answer in one sentence.""#)
+            ]
+        );
+        let spaced = b" { \"prompt\" : \"p\" ,\n \"entries\" : [ { \"key\" : \"k\" , \"value\" : [ 1 , 2 ] } ] } ";
+        let read = seed_frame(spaced).unwrap();
+        assert_eq!(read.entries[0].1.spelling, "[1,2]");
+        let alone = seed_frame_bytes("p", []);
+        assert_eq!(alone, br#"{"prompt":"p","entries":[]}"#);
+        assert!(seed_frame(&alone).unwrap().entries.is_empty());
+    }
+
+    /// **A seed's frame outside the contract's rules is refused, each in
+    /// its sentence**: members out of order or missing or added, an entry
+    /// not exactly key then value, a null value, a key twice or empty, a
+    /// value the write grammar refuses, 33 entries, anything after the
+    /// object, and a frame past 262,144 bytes.
+    ///
+    /// Perturbations (measured 2026-12-11): drop the key's repeat check,
+    /// and the key twice is read; drop the entries' count, and 33 are read.
+    #[test]
+    fn a_seeds_frame_outside_its_rules_is_refused() {
+        for (frame, said) in [
+            (r#"{"entries":[],"prompt":"p"}"#, NOT_THE_FRAME),
+            (r#"{"prompt":"p"}"#, NOT_THE_FRAME),
+            (r#"{"prompt":"p","entries":[],"more":1}"#, NOT_THE_FRAME),
+            (r#"{"prompt":1,"entries":[]}"#, NOT_THE_FRAME),
+            (
+                r#"{"prompt":"p","entries":[{"value":1,"key":"k"}]}"#,
+                NOT_THE_FRAME,
+            ),
+            (r#"{"prompt":"p","entries":[{"key":"k"}]}"#, NOT_THE_FRAME),
+            (
+                r#"{"prompt":"p","entries":[{"key":"k","value":1,"x":2}]}"#,
+                NOT_THE_FRAME,
+            ),
+            (
+                r#"{"prompt":"p","entries":[{"key":"k","value":null}]}"#,
+                NULL_WHOLE,
+            ),
+            (
+                r#"{"prompt":"p","entries":[{"key":"k","value":1},{"key":"k","value":2}]}"#,
+                KEY_SEEDED_TWICE,
+            ),
+            (
+                r#"{"prompt":"p","entries":[{"key":"","value":1}]}"#,
+                NOT_A_KEY,
+            ),
+            (
+                r#"{"prompt":"p","entries":[{"key":"k","value":1.5}]}"#,
+                NOT_AN_INTEGER,
+            ),
+            (r#"{"prompt":"p","entries":[]}x"#, NOT_THE_FRAME),
+        ] {
+            assert_eq!(seed_frame(frame.as_bytes()), Err(said), "{frame}");
+        }
+        let thirty_three: Vec<String> = (0..33).map(|i| format!("k{i}")).collect();
+        let frame = seed_frame_bytes("p", thirty_three.iter().map(|k| (k.as_str(), "1")));
+        assert_eq!(seed_frame(&frame), Err(TOO_MANY_SEEDED));
+        let thirty_two =
+            seed_frame_bytes("p", thirty_three[..32].iter().map(|k| (k.as_str(), "1")));
+        assert_eq!(seed_frame(&thirty_two).unwrap().entries.len(), 32);
+        let long = vec![b' '; SEED_FRAME_BOUND + 1];
+        assert_eq!(seed_frame(&long), Err(FRAME_TOO_LONG));
     }
 }

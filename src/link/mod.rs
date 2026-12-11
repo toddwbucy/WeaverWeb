@@ -50,6 +50,7 @@ pub mod relay;
 pub mod request;
 pub mod service_invoker;
 pub mod setup_pull;
+pub mod state_seed;
 pub mod transfer_box;
 pub mod transfers;
 pub mod verbs;
@@ -89,6 +90,8 @@ mod service_check_tests;
 mod service_invoker_tests;
 #[cfg(test)]
 mod service_prompt_tests;
+#[cfg(test)]
+mod service_seed_tests;
 #[cfg(test)]
 mod service_transcript_tests;
 #[cfg(test)]

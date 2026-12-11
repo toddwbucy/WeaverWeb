@@ -1,0 +1,24 @@
+{#- **Seed** (Spec 6.4, 7.5): what a seed does, what it sends now with the
+    frame's length against its bound, and the button, offered only where
+    every condition holds, else disabled with its first failing reason. The
+    form names the system prompt's version and the seed's digest the page
+    read, so a seed is only of what the page showed. A plain form that also
+    posts through htmx into this pane. -#}
+<div>
+{%- if let Some(outcome) = s.outcome %}
+<p class="note" role="status">{{ outcome }}</p>
+{%- endif %}
+<p class="note">{{ s.replaces }}</p>
+{%- if let Some(total) = s.total %}
+<p class="note read">{{ total }}</p>
+{%- endif %}
+<form method="post" action="/agents/{{ s.agent_id }}/prepare/seed" hx-post="/agents/{{ s.agent_id }}/prepare/seed" hx-target="#seed-box" hx-swap="innerHTML">
+<input type="hidden" name="prompt" value="{{ s.prompt_version }}">
+<input type="hidden" name="frame" value="{{ s.frame }}">
+{%- if s.offered %}
+<button type="submit" class="verb">Seed</button>
+{%- else %}
+<button type="submit" class="verb" disabled aria-describedby="state-seed-why">Seed</button><span class="why" id="state-seed-why">{{ s.why }}</span>
+{%- endif %}
+</form>
+</div>

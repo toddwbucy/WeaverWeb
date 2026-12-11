@@ -4,6 +4,7 @@
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
 //! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
 //! conforms: web-the-models-check-is-asked-at-version-5
+//! conforms: web-the-state-is-seeded-at-version-6
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -42,14 +43,14 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 5, and the fall back below it** (Spec 7.4, 8.2): every control
-//! connection opens at version 5. A service that speaks an earlier one
+//! **Version 6, and the fall back below it** (Spec 7.4, 8.2): every control
+//! connection opens at version 6. A service that speaks an earlier one
 //! alone refuses `version_unknown` naming the versions it speaks; admin-con
-//! then opens at the highest of them below 5, and keeps opening at it for
+//! then opens at the highest of them below 6, and keeps opening at it for
 //! as long as the service holds the same `instance`, the start it opened
 //! under. A connection whose `instance` is another is a restarted service,
-//! which may speak 5, so the next opening asks 5 again. At 5 the grants name
-//! sixteen lines, the fifteen and `check-model`; at 4 the fifteen, the
+//! which may speak 6, so the next opening asks 6 again. At 6 and at 5 the
+//! grants name sixteen lines, the fifteen and `check-model`; at 4 the fifteen, the
 //! twelve and `seed`, `read-prompt` and `list-save-points`; at 3 the twelve, the ten and `gate-request` and
 //! `gate-adopt`; at 2 the ten, the eight and `install-loop` and `read-loop`;
 //! at 1 the eight. **An ask a connection's version does not carry is never
@@ -76,6 +77,11 @@
 //! and `restore_named` is a verb ask by `restore` in everything, its save
 //! point checked against the contract's shape before it is sent.
 //!
+//! **The agent's state, seeded** (the contract's section 8.14) is a verb ask
+//! by `seed` in everything, as `install_prompt` is: `seed_state` carrying
+//! the seed's frame, its digest and its rules checked before a byte is
+//! written, as the contract has a connector check them.
+//!
 //! **The model's check at pairing** (the contract's section 8.13) is a verb
 //! ask by `check-model` in everything, `check_model` carrying nothing beside
 //! its principal. Its answer is the root program's object, carried as it
@@ -87,7 +93,7 @@ use crate::link::admin_con::Invoker;
 use crate::link::admin_service::{
     self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND,
     GATE_VERSION, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, Opened, PROMPT_BOUND,
-    PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, VERSION, word,
+    PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, SEED_VERSION, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -282,6 +288,11 @@ enum Sent<'a> {
         principal: &'a Principal,
     },
     CheckModel(&'a Principal),
+    SeedState {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
 }
 
 impl Sent<'_> {
@@ -298,6 +309,7 @@ impl Sent<'_> {
                 Some((PROMPT_VERSION, "no save points by name"))
             }
             Sent::CheckModel(_) => Some((CHECK_VERSION, "no model's check")),
+            Sent::SeedState { .. } => Some((SEED_VERSION, "no state seed")),
         }
     }
 }
@@ -673,6 +685,18 @@ impl ServiceInvoker {
                     principal: principal.clone(),
                 })
                 .await
+            }
+            Sent::SeedState {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::SeedState {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
             }
         };
         if asked.is_err() {
@@ -1148,6 +1172,58 @@ impl ServiceInvoker {
         }
     }
 
+    /// **The agent's state, seeded** (Spec 7.5; the contract's section
+    /// 8.14): `bytes`, the seed's frame whose digest the server named as
+    /// `sha256`, to the service's `seed_state`. Checked first, before a byte
+    /// is written, as a connector checks a seed before it sends: bytes whose
+    /// digest is not `sha256`, or a frame outside its shape and bounds
+    /// (`admin_service::check_seed`), are `not_started` with nothing sent.
+    /// Then it is a verb ask by `seed` in everything. The root program
+    /// judges the frame again; its text goes to the service and to no log
+    /// line.
+    pub async fn seed_state(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "seed";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the seed's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        let entries = match admin_service::check_seed(bytes) {
+            Ok(frame) => frame.entries.len(),
+            Err(why) => {
+                return refuse(format!(
+                    "the seed's frame is refused: {why}; {VERB} was not asked and did not run"
+                ));
+            }
+        };
+        tracing::info!(
+            "{agent}: asking the service seed_state, {} bytes of sha256 {sha256} carrying {entries} entries, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::SeedState {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
     /// **The save points** (Spec 7.4; the contract's section 8.12): the
     /// service's `save_points`, a read as `show` is, answered by `ran`
     /// carrying the root program's object. A drop is `unknown`, since a read
@@ -1423,6 +1499,22 @@ impl Invoker for ServiceInvoker {
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
         ServiceInvoker::check_model(self, agent, principal).await
+    }
+
+    /// **`seed` is stated where the grants' connection opened at version
+    /// 6** (Spec 7.5, the contract's section 8.14), read as `loop` is.
+    fn speaks_seed(&self) -> bool {
+        self.version().is_some_and(|v| v >= SEED_VERSION)
+    }
+
+    async fn seed_state(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::seed_state(self, agent, sha256, bytes, principal).await
     }
 
     async fn install_prompt(

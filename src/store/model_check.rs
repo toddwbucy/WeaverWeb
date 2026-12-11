@@ -235,7 +235,8 @@ pub fn reason_words(word: &str) -> String {
 /// **A mismatch's declared and found values as the pane says them** (the
 /// contract's section 8.13): for the file type, `found` is a GGUF's
 /// `general.file_type` in decimal, a safetensors artifact's distinct
-/// `dtype`s sorted and comma-joined, or `absent`; for the base's digest at a
+/// `dtype`s sorted and comma-joined, or `absent`, digits alone said as
+/// either, since a `dtype` may be digits; for the base's digest at a
 /// digest of the wrong shape, `declared` and `found` are the count of
 /// digests and the count of files. Any other value is said as it came.
 pub fn mismatch_words(check: &str, declared: &str, found: &str) -> (String, String) {
@@ -247,7 +248,10 @@ pub fn mismatch_words(check: &str, declared: &str, found: &str) -> (String, Stri
                 "absent: a GGUF naming no general.file_type, or safetensors headers naming no tensor"
                     .to_owned()
             } else if decimal(found) {
-                format!("{found}, the GGUF's general.file_type")
+                // **Digits alone name no format** (CodeRabbit on #420): a
+                // safetensors `dtype` is 1 to 16 capitals, digits and `_`,
+                // so `1` is a GGUF's file type or a dtype of that name.
+                format!("{found}, a GGUF's general.file_type or a safetensors dtype of that name")
             } else {
                 format!("{found}, the safetensors dtypes")
             },
@@ -533,7 +537,10 @@ mod words_tests {
         );
         assert_eq!(
             mismatch_words("file-type", "bf16", "1"),
-            ("bf16".into(), "1, the GGUF's general.file_type".into())
+            (
+                "bf16".into(),
+                "1, a GGUF's general.file_type or a safetensors dtype of that name".into()
+            )
         );
         assert_eq!(
             mismatch_words("file-type", "bf16", "BF16,F32"),

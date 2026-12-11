@@ -430,7 +430,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
                        "found": "1", "path": "m-00001-of-00002.gguf"}),
             ),
             "model_mismatch",
-            vec!["1, the GGUF's general.file_type"],
+            vec!["1, a GGUF's general.file_type or a safetensors dtype of that name"],
         ),
         (
             Answering::Outcome(

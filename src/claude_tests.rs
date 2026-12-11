@@ -2323,3 +2323,130 @@ async fn memory_reads_claudes_memory_read_only() {
         "{refused:?}"
     );
 }
+
+/// **The prepared state is laid by asks that each stand on their own**
+/// (Spec 6.4; the Planner's answer of 2026-12-11): a laying split over two
+/// asks, each naming every live entry, leaves each entry's file read-only
+/// in the agent's folder's `state/`, the first ask removing nothing the
+/// second lays; a repeat writes nothing; a retired entry's file goes at the
+/// next ask, with any other name there, a link removed and never followed
+/// and a folder left; an ask out of its shape is refused before the folder
+/// is touched.
+///
+/// Perturbations (measured 2026-12-11): keep every file whatever `live`
+/// names, and the retired entry's file stands; remove what the ask does not
+/// carry rather than what `live` does not name, and the second ask removes
+/// the first's files.
+#[tokio::test]
+async fn the_prepared_state_is_laid_by_asks_that_each_name_every_live_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("write", 0, short(), None).await;
+    let (e1, e2, e3) = (
+        "se-0000000000000001",
+        "se-0000000000000002",
+        "se-0000000000000003",
+    );
+    let head = |entry: &str, text: &str| serde_json::json!({"entry": entry, "text": text});
+    let laid = |answer: Answer| match answer {
+        Answer::Laid { written, removed } => (written, removed),
+        other => panic!("not laid: {other:?}"),
+    };
+    let live = [e1, e2, e3];
+    assert_eq!(
+        laid(
+            rig.ask(
+                serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": live,
+                "heads": [head(e1, "one\n"), head(e2, "two\n")]})
+            )
+            .await
+        ),
+        (2, 0)
+    );
+    assert_eq!(
+        laid(
+            rig.ask(
+                serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": live,
+                "heads": [head(e3, "three\n")]})
+            )
+            .await
+        ),
+        (1, 0)
+    );
+    let state = rig.drafts.join(AGENT).join("state");
+    let names = || {
+        let mut names: Vec<_> = std::fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        names(),
+        [e1, e2, e3].map(|e| format!("{e}.json")),
+        "the second ask kept the first's files"
+    );
+    for (entry, text) in [(e1, "one\n"), (e2, "two\n"), (e3, "three\n")] {
+        let at = state.join(format!("{entry}.json"));
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), text);
+        let mode = std::fs::metadata(&at).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o444, "{entry}");
+    }
+    // A repeat writes nothing and removes nothing.
+    assert_eq!(
+        laid(
+            rig.ask(
+                serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": live,
+                "heads": [head(e3, "three\n")]})
+            )
+            .await
+        ),
+        (0, 0)
+    );
+    // E2 retired: its file goes at the next ask, which carries no head, with
+    // a stray name, a staging name and a link; a folder stays.
+    let outside = rig.state.join("outside");
+    std::fs::write(&outside, "kept\n").unwrap();
+    std::fs::write(state.join("notes.txt"), "x").unwrap();
+    std::fs::write(state.join(format!(".{e1}.json.laying.00")), "x").unwrap();
+    std::os::unix::fs::symlink(&outside, state.join("link.json")).unwrap();
+    std::fs::create_dir(state.join("kept")).unwrap();
+    assert_eq!(
+        laid(
+            rig.ask(serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": [e1, e3]}))
+                .await
+        ),
+        (0, 4)
+    );
+    assert_eq!(
+        names(),
+        [
+            "kept".to_owned(),
+            format!("{e1}.json"),
+            format!("{e3}.json"),
+        ]
+    );
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept\n");
+    // Out of its shape: refused, nothing touched.
+    for ask in [
+        serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": [e1, e1]}),
+        serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": ["se-1"]}),
+        serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": [e1],
+            "heads": [head(e3, "three\n")]}),
+        serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": [e1],
+            "heads": [head(e1, "a"), head(e1, "b")]}),
+        serde_json::json!({"ask": "lay_state", "agent": AGENT, "live": [e1],
+            "heads": [head(e1, &"x".repeat(crate::claude::run::STATE_FILE_BOUND + 1))]}),
+    ] {
+        let answer = rig.ask(ask.clone()).await;
+        assert_eq!(refused(&answer), "malformed", "{ask}");
+    }
+    assert_eq!(
+        names(),
+        [
+            "kept".to_owned(),
+            format!("{e1}.json"),
+            format!("{e3}.json"),
+        ]
+    );
+}

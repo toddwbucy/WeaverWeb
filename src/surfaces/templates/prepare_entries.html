@@ -10,12 +10,18 @@
     the value form, typed or pasted, or read from a file by `prepare.js`
     (hidden without script). A save over a moved head draws the difference,
     the head's lines - and the value's +, and Confirm, the same save over
-    the head standing. -#}
+    the head standing.
+    **Claude Code's held changes** (child 4): each, for every reader, with
+    the turn it came from and the difference against the head now; Confirm
+    over that head and Discard for a person whose grant carries seed. -#}
 <div>
 {%- if let Some(outcome) = e.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
 {%- endif %}
 <p class="note read">{{ e.count_said }}</p>
+{%- if let Some((refused, said)) = e.claude_said %}
+<p class="note">{% if *refused %}<span class="status hold">Claude Code</span>{% else %}<span class="status ok">Claude Code</span>{% endif %} {{ said }}</p>
+{%- endif %}
 {%- if e.rows.is_empty() %}
 <p class="note">{{ e.none_declared }}</p>
 {%- endif %}
@@ -45,6 +51,29 @@
       </tbody></table>
       {%- endif %}
     </details>
+    {%- for h in r.held %}
+    <div class="state-diff state-held" role="region" aria-label="A change Claude Code made, held for you">
+      <p class="note"><span class="status hold">held</span> {{ h.said }}</p>
+      <pre class="mono">
+        {%- for l in h.lines %}<span class="{{ l.class }}">{{ l.sign }} {{ l.text }}</span>
+{% endfor -%}
+      </pre>
+      {%- if let Some(cut) = h.cut %}
+      <p class="note read">{{ cut }}</p>
+      {%- endif %}
+      {%- if e.may_write %}
+      <form method="post" action="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-target="#state-entries" hx-swap="innerHTML">
+        <input type="hidden" name="act" value="confirm">
+        <input type="hidden" name="read" value="{{ h.head }}">
+        <button type="submit" class="verb primary">Confirm Claude Code's change</button>
+      </form>
+      <form method="post" action="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-target="#state-entries" hx-swap="innerHTML">
+        <input type="hidden" name="act" value="discard">
+        <button type="submit" class="verb">Discard it</button>
+      </form>
+      {%- endif %}
+    </div>
+    {%- endfor %}
     {%- if e.may_write %}
     {%- if let Some(d) = r.diff %}
     <div class="state-diff" role="region" aria-label="The difference against version {{ d.head }}">

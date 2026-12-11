@@ -32,6 +32,12 @@ use crate::link::dir_at::Dir;
 pub const MESSAGE_BOUND: usize = 64 << 10;
 /// The most context a `send` carries, files and texts together.
 pub const CONTEXT_BOUND: usize = 1 << 20;
+/// The most entries a laying of the prepared state names, a seed's own.
+pub const STATE_ENTRIES: usize = crate::state_value::ENTRIES_MOST;
+/// **The bound of one entry's file of the prepared state**: a value at its
+/// bound, 61,440 bytes, with its entry's key and sentence around it, each
+/// escaped as JSON at worst six bytes a byte (755 bytes, 4,530 escaped).
+pub const STATE_FILE_BOUND: usize = 72 << 10;
 /// A run's wall clock.
 pub const RUN_BOUND: Duration = Duration::from_secs(15 * 60);
 /// How long a run is given to end after `SIGTERM`, before `SIGKILL`.
@@ -476,6 +482,9 @@ pub struct Runner {
     inner: Mutex<Inner>,
     /// Holds a credential write or check, so they never interleave.
     credential: tokio::sync::Mutex<()>,
+    /// Holds a laying of the prepared state, so two never remove each
+    /// other's staging files.
+    laying: Mutex<()>,
 }
 
 /// How a run ended.
@@ -513,6 +522,7 @@ impl Runner {
             store,
             inner: Mutex::new(Inner::default()),
             credential: tokio::sync::Mutex::new(()),
+            laying: Mutex::new(()),
         }
     }
 
@@ -907,6 +917,60 @@ impl Runner {
         if let Some(id) = id {
             let _ = self.stop(&id).await;
         }
+    }
+
+    /// **`lay_state`** (Spec 6.4, Prepare state child 4): the agent's
+    /// prepared state laid in its folder's `state/`, made where missing,
+    /// before a turn's `send`. Refused `busy` while a run is in flight,
+    /// since a run reads the folder; `malformed` where `live` names more
+    /// than [`STATE_ENTRIES`] entries, an identity not an entry's or one
+    /// twice, or where a head names an entry `live` does not, one named
+    /// twice, or a text past [`STATE_FILE_BOUND`].
+    pub fn lay_state(
+        &self,
+        agent: &str,
+        live: &[String],
+        heads: &[crate::claude::asks::StateFile],
+    ) -> Result<Answer, Refusal> {
+        let malformed = |why: &str| Refusal::new("malformed", why.to_owned());
+        let entry_id = |e: &str| {
+            e.len() == 19
+                && e.starts_with("se-")
+                && e[3..]
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> bool {
+            let mut seen = std::collections::BTreeSet::new();
+            ids.into_iter().all(|id| seen.insert(id))
+        }
+        if live.len() > STATE_ENTRIES
+            || !live.iter().all(|e| entry_id(e))
+            || !distinct(live.iter().map(String::as_str))
+        {
+            return Err(malformed(
+                "live names at most 32 entries, each an entry's identity once",
+            ));
+        }
+        if !heads.iter().all(|h| live.contains(&h.entry))
+            || !distinct(heads.iter().map(|h| h.entry.as_str()))
+            || heads.iter().any(|h| h.text.len() > STATE_FILE_BOUND)
+        {
+            return Err(malformed(&format!(
+                "each head names a live entry once, its text at most {STATE_FILE_BOUND} bytes"
+            )));
+        }
+        if self.inner().current.is_some() {
+            return Err(Refusal::new(
+                "busy",
+                "a run is in flight, and reads the agent's folder",
+            ));
+        }
+        let (_, dir) = self.folder_dir(Some(agent), true)?;
+        let dir = dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))?;
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        let (written, removed) = drafts::lay_state(&dir, live, heads)?;
+        Ok(Answer::Laid { written, removed })
     }
 
     /// **`read`**: one file of the drafts folder, or of the agent's

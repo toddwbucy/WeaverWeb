@@ -202,6 +202,34 @@ Weaver Web writes these copies again before each turn, and the tester never read
 it lays its own. Read them whenever you need the exact form of an ask or an answer. Never
 edit them, and never copy them into a draft.
 
+## The prepared state
+
+An agent starts its life with values a person prepared for it: the plan it follows, the
+names it knows, whatever its loop reads from state on its first turn. Weaver Web keeps
+those values, entry by entry and version by version, and a person seeds them into the
+agent from the Prepare page. You may propose values; you never seed.
+
+`state/` in the current folder holds one read-only file per live entry, named by the
+entry's identity, `state/se-....json`. Each is one line of JSON: the entry's `entry`,
+`key`, `sentence` (what the value is for), `shape`, the head's `version` (0 where none is
+saved) and its `value` (`null` where none is). Weaver Web writes the folder again before
+each turn, so it is always the heads as they stand. The note lists the same entries, with
+any change of yours held for the person and what became of your last file.
+
+To change values, write one file, `proposed-state.json`, in the current folder: a JSON
+list of at most 32 items, each exactly `{"entry": "se-...", "read": 3, "value": ...}`,
+where `read` is the version you read from the entry's file (0 where it had none) and the
+value is of the entry's shape. Name each entry once, and nothing else may stand in the
+file, or Weaver Web takes none of it. A value made over the head standing lands as the
+next version, marked as yours. One made over a head that moved since you read it is held:
+the person sees the difference and confirms or discards it, because a value someone else
+saved in the meantime must never be overwritten unseen. A value Weaver Web cannot read, or
+one for an entry that is no longer live, lands nothing, and the note says why next turn.
+
+A wire's test can start its pass with these values in state, as a seeded agent starts:
+`fake_harness.run_pass(<name>.<name>, "a turn's text", state={"<key>": <value>})`, the
+values copied from the files under `state/`.
+
 ## Your surroundings, and why
 
 You run in this agent's folder alone. Each agent has its own folder, so your drafts for

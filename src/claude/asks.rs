@@ -72,6 +72,19 @@ pub enum Ask {
     },
     /// A run ended.
     Stop { run: String },
+    /// **The agent's prepared state laid for a turn** (Spec 6.4, Prepare
+    /// state child 4): `live`, every live entry's identity, and `heads`,
+    /// the files of those that fit under the line bound, each written in
+    /// the agent's folder's `state/` read-only, and every file there whose
+    /// entry `live` does not name removed. Each ask stands on its own, so
+    /// one repeated, or a laying split over several, leaves the same
+    /// folder. The server's own ask, before a turn's `send`.
+    LayState {
+        agent: String,
+        live: Vec<String>,
+        #[serde(default)]
+        heads: Vec<StateFile>,
+    },
     /// The credential replaced, of the kind named.
     CredentialSet { kind: Kind, value: Secret },
     /// The credential checked.
@@ -92,6 +105,7 @@ impl Ask {
             Ask::Missing { .. } => "missing",
             Ask::Memory { .. } => "memory",
             Ask::Stop { .. } => "stop",
+            Ask::LayState { .. } => "lay_state",
             Ask::CredentialSet { .. } => "credential_set",
             Ask::CredentialCheck => "credential_check",
             Ask::CredentialClear => "credential_clear",
@@ -107,6 +121,16 @@ impl Ask {
 pub enum Context {
     File(String),
     Text { name: String, text: String },
+}
+
+/// **One entry's file of the prepared state**: the entry's identity, which
+/// names the file, and its text, the server's own spelling of the entry and
+/// its head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateFile {
+    pub entry: String,
+    pub text: String,
 }
 
 /// A run's state.
@@ -247,6 +271,12 @@ pub enum Answer {
     },
     Missing {
         missing: Vec<Primitive>,
+    },
+    /// **The prepared state laid**: the files written and the files
+    /// removed.
+    Laid {
+        written: u64,
+        removed: u64,
     },
     Credential(Credential),
     /// A draft's test, run: its end, its exit, its time, and the tail of

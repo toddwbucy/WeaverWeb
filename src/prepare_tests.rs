@@ -893,3 +893,639 @@ async fn a_value_that_does_not_fit_is_refused_before_any_record() {
         1
     );
 }
+
+/// karl operated as [`prepared`] makes it, with one turn of Claude Code's
+/// conversation on it ended, asked by ada, an admin, through Claude Code's
+/// surface over a fake service mounted beside the app: the rig, cay's
+/// session and the turn's identity. bea holds `operator`, which carries
+/// `seed`.
+async fn turned() -> Option<(Operated, String, String)> {
+    use crate::claude::client::Client;
+    use crate::claude_code_tests::{Fake, ask, policy};
+    use crate::claude_conversation_tests::{Turns, ended, turn};
+    use crate::surfaces::claude_code::{Seams, routes};
+    let (o, cay_session, _) = prepared().await?;
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let turns = Turns::new();
+    let answering = turns.clone();
+    let claude = Fake::start(move |line| answering.answer(line)).await;
+    let wire_test =
+        Fake::start(|_| serde_json::json!({"missing": {"missing": []}}).to_string()).await;
+    let surface = o.rig.app.clone().merge(crate::surfaces::gate::guard(
+        crate::surfaces::script_policy(routes(Seams {
+            policy: policy(),
+            client: Client::new(claude.socket.clone(), wire_test.socket.clone()),
+        }))
+        .with_state(s.clone()),
+        policy(),
+    ));
+    let (status, _, said) = ask(&surface, &turn(&karl, "one"), &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    ended(&s, 1).await;
+    let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    Some((o, cay_session, turn_id))
+}
+
+/// **The held change's region** of a page or box: from its opening to the
+/// end of its forms, so a check reads the held change's own fields and
+/// never the value form's beside it.
+fn held_region(said: &str) -> &str {
+    let at = said
+        .find("class=\"state-diff state-held\"")
+        .expect("a held change");
+    let region = &said[at..];
+    let end = region.find("Discard it</button>").expect("Discard");
+    &region[..end + "Discard it</button>".len()]
+}
+
+/// The records of held changes: each action, its outcome and its refusal,
+/// oldest first.
+async fn held_records(s: &crate::store::Store) -> Vec<(String, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT action, outcome, refusal FROM audit WHERE target_kind = 'state_held' \
+         ORDER BY at, audit_id",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap()
+}
+
+/// **A change Claude Code made over a head it did not read is held, and
+/// lands only by Confirm** (Spec 6.4): its entry's box says the turn, the
+/// version it read and the head then, and draws the difference against
+/// the head now, for every reader; Confirm and Discard are offered where
+/// the grant carries `seed`. A Confirm over a head moved since answers 409
+/// with the difference drawn again, its first record failed; one over the
+/// head lands the change as the next version, source `claude`, naming its
+/// turn. Discard sets a change aside and nothing lands. A change acted on
+/// already, or of a retired entry, answers 404 with no record; a form not
+/// a held change's answers 400 with none; cay, an observer, is offered no
+/// form and refused with one record.
+///
+/// Perturbations (measured 2026-12-11): draw the difference against the
+/// head Claude Code read rather than the head now, and the moved Confirm's
+/// box still offers `read` 1; resolve a held change without its entry,
+/// and the retired entry's change writes a first record.
+#[tokio::test]
+async fn a_change_claude_code_made_over_another_head_is_held_and_lands_by_confirm() {
+    use crate::store::state::{CONFIRM, DISCARD, FromClaude, Revision, Source, Wrote};
+    use crate::store::state_tests::{from_claude, revise};
+    let Some((o, cay_session, turn_id)) = turned().await else {
+        return;
+    };
+    let s = o.rig.store();
+    let app = &o.rig.app;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (ada, session) = (o.bea.clone(), o.bea_session.clone());
+    let (entry, _) = declare(s, &ada, &karl, "plan", Shape::Object).await;
+    let (_, wrote) = save(
+        s,
+        &ada,
+        &karl,
+        &entry,
+        0,
+        "{\"step\":1}",
+        PersonSource::Typed,
+    )
+    .await;
+    assert_eq!(wrote, Wrote::Done(1));
+    let FromClaude::Held(held) =
+        from_claude(s, &karl, &entry, 0, "{\"step\":2}", &turn_id, &ada).await
+    else {
+        panic!("held")
+    };
+    let page = page_of(karl.as_str());
+    let (status, _, said) = plain(app, "GET", &page, None, &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let at = format!("/agents/{karl}/prepare/held/{held}");
+    let region = held_region(&said);
+    for line in [
+        "<span class=\"status hold\">held</span> Claude Code's turn 1 changed this value over no value, but version 1 stood then, so the change is held for you: it lands only by Confirm. The difference is against version 1, the head now, its lines marked - and the change's +.",
+        "<span class=\"diff-head\">-   \"step\": 1</span>",
+        "<span class=\"diff-yours\">+   \"step\": 2</span>",
+        &format!("<form method=\"post\" action=\"{at}\""),
+        "<input type=\"hidden\" name=\"read\" value=\"1\">",
+        "Confirm Claude Code's change</button>",
+        "Discard it</button>",
+    ] {
+        assert!(region.contains(line), "{line}: {region}");
+    }
+    let (status, _, said) = plain(app, "GET", &page, None, &cay_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Claude Code's turn 1 changed this value"),
+        "{said}"
+    );
+    assert!(!said.contains("Confirm Claude Code's change"), "{said}");
+
+    // **A form not a held change's, or an identity not of its shape**, is
+    // refused before any record.
+    for (uri, body) in [
+        (at.clone(), "act=confirm"),
+        (at.clone(), "act=discard&read=1"),
+        (at.clone(), "act=keep&read=1"),
+        (
+            format!("/agents/{karl}/prepare/held/sh-0123"),
+            "act=discard",
+        ),
+    ] {
+        let (status, _, said) = htmx(app, &uri, body, &session).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {body}: {said}");
+    }
+    assert!(held_records(s).await.is_empty());
+
+    // **A Confirm over a head moved since** answers 409, its box drawing
+    // the difference again against the head now.
+    let (_, wrote) = save(
+        s,
+        &ada,
+        &karl,
+        &entry,
+        1,
+        "{\"step\":3}",
+        PersonSource::Typed,
+    )
+    .await;
+    assert_eq!(wrote, Wrote::Done(2));
+    let (status, _, said) = htmx(app, &at, "act=confirm&read=1", &session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(
+        said.contains("plan's value moved since the box was read: version 2 stands now."),
+        "{said}"
+    );
+    let region = held_region(&said);
+    for line in [
+        "<span class=\"diff-head\">-   \"step\": 3</span>",
+        "<input type=\"hidden\" name=\"read\" value=\"2\">",
+        "The difference is against version 2, the head now",
+    ] {
+        assert!(region.contains(line), "{line}: {region}");
+    }
+    assert_eq!(
+        s.state_draft_head(&entry).await.unwrap().unwrap().version,
+        2
+    );
+
+    let (status, _, said) = htmx(app, &at, "act=confirm&read=2", &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Confirmed Claude Code's change to plan: version 3."),
+        "{said}"
+    );
+    assert!(!said.contains("state-held"), "{said}");
+    let head = s.state_draft_head(&entry).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            head.version,
+            head.value.as_str(),
+            head.source,
+            head.turn_id.as_deref()
+        ),
+        (3, "{\"step\":2}", Source::Claude, Some(turn_id.as_str()))
+    );
+
+    // **A Discard sets a change aside**, and nothing lands; acted on, it
+    // is unknown, with no record.
+    let FromClaude::Held(second) =
+        from_claude(s, &karl, &entry, 1, "{\"step\":4}", &turn_id, &ada).await
+    else {
+        panic!("held")
+    };
+    let at_second = format!("/agents/{karl}/prepare/held/{second}");
+    let (status, _, said) = htmx(app, &at_second, "act=discard", &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(
+        said.contains("Discarded Claude Code's change to plan; nothing landed."),
+        "{said}"
+    );
+    assert!(!said.contains("state-held"), "{said}");
+    assert_eq!(
+        s.state_draft_head(&entry).await.unwrap().unwrap().version,
+        3
+    );
+    let (status, _, _) = htmx(app, &at_second, "act=discard", &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // **cay, an observer, is refused with one record.**
+    let FromClaude::Held(third) =
+        from_claude(s, &karl, &entry, 1, "{\"step\":5}", &turn_id, &ada).await
+    else {
+        panic!("held")
+    };
+    let at_third = format!("/agents/{karl}/prepare/held/{third}");
+    let (status, _, said) = htmx(app, &at_third, "act=discard", &cay_session).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert_eq!(said, NOT_GRANTED);
+
+    // **A retired entry's change is acted on no more**: unknown, no
+    // record.
+    assert_eq!(
+        revise(s, &ada, &karl, &entry, 1, Revision::Retire).await,
+        Wrote::Done(2)
+    );
+    let (status, _, _) = htmx(app, &at_third, "act=confirm&read=3", &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    assert_eq!(
+        held_records(s).await,
+        [
+            (CONFIRM.to_owned(), None, None),
+            (CONFIRM.to_owned(), Some("failed".to_owned()), None),
+            (CONFIRM.to_owned(), None, None),
+            (CONFIRM.to_owned(), Some("ok".to_owned()), None),
+            (DISCARD.to_owned(), None, None),
+            (DISCARD.to_owned(), Some("ok".to_owned()), None),
+            (DISCARD.to_owned(), None, Some(NOT_GRANTED.to_owned())),
+        ]
+    );
+}
+
+/// **The rig whose turns write the state file**: karl operated as
+/// [`prepared`] makes it, Claude Code's surface over a fake weaver-claude
+/// mounted beside the app, each run ending listing `proposed-state.json`
+/// at the size and digest of `listed` and its read answering `body`.
+struct Stating {
+    o: Operated,
+    karl: AgentId,
+    surface: axum::Router,
+    body: std::sync::Arc<std::sync::Mutex<(String, String)>>,
+    turns: usize,
+    fake: crate::claude_conversation_tests::Turns,
+    _claude: crate::claude_code_tests::Fake,
+    _wire_test: crate::claude_code_tests::Fake,
+}
+
+async fn stating() -> Option<Stating> {
+    use crate::claude::client::Client;
+    use crate::claude_code_tests::{Fake, policy};
+    use crate::claude_conversation_tests::Turns;
+    use crate::store::state_proposal::PROPOSED_STATE_FILE;
+    use crate::surfaces::claude_code::{Seams, routes};
+    use base64::Engine as _;
+    use serde_json::json;
+    let (o, _, _) = prepared().await?;
+    let s = o.rig.store().clone();
+    let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec![PROPOSED_STATE_FILE];
+    let fake = turns.clone();
+    let body = std::sync::Arc::new(std::sync::Mutex::new((String::new(), String::new())));
+    let held = body.clone();
+    let claude = Fake::start(move |line| {
+        let asked: serde_json::Value = serde_json::from_str(line).unwrap();
+        let (listed, read) = held.lock().unwrap().clone();
+        if asked["ask"] == "read" {
+            assert_eq!(asked["path"], PROPOSED_STATE_FILE);
+            return json!({"file": {
+                "path": PROPOSED_STATE_FILE,
+                "size": read.len(),
+                "bytes": base64::engine::general_purpose::STANDARD.encode(read.as_bytes()),
+            }})
+            .to_string();
+        }
+        let answered = turns.answer(line);
+        if asked["ask"] != "run" {
+            return answered;
+        }
+        let mut answer: serde_json::Value = serde_json::from_str(&answered).unwrap();
+        if let Some(files) = answer["run"]["files"].as_array_mut() {
+            for f in files.iter_mut() {
+                f["size"] = json!(listed.len());
+                f["sha256"] = json!(crate::store::loop_text::digest(&listed));
+            }
+        }
+        answer.to_string()
+    })
+    .await;
+    let wire_test = Fake::start(|_| json!({"missing": {"missing": []}}).to_string()).await;
+    let surface = o.rig.app.clone().merge(crate::surfaces::gate::guard(
+        crate::surfaces::script_policy(routes(Seams {
+            policy: policy(),
+            client: Client::new(claude.socket.clone(), wire_test.socket.clone()),
+        }))
+        .with_state(s),
+        policy(),
+    ));
+    let karl = o.karl.parse().unwrap();
+    Some(Stating {
+        o,
+        karl,
+        surface,
+        body,
+        turns: 0,
+        fake,
+        _claude: claude,
+        _wire_test: wire_test,
+    })
+}
+
+impl Stating {
+    /// One turn whose run wrote `body`, listed as `listed`, waited until it
+    /// ended.
+    async fn turn(&mut self, listed: &str, body: &str) {
+        use crate::claude_code_tests::ask;
+        use crate::claude_conversation_tests::{ended, turn};
+        *self.body.lock().unwrap() = (listed.to_owned(), body.to_owned());
+        let (status, _, said) = ask(
+            &self.surface,
+            &turn(&self.karl, "write"),
+            &self.o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        self.turns += 1;
+        ended(self.o.rig.store(), self.turns as i64).await;
+    }
+}
+
+/// **Claude Code's state file is read back at its turn's end** (Spec 6.4,
+/// migration `0069`): an item made over its head lands as the next
+/// version, source `claude`, naming its turn; one made over another head
+/// is held; a value the grammar refuses, an entry not live and a value not
+/// of its entry's shape each land nothing, and the turn keeps a sentence
+/// naming each, which the page says; a file not of its shape, and one read
+/// otherwise than the run listed it, are refused whole and said so.
+///
+/// Perturbations (measured 2026-12-11): land every item whatever head it
+/// was made over, and turn 3's item lands as version 3 rather than held;
+/// take a file read otherwise than listed, and turn 4's item lands.
+#[tokio::test]
+async fn claude_codes_state_file_lands_holds_and_says_what_landed_nothing() {
+    use crate::state_value::NOT_AN_INTEGER;
+    use crate::store::state::Source;
+    use crate::store::state_proposal::{ALL_LANDED, Outcome};
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let (count, _) = declare(&s, &bea, &karl, "count", Shape::Number).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\":1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    let nobody = "se-00000000000000aa";
+    let first = format!(
+        r#"[{{"entry":"{plan}","read":1,"value":{{"x":2, "y":[1]}}}},
+            {{"entry":"{name}","read":0,"value":"Karl"}},
+            {{"entry":"{count}","read":0,"value":"three"}},
+            {{"entry":"{nobody}","read":0,"value":1}},
+            {{"entry":"{count}x","read":0,"value":1}}]"#
+    );
+    // The fifth item names no entry's identity, which refuses the whole.
+    st.turn(&first, &first).await;
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!((said.turn_sequence, said.outcome), (1, Outcome::Refused));
+    assert!(
+        said.said
+            .ends_with("item 5 names no entry's identity or a version under 0.")
+    );
+    assert_eq!(s.state_draft_head(&plan).await.unwrap().unwrap().version, 1);
+
+    // An entry named twice refuses the whole too, so the last item names
+    // another entry: the grammar's refusal is checked on a file of the
+    // shape.
+    let (other, _) = declare(&s, &bea, &karl, "other", Shape::Number).await;
+    let second = format!(
+        r#"[{{"entry":"{plan}","read":1,"value":{{"x":2, "y":[1]}}}},
+            {{"entry":"{name}","read":0,"value":"Karl"}},
+            {{"entry":"{count}","read":0,"value":"three"}},
+            {{"entry":"{nobody}","read":0,"value":1}},
+            {{"entry":"{other}","read":0,"value":1.5}}]"#
+    );
+    st.turn(&second, &second).await;
+    let head = s.state_draft_head(&plan).await.unwrap().unwrap();
+    let turn_2: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn WHERE sequence = 2")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            head.version,
+            head.value.as_str(),
+            head.source,
+            head.turn_id.as_deref()
+        ),
+        (
+            2,
+            "{\"x\":2,\"y\":[1]}",
+            Source::Claude,
+            Some(turn_2.as_str())
+        )
+    );
+    assert_eq!(head.person_id, st.o.ada);
+    assert_eq!(
+        s.state_draft_head(&name).await.unwrap().unwrap().value,
+        "\"Karl\""
+    );
+    assert_eq!(s.state_draft_head(&count).await.unwrap(), None);
+    assert_eq!(s.state_draft_head(&other).await.unwrap(), None);
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!((said.turn_sequence, said.outcome), (2, Outcome::Read));
+    assert_eq!(
+        said.said,
+        format!(
+            "Item 3 ({count}) landed nothing: its value is not of the entry's declared shape. \
+             Item 4 ({nobody}) landed nothing: no live entry of this agent has that identity. \
+             Item 5 ({other}) landed nothing: {NOT_AN_INTEGER}"
+        )
+    );
+    let (status, _, page) = plain(
+        &st.o.rig.app,
+        "GET",
+        &page_of(karl.as_str()),
+        None,
+        &st.o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!(
+            "<span class=\"status hold\">Claude Code</span> Claude Code's state file of turn 2 was read, and some of it landed nothing: Item 3 ({count})"
+        )),
+        "{page}"
+    );
+
+    // **Made over a head it did not read**, an item is held.
+    let third = format!(r#"[{{"entry":"{plan}","read":1,"value":{{"x":9}}}}]"#);
+    st.turn(&third, &third).await;
+    assert_eq!(s.state_draft_head(&plan).await.unwrap().unwrap().version, 2);
+    let held = s.state_held_open(&karl).await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(
+        (
+            held[0].entry_id.as_str(),
+            held[0].base,
+            held[0].head_then,
+            held[0].value.as_str()
+        ),
+        (plan.as_str(), 1, 2, "{\"x\":9}")
+    );
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!(
+        (said.outcome, said.said.as_str()),
+        (Outcome::Landed, ALL_LANDED)
+    );
+
+    // **A file read otherwise than its run listed it** is refused whole.
+    let fourth = format!(r#"[{{"entry":"{name}","read":1,"value":"Kay"}}]"#);
+    st.turn("[]", &fourth).await;
+    assert_eq!(s.state_draft_head(&name).await.unwrap().unwrap().version, 1);
+    let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+    assert_eq!(
+        (said.turn_sequence, said.outcome, said.said.as_str()),
+        (
+            4,
+            Outcome::Refused,
+            "proposed-state.json changed after the run listed it, so none of it was taken."
+        )
+    );
+    let (_, _, page) = plain(
+        &st.o.rig.app,
+        "GET",
+        &page_of(karl.as_str()),
+        None,
+        &st.o.bea_session,
+    )
+    .await;
+    assert!(
+        page.contains("Claude Code's state file of turn 4 was refused: proposed-state.json changed after the run listed it"),
+        "{page}"
+    );
+}
+
+/// **A turn's agent's prepared state is laid before its send** (Spec 6.4;
+/// the Planner's answer of 2026-12-11): the laying names every live entry,
+/// in the order first declared, and carries each one's file, its head's
+/// value as spelled or none; a retired entry is named nowhere, so the
+/// service removes its file; a laying refused refuses the turn, which is
+/// not sent.
+///
+/// Perturbation (measured 2026-12-11): send the turn whatever the laying
+/// answered, and the refused laying's turn is sent.
+#[tokio::test]
+async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send() {
+    use crate::claude::laying::file_text;
+    use crate::claude_code_tests::ask;
+    use crate::claude_conversation_tests::turn;
+    use crate::store::state::Revision;
+    use crate::store::state_tests::revise;
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let (notes, _) = declare(&s, &bea, &karl, "notes", Shape::Text).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\": 1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    assert_eq!(
+        revise(&s, &bea, &karl, &notes, 1, Revision::Retire).await,
+        crate::store::state::Wrote::Done(2)
+    );
+    st.turn("[]", "[]").await;
+    let laid = st.fake.laid.lock().unwrap().clone();
+    assert_eq!(laid.len(), 1, "{laid:?}");
+    assert_eq!(laid[0]["agent"], karl.to_string());
+    assert_eq!(laid[0]["live"], serde_json::json!([plan, name]));
+    let entries = s.state_entries(&karl).await.unwrap();
+    let text = |n: usize| laid[0]["heads"][n]["text"].as_str().unwrap().to_owned();
+    assert_eq!(laid[0]["heads"][0]["entry"], plan);
+    assert_eq!(
+        text(0),
+        file_text(
+            &plan,
+            "plan",
+            &entries[0].sentence,
+            "object",
+            1,
+            Some("{\"x\":1}")
+        )
+    );
+    assert_eq!(laid[0]["heads"][1]["entry"], name);
+    assert!(
+        text(1).ends_with("\"version\":0,\"value\":null}\n"),
+        "{}",
+        text(1)
+    );
+
+    *st.fake.refuse_lay.lock().unwrap() = true;
+    let (status, _, said) = ask(&st.surface, &turn(&karl, "again"), &st.o.ada_session).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{said}");
+    assert!(
+        said.contains("prepared state was not laid") && said.contains("not sent"),
+        "{said}"
+    );
+    assert_eq!(st.fake.laid.lock().unwrap().len(), 2);
+    let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(turns, 1, "the refused laying's turn was not sent");
+}
+
+/// **The turn's note carries the prepared state** (Spec 6.4, 2.16): each
+/// live entry by its key, identity, shape, head version and file, the
+/// change held for the person, and what became of the last state file,
+/// written before the loop's line so the tail's cut reaches it late, and
+/// no value in it.
+///
+/// Perturbation (measured 2026-12-11): write the prepared state after the
+/// selection's line, at the note's tail, and it stands after the loop's.
+#[tokio::test]
+async fn the_turns_note_carries_the_prepared_state_early_and_no_value() {
+    use crate::surfaces::claude_context::{AGENT_TEXT, NO_LOOP, PREPARED_SAID};
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\": 1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    let over = format!(r#"[{{"entry":"{plan}","read":0,"value":{{"x":2}}}}]"#);
+    st.turn(&over, &over).await;
+    st.turn("[]", "[]").await;
+    let sends: Vec<serde_json::Value> = st
+        ._claude
+        .seen()
+        .iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|ask| ask["ask"] == "send")
+        .collect();
+    assert_eq!(sends.len(), 2);
+    let note = sends[1]["context"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["text"]["name"] == AGENT_TEXT)
+        .and_then(|c| c["text"]["text"].as_str())
+        .expect("the agent's note")
+        .to_owned();
+    for line in [
+        format!("- \"plan\" ({plan}): object, version 1, state/{plan}.json."),
+        format!("- \"name\" ({name}): text, no value saved, state/{name}.json."),
+        "Held for the person: your change to \"plan\" from turn 1, made over no value while version 1 stood; it lands only by the person's Confirm.".to_owned(),
+        "Claude Code's state file of turn 1 was read: ".to_owned(),
+    ] {
+        assert!(note.contains(&line), "{line} in {note}");
+    }
+    let lead = note.find(PREPARED_SAID).expect("the lead");
+    assert!(
+        lead < note.find(NO_LOOP).expect("the loop's line"),
+        "{note}"
+    );
+    assert!(!note.contains("\"x\""), "no value in the note: {note}");
+}

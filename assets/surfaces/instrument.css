@@ -873,3 +873,6 @@ input[type=file] { font: var(--type-control); }
 .state-diff { border: 1px solid var(--hold); background: var(--hold-soft); padding: var(--space-2); }
 .state-diff .diff-head { background: var(--fail-soft); color: var(--fail-word); }
 .state-diff .diff-yours { background: var(--ok-soft); color: var(--ok-word); }
+/* A change Claude Code made over a head it did not read, held for the person (child 4). */
+.state-held { margin-top: var(--space-2); }
+.state-held form { display: inline-block; margin: var(--space-2) var(--space-2) 0 0; }

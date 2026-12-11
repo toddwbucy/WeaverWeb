@@ -36,6 +36,7 @@ pub mod credential;
 pub mod drafts;
 pub mod fixtures;
 pub mod follow;
+pub mod laying;
 pub mod provenance;
 pub mod run;
 pub mod service;

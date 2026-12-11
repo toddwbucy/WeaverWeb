@@ -142,6 +142,8 @@ pub struct Held {
     pub sha256: String,
     pub bytes: i32,
     pub turn_id: String,
+    /// The turn's place in its conversation, from 1, as its box names it.
+    pub turn_sequence: i32,
     pub made_at: DateTime<Utc>,
 }
 
@@ -386,7 +388,8 @@ impl Store {
     pub async fn state_held_open(&self, agent: &AgentId) -> anyhow::Result<Vec<Held>> {
         let rows = sqlx::query(
             "SELECT h.held_id, h.entry_id, h.base, h.head_then, h.value, h.sha256, h.bytes, \
-             h.turn_id, h.made_at FROM state_held h WHERE h.agent_id = $1 \
+             h.turn_id, t.sequence AS turn_sequence, h.made_at FROM state_held h \
+             JOIN claude_turn t ON t.turn_id = h.turn_id WHERE h.agent_id = $1 \
              AND NOT EXISTS (SELECT 1 FROM state_held_act a WHERE a.held_id = h.held_id) \
              ORDER BY h.made_at, h.held_id",
         )
@@ -404,6 +407,7 @@ impl Store {
                 sha256: row.get("sha256"),
                 bytes: row.get("bytes"),
                 turn_id: row.get("turn_id"),
+                turn_sequence: row.get("turn_sequence"),
                 made_at: row.get("made_at"),
             })
             .collect())

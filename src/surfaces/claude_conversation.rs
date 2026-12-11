@@ -1107,16 +1107,33 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
     };
     let mode = view.mode;
     let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
+    // **The board says the turn's proposal at its end** (CodeRabbit on
+    // #411): the box's last re-read, the one that carries no trigger, of a
+    // turn that wrote a proposal file fires `proposal-said`, and the board's
+    // script redraws the drawing and the proposal's bars from the page.
+    let proposal_said = !posted && !turn_box.polls && turn_box.proposal.is_some();
     turn_box.clears_empty = posted && first;
     if let Some(before) = before {
         turn_box.begins_session = true;
         turn_box.session_began = session_began(before, mode);
     }
     match turn_box.render() {
+        Ok(html) if proposal_said => (
+            [(
+                axum::http::HeaderName::from_static("hx-trigger"),
+                axum::http::HeaderValue::from_static(PROPOSAL_SAID_EVENT),
+            )],
+            Html(html),
+        )
+            .into_response(),
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }
 }
+
+/// The event a turn's box fires at its last re-read where the turn wrote a
+/// proposal file, which the board's script redraws at (`board.js`).
+pub const PROPOSAL_SAID_EVENT: &str = "proposal-said";
 
 /// **The composer's form**: the message, the drafts folder's files to read
 /// with it, and the selection's tie, as the strip's send carries them.

@@ -391,6 +391,12 @@ if (svg) {
     say,
   });
 
+  // **A turn that wrote a proposal file has the board redrawn at its end**
+  // (CodeRabbit on #411): its box's last re-read answers with the
+  // `proposal-said` event, and the redraw takes the drawing and the
+  // proposal's bars from the page, so neither says an older proposal.
+  document.body.addEventListener("proposal-said", () => redraw());
+
   // An object on the board, or its row in the objects table. A drag's
   // release is no click; a click from the keyboard (`detail` 0) always is.
   // A click another handler took, or one with a modifier or another button,

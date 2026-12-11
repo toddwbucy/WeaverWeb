@@ -165,6 +165,12 @@ export const readerOf = ({ svg, view, home, draw, light, standAt, shiftOf, busy,
       // drawing, else the view, unless the focus has gone elsewhere.
       const had = document.activeElement && svg.contains(document.activeElement) ? keyOf(document.activeElement) : null;
       svg.replaceChildren(...[...fresh.childNodes].map((n) => document.importNode(n, true)));
+      // **The proposal's bars come with the drawing** (CodeRabbit on
+      // #411), so a refusal said beside the board goes once a later
+      // proposal is kept, and the standing proposal's bar comes.
+      const freshBars = page.querySelector("#proposal-bars");
+      const bars = document.getElementById("proposal-bars");
+      if (freshBars && bars) bars.replaceWith(document.importNode(freshBars, true));
       const size = fresh.viewBox.baseVal;
       home.x = size.x;
       home.y = size.y;

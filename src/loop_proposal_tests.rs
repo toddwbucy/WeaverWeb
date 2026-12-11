@@ -855,6 +855,21 @@ async fn box_of(p: &Proposing, sequence: i32) -> String {
     decoded(&answer)
 }
 
+/// The `HX-Trigger` the turn's box answers with, read as its last re-read.
+async fn box_trigger(p: &Proposing, sequence: i32) -> Option<String> {
+    let turn: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn WHERE sequence = $1")
+        .bind(sequence)
+        .fetch_one(&p.o.rig.store().pool)
+        .await
+        .unwrap();
+    let uri = format!("/agents/{}/claude/turns/{turn}", p.o.karl);
+    let (status, headers, answer) = send_as(&p.surface, "GET", &uri, None, &p.o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    headers
+        .get("hx-trigger")
+        .map(|v| v.to_str().unwrap().to_owned())
+}
+
 /// The sends weaver-claude was asked, in order, as JSON.
 fn sends(p: &Proposing) -> Vec<serde_json::Value> {
     p._claude
@@ -885,12 +900,19 @@ fn facts_of(send: &serde_json::Value) -> String {
 /// turn's box says "proposal refused" with it; the second turn's send
 /// carries it in the agent's facts. The second turn's file is kept, so the
 /// board no longer says the refusal, its box says "proposed", and the third
-/// send's facts name the proposal standing.
+/// send's facts name the proposal standing. **Both bars stand in one
+/// container the board's redraw takes**, and the box of a turn that wrote
+/// a file answers its last re-read with the event the board redraws at
+/// (CodeRabbit on #411; a turn that wrote none never, in
+/// `claude_column_tests`).
 ///
 /// Perturbations (measured 2026-12-10): keep no row for a refused file, and
 /// no refusal is read; leave the refusal out of the note, and the
 /// second send's facts hold none; read the latest refusal whatever was kept
-/// later, and the page still says it after turn 2.
+/// later, and the page still says it after turn 2. Measured 2026-12-11:
+/// fire no event at a proposing turn's end, and turn 1's box answers none;
+/// set the bars in a container without its identity, and the page holds
+/// none; listen for no event in `board.js`, and its line is missing.
 #[tokio::test]
 async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code() {
     use crate::surfaces::loop_grid::refused_said;
@@ -909,6 +931,18 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
     assert_eq!((refused.turn, refused.said.as_str()), (1, why));
     let page = p.page(&p.o.bea_session).await;
     assert!(page.contains("id=\"proposal-refused\""), "{page}");
+    let bars = &page[page
+        .find("<div id=\"proposal-bars\">")
+        .expect("the bars' container")..];
+    assert!(
+        bars[..bars.find("</section>").unwrap()].contains("id=\"proposal-refused\""),
+        "{bars}"
+    );
+    use crate::surfaces::claude_conversation::PROPOSAL_SAID_EVENT;
+    assert_eq!(
+        box_trigger(&p, 1).await.as_deref(),
+        Some(PROPOSAL_SAID_EVENT)
+    );
     assert!(
         page.contains(&format!(
             "<span class=\"status fail\">refused</span> <span class=\"proposal-said\">{}</span>",
@@ -949,7 +983,25 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
         )),
         "{second}"
     );
+    assert_eq!(
+        box_trigger(&p, 2).await.as_deref(),
+        Some(PROPOSAL_SAID_EVENT)
+    );
     p.turn("Thanks.", 3).await;
+    let board = include_str!("../assets/surfaces/board.js");
+    assert!(
+        board.contains(&format!(
+            "document.body.addEventListener(\"{PROPOSAL_SAID_EVENT}\", () => redraw());"
+        )),
+        "the board redraws at the event"
+    );
+    let reading = include_str!("../assets/surfaces/board/reading.js");
+    assert!(
+        reading.contains(
+            "if (freshBars && bars) bars.replaceWith(document.importNode(freshBars, true));"
+        ),
+        "the redraw takes the bars"
+    );
     let sent = sends(&p);
     assert!(
         facts_of(&sent[2])

@@ -1085,7 +1085,13 @@ async fn turn_box(
 /// The turn's box as the person reads it, or 404 where it is not theirs to
 /// read; `posted` where it answers the turn's post, so the conversation's
 /// first turn clears the column's empty line.
-async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted: bool) -> Response {
+pub(crate) async fn drawn(
+    store: &Store,
+    person: &str,
+    agent: &AgentId,
+    turn: &str,
+    posted: bool,
+) -> Response {
     let (view, writes) = match (
         store.claude_turn_view(person, agent, turn).await,
         store.is_admin(person).await,
@@ -1108,10 +1114,12 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
     let mode = view.mode;
     let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
     // **The board says the turn's proposal at its end** (CodeRabbit on
-    // #411): the box's last re-read, the one that carries no trigger, of a
+    // #411): the box's last answer, the one that carries no trigger, of a
     // turn that wrote a proposal file fires `proposal-said`, and the board's
-    // script redraws the drawing and the proposal's bars from the page.
-    let proposal_said = !posted && !turn_box.polls && turn_box.proposal.is_some();
+    // script redraws the drawing and the proposal's bars from the page. The
+    // turn's post answers it too where the turn ended before the post read
+    // it, since no re-read follows that box.
+    let proposal_said = !turn_box.polls && turn_box.proposal.is_some();
     turn_box.clears_empty = posted && first;
     if let Some(before) = before {
         turn_box.begins_session = true;
@@ -1131,7 +1139,34 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
     }
 }
 
-/// The event a turn's box fires at its last re-read where the turn wrote a
+/// **A posted turn's box with the composer's field emptied**, out of band,
+/// keeping the box's `HX-Trigger`, so a turn that ended before its post
+/// read it still has the board redrawn (CodeRabbit on #411).
+pub(crate) async fn with_composer(answer: Response) -> Response {
+    let trigger = answer
+        .headers()
+        .get(axum::http::HeaderName::from_static("hx-trigger"))
+        .cloned();
+    match axum::body::to_bytes(answer.into_body(), usize::MAX).await {
+        Ok(html) => {
+            let mut answer = Html(format!(
+                "{}{}",
+                String::from_utf8_lossy(&html),
+                Composer::field(true)
+            ))
+            .into_response();
+            if let Some(trigger) = trigger {
+                answer
+                    .headers_mut()
+                    .insert(axum::http::HeaderName::from_static("hx-trigger"), trigger);
+            }
+            answer
+        }
+        Err(e) => sent_not_drawn(anyhow::Error::from(e)),
+    }
+}
+
+/// The event a turn's box fires at its last answer where the turn wrote a
 /// proposal file, which the board's script redraws at (`board.js`).
 pub const PROPOSAL_SAID_EVENT: &str = "proposal-said";
 
@@ -1232,16 +1267,7 @@ async fn post_turn(
                                         answer.status()
                                     ));
                                 }
-                                // The composer's field emptied, out of band.
-                                match axum::body::to_bytes(answer.into_body(), usize::MAX).await {
-                                    Ok(html) => Html(format!(
-                                        "{}{}",
-                                        String::from_utf8_lossy(&html),
-                                        Composer::field(true)
-                                    ))
-                                    .into_response(),
-                                    Err(e) => sent_not_drawn(anyhow::Error::from(e)),
-                                }
+                                with_composer(answer).await
                             }
                             // **A sent turn not drawn is said to be sent**,
                             // the composer emptied, never "not sent".

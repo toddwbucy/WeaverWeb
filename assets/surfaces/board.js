@@ -371,7 +371,10 @@ if (svg) {
     light,
     standAt,
     shiftOf,
-    busy: () => moving || wiring || pending(),
+    // **A redraw waits for a placing or a keyboard wire too** (CodeRabbit
+    // on #411): one landing then would take the placing's cursor or the
+    // wire's marked end off the board while the keys still act on them.
+    busy: () => moving || wiring || pending() || placing !== null || connecting !== null,
     hold: () => {
       waiting = true;
     },
@@ -395,7 +398,7 @@ if (svg) {
   // (CodeRabbit on #411): its box's last re-read answers with the
   // `proposal-said` event, and the redraw takes the drawing and the
   // proposal's bars from the page, so neither says an older proposal.
-  document.body.addEventListener("proposal-said", () => redraw());
+  document.body.addEventListener("proposal-said", () => redraw(true));
 
   // An object on the board, or its row in the objects table. A drag's
   // release is no click; a click from the keyboard (`detail` 0) always is.
@@ -556,6 +559,11 @@ if (svg) {
     placing = null;
     connecting = null;
     for (const was of svg.querySelectorAll(".wire-target")) was.classList.remove("wire-target");
+    // **A redraw held for the placing or the wire** runs now that it ends.
+    if (waiting) {
+      waiting = false;
+      redraw();
+    }
   };
 
   // **The selected step**, the selection's or the focused one's.

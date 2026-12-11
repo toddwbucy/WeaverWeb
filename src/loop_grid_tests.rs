@@ -1059,12 +1059,12 @@ async fn the_board_scripts_one_write_is_a_move() {
         // Its second pass: only the latest redraw lands, and only the
         // move's own request's errors say it was not kept.
         "if (mine !== drawn) return;",
-        "if (mine === drawn) window.location.reload();",
+        "if (mine === drawn && owed) window.location.reload();",
         "if (event.target !== document.body || !info || info.requestPath !== placeHref) return;",
         // The redraw's wait (`board/reading.js`), and what it waits for
         // (`board.js`).
-        "      if (busy()) {\n        hold();\n        return;\n      }",
-        "busy: () => moving || wiring || pending(),",
+        "      if (busy()) {\n        heldQuiet = !owed;\n        hold();\n        return;\n      }",
+        "busy: () => moving || wiring || pending() || placing !== null || connecting !== null,",
         "    hold: () => {\n      waiting = true;\n    },",
         "if (again) redraw();",
         // Its third pass: moves are sent one at a time, each after the

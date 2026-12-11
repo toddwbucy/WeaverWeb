@@ -912,7 +912,11 @@ fn facts_of(send: &serde_json::Value) -> String {
 /// later, and the page still says it after turn 2. Measured 2026-12-11:
 /// fire no event at a proposing turn's end, and turn 1's box answers none;
 /// set the bars in a container without its identity, and the page holds
-/// none; listen for no event in `board.js`, and its line is missing.
+/// none; listen for no event in `board.js`, and its line is missing;
+/// suppress the event on a post's answer, or drop the header in the
+/// composer's rebuild, and a turn ended before its post read it answers
+/// none; leave a placing out of the redraw's wait, or reload at a quiet
+/// redraw's failure, and its pinned line is missing.
 #[tokio::test]
 async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code() {
     use crate::surfaces::loop_grid::refused_said;
@@ -943,6 +947,25 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
         box_trigger(&p, 1).await.as_deref(),
         Some(PROPOSAL_SAID_EVENT)
     );
+    // **A turn that ended before its post read it** answers the post with
+    // the event too, kept through the composer's out-of-band field
+    // (CodeRabbit on #411): the post's own path, on the ended turn.
+    {
+        use crate::surfaces::claude_conversation::{drawn, with_composer};
+        let turn: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn WHERE sequence = 1")
+            .fetch_one(&p.o.rig.store().pool)
+            .await
+            .unwrap();
+        let posted =
+            with_composer(drawn(p.o.rig.store(), &p.o.bea, &p.karl, &turn, true).await).await;
+        assert_eq!(
+            posted
+                .headers()
+                .get("hx-trigger")
+                .map(|v| v.to_str().unwrap()),
+            Some(PROPOSAL_SAID_EVENT)
+        );
+    }
     assert!(
         page.contains(&format!(
             "<span class=\"status fail\">refused</span> <span class=\"proposal-said\">{}</span>",
@@ -991,17 +1014,33 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
     let board = include_str!("../assets/surfaces/board.js");
     assert!(
         board.contains(&format!(
-            "document.body.addEventListener(\"{PROPOSAL_SAID_EVENT}\", () => redraw());"
+            "document.body.addEventListener(\"{PROPOSAL_SAID_EVENT}\", () => redraw(true));"
         )),
         "the board redraws at the event"
     );
     let reading = include_str!("../assets/surfaces/board/reading.js");
-    assert!(
-        reading.contains(
-            "if (freshBars && bars) bars.replaceWith(document.importNode(freshBars, true));"
-        ),
-        "the redraw takes the bars"
-    );
+    for line in [
+        // The redraw takes the bars where they changed, and keeps them
+        // where they did not.
+        "if (freshBars && bars && freshBars.innerHTML !== bars.innerHTML) {\n        bars.replaceWith(document.importNode(freshBars, true));",
+        // A quiet redraw reloads nothing; one the person's act asked is
+        // owed until one lands; a held one keeps its quietness.
+        "if (mine === drawn && owed) window.location.reload();",
+        "    if (!quiet) owed = true;",
+        "      owed = false;\n    } catch {",
+        "        heldQuiet = !owed;\n        hold();",
+        "      quiet = heldQuiet === true;\n      heldQuiet = null;",
+    ] {
+        assert!(reading.contains(line), "{line}");
+    }
+    for line in [
+        // The redraw waits for a placing and a keyboard wire, and runs
+        // when either ends.
+        "busy: () => moving || wiring || pending() || placing !== null || connecting !== null,",
+        "    // **A redraw held for the placing or the wire** runs now that it ends.\n    if (waiting) {\n      waiting = false;\n      redraw();\n    }",
+    ] {
+        assert!(board.contains(line), "{line}");
+    }
     let sent = sends(&p);
     assert!(
         facts_of(&sent[2])

@@ -524,7 +524,7 @@ struct GridPage {
     proposal: Option<ProposalView>,
     /// **Claude Code's latest proposal refused**, in words (the operator's
     /// walk of 2026-12-10, item 8), none where a later one was kept.
-    proposal_refused: Option<String>,
+    proposal_refused: Option<RefusedBar>,
     symbols: &'static [(&'static str, &'static str)],
     asks: String,
     /// **The platform parts' links on the board** (Todd's walk of
@@ -594,6 +594,32 @@ pub fn refused_said(refused: &crate::store::loop_proposal::RefusedProposal) -> S
         "Claude Code's proposal of turn {} {what}, so none of it is drawn: {}",
         refused.turn, refused.said
     )
+}
+
+/// **Claude Code's refused proposal as the board draws it**: the badge's
+/// word and hue and the sentence. A file that was not read back is marked
+/// "not read" in the hold hue, since nothing of it was judged; a file read
+/// and refused is marked "refused" in the fail hue (CodeRabbit on #411,
+/// round 2).
+struct RefusedBar {
+    badge: &'static str,
+    hue: &'static str,
+    said: String,
+}
+
+impl RefusedBar {
+    fn of(refused: &crate::store::loop_proposal::RefusedProposal) -> Self {
+        let (badge, hue) = if crate::store::loop_proposal::not_read_back(&refused.said) {
+            ("not read", "hold")
+        } else {
+            ("refused", "fail")
+        };
+        RefusedBar {
+            badge,
+            hue,
+            said: refused_said(refused),
+        }
+    }
 }
 
 /// **Claude Code's proposal in words, beside the board** (child 7): whose
@@ -1181,7 +1207,7 @@ pub(crate) async fn page(
         .proposal
         .as_ref()
         .map(|s| ProposalView::of(s, &page_href, operator));
-    let proposal_refused = drawing.refused.as_ref().map(refused_said);
+    let proposal_refused = drawing.refused.as_ref().map(RefusedBar::of);
     // **What Weaver Web knows of what is laid** (the Planner's note of
     // 2026-12-08): with no install record of its own, a loop saved here
     // or none, the frame says so, and never that the agent runs nothing.

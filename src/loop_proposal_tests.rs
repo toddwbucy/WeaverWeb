@@ -236,7 +236,7 @@ async fn a_proposal_file_not_of_its_shape_is_kept_as_nothing() {
 /// Perturbation: skip the turn's end on an answer that is not a file, and
 /// the turn does not end; keep a proposal on it, and one is kept; say every
 /// refusal alike (measured 2026-12-10), and the box says "proposal
-/// refused".
+/// refused"; badge every refusal alike, and the board marks it "refused".
 #[tokio::test]
 async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
     use crate::store::loop_proposal::NOT_READ_BACK;
@@ -259,7 +259,13 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
         )
     );
     let page = p.page(&p.o.bea_session).await;
-    assert!(page.contains(&bar), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<span class=\"status hold\">not read</span> <span class=\"proposal-said\">{bar}</span>"
+        )),
+        "{page}"
+    );
+    assert!(!page.contains(">refused</span>"), "{page}");
     let first = box_of(&p, 1).await;
     assert!(
         first.contains(&format!(
@@ -903,7 +909,13 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
     assert_eq!((refused.turn, refused.said.as_str()), (1, why));
     let page = p.page(&p.o.bea_session).await;
     assert!(page.contains("id=\"proposal-refused\""), "{page}");
-    assert!(page.contains(&refused_said(&refused)), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<span class=\"status fail\">refused</span> <span class=\"proposal-said\">{}</span>",
+            refused_said(&refused)
+        )),
+        "{page}"
+    );
     let first = box_of(&p, 1).await;
     assert!(
         first.contains(&format!(

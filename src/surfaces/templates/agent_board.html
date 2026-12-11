@@ -240,10 +240,11 @@
   {%- endif %}
   {#- **Claude Code's latest proposal refused** (the operator's walk of
       2026-12-10, item 8): said beside the board with why, since none of it
-      is drawn, until a later proposal is kept. -#}
-  {%- if let Some(said) = proposal_refused %}
+      is drawn, until a later proposal is kept; a file not read back is
+      marked "not read", a file read and refused "refused". -#}
+  {%- if let Some(bar) = proposal_refused %}
   <div class="proposal-bar" id="proposal-refused" role="status">
-    <span class="status fail">refused</span> <span class="proposal-said">{{ said }}</span>
+    <span class="status {{ bar.hue }}">{{ bar.badge }}</span> <span class="proposal-said">{{ bar.said }}</span>
   </div>
   {%- endif %}
 </section>

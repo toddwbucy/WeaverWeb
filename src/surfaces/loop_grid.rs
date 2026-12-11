@@ -85,7 +85,7 @@
 //! Today's panes, where the wire file and Read back stand, are one plain
 //! link away at `loop_page::PANES_PATH`.
 
-use super::claude_conversation::{ConversationView, Entry};
+use super::claude_conversation::{ClaudePanel, ConversationView, Entry, Tie, conversation_of};
 use askama::Template;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
@@ -416,23 +416,6 @@ struct AssembleView {
     order: String,
 }
 
-/// **The strip's tie to the selection** (act J3, child 3): the selected
-/// object's or drawn card's name and its card's text, carried by the
-/// composer and sent with the message.
-struct Tie {
-    name: String,
-    card: String,
-    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
-    /// 4): the send names it alone, and the server carries its contract
-    /// card.
-    part: bool,
-    /// The chip's word: an object, or a drawn card.
-    kind: &'static str,
-    /// The chip's removal: the page's address with no selection, so it
-    /// needs no script.
-    clear: String,
-}
-
 #[derive(Template)]
 #[template(path = "agent_board.html")]
 struct GridPage {
@@ -493,8 +476,10 @@ struct GridPage {
     /// reason as today's Install pane is.
     install: super::loop_install::AskView,
     install_loop: String,
-    /// The Claude Code tab's rule, under its title.
-    claude_rules: &'static str,
+    /// **The Claude Code panel** (Spec 6.3, 2.16): Claude Code's tab,
+    /// drawn by `claude_panel.html`, the one component every page holding
+    /// the panel includes.
+    claude: ClaudePanel,
     /// **The columns as this browser keeps them** (child 3): the folds'
     /// classes on the grid, the page a fold or open form goes back to, and
     /// each rail's count, Build's verbs offered and the board's objects.
@@ -801,49 +786,24 @@ fn chips(confirmed: Option<&Confirmed>, head: Option<&str>) -> Vec<String> {
 
 /// **The bottom strip** (Spec 6.3, act J4): its two tabs, each a link to
 /// this page with the query member `strip`, the selected object kept, and
-/// what Claude Code's tab holds.
+/// Talk to the agent's tab. Claude Code's tab is the page's
+/// [`ClaudePanel`].
 struct Strip {
     /// Talk to the agent's tab is the one shown, else Claude Code's.
     talk: bool,
     claude_href: String,
     talk_href: String,
-    /// Why Claude Code's tab holds no form, where it holds none.
-    said: Option<&'static str>,
     /// Why Talk to the agent's tab holds no composer, where it holds none.
     talk_said: Option<&'static str>,
     /// The shared-conversation note, beside the composer where it stands.
     shared: Option<&'static str>,
     wait: u64,
-    /// The composer's tie to the selection, where the composer stands.
-    tie: Option<Tie>,
-    /// **The agent's conversation with Claude Code** (child 5c), drawn
-    /// from the store where the switch is on.
-    conversation: ConversationView,
-    /// Whether the person writes to it: the admin grant.
-    writes: bool,
-    /// The line a reader without the admin grant reads under the log.
-    read_only: &'static str,
-    no_turn: &'static str,
-    earlier_said: &'static str,
-    /// The composer's message field, rendered.
-    composer: String,
-    /// The development line's post, made by the column's load.
-    mode: &'static str,
 }
 
 impl Strip {
-    /// The strip for this page: `on` the switch, `admin` whether the person
-    /// holds the admin grant, `turns` what the page knows of the agent's
+    /// The strip for this page: `turns` what the page knows of the agent's
     /// turns, `query` the page's own.
-    fn of(
-        page: &str,
-        query: Option<&str>,
-        on: bool,
-        admin: bool,
-        turns: &Turns,
-        tie: Option<Tie>,
-        conversation: ConversationView,
-    ) -> Strip {
+    fn of(page: &str, query: Option<&str>, turns: &Turns) -> Strip {
         let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
         // The selection kept: a part where the query names one, else an
         // object.
@@ -866,18 +826,9 @@ impl Strip {
             talk: tab_of(query) == Some("talk"),
             claude_href,
             talk_href,
-            said: (!on).then_some(STRIP_OFF),
             shared: (talk_said.is_none() && turns.shared).then_some(TALK_SHARED),
             talk_said,
             wait: turns.wait,
-            tie: if on && admin { tie } else { None },
-            conversation,
-            writes: on && admin,
-            read_only: super::claude_conversation::READ_ONLY,
-            no_turn: super::claude_conversation::NO_TURN_YET,
-            earlier_said: super::claude_conversation::EARLIER,
-            composer: super::claude_conversation::Composer::field(false),
-            mode: super::claude_conversation::MODE,
         }
     }
 }
@@ -1039,11 +990,8 @@ pub(crate) async fn page(
     // store alone: a page's load asks weaver-claude nothing, and a page
     // showing Talk reads none of it.
     let conversation = if seams.cfg.claude_code && tab_of(query.as_deref()) != Some("talk") {
-        match store.claude_transcript(&session.person_id, &id).await {
-            Ok(Some(transcript)) => match ConversationView::of(&agent, transcript, admin) {
-                Ok(view) => view,
-                Err(e) => return fault(e),
-            },
+        match conversation_of(&store, &session.person_id, &id, &agent, admin).await {
+            Ok(Some(view)) => view,
             Ok(None) => return not_found(),
             Err(e) => return fault(e),
         }
@@ -1693,6 +1641,15 @@ pub(crate) async fn page(
         _ => None,
     };
     let details_empty = details_election.is_none() && details_script.is_none();
+    let claude = ClaudePanel::of(
+        &agent,
+        CLAUDE_RULES,
+        STRIP_OFF,
+        seams.cfg.claude_code,
+        admin,
+        tie,
+        conversation,
+    );
     let page = GridPage {
         here: "agents",
         who: session.name,
@@ -1714,15 +1671,8 @@ pub(crate) async fn page(
         prompt_said: PROMPT_LINK,
         board,
         board_aria,
-        strip: Strip::of(
-            &page_href,
-            query.as_deref(),
-            seams.cfg.claude_code,
-            admin,
-            &turns,
-            tie,
-            conversation,
-        ),
+        strip: Strip::of(&page_href, query.as_deref(), &turns),
+        claude,
         rows,
         objects_said,
         panel,
@@ -1743,7 +1693,6 @@ pub(crate) async fn page(
         all_href: pick_href.clone(),
         install,
         install_loop,
-        claude_rules: CLAUDE_RULES,
         columns_class: super::columns::kept(&headers).drawn(details_empty),
         back: match query.as_deref() {
             Some(q) => super::columns::back_to(Some(&format!("{page_href}?{q}"))),

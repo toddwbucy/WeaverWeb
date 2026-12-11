@@ -27,6 +27,11 @@
 //! - **Who reads it**: every holder of a grant on the agent reads the whole
 //!   conversation; a person holding none is answered as for an unknown
 //!   agent. Writing it takes the admin grant, which the core checks.
+//! - **One panel** (act of 2026-12-11, child 1): the column is
+//!   [`ClaudePanel`], drawn by `claude_panel.html`, which a page includes
+//!   from its member `claude`, and filled by [`conversation_of`]. The Loop
+//!   page is the one that includes it today; its strip keeps the tabs and
+//!   Talk to the agent's tab.
 
 use askama::Template;
 use axum::Router;
@@ -924,6 +929,98 @@ impl TurnBox {
             provenance,
             writes,
         }
+    }
+}
+
+/// **The composer's tie to the selection** (act J3, child 3): the selected
+/// object's or drawn card's name and its card's text, carried by the
+/// composer and sent with the message.
+#[derive(Debug, Clone)]
+pub(crate) struct Tie {
+    pub(crate) name: String,
+    pub(crate) card: String,
+    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
+    /// 4): the send names it alone, and the server carries its contract
+    /// card.
+    pub(crate) part: bool,
+    /// The chip's word: an object, or a drawn card.
+    pub(crate) kind: &'static str,
+    /// The chip's removal: the page's address with no selection, so it
+    /// needs no script.
+    pub(crate) clear: String,
+}
+
+/// **The Claude Code panel** (Spec 6.3, 2.16): one component, drawn by
+/// `claude_panel.html` on each page that includes it from a member named
+/// `claude`. It is the agent's one conversation with Claude Code: the head
+/// with the page's rule and the mode line, the log, the composer and the
+/// memory. Each page gives it the rule it says and the tie its selection
+/// makes; everything else is the conversation's.
+pub(crate) struct ClaudePanel {
+    pub(crate) agent: String,
+    /// The rule under the panel's title.
+    pub(crate) rules: &'static str,
+    /// Why the panel holds no form, where it holds none.
+    pub(crate) said: Option<&'static str>,
+    /// The composer's tie to the selection, where the composer stands.
+    pub(crate) tie: Option<Tie>,
+    /// **The agent's conversation with Claude Code** (child 5c), drawn
+    /// from the store where the switch is on.
+    pub(crate) conversation: ConversationView,
+    /// Whether the person writes to it: the admin grant.
+    pub(crate) writes: bool,
+    /// The line a reader without the admin grant reads under the log.
+    pub(crate) read_only: &'static str,
+    pub(crate) no_turn: &'static str,
+    pub(crate) earlier_said: &'static str,
+    /// The composer's message field, rendered.
+    pub(crate) composer: String,
+    /// The development line's post, made by the panel's load.
+    pub(crate) mode: &'static str,
+}
+
+impl ClaudePanel {
+    /// The panel for `agent`: `rules` the page's rule, `off` what it says
+    /// where the switch is off, `on` the switch, `admin` whether the person
+    /// holds the admin grant, `tie` the page's selection.
+    pub(crate) fn of(
+        agent: &str,
+        rules: &'static str,
+        off: &'static str,
+        on: bool,
+        admin: bool,
+        tie: Option<Tie>,
+        conversation: ConversationView,
+    ) -> ClaudePanel {
+        ClaudePanel {
+            agent: agent.to_owned(),
+            rules,
+            said: (!on).then_some(off),
+            tie: if on && admin { tie } else { None },
+            conversation,
+            writes: on && admin,
+            read_only: READ_ONLY,
+            no_turn: NO_TURN_YET,
+            earlier_said: EARLIER,
+            composer: Composer::field(false),
+            mode: MODE,
+        }
+    }
+}
+
+/// **The conversation a panel draws**, from the store alone: a page's load
+/// asks weaver-claude nothing. `None` where the person holds no grant on
+/// the agent, which a page answers as for an unknown agent.
+pub(crate) async fn conversation_of(
+    store: &Store,
+    person: &str,
+    id: &AgentId,
+    agent: &str,
+    writes: bool,
+) -> anyhow::Result<Option<ConversationView>> {
+    match store.claude_transcript(person, id).await? {
+        Some(transcript) => ConversationView::of(agent, transcript, writes).map(Some),
+        None => Ok(None),
     }
 }
 

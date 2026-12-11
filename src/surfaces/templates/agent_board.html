@@ -224,6 +224,9 @@
   {%- if let Some(p) = proposal %}
   <div class="proposal-bar" id="proposal" aria-label="{{ p.label }}">
     <span class="proposal-said">{{ p.label }}: not yet the drawing.</span>
+    {%- if let Some(said) = p.said %}
+    <span class="proposal-said">Left out when it was kept: {{ said }}</span>
+    {%- endif %}
     {%- if p.operator %}
     <form method="post" action="{{ p.action }}"><input type="hidden" name="proposal" value="{{ p.proposal_id }}"><input type="hidden" name="piece" value="all"><input type="hidden" name="act" value="accept"><button type="submit" class="verb primary">Accept all</button></form>
     <form method="post" action="{{ p.action }}"><input type="hidden" name="proposal" value="{{ p.proposal_id }}"><input type="hidden" name="act" value="accept"><label>Accept one piece <select name="piece">
@@ -233,6 +236,15 @@
     {%- else %}
     <span class="proposal-said">A person holding operator on this agent accepts or discards it.</span>
     {%- endif %}
+  </div>
+  {%- endif %}
+  {#- **Claude Code's latest proposal refused** (the operator's walk of
+      2026-12-10, item 8): said beside the board with why, since none of it
+      is drawn, until a later proposal is kept; a file not read back is
+      marked "not read", a file read and refused "refused". -#}
+  {%- if let Some(bar) = proposal_refused %}
+  <div class="proposal-bar" id="proposal-refused" role="status">
+    <span class="status {{ bar.hue }}">{{ bar.badge }}</span> <span class="proposal-said">{{ bar.said }}</span>
   </div>
   {%- endif %}
 </section>

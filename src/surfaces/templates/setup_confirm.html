@@ -54,7 +54,7 @@
     {%- if let Some(note) = offer %}
     <p class="note read">{{ note }}</p>
     {%- endif %}
-    <button type="submit">{% if transfer.is_some() %}Confirm again{% else %}Confirm{% endif %}</button>
+    <button type="submit" class="primary">{% if transfer.is_some() %}Confirm again{% else %}Confirm{% endif %}</button>
   </form>
   {%- endif %}
   {%- else %}

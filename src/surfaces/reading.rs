@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
@@ -171,10 +171,14 @@ pub fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/availability",
-            get(move |State(store): State<Store>, headers: HeaderMap| {
-                let seams = banner_seams.clone();
-                async move { availability(store, &seams, headers).await }
-            }),
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Query(page): Query<BannersOf>| {
+                    let seams = banner_seams.clone();
+                    async move { availability(store, &seams, headers, page.agent).await }
+                },
+            ),
         )
         .route(
             "/agents/{agent}/availability",
@@ -325,6 +329,11 @@ struct ListRow {
     note: Option<String>,
     href: String,
     state: String,
+    /// **Its status** (Spec 2.14): where its planes stand, from the
+    /// register row, so an agent switched off reads offline here and is
+    /// no banner on another agent's page. None for an open setup with no
+    /// row, or a retired agent.
+    presence: Option<super::Presence>,
     /// Its open alerts, on an agent the person holds a grant on.
     alerts: i64,
 }
@@ -474,6 +483,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     note: retired.then(|| format!("retired, {id}")),
                     href,
                     state: state_word(Some(a), setup, granted),
+                    presence: super::presence(a),
                     alerts: if granted { open_on(id) } else { 0 },
                 },
             )
@@ -493,6 +503,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     note: None,
                     href: super::setup::declaration_href(setup),
                     state: state_word(None, Some((setup, *declared)), false),
+                    presence: None,
                     alerts: 0,
                 },
             ));
@@ -889,14 +900,42 @@ async fn background_session(
     }
 }
 
+/// **The agent whose banners a page re-fetches**, named in the query by
+/// the page about it; none on a page from before banners were scoped to
+/// their agent, which then draws none.
+#[derive(Debug, Default, serde::Deserialize)]
+struct BannersOf {
+    #[serde(default)]
+    agent: Option<String>,
+}
+
 /// **The banners, re-fetched every 15 s by the page itself** (Spec 2.14):
-/// through the session gate and the grant scoping as at the page's load.
-async fn availability(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
+/// the page's own agent's alone, through the session gate and the grant
+/// scoping as at the page's load. An identity not of its shape is refused
+/// 400; one the person holds no grant on draws no banner, as an unknown
+/// one.
+async fn availability(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: Option<String>,
+) -> Response {
+    if agent.as_deref().is_some_and(|a| !is_agent_id(a)) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
     let session = match background_session(&store, &seams.policy, &headers).await {
         Ok(session) => session,
         Err(answer) => return answer,
     };
-    match super::Chrome::of(&store, &session.person_id).await {
+    let chrome = match agent.as_deref() {
+        Some(agent) => super::Chrome::for_agent(&store, &session.person_id, agent).await,
+        None => super::Chrome::of(&store, &session.person_id).await,
+    };
+    match chrome {
         Ok(chrome) => fragment(BannersFragment { chrome }.render()),
         Err(e) => fault(e),
     }
@@ -1057,7 +1096,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Ok(stored) => stored,
         Err(e) => return fault(e),
     };
-    let chrome = match super::Chrome::of(&store, &session.person_id).await {
+    let chrome = match super::Chrome::for_agent(&store, &session.person_id, id.as_str()).await {
         Ok(chrome) => chrome,
         Err(e) => return fault(e),
     };
@@ -1524,7 +1563,7 @@ async fn act(
     }
     let (admin, chrome) = match (
         store.is_admin(&session.person_id).await,
-        super::Chrome::of(&store, &session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, row.agent_id.as_str()).await,
     ) {
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),

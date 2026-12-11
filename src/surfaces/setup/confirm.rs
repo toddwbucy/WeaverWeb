@@ -662,7 +662,8 @@ pub(super) async fn page(
         Ok(read) => read,
         Err(answer) => return answer,
     };
-    let chrome = match crate::surfaces::Chrome::of(&store, &session.person_id).await {
+    let chrome = match crate::surfaces::Chrome::for_setup(&store, &session.person_id, &setup).await
+    {
         Ok(chrome) => chrome,
         Err(e) => return fault(e),
     };

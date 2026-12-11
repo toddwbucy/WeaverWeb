@@ -43,6 +43,7 @@ pub mod loop_parts;
 pub mod loop_place;
 pub mod loop_sketch;
 pub mod loop_template;
+pub mod markdown;
 pub mod prepare;
 pub mod prompt_box;
 pub mod reading;
@@ -63,13 +64,19 @@ use crate::store::Store;
 
 /// **What every signed-in page carries above its body** (Spec 2.14): the
 /// person's open alerts across the agents they hold a grant on, for the
-/// nav, and a banner for each plane of those agents the server cannot
-/// reach, both read from the store at the request, so a banner shows while
-/// its plane is down and is gone at the next page after it reconnects. A
-/// page without a session carries none.
+/// nav, and, on a page about one agent alone, a banner for each plane of
+/// that agent the server cannot reach, both read from the store at the
+/// request, so a banner shows while its plane is down and is gone at the
+/// next page after it reconnects. **Another agent's planes are never a
+/// banner here** (the operator's walk of 2026-12-10): an agent switched off
+/// is a status on its own rows, `presence`. A page without a session
+/// carries none.
 #[derive(Debug, Default)]
 pub(crate) struct Chrome {
     pub(crate) open_alerts: i64,
+    /// The agent the page is about, whose banners it draws and re-fetches;
+    /// none on a page about no one agent, which draws no banner.
+    pub(crate) agent: Option<String>,
     pub(crate) banners: Vec<Banner>,
 }
 
@@ -90,6 +97,54 @@ pub(crate) fn tab_of(here: &str) -> &'static str {
     }
 }
 
+/// **An agent's status on its own rows** (the operator's walk of
+/// 2026-12-10; Spec 2.14): where its planes stand, one word in its status
+/// hue, drawn on the Agents list, the register and a setup's pairing rows,
+/// so an agent switched off reads as offline where it is listed and never
+/// as a banner on another agent's page. From the register row alone:
+/// presence is derived and never stored (Spec 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Presence {
+    pub(crate) word: &'static str,
+    pub(crate) hue: &'static str,
+}
+
+/// The row's [`Presence`], in order: none for a row holding no live
+/// credential (retired); "paired, setup running" until either connector's
+/// service is first admitted, `ok` as Spec 2.12 says; "admin alone", or "admin alone, admin-con
+/// down" a fault (Spec 8); "offline" where no live plane is connected;
+/// "admin-con down" or "gate-con down" where one live plane is not; else
+/// "connected".
+pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
+    use crate::link::register::CredentialState::Live;
+    let said = |word, hue| Some(Presence { word, hue });
+    let (admin_live, gate_live) = (row.admin.state == Live, row.gate.state == Live);
+    if !admin_live && !gate_live {
+        return None;
+    }
+    if row.setup_running {
+        return said("paired, setup running", "ok");
+    }
+    if row.admin_alone() {
+        return if row.admin.connected {
+            said("admin alone", "ok")
+        } else {
+            said("admin alone, admin-con down", "fail")
+        };
+    }
+    // **"Offline" is no live plane connected** (CodeRabbit on #411): a row
+    // whose one live plane is down, the other revoked, reads offline, not
+    // as that plane's connector alone.
+    let admin_up = admin_live && row.admin.connected;
+    let gate_up = gate_live && row.gate.connected;
+    match (admin_live && !admin_up, gate_live && !gate_up) {
+        (false, false) => said("connected", "ok"),
+        _ if !admin_up && !gate_up => said("offline", "hold"),
+        (true, _) => said("admin-con down", "hold"),
+        (_, true) => said("gate-con down", "hold"),
+    }
+}
+
 /// One unavailable plane, as its banner says it.
 #[derive(Debug)]
 pub(crate) struct Banner {
@@ -100,18 +155,54 @@ pub(crate) struct Banner {
 }
 
 impl Chrome {
-    /// The person's chrome, scoped by their grants as the alerts are.
+    /// The person's chrome on a page about no one agent: the nav's count of
+    /// open alerts, and no banner.
     pub(crate) async fn of(store: &Store, person: &str) -> anyhow::Result<Self> {
+        Self::about(store, person, None).await
+    }
+
+    /// The person's chrome on a page about `agent`: the nav's count and
+    /// that agent's banners, scoped by the person's grants as the alerts
+    /// are, so an agent they hold no grant on draws none.
+    pub(crate) async fn for_agent(
+        store: &Store,
+        person: &str,
+        agent: &str,
+    ) -> anyhow::Result<Self> {
+        Self::about(store, person, Some(agent)).await
+    }
+
+    /// The person's chrome on a setup's page: about the agent the setup
+    /// paired, if it has one, else about no one agent. Another agent's
+    /// planes are never a banner on it.
+    pub(crate) async fn for_setup(
+        store: &Store,
+        person: &str,
+        setup: &crate::store::setup::Setup,
+    ) -> anyhow::Result<Self> {
+        let paired = setup.paired.as_ref().map(|(agent, _)| agent.as_str());
+        Self::about(store, person, paired).await
+    }
+
+    async fn about(store: &Store, person: &str, agent: Option<&str>) -> anyhow::Result<Self> {
         let open_alerts = store
             .open_alerts_by_agent(person)
             .await?
             .iter()
             .map(|(_, n)| n)
             .sum();
+        let Some(agent) = agent else {
+            return Ok(Self {
+                open_alerts,
+                agent: None,
+                banners: Vec::new(),
+            });
+        };
         let banners = store
             .unavailable_for(person)
             .await?
             .into_iter()
+            .filter(|u| u.agent_id == agent)
             .map(|u| Banner {
                 says: if u.plane == "admin" {
                     "agent unavailable, admin-con down"
@@ -128,6 +219,7 @@ impl Chrome {
             .collect();
         Ok(Self {
             open_alerts,
+            agent: Some(agent.to_owned()),
             banners,
         })
     }
@@ -1390,5 +1482,97 @@ mod tests {
             "inputs the stylesheet does not draw:\n{}",
             missed.join("\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use crate::link::register::{Agent, Credential, CredentialState};
+
+    fn plane(state: CredentialState, connected: bool) -> Credential {
+        Credential {
+            fingerprint: None,
+            authority: None,
+            state,
+            state_at: chrono::Utc::now(),
+            connected,
+            link_at: None,
+            incarnation: None,
+            address: None,
+            address_at: None,
+        }
+    }
+
+    fn row(admin: Credential, gate: Credential) -> Agent {
+        Agent {
+            agent_id: "ag-0000000000000001".parse().unwrap(),
+            name: "karl".to_owned(),
+            r#box: "box-a".to_owned(),
+            author: None,
+            version: 1,
+            registered_at: chrono::Utc::now(),
+            gate,
+            admin,
+            tuple: None,
+            tuple_at: None,
+            load_state: None,
+            load_state_at: None,
+            state_source: None,
+            tuple_source: None,
+            ceiling: None,
+            ceiling_at: None,
+            constituents: None,
+            constituents_at: None,
+            trace_door: None,
+            trace_door_at: None,
+            in_transition_at: None,
+            setup_running: false,
+        }
+    }
+
+    /// **"Offline" is no live plane connected** (Spec 2.14; CodeRabbit on
+    /// #411): a row whose one live plane is down and whose other is revoked
+    /// reads offline, either way round; one live plane down beside one
+    /// connected names its connector; both connected read connected.
+    ///
+    /// Perturbation (measured 2026-12-10): read offline only where both
+    /// planes are live and down, and the row with its admin plane revoked
+    /// reads "gate-con down".
+    #[test]
+    fn offline_is_no_live_plane_connected() {
+        use CredentialState::{Live, Revoked};
+        let word = |admin, gate| super::presence(&row(admin, gate)).map(|p| (p.word, p.hue));
+        for (admin, gate, said) in [
+            (
+                plane(Revoked, false),
+                plane(Live, false),
+                ("offline", "hold"),
+            ),
+            (
+                plane(Live, false),
+                plane(Revoked, false),
+                ("offline", "hold"),
+            ),
+            (plane(Live, false), plane(Live, false), ("offline", "hold")),
+            (
+                plane(Live, false),
+                plane(Live, true),
+                ("admin-con down", "hold"),
+            ),
+            (
+                plane(Live, true),
+                plane(Live, false),
+                ("gate-con down", "hold"),
+            ),
+            (
+                plane(Revoked, false),
+                plane(Live, true),
+                ("connected", "ok"),
+            ),
+            (plane(Live, true), plane(Live, true), ("connected", "ok")),
+        ] {
+            assert_eq!(word(admin, gate), Some(said));
+        }
+        assert_eq!(word(plane(Revoked, true), plane(Revoked, true)), None);
     }
 }

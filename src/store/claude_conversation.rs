@@ -151,6 +151,19 @@ pub struct TurnView {
     pub events: Vec<(i64, String, serde_json::Value)>,
     /// The tests after the turn, by draft (child 5d).
     pub tests: Vec<TestRow>,
+    /// **What became of the proposal file its run wrote** (migrations
+    /// `0061` and `0067`), none where it wrote none or before `0067` with
+    /// none kept.
+    pub proposal: Option<ProposalSaid>,
+}
+
+/// **A turn's proposal in words** (migration `0067`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposalSaid {
+    /// Kept, with what was left out of it where anything was.
+    Kept(Option<String>),
+    /// None of it kept, and why.
+    Refused(String),
 }
 
 /// **The action of the test after a turn** in the audit, the server its
@@ -566,8 +579,14 @@ impl Store {
         dropped: u64,
         files: &[Written],
     ) -> anyhow::Result<bool> {
-        self.claude_turn_end_proposed(open, end, dropped, files, None)
-            .await
+        self.claude_turn_end_proposed(
+            open,
+            end,
+            dropped,
+            files,
+            &crate::store::loop_proposal::Outcome::None,
+        )
+        .await
     }
 
     /// **A turn's end with the diagram its run proposed** (Spec 2.16 and
@@ -580,7 +599,7 @@ impl Store {
         end: TurnEnd,
         dropped: u64,
         files: &[Written],
-        proposed: Option<&crate::store::loop_proposal::Proposed>,
+        proposed: &crate::store::loop_proposal::Outcome,
     ) -> anyhow::Result<bool> {
         self.claude_turn_end_read(open, end, dropped, files, proposed, None)
             .await
@@ -598,7 +617,7 @@ impl Store {
         end: TurnEnd,
         dropped: u64,
         files: &[Written],
-        proposed: Option<&crate::store::loop_proposal::Proposed>,
+        proposed: &crate::store::loop_proposal::Outcome,
         state: Option<&crate::store::state_proposal::ReadBack>,
     ) -> anyhow::Result<bool> {
         let files = serde_json::to_value(end_files(files))?;
@@ -625,10 +644,7 @@ impl Store {
             tx.rollback().await?;
             return Ok(false);
         }
-        if let Some(proposed) = proposed {
-            crate::store::loop_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, proposed)
-                .await?;
-        }
+        crate::store::loop_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, proposed).await?;
         if let Some(state) = state {
             crate::store::state_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, state)
                 .await?;
@@ -724,11 +740,15 @@ impl Store {
              t.shared_memory_sha256, t.agent_memory_sha256, t.source_commits, \
              t.provenance_unreadable, p.name AS writer, \
              a.message, \
-             t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files \
+             t.chip, t.run_id, t.started_at, x.state, x.events, x.dropped, x.ended_at, x.files, \
+             (k.proposal_id IS NOT NULL) AS proposal_kept, w.outcome AS proposal_outcome, \
+             w.said AS proposal_said \
              FROM claude_turn t \
              JOIN person p ON p.person_id = t.person_id \
              JOIN claude_ask a ON a.ask_id = t.ask_id \
              LEFT JOIN claude_turn_end x ON x.turn_id = t.turn_id \
+             LEFT JOIN loop_proposal k ON k.turn_id = t.turn_id \
+             LEFT JOIN loop_proposal_said w ON w.turn_id = t.turn_id \
              WHERE t.conversation_id = $1 AND ($2::text IS NULL OR t.turn_id = $2) \
              ORDER BY t.sequence DESC LIMIT $3",
         )
@@ -749,6 +769,12 @@ impl Store {
                     files: serde_json::from_value(row.get("files"))?,
                 }),
                 None => None,
+            };
+            let said: Option<String> = row.get("proposal_said");
+            let proposal = match row.get::<Option<String>, _>("proposal_outcome").as_deref() {
+                Some("refused") => said.map(ProposalSaid::Refused),
+                _ if row.get::<bool, _>("proposal_kept") => Some(ProposalSaid::Kept(said)),
+                _ => None,
             };
             turns.push(TurnView {
                 turn_id: row.get("turn_id"),
@@ -773,6 +799,7 @@ impl Store {
                 end,
                 events: Vec::new(),
                 tests: Vec::new(),
+                proposal,
             });
         }
         turns.reverse();

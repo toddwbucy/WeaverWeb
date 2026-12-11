@@ -187,7 +187,10 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
         !tag_of(&ended_box, &format!("turn-{turn}")).contains("hx-trigger"),
         "{ended_box}"
     );
-    assert!(ended_box.contains("<pre>Drafting.</pre>"), "{ended_box}");
+    assert!(
+        ended_box.contains("<div class=\"reply\"><p>Drafting.</p>\n</div>"),
+        "the reply drawn as markdown: {ended_box}"
+    );
     assert!(
         ended_box.contains("<span class=\"status ok\">done</span>"),
         "{ended_box}"

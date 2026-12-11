@@ -60,6 +60,12 @@ required-features = ["passkeys", "enrollment"]
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 askama = "0.14"
+# **Claude Code's reply read as markdown** (the operator's walk of
+# 2026-12-10; the Planner's answer D4): the parser without its default
+# features, so no `getopts`, and its `html` feature alone for the writer.
+# Raw HTML in a reply is turned into text before the writer sees it, so it
+# is escaped and never passed through.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # **0.9 rather than 0.8, and the reason is the workspace rather than this
 # crate.** On 0.8 the elected features resolved `sqlx-sqlite` into the graph,
 # and that driver reached a `libsqlite3-sys` at a version `weaver-state`

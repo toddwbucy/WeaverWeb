@@ -6,7 +6,9 @@
 //! the Loop page's Build column with its routes (the operator's ruling of
 //! 2026-12-10). The page loads the box from `GET /agents/{agent}/prepare/prompt`
 //! through htmx, the fragment alone where the request is htmx's, and a plain
-//! link to the same address draws it on a page of its own.
+//! link to the same address draws it on a page of its own. **Each write
+//! answers in the box** where htmx posted it ([`in_place`]; the operator's
+//! walk of 2026-12-10), and a plain post on the box's own page.
 //!
 //! - **The box takes text on every agent** (the operator's word of
 //!   2026-12-08): it holds the latest version saved in Weaver Web
@@ -122,6 +124,8 @@ pub const SAVE_STALE: &str = "A newer version was saved since you read the box. 
 /// **The box not read again within its bound after a write** (#394,
 /// round 2), said after the write's outcome.
 pub const UNREAD: &str = "The box could not be read again in time; read it again.";
+/// After a write's outcome where a store read of the box failed.
+pub const NOT_READ_AGAIN: &str = "The box could not be read again; read it again.";
 /// Above a refused save's text where the box was not read again.
 pub const TYPED_BELOW: &str = "Your text, as typed, not saved:";
 /// A save of the newest version's text again.
@@ -650,6 +654,10 @@ async fn saves_of(store: &Store, id: &AgentId, prompt: &Read<PromptBack>) -> any
     if let Some(stall) = SAVES_STALL_FOR_TEST.with(|s| s.get()) {
         tokio::time::sleep(stall).await;
     }
+    #[cfg(test)]
+    if SAVES_FAIL_FOR_TEST.with(|f| f.get()) {
+        anyhow::bail!("a test fault refused the box's saved-version read");
+    }
     let latest = store.system_prompt_latest(id).await?;
     saves_at(store, id, prompt, latest).await
 }
@@ -854,7 +862,7 @@ async fn answered(
     } else {
         let (admin, chrome) = match (
             store.is_admin(person).await,
-            super::Chrome::of(store, person).await,
+            super::Chrome::for_agent(store, person, &b.agent_id).await,
         ) {
             (Ok(admin), Ok(chrome)) => (admin, chrome),
             // **A write's outcome is never lost to the page's chrome**: a
@@ -878,12 +886,100 @@ async fn answered(
     finished(status, html)
 }
 
-/// The box's HTML at its status, never kept by a cache.
+/// The box's HTML at its status, never kept by a cache, marked as the box
+/// drawn ([`BoxDrawn`]).
 fn finished(status: StatusCode, html: Result<String, askama::Error>) -> Response {
     match html {
-        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Ok(html) => {
+            let mut answer =
+                (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
+            answer.extensions_mut().insert(BoxDrawn);
+            answer
+        }
         Err(e) => fault(e),
     }
+}
+
+/// The mark on an answer that is the box drawn, its fragment or its page,
+/// rather than a refusal's words alone.
+#[derive(Clone, Copy)]
+struct BoxDrawn;
+
+/// A refusal's words, said above the box redrawn in place.
+pub const REFUSED_SAID: &str = "Refused";
+/// An answer past which the write may have run, said above the box.
+pub const NOT_CONFIRMED_SAID: &str = "Not confirmed: read the box again before you write again.";
+
+/// **A write answers in the box** (Spec 6.3; the operator's walk of
+/// 2026-12-10, which found Save leading to a page of its own with no way
+/// back but through the agent's page): where htmx posted Save, Install
+/// prompt or Restore from the box, the answer is the box drawn again in
+/// place at 200, its outcome above it, so the page's htmx swaps it
+/// whatever the write's status. A refusal answered by its words alone is
+/// drawn the same way: the box read again with the words above it and a
+/// refused Save's text kept as typed, or, where the box cannot be read,
+/// the words and that text alone. An answer from a status past which the
+/// write may have run (a fault, a gateway's) says it is not confirmed.
+/// A 401 is the page's to draw, and a post without htmx keeps its own
+/// status and page.
+async fn in_place(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    typed: Option<Typed>,
+    answer: Response,
+) -> Response {
+    if !headers.contains_key("hx-request") || answer.status() == StatusCode::UNAUTHORIZED {
+        return answer;
+    }
+    if answer.extensions().get::<BoxDrawn>().is_some() {
+        let mut answer = answer;
+        *answer.status_mut() = StatusCode::OK;
+        return answer;
+    }
+    let status = answer.status();
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    let said = if status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE {
+        format!("{NOT_CONFIRMED_SAID} ({} {words})", status.as_u16())
+    } else {
+        format!("{REFUSED_SAID} ({}): {words}", status.as_u16())
+    };
+    let kept = typed.as_ref().map(|t| t.text.clone());
+    // **The box read again under the redraw's bound** (CodeRabbit on
+    // #411): a slow store read never holds a settled refusal; past the
+    // bound, the words and the text as typed alone, as below.
+    let redrawn = tokio::time::timeout(
+        redraw_bound(seams),
+        box_read(
+            store,
+            seams,
+            headers,
+            agent,
+            StatusCode::OK,
+            typed,
+            Some(said.clone()),
+        ),
+    )
+    .await;
+    if let Ok(redrawn) = redrawn
+        && redrawn.status() == StatusCode::OK
+        && redrawn.extensions().get::<BoxDrawn>().is_some()
+    {
+        return redrawn;
+    }
+    finished(
+        StatusCode::OK,
+        Unread {
+            said,
+            kept: TYPED_BELOW,
+            typed: kept,
+        }
+        .render(),
+    )
 }
 
 /// **The box read** (`GET`): for every person holding a grant on the agent,
@@ -959,6 +1055,9 @@ thread_local! {
     /// A test's stall before the box's saved-version read.
     pub(crate) static SAVES_STALL_FOR_TEST: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };
+    /// A test's failure of the box's saved-version read.
+    pub(crate) static SAVES_FAIL_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// The write's outcome where the box was not read again in time, with a
@@ -983,6 +1082,21 @@ fn unread(status: StatusCode, agent: &str, outcome: String, typed: Option<String
         status,
         Unread {
             said,
+            kept: TYPED_BELOW,
+            typed,
+        }
+        .render(),
+    )
+}
+
+/// **The write's outcome where the box could not be read again**, a store
+/// read having failed: the outcome, the failure's sentence and a refused
+/// save's text as typed, drawn as the box's answer at the write's status.
+fn not_read_again(status: StatusCode, outcome: String, typed: Option<String>) -> Response {
+    finished(
+        status,
+        Unread {
+            said: format!("{outcome} {NOT_READ_AGAIN}"),
             kept: TYPED_BELOW,
             typed,
         }
@@ -1019,17 +1133,14 @@ async fn redrawn(
             Ok(Ok(None)) => return not_found(),
             Err(_) => return unread(status, &agent, outcome, kept),
             // **The write's outcome stands though the box cannot be read
-            // again**: it is said with the failure, and nothing of the box.
+            // again**: it is said with the failure, and nothing of the box,
+            // drawn as the box's answer so an htmx post shows it as it is,
+            // never as a refusal (CodeRabbit on #411).
             Ok(Err(e)) => {
                 tracing::error!(
                     "{agent}: the prompt box could not be read again after a write: {e:#}"
                 );
-                return (
-                    status,
-                    [(header::CACHE_CONTROL, "no-store")],
-                    format!("{outcome} The box could not be read again: {e:#}"),
-                )
-                    .into_response();
+                return not_read_again(status, outcome, kept);
             }
         };
     let admission = seams.asker.admit_ask(&asker.person_id);
@@ -1042,12 +1153,7 @@ async fn redrawn(
                 tracing::error!(
                     "{agent}: the prompt box's saves could not be read after a write: {e:#}"
                 );
-                return (
-                    status,
-                    [(header::CACHE_CONTROL, "no-store")],
-                    format!("{outcome} The box could not be read again: {e:#}"),
-                )
-                    .into_response();
+                return not_read_again(status, outcome, kept.clone());
             }
         };
         let b = drawn(&agent, &offers, prompt, list, saves, typed, Some(outcome));
@@ -1129,6 +1235,19 @@ fn member(outcome: &VerbOutcome, name: &str) -> String {
 /// person's `install_prompt` with that version's text. Its text enters no
 /// record, log line or error.
 pub async fn install(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    let typed = None;
+    let answer = install_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_place(&store, seams, &headers, &agent, typed, answer).await
+}
+
+/// [`install`] as asked, before its answer is drawn in place.
+async fn install_asked(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
@@ -1229,6 +1348,21 @@ pub async fn install(
 /// after, the save's outcome above it, a refused save keeping the typed
 /// text. The text enters the saved row alone.
 pub async fn save(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    let typed = parse_save(&body)
+        .ok()
+        .map(|(text, base)| Typed { text, base });
+    let answer = save_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_place(&store, seams, &headers, &agent, typed, answer).await
+}
+
+/// [`save`] as asked, before its answer is drawn in place.
+async fn save_asked(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
@@ -1400,6 +1534,19 @@ pub async fn save(
 /// [`RESTORE_ACTION`] for no grant, then the person's `restore_named`; the
 /// list read again after.
 pub async fn restore(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    let typed = None;
+    let answer = restore_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_place(&store, seams, &headers, &agent, typed, answer).await
+}
+
+/// [`restore`] as asked, before its answer is drawn in place.
+async fn restore_asked(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,

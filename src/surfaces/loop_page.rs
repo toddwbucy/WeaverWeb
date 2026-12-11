@@ -753,7 +753,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     };
     let (admin, chrome) = match (
         store.is_admin(&session.person_id).await,
-        super::Chrome::of(&store, &session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, &agent).await,
     ) {
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),
@@ -1129,7 +1129,7 @@ async fn reload(store: Store, seams: &Seams, headers: HeaderMap, agent: String) 
     };
     let (admin, chrome) = match (
         store.is_admin(&session.person_id).await,
-        super::Chrome::of(&store, &session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, &agent).await,
     ) {
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),

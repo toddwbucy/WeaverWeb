@@ -718,7 +718,7 @@ async fn entries_view(
 
 /// **What became of Claude Code's last state file, in words** (Spec 6.4),
 /// and whether something of it landed nothing.
-fn claude_said_of(s: &crate::store::state_proposal::Said) -> (bool, String) {
+pub(crate) fn claude_said_of(s: &crate::store::state_proposal::Said) -> (bool, String) {
     use crate::store::state_proposal::Outcome;
     let refused = s.outcome != Outcome::Landed;
     let lead = match s.outcome {

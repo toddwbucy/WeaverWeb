@@ -21,7 +21,10 @@ never cleared between passes, and answered true; a read gives the newest value w
 under its key, {"found": True, "value": v}, or {"found": False} where none was, so a
 wire's test can read back in a later pass what an earlier one wrote. An answer given for
 "write" of False keeps nothing, as a write the harness's tee did not take; one given for
-"read" is sent as it is, None among them, a state member that did not answer. It reads
+"read" is sent as it is, None among them, a state member that did not answer. A pass may
+start with the agent's prepared state preloaded: run_pass(..., state={key: value}) writes
+each value into STATE before the pass, as a seeded agent starts with its seed, so a test
+copies the heads it reads under state/ (weaver-web Spec 6.4) and checks a read of them. It reads
 each frame as the harness's relay would and records it. An end
 or a refuse ends the pass. The result says how the pass ended, every ask in order, each
 ask's frame, each decode's delta, the end's reply, what on_turn raised, and the breach
@@ -30,6 +33,7 @@ the board met or the harness's end found, if any.
 The board's own module, weaver_board, stands beside this file, carried byte for byte
 from WeaverAgent's loop-runner."""
 
+import copy
 import socket
 import threading
 
@@ -120,10 +124,16 @@ def _serve(sock, number, answers, result):
         result.harness_broke = e
 
 
-def run_pass(on_turn, text, answers=None, number=1):
-    """One pass of on_turn over a fresh pair, as section 3 orders it. On a wire that
-    raises or returns without ending its pass, the pass is refused as the runner refuses
-    it, and the result keeps what was raised."""
+def run_pass(on_turn, text, answers=None, number=1, state=None):
+    """One pass of on_turn over a fresh pair, as section 3 orders it, each of state's
+    values written into STATE first, each by its key, as the board writes a value. On a
+    wire that raises or returns without ending its pass, the pass is refused as the runner
+    refuses it, and the result keeps what was raised."""
+    if state:
+        for key, value in state.items():
+            if not isinstance(key, str):
+                raise ValueError("a preloaded key is text: %r" % (key,))
+            STATE[key] = weaver_board.exact(copy.deepcopy(value))
     given = dict(ANSWERS)
     if answers:
         unknown = sorted(set(answers) - set(ANSWERS))

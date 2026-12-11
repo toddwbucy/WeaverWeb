@@ -25,7 +25,10 @@
 //! leaves its ends to its wires, the ends its wires give it, where each
 //! object and drawn card stands on the Loop page's board, and what is
 //! selected: an object, a drawn card, or a piece of the platform with its
-//! contracts (Todd's walk of main, 2026-12-08). It rides as one named text
+//! contracts (Todd's walk of main, 2026-12-08), and the agent's prepared
+//! state (Spec 6.4, Prepare state child 4): each live entry by its key,
+//! identity, shape, head version and file under `state/`, the changes held
+//! for the person, and what became of Claude Code's last state file. It rides as one named text
 //! after the person's own context, within the run's context bound, and
 //! never enters the command line.
 //!
@@ -33,8 +36,11 @@
 //! written in a fixed order and cut from its tail, so when room runs short
 //! the selection's line goes first, then the drawn cards from the last by
 //! name, then the objects from the last by name, then the work list and the
-//! wires, then the system prompt's line and the loop, the state
-//! declaration, the record and the agent's name last of all. An item's
+//! wires, then the system prompt's line and the loop, the prepared state,
+//! the state declaration, the record and the agent's name last of all. The
+//! prepared state is written whole, at most 32 entries of one line each,
+//! their held changes and one sentence of at most 4,096 bytes, so a cut
+//! that reaches it has already taken everything after it. An item's
 //! place rides on the item's own lines and goes with it. No object or drawn
 //! card past the bound is written. The objects come before the drawn cards
 //! since an object is what a loop is assembled from and runs, and a drawn
@@ -68,6 +74,12 @@ pub fn system_prompt_said(latest: Option<(i64, &str)>) -> String {
 /// The note's line where no system prompt is saved.
 pub const SYSTEM_PROMPT_DEFAULT: &str =
     "System prompt: the shipped default, not saved in Weaver Web yet.";
+
+/// **The prepared state's lead in the note** (Spec 6.4).
+pub const PREPARED_SAID: &str = "Its prepared state, the values Weaver Web keeps for it to seed: each live entry below is one file under state/ in this folder, named by its identity, a line of JSON of its entry, key, sentence, shape, head version (0 for none) and head value (null for none), laid read-only before this turn. To change values, write proposed-state.json: a JSON list of at most 32 items, each exactly {\"entry\": its identity, \"read\": the head version you read, \"value\": the value}, no entry twice. A value made over the head standing lands as the next version; one made over another head is held for the person, who confirms or discards it. You never seed.";
+
+/// The note's line where no entry is declared.
+pub const NO_PREPARED: &str = "Its prepared state: no entry is declared yet, so state/ holds no file and proposed-state.json lands nothing; a person declares entries on the Prepare page.";
 
 /// The note's name, as the run's standard input heads it.
 pub const AGENT_TEXT: &str = "this agent, as Weaver Web knows it";
@@ -226,6 +238,10 @@ pub async fn agent_context(
     let declared = named
         .as_ref()
         .and_then(|saved| crate::declaration::Document::read_saved(&saved.body).ok());
+    text.push('\n');
+    // **The prepared state** (Spec 6.4), whole and early, so the tail's
+    // cut takes it only after everything below.
+    text.push_str(&prepared_said(store, id).await?);
     text.push('\n');
     match store.loop_head(id).await? {
         Some(head) => {
@@ -452,6 +468,56 @@ pub async fn agent_context(
         name: AGENT_TEXT.to_owned(),
         text: bounded(text, bound),
     }))
+}
+
+/// **The agent's prepared state in the note** (Spec 6.4): each live entry,
+/// in the order first declared, by its key (quoted as JSON, so one line),
+/// identity, shape, head version and file; each change held for the person
+/// on a live entry; and what became of Claude Code's last state file. No
+/// value enters it: the values are in the files.
+pub async fn prepared_said(store: &Store, id: &AgentId) -> anyhow::Result<String> {
+    let entries = store.state_entries(id).await?;
+    if entries.is_empty() {
+        return Ok(format!("{NO_PREPARED}\n"));
+    }
+    let quoted = |key: &str| serde_json::Value::String(key.to_owned()).to_string();
+    let mut text = String::new();
+    let _ = writeln!(text, "{PREPARED_SAID}");
+    for e in &entries {
+        let head = match store.state_draft_head(&e.entry_id).await? {
+            Some(head) => format!("version {}", head.version),
+            None => "no value saved".to_owned(),
+        };
+        let _ = writeln!(
+            text,
+            "- {} ({}): {}, {head}, state/{}.json.",
+            quoted(&e.key),
+            e.entry_id,
+            e.shape.word(),
+            e.entry_id
+        );
+    }
+    let version = |n: i64| match n {
+        0 => "no value".to_owned(),
+        n => format!("version {n}"),
+    };
+    for h in store.state_held_open(id).await? {
+        let Some(e) = entries.iter().find(|e| e.entry_id == h.entry_id) else {
+            continue;
+        };
+        let _ = writeln!(
+            text,
+            "Held for the person: your change to {} from turn {}, made over {} while {} stood; it lands only by the person's Confirm.",
+            quoted(&e.key),
+            h.turn_sequence,
+            version(h.base),
+            version(h.head_then)
+        );
+    }
+    if let Some(said) = store.state_proposal_said(id).await? {
+        let _ = writeln!(text, "{}", super::prepare::claude_said_of(&said).1);
+    }
+    Ok(text)
 }
 
 /// **A wire in words**: its number, its kind, its ends as the page says

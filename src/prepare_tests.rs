@@ -1473,3 +1473,59 @@ async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send(
         .unwrap();
     assert_eq!(turns, 1, "the refused laying's turn was not sent");
 }
+
+/// **The turn's note carries the prepared state** (Spec 6.4, 2.16): each
+/// live entry by its key, identity, shape, head version and file, the
+/// change held for the person, and what became of the last state file,
+/// written before the loop's line so the tail's cut reaches it late, and
+/// no value in it.
+///
+/// Perturbation (measured 2026-12-11): write the prepared state after the
+/// selection's line, at the note's tail, and it stands after the loop's.
+#[tokio::test]
+async fn the_turns_note_carries_the_prepared_state_early_and_no_value() {
+    use crate::surfaces::claude_context::{AGENT_TEXT, NO_LOOP, PREPARED_SAID};
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\": 1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    let over = format!(r#"[{{"entry":"{plan}","read":0,"value":{{"x":2}}}}]"#);
+    st.turn(&over, &over).await;
+    st.turn("[]", "[]").await;
+    let sends: Vec<serde_json::Value> = st
+        ._claude
+        .seen()
+        .iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|ask| ask["ask"] == "send")
+        .collect();
+    assert_eq!(sends.len(), 2);
+    let note = sends[1]["context"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["text"]["name"] == AGENT_TEXT)
+        .and_then(|c| c["text"]["text"].as_str())
+        .expect("the agent's note")
+        .to_owned();
+    for line in [
+        format!("- \"plan\" ({plan}): object, version 1, state/{plan}.json."),
+        format!("- \"name\" ({name}): text, no value saved, state/{name}.json."),
+        "Held for the person: your change to \"plan\" from turn 1, made over no value while version 1 stood; it lands only by the person's Confirm.".to_owned(),
+        "Claude Code's state file of turn 1 was read: ".to_owned(),
+    ] {
+        assert!(note.contains(&line), "{line} in {note}");
+    }
+    let lead = note.find(PREPARED_SAID).expect("the lead");
+    assert!(
+        lead < note.find(NO_LOOP).expect("the loop's line"),
+        "{note}"
+    );
+    assert!(!note.contains("\"x\""), "no value in the note: {note}");
+}

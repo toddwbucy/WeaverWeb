@@ -80,7 +80,8 @@ pub enum Source {
 }
 
 impl Source {
-    fn word(self) -> &'static str {
+    /// The word the table and the page say.
+    pub fn word(self) -> &'static str {
         match self {
             Source::Typed => "typed",
             Source::File => "file",
@@ -825,12 +826,18 @@ pub enum Revision<'a> {
     Retire,
 }
 
+/// An entry's sentence refused, in one sentence.
+pub const NOT_A_SENTENCE: &str = "An entry's sentence is 1 to 500 bytes on one line.";
+
+/// **An entry's sentence, checked**: 1 to 500 bytes on one line, the
+/// table's own rule, so the page refuses it before any record.
+pub fn sentence_fits(sentence: &str) -> bool {
+    !sentence.is_empty() && sentence.len() <= 500 && !sentence.contains(['\n', '\r'])
+}
+
 /// A sentence, checked: 1 to 500 bytes on one line.
 fn check_sentence(sentence: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !sentence.is_empty() && sentence.len() <= 500 && !sentence.contains(['\n', '\r']),
-        "an entry's sentence is 1 to 500 bytes on one line"
-    );
+    anyhow::ensure!(sentence_fits(sentence), NOT_A_SENTENCE);
     Ok(())
 }
 

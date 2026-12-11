@@ -1,0 +1,66 @@
+{#- **The declared entries** (Spec 6.4): each in its own box, its key, its
+    sentence, its shape, its version and who saved it, and its value's head;
+    a head not of the entry's shape marked. For a person whose grant
+    carries seed, each box revises and retires its entry and a form under
+    them declares another, each a plain form that also posts through htmx
+    into this box and answers here; a refused form keeps what was typed
+    with the version it was read at. An observer reads, and no form is
+    offered. -#}
+<div>
+{%- if let Some(outcome) = e.outcome %}
+<p class="note" role="status">{{ outcome }}</p>
+{%- endif %}
+<p class="note read">{{ e.count_said }}</p>
+{%- if e.rows.is_empty() %}
+<p class="note">{{ e.none_declared }}</p>
+{%- endif %}
+{%- for r in e.rows %}
+<details class="loop-box" open id="entry-{{ r.entry_id }}">
+  <summary><span class="mono">{{ r.key }}</span> <span class="pill">{{ r.shape }}</span></summary>
+  <div class="body">
+    {%- if let Some(said) = r.said %}
+    <p class="note" role="status">{{ said }}</p>
+    {%- endif %}
+    <p>{{ r.sentence }}</p>
+    <p class="note read">{{ r.saved_said }}</p>
+    <p class="note read">{{ r.head_said }}</p>
+    {%- if let Some(misfit) = r.misfit %}
+    <p class="note"><span class="status hold">not of its shape</span> {{ misfit }}</p>
+    {%- endif %}
+    {%- if e.may_write %}
+    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="#state-entries" hx-swap="innerHTML">
+      <input type="hidden" name="act" value="revise">
+      <input type="hidden" name="version" value="{{ r.form_version }}">
+      <label>Its sentence <input type="text" name="sentence" value="{{ r.form_sentence }}" maxlength="500" required></label>
+      <label>Its shape <select name="shape">
+        {%- for word in e.shapes %}<option value="{{ word }}"{% if *word == r.form_shape %} selected{% endif %}>{{ word }}</option>{% endfor %}
+      </select></label>
+      <button type="submit" class="verb">Revise</button>
+    </form>
+    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="#state-entries" hx-swap="innerHTML">
+      <input type="hidden" name="act" value="retire">
+      <input type="hidden" name="version" value="{{ r.version }}">
+      <button type="submit" class="verb">Retire</button>
+    </form>
+    {%- endif %}
+  </div>
+</details>
+{%- endfor %}
+{%- if e.may_write %}
+<h3>Declare an entry</h3>
+<form method="post" action="/agents/{{ e.agent_id }}/prepare/entries" hx-post="/agents/{{ e.agent_id }}/prepare/entries" hx-target="#state-entries" hx-swap="innerHTML">
+  <label>Its key <input type="text" name="key" class="mono" value="{{ e.typed.key }}" maxlength="255" spellcheck="false" autocomplete="off" required></label>
+  <label>What it holds, in a sentence <input type="text" name="sentence" value="{{ e.typed.sentence }}" maxlength="500" required></label>
+  <label>Its shape <select name="shape">
+    {%- for word in e.shapes %}<option value="{{ word }}"{% if *word == e.typed.shape %} selected{% endif %}>{{ word }}</option>{% endfor %}
+  </select></label>
+  {%- if e.declare_offered %}
+  <button type="submit" class="verb">Declare</button>
+  {%- else %}
+  <button type="submit" class="verb" disabled aria-describedby="declare-why">Declare</button><span class="why" id="declare-why">{{ e.declare_why }}</span>
+  {%- endif %}
+</form>
+{%- else %}
+<p class="note">{{ e.observer_said }}</p>
+{%- endif %}
+</div>

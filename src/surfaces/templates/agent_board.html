@@ -119,10 +119,10 @@
   </details>
   <details class="loop-box" open id="system-prompt">
     <summary>System prompt <span class="backing built">built</span></summary>
-    {#- **The box and the save points** (Spec 6.3, 7.5), loaded through htmx
-        from their own address, each read asked there; with no script, the
-        link draws them on a page of their own. -#}
-    <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/loop/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/loop/prompt">{{ prompt_said }}</a></p></div>
+    {#- **The box and the save points moved to Prepare state** (Spec 6.3,
+        6.4; the operator's ruling of 2026-12-10): the Loop page keeps one
+        line linking them. -#}
+    <div class="body"><p class="note read"><a href="/agents/{{ agent_id }}/prepare#system-prompt">{{ prompt_said }}</a></p></div>
   </details>
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>

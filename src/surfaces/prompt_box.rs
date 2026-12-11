@@ -1,9 +1,10 @@
 //! conforms: web-the-loop-page-seeds-reads-and-restores-by-name
 //! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
-//! **The system prompt box and restore by name** (Spec 6.3, 7.5; the prompt
-//! box, child 3), in Build's column of the Loop page, under the three
-//! verbs. The Loop page loads the box from `GET /agents/{agent}/loop/prompt`
+//! **The system prompt box and restore by name** (Spec 6.4, 7.5; the prompt
+//! box, child 3), the first pane of the Prepare state page, moved there from
+//! the Loop page's Build column with its routes (the operator's ruling of
+//! 2026-12-10). The page loads the box from `GET /agents/{agent}/prepare/prompt`
 //! through htmx, the fragment alone where the request is htmx's, and a plain
 //! link to the same address draws it on a page of its own.
 //!
@@ -11,7 +12,7 @@
 //!   2026-12-08): it holds the latest version saved in Weaver Web
 //!   (`store::system_prompt`), or, with none, the shipped default
 //!   (`src/surfaces/system-prompt-default.txt`) marked as not saved. **Save**
-//!   (`POST /agents/{agent}/loop/prompt/save`, the fields `prompt` and
+//!   (`POST /agents/{agent}/prepare/prompt/save`, the fields `prompt` and
 //!   `base`, each once, `base` the version the text was edited from)
 //!   checks the text by the seed's rule (`admin_service::check_prompt`)
 //!   before anything is recorded, then, for a person whose grant carries
@@ -24,7 +25,7 @@
 //!   version the agent holds, by its digest, and whether the latest saved
 //!   version differs; where the agent cannot be read back, what was last
 //!   installed from here, by the seed records (migration `0051`).
-//! - **Install prompt** (`POST /agents/{agent}/loop/prompt`, the form's
+//! - **Install prompt** (`POST /agents/{agent}/prepare/prompt`, the form's
 //!   one field `version`, the latest saved version the page showed) asks
 //!   the person's `install_prompt` with that version's text, offered only
 //!   where a version is saved and admin speaks version 4.
@@ -32,7 +33,7 @@
 //!   `list-save-points`, in ordinal order, newest last, the last marked as
 //!   what the next load restores; a loadable row has a radio, and one that
 //!   is not shows its reason in its place.
-//! - **Restore this save point** (`POST /agents/{agent}/loop/restore`, the
+//! - **Restore this save point** (`POST /agents/{agent}/prepare/restore`, the
 //!   form's one field `save_point`) asks the person's `restore_named`.
 //!
 //! Every ask goes through the listener's held ask, which checks the grant,
@@ -62,11 +63,11 @@ use crate::surfaces::reading::{
 };
 
 /// The box's address: its read (`GET`) and Install prompt (`POST`).
-pub const PROMPT_PATH: &str = "/agents/{agent}/loop/prompt";
+pub const PROMPT_PATH: &str = "/agents/{agent}/prepare/prompt";
 /// Save's address.
-pub const SAVE_PATH: &str = "/agents/{agent}/loop/prompt/save";
+pub const SAVE_PATH: &str = "/agents/{agent}/prepare/prompt/save";
 /// Restore this save point's address.
-pub const RESTORE_PATH: &str = "/agents/{agent}/loop/restore";
+pub const RESTORE_PATH: &str = "/agents/{agent}/prepare/restore";
 
 /// A seed's refusals' action, its own records.
 pub const SEED_ACTION: &str = "prompt seed";
@@ -294,7 +295,7 @@ fn one_field(body: &[u8], field: &str) -> Option<String> {
 /// bytes then UTF-8 or nothing. A lossy decoder would turn bytes that are
 /// not UTF-8 into U+FFFD and install what was never typed; a U+FFFD sent
 /// as its own three bytes is taken.
-fn strict(raw: &[u8]) -> Option<String> {
+pub(crate) fn strict(raw: &[u8]) -> Option<String> {
     let hex = |b: u8| char::from(b).to_digit(16);
     let mut out = Vec::with_capacity(raw.len());
     let mut at = 0;
@@ -360,7 +361,7 @@ pub fn parse_install(body: &[u8]) -> Result<i64, &'static str> {
 }
 
 /// A version as a form carries it: ASCII digits alone, at most 18.
-fn version_of(raw: &str) -> Option<i64> {
+pub(crate) fn version_of(raw: &str) -> Option<i64> {
     (!raw.is_empty() && raw.len() <= 18 && raw.bytes().all(|b| b.is_ascii_digit()))
         .then(|| raw.parse().ok())
         .flatten()

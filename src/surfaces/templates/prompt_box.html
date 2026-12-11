@@ -67,4 +67,7 @@
 {%- else %}
 <button type="button" class="verb" disabled aria-describedby="restore-why">Restore this save point</button><span class="why" id="restore-why">{{ b.restore_why }}</span>
 {%- endif %}
+{%- if let Some(form) = b.grants_again %}
+{{ form|safe }}
+{%- endif %}
 </div>

@@ -842,19 +842,21 @@ async fn grant_adds(s: &Store) -> i64 {
     .unwrap()
 }
 
-/// **An admin holding no role on the agent is not sent to its Loop page**
-/// (Spec 6.2, 6.3; the review of 2026-12-03): after ada confirms, the
+/// **An admin holding no role on the agent is not sent to its pages**
+/// (Spec 6.2, 6.3, 6.4; the review of 2026-12-03): after ada confirms, the
 /// transfer's fragment sends ada and a second admin, bob, holding no grant
 /// on the agent, to the Confirm page, where Check the model stands; once a
-/// check passed, the check's fragment sends ada to the Loop page and bob
-/// to the build page, as the transfer's pane did before the check stood
-/// (CodeRabbit on #400), and the build page's text links no loop page; the rail's Loop step on every setup page leads bob to the build
-/// page, since the Loop page would answer bob 404, and ada to the Loop page.
+/// check passed, the check's fragment sends ada to the agent's Prepare
+/// state page, the next on the path, and bob to the setup's Prepare state
+/// step (CodeRabbit on #400), and neither that step nor the build page
+/// links the agent's pages; the rail's Prepare state and Loop steps on
+/// every setup page lead bob to the setup's steps, since the agent's pages
+/// would answer bob 404, and ada to the agent's pages.
 ///
-/// Perturbation: send every admin to the Loop page, and bob's redirect is
-/// a page that answers 404.
+/// Perturbation: send every admin to the agent's Prepare state page, and
+/// bob's redirect is a page that answers 404.
 #[tokio::test]
-async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
+async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
         return;
     };
@@ -925,36 +927,57 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_loop_page() {
     )
     .await
     .unwrap();
+    // **A passed check leads on to Prepare state** (Spec 6.4): the agent's
+    // own page for ada, who holds a role on it, the setup's step for bob.
     let (status, to, _) = redirect(ada.clone(), "check").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(to, Some(format!("/agents/{agent}/loop")));
+    assert_eq!(to, Some(format!("/agents/{agent}/prepare")));
     let (status, to, body) = redirect(bob.clone(), "check").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(to, Some(format!("/setup/{setup}/build")));
-    // The Confirm page drawn after the check passed links bob to the build
-    // page and no Loop page.
+    assert_eq!(to, Some(format!("/setup/{setup}/prepare")));
+    // The Confirm page drawn after the check passed links bob to the
+    // setup's Prepare state step and none of the agent's pages.
     let landed = read(&app, &confirm, &bob).await;
     assert!(
         landed.contains(&format!(
-            "href=\"/setup/{setup}/build\">Go to the build page"
-        )) && !landed.contains(&format!("/agents/{agent}/loop\"")),
+            "href=\"/setup/{setup}/prepare\">Go to the Prepare state step"
+        )) && !landed.contains(&format!("/agents/{agent}/loop\""))
+            && !landed.contains(&format!("/agents/{agent}/prepare\"")),
         "{landed}"
+    );
+    let step = read(&app, &format!("/setup/{setup}/prepare"), &bob).await;
+    assert!(
+        step.contains("<a class=\"step here\" href=")
+            && !step.contains(&format!("/agents/{agent}/prepare\"")),
+        "{step}"
     );
     let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
     assert!(
         !build.contains(&format!("/agents/{agent}/loop\"")),
         "{build}"
     );
-    // **The rail's Loop step** leads ada to the Loop page and bob to the
-    // build page, on every setup page.
-    let step = |href: String| format!("href=\"{href}\">Loop</a>");
-    for (session, href) in [
-        (&ada, format!("/agents/{agent}/loop")),
-        (&bob, format!("/setup/{setup}/build")),
+    // **The rail's Prepare state and Loop steps** lead ada to the agent's
+    // pages and bob to the setup's steps, on every setup page.
+    let step = |href: String, title: &str| format!("href=\"{href}\">{title}</a>");
+    for (session, at) in [
+        (&ada, format!("/agents/{agent}")),
+        (&bob, format!("/setup/{setup}")),
     ] {
-        for page in ["models", "placement", "confirm", "build"] {
+        let loop_at = if at.starts_with("/agents") {
+            format!("{at}/loop")
+        } else {
+            format!("{at}/build")
+        };
+        for page in ["models", "placement", "confirm", "prepare", "build"] {
             let shown = read(&app, &format!("/setup/{setup}/{page}"), session).await;
-            assert!(shown.contains(&step(href.clone())), "{page}: {shown}");
+            assert!(
+                shown.contains(&step(format!("{at}/prepare"), "Prepare state")),
+                "{page}: {shown}"
+            );
+            assert!(
+                shown.contains(&step(loop_at.clone(), "Loop")),
+                "{page}: {shown}"
+            );
         }
     }
 }
@@ -1077,6 +1100,26 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
         page.contains(&format!("<a class=\"step here\" href=\"{href}\">Loop</a>")),
         "{page}"
     );
+    // **The Prepare state page carries the same rail** (Spec 6.4), Prepare
+    // state marked between Confirm and the Loop, each the agent's page.
+    let prepare = format!("/agents/{agent}/prepare");
+    let (status, _, shown) = crate::admin_tests::send_as(&app, "GET", &prepare, None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    let rail = shown
+        .split("<nav class=\"rail\"")
+        .nth(1)
+        .and_then(|r| r.split("</nav>").next())
+        .expect("the rail");
+    let (confirm_at, prepare_at, loop_at) = (
+        rail.find(">Confirm</a>").expect("Confirm"),
+        rail.find(&format!(
+            "<a class=\"step here\" href=\"{prepare}\">Prepare state</a>"
+        ))
+        .expect("Prepare state, marked"),
+        rail.find(&format!("<a class=\"step\" href=\"{href}\">Loop</a>"))
+            .expect("the Loop"),
+    );
+    assert!(confirm_at < prepare_at && prepare_at < loop_at, "{rail}");
     assert!(
         page.contains(&format!(
             "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"

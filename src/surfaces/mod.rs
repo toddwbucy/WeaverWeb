@@ -43,6 +43,7 @@ pub mod loop_parts;
 pub mod loop_place;
 pub mod loop_sketch;
 pub mod loop_template;
+pub mod prepare;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;

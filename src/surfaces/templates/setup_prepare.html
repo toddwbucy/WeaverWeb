@@ -1,0 +1,20 @@
+{% extends "setup_frame.html" %}
+{% block panes %}
+{#- The setup's Prepare state step (Spec 6.4): the agent's state is
+    prepared on the agent's own page, which a person holding a role on the
+    agent opens once Confirm stands and the box is paired. Where that holds
+    for the person reading, the pane links it; otherwise it is Blocked and
+    says what it waits on. -#}
+<section class="pane">
+  <header><h2>Prepare state</h2><span class="backing built">built</span>{% if prepare_href.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the setup, and your roles on its agent</span></header>
+  <div class="body">
+    <p class="lede">An agent's state is prepared on its own Prepare state page: its system prompt, the entries its loop reads, and Seed, which writes them to the agent while it is unloaded.</p>
+    {%- if let Some(href) = prepare_href %}
+    <p>The agent's state is prepared on <a href="{{ href }}">its Prepare state page</a>.</p>
+    {%- endif %}
+  </div>
+  {%- if prepare_href.is_none() %}
+  <footer>Waits on Confirm standing, the box paired, and a role on the agent.</footer>
+  {%- endif %}
+</section>
+{% endblock %}

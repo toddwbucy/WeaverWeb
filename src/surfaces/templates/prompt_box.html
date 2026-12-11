@@ -13,7 +13,7 @@
 {%- if let Some(outcome) = b.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
 {%- endif %}
-<form method="post" action="/agents/{{ b.agent_id }}/loop/prompt/save">
+<form method="post" action="/agents/{{ b.agent_id }}/prepare/prompt/save">
 <input type="hidden" name="base" value="{{ b.base }}">
 <div class="loop-drop"><label for="prompt-text">The system prompt's text</label><textarea id="prompt-text" name="prompt" rows="6" spellcheck="false" autocomplete="off" aria-describedby="prompt-bound"{% if !b.save_offered %} readonly{% endif %}>
 {{ b.text }}</textarea></div>
@@ -27,7 +27,7 @@
 </form>
 <p class="note read">{{ b.read_said }}</p>
 <p class="note read">{{ b.installed_said }}</p>
-<form method="post" action="/agents/{{ b.agent_id }}/loop/prompt">
+<form method="post" action="/agents/{{ b.agent_id }}/prepare/prompt">
 <input type="hidden" name="version" value="{{ b.version }}">
 {%- if b.install_offered %}
 <button type="submit" class="verb">Install prompt</button>
@@ -40,7 +40,7 @@
 <p class="note">{{ said }}</p>
 {%- endif %}
 {%- if !b.rows.is_empty() %}
-<form method="post" action="/agents/{{ b.agent_id }}/loop/restore">
+<form method="post" action="/agents/{{ b.agent_id }}/prepare/restore">
 <table>
 <thead><tr><th>pick</th><th>name</th><th>taken</th><th>how</th><th>prompt</th></tr></thead>
 <tbody>

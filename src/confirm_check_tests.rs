@@ -236,13 +236,14 @@ async fn fragment(
 /// runs the pane draws it running with no form and polls, its fragment
 /// answering 200, and a second post is refused 409 with nothing asked; the
 /// answer `model_checked` at exit 0 is kept against the tuple, by the
-/// person, and the fragment then leads to the Loop page; the page draws the
+/// person, and the fragment then leads to the agent's Prepare state page,
+/// the next on the path (Spec 6.4); the page draws the
 /// pass, the file type and the files read, and the way on, with no form.
 ///
 /// Perturbations (each measured 2026-12-10): take no place for the tuple,
 /// and the second post is asked; keep no row, and no check is kept.
 #[tokio::test]
-async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page() {
+async fn check_the_model_follows_confirm_and_once_passed_leads_to_prepare_state() {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let Some((rig, _fake, _, _cache)) =
@@ -326,7 +327,7 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_loop_page(
     }
     let redirect = redirect.expect("the fragment leads on once the check passed");
     assert!(
-        redirect.starts_with("/agents/ag-") && redirect.ends_with("/loop"),
+        redirect.starts_with("/agents/ag-") && redirect.ends_with("/prepare"),
         "{redirect}"
     );
     let passed = read(&rig.app, &confirm, &ada).await;
@@ -614,7 +615,8 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     assert_eq!(status.as_u16(), 286, "{pane}");
     assert!(pane.contains("passed") && pane.contains(&link), "{pane}");
     assert!(
-        !pane.contains("Go to the agent's Loop page") && !pane.contains("Go to the build page"),
+        !pane.contains("Go to the agent's Prepare state page")
+            && !pane.contains("Go to the Prepare state step"),
         "{pane}"
     );
 }

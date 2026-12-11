@@ -1,0 +1,43 @@
+{% extends "instrument.html" %}
+{% block title %}{{ name }}, Prepare state - weaver-web{% endblock %}
+{% block rail %}
+{#- **Prepare state on the setup's rail** (Spec 6.4): the setup's pages in
+    the path's order where an admin reads an agent whose setup is paired,
+    Prepare state marked between Confirm and the Loop; else the page's own
+    mark alone. -#}
+<nav class="rail" aria-label="Prepare the state of {{ name }}">
+  <span class="stage"><b>1</b> Declare</span>
+  {%- for step in steps %}
+  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
+  {%- endfor %}
+  <span class="left"><a href="/agents/{{ agent_id }}">{{ label }}</a>, {{ agent_id }}; your roles: {{ roles }}</span>
+</nav>
+{% endblock %}
+{% block body %}
+{#- **The Prepare state page** (Spec 6.4): three panes, the system prompt
+    box, the declared entries and Seed. -#}
+<h1>Prepare state</h1>
+<div class="stack">
+<section class="pane" id="system-prompt">
+  <header><h2>System prompt and save points</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
+  {#- **The box and the save points** (Spec 6.4, 7.5), moved here from the
+      Loop page, loaded through htmx from their own address, each read
+      asked there; with no script, the link draws them on a page of their
+      own. -#}
+  <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/prepare/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/prepare/prompt">Read the system prompt and the save points</a></p></div>
+</section>
+<section class="pane" id="entries">
+  <header><h2>State entries</h2><span class="backing built">built</span><span class="source">Weaver Web's store</span></header>
+  <div class="body" id="state-entries">
+{% include "prepare_entries.html" %}
+  </div>
+</section>
+<section class="pane" id="seed">
+  <header><h2>Seed</h2><span class="backing unbuilt">unbuilt</span></header>
+  <div class="body">
+    <p class="note">{{ seed_replaces }}</p>
+    <button type="button" class="verb" disabled aria-describedby="seed-why">Seed</button><span class="why" id="seed-why">{{ seed_why }}</span>
+  </div>
+</section>
+</div>
+{% endblock %}

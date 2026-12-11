@@ -32,8 +32,10 @@
 //! **The order of cutting** (the Planner's brief of 2026-12-07): the note is
 //! written in a fixed order and cut from its tail, so when room runs short
 //! the selection's line goes first, then the drawn cards from the last by
-//! name, then the objects from the last by name, then the work list and the
-//! wires, then the system prompt's line and the loop, the state
+//! name, then the objects from the last by name, then the work list, the
+//! line on Claude Code's own latest proposal (refused with why, or standing;
+//! the operator's walk of 2026-12-10, item 8) and the wires, then the
+//! system prompt's line and the loop, the state
 //! declaration, the record and the agent's name last of all. An item's
 //! place rides on the item's own lines and goes with it. No object or drawn
 //! card past the bound is written. The objects come before the drawn cards
@@ -286,6 +288,16 @@ pub async fn agent_context(
         text.push_str(WIRE_COMMENT);
         text.push('\n');
     }
+    // **Claude Code's own latest proposal** (the operator's walk of
+    // 2026-12-10, item 8): a refused one with why, so the next turn knows
+    // none of it was drawn; else a standing one, with what was left out.
+    text.push_str(
+        &proposal_said(
+            store.latest_proposal_refused(id).await?.as_ref(),
+            store.standing_proposal(id).await?.as_ref(),
+        )
+        .unwrap_or_default(),
+    );
     text.push('\n');
     // **The SPU's ports** (Spec 6.3's table), from the declaration saved
     // under the agent's name, as the board draws them.
@@ -452,6 +464,41 @@ pub async fn agent_context(
         name: AGENT_TEXT.to_owned(),
         text: bounded(text, bound),
     }))
+}
+
+/// **Claude Code's own latest proposal, in the note** (Spec 2.16; the
+/// operator's walk of 2026-12-10, item 8): where the latest proposal file
+/// was refused, its turn and why, and that none of it is drawn; else, where
+/// one stands, its turn, that it is not yet the drawing and what was left
+/// out of it; else nothing.
+pub fn proposal_said(
+    refused: Option<&crate::store::loop_proposal::RefusedProposal>,
+    standing: Option<&crate::store::loop_proposal::Standing>,
+) -> Option<String> {
+    if let Some(r) = refused
+        && crate::store::loop_proposal::not_read_back(&r.said)
+    {
+        return Some(format!(
+            "Your latest proposed-diagram.json, at turn {}, was not read back, so none of it is on the board: {} To propose it, write the file again.\n",
+            r.turn, r.said
+        ));
+    }
+    if let Some(r) = refused {
+        return Some(format!(
+            "Your latest proposed-diagram.json, at turn {}, was refused, so none of it is on the board: {} To propose it, write the file again with that fixed.\n",
+            r.turn, r.said
+        ));
+    }
+    let s = standing?;
+    let mut said = format!(
+        "Your proposal of turn {} stands over the board, not yet the drawing; the operator accepts it or discards it.",
+        s.turn
+    );
+    if let Some(left) = &s.said {
+        let _ = write!(said, " Left out when it was kept: {left}");
+    }
+    said.push('\n');
+    Some(said)
 }
 
 /// **A wire in words**: its number, its kind, its ends as the page says

@@ -14,7 +14,7 @@
   <thead><tr><th>Agent</th><th>Box</th><th>Gate</th><th>Admin</th><th>State</th></tr></thead>
   <tbody>
   {%- for r in rows %}
-  <tr><td class="mono">{{ r.agent_id }}</td><td class="mono">{{ r.box }}</td><td class="mono">{{ r.gate }}</td><td class="mono">{{ r.admin }}</td><td>{{ r.label }}</td></tr>
+  <tr><td class="mono">{{ r.agent_id }}</td><td class="mono">{{ r.box }}</td><td class="mono">{{ r.gate }}</td><td class="mono">{{ r.admin }}</td><td>{% if let Some(p) = r.presence %}<span class="status {{ p.hue }}">{{ p.word }}</span>{% endif %}</td></tr>
   {%- endfor %}
   </tbody>
 </table>

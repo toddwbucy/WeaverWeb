@@ -452,6 +452,90 @@ pub enum Said {
     Error(String),
 }
 
+/// **A turn's reply as its box shows it** (Spec 6.3; the operator's walk of
+/// 2026-12-10): Claude's text as markdown in the reading font, and each run
+/// of tool calls set apart, folded as one under a line naming its tools,
+/// each call folded again inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    /// Claude's text, its HTML ([`super::markdown::reply_html`]).
+    Reply(String),
+    /// A run of tool calls with nothing Claude wrote between them.
+    Tools(ToolRun),
+    /// Claude Code's own word that the turn ended in error.
+    Error(String),
+}
+
+/// **A run of tool calls**, folded as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRun {
+    /// "3 tool calls: Read, Write", its tools in order, each once.
+    pub said: String,
+    /// Whether any call in it answered in error.
+    pub errors: bool,
+    pub calls: Vec<ToolCall>,
+}
+
+/// **One tool call**, as [`Said::Tool`] holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub name: String,
+    pub input: String,
+    pub result: Option<String>,
+    pub error: bool,
+}
+
+/// **What the box shows of a turn's parts**: each text as its markdown, and
+/// consecutive tool calls gathered into one [`ToolRun`].
+pub fn shown_of(said: Vec<Said>) -> Vec<Shown> {
+    let mut shown: Vec<Shown> = Vec::new();
+    for part in said {
+        match part {
+            Said::Text(text) => shown.push(Shown::Reply(super::markdown::reply_html(&text))),
+            Said::Error(words) => shown.push(Shown::Error(words)),
+            Said::Tool {
+                name,
+                input,
+                result,
+                error,
+            } => {
+                let call = ToolCall {
+                    name,
+                    input,
+                    result,
+                    error,
+                };
+                match shown.last_mut() {
+                    Some(Shown::Tools(run)) => run.calls.push(call),
+                    _ => shown.push(Shown::Tools(ToolRun {
+                        said: String::new(),
+                        errors: false,
+                        calls: vec![call],
+                    })),
+                }
+            }
+        }
+    }
+    for part in &mut shown {
+        if let Shown::Tools(run) = part {
+            let mut names: Vec<&str> = Vec::new();
+            for call in &run.calls {
+                if !names.contains(&call.name.as_str()) {
+                    names.push(&call.name);
+                }
+            }
+            run.said = format!(
+                "{} tool call{}: {}",
+                run.calls.len(),
+                if run.calls.len() == 1 { "" } else { "s" },
+                names.join(", ")
+            );
+            run.errors = run.calls.iter().any(|c| c.error);
+        }
+    }
+    shown
+}
+
 /// `text` cut to at most `bound` bytes at a character's edge, marked where
 /// cut.
 pub fn cut(text: &str, bound: usize) -> String {
@@ -648,7 +732,7 @@ pub struct TurnBox {
     /// **What the run knew, in one line** (Spec 2.16, 6.3), or empty
     /// where nothing was recorded.
     pub provenance: String,
-    pub said: Vec<Said>,
+    pub shown: Vec<Shown>,
     /// Whether the turn runs, offering Stop.
     pub running: bool,
     /// Whether the box re-reads itself: while the turn runs, and after its
@@ -678,6 +762,37 @@ pub struct TurnBox {
     /// Whether the reader may stop the run and read its files: the admin
     /// grant.
     pub writes: bool,
+    /// **What became of the proposal file the run wrote** (Spec 6.3; the
+    /// operator's walk of 2026-12-10, item 8): its status word and hue and
+    /// its words, none where the run wrote none.
+    pub proposal: Option<(&'static str, &'static str, String)>,
+}
+
+/// **A turn's proposal kept**, in its box.
+pub const PROPOSAL_KEPT_SAID: &str =
+    "Its proposed diagram was kept over the board for the operator to accept or discard.";
+
+/// **A turn's proposal in its box**: the word, its hue and the words.
+pub fn proposal_line(
+    said: Option<crate::store::claude_conversation::ProposalSaid>,
+) -> Option<(&'static str, &'static str, String)> {
+    use crate::store::claude_conversation::ProposalSaid;
+    match said? {
+        ProposalSaid::Kept(None) => Some(("proposed", "ok", PROPOSAL_KEPT_SAID.to_owned())),
+        ProposalSaid::Kept(Some(left)) => {
+            Some(("proposed", "ok", format!("{PROPOSAL_KEPT_SAID} {left}")))
+        }
+        ProposalSaid::Refused(why) if crate::store::loop_proposal::not_read_back(&why) => Some((
+            "proposal not read",
+            "hold",
+            format!("None of the proposed diagram is drawn. {why}"),
+        )),
+        ProposalSaid::Refused(why) => Some((
+            "proposal refused",
+            "fail",
+            format!("None of the proposed diagram is drawn. {why}"),
+        )),
+    }
 }
 
 /// A digest as the line shows it: its first twelve characters.
@@ -782,7 +897,8 @@ impl TurnBox {
             .any(|f: &FileLine| f.path == crate::claude::run::MISSING_FILE);
         TurnBox {
             agent_id: agent.to_owned(),
-            said: said_of(&turn.events),
+            shown: shown_of(said_of(&turn.events)),
+            proposal: proposal_line(turn.proposal),
             running: end.is_none(),
             polls: end.is_none() || awaited > 0,
             tests: turn.tests.into_iter().map(test_line).collect(),
@@ -1284,6 +1400,83 @@ mod tests {
         assert_eq!(said[3], Said::Error("the bound was met".into()));
     }
 
+    /// **A run of tool calls is set apart and folded as one, and the text
+    /// between runs is markdown** (Spec 6.3; the operator's walk of
+    /// 2026-12-10): two calls with nothing written between them are one
+    /// run naming each tool once, its error marked where any call erred;
+    /// the text after them is another part, drawn by the markdown writer.
+    ///
+    /// Perturbations (measured 2026-12-10): start a run at every call, and
+    /// the two calls are two runs; drop the run's error, and it is false.
+    #[test]
+    fn a_run_of_tool_calls_is_one_fold_and_the_text_is_markdown() {
+        let call = |name: &str, error: bool| Said::Tool {
+            name: name.into(),
+            input: "x".into(),
+            result: Some("y".into()),
+            error,
+        };
+        let shown = shown_of(vec![
+            Said::Text("Reading **two** files.".into()),
+            call("Read", false),
+            call("Read", true),
+            call("Write", false),
+            Said::Text("Done.".into()),
+            call("Bash", false),
+            Said::Error("the bound was met".into()),
+        ]);
+        assert_eq!(shown.len(), 5, "{shown:?}");
+        assert_eq!(
+            shown[0],
+            Shown::Reply("<p>Reading <strong>two</strong> files.</p>\n".into())
+        );
+        let Shown::Tools(run) = &shown[1] else {
+            panic!("{shown:?}");
+        };
+        assert_eq!(run.calls.len(), 3);
+        assert_eq!(run.said, "3 tool calls: Read, Write");
+        assert!(run.errors);
+        assert_eq!(shown[2], Shown::Reply("<p>Done.</p>\n".into()));
+        let Shown::Tools(run) = &shown[3] else {
+            panic!("{shown:?}");
+        };
+        assert_eq!(
+            (run.said.as_str(), run.errors),
+            ("1 tool call: Bash", false)
+        );
+        assert_eq!(shown[4], Shown::Error("the bound was met".into()));
+    }
+
+    /// **The message's field grows with the message and can be drawn
+    /// taller** (Spec 6.3; the operator's walk of 2026-12-10): the
+    /// composer's rule sizes the field by its content and keeps it
+    /// resizable: up to a third of the laptop pattern's fixed strip, so the
+    /// log keeps its rows (CodeRabbit on #411), and up to a third of the
+    /// window in the wide grid's full-height column.
+    ///
+    /// Perturbation (measured 2026-12-10): drop `field-sizing`, and the
+    /// rule is missing; bound the field by the window in the strip too, and
+    /// the strip's rule is missing.
+    #[test]
+    fn the_message_field_grows_with_the_message() {
+        let sheet = include_str!("../../assets/surfaces/instrument.css");
+        assert!(
+            sheet.contains(
+                ".strip-compose textarea { flex: 1 1 12em; min-height: 2lh; max-height: calc(var(--loop-strip-h) / 3); field-sizing: content; resize: vertical; }"
+            ),
+            "the composer's rule in the strip"
+        );
+        let wide = sheet
+            .split("@container fit (min-width: 3072px) {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("the wide grid's block");
+        assert!(
+            wide.contains(".loop-strip .strip-compose textarea { max-height: 33vh; }"),
+            "the composer's rule in the wide grid"
+        );
+    }
+
     fn ended_turn(files: &[&str], at: chrono::DateTime<chrono::Utc>, tested: bool) -> TurnView {
         TurnView {
             turn_id: "ct-0000000000000001".into(),
@@ -1315,6 +1508,7 @@ mod tests {
                     .collect(),
             }),
             events: Vec::new(),
+            proposal: None,
             tests: if tested {
                 vec![crate::store::claude_conversation::TestRow {
                     draft: "put_turn".into(),

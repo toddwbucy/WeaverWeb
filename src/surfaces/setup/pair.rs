@@ -79,7 +79,8 @@ pub(super) struct RowView {
     pub r#box: String,
     pub gate: String,
     pub admin: String,
-    pub label: &'static str,
+    /// The row's status (Spec 2.14), none for a row with no live plane.
+    pub presence: Option<crate::surfaces::Presence>,
 }
 
 /// The answer to a code's entry, drawn above the page.
@@ -111,24 +112,6 @@ pub(super) struct PairPane {
     pub entered: Option<Entered>,
 }
 
-/// **A row's label** (Spec 2.12): "paired, setup running" until either
-/// connector's service is first admitted, then the row's presence.
-pub(super) fn label(row: &Agent) -> &'static str {
-    if row.setup_running {
-        "paired, setup running"
-    } else if row.admin_alone() {
-        if row.admin.connected {
-            "admin alone"
-        } else {
-            "admin alone, admin-con down"
-        }
-    } else if row.present() {
-        "present"
-    } else {
-        "not present"
-    }
-}
-
 fn credential(c: &crate::link::register::Credential) -> String {
     match c.state {
         crate::link::register::CredentialState::Live => {
@@ -147,7 +130,7 @@ pub(super) fn rows_of(rows: &[Agent]) -> Vec<RowView> {
             r#box: row.r#box.clone(),
             gate: credential(&row.gate),
             admin: credential(&row.admin),
-            label: label(row),
+            presence: crate::surfaces::presence(row),
         })
         .collect()
 }
@@ -743,10 +726,11 @@ mod entry {
             Ok(None) => return refused(&Refusal::NoSuchSetup),
             Err(e) => return fault(e),
         };
-        let chrome = match crate::surfaces::Chrome::of(store, &session.person_id).await {
-            Ok(chrome) => chrome,
-            Err(e) => return fault(e),
-        };
+        let chrome =
+            match crate::surfaces::Chrome::for_setup(store, &session.person_id, &setup).await {
+                Ok(chrome) => chrome,
+                Err(e) => return fault(e),
+            };
         let entered = Entered {
             status: entered_status,
             words,

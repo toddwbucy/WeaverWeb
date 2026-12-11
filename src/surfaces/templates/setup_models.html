@@ -55,7 +55,7 @@
       <input type="hidden" name="commit" value="{{ c.commit }}">
       <input type="hidden" name="choice" value="{{ c.choice }}">
       <label>Scale <input type="text" name="scale" inputmode="decimal" required></label> <span class="note">The scale is a volume knob on the adapter&#39;s change to the model: 1.0 is the adapter as trained, 0 is the base alone. No default: every adapter pick sets it.</span>
-      <button type="submit">Pick this adapter</button>
+      <button type="submit" class="primary">Pick this adapter</button>
     </form>
     {%- endif %}
     </td></tr>

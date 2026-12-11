@@ -468,7 +468,7 @@ pub async fn install(
     };
     let (admin, chrome) = match (
         store.is_admin(&person).await,
-        super::Chrome::of(&store, &person).await,
+        super::Chrome::for_agent(&store, &person, &agent).await,
     ) {
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),
@@ -621,7 +621,7 @@ pub async fn read(store: Store, seams: &Seams, headers: HeaderMap, agent: String
     };
     let (admin, chrome) = match (
         store.is_admin(&person).await,
-        super::Chrome::of(&store, &person).await,
+        super::Chrome::for_agent(&store, &person, &agent).await,
     ) {
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),

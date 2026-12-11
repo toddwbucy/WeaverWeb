@@ -110,7 +110,7 @@
       {%- endfor %}
     </fieldset>
     {%- endif %}
-    <button type="submit">Pair</button>
+    <button type="submit" class="primary">Pair</button>
   </form>
   {%- endmatch %}
   {%- endif %}
@@ -120,7 +120,7 @@
     <thead><tr><th>Agent</th><th>Box</th><th>Gate</th><th>Admin</th><th>State</th></tr></thead>
     <tbody>
     {%- for r in pair.rows %}
-    <tr><td class="mono">{{ r.agent_id }}</td><td class="mono">{{ r.box }}</td><td class="mono">{{ r.gate }}</td><td class="mono">{{ r.admin }}</td><td>{{ r.label }}</td></tr>
+    <tr><td class="mono">{{ r.agent_id }}</td><td class="mono">{{ r.box }}</td><td class="mono">{{ r.gate }}</td><td class="mono">{{ r.admin }}</td><td>{% if let Some(p) = r.presence %}<span class="status {{ p.hue }}">{{ p.word }}</span>{% endif %}</td></tr>
     {%- endfor %}
     </tbody>
   </table>
@@ -287,6 +287,6 @@
     page on the right once the box is paired. -#}
 <nav class="pager" aria-label="Previous and next">
   <a href="/pair">Previous: New agent</a>
-  {%- if let Some(next) = declare %}<a href="{{ next.href }}">Next: {{ next.title }}</a>{% endif %}
+  {%- if let Some(next) = declare %}<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>{% endif %}
 </nav>
 {% endblock %}

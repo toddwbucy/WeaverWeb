@@ -469,6 +469,8 @@ async fn each_ask_is_one_first_record_and_its_outcome() {
         "{",
         r#"{"ask":"rm"}"#,
         r#"{"ask":"send","message":"x","extra":1}"#,
+        // The server's own ask before a turn (Spec 6.4), never a post's.
+        r#"{"ask":"lay_state","agent":"ag-0123456789abcdef","live":[]}"#,
     ] {
         let (status, _, answer) = ask(&app, body, &session).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");

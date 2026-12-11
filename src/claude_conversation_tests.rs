@@ -43,6 +43,10 @@ pub(crate) struct Turns {
     pub(crate) provenance: Arc<Mutex<Option<serde_json::Value>>>,
     /// The files an ended run lists.
     pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
+    /// Each `lay_state` ask, in order.
+    pub(crate) laid: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// While set, a laying is refused.
+    pub(crate) refuse_lay: Arc<Mutex<bool>>,
     /// While set, a run past its first event answers running, with none.
     pub(crate) hold: Arc<Mutex<bool>>,
     /// Each run ask's run and `since`, in order.
@@ -65,6 +69,8 @@ impl Turns {
             modes: Arc::new(Mutex::new(vec!["app"])),
             provenance: Arc::new(Mutex::new(None)),
             files: Arc::new(Mutex::new(vec!["put_turn.py"])),
+            laid: Arc::new(Mutex::new(Vec::new())),
+            refuse_lay: Arc::new(Mutex::new(false)),
             hold: Arc::new(Mutex::new(false)),
             asked: Arc::new(Mutex::new(Vec::new())),
         }
@@ -149,6 +155,17 @@ impl Turns {
                     "cut": false,
                 }})
                 .to_string()
+            }
+            // **The prepared state laid before each turn** (Spec 6.4): each
+            // ask kept, so a test reads what was laid.
+            "lay_state" => {
+                self.laid.lock().unwrap().push(ask.clone());
+                if *self.refuse_lay.lock().unwrap() {
+                    return json!({"refused": {"word": "busy", "message": "a run is in flight"}})
+                        .to_string();
+                }
+                json!({"laid": {"written": ask["heads"].as_array().map_or(0, Vec::len), "removed": 0}})
+                    .to_string()
             }
             "credential_status" => json!({"credential": {
                 "state": "not_set", "modes": *self.modes.lock().unwrap(),

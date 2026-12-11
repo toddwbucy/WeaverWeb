@@ -1156,6 +1156,7 @@ struct Stating {
     surface: axum::Router,
     body: std::sync::Arc<std::sync::Mutex<(String, String)>>,
     turns: usize,
+    fake: crate::claude_conversation_tests::Turns,
     _claude: crate::claude_code_tests::Fake,
     _wire_test: crate::claude_code_tests::Fake,
 }
@@ -1174,6 +1175,7 @@ async fn stating() -> Option<Stating> {
     assert!(granted.ok, "{}", granted.value);
     let turns = Turns::new();
     *turns.files.lock().unwrap() = vec![PROPOSED_STATE_FILE];
+    let fake = turns.clone();
     let body = std::sync::Arc::new(std::sync::Mutex::new((String::new(), String::new())));
     let held = body.clone();
     let claude = Fake::start(move |line| {
@@ -1218,6 +1220,7 @@ async fn stating() -> Option<Stating> {
         surface,
         body,
         turns: 0,
+        fake,
         _claude: claude,
         _wire_test: wire_test,
     })
@@ -1397,4 +1400,76 @@ async fn claude_codes_state_file_lands_holds_and_says_what_landed_nothing() {
         page.contains("Claude Code's state file of turn 4 was refused: proposed-state.json changed after the run listed it"),
         "{page}"
     );
+}
+
+/// **A turn's agent's prepared state is laid before its send** (Spec 6.4;
+/// the Planner's answer of 2026-12-11): the laying names every live entry,
+/// in the order first declared, and carries each one's file, its head's
+/// value as spelled or none; a retired entry is named nowhere, so the
+/// service removes its file; a laying refused refuses the turn, which is
+/// not sent.
+///
+/// Perturbation (measured 2026-12-11): send the turn whatever the laying
+/// answered, and the refused laying's turn is sent.
+#[tokio::test]
+async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send() {
+    use crate::claude::laying::file_text;
+    use crate::claude_code_tests::ask;
+    use crate::claude_conversation_tests::turn;
+    use crate::store::state::Revision;
+    use crate::store::state_tests::revise;
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let (notes, _) = declare(&s, &bea, &karl, "notes", Shape::Text).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\": 1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+    assert_eq!(
+        revise(&s, &bea, &karl, &notes, 1, Revision::Retire).await,
+        crate::store::state::Wrote::Done(2)
+    );
+    st.turn("[]", "[]").await;
+    let laid = st.fake.laid.lock().unwrap().clone();
+    assert_eq!(laid.len(), 1, "{laid:?}");
+    assert_eq!(laid[0]["agent"], karl.to_string());
+    assert_eq!(laid[0]["live"], serde_json::json!([plan, name]));
+    let entries = s.state_entries(&karl).await.unwrap();
+    let text = |n: usize| laid[0]["heads"][n]["text"].as_str().unwrap().to_owned();
+    assert_eq!(laid[0]["heads"][0]["entry"], plan);
+    assert_eq!(
+        text(0),
+        file_text(
+            &plan,
+            "plan",
+            &entries[0].sentence,
+            "object",
+            1,
+            Some("{\"x\":1}")
+        )
+    );
+    assert_eq!(laid[0]["heads"][1]["entry"], name);
+    assert!(
+        text(1).ends_with("\"version\":0,\"value\":null}\n"),
+        "{}",
+        text(1)
+    );
+
+    *st.fake.refuse_lay.lock().unwrap() = true;
+    let (status, _, said) = ask(&st.surface, &turn(&karl, "again"), &st.o.ada_session).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{said}");
+    assert!(
+        said.contains("prepared state was not laid") && said.contains("not sent"),
+        "{said}"
+    );
+    assert_eq!(st.fake.laid.lock().unwrap().len(), 2);
+    let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(turns, 1, "the refused laying's turn was not sent");
 }

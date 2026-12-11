@@ -2136,8 +2136,12 @@ async fn a_turns_stop_keeps_its_agents_folder() {
     }
 }
 
-/// weaver-claude answering a send with a line that is no answer.
-fn garbled(_: &str) -> String {
+/// weaver-claude answering a send with a line that is no answer, the
+/// prepared state laid before it.
+fn garbled(line: &str) -> String {
+    if line.contains(r#""ask":"lay_state""#) {
+        return r#"{"laid":{"written":0,"removed":0}}"#.to_owned();
+    }
     "not an answer".to_owned()
 }
 

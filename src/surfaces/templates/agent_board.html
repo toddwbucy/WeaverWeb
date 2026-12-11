@@ -218,11 +218,6 @@
     <p class="name-said" aria-live="polite"></p>
   </form>
   {%- endif %}
-  {#- **The proposal's two bars stand in one container** (CodeRabbit on
-      #411), which the board's redraw takes from the page it read, so a
-      turn that wrote a proposal file has both said again at its end
-      (`board/reading.js`, the `proposal-said` event). -#}
-  <div id="proposal-bars">
   {#- **Claude Code's proposal** (child 7): drawn hatched over the board
       as its own, never the drawing; accepting writes the person's own
       acts, each naming the proposal. Plain forms, an operator's alone. -#}
@@ -252,7 +247,6 @@
     <span class="status {{ bar.hue }}">{{ bar.badge }}</span> <span class="proposal-said">{{ bar.said }}</span>
   </div>
   {%- endif %}
-  </div>
 </section>
 {#- **The Claude column** (Spec 6.3, act J4; the unified design's
     LoopWide): at full height on a wide screen and the bottom strip on a

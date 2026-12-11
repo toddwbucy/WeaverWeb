@@ -141,21 +141,7 @@ export const readerOf = ({ svg, view, home, draw, light, standAt, shiftOf, busy,
   // entry where no later one replaced it; a refused move drops it, so the
   // server's reread stands.
   const sentPlaces = new Map();
-  // **A quiet redraw reloads nothing** (CodeRabbit on #411): one the page
-  // asks by itself, at a turn's `proposal-said`, leaves the page as it
-  // stands where its read fails, so a message half typed in the composer
-  // is never lost to it. A redraw the person's own act asked is owed until
-  // one lands, so a quiet one passing it reloads where it fails; a held
-  // redraw's re-run, asked with no word, keeps the quietness it was held
-  // with.
-  let owed = false;
-  let heldQuiet = null;
-  const redraw = async (quiet) => {
-    if (quiet === undefined) {
-      quiet = heldQuiet === true;
-      heldQuiet = null;
-    }
-    if (!quiet) owed = true;
+  const redraw = async () => {
     const mine = ++drawn;
     const seen = landed;
     const here = window.location.pathname + window.location.search;
@@ -163,13 +149,12 @@ export const readerOf = ({ svg, view, home, draw, light, standAt, shiftOf, busy,
       const page = await read(here);
       if (mine !== drawn) return;
       if (seen !== landed) {
-        redraw(!owed);
+        redraw();
         return;
       }
       // **A redraw waits for a wire in hand too** (CodeRabbit on #370),
       // so its preview stands until it is let go.
       if (busy()) {
-        heldQuiet = !owed;
         hold();
         return;
       }
@@ -180,16 +165,6 @@ export const readerOf = ({ svg, view, home, draw, light, standAt, shiftOf, busy,
       // drawing, else the view, unless the focus has gone elsewhere.
       const had = document.activeElement && svg.contains(document.activeElement) ? keyOf(document.activeElement) : null;
       svg.replaceChildren(...[...fresh.childNodes].map((n) => document.importNode(n, true)));
-      // **The proposal's bars come with the drawing** (CodeRabbit on
-      // #411), so a refusal said beside the board goes once a later
-      // proposal is kept, and the standing proposal's bar comes. **Bars
-      // that did not change stay**, with a piece chosen in Accept one
-      // piece and the focus inside them.
-      const freshBars = page.querySelector("#proposal-bars");
-      const bars = document.getElementById("proposal-bars");
-      if (freshBars && bars && freshBars.innerHTML !== bars.innerHTML) {
-        bars.replaceWith(document.importNode(freshBars, true));
-      }
       const size = fresh.viewBox.baseVal;
       home.x = size.x;
       home.y = size.y;
@@ -209,9 +184,8 @@ export const readerOf = ({ svg, view, home, draw, light, standAt, shiftOf, busy,
       light();
       const lost = !document.activeElement || document.activeElement === document.body;
       if (had !== null && lost) (nodeOf(had) || view).focus();
-      owed = false;
     } catch {
-      if (mine === drawn && owed) window.location.reload();
+      if (mine === drawn) window.location.reload();
     }
   };
 

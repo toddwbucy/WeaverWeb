@@ -105,8 +105,6 @@ fn asked(claude: &Fake) -> usize {
 /// names no object; empty no composer, and the answer holds no field out
 /// of band; keep no files at the end, and the ended box lists none; clear
 /// the empty line at no turn, and the first turn's answer leaves it.
-/// Measured 2026-12-11: fire the board's event whatever the turn wrote,
-/// and a turn that wrote no proposal file fires it.
 #[tokio::test]
 async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     let turns = Turns::new();
@@ -175,7 +173,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     assert_eq!(sent["agent"], o.karl.as_str());
 
     ended(o.rig.store(), 1).await;
-    let (status, ended_headers, ended_box) = send_as(
+    let (status, _, ended_box) = send_as(
         &app,
         "GET",
         &format!("/agents/{}/claude/turns/{turn}", o.karl),
@@ -185,12 +183,6 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     .await;
     assert_eq!(status, StatusCode::OK, "{ended_box}");
     let ended_box = decoded(&ended_box);
-    // **A turn that wrote no proposal file fires no redraw** at its end
-    // (CodeRabbit on #411).
-    assert!(
-        ended_headers.get("hx-trigger").is_none(),
-        "{ended_headers:?}"
-    );
     assert!(
         !tag_of(&ended_box, &format!("turn-{turn}")).contains("hx-trigger"),
         "{ended_box}"

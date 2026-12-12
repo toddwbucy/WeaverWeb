@@ -154,6 +154,7 @@ pub(super) fn show_answer(
         answer: Some(answer),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

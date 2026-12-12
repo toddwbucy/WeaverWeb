@@ -5,6 +5,7 @@
 //! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
 //! conforms: web-the-models-check-is-asked-at-version-5
 //! conforms: web-the-state-is-seeded-at-version-6
+//! conforms: web-a-runs-time-is-shown-at-version-7
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -43,14 +44,15 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 6, and the fall back below it** (Spec 7.4, 8.2): every control
-//! connection opens at version 6. A service that speaks an earlier one
-//! alone refuses `version_unknown` naming the versions it speaks; admin-con
-//! then opens at the highest of them below 6, and keeps opening at it for
-//! as long as the service holds the same `instance`, the start it opened
-//! under. A connection whose `instance` is another is a restarted service,
-//! which may speak 6, so the next opening asks 6 again. At 6 and at 5 the
-//! grants name sixteen lines, the fifteen and `check-model`; at 4 the fifteen, the
+//! **Version 7, and the fall back below it** (Spec 7.2, 7.8, 8.2): every
+//! control connection opens at version 7. A service that speaks an earlier
+//! one alone refuses `version_unknown` naming the versions it speaks;
+//! admin-con then opens at the highest of them below 7, and keeps opening at
+//! it for as long as the service holds the same `instance`, the start it
+//! opened under. A connection whose `instance` is another is a restarted
+//! service, which may speak 7, so the next opening asks 7 again. At 7 a
+//! final line carries the run's time, which below 7 none does. At 7, 6 and 5
+//! the grants name sixteen lines, the fifteen and `check-model`; at 4 the fifteen, the
 //! twelve and `seed`, `read-prompt` and `list-save-points`; at 3 the twelve, the ten and `gate-request` and
 //! `gate-adopt`; at 2 the ten, the eight and `install-loop` and `read-loop`;
 //! at 1 the eight. **An ask a connection's version does not carry is never
@@ -191,6 +193,21 @@ pub(crate) fn service_failure(word: &str, message: String) -> (String, String) {
         WORD_UNKNOWN_KIND.to_owned(),
         format!("{message} (the service's word {quoted} is outside the shape of a kind)"),
     )
+}
+
+/// **A run's time, where the service named both members** (version 7): a
+/// line naming one alone is read as naming none.
+fn took(started_ms: Option<u64>, elapsed_ms: Option<u64>) -> Option<crate::link::frames::Took> {
+    Some(crate::link::frames::Took {
+        started_ms: started_ms?,
+        elapsed_ms: elapsed_ms?,
+    })
+}
+
+/// **A duration as a person reads it**: seconds to two places, as
+/// `1.84 s`.
+pub fn seconds(elapsed_ms: u64) -> String {
+    format!("{}.{:02} s", elapsed_ms / 1000, (elapsed_ms % 1000) / 10)
 }
 
 /// **What the invoker knows of the versions the service speaks.**
@@ -512,6 +529,7 @@ impl ServiceInvoker {
                     );
                 }
                 Ok(VerbOutcome {
+                    took: took(ran.started_ms, ran.elapsed_ms),
                     verb: ran.verb,
                     agent: agent.to_owned(),
                     exit_code: Some(ran.exit_code),
@@ -520,12 +538,23 @@ impl ServiceInvoker {
                     stderr: Some(ran.stderr).filter(|s| !s.is_empty()),
                 })
             }
+            // **A fault's time is said in its message** (version 7), which
+            // the page shows whole: a fault carries no answer to set it
+            // beside.
             Final::Fault(f) => Err(VerbFault {
                 kind: VerbFault::FAULT.into(),
-                message: format!(
-                    "{} ran and ended with no answer to read: {}; read the next show",
-                    f.verb, f.detail
-                ),
+                message: match took(f.started_ms, f.elapsed_ms) {
+                    Some(t) => format!(
+                        "{} ran {} and ended with no answer to read: {}; read the next show",
+                        f.verb,
+                        seconds(t.elapsed_ms),
+                        f.detail
+                    ),
+                    None => format!(
+                        "{} ran and ended with no answer to read: {}; read the next show",
+                        f.verb, f.detail
+                    ),
+                },
             }),
         }
     }

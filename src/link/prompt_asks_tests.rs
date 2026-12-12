@@ -178,6 +178,7 @@ fn ran(agent: &str, verb: &str, code: i32, answer: serde_json::Value) -> VerbOut
         answer: Some(answer),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

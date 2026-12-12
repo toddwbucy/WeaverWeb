@@ -397,7 +397,7 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 6,
+            speaks: 7,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
@@ -828,10 +828,13 @@ async fn control(
             "run" => {
                 let line = {
                     let s = state.lock().unwrap();
+                    // **`ended` at the asking connection's version**
+                    // (version 7): its time only where that names it.
+                    let ended = s.ended.clone().map(|e| at_version(e, version));
                     to_line(&serde_json::json!({"run": {
                         "instance": s.instance,
                         "standing": s.held,
-                        "ended": s.ended,
+                        "ended": ended,
                     }}))
                 };
                 say(&writer, &line).await;
@@ -856,7 +859,16 @@ async fn control(
                 let (state, writer, outstanding) =
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
-                    run(&state, &writer, &outstanding, verb, principal, Act::State).await;
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        verb,
+                        principal,
+                        Act::State,
+                    )
+                    .await;
                 });
             }
             "install_loop" if framed => {
@@ -904,6 +916,7 @@ async fn control(
                         &state,
                         &writer,
                         &outstanding,
+                        version,
                         "install-loop".into(),
                         principal,
                         act,
@@ -925,6 +938,7 @@ async fn control(
                         &state,
                         &writer,
                         &outstanding,
+                        version,
                         "gate-request".into(),
                         principal,
                         Act::GateRequest,
@@ -975,6 +989,7 @@ async fn control(
                         &state,
                         &writer,
                         &outstanding,
+                        version,
                         "gate-adopt".into(),
                         principal,
                         act,
@@ -1023,7 +1038,16 @@ async fn control(
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
                     let act = Act::Seed { bytes, sha256 };
-                    run(&state, &writer, &outstanding, "seed".into(), principal, act).await;
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "seed".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
                 });
             }
             "seed_state" if framed => {
@@ -1067,7 +1091,16 @@ async fn control(
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
                     let act = Act::SeedState { bytes, sha256 };
-                    run(&state, &writer, &outstanding, "seed".into(), principal, act).await;
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "seed".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
                 });
             }
             "prompt" | "save_points" if version >= 4 => {
@@ -1085,7 +1118,16 @@ async fn control(
                 let (state, writer, outstanding) =
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
-                    run(&state, &writer, &outstanding, verb.into(), principal, act).await;
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        verb.into(),
+                        principal,
+                        act,
+                    )
+                    .await;
                 });
             }
             "restore_named" if version >= 4 => {
@@ -1110,6 +1152,7 @@ async fn control(
                         &state,
                         &writer,
                         &outstanding,
+                        version,
                         "restore".into(),
                         principal,
                         act,
@@ -1132,6 +1175,7 @@ async fn control(
                         &state,
                         &writer,
                         &outstanding,
+                        version,
                         "check-model".into(),
                         principal,
                         Act::CheckModel,
@@ -1153,6 +1197,7 @@ async fn control(
                         &state,
                         &writer,
                         &outstanding,
+                        version,
                         "read-loop".into(),
                         principal,
                         Act::ReadLoop,
@@ -1201,6 +1246,7 @@ async fn run(
     state: &Arc<Mutex<State>>,
     writer: &Writer,
     outstanding: &AtomicBool,
+    version: u64,
     verb: String,
     principal: Principal,
     unscripted: Act,
@@ -1209,6 +1255,10 @@ async fn run(
         outstanding.store(false, Ordering::SeqCst);
         say(writer, &bytes).await;
     };
+    // **The run's time** (version 7): its start on the wall clock, and how
+    // long it took, named on the final line at version 7 or later.
+    let started_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
+    let began = std::time::Instant::now();
     // **Never held nor kept as ended**: a `show`, and a `read-loop`, which
     // starts beside any run (section 8.9).
     let show = ["show", "read-loop", "read-prompt", "list-save-points"].contains(&verb.as_str());
@@ -1433,6 +1483,8 @@ async fn run(
             Act::State => Final::Ran(Ran {
                 run: run.clone(),
                 verb: verb.clone(),
+                started_ms: None,
+                elapsed_ms: None,
                 exit_code: 0,
                 answer: snapshot,
                 stderr: String::new(),
@@ -1446,6 +1498,8 @@ async fn run(
             } => Final::Ran(Ran {
                 run: run.clone(),
                 verb: verb.clone(),
+                started_ms: None,
+                elapsed_ms: None,
                 exit_code,
                 answer,
                 stderr,
@@ -1454,6 +1508,8 @@ async fn run(
             Act::Fault(detail) => Final::Fault(admin_service::Fault {
                 run: run.clone(),
                 verb: verb.clone(),
+                started_ms: None,
+                elapsed_ms: None,
                 detail,
             }),
             Act::Install { bytes, sha256 } => {
@@ -1475,6 +1531,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1486,6 +1544,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1497,6 +1557,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1541,6 +1603,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1592,6 +1656,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1601,6 +1667,8 @@ async fn run(
             Act::SavePoints => Final::Ran(Ran {
                 run: run.clone(),
                 verb: verb.clone(),
+                started_ms: None,
+                elapsed_ms: None,
                 exit_code: 0,
                 answer: s.save_points.clone(),
                 stderr: String::new(),
@@ -1636,6 +1704,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1647,6 +1717,8 @@ async fn run(
                 Final::Ran(Ran {
                     run: run.clone(),
                     verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
                     exit_code,
                     answer,
                     stderr: String::new(),
@@ -1668,13 +1740,51 @@ async fn run(
         if let Some(at) = mine {
             s.held.remove(at);
         }
+        let elapsed_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let last = timed(last, started_ms, elapsed_ms);
         if !show && s.instance == instance {
             s.ended = Some(last.clone());
         }
         s.runs.push(format!("end {verb}"));
-        last
+        at_version(last, version)
     };
     last_line(to_line(&final_line)).await;
+}
+
+/// A final line with the run's time on it.
+fn timed(last: Final, started_ms: u64, elapsed_ms: u64) -> Final {
+    match last {
+        Final::Ran(mut ran) => {
+            ran.started_ms = Some(started_ms);
+            ran.elapsed_ms = Some(elapsed_ms);
+            Final::Ran(ran)
+        }
+        Final::Fault(mut fault) => {
+            fault.started_ms = Some(started_ms);
+            fault.elapsed_ms = Some(elapsed_ms);
+            Final::Fault(fault)
+        }
+    }
+}
+
+/// **A final line as a connection opened at `version` reads it**: the
+/// run's time only at [`admin_service::TIMED_VERSION`] or later.
+fn at_version(last: Final, version: u64) -> Final {
+    if version >= admin_service::TIMED_VERSION {
+        return last;
+    }
+    match last {
+        Final::Ran(mut ran) => {
+            ran.started_ms = None;
+            ran.elapsed_ms = None;
+            Final::Ran(ran)
+        }
+        Final::Fault(mut fault) => {
+            fault.started_ms = None;
+            fault.elapsed_ms = None;
+            Final::Fault(fault)
+        }
+    }
 }
 
 /// **Gate-con's paths in the fake's folder**: its key, its kept request

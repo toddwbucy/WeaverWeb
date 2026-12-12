@@ -165,6 +165,7 @@ pub(crate) fn answer(verb: &str, object: serde_json::Value, exit: i32) -> VerbOu
         answer: Some(object),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 
@@ -1812,6 +1813,73 @@ async fn an_htmx_ask_is_answered_in_its_pane_with_all_of_admins_answer() {
         "the words escaped: {body}"
     );
     assert!(body.contains(&first.audit_id), "the first record: {body}");
+}
+
+/// **The run's time is said beside the exit status** (Spec 7.2, the
+/// operator contract's version 7): an answer whose outcome carries the
+/// run's time says how long it took and when it started, in the pane that
+/// asked and on the answer page alike, through the one fragment; an
+/// answer that carries none says nothing of a time.
+///
+/// Perturbation (measured 2026-12-12): leave the time out of `answer.html`,
+/// and neither the pane nor the page says it.
+#[tokio::test]
+async fn the_runs_time_is_said_beside_the_exit_in_the_pane_and_on_the_page() {
+    let Some(mut o) = operated(&["show", "load"]).await else {
+        return;
+    };
+    let said = r#"<span class="status ok">exit 0</span> <span class="note">took 1.84 s, started 2026-11-26 00:00:00 UTC</span>"#;
+    let timed = || {
+        let mut outcome = answer("load", json!({"kind": "loaded"}), 0);
+        outcome.took = Some(crate::link::frames::Took {
+            started_ms: 1_795_651_200_000,
+            elapsed_ms: 1840,
+        });
+        outcome
+    };
+    let asked = ask_hx(&o.rig, &o.bea_session, &o.karl, "load");
+    let (id, _, _) = take_verb(&mut o.admin_con).await;
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(timed()),
+            error: None,
+        })
+        .await;
+    let (status, _, body) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(body.contains(said), "the pane: {body}");
+    let asked = ask(&o.rig, &o.bea_session, &o.karl, "load");
+    let (id, _, _) = take_verb(&mut o.admin_con).await;
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(timed()),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    crate::surfaces::assert_framed(&page);
+    assert!(page.contains(said), "the page: {page}");
+    // An outcome naming no time, from an older admin-con or service.
+    let asked = ask_hx(&o.rig, &o.bea_session, &o.karl, "load");
+    let (id, _, _) = take_verb(&mut o.admin_con).await;
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(answer("load", json!({"kind": "loaded"}), 0)),
+            error: None,
+        })
+        .await;
+    let (status, _, body) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#"<span class="status ok">exit 0</span></p>"#),
+        "{body}"
+    );
+    assert!(!body.contains("took "), "no time said: {body}");
 }
 
 /// **An `unload` stopped at its save point draws its decision in the pane**

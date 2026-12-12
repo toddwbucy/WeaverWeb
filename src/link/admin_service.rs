@@ -4,6 +4,7 @@
 //! conforms: web-the-prompt-and-a-previous-state-go-in-and-out-at-version-4
 //! conforms: web-the-models-check-is-asked-at-version-5
 //! conforms: web-the-state-is-seeded-at-version-6
+//! conforms: web-a-runs-time-is-shown-at-version-7
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
@@ -63,10 +64,18 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 6, the
-/// widened seed (section 8.14) beside the model's check at pairing, the
-/// prompt and a previous state, gate-con's enrollment and the loop.
-pub const VERSION: u64 = 6;
+/// **The contract version this connector opens at** (section 8.2): 7, a
+/// run's time on its final line, beside the widened seed (section 8.14),
+/// the model's check at pairing, the prompt and a previous state, gate-con's
+/// enrollment and the loop.
+pub const VERSION: u64 = 7;
+
+/// **The version whose final lines carry the run's time**: `ran` and
+/// `fault` name `started_ms` and `elapsed_ms` after `verb`, and a `run`
+/// answer's `ended` is rendered at the asking connection's version, so a
+/// connection opened before 7 reads neither (WeaverAgent's #771, merged
+/// 2026-12-12). A `refused` line carries neither at any version.
+pub const TIMED_VERSION: u64 = 7;
 
 /// **The version that carries the widened seed** (section 8.14): the
 /// agent's system prompt and its state's entries in one `seed_state`.
@@ -653,6 +662,13 @@ impl LoopHeader {
 pub struct Ran {
     pub run: String,
     pub verb: String,
+    /// When the root program started, Unix milliseconds, at version 7 or
+    /// later ([`TIMED_VERSION`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+    /// How long the run took, milliseconds, at version 7 or later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
     pub exit_code: i32,
     pub answer: serde_json::Value,
     #[serde(default)]
@@ -667,6 +683,12 @@ pub struct Ran {
 pub struct Fault {
     pub run: String,
     pub verb: String,
+    /// As [`Ran::started_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+    /// As [`Ran::elapsed_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
     #[serde(default)]
     pub detail: String,
 }

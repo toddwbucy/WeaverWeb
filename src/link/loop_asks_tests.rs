@@ -163,6 +163,7 @@ fn installed(agent: &str, sha256: &str, bytes: usize) -> VerbOutcome {
         answer: Some(json!({"kind": "loop_installed", "sha256": sha256, "bytes": bytes})),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 
@@ -511,6 +512,7 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
         answer: Some(json!({"kind": "config_invalid", "member": "loop"})),
         raw_stdout: None,
         stderr: None,
+        took: None,
     };
     let fault = VerbFault {
         kind: VerbFault::NOT_GRANTED.into(),

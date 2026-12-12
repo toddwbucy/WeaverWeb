@@ -1,6 +1,7 @@
 //! conforms: web-reading-an-agent-takes-a-grant-on-it
 //! conforms: web-the-agent-page-leads-on-to-record-and-links-no-retired-screen
 //! conforms: web-the-agents-list-is-the-agents-tabs-one-page
+//! conforms: web-a-runs-time-is-shown-at-version-7
 //!
 //! **Reading an agent** (design sections 6 and 9; Spec 2.12 and 2.13; act
 //! 11, PR 6a): the agents a person holds a grant on, one agent's register
@@ -1310,6 +1311,10 @@ struct Answer {
     /// admin's exit status where it answered; `None` where it was not run
     /// or not answered, and for a turn.
     exit: Option<i32>,
+    /// **How long the run took and when it started**, as the service named
+    /// them (its version 7), said beside the exit status; `None` where the
+    /// service named no time.
+    took: Option<String>,
     /// **The leg an `unload` stopped at its save point missed** (Spec
     /// 2.14), whose prompt the answer states, its options chosen on the
     /// agent's page, where the alert stands.
@@ -1372,6 +1377,7 @@ pub(super) fn refuse(
             kind: words,
             detail: String::new(),
             exit: None,
+            took: None,
             missed: None,
             stderr: None,
         },
@@ -1450,8 +1456,23 @@ struct Shown {
     kind: String,
     detail: String,
     exit: Option<i32>,
+    took: Option<String>,
     missed: Option<String>,
     stderr: Option<Said>,
+}
+
+/// **A run's time as the answer says it**: how long it took and when its
+/// root program started, as `took 1.84 s, started 2026-12-12 01:20:00
+/// UTC`; a start past the clock's range says the duration alone.
+fn took_said(took: crate::link::frames::Took) -> String {
+    let elapsed = crate::link::service_invoker::seconds(took.elapsed_ms);
+    match i64::try_from(took.started_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+    {
+        Some(at) => format!("took {elapsed}, started {}", when(at)),
+        None => format!("took {elapsed}"),
+    }
 }
 
 impl Shown {
@@ -1463,6 +1484,7 @@ impl Shown {
             kind: kind.into(),
             detail,
             exit: None,
+            took: None,
             missed: None,
             stderr: None,
         }
@@ -1586,6 +1608,7 @@ async fn act(
         kind: shown.kind,
         detail: shown.detail,
         exit: shown.exit,
+        took: shown.took,
         missed: shown.missed,
         stderr: shown.stderr,
     };
@@ -1632,6 +1655,7 @@ async fn verb_shown(bound: Duration, verb: &str, enqueued: Enqueued) -> Shown {
                 .map(|a| serde_json::to_string_pretty(a).unwrap_or_default())
                 .unwrap_or_default(),
             exit: outcome.exit_code,
+            took: outcome.took.map(took_said),
             missed: crate::link::listener::stopped_at_save_point(verb, &outcome).map(str::to_owned),
             stderr: Said::of(outcome.stderr.as_deref()),
         },
@@ -1977,6 +2001,7 @@ mod tests {
             kind: "admin's refusal".into(),
             detail: "{\n  \"kind\": \"save_point_not_taken\"\n}".into(),
             exit: Some(1),
+            took: Some("took 1.84 s, started 2026-12-12 01:20:00 UTC".into()),
             missed: Some("finished".into()),
             stderr: super::Said::of(Some("<words> & more")),
         };

@@ -5798,7 +5798,7 @@ async fn admin_con_asks_the_models_check_at_version_5_under_its_own_bound() {
 
 /// **admin-con carries the state's seed at version 6** (Spec 7.7, 8; the
 /// contract's section 8.14): its hello states `seed` where its service
-/// opened at 6; a `seed_state` frame reaches the service as its own ask,
+/// opened at 6 or later; a `seed_state` frame reaches the service as its own ask,
 /// the frame's bytes exactly, answered `state_seeded` in a `verb` frame;
 /// a frame whose bytes are not the digest it names, or whose frame is not
 /// of the seed's rules, is answered `not_started` as malformed, nothing of

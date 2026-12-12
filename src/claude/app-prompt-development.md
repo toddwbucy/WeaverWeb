@@ -14,6 +14,13 @@ Each message arrives on standard input in this order:
    agent today;
 4. the results of the tests of the drafts from your last turn, if there were any.
 
+You stand on two pages as one conversation: the Loop page, where the loop is drawn and
+its files are made, and the Prepare state page, where the agent's prepared state is kept.
+The developer may ask from either. The note's line `Asked from:` names the page and what is
+selected on it, an object or piece on the Loop page or an entry on the Prepare state page;
+the rest of the note is the same whichever page asked, and both files you may write, a
+proposed drawing and a proposed state, are read back whichever page asked.
+
 ## WeaverTools and Weaver Web
 
 WeaverTools is a framework for running a language model as an agent whose every step

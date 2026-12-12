@@ -1,0 +1,67 @@
+  <header class="strip-head"><h2>Claude Code</h2>{% if let Some(label) = claude.label %}<span class="pill">{{ label }}</span>{% endif %}<span class="source">weaver-claude and weaver-wire-test</span><p class="note read">{{ claude.rules }}</p>{% if claude.writes %}<div id="claude-mode" hx-post="{{ claude.mode }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}</header>
+  {#- **The Claude Code panel** (Spec 6.3, 2.16): one component, the
+      agent's one conversation with Claude Code, drawn the same on each
+      page that includes it from its `claude` member
+      (`surfaces::claude_conversation::ClaudePanel`): the head with the
+      rule and the mode line, the log, the composer and the memory. The
+      composer posts the page it stands on, and on the Prepare state page
+      its tie is an entry. #}
+  {%- if let Some(said) = claude.said %}
+  <ol class="strip-log"><li><b>Claude Code</b><span class="note read">{{ said }}</span></li></ol>
+  {%- else %}
+  {#- **The conversation** (act of 2026-12-05, child 5c): the agent's
+      one conversation with Claude Code, drawn from the store, each turn
+      its box (`claude_turn.html`), a running one re-reading itself. A
+      posted turn's box is appended here. -#}
+  <ol class="strip-log" id="conversation" aria-live="polite">
+    {%- if claude.conversation.earlier %}
+    <li><b>earlier</b><span class="note read">{{ claude.earlier_said }}</span></li>
+    {%- endif %}
+    {%- if claude.conversation.entries.is_empty() %}
+    <li id="conversation-empty"><b>Claude Code</b><span class="note read">{{ claude.no_turn }}</span></li>
+    {%- endif %}
+    {%- for entry in claude.conversation.entries %}
+    {%- match entry %}
+    {%- when crate::surfaces::claude_conversation::Entry::Turn with (html) %}
+    {{ html|safe }}
+    {%- when crate::surfaces::claude_conversation::Entry::Notice with (words) %}
+    <li><b>new session</b><span class="note read">{{ words }}</span></li>
+    {%- when crate::surfaces::claude_conversation::Entry::Next with (words) %}
+    <li id="session-next"><b>new session</b><span class="note read">{{ words }}</span></li>
+    {%- endmatch %}
+    {%- endfor %}
+  </ol>
+  {%- if claude.writes %}
+  <div id="run-answer"></div><div id="read-answer"></div>
+  <form method="post" action="/agents/{{ claude.agent }}/claude/turn" class="strip-compose" hx-post="/agents/{{ claude.agent }}/claude/turn" hx-target="#conversation" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button, #composer-message">
+    {#- **The tie to the selection** (act J3, child 3): the selected
+        object's or drawn card's name and card, sent with the message; the
+        board's script replaces it with the selection. -#}
+    <input type="hidden" name="page" value="{{ claude.page }}">
+    <div id="tie" class="tie">
+    {%- if let Some(t) = claude.tie %}
+    {%- if let Some(entry) = t.entry %}
+    <p class="chips"><span class="chip"><span class="kind">{{ t.kind }}</span> <span class="mono">{{ t.name }}</span><a href="{{ t.clear }}" aria-label="Remove {{ t.name }}: the facts no longer name it as selected">x</a></span> <span class="note read">About the entry {{ t.name }}: the facts name it as selected.</span></p>
+    <input type="hidden" name="entry" value="{{ entry }}">
+    {%- else %}
+    <p class="chips"><span class="chip"><span class="kind">{{ t.kind }}</span> <span class="mono">{{ t.name }}</span><a href="{{ t.clear }}" aria-label="Remove {{ t.name }}: its card no longer goes with the message">x</a></span> <span class="note read">About {{ t.name }}: its card goes with the message.</span></p>
+    {%- if t.part %}
+    <input type="hidden" name="part" value="{{ t.name }}">
+    {%- else %}
+    <input type="hidden" name="object" value="{{ t.name }}">
+    <input type="hidden" name="card" value="{{ t.card }}">
+    {%- endif %}
+    {%- endif %}
+    {%- endif %}
+    </div>
+    {{ claude.composer|safe }}
+    <textarea name="context" rows="2" spellcheck="false" aria-label="Files of the drafts folder to read with it, one path a line" placeholder="files to read with it, one a line"></textarea>
+    <button type="submit" class="verb primary">Send</button>
+  </form>
+  {#- **Claude Code's memory of this agent** (Spec 2.16): read only, one
+      `memory` ask at the page's load, for the admin alone. -#}
+  <details class="loop-box" id="claude-memory"><summary>Claude Code's memory of this agent</summary><div class="body"><form method="post" action="/admin/claude-code/memory/{{ claude.agent }}" hx-post="/admin/claude-code/memory/{{ claude.agent }}" hx-trigger="load, submit" hx-target="#agent-memory-answer" hx-swap="innerHTML" hx-sync="this:drop"><button type="submit" class="verb">Read this agent's memory again</button></form><div id="agent-memory-answer"></div></div></details>
+  {%- else %}
+  <p class="strip-band">{{ claude.read_only }}</p>
+  {%- endif %}
+  {%- endif %}

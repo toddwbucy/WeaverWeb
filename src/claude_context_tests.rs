@@ -40,7 +40,10 @@ use crate::verbs_tests::operated;
 
 /// The note for `agent` with `selected`, in `room`, as its text.
 async fn note(s: &Store, agent: &AgentId, selected: Option<&str>, room: usize) -> String {
-    match agent_context(s, agent, selected, None, room).await.unwrap() {
+    match agent_context(s, agent, selected, None, Default::default(), room)
+        .await
+        .unwrap()
+    {
         Some(Context::Text { name, text }) => {
             assert_eq!(name, AGENT_TEXT);
             text
@@ -51,9 +54,16 @@ async fn note(s: &Store, agent: &AgentId, selected: Option<&str>, room: usize) -
 
 /// The note for `agent` with a piece of the platform selected.
 async fn note_of_part(s: &Store, agent: &AgentId, part: &str) -> String {
-    match agent_context(s, agent, None, Some(part), CONTEXT_BOUND)
-        .await
-        .unwrap()
+    match agent_context(
+        s,
+        agent,
+        None,
+        Some(part),
+        Default::default(),
+        CONTEXT_BOUND,
+    )
+    .await
+    .unwrap()
     {
         Some(Context::Text { text, .. }) => text,
         other => panic!("no note: {other:?}"),

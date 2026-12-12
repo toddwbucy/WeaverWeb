@@ -169,7 +169,7 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     let page = decoded(&page);
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{k}/loop#strip\" class=\"here\" aria-current=\"page\">Claude Code <span class=\"pill\">edits the loop</span></a><a href=\"/agents/{k}/loop?strip=talk#strip\">{GATE_MARK}Talk to the agent <span class=\"pill\">through the gate</span></a>",
+            "<a href=\"/agents/{k}/loop#strip\" class=\"here\" aria-current=\"page\">Claude Code <span class=\"pill\">edits the loop and the state</span></a><a href=\"/agents/{k}/loop?strip=talk#strip\">{GATE_MARK}Talk to the agent <span class=\"pill\">through the gate</span></a>",
             k = o.karl
         )),
         "{page}"

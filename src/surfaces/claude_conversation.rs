@@ -27,21 +27,26 @@
 //! - **Who reads it**: every holder of a grant on the agent reads the whole
 //!   conversation; a person holding none is answered as for an unknown
 //!   agent. Writing it takes the admin grant, which the core checks.
+//! - **One panel** (act of 2026-12-11, child 1): the column is
+//!   [`ClaudePanel`], drawn by `claude_panel.html`, which a page includes
+//!   from its member `claude`, and filled by [`conversation_of`]. The Loop
+//!   page is the one that includes it today; its strip keeps the tabs and
+//!   Talk to the agent's tab.
 
 use askama::Template;
 use axum::Router;
 use axum::extract::rejection::FormRejection;
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::claude_code::{Seams, asked_then};
+use super::claude_code::{AskedFrom, Seams, asked_then_from};
 use crate::claude::asks::{Answer, Written};
 use crate::claude::config::Mode;
-use crate::store::claude_conversation::{Transcript, TurnView};
+use crate::store::claude_conversation::{Transcript, TurnPage, TurnView};
 use crate::store::identity::{is_agent_id, is_turn_id};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
@@ -407,9 +412,12 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
             get(
                 move |State(store): State<Store>,
                       headers: HeaderMap,
-                      Path((agent, turn)): Path<(String, String)>| {
+                      Path((agent, turn)): Path<(String, String)>,
+                      Query(viewing): Query<Viewing>| {
                     let seams = turn_seams.clone();
-                    async move { no_store(turn_box(store, &seams, headers, agent, turn).await) }
+                    async move {
+                        no_store(turn_box(store, &seams, headers, agent, turn, viewing).await)
+                    }
                 },
             ),
         )
@@ -766,6 +774,65 @@ pub struct TurnBox {
     /// operator's walk of 2026-12-10, item 8): its status word and hue and
     /// its words, none where the run wrote none.
     pub proposal: Option<(&'static str, &'static str, String)>,
+    /// **The page the turn was asked from**, said (migration `0070`).
+    pub asked_from: &'static str,
+    /// **What became of the state file the run wrote** (Spec 6.4): its
+    /// status word and hue and its words, none where it wrote none.
+    pub state: Option<(&'static str, &'static str, String)>,
+    /// Where each outcome lives: the Loop page, which draws the proposed
+    /// diagram, and the Prepare state page, which draws the entries.
+    pub loop_href: String,
+    pub prepare_href: String,
+    /// **The page the box stands on**, whose word its re-read carries.
+    pub viewing: &'static str,
+    /// **The entries pane's note** (the operator's answer of 2026-12-11):
+    /// on the Prepare state page, an ended turn's re-read whose state file
+    /// was read back says, out of band, to read the entries again, since a
+    /// redraw of the pane would drop unsaved input.
+    pub entries_note: Option<&'static str>,
+}
+
+/// **The entries pane's note at a turn's end**, on the Prepare state page.
+pub const ENTRIES_NOTE: &str = "Claude Code's turn has ended and its state file was read back. The entries here are as they were drawn: read them again to see what it changed.";
+
+/// **Whether a box carries the entries pane's note** (Spec 6.4): on the
+/// Prepare state page, for an ended turn whose state file was read back,
+/// whether the box answers a re-read or the turn's own post, since a turn
+/// can end before its post draws its box and then is never re-read
+/// (CodeRabbit on #431).
+pub fn entries_note(viewing: TurnPage, running: bool, state_read: bool) -> Option<&'static str> {
+    (viewing == TurnPage::Prepare && !running && state_read).then_some(ENTRIES_NOTE)
+}
+
+/// **A turn's state file in its box** (Spec 6.4): the word, its hue and
+/// the words, from the outcome `state_proposal_said` keeps.
+pub fn state_line(said: Option<(String, String)>) -> Option<(&'static str, &'static str, String)> {
+    let (outcome, said) = said?;
+    Some(match outcome.as_str() {
+        "landed" => (
+            "state proposed",
+            "ok",
+            format!("Its state file was read: {said}"),
+        ),
+        "read" => (
+            "state read",
+            "hold",
+            format!("Its state file was read, and some of it landed nothing: {said}"),
+        ),
+        _ => (
+            "state refused",
+            "fail",
+            format!("None of its state file was taken: {said}"),
+        ),
+    })
+}
+
+/// **A turn's page in its box.**
+pub fn asked_from_said(page: TurnPage) -> &'static str {
+    match page {
+        TurnPage::Loop => "asked from the Loop page",
+        TurnPage::Prepare => "asked from the Prepare state page",
+    }
 }
 
 /// **A turn's proposal kept**, in its box.
@@ -872,7 +939,8 @@ fn file_line(w: Written) -> FileLine {
 }
 
 impl TurnBox {
-    pub fn of(agent: &str, turn: TurnView, writes: bool) -> TurnBox {
+    /// The box of `turn`, drawn for the page `viewing`.
+    pub fn of(agent: &str, turn: TurnView, writes: bool, viewing: TurnPage) -> TurnBox {
         let provenance = provenance_line(&turn);
         let tested = turn.tests.len();
         let (end, dropped, files, awaited) = match turn.end {
@@ -899,6 +967,12 @@ impl TurnBox {
             agent_id: agent.to_owned(),
             shown: shown_of(said_of(&turn.events)),
             proposal: proposal_line(turn.proposal),
+            asked_from: asked_from_said(turn.page),
+            state: state_line(turn.state),
+            loop_href: TurnPage::Loop.href(agent),
+            prepare_href: TurnPage::Prepare.href(agent),
+            viewing: viewing.word(),
+            entries_note: None,
             running: end.is_none(),
             polls: end.is_none() || awaited > 0,
             tests: turn.tests.into_iter().map(test_line).collect(),
@@ -927,6 +1001,116 @@ impl TurnBox {
     }
 }
 
+/// **The composer's tie to the selection** (act J3, child 3): the selected
+/// object's or drawn card's name and its card's text, carried by the
+/// composer and sent with the message.
+#[derive(Debug, Clone)]
+pub(crate) struct Tie {
+    pub(crate) name: String,
+    pub(crate) card: String,
+    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
+    /// 4): the send names it alone, and the server carries its contract
+    /// card.
+    pub(crate) part: bool,
+    /// The chip's word: an object, or a drawn card.
+    pub(crate) kind: &'static str,
+    /// The chip's removal: the page's address with no selection, so it
+    /// needs no script.
+    pub(crate) clear: String,
+    /// **A state entry**, on the Prepare state page: its identity, which
+    /// the send carries in place of an object and its card.
+    pub(crate) entry: Option<String>,
+}
+
+/// **The Claude Code panel** (Spec 6.3, 2.16): one component, drawn by
+/// `claude_panel.html` on each page that includes it from a member named
+/// `claude`. It is the agent's one conversation with Claude Code: the head
+/// with the page's rule and the mode line, the log, the composer and the
+/// memory. Each page gives it the rule it says and the tie its selection
+/// makes; everything else is the conversation's.
+pub(crate) struct ClaudePanel {
+    pub(crate) agent: String,
+    /// The rule under the panel's title.
+    pub(crate) rules: &'static str,
+    /// Why the panel holds no form, where it holds none.
+    pub(crate) said: Option<&'static str>,
+    /// The composer's tie to the selection, where the composer stands.
+    pub(crate) tie: Option<Tie>,
+    /// **The agent's conversation with Claude Code** (child 5c), drawn
+    /// from the store where the switch is on.
+    pub(crate) conversation: ConversationView,
+    /// Whether the person writes to it: the admin grant.
+    pub(crate) writes: bool,
+    /// The line a reader without the admin grant reads under the log.
+    pub(crate) read_only: &'static str,
+    pub(crate) no_turn: &'static str,
+    pub(crate) earlier_said: &'static str,
+    /// The composer's message field, rendered.
+    pub(crate) composer: String,
+    /// The development line's post, made by the panel's load.
+    pub(crate) mode: &'static str,
+    /// **The page the panel stands on**, which its composer posts.
+    pub(crate) page: &'static str,
+    /// **The panel's label in its head**, where no tab carries it.
+    pub(crate) label: Option<&'static str>,
+}
+
+/// **What Claude Code edits**, said on the Claude Code tab on the Loop page
+/// and in the panel's head on the Prepare state page (the operator's
+/// answer of 2026-12-11).
+pub const EDITS: &str = "edits the loop and the state";
+
+impl ClaudePanel {
+    /// The panel for `agent`: `rules` the page's rule, `off` what it says
+    /// where the switch is off, `on` the switch, `admin` whether the person
+    /// holds the admin grant, `tie` the page's selection, `page` the page
+    /// it stands on.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of(
+        agent: &str,
+        rules: &'static str,
+        off: &'static str,
+        on: bool,
+        admin: bool,
+        tie: Option<Tie>,
+        conversation: ConversationView,
+        page: TurnPage,
+    ) -> ClaudePanel {
+        ClaudePanel {
+            agent: agent.to_owned(),
+            rules,
+            said: (!on).then_some(off),
+            tie: if on && admin { tie } else { None },
+            conversation,
+            writes: on && admin,
+            read_only: READ_ONLY,
+            no_turn: NO_TURN_YET,
+            earlier_said: EARLIER,
+            composer: Composer::field(false),
+            mode: MODE,
+            page: page.word(),
+            label: (page == TurnPage::Prepare).then_some(EDITS),
+        }
+    }
+}
+
+/// **The conversation a panel draws**, from the store alone: a page's load
+/// asks weaver-claude nothing. `None` where the person holds no grant on
+/// the agent, which a page answers as for an unknown agent.
+pub(crate) async fn conversation_of(
+    store: &Store,
+    person: &str,
+    id: &AgentId,
+    agent: &str,
+    writes: bool,
+    viewing: TurnPage,
+) -> anyhow::Result<Option<ConversationView>> {
+    match store.claude_transcript(person, id).await? {
+        Some(transcript) => ConversationView::of(agent, transcript, writes, viewing).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// **The conversation as the column draws it**: each turn's box rendered,
 /// with the notices between them.
 #[derive(Debug, Clone, Default)]
@@ -951,6 +1135,7 @@ impl ConversationView {
         agent: &str,
         transcript: Option<Transcript>,
         writes: bool,
+        viewing: TurnPage,
     ) -> anyhow::Result<ConversationView> {
         let Some(transcript) = transcript else {
             return Ok(ConversationView::default());
@@ -965,7 +1150,9 @@ impl ConversationView {
                 entries.push(Entry::Notice(session_began(mode, turn.mode)));
             }
             last = Some((turn.ordinal, turn.mode));
-            entries.push(Entry::Turn(TurnBox::of(agent, turn, writes).render()?));
+            entries.push(Entry::Turn(
+                TurnBox::of(agent, turn, writes, viewing).render()?,
+            ));
         }
         if let (Some((last, _)), Some(latest)) = (last, latest)
             && latest > last
@@ -1057,15 +1244,32 @@ async fn mode(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
     }
 }
 
+/// **The page a box is re-read on**, its query member `page`: the Loop
+/// page's where it names none.
+#[derive(Deserialize, Default)]
+pub(super) struct Viewing {
+    #[serde(default)]
+    page: Option<String>,
+}
+
 /// **A running turn's box, re-read**: the session read without refreshing
-/// its last use, the grant checked, the turn from the store.
+/// its last use, the grant checked, the turn from the store, drawn for the
+/// page it stands on.
 async fn turn_box(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
     agent: String,
     turn: String,
+    viewing: Viewing,
 ) -> Response {
+    let viewing = match viewing.page.as_deref() {
+        None | Some("") => TurnPage::Loop,
+        Some(word) => match TurnPage::of(word) {
+            Some(page) => page,
+            None => return (StatusCode::BAD_REQUEST, NOT_A_PAGE).into_response(),
+        },
+    };
     let (session, id) =
         match super::reading::readable_in_background(&store, &seams.policy, &headers, &agent).await
         {
@@ -1079,13 +1283,22 @@ async fn turn_box(
         )
             .into_response();
     }
-    drawn(&store, &session.person_id, &id, &turn, false).await
+    drawn(&store, &session.person_id, &id, &turn, false, viewing).await
 }
 
 /// The turn's box as the person reads it, or 404 where it is not theirs to
 /// read; `posted` where it answers the turn's post, so the conversation's
-/// first turn clears the column's empty line.
-async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted: bool) -> Response {
+/// first turn clears the column's empty line; `viewing` the page it stands
+/// on, whose box of an ended turn whose state file was read back on the
+/// Prepare state page carries the entries pane's note ([`entries_note`]).
+async fn drawn(
+    store: &Store,
+    person: &str,
+    agent: &AgentId,
+    turn: &str,
+    posted: bool,
+    viewing: TurnPage,
+) -> Response {
     let (view, writes) = match (
         store.claude_turn_view(person, agent, turn).await,
         store.is_admin(person).await,
@@ -1106,8 +1319,9 @@ async fn drawn(store: &Store, person: &str, agent: &AgentId, turn: &str, posted:
         None
     };
     let mode = view.mode;
-    let mut turn_box = TurnBox::of(agent.as_str(), view, writes);
+    let mut turn_box = TurnBox::of(agent.as_str(), view, writes, viewing);
     turn_box.clears_empty = posted && first;
+    turn_box.entries_note = entries_note(viewing, turn_box.running, turn_box.state.is_some());
     if let Some(before) = before {
         turn_box.begins_session = true;
         turn_box.session_began = session_began(before, mode);
@@ -1133,6 +1347,42 @@ pub(super) struct TurnForm {
     /// main, 2026-12-08, item 4), by its word, or none.
     #[serde(default)]
     part: String,
+    /// **The page the composer stands on** (migration `0070`): `loop` or
+    /// `prepare`, the Loop page's where a form names none.
+    #[serde(default)]
+    page: String,
+    /// **The state entry the send is tied to**, on the Prepare state page,
+    /// by its identity, or none.
+    #[serde(default)]
+    entry: String,
+}
+
+/// The refusal of a page the console does not stand on, or an entry tie
+/// from elsewhere than the Prepare state page or beside another tie.
+pub const NOT_A_PAGE: &str = "A send names the page it was asked from, loop or prepare, and only a send from the Prepare state page is tied to a state entry, by its identity, and to nothing else.";
+
+/// **Where a composer's form says it was asked from**: its page, the Loop
+/// page's where it names none, and its entry tie, checked for its shape
+/// here and as one of the agent's live entries at the send.
+fn asked_from(form: &TurnForm) -> Result<AskedFrom, &'static str> {
+    let page = match form.page.as_str() {
+        "" => TurnPage::Loop,
+        word => TurnPage::of(word).ok_or(NOT_A_PAGE)?,
+    };
+    let entry = match form.entry.as_str() {
+        "" => None,
+        entry
+            if page == TurnPage::Prepare
+                && crate::store::state_proposal::is_entry_id(entry)
+                && form.object.is_empty()
+                && form.card.is_empty()
+                && form.part.is_empty() =>
+        {
+            Some(entry.to_owned())
+        }
+        _ => return Err(NOT_A_PAGE),
+    };
+    Ok(AskedFrom { page, entry })
 }
 
 /// **The words of a turn the composer could not place**, drawn where the
@@ -1177,26 +1427,34 @@ async fn post_turn(
     }
     let htmx = super::reading::in_place(&headers);
     let ask = match form {
-        Ok(Form(f)) => super::claude_code_pages::send_ask(
-            f.message,
-            &f.context,
-            &f.object,
-            &f.card,
-            &f.part,
-            Some(agent.clone()),
-        ),
+        Ok(Form(f)) => asked_from(&f).and_then(|from| {
+            super::claude_code_pages::send_ask(
+                f.message,
+                &f.context,
+                &f.object,
+                &f.card,
+                &f.part,
+                Some(agent.clone()),
+            )
+            .map(|ask| (ask, from))
+        }),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),
     };
-    let ask = match ask {
+    let (ask, from) = match ask {
         Ok(ask) => ask,
         Err(why) => return refused(htmx, StatusCode::BAD_REQUEST, why.to_owned()),
     };
-    let back = format!("/agents/{agent}/loop#strip");
-    let answer = asked_then(
+    let page = from.page;
+    let back = match page {
+        TurnPage::Loop => format!("/agents/{agent}/loop#strip"),
+        TurnPage::Prepare => format!("/agents/{agent}/prepare#claude"),
+    };
+    let answer = asked_then_from(
         store.clone(),
         seams,
         &headers,
         ask,
+        from,
         move |session, ask_id, answer| {
             Box::pin(async move {
                 match answer {
@@ -1208,7 +1466,7 @@ async fn post_turn(
                         match store.claude_turn_of_ask(&ask_id).await {
                             Ok(Some(turn)) => {
                                 let answer =
-                                    drawn(&store, &session.person_id, &id, &turn, true).await;
+                                    drawn(&store, &session.person_id, &id, &turn, true, page).await;
                                 if !answer.status().is_success() {
                                     return sent_not_drawn(anyhow::anyhow!(
                                         "the turn's box answered {}",
@@ -1509,6 +1767,8 @@ mod tests {
             }),
             events: Vec::new(),
             proposal: None,
+            page: TurnPage::Loop,
+            state: None,
             tests: if tested {
                 vec![crate::store::claude_conversation::TestRow {
                     draft: "put_turn".into(),
@@ -1525,6 +1785,27 @@ mod tests {
         }
     }
 
+    /// **The entries pane's note** stands on the Prepare state page alone,
+    /// for an ended turn whose state file was read back, whether the box
+    /// answers a re-read or the turn's own post (CodeRabbit on #431): a
+    /// turn ended before its post drew its box is never re-read.
+    ///
+    /// `drawn` sets the note from this alone, whatever `posted`, so a
+    /// post's answer of an ended turn carries it as a re-read does.
+    ///
+    /// Perturbation (measured 2026-12-11): drop `!running` from
+    /// `entries_note`, and a running turn's box carries the note.
+    #[test]
+    fn the_entries_note_stands_for_an_ended_turn_on_prepare_alone() {
+        assert_eq!(
+            entries_note(TurnPage::Prepare, false, true),
+            Some(ENTRIES_NOTE)
+        );
+        assert_eq!(entries_note(TurnPage::Prepare, true, true), None);
+        assert_eq!(entries_note(TurnPage::Prepare, false, false), None);
+        assert_eq!(entries_note(TurnPage::Loop, false, true), None);
+    }
+
     /// **An ended turn's box re-reads itself while a draft pair it wrote
     /// awaits its test** (child 5d), and stops once the test is written or
     /// the wait has passed; a turn that wrote no pair stops at its end. A
@@ -1537,15 +1818,36 @@ mod tests {
     fn an_ended_box_re_reads_while_its_test_is_awaited() {
         let now = chrono::Utc::now();
         let pair = ["put_turn.py", "test_put_turn.py"];
-        let awaiting = TurnBox::of("ag-0000000000000001", ended_turn(&pair, now, false), true);
+        let awaiting = TurnBox::of(
+            "ag-0000000000000001",
+            ended_turn(&pair, now, false),
+            true,
+            TurnPage::Loop,
+        );
         assert!(awaiting.polls && !awaiting.running);
         assert_eq!(
             awaiting.awaited.as_deref(),
             Some("Testing 1 draft pair with weaver-wire-test.")
         );
-        assert!(!TurnBox::of("ag-0000000000000001", ended_turn(&pair, now, true), true).polls);
+        assert!(
+            !TurnBox::of(
+                "ag-0000000000000001",
+                ended_turn(&pair, now, true),
+                true,
+                TurnPage::Loop
+            )
+            .polls
+        );
         let old = now - TESTS_AWAITED - chrono::Duration::minutes(1);
-        assert!(!TurnBox::of("ag-0000000000000001", ended_turn(&pair, old, false), true).polls);
+        assert!(
+            !TurnBox::of(
+                "ag-0000000000000001",
+                ended_turn(&pair, old, false),
+                true,
+                TurnPage::Loop
+            )
+            .polls
+        );
         for files in [
             &["put_turn.py"][..],
             &["test_put_turn.py"],
@@ -1553,7 +1855,13 @@ mod tests {
             &["fake_harness.py", "test_fake_harness.py"],
         ] {
             assert!(
-                !TurnBox::of("ag-0000000000000001", ended_turn(files, now, false), true).polls,
+                !TurnBox::of(
+                    "ag-0000000000000001",
+                    ended_turn(files, now, false),
+                    true,
+                    TurnPage::Loop
+                )
+                .polls,
                 "{files:?}"
             );
         }

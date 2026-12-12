@@ -44,7 +44,7 @@ use crate::store::AgentId;
 use crate::store::Store;
 use crate::store::audit::Target;
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
-use crate::store::claude_conversation::{Awaited, OpenTurn, TurnRow, draw_turn_id};
+use crate::store::claude_conversation::{Awaited, OpenTurn, TurnPage, TurnRow, draw_turn_id};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
 use crate::surfaces::gate::{Policy, Session};
 
@@ -271,15 +271,49 @@ pub(crate) async fn asked(
     .await
 }
 
+/// **Where a send was asked from** (Spec 2.16, 6.4; migration `0070`):
+/// the page whose composer posted it, and on the Prepare state page the
+/// entry selected there, by its identity, which the send checks is one of
+/// the agent's live entries.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AskedFrom {
+    pub(crate) page: TurnPage,
+    pub(crate) entry: Option<String>,
+}
+
+/// The refusal of an entry tie naming no live entry of the agent.
+pub const NOT_AN_ENTRY: &str =
+    "The entry the send is tied to is not one of this agent's live state entries.";
+
 /// **[`asked`], its answer handed on**: the same order and records, and
 /// then `then` with the session, the ask's identity and the service's
 /// answer, so a write that follows the ask, a draft saved as a loop
-/// (Spec 7.4), runs inside the ask's bounded step and can name it.
+/// (Spec 7.4), runs inside the ask's bounded step and can name it. A send
+/// is asked from the Loop page.
 pub(crate) async fn asked_then(
     store: Store,
     seams: &Seams,
     headers: &HeaderMap,
     ask: ConsoleAsk,
+    then: impl FnOnce(
+        Session,
+        String,
+        Answer,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>
+    + Send
+    + 'static,
+) -> Response {
+    asked_then_from(store, seams, headers, ask, AskedFrom::default(), then).await
+}
+
+/// **[`asked_then`], from a page named**: a send's turn records the page
+/// it was asked from, and its facts name it and its selection.
+pub(crate) async fn asked_then_from(
+    store: Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    ask: ConsoleAsk,
+    from: AskedFrom,
     then: impl FnOnce(
         Session,
         String,
@@ -359,7 +393,7 @@ pub(crate) async fn asked_then(
             _ => None,
         };
         let mut turn = match &start {
-            Some((mode, _)) => match turn_of(&store, &mut ask, *mode).await {
+            Some((mode, _)) => match turn_of(&store, &mut ask, *mode, &from).await {
                 Ok(turn) => turn,
                 Err(answer) => return answer,
             },
@@ -589,6 +623,7 @@ async fn turn_of(
     store: &Store,
     ask: &mut ConsoleAsk,
     mode: crate::claude::config::Mode,
+    from: &AskedFrom,
 ) -> Result<Option<(AgentId, TurnRow)>, Response> {
     let ConsoleAsk::Claude(Ask::Send {
         agent: Some(agent),
@@ -660,9 +695,25 @@ async fn turn_of(
     // left out where it is under their floor.
     let selected = super::claude_code_pages::chip_of(context);
     let part = super::claude_code_pages::part_of(context);
+    // **The entry selected on the Prepare state page**, one of the agent's
+    // live entries, named by its key in the facts and on the turn's chip.
+    let entry = match &from.entry {
+        Some(entry_id) => {
+            let entries = store.state_entries(&id).await.map_err(fault)?;
+            match entries.into_iter().find(|e| &e.entry_id == entry_id) {
+                Some(e) => Some(e.key),
+                None => return Err(bad(StatusCode::BAD_REQUEST, NOT_AN_ENTRY)),
+            }
+        }
+        None => None,
+    };
     let room = run::CONTEXT_BOUND.saturating_sub(carried(context));
+    let asked = super::claude_context::Asked {
+        page: from.page,
+        entry: entry.as_deref(),
+    };
     if let Some(facts) =
-        super::claude_context::agent_context(store, &id, selected.as_deref(), part, room)
+        super::claude_context::agent_context(store, &id, selected.as_deref(), part, asked, room)
             .await
             .map_err(fault)?
     {
@@ -675,12 +726,13 @@ async fn turn_of(
             turn_id: draw_turn_id(),
             conversation_id: conversation.conversation_id,
             ordinal,
-            chip: super::claude_code_pages::chip_of(context),
+            chip: entry.or_else(|| super::claude_code_pages::chip_of(context)),
             app_prompt_sha256: None,
             mode,
             opens,
             provenance: None,
             provenance_unreadable: false,
+            page: from.page,
         },
     )))
 }

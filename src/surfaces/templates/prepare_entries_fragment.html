@@ -1,1 +1,6 @@
+{#- **The entries pane as htmx asks it**: its content, swapped into
+    `#state-entries`, and the pane's note at a turn's end cleared out of
+    band, since the entries it asked to be read again are these
+    (CodeRabbit on #431). -#}
 {% include "prepare_entries.html" %}
+<div id="entries-note" hx-swap-oob="true"></div>

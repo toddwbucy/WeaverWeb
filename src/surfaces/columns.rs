@@ -12,7 +12,10 @@
 //! properties on the layout grid, `--loop-left-w`, `--loop-contract-w`,
 //! `--loop-details-w` and `--claude-w`, which the Loop page
 //! links after the stylesheet, and the page itself is drawn with the folds'
-//! classes. The templates carry no `style` attribute, so a width reaches the
+//! classes. **The Prepare state page's Claude Code panel keeps a width of
+//! its own** (the operator's answer of 2026-12-11), `q<px>` in the same
+//! cookie, drawn as `--claude-w` on `.prepare-grid`, so resizing the panel
+//! on one page leaves the other's as it was. The templates carry no `style` attribute, so a width reaches the
 //! page as a stylesheet's rule, never as markup.
 //!
 //! **One write**, `POST /loop/columns`: a width, a fold, an opening or a
@@ -70,6 +73,8 @@ pub struct Columns {
     pub contract: Option<u32>,
     pub details: Option<u32>,
     pub claude: Option<u32>,
+    /// The Prepare state page's Claude Code panel's width.
+    pub prepare_claude: Option<u32>,
     pub folds: [bool; 3],
 }
 
@@ -94,7 +99,8 @@ fn side(word: &str) -> Option<usize> {
 type Width = (char, &'static str, (u32, u32), Option<u32>);
 
 impl Columns {
-    /// Each width's cookie letter, custom property, bounds and value.
+    /// Each Loop page width's cookie letter, custom property, bounds and
+    /// value.
     fn widths(&self) -> [Width; 4] {
         [
             ('l', "--loop-left-w", LEFT, self.left),
@@ -104,12 +110,19 @@ impl Columns {
         ]
     }
 
+    /// Every width's, the Prepare state page's panel's last.
+    fn every_width(&self) -> [Width; 5] {
+        let [l, p, d, c] = self.widths();
+        [l, p, d, c, ('q', "--claude-w", CLAUDE, self.prepare_claude)]
+    }
+
     /// The stored width a cookie letter names.
     fn width_mut(&mut self, letter: char) -> &mut Option<u32> {
         match letter {
             'l' => &mut self.left,
             'p' => &mut self.contract,
             'd' => &mut self.details,
+            'q' => &mut self.prepare_claude,
             _ => &mut self.claude,
         }
     }
@@ -130,8 +143,10 @@ impl Columns {
             let (Some(letter), Ok(w)) = (chars.next(), chars.as_str().parse::<u32>()) else {
                 continue;
             };
-            if let Some((_, _, bounds, _)) =
-                columns.widths().into_iter().find(|(l, ..)| *l == letter)
+            if let Some((_, _, bounds, _)) = columns
+                .every_width()
+                .into_iter()
+                .find(|(l, ..)| *l == letter)
             {
                 *columns.width_mut(letter) = Some(clamped(w, bounds));
             }
@@ -142,7 +157,7 @@ impl Columns {
     /// The cookie's value written, empty where nothing is kept.
     pub fn written(&self) -> String {
         let mut members: Vec<String> = self
-            .widths()
+            .every_width()
             .into_iter()
             .filter_map(|(letter, _, _, w)| w.map(|w| format!("{letter}{w}")))
             .collect();
@@ -166,6 +181,11 @@ impl Columns {
             }
         }
         rule.push_str(" }\n");
+        if let Some(w) = self.prepare_claude {
+            rule.push_str(&format!(
+                "/* The Prepare state page's Claude Code panel. */\n.prepare-grid {{ --claude-w: {w}px; }}\n"
+            ));
+        }
         rule
     }
 
@@ -233,6 +253,9 @@ pub struct ColumnsAsk {
     panel: Option<String>,
     #[serde(default)]
     claude: Option<String>,
+    /// The Prepare state page's Claude Code panel's width.
+    #[serde(default, rename = "prepare-claude")]
+    prepare_claude: Option<String>,
     #[serde(default)]
     fold: Option<String>,
     #[serde(default)]
@@ -246,9 +269,13 @@ pub struct ColumnsAsk {
 /// What the write refuses, in words.
 pub const REFUSED: &str = "a column's write is a width in px, fold or open left, contract or details, or reset a column or all";
 
-/// **The Loop page a form goes back to**: `/agents/<ag->/loop` with an
-/// optional query of plain members, else `/agents`, so the write never
-/// sends a browser elsewhere.
+/// **The page a form goes back to**: the Loop page, or the Prepare state
+/// page, whose Claude Code panel resizes too.
+const PAGES: [&str; 2] = ["/loop", "/prepare"];
+
+/// **The page a form goes back to**: `/agents/<ag->/loop` or
+/// `/agents/<ag->/prepare` with an optional query of plain members, else
+/// `/agents`, so the write never sends a browser elsewhere.
 pub fn back_to(back: Option<&str>) -> String {
     let Some(back) = back else {
         return super::FIRST_PAGE.to_owned();
@@ -256,7 +283,7 @@ pub fn back_to(back: Option<&str>) -> String {
     let (path, query) = back.split_once('?').unwrap_or((back, ""));
     let agent = path
         .strip_prefix("/agents/")
-        .and_then(|rest| rest.strip_suffix("/loop"));
+        .and_then(|rest| PAGES.iter().find_map(|page| rest.strip_suffix(page)));
     let plain = query
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"=&-_".contains(&b));
@@ -283,6 +310,7 @@ pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
         (&ask.contract, 'p', CONTRACT),
         (&ask.details, 'd', DETAILS),
         (&ask.claude, 'c', CLAUDE),
+        (&ask.prepare_claude, 'q', CLAUDE),
     ] {
         match value.as_deref() {
             None | Some("") => {}
@@ -304,6 +332,7 @@ pub fn applied(mut columns: Columns, ask: &ColumnsAsk) -> Option<Columns> {
                 "contract" | "objects" | "panel" => 'p',
                 "details" => 'd',
                 "claude" => 'c',
+                "prepare-claude" => 'q',
                 _ => return None,
             };
             *columns.width_mut(letter) = None;
@@ -354,6 +383,7 @@ mod tests {
                 "objects" => ask.objects = value,
                 "panel" => ask.panel = value,
                 "claude" => ask.claude = value,
+                "prepare-claude" => ask.prepare_claude = value,
                 "fold" => ask.fold = value,
                 "open" => ask.open = value,
                 "reset" => ask.reset = value,
@@ -389,6 +419,7 @@ mod tests {
                 contract: Some(500),
                 details: Some(DETAILS.1),
                 claude: Some(900),
+                prepare_claude: None,
                 folds: [false, true, true],
             }
         );
@@ -495,6 +526,7 @@ mod tests {
                 contract: Some(600),
                 details: None,
                 claude: Some(900),
+                prepare_claude: None,
                 folds: [false, true, false],
             }
         );
@@ -554,6 +586,54 @@ mod tests {
             );
         }
         assert_eq!(back_to(None), super::super::FIRST_PAGE);
+    }
+
+    /// **The Prepare state page's panel keeps a width of its own** (the
+    /// operator's answer of 2026-12-11): `prepare-claude` is written as
+    /// `q`, within Claude Code's bounds, and read back; it is drawn as
+    /// `--claude-w` on `.prepare-grid` alone, so the Loop page's rule and
+    /// its `c` are as before; `reset=prepare-claude` drops it alone; and
+    /// a form goes back to the agent's Prepare state page too.
+    ///
+    /// Perturbation (measured 2026-12-11): keep the Prepare page's width in
+    /// `c`, and resizing it moves the Loop page's.
+    #[test]
+    fn the_prepare_pages_panel_keeps_a_width_of_its_own() {
+        let ask = asked;
+        let loop_kept = Columns {
+            claude: Some(900),
+            ..Columns::default()
+        };
+        let both = applied(loop_kept.clone(), &ask("prepare-claude=1000")).unwrap();
+        assert_eq!((both.claude, both.prepare_claude), (Some(900), Some(1000)));
+        assert_eq!(both.written(), "c900.q1000");
+        assert_eq!(Columns::read(&both.written()), both);
+        assert_eq!(
+            applied(Columns::default(), &ask("prepare-claude=5000"))
+                .unwrap()
+                .prepare_claude,
+            Some(CLAUDE.1)
+        );
+        let css = both.stylesheet();
+        assert!(css.contains(".loop-grid { --claude-w: 900px; }\n"), "{css}");
+        assert!(
+            css.ends_with(".prepare-grid { --claude-w: 1000px; }\n"),
+            "{css}"
+        );
+        assert_eq!(
+            loop_kept.stylesheet(),
+            "/* The Loop page's columns as this browser keeps them (surfaces::columns). */\n.loop-grid { --claude-w: 900px; }\n"
+        );
+        assert_eq!(
+            applied(both, &ask("reset=prepare-claude")).unwrap(),
+            loop_kept
+        );
+        let page = "/agents/ag-0123456789abcdef/prepare";
+        assert_eq!(back_to(Some(page)), page);
+        assert_eq!(
+            back_to(Some("/agents/ag-0123456789abcdef/prepare/entries")),
+            super::super::FIRST_PAGE
+        );
     }
 
     /// A rule: the at-rule it stands in, its selector, its declarations.

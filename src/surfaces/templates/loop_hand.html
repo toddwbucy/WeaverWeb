@@ -1,0 +1,72 @@
+{% extends "instrument.html" %}
+{% block title %}{{ name }}: code and test - weaver-web{% endblock %}
+{% block body %}
+{#- **A step's code and its test, by hand** (Spec 6.3; the operator's
+    ruling 3 of 2026-12-12): each file of the pair in the agent's drafts
+    folder in a whole-file editor, its size, its digest and who last wrote
+    it where the server knows it; a save writes over the digest shown, and
+    a file changed since is drawn as it stands with your text beside it.
+    The textarea's text starts on the line after its tag, since a browser
+    drops one newline right after it. No inline script. -#}
+<h1>{{ name }}: code and test</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span>; the files are the agent's drafts folder's, which Claude Code's session writes too; <a href="/agents/{{ agent_id }}/loop">back to the Loop board</a></p>
+<div class="stack">
+{%- if let Some((path, text)) = yours %}
+<section class="pane" id="yours">
+  <header><h2>Your text for {{ path }}, not saved</h2><span class="status warn">changed since shown</span></header>
+  <div class="body">
+  <p class="note">The file changed after the page showed it, so nothing was saved. It is drawn below as it stands now. Save your text over it here, or edit the file as it stands.</p>
+  {%- for f in files %}
+  {%- if f.path == *path && f.editable %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/drafts/{{ name }}">
+  <input type="hidden" name="file" value="{{ f.which }}">
+  <input type="hidden" name="expected" value="{{ f.expected }}">
+  <textarea name="text" aria-label="your text for {{ path }}" rows="20" cols="100" spellcheck="false" autocomplete="off">
+{{ text }}</textarea>
+  <div class="row"><button type="submit" class="verb">Save your text over {{ path }} as it stands now</button></div>
+  </form>
+  {%- endif %}
+  {%- endfor %}
+  </div>
+</section>
+{%- endif %}
+{%- if let Some(t) = tested %}
+<section class="pane" id="tested">
+  <header><h2>The test of {{ name }}</h2><span class="status {{ t.hue }}">{{ t.state }}</span></header>
+  <div class="body">
+  <p class="saved">Ended {{ t.state }}{% if let Some(exit) = t.exit %} with exit {{ exit }}{% endif %} in {{ t.millis }} ms. {{ t.recorded }}</p>
+<pre class="raw">{{ t.output }}</pre>
+  </div>
+</section>
+{%- endif %}
+{%- for f in files %}
+<section class="pane" id="{{ f.which }}">
+  <header><h2>{{ f.path }}</h2><span class="source">{{ f.label }}</span></header>
+  <div class="body">
+  <p class="saved">{{ f.said }}</p>
+  {%- if let Some(w) = f.writer %}
+  <p class="saved">Last written: {{ w }}.</p>
+  {%- endif %}
+  {%- if f.editable %}
+  <form method="post" action="/agents/{{ agent_id }}/loop/drafts/{{ name }}">
+  <input type="hidden" name="file" value="{{ f.which }}">
+  <input type="hidden" name="expected" value="{{ f.expected }}">
+  <textarea name="text" aria-label="{{ f.path }}" rows="24" cols="100" spellcheck="false" autocomplete="off">
+{{ f.text }}</textarea>
+  <div class="row"><button type="submit" class="verb">Save {{ f.path }}</button></div>
+  </form>
+  {%- endif %}
+  </div>
+</section>
+{%- endfor %}
+<section class="pane" id="run-test">
+  <header><h2>Run the test</h2></header>
+  <div class="body">
+  <form method="post" action="/agents/{{ agent_id }}/loop/drafts/{{ name }}/test">
+  <div class="row"><button type="submit" class="verb">Run test_{{ name }}.py</button></div>
+  </form>
+  <p class="note read">The runner tests the two files as they stand in the drafts folder. A result is recorded against the object's saved head version only where both files are that version's own.</p>
+  </div>
+</section>
+</div>
+{% endblock %}

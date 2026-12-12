@@ -25,7 +25,7 @@ const PROMPT: &str = "5f0c6c3b1a7e8d9f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e
 
 /// The card of `board.turn(...)`: its decode keeping `keeps`, then the
 /// end.
-fn card(keeps: &str) -> Card {
+pub(crate) fn card(keeps: &str) -> Card {
     Card {
         symbol: Symbol::Process,
         from: "gate".into(),

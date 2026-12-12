@@ -24,6 +24,24 @@ pub struct AskRow {
     pub credential_kind: Option<&'static str>,
     pub value_bytes: Option<i32>,
     pub line_bytes: i32,
+    /// **A `write`'s members** (migration `0071`): the agent, what the page
+    /// showed (`absent` or a SHA-256), and the SHA-256 and size of the text
+    /// sent, never the text.
+    pub agent_id: Option<String>,
+    pub expected: Option<String>,
+    pub text_sha256: Option<String>,
+    pub text_bytes: Option<i32>,
+}
+
+/// **What a person's `write` left in the file** (migration `0071`), kept
+/// with the ask's `ok` outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftWritten {
+    pub agent_id: String,
+    pub path: String,
+    pub sha256: String,
+    pub previous: Option<String>,
+    pub bytes: i32,
 }
 
 /// **A fresh ask's identity**, `ca-` and sixteen hex digits from the
@@ -65,7 +83,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO claude_ask (ask_id, first_record, person_id, ask, message, \
              context_items, context_bytes, run_id, path, draft, credential_kind, value_bytes, \
-             line_bytes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+             line_bytes, agent_id, expected, text_sha256, text_bytes) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
         )
         .bind(ask_id)
         .bind(first)
@@ -80,6 +99,10 @@ impl Store {
         .bind(row.credential_kind)
         .bind(row.value_bytes)
         .bind(row.line_bytes)
+        .bind(&row.agent_id)
+        .bind(&row.expected)
+        .bind(&row.text_sha256)
+        .bind(row.text_bytes)
         .execute(&mut *tx)
         .await?;
         crate::deadline::commit_sent();
@@ -99,8 +122,24 @@ impl Store {
         admin: &str,
         run: Option<&str>,
         turn: Option<&TurnRow>,
+        written: Option<&DraftWritten>,
     ) -> anyhow::Result<Option<String>> {
         let mut tx = self.pool.begin().await?;
+        if let Some(written) = written {
+            sqlx::query(
+                "INSERT INTO draft_write (ask_id, agent_id, path, sha256, previous, bytes, \
+                 person_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(ask_id)
+            .bind(&written.agent_id)
+            .bind(&written.path)
+            .bind(&written.sha256)
+            .bind(&written.previous)
+            .bind(written.bytes)
+            .bind(admin)
+            .execute(&mut *tx)
+            .await?;
+        }
         let mut follow = None;
         if let Some(run) = run {
             sqlx::query("INSERT INTO claude_run (run_id, ask_id, person_id) VALUES ($1, $2, $3)")

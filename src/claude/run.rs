@@ -980,6 +980,63 @@ impl Runner {
         Ok(Answer::Laid { written, removed })
     }
 
+    /// **`write`** (Spec 2.16, 6.3; the operator's ruling 3 of
+    /// 2026-12-12): one file of a draft pair at the agent's folder's root,
+    /// written where it still holds what `expected` names. The agent's
+    /// folder is made at its first write, as at its first send. Admitted
+    /// while a run is in flight, since no lock stands between a person and
+    /// Claude Code.
+    pub async fn write(
+        &self,
+        agent: &str,
+        path: String,
+        text: String,
+        expected: &str,
+    ) -> Result<Answer, Refusal> {
+        if drafts::pair_file(&path).is_none() {
+            return Err(Refusal::new(
+                "not_a_draft",
+                "a person writes one file of a draft pair, <name>.py or test_<name>.py, at the agent's folder's root",
+            ));
+        }
+        let Some(expected) = drafts::Expected::parse(expected) else {
+            return Err(Refusal::new(
+                "malformed",
+                "expected is a SHA-256 in lowercase hex, or absent",
+            ));
+        };
+        if text.len() > drafts::WRITE_BOUND {
+            return Err(Refusal::new(
+                "too_large",
+                format!(
+                    "a draft's file is written at most {} bytes",
+                    drafts::WRITE_BOUND
+                ),
+            ));
+        }
+        if text.contains('\r') || text.contains('\0') {
+            return Err(Refusal::new(
+                "malformed",
+                "a draft's file holds neither a carriage return nor a NUL",
+            ));
+        }
+        let (_, dir) = self.folder_dir(Some(agent), true)?;
+        let dir = dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))?;
+        let name = path.clone();
+        let size = text.len() as u64;
+        let (previous, sha256) = tokio::task::spawn_blocking(move || {
+            drafts::write_pair_file(&dir, &name, text.as_bytes(), &expected)
+        })
+        .await
+        .map_err(|e| Refusal::new("failed", e.to_string()))??;
+        Ok(Answer::Written {
+            path,
+            size,
+            sha256,
+            previous,
+        })
+    }
+
     /// **`read`**: one file of the drafts folder, or of the agent's
     /// folder in it.
     pub async fn read(&self, path: String, agent: Option<&str>) -> Result<Answer, Refusal> {

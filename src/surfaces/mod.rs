@@ -37,6 +37,7 @@ pub mod loop_details;
 pub mod loop_diagram;
 pub mod loop_draft;
 pub mod loop_grid;
+pub mod loop_hand;
 pub mod loop_install;
 pub mod loop_object;
 pub mod loop_page;

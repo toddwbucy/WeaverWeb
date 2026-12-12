@@ -71,6 +71,12 @@ impl Service {
                 }),
             Ask::Run { run, since } => self.runner.record(&run, since),
             Ask::Read { path, agent } => self.runner.read(path, agent.as_deref()).await,
+            Ask::Write {
+                agent,
+                path,
+                text,
+                expected,
+            } => self.runner.write(&agent, path, text, &expected).await,
             Ask::Missing { agent } => self.runner.missing(agent.as_deref()).await,
             Ask::Memory { agent } => self.runner.memory(agent.as_deref()).await,
             Ask::Stop { run } => self.runner.stop(&run).await,

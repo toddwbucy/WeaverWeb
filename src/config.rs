@@ -134,17 +134,20 @@ pub struct ServerConfig {
     /// operator's ruling of 2026-11-24).
     #[serde(default)]
     pub no_sign_in_as: Option<String>,
-    /// **Claude Code beside the console** (Spec 2.16): off by default.
-    /// While off, every page of section 2.16 answers 404 and the server
-    /// never opens either socket. On, `claude_socket` and
-    /// `wire_test_socket` name the two services' sockets, absolute; the
-    /// install names them, and no path enters the repository.
+    /// **Claude Code's column beside the console** (Spec 2.16): off by
+    /// default. While off, the column's pages answer 404 and no run is
+    /// asked. On, `claude_socket` and `wire_test_socket` name the two
+    /// services' sockets, absolute; the install names them, and no path
+    /// enters the repository.
     #[serde(default)]
     pub claude_code: bool,
-    /// `weaver-claude`'s socket, read only where `claude_code` is on.
+    /// `weaver-claude`'s socket. **With `wire_test_socket` it mounts the
+    /// drafts paths whatever the switch** (the operator's ruling 2 of
+    /// 2026-12-12): a person reads, writes and tests a draft with no AI.
     #[serde(default)]
     pub claude_socket: Option<PathBuf>,
-    /// `weaver-wire-test`'s socket, read only where `claude_code` is on.
+    /// `weaver-wire-test`'s socket, named with `claude_socket` or not at
+    /// all.
     #[serde(default)]
     pub wire_test_socket: Option<PathBuf>,
 }
@@ -211,6 +214,25 @@ impl ServerConfig {
         if !self.claude_code {
             return Ok(None);
         }
+        self.drafts_sockets()
+    }
+
+    /// **The drafts' two sockets** (Spec 2.16; the operator's ruling 2 of
+    /// 2026-12-12): with the switch off, both where both are named and
+    /// absolute, since a person reads, writes and tests a draft with Claude
+    /// Code's column off, and otherwise none, a config that started before
+    /// starting as it did; with the switch on, both, each named and
+    /// absolute, or the start is refused.
+    pub fn drafts_sockets(&self) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+        if !self.claude_code {
+            return Ok(match (&self.claude_socket, &self.wire_test_socket) {
+                (Some(c), Some(w)) if c.is_absolute() && w.is_absolute() => {
+                    Some((c.clone(), w.clone()))
+                }
+                _ => None,
+            });
+        }
+        let why = "claude_code is on";
         let mut sockets = Vec::with_capacity(2);
         for (name, socket) in [
             ("claude_socket", &self.claude_socket),
@@ -218,8 +240,8 @@ impl ServerConfig {
         ] {
             match socket {
                 Some(path) if path.is_absolute() => sockets.push(path.clone()),
-                Some(_) => anyhow::bail!("claude_code is on and {name} is not an absolute path"),
-                None => anyhow::bail!("claude_code is on and names no {name}"),
+                Some(_) => anyhow::bail!("{why} and {name} is not an absolute path"),
+                None => anyhow::bail!("{why} and the config names no {name}"),
             }
         }
         let wire_test = sockets.pop().expect("two sockets");
@@ -353,7 +375,7 @@ impl ServerConfig {
             );
         }
         // Claude Code's switch on names both sockets, each absolute.
-        cfg.claude_code_sockets()?;
+        cfg.drafts_sockets()?;
         Ok(cfg)
     }
 }

@@ -11,22 +11,24 @@
 <h1>{{ name }}: code and test</h1>
 <p class="lede"><span class="mono">{{ agent_id }}</span>; the files are the agent's drafts folder's, which Claude Code's session writes too; <a href="/agents/{{ agent_id }}/loop">back to the Loop board</a></p>
 <div class="stack">
-{%- if let Some((path, text)) = yours %}
+{%- if let Some(y) = yours %}
 <section class="pane" id="yours">
-  <header><h2>Your text for {{ path }}, not saved</h2><span class="status warn">changed since shown</span></header>
+  <header><h2>Your text for {{ y.path }}, not saved</h2><span class="status warn">{{ y.status }}</span></header>
   <div class="body">
-  <p class="note">The file changed after the page showed it, so nothing was saved. It is drawn below as it stands now. Save your text over it here, or edit the file as it stands.</p>
-  {%- for f in files %}
-  {%- if f.path == *path && f.editable %}
+  <p class="note">{{ y.why }}</p>
+  {%- if let Some((which, expected)) = y.form %}
   <form method="post" action="/agents/{{ agent_id }}/loop/drafts/{{ name }}">
-  <input type="hidden" name="file" value="{{ f.which }}">
-  <input type="hidden" name="expected" value="{{ f.expected }}">
-  <textarea name="text" aria-label="your text for {{ path }}" rows="20" cols="100" spellcheck="false" autocomplete="off">
-{{ text }}</textarea>
-  <div class="row"><button type="submit" class="verb">Save your text over {{ path }} as it stands now</button></div>
+  <input type="hidden" name="file" value="{{ which }}">
+  <input type="hidden" name="expected" value="{{ expected }}">
+  <textarea name="text" aria-label="your text for {{ y.path }}" rows="20" cols="100" spellcheck="false" autocomplete="off">
+{{ y.text }}</textarea>
+  <div class="row"><button type="submit" class="verb">Save your text over {{ y.path }} as it stands now</button></div>
   </form>
+  {%- else %}
+  <p class="note read">This page cannot save over the file as it stands, so your text is shown read-only. Copy it before you leave the page.</p>
+  <textarea aria-label="your text for {{ y.path }}" rows="20" cols="100" readonly spellcheck="false" autocomplete="off">
+{{ y.text }}</textarea>
   {%- endif %}
-  {%- endfor %}
   </div>
 </section>
 {%- endif %}

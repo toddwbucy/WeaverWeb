@@ -22,7 +22,11 @@ pub enum LastWriter {
     /// A turn of Claude Code's column: the turn's number in the agent's
     /// conversation and when it ended.
     Turn { sequence: i32, at: DateTime<Utc> },
-    /// No record of the server's names these bytes.
+    /// No record names these bytes, and a turn of the agent's column is
+    /// running: its number and when it began (the Planner's round on #440,
+    /// 2026-12-12). Its files are listed only at its end.
+    Running { sequence: i32, since: DateTime<Utc> },
+    /// No record of the server's names these bytes, and no turn runs.
     Outside,
 }
 
@@ -31,6 +35,7 @@ impl LastWriter {
     fn at(&self) -> Option<DateTime<Utc>> {
         match self {
             LastWriter::Person { at, .. } | LastWriter::Turn { at, .. } => Some(*at),
+            LastWriter::Running { since, .. } => Some(*since),
             LastWriter::Outside => None,
         }
     }
@@ -39,7 +44,8 @@ impl LastWriter {
 impl Store {
     /// **Who last wrote `path` in the agent's folder, holding `sha256`**:
     /// the later of the person's save and the column turn that each left
-    /// these bytes, or [`LastWriter::Outside`] where neither did.
+    /// these bytes; where neither did, the column's turn still running,
+    /// else [`LastWriter::Outside`].
     pub async fn draft_last_writer(
         &self,
         agent: &AgentId,
@@ -83,8 +89,78 @@ impl Store {
                 },
             )
         });
-        Ok(later(person, turn))
+        let found = later(person, turn);
+        if found != LastWriter::Outside {
+            return Ok(found);
+        }
+        let running = sqlx::query(
+            "SELECT t.sequence, t.started_at FROM claude_turn t \
+             JOIN claude_conversation c ON c.conversation_id = t.conversation_id \
+             WHERE c.agent_id = $1 \
+             AND NOT EXISTS (SELECT 1 FROM claude_turn_end e WHERE e.turn_id = t.turn_id) \
+             ORDER BY t.sequence DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?
+        .map(|r| LastWriter::Running {
+            sequence: r.get("sequence"),
+            since: r.get("started_at"),
+        });
+        Ok(running.unwrap_or(LastWriter::Outside))
     }
+
+    /// **The files people saved at the agent's folder while a run ran**,
+    /// each by its path and digest (the Planner's round on #440,
+    /// 2026-12-12): a run's files list every file that changed while it
+    /// ran, a person's save made meanwhile among them, so these are taken
+    /// out before the run is credited with any ([`by_hand_removed`]). From
+    /// the send's ask, recorded before the service is dialed, since the
+    /// run's own row is written only with the send's outcome; to the
+    /// turn's end where it is written, so a later save of the same bytes
+    /// takes nothing from the run (the self-check of 2026-12-12). None for
+    /// a run the server did not send.
+    pub async fn draft_writes_since_run(
+        &self,
+        agent: &str,
+        run: &str,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let rows = sqlx::query(
+            "SELECT d.path, d.sha256 FROM claude_run r \
+             JOIN claude_ask a ON a.ask_id = r.ask_id \
+             LEFT JOIN claude_turn t ON t.run_id = r.run_id \
+             LEFT JOIN claude_turn_end e ON e.turn_id = t.turn_id \
+             JOIN draft_write d ON d.agent_id::text = $1 AND d.written_at >= a.asked_at \
+             AND (e.ended_at IS NULL OR d.written_at <= e.ended_at) \
+             WHERE r.run_id = $2",
+        )
+        .bind(agent)
+        .bind(run)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get("path"), r.get("sha256")))
+            .collect())
+    }
+}
+
+/// **A run's files less those a person saved while it ran**: each file
+/// whose path and digest a save since the run's send recorded, so the run
+/// is never credited with a person's bytes, in an object's provenance or
+/// in the tests after its turn.
+pub fn by_hand_removed(
+    files: Vec<crate::claude::asks::Written>,
+    by_hand: &[(String, String)],
+) -> Vec<crate::claude::asks::Written> {
+    files
+        .into_iter()
+        .filter(|f| {
+            !by_hand.iter().any(|(path, sha256)| {
+                *path == f.path && f.sha256.as_deref() == Some(sha256.as_str())
+            })
+        })
+        .collect()
 }
 
 /// **The writer that left the bytes**: the turn only where its run began

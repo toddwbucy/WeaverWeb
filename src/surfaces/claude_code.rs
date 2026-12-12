@@ -195,11 +195,25 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
                 "lay_state is the server's own ask, sent before a turn",
             ));
         }
-        ConsoleAsk::Claude(Ask::Read { path, .. }) => {
+        // **A read and a test name the agent whose folder they act in**
+        // (the Planner's round on #440, 2026-12-12), recorded as the
+        // register holds it: an agent it does not hold is recorded as none
+        // (`Store::claude_ask_row`), and the service answers it.
+        ConsoleAsk::Claude(Ask::Read { path, agent }) => {
             if path.len() > PATH_BOUND {
                 return Err((StatusCode::BAD_REQUEST, "a path is at most 4096 bytes"));
             }
+            if agent
+                .as_deref()
+                .is_some_and(|agent| !crate::store::identity::is_agent_id(agent))
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "an agent is ag- and sixteen lowercase hex",
+                ));
+            }
             row.path = Some(path.clone());
+            row.agent_id = agent.clone();
         }
         // **A person's write** (Spec 2.16, 6.3): one file of a pair, its
         // text measured here so the record names its digest and size.
@@ -272,6 +286,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
                 ));
             }
             row.draft = Some(draft.clone());
+            row.agent_id = agent.clone();
         }
         ConsoleAsk::Claude(
             Ask::Missing { .. }

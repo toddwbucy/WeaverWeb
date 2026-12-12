@@ -39,13 +39,35 @@ ALTER TABLE claude_ask
     )
   );
 
+-- **A write's own facts, as one key** for `draft_write` to reference, so a
+-- row there can name only a `write` ask's agent, path, digest, size and
+-- person (the Planner's round on #440, 2026-12-12). The ask's identity is
+-- its primary key already; this key adds nothing a write could not hold.
+-- The key takes a write's path alone (`write_path`, none for any other
+-- ask), and a write's path is at most 72 bytes, a draft pair's file: a
+-- read's path may be 4096 bytes, past what one index entry holds, and a
+-- read is never refused for the key (the self-check of 2026-12-12). No
+-- stored row is a write, so every one meets the bound, its `write_path`
+-- none.
+ALTER TABLE claude_ask
+  ADD COLUMN write_path TEXT GENERATED ALWAYS AS (CASE WHEN ask = 'write' THEN path END) STORED,
+  ADD CONSTRAINT claude_ask_a_writes_path_is_a_pair_files CHECK (
+    ask IS NOT NULL AND (ask <> 'write' OR (path IS NOT NULL AND octet_length(path) <= 72))
+  );
+ALTER TABLE claude_ask
+  ADD CONSTRAINT claude_ask_a_writes_facts
+  UNIQUE (ask_id, agent_id, write_path, text_sha256, text_bytes, person_id);
+
 -- **What a person's write left in the file** (Spec 6.3): one row for each
 -- `write` weaver-claude answered `written`, in the ask's own outcome step,
 -- the file's SHA-256 now and before. The Loop page's draft page reads it
 -- to say who last wrote a file: where the file's bytes are a person's
 -- save's, that save; where they are a column turn's, that turn
 -- (`claude_turn_end.files`); else that it changed outside Weaver Web.
--- Append-only, as the asks are.
+-- Its facts are the ask's by the composite reference: a row names the
+-- agent, path, digest, size and person of a `write` ask, the digest being
+-- the text's the server sent, and no other ask's, since only a write
+-- holds a text's digest. Append-only, as the asks are.
 CREATE TABLE draft_write (
   ask_id TEXT PRIMARY KEY REFERENCES claude_ask (ask_id),
   agent_id agent_id NOT NULL REFERENCES agent (agent_id),
@@ -54,7 +76,9 @@ CREATE TABLE draft_write (
   previous TEXT CHECK (previous IS NULL OR previous ~ '^[0-9a-f]{64}$'),
   bytes INTEGER NOT NULL CHECK (bytes IS NOT NULL AND bytes BETWEEN 0 AND 262144),
   person_id TEXT NOT NULL REFERENCES person (person_id),
-  written_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  written_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (ask_id, agent_id, path, sha256, bytes, person_id)
+    REFERENCES claude_ask (ask_id, agent_id, write_path, text_sha256, text_bytes, person_id)
 );
 
 CREATE INDEX draft_write_by_file ON draft_write (agent_id, path, sha256);

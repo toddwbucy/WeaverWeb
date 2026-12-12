@@ -80,11 +80,16 @@ impl Store {
         if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
             return Ok(Err(refusal));
         }
+        // The agent is recorded as the register holds it, none where it
+        // holds none: a read or a test from the ask's path may name any
+        // agent of the shape, and the service answers it. A write's agent
+        // is resolved first, and its check (`0071`) refuses none.
         sqlx::query(
             "INSERT INTO claude_ask (ask_id, first_record, person_id, ask, message, \
              context_items, context_bytes, run_id, path, draft, credential_kind, value_bytes, \
              line_bytes, agent_id, expected, text_sha256, text_bytes) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
+             (SELECT a.agent_id FROM agent a WHERE a.agent_id::text = $14), $15, $16, $17)",
         )
         .bind(ask_id)
         .bind(first)

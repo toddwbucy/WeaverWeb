@@ -39,6 +39,11 @@ struct Drafts {
     lie: Arc<Mutex<Option<String>>>,
     /// The runner's answer to `test`.
     tested: Arc<Mutex<Option<Answer>>>,
+    /// Where set, a write is refused with this word; `no_write` answers
+    /// it with a file, not a write.
+    refuse: Arc<Mutex<Option<&'static str>>>,
+    /// While set, a read is answered with a line that is not an answer.
+    reads_fail: Arc<Mutex<bool>>,
 }
 
 impl Drafts {
@@ -61,6 +66,16 @@ impl Drafts {
             serde_json::json!({"refused": {"word": word, "message": message}}).to_string()
         };
         match asked["ask"].as_str() {
+            Some("read") if *self.reads_fail.lock().unwrap() => "not an answer".to_owned(),
+            Some("write") if self.refuse.lock().unwrap().is_some() => {
+                match self.refuse.lock().unwrap().unwrap() {
+                    "no_write" => serde_json::json!({"file": {
+                        "path": path, "size": 0, "bytes": "",
+                    }})
+                    .to_string(),
+                    word => refused(word, "the file could not be written"),
+                }
+            }
             Some("read") => match self.get(&path) {
                 Some(text) => serde_json::json!({"file": {
                     "path": path, "size": text.len(),
@@ -253,6 +268,14 @@ async fn a_file_changed_since_shown_is_answered_409_with_it_as_it_stands() {
     let shown = sha256(b"shown = 1\n");
     assert!(page.contains(&format!(r#"value="{shown}""#)), "{page}");
 
+    // Changed to bytes the page cannot edit: the text is kept read-only.
+    drafts.put("put_turn.py", "since\0 = 2\n");
+    let (status, _, page) = save(&app, &o, "wire", &shown, "mine = 3\n").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("mine = 3"), "{page}");
+    assert!(page.contains("shown read-only"), "{page}");
+    assert!(!page.contains("Save your text over put_turn.py"), "{page}");
+
     drafts.put("put_turn.py", "since = 2\n");
     let (status, _, page) = save(&app, &o, "wire", &shown, "mine = 3\n").await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
@@ -347,10 +370,215 @@ async fn a_file_that_is_not_text_is_offered_no_editor() {
     drafts.put("test_put_turn.py", "binary\0bytes\n");
     let (status, page) = get(&app, &o, &page_path(&o)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(page.contains("it is not text"), "{page}");
+    assert!(page.contains("a carriage return or a NUL"), "{page}");
     assert!(page.contains(&sha256(b"binary\0bytes\n")), "{page}");
     assert!(!page.contains(r#"name="file" value="test""#), "{page}");
     assert!(page.contains(r#"name="file" value="wire""#), "{page}");
+
+    // A carriage return, which a save would fold unseen, is offered no
+    // editor either.
+    drafts.put("put_turn.py", "a = 1\r\nb = 2\n");
+    let (_, page) = get(&app, &o, &page_path(&o)).await;
+    assert!(!page.contains(r#"name="file" value="wire""#), "{page}");
+    drafts.put("test_put_turn.py", &"\u{ff}".repeat(3));
+    let (_, page) = get(&app, &o, &page_path(&o)).await;
+    assert!(
+        page.contains(r#"name="file" value="test""#),
+        "UTF-8 text keeps its editor: {page}"
+    );
+}
+
+/// **A save that wrote nothing keeps the person's text**: refused by the
+/// service (422), answered with no write (502), and with the files' reads
+/// then failing too, the page draws the text, savable over the file as it
+/// stands where its editor stands; nothing is recorded.
+///
+/// Perturbation (measured 2026-12-12): answer the service's other
+/// refusals as plain text, as before the round on #440, and the text is
+/// gone.
+#[tokio::test]
+async fn a_save_that_wrote_nothing_keeps_the_persons_text() {
+    let drafts = Drafts::default();
+    let Some((o, app, _fake)) = rigged(true, &drafts).await else {
+        return;
+    };
+    step_drawn(&o, "put_turn", LEGS).await;
+
+    *drafts.refuse.lock().unwrap() = Some("failed");
+    let (status, _, page) = save(&app, &o, "wire", "absent", "kept = 1\n").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains("Your text for put_turn.py, not saved"),
+        "{page}"
+    );
+    assert!(page.contains("kept = 1"), "{page}");
+    assert!(page.contains("refused the save (failed)"), "{page}");
+    assert!(page.contains("Save your text over put_turn.py"), "{page}");
+
+    *drafts.refuse.lock().unwrap() = Some("no_write");
+    let (status, _, page) = save(&app, &o, "wire", "absent", "kept = 2\n").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(page.contains("kept = 2"), "{page}");
+    assert!(page.contains("nothing is known to be saved"), "{page}");
+
+    *drafts.reads_fail.lock().unwrap() = true;
+    *drafts.refuse.lock().unwrap() = Some("failed");
+    let (status, _, page) = save(&app, &o, "wire", "absent", "kept = 3\n").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(page.contains("kept = 3"), "{page}");
+    assert!(page.contains("could not be read again"), "{page}");
+    assert!(page.contains("shown read-only"), "{page}");
+    assert!(writes(&o).await.is_empty());
+    assert_eq!(drafts.get("put_turn.py"), None);
+}
+
+/// **A save made while a column turn runs is the person's, never the
+/// turn's**: while the turn runs, bytes no record names are said to be
+/// its, running; a person's save meanwhile is named theirs; and at the
+/// turn's end the file is taken out of the turn's files, so no test runs
+/// after it for the pair and the page still names the person.
+///
+/// Perturbations (measured 2026-12-12): name no running turn, and the
+/// bytes read as changed outside; keep the turn's files whole, and the
+/// person's file is listed as the turn's.
+#[tokio::test]
+async fn a_save_while_a_turn_runs_is_the_persons() {
+    use crate::claude_column_tests::{post_turn, rigged_testing};
+    use crate::claude_conversation_tests::{Turns, ended};
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec!["put_turn.py", "test_put_turn.py"];
+    *turns.hold.lock().unwrap() = true;
+    let Some((o, app, _claude, _tester)) =
+        rigged_testing(&turns, |line| panic!("no test runs after the turn: {line}")).await
+    else {
+        return;
+    };
+    step_drawn(&o, "put_turn", LEGS).await;
+    post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let mine = sha256(b"mine = 1\n");
+    let writer = o
+        .rig
+        .store()
+        .draft_last_writer(&karl, "put_turn.py", &mine)
+        .await
+        .unwrap();
+    assert!(
+        matches!(writer, LastWriter::Running { sequence: 1, .. }),
+        "{writer:?}"
+    );
+
+    let (status, _, said) = save(&app, &o, "wire", "absent", "mine = 1\n").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    *turns.digest.lock().unwrap() = Some(mine.clone());
+    *turns.hold.lock().unwrap() = false;
+    ended(o.rig.store(), 1).await;
+
+    let files: serde_json::Value = sqlx::query_scalar("SELECT files FROM claude_turn_end")
+        .fetch_one(&o.rig.store().pool)
+        .await
+        .unwrap();
+    let paths: Vec<&str> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["test_put_turn.py"], "{files}");
+    let writer = o
+        .rig
+        .store()
+        .draft_last_writer(&karl, "put_turn.py", &mine)
+        .await
+        .unwrap();
+    assert!(
+        matches!(writer, LastWriter::Person { ref name, .. } if name == "ada"),
+        "{writer:?}"
+    );
+    let writer = o
+        .rig
+        .store()
+        .draft_last_writer(&karl, "test_put_turn.py", &mine)
+        .await
+        .unwrap();
+    assert!(
+        matches!(writer, LastWriter::Turn { sequence: 1, .. }),
+        "{writer:?}"
+    );
+}
+
+/// **A person's save names only its own write ask's facts**: for a write
+/// whose answer named other bytes, so no row was recorded, the database
+/// takes a `draft_write` row of exactly that ask's agent, path, digest,
+/// size and person, and refuses one naming any other, or naming a read's
+/// ask; and the page's reads name the agent whose folder they read.
+///
+/// Perturbation (measured 2026-12-12): drop the composite reference from
+/// migration `0071`, and a row naming a read's ask is taken.
+#[tokio::test]
+async fn a_draft_write_row_names_only_its_own_writes_facts() {
+    let drafts = Drafts::default();
+    let Some((o, app, _fake)) = rigged(true, &drafts).await else {
+        return;
+    };
+    step_drawn(&o, "put_turn", LEGS).await;
+    *drafts.lie.lock().unwrap() = Some(sha256(b"other bytes\n"));
+    let (status, _, said) = save(&app, &o, "wire", "absent", "x = 1\n").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    assert!(writes(&o).await.is_empty());
+    let (status, _) = get(&app, &o, &page_path(&o)).await;
+    assert_eq!(status, StatusCode::OK);
+    let pool = &o.rig.store().pool;
+    let reads: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM claude_ask WHERE ask = 'read' AND agent_id::text = $1",
+    )
+    .bind(&o.karl)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(reads, 2);
+    let (write_ask,): (String,) =
+        sqlx::query_as("SELECT ask_id FROM claude_ask WHERE ask = 'write'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let (read_ask,): (String,) =
+        sqlx::query_as("SELECT ask_id FROM claude_ask WHERE ask = 'read' LIMIT 1")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let insert = |ask: String, path: &'static str, digest: String, bytes: i32| {
+        sqlx::query(
+            "INSERT INTO draft_write (ask_id, agent_id, path, sha256, bytes, person_id) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(ask)
+        .bind(o.karl.clone())
+        .bind(path)
+        .bind(digest)
+        .bind(bytes)
+        .bind(o.ada.clone())
+        .execute(pool)
+    };
+    let (sha, other) = (sha256(b"x = 1\n"), sha256(b"y\n"));
+    for (ask, path, digest, bytes) in [
+        (&read_ask, "put_turn.py", &sha, 6),
+        (&write_ask, "put_turn.py", &other, 6),
+        (&write_ask, "put_turn.py", &sha, 7),
+        (&write_ask, "test_put_turn.py", &sha, 6),
+    ] {
+        let inserted = insert(ask.clone(), path, digest.clone(), bytes).await;
+        assert!(inserted.is_err(), "{ask} {path} {digest} {bytes}");
+    }
+    insert(write_ask, "put_turn.py", sha, 6)
+        .await
+        .expect("the write ask's own facts are taken");
 }
 
 /// **A save whose answer names other bytes records no person**: the write
@@ -433,6 +661,28 @@ async fn the_ask_path_refuses_a_write() {
     let (status, _, said) = crate::claude_code_tests::ask(&app, &body, &o.ada_session).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
     assert!(fake.seen().is_empty());
+
+    // **A read of a long path is recorded and answered** (the self-check
+    // of 2026-12-12): the write's key holds a write's path alone, so a
+    // 4,000-byte path that does not compress never meets an index entry's
+    // bound. Perturbation (measured 2026-12-12): key the path of every
+    // ask, and the read answers 500 with no row.
+    let mut seed = [0u8; 3000];
+    getrandom::fill(&mut seed).unwrap();
+    let long: String =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(seed)[..4000].to_owned();
+    let body = serde_json::json!({"ask": "read", "path": long, "agent": o.karl}).to_string();
+    let (status, _, said) = crate::claude_code_tests::ask(&app, &body, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM claude_ask WHERE ask = 'read' AND path = $1 AND agent_id::text = $2",
+    )
+    .bind(&long)
+    .bind(&o.karl)
+    .fetch_one(&o.rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, 1);
 }
 
 /// **A test from the page is recorded only against the head's own

@@ -405,6 +405,26 @@ impl Dir {
         checked(unsafe { libc::renameat(fd, f.as_ptr(), fd, t.as_ptr()) }).map(|_| ())
     }
 
+    /// `from` renamed to `to`, both in this directory, by `renameat2` with
+    /// `flags`: `RENAME_NOREPLACE` refuses `EEXIST` where `to` stands, and
+    /// `RENAME_EXCHANGE` swaps the two at once, `ENOENT` where either is
+    /// missing.
+    pub(crate) fn rename_with(&self, from: &str, to: &str, flags: libc::c_uint) -> io::Result<()> {
+        let (f, t) = (c_name(OsStr::new(from))?, c_name(OsStr::new(to))?);
+        let fd = self.0.as_raw_fd();
+        // SAFETY: as `walk`'s open; both names are NUL-terminated and the
+        // descriptor is this directory's own.
+        checked(unsafe { libc::renameat2(fd, f.as_ptr(), fd, t.as_ptr(), flags) }).map(|_| ())
+    }
+
+    /// **This directory flushed to its disk**: opened again read-only
+    /// through `.` (the held descriptor may be `O_PATH`, which `fsync`
+    /// refuses), and synced, so a rename in it outlasts a crash.
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        self.open(".", libc::O_RDONLY | libc::O_DIRECTORY, 0)?
+            .sync_all()
+    }
+
     /// **The target of the link at `name`**, read without following it;
     /// `None` where nothing stands there or what stands is not a link. A
     /// target that fills the whole buffer may be cut, and is read as no

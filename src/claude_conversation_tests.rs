@@ -43,6 +43,8 @@ pub(crate) struct Turns {
     pub(crate) provenance: Arc<Mutex<Option<serde_json::Value>>>,
     /// The files an ended run lists.
     pub(crate) files: Arc<Mutex<Vec<&'static str>>>,
+    /// The digest an ended run lists each file at, `ab` where unset.
+    pub(crate) digest: Arc<Mutex<Option<String>>>,
     /// Each `lay_state` ask, in order.
     pub(crate) laid: Arc<Mutex<Vec<serde_json::Value>>>,
     /// While set, a laying is refused.
@@ -74,6 +76,7 @@ impl Turns {
             modes: Arc::new(Mutex::new(vec!["app"])),
             provenance: Arc::new(Mutex::new(None)),
             files: Arc::new(Mutex::new(vec!["put_turn.py"])),
+            digest: Arc::new(Mutex::new(None)),
             laid: Arc::new(Mutex::new(Vec::new())),
             refuse_lay: Arc::new(Mutex::new(false)),
             hold: Arc::new(Mutex::new(false)),
@@ -137,12 +140,24 @@ impl Turns {
                             .lock()
                             .unwrap()
                             .iter()
-                            .map(|path| json!({"path": path, "size": 120, "sha256": "ab"}))
+                            .map(|path| {
+                                let digest = self.digest.lock().unwrap().clone();
+                                json!({"path": path, "size": 120, "sha256": digest.as_deref().unwrap_or("ab")})
+                            })
                             .collect::<Vec<_>>()
                     } else {
                         Vec::new()
                     },
                     "events": events, "events_next": next, "events_dropped": 1,
+                }})
+                .to_string()
+            }
+            // A person's save from the draft page, written as asked.
+            "write" => {
+                let text = ask["text"].as_str().unwrap();
+                json!({"written": {
+                    "path": ask["path"], "size": text.len(),
+                    "sha256": crate::claude::fixtures::sha256(text.as_bytes()), "previous": null,
                 }})
                 .to_string()
             }

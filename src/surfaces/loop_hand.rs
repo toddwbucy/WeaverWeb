@@ -269,10 +269,50 @@ struct DraftPage {
     agent_id: String,
     name: String,
     files: Vec<FileView>,
-    /// **On a write refused as changed**: the person's text, unsaved, and
+    /// **On a save that wrote nothing**: the person's text, unsaved, and
     /// the file it was meant for, shown beside the file as it stands now.
-    yours: Option<(String, String)>,
+    yours: Option<Yours>,
     tested: Option<TestedView>,
+}
+
+/// **The person's text from a save that wrote nothing** (the Planner's
+/// round on #440, 2026-12-12): kept on every such answer, 409, 413, 422
+/// and 502 alike, whatever the file now is, so no edit is lost to a
+/// refusal; offered as a save over the file as it stands only where the
+/// page's editor stands for it, else shown read-only.
+struct Yours {
+    path: String,
+    text: String,
+    /// The answer's word, in the pane's header.
+    status: &'static str,
+    /// Why nothing was saved.
+    why: String,
+    /// The file's word and the digest a save writes over, where the
+    /// file's editor stands.
+    form: Option<(&'static str, String)>,
+}
+
+impl Yours {
+    fn new(path: String, text: String, status: &'static str, why: String) -> Yours {
+        Yours {
+            path,
+            text,
+            status,
+            why,
+            form: None,
+        }
+    }
+}
+
+/// The save over the file as it stands offered, where its editor stands.
+fn offer(page: &mut DraftPage) {
+    let files = &page.files;
+    if let Some(y) = page.yours.as_mut() {
+        y.form = files
+            .iter()
+            .find(|f| f.path == y.path && f.editable)
+            .map(|f| (f.which, f.expected.clone()));
+    }
 }
 
 fn when(at: chrono::DateTime<chrono::Utc>) -> String {
@@ -286,6 +326,10 @@ pub fn writer_said(writer: &LastWriter) -> String {
         LastWriter::Turn { sequence, at } => {
             format!("written by Claude Code's turn {sequence}, {}", when(*at))
         }
+        LastWriter::Running { sequence, since } => format!(
+            "not recorded yet: Claude Code's turn {sequence} is running (since {}), and its files are named at its end",
+            when(*since)
+        ),
         LastWriter::Outside => CHANGED_OUTSIDE.to_owned(),
     }
 }
@@ -332,12 +376,18 @@ async fn file_view(
                 ));
             } else {
                 match String::from_utf8(raw) {
-                    Ok(text) if !text.contains('\0') => {
+                    // A carriage return is refused by the write, and a
+                    // browser's editor folds it, so a file holding one is
+                    // not offered: a save would change every one unseen.
+                    Ok(text) if !text.contains(['\0', '\r']) => {
                         view.text = text;
                         view.editable = true;
                     }
-                    _ => view.said.push_str(
-                        "; it is not text (not UTF-8, or holding a NUL), so it is not offered for editing here",
+                    Ok(_) => view.said.push_str(
+                        "; it holds a carriage return or a NUL, which a save here cannot keep, so it is not offered for editing here",
+                    ),
+                    Err(_) => view.said.push_str(
+                        "; it is not text (not UTF-8), so it is not offered for editing here",
                     ),
                 }
             }
@@ -424,6 +474,7 @@ async fn both_read(
                             }
                         }
                         then(&mut page);
+                        offer(&mut page);
                         drawn_page(&last, session, status, page).await
                     })
                 },
@@ -516,73 +567,140 @@ async fn save(
         }
     };
     drop(body);
-    let (_, id) = match admitted(&store, seams, &headers, &agent, &name).await {
+    let (admitted_as, id) = match admitted(&store, seams, &headers, &agent, &name).await {
         Ok(admitted) => admitted,
         Err(answer) => return answer,
     };
-    if form.text.len() > WRITE_BOUND {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!("A draft's file is saved at most {WRITE_BOUND} bytes. Nothing was saved."),
-        )
-            .into_response();
-    }
     let which = form.which;
+    let path = which.path(&name);
+    if form.text.len() > WRITE_BOUND {
+        let why =
+            format!("A draft's file is saved at most {WRITE_BOUND} bytes, so nothing was saved.");
+        let yours = Yours::new(path, form.text, "too large", why);
+        return kept(
+            store,
+            seams,
+            headers,
+            admitted_as,
+            id,
+            name,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            yours,
+        )
+        .await;
+    }
     let ask = ConsoleAsk::Claude(Ask::Write {
         agent: id.as_str().to_owned(),
-        path: which.path(&name),
+        path: path.clone(),
         text: form.text.clone(),
         expected: form.expected,
     });
     let (next_store, next_seams, next_headers) = (store.clone(), seams.clone(), headers.clone());
-    asked_then(store, seams, &headers, ask, move |_, _, answer| {
+    asked_then(store, seams, &headers, ask, move |session, _, answer| {
         Box::pin(async move {
-            match answer {
-                Answer::Written { .. } => (
-                    StatusCode::SEE_OTHER,
-                    [(
-                        header::LOCATION,
-                        format!("/agents/{}/loop/drafts/{name}#{}", id.as_str(), which.word()),
-                    )],
-                )
-                    .into_response(),
+            let text = form.text;
+            let (status, yours) = match answer {
+                Answer::Written { .. } => {
+                    return (
+                        StatusCode::SEE_OTHER,
+                        [(
+                            header::LOCATION,
+                            format!("/agents/{}/loop/drafts/{name}#{}", id.as_str(), which.word()),
+                        )],
+                    )
+                        .into_response();
+                }
                 // **A file changed since it was shown** is drawn as it
                 // stands now, the person's text beside it, unsaved.
-                Answer::Refused { word, .. } if word == "changed" => {
-                    let text = form.text;
-                    both_read(
-                        next_store,
-                        &next_seams,
-                        &next_headers,
-                        id,
-                        name,
-                        StatusCode::CONFLICT,
-                        move |page| {
-                            let path = page
-                                .files
-                                .iter()
-                                .find(|f| f.which == which.word())
-                                .map(|f| f.path.clone())
-                                .unwrap_or_default();
-                            page.yours = Some((path, text));
-                        },
-                    )
-                    .await
-                }
+                Answer::Refused { word, .. } if word == "changed" => (
+                    StatusCode::CONFLICT,
+                    Yours::new(
+                        path,
+                        text,
+                        "changed since shown",
+                        "The file changed after the page showed it, so nothing was saved. It is drawn below as it stands now.".to_owned(),
+                    ),
+                ),
+                // The person's text stands, the file it replaced kept
+                // aside, so the page never says nothing was saved.
+                Answer::Refused { word, message } if word == "not_restored" => (
+                    StatusCode::CONFLICT,
+                    Yours::new(
+                        path,
+                        text,
+                        "saved over a changed file",
+                        format!("Claude Code's service wrote your text over a file that changed since it was shown, and could not put that file back: {message}. The files are drawn below as they stand now."),
+                    ),
+                ),
                 Answer::Refused { word, message } => (
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    format!("Claude Code's service refused the save ({word}): {message} Nothing was saved."),
-                )
-                    .into_response(),
+                    Yours::new(
+                        path,
+                        text,
+                        "refused",
+                        format!("Claude Code's service refused the save ({word}): {message} Nothing was saved. The files are drawn below as they stand now."),
+                    ),
+                ),
                 _ => (
                     StatusCode::BAD_GATEWAY,
-                    "Claude Code's service answered the save with no write. Nothing is known to be saved.",
-                )
-                    .into_response(),
-            }
+                    Yours::new(
+                        path,
+                        text,
+                        "not known to be saved",
+                        "Claude Code's service answered the save with no write, so nothing is known to be saved. The files are drawn below as they stand now.".to_owned(),
+                    ),
+                ),
+            };
+            kept(next_store, &next_seams, next_headers, session, id, name, status, yours).await
         })
     })
     .await
+}
+
+/// **Both files read again, the person's text kept beside them.** Where
+/// the reads get no answer (a server error from the service's door), the
+/// page is drawn with the text alone, so it is never lost to the reads. A
+/// read refused for the person's authority (the session ended, the grant
+/// gone) answers as it stands: no page is drawn for an authority that no
+/// longer stands.
+#[allow(clippy::too_many_arguments, reason = "one page's parts, each named")]
+async fn kept(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    session: Session,
+    id: AgentId,
+    name: String,
+    status: StatusCode,
+    yours: Yours,
+) -> Response {
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(yours)));
+    let taken = slot.clone();
+    let answer = both_read(
+        store.clone(),
+        seams,
+        &headers,
+        id.clone(),
+        name.clone(),
+        status,
+        move |page| {
+            page.yours = taken.lock().unwrap_or_else(|e| e.into_inner()).take();
+        },
+    )
+    .await;
+    let left = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match left {
+        Some(mut yours) if answer.status().is_server_error() => {
+            yours.why.push_str(&format!(
+                " The files could not be read again ({}), so they are not drawn.",
+                answer.status()
+            ));
+            let mut page = blank(&id, &name);
+            page.yours = Some(yours);
+            drawn_page(&store, session, status, page).await
+        }
+        _ => answer,
+    }
 }
 
 async fn test(

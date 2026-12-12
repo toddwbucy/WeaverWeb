@@ -408,6 +408,11 @@ async fn save(
                                 .await
                             }
                             Some(run) => {
+                                let by_hand =
+                                    match store.draft_writes_since_run(id.as_str(), &run).await {
+                                        Ok(by_hand) => by_hand,
+                                        Err(e) => return fault(e),
+                                    };
                                 let ask = ConsoleAsk::Claude(Ask::Run { run, since: 0 });
                                 let last = store.clone();
                                 asked_then(
@@ -417,12 +422,12 @@ async fn save(
                                     ask,
                                     move |session, _, answer| {
                                         Box::pin(async move {
-                                            let prompt =
-                                                match prompt_of(&form.name, &python, &test, answer)
-                                                {
-                                                    Ok(prompt) => prompt,
-                                                    Err(said) => return said.into_response(),
-                                                };
+                                            let prompt = match prompt_of(
+                                                &form.name, &python, &test, answer, &by_hand,
+                                            ) {
+                                                Ok(prompt) => prompt,
+                                                Err(said) => return said.into_response(),
+                                            };
                                             landed(
                                                 last,
                                                 session,
@@ -479,14 +484,25 @@ pub(super) async fn drawn(store: &Store, id: &AgentId, name: &str) -> anyhow::Re
 }
 
 /// **The prompt's digest a run answered**, where the run wrote both files
-/// of the pair at the digests of the bytes read; else the answer to give.
-fn prompt_of(name: &str, python: &[u8], test: &[u8], answer: Answer) -> Result<String, Said> {
+/// of the pair at the digests of the bytes read, a file a person saved
+/// since the run's send not counted as the run's (`by_hand`); else the
+/// answer to give.
+fn prompt_of(
+    name: &str,
+    python: &[u8],
+    test: &[u8],
+    answer: Answer,
+    by_hand: &[(String, String)],
+) -> Result<String, Said> {
     let (files, prompt) = match answer {
         Answer::Run {
             files,
             prompt_sha256,
             ..
-        } => (files, prompt_sha256),
+        } => (
+            crate::store::draft_write::by_hand_removed(files, by_hand),
+            prompt_sha256,
+        ),
         Answer::Refused { word, message } => {
             return Err(unsaved(format!(
                 "Claude Code's service refused to read the run ({word}): {message}"
@@ -726,6 +742,41 @@ async fn test(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A run is not credited with a person's save made while it ran**:
+    /// the run lists both files at the bytes now standing, and the
+    /// prompt's digest is answered only where no save since its send names
+    /// either (the Planner's round on #440, 2026-12-12).
+    ///
+    /// Perturbation (measured 2026-12-12): take the run's files whole, and
+    /// a pair the person wrote is credited to the run.
+    #[test]
+    fn a_run_is_not_credited_with_a_persons_save() {
+        let (python, test) = (b"code\n".as_slice(), b"test\n".as_slice());
+        let sha = |b: &[u8]| crate::claude::fixtures::sha256(b);
+        let run = || -> Answer {
+            serde_json::from_value(serde_json::json!({"run": {
+                "run": "cr-0123456789abcdef", "state": "done", "exit": 0,
+                "files": [
+                    {"path": "put_turn.py", "size": 5, "sha256": sha(python)},
+                    {"path": "test_put_turn.py", "size": 5, "sha256": sha(test)},
+                ],
+                "prompt_sha256": "p".repeat(64),
+                "events_next": 0, "events_dropped": 0,
+            }}))
+            .unwrap()
+        };
+        assert_eq!(
+            prompt_of("put_turn", python, test, run(), &[]).unwrap(),
+            "p".repeat(64)
+        );
+        let by_hand = [("put_turn.py".to_owned(), sha(python))];
+        assert!(prompt_of("put_turn", python, test, run(), &by_hand).is_err());
+        // A save of other bytes, since overwritten by the run, takes
+        // nothing out.
+        let by_hand = [("put_turn.py".to_owned(), sha(b"other\n"))];
+        assert!(prompt_of("put_turn", python, test, run(), &by_hand).is_ok());
+    }
 
     fn body(legs: &str, run: &str) -> String {
         format!("name=put_turn&symbol=process&from=gate&to=decoder&legs={legs}&version=0&run={run}")

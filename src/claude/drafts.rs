@@ -294,6 +294,122 @@ fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// **The most bytes a person writes to one file of a pair** (Spec 2.16):
+/// a wire is saved at most 262,144 bytes, and the ask's line, which JSON
+/// escapes at worst six bytes a byte, stays within the service's 2 MiB.
+pub const WRITE_BOUND: usize = 256 << 10;
+
+/// **Whether `path` is one file of a draft pair** at an agent's folder's
+/// root: `<name>.py`, the wire, or `test_<name>.py`, its test, `<name>` a
+/// draft's name the runner takes. The draft's name, where it is.
+pub fn pair_file(path: &str) -> Option<&str> {
+    let stem = path.strip_suffix(".py")?;
+    let name = stem.strip_prefix("test_").unwrap_or(stem);
+    super::tester::is_draft_name(name).then_some(name)
+}
+
+/// **What `expected` names**: a file holding the bytes of that SHA-256, or
+/// no file at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expected {
+    Absent,
+    Holding(String),
+}
+
+impl Expected {
+    /// `absent`, or a SHA-256 in lowercase hex.
+    pub fn parse(text: &str) -> Option<Expected> {
+        if text == "absent" {
+            Some(Expected::Absent)
+        } else if super::asks::is_sha256(text) {
+            Some(Expected::Holding(text.to_owned()))
+        } else {
+            None
+        }
+    }
+}
+
+/// **One file of a draft pair written** (Spec 2.16, 6.3) in the agent's
+/// folder `at`: refused `changed` where the file no longer holds what
+/// `expected` names, its message saying what it holds now; `a_link` or
+/// `not_regular` where something else stands at the name. Otherwise
+/// written to a staging name of its own, made as the umask makes it, and
+/// renamed over the name, so a reader sees the old bytes or the new and a
+/// failure removes only the staging file. Answers the SHA-256 the file
+/// held before, none where none stood, and the new one. **No lock**: a
+/// writer between the check and the rename is overwritten, which the next
+/// read shows.
+pub(crate) fn write_pair_file(
+    at: &Dir,
+    name: &str,
+    bytes: &[u8],
+    expected: &Expected,
+) -> Result<(Option<String>, String), Refusal> {
+    let failed = |e: &dyn std::fmt::Display| {
+        Refusal::new("failed", format!("the file could not be written: {e}"))
+    };
+    let unread = |e: &dyn std::fmt::Display| {
+        Refusal::new(
+            "unreadable",
+            format!("the file standing there could not be read: {e}"),
+        )
+    };
+    let previous = match at.standing(name).map_err(|e| unread(&e))? {
+        None => None,
+        Some(Standing::Link) => {
+            return Err(Refusal::new(
+                "a_link",
+                "the path names a link, which is not followed",
+            ));
+        }
+        Some(Standing::Other) => {
+            return Err(Refusal::new(
+                "not_regular",
+                "the path names something other than a regular file",
+            ));
+        }
+        Some(Standing::File(_)) => {
+            let file = at
+                .open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0)
+                .map_err(|e| unread(&e))?;
+            Some(hashed(file).ok_or_else(|| unread(&"it could not be hashed"))?)
+        }
+    };
+    let holds = match (&previous, expected) {
+        (None, Expected::Absent) => true,
+        (Some(now), Expected::Holding(was)) => now == was,
+        _ => false,
+    };
+    if !holds {
+        return Err(Refusal::new(
+            "changed",
+            match &previous {
+                Some(now) => {
+                    format!("the file changed since it was shown: it now holds SHA-256 {now}")
+                }
+                None => "the file changed since it was shown: no file stands there now".to_owned(),
+            },
+        ));
+    }
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|e| failed(&e))?;
+    let staging = format!(".{name}.writing.{}", hex(&nonce));
+    let mut file = at
+        .open(
+            &staging,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+            0o666,
+        )
+        .map_err(|e| failed(&e))?;
+    let written = std::io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written.and_then(|()| at.rename(&staging, name)) {
+        let _ = at.unlink(&staging);
+        return Err(failed(&e));
+    }
+    Ok((previous, hex(&Sha256::digest(bytes))))
+}
+
 /// The folder in an agent's folder the prepared state is laid in.
 pub const STATE_DIR: &str = "state";
 

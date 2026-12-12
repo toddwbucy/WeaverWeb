@@ -25,6 +25,7 @@ pub mod claude_conversation;
 pub mod claude_mode;
 pub(crate) mod commit;
 pub mod declarations;
+pub mod draft_write;
 pub mod experiment;
 pub mod grants;
 pub mod hugging_face;

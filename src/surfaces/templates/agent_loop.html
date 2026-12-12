@@ -70,9 +70,9 @@
 </section>
 {%- if drafts %}
 <section class="pane" id="from-a-draft">
-  <header><span class="stage"><b>1</b> Declare</span><h2>From a draft</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
+  <header><span class="stage"><b>1</b> Declare</span><h2>From a draft</h2><span class="backing built">built</span><span class="source">the agent's drafts folder, its read</span></header>
   <div class="body">
-  <p>Saves a file of Claude Code's drafts folder as the next version of the loop, judged as a save is: UTF-8, no NUL, at most 262,144 bytes. A draft becomes a loop only as a saved version.</p>
+  <p>Saves a file of the agent's drafts folder as the next version of the loop, judged as a save is: UTF-8, no NUL, at most 262,144 bytes. A draft becomes a loop only as a saved version.</p>
   <form method="post" action="/agents/{{ agent_id }}/loop/draft">
   <input type="hidden" name="version" value="{{ version }}">
   <label>The draft, a path of the drafts folder <input type="text" name="draft" required maxlength="4096" spellcheck="false" autocomplete="off"{% if !draft.offered %} disabled{% endif %}></label>
@@ -85,7 +85,7 @@
   <footer>Two acts, each your own and recorded: Claude Code's read of the draft, and the save, whose record names the read and the digest Weaver Web computed, never the text.</footer>
 </section>
 <section class="pane" id="draft-as-object">
-  <header><span class="stage"><b>1</b> Declare</span><h2>A draft as an object</h2><span class="backing built">built</span><span class="source">Claude Code's drafts folder, its read</span></header>
+  <header><span class="stage"><b>1</b> Declare</span><h2>A draft as an object</h2><span class="backing built">built</span><span class="source">the agent's drafts folder, its read</span></header>
   <div class="body">
   <p>Saves the pair <span class="mono">name.py</span> and <span class="mono">test_name.py</span> of the drafts folder as the next version of the object of that name, with the card you declare here. The Python must define <span class="mono">def name(board, text):</span> and ask exactly the asks its legs name. Naming the run that wrote the pair records the digest of the prompt it ran under.</p>
   <form method="post" action="/agents/{{ agent_id }}/loop/objects">

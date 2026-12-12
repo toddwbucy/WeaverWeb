@@ -2450,3 +2450,116 @@ async fn the_prepared_state_is_laid_by_asks_that_each_name_every_live_entry() {
         ]
     );
 }
+
+/// **A person's write of one file of a draft pair** (Spec 2.16, 6.3; the
+/// operator's ruling 3 of 2026-12-12): made where `absent` is expected and
+/// no file stands, written over only the digest the page showed, refused
+/// `changed` over any other bytes with the file left as it stood, and
+/// never through a link or at a path that is not a pair's file. No staging
+/// file is left behind.
+///
+/// Perturbation (measured 2026-12-12): treat every expected digest as
+/// holding, and the stale write overwrites the file.
+#[tokio::test]
+async fn a_write_lands_only_over_the_bytes_shown() {
+    let rig = Rig::new("stream", 0, short(), None).await;
+    let sha = |text: &str| crate::claude::drafts::hex(&Sha256::digest(text.as_bytes()));
+    let write = |path: &str, text: &str, expected: &str| {
+        rig.ask(serde_json::json!({
+            "ask": "write", "agent": AGENT, "path": path, "text": text, "expected": expected,
+        }))
+    };
+    let folder = rig.drafts.join(AGENT);
+
+    match write("put_turn.py", "def f():\n    pass\n", "absent").await {
+        Answer::Written {
+            path,
+            size,
+            sha256,
+            previous,
+        } => {
+            assert_eq!(path, "put_turn.py");
+            assert_eq!(size, 18);
+            assert_eq!(sha256, sha("def f():\n    pass\n"));
+            assert_eq!(previous, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("put_turn.py")).unwrap(),
+        "def f():\n    pass\n"
+    );
+
+    // Over the digest shown: written, its previous named.
+    let first = sha("def f():\n    pass\n");
+    match write("put_turn.py", "def f():\n    return 1\n", &first).await {
+        Answer::Written { previous, .. } => assert_eq!(previous, Some(first.clone())),
+        other => panic!("{other:?}"),
+    }
+    // Over bytes no longer there, or as absent where a file stands:
+    // refused, the file as it stood.
+    for expected in [first.as_str(), "absent"] {
+        let answer = write("put_turn.py", "stale\n", expected).await;
+        assert_eq!(refused(&answer), "changed", "{expected}");
+        assert!(
+            matches!(&answer, Answer::Refused { message, .. } if message.contains(&sha("def f():\n    return 1\n"))),
+            "{answer:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("put_turn.py")).unwrap(),
+        "def f():\n    return 1\n"
+    );
+    // A digest named where no file stands.
+    let answer = write("test_put_turn.py", "x\n", &first).await;
+    assert_eq!(refused(&answer), "changed");
+    assert!(!folder.join("test_put_turn.py").exists());
+
+    for path in [
+        "notes.md",
+        "../put_turn.py",
+        "state/put_turn.py",
+        "missing.json",
+        "test_.py",
+        "Put_Turn.py",
+    ] {
+        assert_eq!(
+            refused(&write(path, "x\n", "absent").await),
+            "not_a_draft",
+            "{path}"
+        );
+    }
+    assert_eq!(
+        refused(&write("a.py", "x\r\n", "absent").await),
+        "malformed"
+    );
+    assert_eq!(refused(&write("a.py", "x\n", "ABSENT").await), "malformed");
+    let large = "x".repeat(crate::claude::drafts::WRITE_BOUND + 1);
+    assert_eq!(refused(&write("a.py", &large, "absent").await), "too_large");
+
+    // A link at the name is never followed or replaced.
+    let outside = rig.state.join("outside.py");
+    std::fs::write(&outside, "kept\n").unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("linked.py")).unwrap();
+    assert_eq!(
+        refused(&write("linked.py", "x\n", "absent").await),
+        "a_link"
+    );
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept\n");
+    assert!(
+        std::fs::symlink_metadata(folder.join("linked.py"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    let left: BTreeSet<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        left,
+        BTreeSet::from(["linked.py".to_owned(), "put_turn.py".to_owned()]),
+        "no staging file is left"
+    );
+}

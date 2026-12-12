@@ -58,6 +58,18 @@ pub enum Ask {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
     },
+    /// **One file of a draft pair written by a person** (Spec 2.16, 6.3;
+    /// the operator's ruling 3 of 2026-12-12): `<name>.py` or
+    /// `test_<name>.py` at the agent's folder's root, written only where it
+    /// still holds the bytes `expected` names, a SHA-256 or `absent`.
+    /// Admitted while a run is in flight: no lock between a person and
+    /// Claude Code.
+    Write {
+        agent: String,
+        path: String,
+        text: String,
+        expected: String,
+    },
     /// The missing-primitives report the last run wrote.
     Missing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +114,7 @@ impl Ask {
             Ask::Send { .. } => "send",
             Ask::Run { .. } => "run",
             Ask::Read { .. } => "read",
+            Ask::Write { .. } => "write",
             Ask::Missing { .. } => "missing",
             Ask::Memory { .. } => "memory",
             Ask::Stop { .. } => "stop",
@@ -271,6 +284,15 @@ pub enum Answer {
     },
     Missing {
         missing: Vec<Primitive>,
+    },
+    /// **A draft's file written** by `write`: its path, its size, its
+    /// SHA-256 now, and the SHA-256 it held before, none where it stood
+    /// not.
+    Written {
+        path: String,
+        size: u64,
+        sha256: String,
+        previous: Option<String>,
     },
     /// **The prepared state laid**: the files written and the files
     /// removed.

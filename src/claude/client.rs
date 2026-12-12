@@ -104,6 +104,16 @@ impl Client {
         Client { claude, wire_test }
     }
 
+    /// `weaver-claude`'s socket, as the client dials it.
+    pub fn claude_socket(&self) -> &std::path::Path {
+        &self.claude
+    }
+
+    /// `weaver-wire-test`'s socket, as the client dials it.
+    pub fn wire_test_socket(&self) -> &std::path::Path {
+        &self.wire_test
+    }
+
     /// **The ask answered** by the service that serves it, within the
     /// ask's wait.
     pub async fn ask(&self, ask: &ConsoleAsk) -> Result<Answer, Unanswered> {

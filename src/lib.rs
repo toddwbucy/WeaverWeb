@@ -78,6 +78,8 @@ mod loop_editor_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_grid_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod loop_hand_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod loop_install_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;

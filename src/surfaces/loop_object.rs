@@ -474,7 +474,7 @@ async fn wired(store: &Store, id: &AgentId, form: &ObjectForm) -> Result<Card, R
     }
 }
 
-async fn drawn(store: &Store, id: &AgentId, name: &str) -> anyhow::Result<bool> {
+pub(super) async fn drawn(store: &Store, id: &AgentId, name: &str) -> anyhow::Result<bool> {
     Ok(store.object_named(id, name).await? || store.step_stands(id, name).await?)
 }
 

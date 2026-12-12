@@ -450,7 +450,7 @@
       {%- endfor %}
       <tr><th>drawn</th><td>{{ k.saved }}</td></tr>
       <tr><th>drawing</th><td><p class="status hold">{{ k.state }}</p></td></tr>
-      <tr><th>code</th><td><p class="status hold">{{ sketch_no_code }}</p></td></tr>
+      <tr><th>code</th><td><p class="status hold">{{ sketch_no_code }}</p>{% if drafts_by_hand %}<p><a href="/agents/{{ agent_id }}/loop/drafts/{{ k.name }}">Write its code and test by hand</a></p>{% endif %}</td></tr>
     </tbody></table>
     {%- if let Some(d) = k.save %}
     {%- call save_draft(d, agent_id, save_draft_said) %}
@@ -635,6 +635,9 @@
   <details class="loop-box" open id="script">
     <summary>Script <span class="pill">{{ sc.name }}</span> <span class="pill">version {{ sc.head.version }}, the head</span></summary>
     <div class="body">
+      {%- if drafts_by_hand %}
+      <p><a href="/agents/{{ agent_id }}/loop/drafts/{{ sc.name }}">Code and test in the drafts folder, to edit and test by hand</a></p>
+      {%- endif %}
       <label>its Python, {{ sc.head.object_id }}</label>
 <pre class="raw">{{ sc.head.python }}</pre>
       <label>its test</label>

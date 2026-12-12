@@ -787,7 +787,9 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         install,
         install_loop,
         read_back,
-        drafts: seams.cfg.claude_code,
+        // **The From a draft pane wherever the drafts' paths stand** (the
+        // operator's ruling 2 of 2026-12-12), its route mounted with them.
+        drafts: matches!(seams.cfg.drafts_sockets(), Ok(Some(_))),
         draft,
         version,
         roles: roles.join(", "),

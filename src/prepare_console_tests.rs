@@ -111,6 +111,9 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
     assert!(decoded(&answer).contains(NOT_A_PAGE), "{answer}");
     assert_eq!(sends(&claude.seen()), 0);
 
+    // The run held past its first event, so the answer draws it running
+    // and carries its re-read's address (CodeRabbit on #431).
+    *turns.hold.lock().unwrap() = true;
     let (status, answer) = post_turn(
         &app,
         &o.karl,
@@ -139,6 +142,7 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         "{facts}"
     );
     assert!(!facts.contains("Selected on the Loop page"), "{facts}");
+    *turns.hold.lock().unwrap() = false;
     ended(&s, 1).await;
     assert_eq!(pages(&s).await, vec![Some("prepare".to_owned())]);
 

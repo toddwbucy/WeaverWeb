@@ -273,9 +273,11 @@ fn the_switch_is_off_by_default_and_on_names_both_sockets() {
     }
 }
 
-/// **With `claude_code` off, every path of section 2.16 answers 404 and
-/// no socket is opened**, for an admin as for anyone; the same config with
-/// the switch on mounts the surface over the same sockets, and the ask
+/// **With `claude_code` off, the column's paths and the ask's path answer
+/// 404 and no socket is opened by them**, for an admin as for anyone,
+/// though a config naming both sockets mounts the drafts' paths alone (the
+/// operator's ruling 2 of 2026-12-12; `loop_hand_tests`); the same config
+/// with the switch on mounts the column over the same sockets, and the ask
 /// reaches the service.
 #[tokio::test]
 async fn with_the_switch_off_every_path_answers_404_and_no_socket_is_opened() {

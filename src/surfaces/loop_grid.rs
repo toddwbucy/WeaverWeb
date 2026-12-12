@@ -196,7 +196,7 @@ pub const SKETCH_NO_CODE: &str = "No code yet: this card was drawn before any Py
 /// **Why a panel holds no draft's save** where the switch is on (act J3,
 /// child 3): the save reads Claude Code's drafts, an ask of the admin's,
 /// and writes the object, a save of the operator's.
-pub const SAVE_DRAFT_NEEDS: &str = "Saving Claude Code's drafts as this object is for a person holding operator on the agent and the admin grant.";
+pub const SAVE_DRAFT_NEEDS: &str = "Saving the drafts folder's pair as this object is for a person holding operator on the agent and the admin grant.";
 /// What a draft's save says, above its one field.
 pub const SAVE_DRAFT_SAID: &str = "Saves the drafts folder's pair, name.py and test_name.py, as this object's next version with the card shown here. Naming the run that wrote them records the prompt it ran under.";
 /// **Build's reasons** (Todd's walk of 2026-12-04): a disabled verb keeps
@@ -531,6 +531,12 @@ struct GridPage {
     details_script: Option<loop_details::Script>,
     details_election: Option<loop_details::Election>,
     details_empty: bool,
+    /// **Whether the draft page is the person's to use** (the operator's
+    /// rulings 2 and 3 of 2026-12-12): the drafts' paths mounted, whatever
+    /// Claude Code's switch, and the person holding `operator` and the
+    /// admin grant; a drawn step's and a saved object's code and test are
+    /// then linked to it.
+    drafts_by_hand: bool,
     nothing_to_set: &'static str,
     under_decision: &'static str,
     decision_whose: &'static str,
@@ -1080,7 +1086,10 @@ pub(crate) async fn page(
             .map(|(s, _, _, _)| s.object_id.as_str()),
         None => selected,
     };
-    let on = seams.cfg.claude_code;
+    // **A pair saved as its object wherever the drafts' paths stand** (the
+    // operator's ruling 2 of 2026-12-12): a pair written by hand is saved
+    // with Claude Code's column off, as one Claude Code wrote.
+    let on = matches!(seams.cfg.drafts_sockets(), Ok(Some(_)));
     let drafts = on && admin && operator;
     let save_said = (on && !drafts).then_some(SAVE_DRAFT_NEEDS);
     let placed: Vec<Placed<'_>> = shown
@@ -1732,6 +1741,7 @@ pub(crate) async fn page(
         details_script,
         details_election,
         details_empty,
+        drafts_by_hand: drafts,
         nothing_to_set: loop_details::NOTHING_TO_SET,
         under_decision: loop_details::UNDER_DECISION,
         decision_whose: loop_details::DECISION_WHOSE,

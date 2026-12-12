@@ -32,7 +32,7 @@ pub(crate) async fn rigged(turns: &Turns) -> Option<(Operated, axum::Router, Fak
 }
 
 /// As [`rigged`], weaver-wire-test answering as `tester` does.
-async fn rigged_testing(
+pub(crate) async fn rigged_testing(
     turns: &Turns,
     tester: fn(&str) -> String,
 ) -> Option<(Operated, axum::Router, Fake, Fake)> {

@@ -175,6 +175,31 @@ pub async fn follow(store: Store, client: Client, turn: OpenTurn, every: Duratio
             // A failed write is written again with the end read, never read
             // again: weaver-claude may let the ended run go meanwhile.
             Some(end) if !more => {
+                // **A person's saves made while the run ran are not the
+                // turn's** (the Planner's round on #440, 2026-12-12): taken
+                // out before the end is written, so the turn's files, the
+                // tests after it and the next send's wait never credit the
+                // turn with a person's bytes.
+                // The store read alone is retried, never the run, which
+                // weaver-claude may let go once ended (the self-check of
+                // 2026-12-12).
+                let files = loop {
+                    match store
+                        .draft_writes_since_run(&turn.agent, &turn.run_id)
+                        .await
+                    {
+                        Ok(by_hand) => {
+                            break crate::store::draft_write::by_hand_removed(files, &by_hand);
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "the saves during {} were not read, read again: {e:#}",
+                                turn.turn_id
+                            );
+                            tokio::time::sleep(FOLLOW_AT_MOST).await;
+                        }
+                    }
+                };
                 let (proposed, state) = if end == TurnEnd::Lost {
                     (crate::store::loop_proposal::Outcome::None, None)
                 } else {

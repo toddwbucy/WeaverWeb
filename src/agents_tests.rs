@@ -239,8 +239,21 @@ impl Rig {
     /// sockets given: the loop page's From a draft pane and its route
     /// (Spec 7.4). Sessions opened through [`Rig::app`] serve here too.
     pub(crate) fn with_claude_code(&self, client: crate::claude::client::Client) -> axum::Router {
+        self.with_claude(client, true)
+    }
+
+    /// **The drafts' paths alone, Claude Code's column off** (the
+    /// operator's ruling 2 of 2026-12-12): both sockets named, the switch
+    /// off, mounted as the server mounts them.
+    pub(crate) fn with_drafts(&self, client: crate::claude::client::Client) -> axum::Router {
+        self.with_claude(client, false)
+    }
+
+    fn with_claude(&self, client: crate::claude::client::Client, column: bool) -> axum::Router {
         let mut cfg = server_config(self.dir.path(), self.listener.address());
-        cfg.claude_code = true;
+        cfg.claude_code = column;
+        cfg.claude_socket = Some(client.claude_socket().to_owned());
+        cfg.wire_test_socket = Some(client.wire_test_socket().to_owned());
         let policy = gate::Policy {
             origin: Some(ORIGIN.to_owned()),
             idle: Duration::from_secs(3600),
@@ -256,11 +269,15 @@ impl Rig {
             authority: self.authority.clone(),
             cfg: Arc::new(cfg),
         });
-        let claude_code =
-            crate::surfaces::claude_code::routes(crate::surfaces::claude_code::Seams {
-                policy: policy.clone(),
-                client,
-            });
+        let seams = crate::surfaces::claude_code::Seams {
+            policy: policy.clone(),
+            client,
+        };
+        let claude_code = if column {
+            crate::surfaces::claude_code::routes(seams)
+        } else {
+            crate::surfaces::claude_code::drafts_routes(seams)
+        };
         gate::guard(
             crate::surfaces::script_policy(reading.merge(claude_code))
                 .with_state(self.fresh.store.clone()),

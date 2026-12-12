@@ -294,6 +294,231 @@ fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// **The most bytes a person writes to one file of a pair** (Spec 2.16):
+/// a wire is saved at most 262,144 bytes, and the ask's line, which JSON
+/// escapes at worst six bytes a byte, stays within the service's 2 MiB.
+pub const WRITE_BOUND: usize = 256 << 10;
+
+/// **Whether `path` is one file of a draft pair** at an agent's folder's
+/// root: `<name>.py`, the wire, or `test_<name>.py`, its test, `<name>` a
+/// draft's name the runner takes. The draft's name, where it is.
+pub fn pair_file(path: &str) -> Option<&str> {
+    let stem = path.strip_suffix(".py")?;
+    let name = stem.strip_prefix("test_").unwrap_or(stem);
+    super::tester::is_draft_name(name).then_some(name)
+}
+
+/// **What `expected` names**: a file holding the bytes of that SHA-256, or
+/// no file at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expected {
+    Absent,
+    Holding(String),
+}
+
+impl Expected {
+    /// `absent`, or a SHA-256 in lowercase hex.
+    pub fn parse(text: &str) -> Option<Expected> {
+        if text == "absent" {
+            Some(Expected::Absent)
+        } else if super::asks::is_sha256(text) {
+            Some(Expected::Holding(text.to_owned()))
+        } else {
+            None
+        }
+    }
+}
+
+/// **One file of a draft pair written** (Spec 2.16, 6.3) in the agent's
+/// folder `at`, never over bytes other than those `expected` names: the
+/// text is written to a staging name of its own and flushed first, and
+/// the check is made at the rename itself, so no writer between a check
+/// and the rename is overwritten unseen (the Planner's round on #440,
+/// 2026-12-12). For `absent`, `renameat2` with `RENAME_NOREPLACE`, which
+/// refuses where anything stands; for a digest, `RENAME_EXCHANGE`, which
+/// swaps the two at once, and the file swapped out is hashed: where it is
+/// not the file `expected` names, it is swapped back. Either refusal is
+/// `changed`, its message saying what stands now. A link or something
+/// other than a regular file at the name is refused first (`a_link`,
+/// `not_regular`). The folder is flushed after the rename. Answers the
+/// SHA-256 the file held before, none where none stood, and the new one.
+/// **No lock**: a writer is never waited for; a write that meets one is
+/// refused, and the page draws what stands. A file swapped back that is
+/// not the person's own is kept at the staging name and said, never
+/// removed; the swap-back failing is `not_restored`, saying where each
+/// file stands. One bound remains: a writer already holding the old file
+/// open and writing into it in place after the swap writes into the file
+/// replaced, which no rename can see.
+pub(crate) fn write_pair_file(
+    at: &Dir,
+    name: &str,
+    bytes: &[u8],
+    expected: &Expected,
+) -> Result<(Option<String>, String), Refusal> {
+    let failed = |e: &dyn std::fmt::Display| {
+        Refusal::new("failed", format!("the file could not be written: {e}"))
+    };
+    let early = standing_digest(at, name)?;
+    let holds = match (&early, expected) {
+        (None, Expected::Absent) => true,
+        (Some(now), Expected::Holding(was)) => now == was,
+        _ => false,
+    };
+    if !holds {
+        return Err(changed(early.as_deref()));
+    }
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|e| failed(&e))?;
+    let staging = format!(".{name}.writing.{}", hex(&nonce));
+    let mut file = at
+        .open(
+            &staging,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+            0o666,
+        )
+        .map_err(|e| failed(&e))?;
+    let staged = std::io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = staged {
+        let _ = at.unlink(&staging);
+        return Err(failed(&e));
+    }
+    #[cfg(test)]
+    BEFORE_RENAME.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+    let previous = match expected {
+        Expected::Absent => match at.rename_with(&staging, name, libc::RENAME_NOREPLACE) {
+            Ok(()) => None,
+            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {
+                let _ = at.unlink(&staging);
+                return Err(changed(digest_at(at, name).as_deref()));
+            }
+            Err(e) => {
+                let _ = at.unlink(&staging);
+                return Err(failed(&e));
+            }
+        },
+        Expected::Holding(was) => match at.rename_with(&staging, name, libc::RENAME_EXCHANGE) {
+            Ok(()) => {
+                // The staging name now holds what stood at `name`.
+                let out = digest_at(at, &staging);
+                if out.as_deref() != Some(was.as_str()) {
+                    #[cfg(test)]
+                    BETWEEN_SWAPS.with(|hook| {
+                        if let Some(hook) = hook.borrow_mut().as_mut() {
+                            hook();
+                        }
+                    });
+                    if let Err(e) = at.rename_with(&staging, name, libc::RENAME_EXCHANGE) {
+                        return Err(Refusal::new(
+                            "not_restored",
+                            format!(
+                                "the file changed since it was shown, and what stood could not be put back ({e}): your text stands at {name}, and the file that stood is kept at {staging}"
+                            ),
+                        ));
+                    }
+                    // **Only the person's own bytes are removed**: a third
+                    // writer that replaced the name between the two swaps
+                    // left its file at the staging name, which is kept and
+                    // said (the self-check of 2026-12-12).
+                    let mine = hex(&Sha256::digest(bytes));
+                    if digest_at(at, &staging).as_deref() == Some(mine.as_str()) {
+                        let _ = at.unlink(&staging);
+                        return Err(changed(out.as_deref()));
+                    }
+                    return Err(Refusal::new(
+                        "changed",
+                        format!(
+                            "the file changed since it was shown, twice while it was written: nothing of yours stands, the file that stood is back at {name}, and the later writer's file is kept at {staging}"
+                        ),
+                    ));
+                }
+                let _ = at.unlink(&staging);
+                Some(was.clone())
+            }
+            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {
+                let _ = at.unlink(&staging);
+                return Err(changed(None));
+            }
+            Err(e) => {
+                let _ = at.unlink(&staging);
+                return Err(failed(&e));
+            }
+        },
+    };
+    if let Err(e) = at.sync() {
+        tracing::warn!(error = %e, "a draft's file was written, but its folder could not be flushed");
+    }
+    Ok((previous, hex(&Sha256::digest(bytes))))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's lever: on this thread, run between the staging file's
+    /// flush and the rename, as a second writer would.
+    pub(crate) static BEFORE_RENAME: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// A test's lever: on this thread, run between a swap whose file was
+    /// not the one shown and its swap back, as a third writer would.
+    pub(crate) static BETWEEN_SWAPS: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **What stands at `name`**: none, or the SHA-256 of a regular file;
+/// refused `a_link` or `not_regular` for anything else, `unreadable` where
+/// it cannot be read.
+fn standing_digest(at: &Dir, name: &str) -> Result<Option<String>, Refusal> {
+    let unread = |e: &dyn std::fmt::Display| {
+        Refusal::new(
+            "unreadable",
+            format!("the file standing there could not be read: {e}"),
+        )
+    };
+    match at.standing(name).map_err(|e| unread(&e))? {
+        None => Ok(None),
+        Some(Standing::Link) => Err(Refusal::new(
+            "a_link",
+            "the path names a link, which is not followed",
+        )),
+        Some(Standing::Other) => Err(Refusal::new(
+            "not_regular",
+            "the path names something other than a regular file",
+        )),
+        Some(Standing::File(_)) => {
+            let file = at
+                .open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0)
+                .map_err(|e| unread(&e))?;
+            Ok(Some(
+                hashed(file).ok_or_else(|| unread(&"it could not be hashed"))?,
+            ))
+        }
+    }
+}
+
+/// The SHA-256 of the regular file at `name`, none where none stands or
+/// it is anything else or cannot be read.
+fn digest_at(at: &Dir, name: &str) -> Option<String> {
+    standing_digest(at, name).ok().flatten()
+}
+
+/// **`changed`**, saying what stands now: a file of that SHA-256, or
+/// none a page can show (no file, or not a regular one).
+fn changed(now: Option<&str>) -> Refusal {
+    Refusal::new(
+        "changed",
+        match now {
+            Some(now) => {
+                format!("the file changed since it was shown: it now holds SHA-256 {now}")
+            }
+            None => "the file changed since it was shown: no file it can show stands there now"
+                .to_owned(),
+        },
+    )
+}
+
 /// The folder in an agent's folder the prepared state is laid in.
 pub const STATE_DIR: &str = "state";
 
@@ -626,4 +851,141 @@ fn hashed(mut file: std::fs::File) -> Option<String> {
 /// Lower-case hex.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+
+    fn sha(bytes: &[u8]) -> String {
+        hex(&Sha256::digest(bytes))
+    }
+
+    /// The folder's names, sorted.
+    fn names(root: &Path) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// `write_pair_file` with a second writer run between the staging
+    /// file's flush and the rename.
+    fn with_writer(
+        at: &Dir,
+        expected: &Expected,
+        writer: impl FnMut() + 'static,
+    ) -> Result<(Option<String>, String), Refusal> {
+        BEFORE_RENAME.with(|h| *h.borrow_mut() = Some(Box::new(writer)));
+        let out = write_pair_file(at, "put_turn.py", b"mine\n", expected);
+        BEFORE_RENAME.with(|h| *h.borrow_mut() = None);
+        out
+    }
+
+    /// **A writer between the check and the rename is never overwritten**:
+    /// over a digest, the file the second writer left is swapped back and
+    /// the write refused `changed`, naming its bytes; over `absent`, a file
+    /// made meanwhile stands. Neither leaves a staging file.
+    ///
+    /// Perturbation (measured 2026-12-12): rename plainly over the name
+    /// after the early check (the order before the round on #440), and
+    /// both writes land over the second writer's bytes.
+    #[test]
+    fn a_writer_between_the_check_and_the_rename_is_never_overwritten() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let at = root_dir(&root).unwrap();
+        let file = root.join("put_turn.py");
+
+        std::fs::write(&file, b"shown\n").unwrap();
+        let theirs = file.clone();
+        let refused = with_writer(&at, &Expected::Holding(sha(b"shown\n")), move || {
+            std::fs::write(&theirs, b"theirs\n").unwrap()
+        })
+        .unwrap_err();
+        assert_eq!(refused.word, "changed", "{}", refused.message);
+        assert!(
+            refused.message.contains(&sha(b"theirs\n")),
+            "{}",
+            refused.message
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs\n");
+        assert_eq!(names(&root), ["put_turn.py"]);
+
+        std::fs::remove_file(&file).unwrap();
+        let theirs = file.clone();
+        let refused = with_writer(&at, &Expected::Absent, move || {
+            std::fs::write(&theirs, b"made\n").unwrap()
+        })
+        .unwrap_err();
+        assert_eq!(refused.word, "changed", "{}", refused.message);
+        assert_eq!(std::fs::read(&file).unwrap(), b"made\n");
+        assert_eq!(names(&root), ["put_turn.py"]);
+
+        // With no second writer, both land.
+        let (previous, now) = with_writer(&at, &Expected::Holding(sha(b"made\n")), || {}).unwrap();
+        assert_eq!(previous, Some(sha(b"made\n")));
+        assert_eq!(now, sha(b"mine\n"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
+        std::fs::remove_file(&file).unwrap();
+        let (previous, _) = with_writer(&at, &Expected::Absent, || {}).unwrap();
+        assert_eq!(previous, None);
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
+        assert_eq!(names(&root), ["put_turn.py"]);
+    }
+
+    /// **A third writer between the two swaps is kept**: the file it put
+    /// at the name lands at the staging name at the swap back, and is
+    /// kept and named, never removed; the file the second writer left is
+    /// back at the name.
+    ///
+    /// Perturbation (measured 2026-12-12): remove the staging name after
+    /// any swap back, and the third writer's file is gone.
+    #[test]
+    fn a_third_writer_between_the_swaps_is_kept() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let at = root_dir(&root).unwrap();
+        let file = root.join("put_turn.py");
+        std::fs::write(&file, b"shown\n").unwrap();
+        let (second, third) = (file.clone(), root.clone());
+        BETWEEN_SWAPS.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                std::fs::write(third.join("c.tmp"), b"third\n").unwrap();
+                std::fs::rename(third.join("c.tmp"), third.join("put_turn.py")).unwrap();
+            }))
+        });
+        let refused = with_writer(&at, &Expected::Holding(sha(b"shown\n")), move || {
+            std::fs::write(&second, b"second\n").unwrap()
+        })
+        .unwrap_err();
+        BETWEEN_SWAPS.with(|h| *h.borrow_mut() = None);
+        assert_eq!(refused.word, "changed", "{}", refused.message);
+        assert!(
+            refused.message.contains("kept at .put_turn.py.writing."),
+            "{}",
+            refused.message
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
+        let kept: Vec<String> = names(&root)
+            .into_iter()
+            .filter(|n| n.starts_with(".put_turn.py.writing."))
+            .collect();
+        assert_eq!(kept.len(), 1, "{:?}", names(&root));
+        assert_eq!(std::fs::read(root.join(&kept[0])).unwrap(), b"third\n");
+    }
+
+    /// A link at the name is refused before any staging file is made.
+    #[test]
+    fn a_link_at_the_name_is_refused_and_left() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        std::os::unix::fs::symlink("elsewhere.py", root.join("put_turn.py")).unwrap();
+        let at = root_dir(&root).unwrap();
+        let refused = write_pair_file(&at, "put_turn.py", b"x", &Expected::Absent).unwrap_err();
+        assert_eq!(refused.word, "a_link");
+        assert_eq!(names(&root), ["put_turn.py"]);
+    }
 }

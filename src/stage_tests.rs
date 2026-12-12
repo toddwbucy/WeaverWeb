@@ -381,6 +381,65 @@ fn gate_cons_path_unit_starts_its_service_when_its_config_appears() {
     );
 }
 
+/// **A unit's instance is the agent's name as written** (Spec 8.1): staged
+/// for an agent named with a `-`, the one character of the register's
+/// names a service manager would escape, every path the connectors' three
+/// templates read through `%i`, read as the manager reads a unit enabled by
+/// that name, is a file the stage lays; no template reads `%I`, which would
+/// unescape the `-` into a `/`; and the stage names admin-con's drop-in by
+/// the same name.
+///
+/// Perturbation (measured 2026-12-12): read admin-con's config through
+/// `%I`, and the template is named.
+#[test]
+fn the_units_read_a_dashed_agents_paths_by_its_name_as_written() {
+    let rig = Rig::new();
+    let name = "my-agent";
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(rig.p(&format!("handover/box1/{name}")))
+        .unwrap();
+    for plane in ["gate", "admin"] {
+        rig.lay(name, plane, name, plane);
+    }
+    let params = format!(
+        "{}{}{}{}",
+        rig.locations(),
+        rig.server(),
+        rig.connectors(),
+        rig.agent(name, "")
+    );
+    rig.stage(&params).expect("stages");
+    let units = rig.s("units");
+    let mut read = 0;
+    for unit in [stage::ADMIN_UNIT, stage::GATE_UNIT, stage::GATE_PATH_UNIT] {
+        let text = rig.read_staged(&format!("{units}/{unit}"));
+        assert!(!text.contains("%I"), "{unit} reads %I:\n{text}");
+        for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            for word in line
+                .split([' ', '='])
+                .filter(|w| w.starts_with('/') && w.contains("%i"))
+            {
+                let path = word.replace("%i", name);
+                assert!(
+                    rig.staged(&path).is_file(),
+                    "{unit}: {line} reads {path}, which the stage does not lay"
+                );
+                read += 1;
+            }
+        }
+    }
+    assert_eq!(read, 4, "admin-con's --config and gate-con's three reads");
+    assert!(
+        rig.staged(&format!(
+            "{units}/weaver-web-admin-con@{name}.service.d/stop-timeout.conf"
+        ))
+        .is_file(),
+        "the drop-in is named by the name as written"
+    );
+}
+
 #[test]
 fn admin_cons_unit_sets_nothing_the_contract_forbids() {
     let rig = Rig::new();

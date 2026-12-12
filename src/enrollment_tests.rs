@@ -1501,16 +1501,20 @@ async fn setup_describe_answers_replacement_after_replace_box_alone() {
     assert_eq!(status, Status::Refused, "{refused}");
 }
 
-/// **A setup ask is refused while its credential's connection stands, and
-/// counts for nothing in presence** (Spec 8.3): two asks in turn are each
-/// answered, the row never reading the admin plane connected, and an ask
-/// beside the standing admin connection is refused `already_connected`, a
-/// pull among them.
+/// **A setup ask is refused while its credential's connection stands, but
+/// a describe, and counts for nothing in presence** (Spec 8.3): two asks in
+/// turn are each answered, the row never reading the admin plane
+/// connected; beside the standing admin connection a describe is answered
+/// and leaves it standing (the Planner's grade of 2026-12-12), and a report
+/// and a pull are refused `already_connected`, no report landing.
 ///
-/// Perturbation: drop the live connection from the setup's admission, and
-/// the ask beside it, the pull first, is answered.
+/// Perturbations: drop the live connection from the setup's admission, and
+/// the pull and the report beside it are answered; take the describe
+/// through the claim again, and the describe beside it is refused
+/// `already_connected` (measured 2026-12-12).
 #[tokio::test]
-async fn a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_nothing() {
+async fn a_setup_ask_beside_a_standing_connection_is_refused_but_a_describe_and_counts_for_nothing()
+{
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
@@ -1562,8 +1566,17 @@ async fn a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_noth
         "a pull beside the standing connection is refused already_connected"
     );
     let (status, line) = describe(&admin_config).await;
-    assert_eq!(status, Status::Refused, "{line}");
-    assert_eq!(line["reason"], "already_connected");
+    assert_eq!(
+        status,
+        Status::Done,
+        "a describe beside it is answered: {line}"
+    );
+    assert_eq!(line["agent_id"], answer.agent_id.as_str());
+    let row = s.agent(&id).await.unwrap().unwrap();
+    assert!(
+        row.admin.connected,
+        "the standing connection stands beside the describe"
+    );
     let (status, line) = report(&admin_config, Stage::Pairing, b"{}").await;
     assert_eq!(status, Status::Refused, "{line}");
     assert_eq!(line["reason"], "already_connected");
@@ -1580,6 +1593,90 @@ async fn a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_noth
         "the setup holds the pairing's own report alone"
     );
     standing.close().await;
+}
+
+/// **A describe is one per row at a time, and never holds admin-con off**
+/// (Spec 8.3; the Planner's grade of 2026-12-12): a describe held at the
+/// store beside the standing admin connection makes a second describe of
+/// the row `busy`; with no connection standing, a describe held at the
+/// store leaves admin-con's own connection admitted, at once; and a held
+/// describe answered at its bound gives its place back, so the next is
+/// answered.
+///
+/// Perturbations: never give the place back, and the describe after the
+/// held one is `busy`; refuse admin-con's admission while a describe of the
+/// row is answered, and its connection beside the held describe is refused
+/// `already_connected` (measured 2026-12-12).
+#[tokio::test]
+async fn a_describe_is_one_per_row_and_never_holds_admin_con_off() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
+    let setup = setup.unwrap();
+    let on_box = crate::test_dir::tempdir().unwrap();
+    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let id: AgentId = answer.agent_id.parse().unwrap();
+    let admin_config = on_box.path().join("admin-con.toml");
+    rig.listener.set_setup_answer_bound(Duration::from_secs(3));
+    let stalls = rig.listener.setup_stalls();
+
+    // **Beside the standing connection**: one describe held, the next busy.
+    let Connect::Admitted(standing) = link_of(&admin_config).connect(hello(Plane::Admin)).await
+    else {
+        panic!("the admin connection is admitted");
+    };
+    rig.listener.stall_next_setup_ask();
+    let held = {
+        let config = admin_config.clone();
+        tokio::spawn(async move { describe(&config).await })
+    };
+    stalls.arrival(1).await;
+    let (status, line) = describe(&admin_config).await;
+    assert_eq!(
+        (status, line["reason"].as_str()),
+        (Status::Refused, Some("busy")),
+        "a second describe of the row: {line}"
+    );
+    let (status, line) = held.await.unwrap();
+    assert_eq!(
+        (status, line["reason"].as_str()),
+        (Status::Refused, Some("store_unavailable")),
+        "the held describe, at its bound: {line}"
+    );
+    let (status, line) = describe(&admin_config).await;
+    assert_eq!(status, Status::Done, "the place given back: {line}");
+    standing.close().await;
+    let row_of = || async { s.agent(&id).await.unwrap().unwrap() };
+    for _ in 0..500 {
+        if !row_of().await.admin.connected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        !row_of().await.admin.connected,
+        "the standing connection ended"
+    );
+
+    // **With none standing**: admin-con's connection beside a held
+    // describe is admitted at once.
+    rig.listener.stall_next_setup_ask();
+    let held = {
+        let config = admin_config.clone();
+        tokio::spawn(async move { describe(&config).await })
+    };
+    stalls.arrival(2).await;
+    let connection = match link_of(&admin_config).connect(hello(Plane::Admin)).await {
+        Connect::Admitted(connection) => connection,
+        Connect::Refused(r) => panic!("admin-con beside a held describe: {}", r.as_str()),
+        Connect::Untrusted(why) | Connect::Failed(why) => panic!("admin-con: {why}"),
+    };
+    assert!(!held.is_finished(), "admitted while the describe was held");
+    assert!(row_of().await.admin.connected);
+    let (status, _) = held.await.unwrap();
+    assert_eq!(status, Status::Refused);
+    connection.close().await;
 }
 
 /// **The setup keeps its one report, verbatim** (Spec 8.3): a report, and
@@ -1951,7 +2048,8 @@ async fn report_within(
 /// setup's row, locked by another transaction, and a describe whose store
 /// call stalls are each answered at the bound, well within the box's own,
 /// and the next ask, the hold gone, is answered, not refused
-/// `already_connected`. The report held past the bound lands nothing, read
+/// `already_connected` (the report's claim) or `busy` (the describe's
+/// place). The report held past the bound lands nothing, read
 /// once the hold is gone and before the next report replaces it.
 ///
 /// Perturbations: await the store with no bound, and the box gives up

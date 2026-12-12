@@ -408,8 +408,8 @@ async fn the_pair_page_lists_the_waiting_box_as_it_claims() {
 /// Pair page leads into the declaration**: once paired, its way on is the
 /// declaration's first page, and New agent
 /// no longer does. Its paired line says the appliance's setup script now
-/// lays the agent's account and its folder under the agent's name (the
-/// operator's ruling of 2026-11-26).
+/// finishes the box's side and lays the agent once Confirm stands (the
+/// operator's approval of 2026-12-12).
 ///
 /// Perturbation: write a gate fingerprint with the row, and its gate plane
 /// reads live; count a gate not enrolled as connected in `Agent::present`,
@@ -481,7 +481,7 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     );
     assert!(
         pairing.contains(&format!(
-            r#"<p>Paired: <span class="mono">{}</span>, by pair. The appliance's setup script now lays the agent's account and its folder under this name, then finishes the box's side.</p>"#,
+            r#"<p>Paired: <span class="mono">{}</span>, by pair. The appliance's setup script now finishes the box's side, and lays the agent under this name once Confirm stands.</p>"#,
             id.as_str()
         )),
         "{pairing}"

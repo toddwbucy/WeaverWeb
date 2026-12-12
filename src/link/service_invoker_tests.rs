@@ -341,6 +341,15 @@ async fn a_held_runs_time_starts_with_its_root_program() {
         let invoker = invoker.clone();
         tokio::spawn(async move { invoker.run(AGENT, "load", &person()).await })
     };
+    // **The run stands before it is held**: waited for under the bound, so
+    // an admission slower than the hold is not read as an empty list.
+    tokio::time::timeout(SOON, async {
+        while fake.with(|s| s.held.first().map(|h| h.started_ms)) != Some(None) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the run stood unstarted");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         fake.with(|s| s.held.first().map(|h| h.started_ms)),

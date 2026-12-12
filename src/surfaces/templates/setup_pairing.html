@@ -265,7 +265,7 @@
   {%- when report::Shown::Refused with { arrived: _, number: _, words: _ } %}
   <footer>Confirm holds, naming the refusal. Neither the report's text nor the refusal's detail is drawn, the detail being in the console's log.</footer>
   {%- when report::Shown::Read with { arrived: _, body: _ } %}
-  <footer>Read from the report, read only. A directory not mounted, or a state directory under 9 GiB of filesystem, holds Confirm. A models directory whose free space is short of the picks' need is a warning, since <code>admin-con setup pull</code> refuses before any byte where the free space is short of what it has left to write.</footer>
+  <footer>Read from the report, read only. A directory not mounted holds Confirm. A state directory under 9 GiB of filesystem is a warning, since how the disks are laid out is the operator's to set. A models directory whose free space is short of the picks' need is a warning, since <code>admin-con setup pull</code> refuses before any byte where the free space is short of what it has left to write.</footer>
   {%- endmatch %}
 </section>
 {%- endif %}

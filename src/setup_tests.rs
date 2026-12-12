@@ -1666,7 +1666,7 @@ async fn new_agent_holds_what_an_agent_needs_the_steps_and_one_form() {
         "An agent runs in a VM made from the appliance. This version covers VMs only. One agent per VM is the recommendation.",
         "The operator holds the hypervisor, the cards, the disks and the network between VMs.",
         "The appliance comes with no state disk and no models disk. It comes with itself.",
-        "a models disk at least 10 GB larger than the model, and a state disk of at least 10 GiB. The 10 GB margin is guidance. No page judges it.",
+        "a models disk at least 10 GB larger than the model, and a state disk of 10 GiB recommended. A state disk whose filesystem is under 9 GiB is warned at pairing and never refused. The 10 GB margin is guidance. No page judges it.",
         "Each mount path is preset to our default, and the operator may type another. Where a disk already holds data, the script asks whether to keep it or erase it.",
         "GB10 Spark-class devices are hardware we want to deploy to and do not have yet.",
         "Start the appliance with its two disks attached, and sign in at its console as the appliance&#39;s starting user. Its first password is changed at the first login.",

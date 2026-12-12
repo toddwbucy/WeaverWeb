@@ -534,7 +534,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
         "{unmounted}"
     );
 
-    for (bytes, holds) in [(STATE_DRIVE_FLOOR - 1, true), (STATE_DRIVE_FLOOR, false)] {
+    for (bytes, warns) in [(STATE_DRIVE_FLOOR - 1, true), (STATE_DRIVE_FLOOR, false)] {
         *reported.pairing.lock().unwrap() = Some(edited(|v| {
             v["drives"][0]["bytes"] = json!(bytes);
             v["drives"][0]["free_bytes"] = json!(bytes / 2);
@@ -542,12 +542,13 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
         let page = read(&rig.app, &uri, &ada).await;
         let judged = pane(&page, DRIVES_PANE);
         let under = format!(
-            r#"<span class="status fail">under 9 GiB</span> Its filesystem is {bytes} bytes, under 9 GiB (9663676416 bytes): Confirm holds."#
+            r#"<span class="status hold">under 9 GiB</span> Its filesystem is {bytes} bytes, under 9 GiB (9663676416 bytes): a warning and not a hold, since how the disks are laid out is the operator's to set."#
         );
-        assert_eq!(judged.contains(&under), holds, "{bytes}: {judged}");
+        assert_eq!(judged.contains(&under), warns, "{bytes}: {judged}");
+        assert!(!judged.contains("Confirm holds."), "{bytes}: {judged}");
         assert_eq!(
             judged.contains(r#"<span class="status ok">at least 9 GiB</span>"#),
-            !holds,
+            !warns,
             "{bytes}: {judged}"
         );
     }

@@ -216,24 +216,27 @@ fn confirm_holds_for_a_drive_not_mounted_naming_it() {
     assert!(!held.contains("state"), "{held}");
 }
 
+/// **The state drive's size holds nothing** (Spec 6.2, the operator's
+/// ruling of 2026-12-12: the disks' layout is the operator's to set): a
+/// state drive a byte under the figure, at it, or of a 10 GiB disk's ext4
+/// size, and a drive of a few bytes, each lets Confirm read the box's
+/// members. The pairing page warns under the figure.
+///
+/// Perturbation (measured 2026-12-12): hold Confirm for a state drive under
+/// the figure again, and the drive a byte under it is held.
 #[test]
-fn the_state_drive_holds_confirm_under_9_gib_of_filesystem_and_not_at_it() {
+fn the_state_drives_size_never_holds_confirm() {
     assert_eq!(STATE_DRIVE_FLOOR, 9_663_676_416);
     let state_of = |bytes: u64| {
         let report = edited(|v| v["drives"][0]["bytes"] = json!(bytes));
         kept(Some(report), None).members()
     };
-    let held = state_of(STATE_DRIVE_FLOOR - 1).unwrap_err();
-    assert!(held.contains("the state drive"), "{held}");
-    assert!(held.contains("under 9 GiB"), "{held}");
-    assert!(state_of(STATE_DRIVE_FLOOR).is_ok());
-    assert!(
-        state_of(TEN_GIB_DISK_EXT4).is_ok(),
-        "a 10 GiB disk's ext4 size"
-    );
-    let small_models = edited(|v| v["drives"][1]["bytes"] = json!(STATE_DRIVE_FLOOR - 1));
-    assert!(
-        kept(Some(small_models), None).members().is_ok(),
-        "the figure is the state drive's"
-    );
+    for bytes in [
+        4096,
+        STATE_DRIVE_FLOOR - 1,
+        STATE_DRIVE_FLOOR,
+        TEN_GIB_DISK_EXT4,
+    ] {
+        assert!(state_of(bytes).is_ok(), "{bytes}: {:?}", state_of(bytes));
+    }
 }

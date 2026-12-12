@@ -27,12 +27,13 @@ use sqlx::PgConnection;
 
 use crate::survey::{self, Mount, Refused, Role, Survey};
 
-/// **The state drive's figure** (Spec 6.2, the operator's ruling of
-/// 2026-11-17): a state drive whose filesystem's size is under 9 GiB,
-/// 9663676416 bytes, holds Confirm. The state disk is required at 10 GiB at
-/// least, and the judgment is made on the filesystem's size because a
-/// filesystem reports less than its disk: a 10 GiB disk formatted ext4 with
-/// its defaults reports about 9.75 GiB.
+/// **The state drive's figure** (Spec 6.2, the operator's rulings of
+/// 2026-11-17 and 2026-12-12): a state drive whose filesystem's size is
+/// under 9 GiB, 9663676416 bytes, is a warning on the pairing page and never
+/// holds Confirm, since how the disks are laid out is the operator's to set.
+/// The judgment is made on the filesystem's size because a filesystem
+/// reports less than its disk: a 10 GiB disk formatted ext4 with its
+/// defaults reports about 9.75 GiB.
 pub const STATE_DRIVE_FLOOR: u64 = 9 * GIB;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -247,9 +248,10 @@ impl Reports {
     }
 
     /// **The box's members Confirm reads**, from the report, or why
-    /// Confirm holds: no report arrived, the report refused, a drive not
-    /// mounted, or the state drive's filesystem under the figure, each
-    /// named.
+    /// Confirm holds: no report arrived, the report refused, or a drive not
+    /// mounted, each named. The state drive's size holds nothing (the
+    /// operator's ruling of 2026-12-12): the pairing page warns under the
+    /// figure.
     pub fn members(&self) -> Result<BoxMembers, String> {
         let survey = match &self.report {
             Report::Waiting => {
@@ -280,12 +282,6 @@ impl Reports {
                     project_quota,
                     ..
                 } => {
-                    if drive.role == Role::State && *bytes < STATE_DRIVE_FLOOR {
-                        holds.push(format!(
-                            "the state drive's filesystem is {bytes} bytes, under 9 GiB \
-                             ({STATE_DRIVE_FLOOR} bytes)"
-                        ));
-                    }
                     drives.push(DriveMember {
                         role: role.to_owned(),
                         label: label.clone(),

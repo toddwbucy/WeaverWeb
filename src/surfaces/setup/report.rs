@@ -242,9 +242,10 @@ pub(crate) struct NeedOf<'a> {
 
 impl DrivesBody {
     /// **The directories as mounted, judged** (Spec 6.2, the operator's
-    /// rulings of 2026-11-17, 2026-11-23 and 2026-11-24): one not mounted
-    /// holds Confirm; a state directory whose filesystem is under 9 GiB
-    /// holds Confirm by its exact size; a models directory whose free space
+    /// rulings of 2026-11-17, 2026-11-23, 2026-11-24 and 2026-12-12): one
+    /// not mounted holds Confirm; a state directory whose filesystem is under
+    /// 9 GiB is a warning by its exact size and not a hold, the disks' layout
+    /// being the operator's to set; a models directory whose free space
     /// is under the picks' need is a warning and not a hold, and one with
     /// room says so. No judgment names the models disk's margin, which the
     /// New agent states as guidance (the operator's ruling of
@@ -272,11 +273,13 @@ impl DrivesBody {
                     } => {
                         let judgment = match drive.role {
                             Role::State if *bytes < STATE_DRIVE_FLOOR => Judgment::of(
-                                "fail",
+                                "hold",
                                 "under 9 GiB",
                                 format!(
                                     "Its filesystem is {bytes} bytes, under 9 GiB \
-                                     ({STATE_DRIVE_FLOOR} bytes): Confirm holds."
+                                     ({STATE_DRIVE_FLOOR} bytes): a warning and not a \
+                                     hold, since how the disks are laid out is the \
+                                     operator's to set."
                                 ),
                             ),
                             Role::State => Judgment::of("ok", "at least 9 GiB", ""),

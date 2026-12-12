@@ -257,8 +257,8 @@ beside them, reached from the build page's stub for the fields no setup page ask
 - **The start page** lists the paired agents whose declaration is open.
 - **The directories**, as the box mounted them, where the declaration starts. The
   operator lays the disks before pairing (section 10.4), and Weaver Web lists and
-  formats none. The page shows the state directory, required for every agent at a
-  minimum of 10 GiB, and the models directory, as the box's latest report of either
+  formats none. The page shows the state directory, 10 GiB recommended for every
+  agent and a state drive whose filesystem is under 9 GiB warned at pairing, never refused (the operator's ruling of 2026-11-16 as amended on 2026-12-12), and the models directory, as the box's latest report of either
   stage shows them; the survey's report itself stands on the Pair page. On a host, which attaches and formats nothing, the
   page draws the models directory alone, marked unbuilt since the host's own script is
   later (`weaver-web-Spec` section 6.2). The host form planned beside it shows the state
@@ -1043,8 +1043,9 @@ this crate designs around the gap until it closes.
   `toddwbucy/WeaverTools`, on the same rulings: the plural name they give the models
   mount, which this repository does not record (section 10.7).
 - **The state mount for every agent**, unfiled on 2026-11-16, on `toddwbucy/WeaverAgent`
-  and `toddwbucy/WeaverTools`, on the same rulings: the state mount required for every
-  agent, at a minimum of 10 GiB (section 10.4).
+  and `toddwbucy/WeaverTools`, on the same rulings: the state mount for every agent, 10 GiB
+  recommended and a state drive whose filesystem is under 9 GiB warned at pairing, as that ruling stands amended on 2026-12-12
+  (section 10.4).
 - **The save point on the state disk**, unfiled on 2026-11-16, on
   `toddwbucy/WeaverAgent`, on the same rulings: the save point the unload writes, placed
   on the state mount, by the existing save point path and with no new persistent store
@@ -1452,9 +1453,11 @@ later and are named as later.
 **The WeaverAgent system checks storage at every load and reports the sizes to the
 console. Where storage is not sufficient, the console says so and asks the operator to
 add storage.** On the operator's ruling of 2026-11-15, the models mount is required, and
-a load is refused where it is not a separate filesystem. **The state mount is required
-for every agent, at a minimum of 10 GiB**, on the operator's rulings of 2026-11-16
-(setup pages), because the system prompt lives in state and the save point the unload
+a load is refused where it is not a separate filesystem. **The state mount stands for
+every agent, 10 GiB recommended and a state drive whose filesystem is under 9 GiB warned at pairing, never refused**, on the
+operator's rulings of 2026-11-16 (setup pages) as amended on 2026-12-12 ("this is an
+operator level option NOT somethign we build into all agents as a requirement": the
+disks' layout is the operator's, and the only hard floor is room for the model), because the system prompt lives in state and the save point the unload
 writes lands there. That supersedes the ruling of 2026-11-15 that the state mount is
 required only where the declaration elects state, and a required mount is held to the
 same test. The models drive's size is computed from the chosen files, and the setup flow
@@ -1479,8 +1482,8 @@ and its form, not in this version, would show the directories the operator named
 free space against the need. A host's models directory defaults to that user's default Hugging Face cache, so
 models already pulled there are found, and the appliance keeps its models mount. A
 host's load check, on the operator's word of 2026-11-16, asks that both directories
-exist, the state directory be writable with at least 10 GiB free and the models
-directory be readable, and asks no separate disk. The host form shows the command
+exist, the state directory be writable, 10 GiB free recommended and never required
+(the operator's ruling of 2026-11-16 as amended on 2026-12-12), and the models directory be readable, and asks no separate disk. The host form shows the command
 granting the console's account read-write on that directory and a models group read
 (section 10.1). On the addendum to the operator's rulings of 2026-11-16 (setup pages)
 the agent is a real account on the box, its home on the state drive. The agent's own

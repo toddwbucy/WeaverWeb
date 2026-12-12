@@ -2612,19 +2612,24 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         "{drives}"
     );
 
-    // The state drive one byte under the figure holds Confirm.
+    // The state drive one byte under the figure is a warning and holds
+    // nothing (the operator's ruling of 2026-12-12).
     let small_state = edited_report(crate::setup_place_tests::laid_pairing_report(), |v| {
         v["drives"][0]["bytes"] = serde_json::json!(crate::box_report::STATE_DRIVE_FLOOR - 1);
     });
     sent(&admin_config, Stage::Pairing, &small_state).await;
-    held_for("under 9 GiB").await;
     let drives = read(format!("/pair/{setup}")).await;
     assert!(
         drives.contains(&format!(
-            r#"<span class="status fail">under 9 GiB</span> Its filesystem is {} bytes"#,
+            r#"<span class="status hold">under 9 GiB</span> Its filesystem is {} bytes"#,
             crate::box_report::STATE_DRIVE_FLOOR - 1
         )),
         "{drives}"
+    );
+    let offered = read(confirm.clone()).await;
+    assert!(
+        !offered.contains("under 9 GiB") && offered.contains(&action),
+        "the state drive's size holds nothing, and Confirm is offered: {offered}"
     );
 
     // A later report lacking a kept device holds Confirm, naming its ordinal.

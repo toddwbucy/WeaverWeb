@@ -17,7 +17,9 @@ use serde::Serialize;
 
 use crate::link::box_line::{Nothing, Printer, Status};
 use crate::link::client::{ASK_SECS, Asked, Link, LinkConfig, Trust, parse_config, read_private};
-use crate::link::frames::{FromClient, PairReport, Plane, REPORT_BOUND, SetupAsk, Stage, ToClient};
+use crate::link::frames::{
+    FromClient, LAID_BOUND, PairReport, Plane, REPORT_BOUND, Refusal, SetupAsk, Stage, ToClient,
+};
 use crate::link::key_config::{self, AdoptRefused, AnswerFile, RequestRefused};
 use crate::link::pair_client::{self, Claim, DialError, Heard, LastWord};
 use crate::link::pair_code::grouped;
@@ -105,8 +107,9 @@ pub enum SetupCommand {
         #[arg(long)]
         config: PathBuf,
     },
-    /// The survey's report on standard input, kept on the setup as its
-    /// stage's latest.
+    /// A report on standard input: the survey's at `pairing`, kept on the
+    /// setup as its stage's latest, or the laying's at `laid`, once Confirm
+    /// stands, kept beside every earlier one.
     Report {
         /// admin-con's config.
         #[arg(long)]
@@ -127,17 +130,20 @@ pub enum SetupCommand {
     },
 }
 
-/// A report's stage as the command takes it: `pairing` alone, the one
-/// stage of `weaver-survey/2`, so version 1's `drives` is a usage error.
+/// A report's stage as the command takes it: `pairing`, the one stage of
+/// `weaver-survey/2`, so version 1's `drives` is a usage error, and `laid`,
+/// the setup script's `weaver-laid/1` report of the laying.
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum StageArg {
     Pairing,
+    Laid,
 }
 
 impl From<StageArg> for Stage {
     fn from(stage: StageArg) -> Stage {
         match stage {
             StageArg::Pairing => Stage::Pairing,
+            StageArg::Laid => Stage::Laid,
         }
     }
 }
@@ -542,13 +548,25 @@ fn answered<O: Write, E: Write>(
             p.outcome(Status::Done, "described", &described)
         }
         Asked::Answer(ToClient::Accepted) => p.outcome(Status::Done, "accepted", &Nothing {}),
-        Asked::Answer(ToClient::Refusal { reason }) => p.outcome(
-            Status::Refused,
-            "refused",
-            &ReasonLine {
-                reason: reason.as_str(),
-            },
-        ),
+        Asked::Answer(ToClient::Refusal { reason }) => {
+            // **A refusal the setup script acts on is said** (Spec 8.3).
+            match reason {
+                Refusal::NotConfirmed => p.reason(
+                    "the setup is not confirmed: the agent is laid once Confirm stands in Weaver Web",
+                ),
+                Refusal::ReportRefused => p.reason(&format!(
+                    "the setup keeps at most {LAID_BOUND} laid reports, its last place for one naming its confirmed tuple laid or admitted, and this report takes no place"
+                )),
+                _ => {}
+            }
+            p.outcome(
+                Status::Refused,
+                "refused",
+                &ReasonLine {
+                    reason: reason.as_str(),
+                },
+            )
+        }
         Asked::Answer(other) => p.ended(
             Status::Fault,
             &format!(

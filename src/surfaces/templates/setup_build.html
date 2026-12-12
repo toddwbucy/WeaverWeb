@@ -6,7 +6,7 @@
     the operator's design of 2026-11-29, grammar item 3). No pane: nothing
     on it is built yet. Where Confirm stands and the box is paired, a line
     links the agent's loop page. -#}
-<p class="lede">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands{% if frame.state == "confirmed" %}, and Confirm stands{% endif %}.</p>
+<p class="lede">The appliance's setup script lays the agent, its account and its folder, from the deployment tuple once Confirm stands{% if frame.state == "confirmed" %}, and Confirm stands{% endif %}.</p>
 {%- if let Some(href) = loop_href %}
 <p class="loop">The agent's loop, the wire file it runs, is on <a href="{{ href }}">its loop page</a>.</p>
 {%- endif %}

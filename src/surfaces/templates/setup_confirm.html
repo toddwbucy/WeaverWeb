@@ -41,7 +41,7 @@
     </tbody>
   </table>
   {%- if let Some(check) = check %}
-  <div id="check"{% if check.running.is_some() %} hx-get="/setup/{{ check.setup_id }}/confirm/check" hx-trigger="every 3s" hx-swap="innerHTML"{% endif %}>{% include "setup_confirm_check.html" %}</div>
+  <div id="check"{% if check.running.is_some() %} hx-get="/setup/{{ check.setup_id }}/confirm/check" hx-trigger="every 3s" hx-swap="innerHTML"{% else if check.awaits_laying() %} hx-get="/setup/{{ check.setup_id }}/confirm/check" hx-trigger="every 15s" hx-swap="innerHTML"{% endif %}>{% include "setup_confirm_check.html" %}</div>
   {%- endif %}
   {%- else if unread.is_empty() %}
   {%- if let Some(t) = transfer %}

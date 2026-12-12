@@ -619,19 +619,28 @@ pub enum SetupAsk {
 /// **A setup report's stage** (Spec 8.3), the command's argument, so the
 /// console reads nothing of the image's format to know it. `weaver-survey/2`
 /// has one, `pairing`; a frame naming version 1's `drives` does not parse.
+/// `laid` is the setup script's report of the laying, `weaver-laid/1`, sent
+/// once Confirm stands and kept beside every earlier one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
     Pairing,
+    Laid,
 }
 
 impl Stage {
     pub fn as_str(&self) -> &'static str {
         match self {
             Stage::Pairing => "pairing",
+            Stage::Laid => "laid",
         }
     }
 }
+
+/// **The most laid reports a setup keeps** (Spec 8.3; migration `0071`):
+/// the next is refused `report_refused`, so a box that reports in a loop
+/// cannot grow the store without limit.
+pub const LAID_BOUND: i32 = 64;
 
 /// **The bound on a setup report** (Spec 8.3), inclusive: admin-con
 /// refuses a larger one before it dials, and the console refuses it
@@ -946,6 +955,12 @@ pub enum Refusal {
     /// **A ticketed pull whose ticket is unknown, ended or another row's**
     /// (Spec 8.3).
     NoTicket,
+    /// **A laid report for a setup not yet confirmed** (Spec 8.3): the
+    /// laying follows Confirm.
+    NotConfirmed,
+    /// **A laid report past the setup's bound**, `LAID_BOUND` kept, or one
+    /// that does not stand where only the last place is left (Spec 8.3).
+    ReportRefused,
 }
 
 impl Refusal {
@@ -968,6 +983,8 @@ impl Refusal {
             Refusal::CacheFault => "cache_fault",
             Refusal::WrongDoor => "wrong_door",
             Refusal::NoTicket => "no_ticket",
+            Refusal::NotConfirmed => "not_confirmed",
+            Refusal::ReportRefused => "report_refused",
         }
     }
 }
@@ -1008,9 +1025,14 @@ pub fn one_report(report: &str) -> bool {
 
 /// **The first frame's reports refused, or not** (Spec 8.2): `no_report`
 /// without a `pairing` stage report, `report_refused` where one is not one
-/// JSON object within its bound or the stage is named twice.
+/// JSON object within its bound, the stage is named twice, or a report is
+/// of a stage other than `pairing`: the laying follows Confirm, so no laid
+/// report crosses with the pairing.
 pub fn reports_refused(reports: &[PairReport]) -> Option<&'static str> {
-    if reports.iter().any(|r| !one_report(&r.report)) {
+    if reports
+        .iter()
+        .any(|r| !one_report(&r.report) || r.stage != Stage::Pairing)
+    {
         return Some(pair_reason::REPORT_REFUSED);
     }
     let named = |stage: Stage| reports.iter().filter(|r| r.stage == stage).count();

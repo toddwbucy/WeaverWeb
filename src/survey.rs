@@ -348,7 +348,7 @@ fn format_of(top: &Members<'_>) -> Result<(), Refused> {
 /// **The tree**: every name an object gives, in order and twice where it is
 /// given twice, and each number as it was written.
 #[derive(Debug)]
-enum Node {
+pub(crate) enum Node {
     Null,
     Bool(bool),
     /// A number written as digits alone, within 2^64 - 1.
@@ -366,7 +366,7 @@ enum Node {
 /// **A member's name as its bytes**: UTF-8, a lone surrogate escape kept as
 /// its WTF-8 bytes, so two names are one name exactly where their UTF-16
 /// code units are (RFC 8259 section 8.3).
-type Name = Vec<u8>;
+pub(crate) type Name = Vec<u8>;
 
 /// Nesting past this many arrays and objects is refused, the bound
 /// `serde_json`'s own parser keeps (its 128th level refused), since the
@@ -378,7 +378,7 @@ const DEPTH_BOUND: usize = 127;
 /// the grammar and hands each value over as its text, so no number is
 /// parsed but by its written form, and a number past any float is a number
 /// like another.
-fn parse(report: &[u8]) -> Result<Node, Refused> {
+pub(crate) fn parse(report: &[u8]) -> Result<Node, Refused> {
     let Ok(text) = std::str::from_utf8(report) else {
         return refused(Cause::Encoding, "the bytes are not UTF-8");
     };
@@ -509,7 +509,7 @@ impl<'de> Deserialize<'de> for Bytes {
 /// the path only where a name is found twice, from the steps that lead
 /// there, so its work is linear in the report: no path is built for a value
 /// the walk passes (the Planner's fix round of 2026-11-26).
-fn name_twice(node: &Node, path: &str) -> Option<String> {
+pub(crate) fn name_twice(node: &Node, path: &str) -> Option<String> {
     let mut steps = Vec::new();
     let name = twice_at(node, &mut steps)?;
     let mut at = path.to_owned();
@@ -566,7 +566,7 @@ fn text(name: &[u8]) -> std::borrow::Cow<'_, str> {
 /// **A value the report chose, as a refusal's detail quotes it**, for the
 /// console's log and never a page (Spec 6.2): between quotes, as `cut`
 /// gives it.
-fn quoted(value: &str) -> String {
+pub(crate) fn quoted(value: &str) -> String {
     format!("\"{}\"", cut(value))
 }
 

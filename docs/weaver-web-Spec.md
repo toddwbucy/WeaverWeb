@@ -5802,24 +5802,23 @@ holds both in the store's CHECK, beside admin's two names, `admin%` holding `adm
 operator's rulings of 2026-11-23 moved the naming to the pairing. The register's own
 grammar (section 2.12) is wider and does not change here. **The agent's own account
 takes the name** (the operator's word of 2026-11-16), named from `weaver-<name>`, and
-**it is laid right after the pairing**, on the operator's words of 2026-11-25: "The
-agent's own account is laid right after the pairing, over admincon, once the name
-returns from Weaver Web." `admin-con pair` answers `paired` with the name (section 8.2),
-and the appliance's setup script then lays the account at the appliance's screen, as
-it lays the disks; Weaver Web asks nothing for it, on the operator's ruling of
-2026-11-26: "Yes. The script creates the agent's account and folders at the screen,
-and the trace directory with them." The connectors' two accounts are not the agent's:
+**it is laid once Confirm stands**, on the operator's approval of 2026-12-12 that the setup script lays the agent once Weaver Web's Confirm stands and reports to Weaver Web after. `admin-con pair` answers `paired` with the name
+(section 8.2), and once Confirm stands the appliance's setup script reads the laying
+with `setup describe` and lays the agent at the appliance's screen, as it lays the
+disks, then reports the laying (`setup report --stage laid`, section 8.3); Weaver Web
+asks nothing for it. The script makes the account and the folders at the screen, and the
+trace directory with them, on the operator's ruling of 2026-11-26. The connectors' two accounts are not the agent's:
 "The admincon and gatecon accounts are in the template, made on the development side.
 Their names never change. The script does not make them." **With the account the
-script lays the agent's folder of per-agent files**, laid once the name is known, on
-the operator's words of the same day. It holds the loop's directory and gatecon's
+script lays the agent's folder of per-agent files**, on the operator's words of
+2026-11-25. It holds the loop's directory and gatecon's
 destinations file; root owns both, and the agent's group reads them. The file is the
 operator's, by his words of 2026-11-26: "Each install puts the digest of gatecon's
 destinations file in the trace." That it sits in this folder is the Planner's reading of
 his words of 2026-11-25, and his to change. gate-con's config and its key file are not in that
 folder's sentence: they are laid by section 8's trust rule, root's and gate-con's group's. The
-folder's location is the appliance's, and no document here names it. What the box lays from the tuple once
-Confirm stands is the rest of the agent (below). On the state drive each agent has a directory of its own under the state mount,
+folder's location is the appliance's, and no document here names it. The rest of the agent is laid with them,
+from the tuple (below). On the state drive each agent has a directory of its own under the state mount,
 named for it, which holds the agent's folder and its home side by side.
 
 **Every pane carries its backing and its status**, healthy states included: its backing
@@ -5881,13 +5880,13 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 
 | page | live | held, and on what |
 | --- | --- | --- |
-| New agent | in order: "New agent"; "This page pairs an appliance with Weaver Web and names its agent."; the trusted network; **What an agent needs**: an agent runs in a VM made from the appliance, this version covering VMs only, one agent per VM the recommendation; the operator's part, "The operator holds the hypervisor, the cards, the disks and the network between VMs." (the operator's words of 2026-11-23); the two disks, on the operator's rulings of 2026-11-23, 2026-11-24 and 2026-11-25: the appliance comes with neither, "It comes with itself.", the operator adds both in the hypervisor, sized to their need, a models disk at least 10 GB larger than the model and a state disk of at least 10 GiB, the margin guidance and never judged; the setup script lists the drives, the operator picks each, its mount path preset to the default and another typed if the operator chooses, and a disk holding data kept or erased at the script's ask; the note, "GB10 Spark-class devices are hardware we want to deploy to and do not have yet."; **At the appliance**, five steps: start it with its two disks and sign in at its console as its starting user, its first password changed at the first login, neither named until the operator rules (`STARTING_USER`, `FIRST_PASSWORD`); run the command (`SETUP_COMMAND`, the script's name at the WeaverAgent seat's head and written in one place); the script prepares the disks, marks the cards and asks for Weaver Web's address on the management plane; step 4, that address, `link_address` else `link_listen` and never the data door's, with "Both planes share one door." where one door serves both (section 8); the script asks the appliance's name and dials, and the console shows the fingerprint and the code; the loopback and unspecified warnings of the Pair page on that address, the setup being a virtual machine; **Weaver Web's fingerprint** in four rows of four groups and the comparison's box; **Appliances awaiting final initialization**, each by the name typed in its setup script, its peer address and its wait, a choice by its handle, a loopback peer warned, "No appliance is waiting." with none, and "Refresh the list", a plain link to `/pair` with no polling; **Name the agent**, its field bounded by the start page's rule with the number from `NAME_MOST` stated, the code's field and Finalize the pairing, a button only once an appliance is listed, its footer saying that once paired the appliance's setup script lays the agent's account and its folder under that name. The last three panes are one form, its choice, comparison's box, name and code each `required`. After the form, **Setups not yet paired**, drawn only where an open setup's box is not paired, each such setup by its name with a link to its own Pair page, the one way to pair a setup begun before New agent; it releases and deletes nothing (the Planner's decision of 2026-11-26 on the review of pull request 214, the operator's to overrule). It names no CPU requirement and offers no host install and no replacement | the appliances, their form and the fingerprint, where the console's build serves no enrollment: the enrollment |
-| Pair | for a setup begun the old way and not yet paired, as built, reached from New agent's list of setups not yet paired: what to do at the appliance: log in at its console, where the setup prompt at the first console login starts the appliance's setup script, which ends in pairing, give the script Weaver Web's address and port, and compare the fingerprint row by row before entering the code, naming no command until the script is merged; the checkbox, virtual machine or host, starting checked; the console's link address and port (`link_address`, else `link_listen`), which the box's setup asks for, and that the box must reach them; the warning where that address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, `0.0.0.0` or `::`, for a host and a virtual machine alike, since a listener binds it for every interface and it names no machine to dial (RFC 1122 admits `0.0.0.0` as a source alone, and RFC 4291 refuses `::` as a destination); the waiting boxes, each by the name it claims, its peer address and its wait, the console's fingerprint in four rows of four groups, the fingerprint's confirmation and the code's field, where the console's build serves the enrollment (section 8.2); once the box is paired, the paired line, saying the appliance's setup script now lays the agent's account and its folder under its name, then finishes the box's side; the survey's report at the `pairing` stage in a pane that holds no form, read or refused by section 8.3's reader and shown as below, saying before it arrives that none has and that the appliance's setup script sends it; at the page's end the directories as mounted, from the report, with the judgments below, read only, nothing to set; and the way on to the Models page; before the box is paired, neither pane | nothing on the console's side; a box that dials: the appliance's setup script |
+| New agent | in order: "New agent"; "This page pairs an appliance with Weaver Web and names its agent."; the trusted network; **What an agent needs**: an agent runs in a VM made from the appliance, this version covering VMs only, one agent per VM the recommendation; the operator's part, "The operator holds the hypervisor, the cards, the disks and the network between VMs." (the operator's words of 2026-11-23); the two disks, on the operator's rulings of 2026-11-23, 2026-11-24 and 2026-11-25: the appliance comes with neither, "It comes with itself.", the operator adds both in the hypervisor, sized to their need, a models disk at least 10 GB larger than the model and a state disk of at least 10 GiB, the margin guidance and never judged; the setup script lists the drives, the operator picks each, its mount path preset to the default and another typed if the operator chooses, and a disk holding data kept or erased at the script's ask; the note, "GB10 Spark-class devices are hardware we want to deploy to and do not have yet."; **At the appliance**, five steps: start it with its two disks and sign in at its console as its starting user, its first password changed at the first login, neither named until the operator rules (`STARTING_USER`, `FIRST_PASSWORD`); run the command (`SETUP_COMMAND`, the script's name at the WeaverAgent seat's head and written in one place); the script prepares the disks, marks the cards and asks for Weaver Web's address on the management plane; step 4, that address, `link_address` else `link_listen` and never the data door's, with "Both planes share one door." where one door serves both (section 8); the script asks the appliance's name and dials, and the console shows the fingerprint and the code; the loopback and unspecified warnings of the Pair page on that address, the setup being a virtual machine; **Weaver Web's fingerprint** in four rows of four groups and the comparison's box; **Appliances awaiting final initialization**, each by the name typed in its setup script, its peer address and its wait, a choice by its handle, a loopback peer warned, "No appliance is waiting." with none, and "Refresh the list", a plain link to `/pair` with no polling; **Name the agent**, its field bounded by the start page's rule with the number from `NAME_MOST` stated, the code's field and Finalize the pairing, a button only once an appliance is listed, its footer saying that once Confirm stands the appliance's setup script lays the agent, its account and its folder, under that name. The last three panes are one form, its choice, comparison's box, name and code each `required`. After the form, **Setups not yet paired**, drawn only where an open setup's box is not paired, each such setup by its name with a link to its own Pair page, the one way to pair a setup begun before New agent; it releases and deletes nothing (the Planner's decision of 2026-11-26 on the review of pull request 214, the operator's to overrule). It names no CPU requirement and offers no host install and no replacement | the appliances, their form and the fingerprint, where the console's build serves no enrollment: the enrollment |
+| Pair | for a setup begun the old way and not yet paired, as built, reached from New agent's list of setups not yet paired: what to do at the appliance: log in at its console, where the setup prompt at the first console login starts the appliance's setup script, which ends in pairing, give the script Weaver Web's address and port, and compare the fingerprint row by row before entering the code, naming no command until the script is merged; the checkbox, virtual machine or host, starting checked; the console's link address and port (`link_address`, else `link_listen`), which the box's setup asks for, and that the box must reach them; the warning where that address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, `0.0.0.0` or `::`, for a host and a virtual machine alike, since a listener binds it for every interface and it names no machine to dial (RFC 1122 admits `0.0.0.0` as a source alone, and RFC 4291 refuses `::` as a destination); the waiting boxes, each by the name it claims, its peer address and its wait, the console's fingerprint in four rows of four groups, the fingerprint's confirmation and the code's field, where the console's build serves the enrollment (section 8.2); once the box is paired, the paired line, saying the appliance's setup script now finishes the box's side and lays the agent under its name once Confirm stands; the survey's report at the `pairing` stage in a pane that holds no form, read or refused by section 8.3's reader and shown as below, saying before it arrives that none has and that the appliance's setup script sends it; at the page's end the directories as mounted, from the report, with the judgments below, read only, nothing to set; and the way on to the Models page; before the box is paired, neither pane | nothing on the console's side; a box that dials: the appliance's setup script |
 | Models | the repository and its branch, where a tag or a 40-hex commit is taken too, resolved to a commit; each choice by name, a `<details>` opening on a click to its parts, each by name and size, and its header's facts, read when it first opens; a gated repository with its accept link and a check again; the decoder's pick, which asks a pull (section 2.15) and lands on Adapter; the decoder's pane; the downloads' progress and record; the base's identity, computed from the cache; the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it; the roster beyond one decoder and its one adapter drawn and marked unbuilt | nothing on the console's side; the picks' files moved to the appliance by `admin-con setup pull` (section 8.3), what runs it on an appliance being an ask upstream (`toddwbucy/WeaverTools#39`) |
 | Adapter | the step right after Models, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to Placement; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
 | Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
 | Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row; once asked, the transfer's file rows with each file's bar and result | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted, and writes the tuple only once the transfer puts every file on the models disk (section 8.3) |
-| Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5), and, where Confirm stands and the setup is paired, linking the agent's loop page (section 6.3) for a person holding a role on the agent | the board and the prompt tuple panel, held by the rulings |
+| Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent, its account and its folder, from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5), and, where Confirm stands and the setup is paired, linking the agent's loop page (section 6.3) for a person holding a role on the agent | the board and the prompt tuple panel, held by the rulings |
 
 **In the Pair page's visible text the server is "Weaver Web", and "console" is the
 appliance's alone** (the Planner's ruling of 2026-11-24 on the review): the appliance's
@@ -6298,7 +6297,43 @@ declared and that a new setup confirms the agent with its precision.
 check of section 7.6). The check reads the agent's declaration on the box, which the box
 lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once the setup
 is confirmed, Confirm's pane draws the Check the model step in its own place, so no
-separate link is clicked to reach it, and the step leads to the Loop page:
+separate link is clicked to reach it, and the step leads to the Loop page.
+
+**The laying comes first in that pane** (act 2, the laid stage, 2026-12-12; the operator's
+approval of 2026-12-12 that the setup script lays the agent once Confirm stands and
+reports to Weaver Web after). A **Laid** step stands above Check the model, drawn from
+the setup's laid reports (section 8.3), each read by `weaver-laid/1`'s reader on display:
+
+- **waiting**, where no report has arrived: the setup script lays the agent from this
+  tuple and reports the laying here; the pane re-fetches its fragment every 15 seconds
+  and stops once a report names the tuple laid or admitted;
+- **laid**, where the report that stands for the tuple's laying is `laid`: the folder and
+  when it was reported;
+- **admitted**, a warning, where that report is `admitted`: create-agent.sh's exit, that
+  the agent stands and needs no take-down, and its lines, which say what to finish by
+  hand;
+- **not laid**, where reports arrived and none stands: to run the appliance's setup
+  script again, which asks for the laying again, a laid report then taking the refused
+  one's place;
+
+and below it every report kept, the latest first, each with when it arrived, its outcome
+or, where the reader refused it, "unread" with the cause's number and words (never the
+detail, which goes to the log), its tuple, marked as another tuple's where it is not the
+confirmed one, its exit, its folder and its lines, escaped, or "no reason was given"
+where it holds none. **What stands for the tuple's laying** is the latest `laid` or
+`admitted` report naming it, in arrival order; a later `refused` one is shown beside it
+and never in its place, and a report of another tuple or an unread one stands for
+nothing (`weaver-laid/1` section 3). **Check the model waits on it**: its form is not
+offered, and a post is refused 409 before any ask, until a `laid` or `admitted` report
+names the confirmed tuple, since the check reads the declaration the laying writes (the
+Planner's grade of 2026-12-12). **A setup paired before migration `0071` was laid at the
+pairing**, by a setup script that sends no laid report, so its tuple never waits on one,
+whether it was confirmed before the migration or after it: the migration names its own
+time, and a tuple's `laid_follows` is false where its setup's pairing came before it. Its
+pane draws the Laid step only where a report arrived, says the agent was laid at the
+pairing and that the reports hold nothing, and never says "not laid". A superseded setup's
+pane says the same of its reports, since the later setup holds the laying, and never says
+it waits.
 
 1. **One post asks the check** as the person's own `check-model` verb, through the held ask a
    person's verb takes (section 2.13): admitted, the session and the grants checked under
@@ -12442,7 +12477,8 @@ listener admits it under every rule of a plane connection whose credential is li
 (section 8), with one difference: it serves the setup asks alone, opens no trace door,
 asks no `show` and counts for nothing in presence. **One live connection per credential
 holds**, so while admin-con's service holds its connection a setup ask is refused
-`already_connected` (4), **with two exceptions, the ticketed pull and the describe**.
+`already_connected` (4), **with three exceptions, the ticketed pull, the describe and
+the laid report**.
 A connection presenting a live ticket of a transfer is admitted beside the live admin
 connection, serves one file and counts for nothing in presence (below; the operator's
 ruling of 2026-11-29). **A describe is admitted beside the live admin connection too**
@@ -12452,9 +12488,12 @@ carry Confirm's transfer, and stopping that service to ask would end the transfe
 describe claims nothing, so it never displaces admin-con's connection nor refuses its
 reconnection, and counts for nothing in presence; the store's answer still checks that the
 asking credential is live. **One describe per row is answered at a time**, and a second
-one while the first is answered is refused `busy` (4), a setback the script retries. A
-report and a pull without a ticket keep the rule and are refused beside the live
-connection. The appliance's setup script enables the connectors' services at
+one while the first is answered is refused `busy` (4), a setback the script retries.
+**A laid report is admitted beside it too** (the Planner's grade of 2026-12-12), since
+the setup script sends it once Confirm stands, while admin-con's service holds its
+connection: it claims nothing, counts for nothing in presence, and one per row is
+answered at a time, a second refused `busy`. A pairing report and a pull without a
+ticket keep the rule and are refused beside the live connection. The appliance's setup script enables the connectors' services at
 the setup's end, and stops admin-con's service before a rerun and starts it after. A
 loaded agent keeps running while admin-con is stopped, since admin-con is a conduit
 (section 2.14). The setup an ask serves is the one the row's pairing linked (section
@@ -12466,7 +12505,7 @@ its own bound, and the deadline is made no later than the frame arrives. The box
 an ask up 30 seconds from its dial and keeps 10 of them for its dial and its read of
 the answer (`SETUP_ANSWER_SECS`, `SETUP_ANSWER_MARGIN_SECS`, `ASK_SECS`). An ask not
 answered by then, or whose lookup fails, is refused `store_unavailable` and lets the
-credential's claim go, or a describe its row's place, so the box hears the refusal within
+credential's claim go, or a describe or a laid report its row's place, so the box hears the refusal within
 its own bound and its next ask meets no `already_connected` or `busy`.
 Its lines and exit statuses are section 8.2's.
 **The hello naming the setup purpose is the `setup` frame**,
@@ -12509,20 +12548,40 @@ makes three asks:
     key goes down (the Planner's brief of 2026-11-28, part 5). The member stands, each
     entry's shape a key and its fingerprint in OpenSSH's SHA256 form, so a reader
     written to it still reads the answer
-- **`admin-con setup report --stage pairing`.** In: the survey's report on standard
-  input, the setup script having run the survey locally. The script's first report
-  crosses with the pairing (section 8.2); this command sends a report run again after
-  it, which replaces the row. `--stage` takes `pairing` alone, the one stage of
-  `weaver-survey/2`, and version 1's `drives` is `usage` (2) before any dial, as is the
-  removed `pair --drives-report`. Out: `accepted` (0),
-  or `refused` (4) with a reason such as `too_large`. A report past 64 KiB is refused
-  `too_large` by admin-con before any dial, and by the listener again for a client that
-  skips that check, and an input that is not one JSON object is `usage` (2). **The stage
-  is the command's argument**, so the console reads nothing of the image's format: admin-con checks that
-  its input is one JSON object within 64 KiB and parses nothing more, and the console
-  keeps it verbatim on the setup, the latest, with the time it arrived. A
-  report for a confirmed setup is refused `setup_closed`, since a confirmed setup never
-  changes (section 6.2).
+- **`admin-con setup report --stage pairing|laid`.** In: a report on standard input,
+  one JSON object within 64 KiB. `--stage` takes `pairing` and `laid`, and version 1's
+  `drives` is `usage` (2) before any dial, as is the removed `pair --drives-report`.
+  Out: `accepted` (0), or `refused` (4) with a reason such as `too_large`. A report past
+  64 KiB is refused `too_large` by admin-con before any dial, and by the listener again
+  for a client that skips that check, and an input that is not one JSON object is
+  `usage` (2). **The stage is the command's argument**, so the console reads nothing of
+  the image's format: admin-con checks that its input is one JSON object within 64 KiB
+  and parses nothing more, and the console keeps it verbatim on the setup with the time
+  it arrived.
+  - **At `pairing`**, the survey's report, the setup script having run the survey
+    locally. The script's first report crosses with the pairing (section 8.2); this
+    command sends a report run again after it, which replaces the row, the setup
+    keeping the latest. A report for a confirmed setup is refused `setup_closed`, since
+    a confirmed setup never changes (section 6.2).
+  - **At `laid`**, the setup script's report of the laying, `weaver-laid/1` (below),
+    sent once Confirm stands and the script has tried to lay the agent from the
+    confirmed tuple. It is the other way round: it lands only on a confirmed setup,
+    and one for an open setup is refused `not_confirmed` (4), with the reason line
+    that the agent is laid once Confirm stands, since the laying follows Confirm.
+    **Every laid report is kept**, in the order it arrived and never replacing an
+    earlier one, as the format's section 3 asks of a reader (migration `0071`, a table
+    of its own, append-only), at most 64 for each setup: the 65th is refused
+    `report_refused` (4) before anything is written, with a reason line naming the
+    bound, so a box that reports in a loop cannot grow the store without limit (this
+    act's election, which the Planner accepted on 2026-12-12). **The 64th place is
+    kept for a report that names the confirmed tuple laid or admitted**, so 63
+    refusals never leave a setup that cannot be laid; any other report at 63 kept is
+    refused `report_refused`. **A retry is kept once**: a report of the same bytes as
+    the setup's latest is answered `accepted` and takes no place, since it is the box
+    sending again after an answer it did not hear. A laid report never
+    crosses with the pairing: the pairing's first frame refuses a report at any stage
+    but `pairing` as `report_refused` (section 8.2). A console that predates the stage
+    answers a frame naming it `malformed`, since the frame does not parse.
 - **`admin-con setup pull --config <file> --into <dir>`**, on the operator's rulings of
   2026-11-18 (the model to the appliance): admin-con is the puller, under the same
   account and config as `describe` and `report`, over the setup connection as built,
@@ -12552,7 +12611,16 @@ layout of the console's cache (section 2.15). The mount is the box's, so no moun
 the answer, and the setup script joins its own mount to each path and passes it to
 `setup pull` as `--into`. Where `models` is absent the script says the model is picked
 in Weaver Web first, and where `laying` is
-absent it says the setup waits on Confirm and asks again. A laying with no `adapter` is
+absent it says the setup waits on Confirm and asks again. **Before Confirm, describe
+answers `described` with no `laying`** (0), and is refused `busy` only while another
+describe of the row is answered; nothing else it answers before Confirm differs from
+after (the Planner's grade of 2026-12-12, for `toddwbucy/WeaverAgent#780`, whose walk
+waits on `busy` until this act says so). **Once Confirm stands, every describe offers
+`laying`**, whatever laid reports the setup holds: after a refused laid report the
+setup script's next run asks describe again and may send a laid report, which
+`weaver-laid/1` lets take the refused one's place (the Planner's note of 2026-12-12),
+and after a laid one the script's later runs ask nothing, so withdrawing it would buy
+nothing. A laying with no `adapter` is
 a base-only load, and the script's passing none of the agent-creation tool's adapter
 options there is the image's, a sentence in `toddwbucy/WeaverTools#39`. A rerun asks
 again. **The survey's format is the image's**,
@@ -12561,9 +12629,22 @@ since its survey script produces it: `weaver-survey/2`, stated in the suite repo
 `toddwbucy/WeaverTools` at `1415dea092d53f5bee2cb85bbd704fbb63e4f057`, the document's
 sha256 `a4d45bd3e4c7080c00e6721fe0899ab11d0c65f09ffa9720d202c8912f3abefe`. Version 1,
 merged by `toddwbucy/WeaverTools#37`, is refused by its version's name (that document's
-section 7). **What follows the laying**, whether the agent starts at once, at boot or at
-the console's Start, is section 10's, in a cell that cites the operator's answers of
-2026-11-16 on `toddwbucy/WeaverAgent#579` and names the four passages that bear on it.
+section 7). **The laid report's format is the image's too**, since its setup script
+produces it: `weaver-laid/1`, stated in the suite repository's
+`docs/profiles/weaver-laid-format.md`, as merged on its `main` at
+`4cf760bffc3c113303b7523bccbd096d8cf3d903` (`toddwbucy/WeaverTools#63`), the document's
+sha256 `e53d801416f59bb32ebbe22d07fd76c969c02bf85e6e1244ddb66b089cffc2ef`. Its reader
+(`src/laid_report.rs`) reads a report whole or not at all, by every cause of the
+format's section 3: a `laid` with an exit other than 0, an `admitted` with an exit of 0
+or null, an `agent_directory` of null beside an exit that is not, and an `exit` written
+other than as digits are refused, while an `admitted` report naming no step left reads,
+since a signal can stop the run before its exit trap. A member it does not know is kept
+and ignored. It runs on display alone, so a refused report is kept and shown with its
+cause, and a report the reader refuses is logged once at its arrival, as a survey's is.
+**What follows the laying** is that the setup script starts admin-con's link again and
+loads nothing: Weaver Web installs the loop, seeds the prompt and loads, each through
+admin-con (`toddwbucy/WeaverAgent#780`, a draft at
+`18970e628341a3cb8b4981e6adbe20afe46ab2fd`, cited by its head until it merges).
 
 **What `pull` serves.** Only a blob that a pick of the setup the asking row's pairing
 linked names, from a pull row `verified`. The box names the blob's identity, and the
@@ -12933,9 +13014,8 @@ with at least 10 GiB free and the models directory be readable, and asks no sepa
 disk. On the addendum to the operator's rulings of 2026-11-16 (setup pages) the agent is
 a real account on the box, its home on the state drive. **The agent's own account takes
 its name**, on the operator's word of 2026-11-16, named from `weaver-<name>`, and the
-appliance's setup script lays it right after the pairing, once the name returns, with
-the agent's folder of per-agent files, on the operator's words of 2026-11-25 and his
-ruling of 2026-11-26; the connectors' two accounts are the image's (section 6.2). On the state drive each agent has a directory of its own under the state
+appliance's setup script lays it once Confirm stands, with the agent's folder of
+per-agent files and the rest of the agent (the operator's approval of 2026-12-12 that the setup script lays the agent once Weaver Web's Confirm stands and reports to Weaver Web after; section 6.2); the connectors' two accounts are the image's (section 6.2). On the state drive each agent has a directory of its own under the state
 mount, named for it, which holds the agent's folder and its home side by side, and a
 host lays the same under its state directory. **The trace is never written to the
 agent's state or anywhere the agent can reach**, on the operator's word of 2026-11-17:
@@ -13360,7 +13440,7 @@ a local address, through the same seam that sets the API's base.
 | a row's box changes only through the replace-box write, and the row keeps the box it held | perturbation in `src/enrollment_tests.rs` and in the schema (migration `0030`): a `replace box` keeps the row's identity, sets its box and its new credentials, and keeps the old box in `agent_box`, and an update moving a row's box outside that write is refused. Write the new box without the history's row, and the schema refuses the write; drop the schema's trigger too, and the old box leaves the record |
 | `setup describe` answers `replacement` true after a replace-box write alone | perturbation in `src/enrollment_tests.rs`, against the real listener with the box's own commands: `setup describe` answers `replacement` `false` after a `pair` and `true` after a `replace box`, under the replacement's credential, and the replaced box's credential is refused. Answer false after a replacement, and the test fails. `describe`'s other members, the picks, the need and the laying once Confirm stands, are shown in `src/setup_place_tests.rs`. The drive setup reads no `replacement` (the operator's ruling of 2026-11-24); its keep, erase and format are the appliance's script's and tested there (`weaver-web-PRD` section 8) |
 | `setup describe` sends `ssh_keys` always empty, a key row held in the table or not | perturbation in `src/setup_place_tests.rs`, `setup_describe_answers_the_picks_their_need_and_the_laying_once_confirmed`: a key row inserted into the table the retired SSH keys page wrote is never answered; read the table's keys into the member again, and the held row is answered |
-| a setup ask is refused while its credential's connection stands, but a describe, and counts for nothing in presence | perturbation in `src/enrollment_tests.rs`, `a_setup_ask_beside_a_standing_connection_is_refused_but_a_describe_and_counts_for_nothing`, against the real listener with the box's own commands: two setup asks in turn are each answered and leave the row's admin plane unconnected, with no link time, not present and still labelled setup running; beside a standing admin connection, `setup describe` is answered and the connection stands, and `setup report` and a pull are refused `already_connected` and no report lands. Admit the ask without the live connection's check, and the report and the pull beside it are answered; take the describe through the claim again, and the describe beside it is refused `already_connected` (measured 2026-12-12); write the plane's link state at a setup ask, and the row reads the admin plane connected |
+| a setup ask is refused while its credential's connection stands, but a describe and a laid report, and counts for nothing in presence | perturbation in `src/enrollment_tests.rs`, `a_setup_ask_beside_a_standing_connection_is_refused_but_a_describe_and_counts_for_nothing`, against the real listener with the box's own commands: two setup asks in turn are each answered and leave the row's admin plane unconnected, with no link time, not present and still labelled setup running; beside a standing admin connection, `setup describe` is answered and the connection stands, and `setup report` and a pull are refused `already_connected` and no report lands. Admit the ask without the live connection's check, and the report and the pull beside it are answered; take the describe through the claim again, and the describe beside it is refused `already_connected` (measured 2026-12-12); write the plane's link state at a setup ask, and the row reads the admin plane connected |
 | a describe is one per row at a time and never holds admin-con off (section 8.3) | perturbation in `src/enrollment_tests.rs`, `a_describe_is_one_per_row_and_never_holds_admin_con_off`: a describe held at the store beside the standing admin connection makes the next describe of the row `busy`, answered `store_unavailable` at its bound it gives its place back, and with no connection standing admin-con's connection beside a held describe is admitted at once. Never give the place back, and the describe after the held one is `busy`; refuse admin-con's admission while a describe of the row is answered, and its connection beside the held describe is refused `already_connected` (measured 2026-12-12) |
 | a setup ask not answered within the silence bound or 20 seconds of its connection's accept, whichever is shorter, its lookup and admission included, is refused `store_unavailable` within the box's own bound and lets its claim go, and a lookup that fails is refused `store_unavailable` | perturbation in `src/enrollment_tests.rs`, against the real listener with the box's own commands. `a_setup_ask_the_store_holds_past_the_bound_is_refused_and_lets_its_claim_go`: a report held behind the setup's row, locked by another transaction, and a describe whose store call stalls are each refused `store_unavailable` within the box's own bound, the held report has landed nothing once the hold goes, and the next ask is answered. Await the report with no bound, and the box reads `unknown`. Await the describe with no bound, and it reads `fault`. Land the report outside its transaction before its checks, and the held report lands once the hold goes. `a_setup_ask_whose_admission_waits_is_refused_within_the_boxs_bound`: a describe whose admission waits on the agent's row, held by another transaction, is refused `store_unavailable` within a box's bound under the silence bound, and the next ask is answered. Run the admission outside the deadline, or bound the ask by the silence bound alone, and the box gives up first, reading `fault`. `a_setup_ask_whose_lookup_waits_is_refused_within_the_boxs_bound`: a describe whose lookup waits for a connection, the store's pool held past the box's bound, is refused `store_unavailable` within it, and the next ask is answered. Make the deadline after the lookup, the lookup unbounded, or run the lookup outside the deadline, and the box gives up first. `a_setup_ask_whose_lookup_and_admission_wait_is_refused_within_the_boxs_bound`: a lookup that waits 0.8 s, then an admission that waits on the agent's row, are refused at the deadline from the accept, within a box's bound of 1.4 s. Make the admission's deadline after the lookup, and the box gives up first. `a_setup_ask_whose_lookup_fails_is_refused_store_unavailable`: a lookup failed by the test's lever is refused `store_unavailable`, and the next ask is answered. End the connection with no refusal, and the box reads `fault` (each measured) |
 | the setup keeps one report, verbatim, a second run's replacing the row | perturbation in `src/enrollment_tests.rs`, `the_setup_keeps_its_one_report_verbatim_a_second_run_replacing_it`: a report and a second run's leave the second alone, byte for byte; one past the bound is refused on the box and at the listener, the kept report unchanged. Insert a row per report, and the first stands beside the second |
@@ -13526,6 +13606,9 @@ a local address, through the same seam that sets the API's base.
 | the declaration runs in the order of the work: Models picks the decoder and its pick lands on Adapter, which picks an adapter or none; a header offers the pick for its page's role alone; a repository's choices are listed by name, each a `<details>` whose header is read when it opens; the downloads show each file's bytes done of its size, a whole percentage and a bar, and the same in all, re-fetched every 3 s until nothing on them can move, the counts summed saturating, an identity unread 30 minutes after its download stopping the poll with the word to reload; a failed header offers to read again | perturbation in `src/setup_models_tests.rs`, `the_adapters_step_follows_the_models_and_the_downloads_show_their_progress`: land the decoder's pick on Models again, and the location fails; offer a header's pick whatever page asked, and the model's header offers it on Adapter; draw both roles on both pages, and Models holds the adapter's pane; load each header on the page's load, and the trigger fails; drop a file's row or the row in all, and each is missing; and in `src/surfaces/setup/models.rs`, `a_downloads_progress_is_bytes_a_whole_percentage_and_a_bar`: round the percentage up, or leave the bytes done uncapped at the size, and the test fails; `byte_counts_sum_saturating`: sum with `Iterator::sum`, and the test build panics; and in `src/setup_models_tests.rs`, `the_downloads_poll_stops_once_nothing_on_it_can_move`: answer 200 always, and the fragment of no pull fails; answer 286 once no pull runs whatever the identity, and the owed case fails; drop the 30 minutes' bound, and the stalled case answers 200; put `once` back on the header's trigger, and it fails; `the_header_is_read_by_range_and_one_past_the_bound_is_not_read`: leave the way to read again off a failed read, and the long header's fragment has none; offer it on every read, and the split header's has one (each measured 2026-11-28) |
 | the devices are a non-empty set of the survey's cards, by ordinal | perturbation in `src/setup_place_tests.rs` with a survey supplied through the box seam, `the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal` and `the_devices_and_the_fit_are_held_until_the_survey_reports`: drop the empty set's refusal, or the check against the survey's ordinals, and the refused post lands; take a device before the survey reports, and the held field keeps one (each measured) |
 | a report is read only as `weaver-survey/2` that passes every refusal of the format's section 3, and no member of a refused one is read; a version 1 report is refused under cause 4 by its version's name | perturbation in `src/survey_tests.rs`, one test per cause of the format's section 3, `refusal_1_bytes_that_are_not_one_json_object_in_utf_8` to `refusal_12_a_planes_address_its_prefix_or_planes`, each case asserting its cause, beside `the_worked_example_reads_whole` on the format's example carried byte for byte (`tests/fixtures/weaver-survey-2-worked-example.json`, its sha256 checked first), `the_image_proofs_shape_reads`, `each_bound_reads_at_it_and_refuses_one_past_it`, `a_string_without_a_pattern_may_be_empty_and_one_with_a_pattern_may_not` and `an_ipv6_address_reads_in_rfc_5952s_spelling_alone`. Measured 2026-11-25, each failing its test: take a leap second; compare card addresses by their bytes; skip the place's grammar; judge one place inside another by its bytes; parse an address without writing it again; drop the refused kinds; drop the `separate` check; bound an IPv4 prefix length at 128; drop the earlier version's name from the detail. Measured 2026-11-26, each failing `refusal_12_...` on the cases the fix round added (the `separate` pairs at `/24` across `.128`, at `/32`, `/127` and `/128`, and the addresses just outside each refused kind): an IPv4 mask one bit too long; an IPv6 network answering "inside" whatever its addresses; IPv6's link-local widened to `fe00::/8` or to `fe80::/9`, neither of which failed a test before. A name given twice is found by a walk that builds the path only where it finds one (`a_long_name_over_a_long_array_reads_and_the_path_is_built_once`), its time linear in the report, measured 2026-11-26 at three sizes each twice the last |
+| a laid report is read only as `weaver-laid/1` that passes every refusal of the format's section 3, and no member of a refused one is read; an `admitted` report naming no step left reads, an `agent_directory` of null beside an exit is refused; what stands for a tuple's laying is the latest `laid` or `admitted` report naming it, a later `refused` one never in its place | perturbations in `src/laid_report_tests.rs`: `every_cause_of_section_3_refuses_the_report`, read `exit` as any number, and an exit of -1 reads; drop the null directory's rule, and a run's report naming no folder reads (both measured 2026-12-12); `the_latest_laid_or_admitted_report_of_the_tuple_stands`, let a `refused` report stand, and the later refusal takes the laying's place (measured 2026-12-12); `the_formats_worked_examples_read` reads the format's four examples |
+| a laid report lands only on a confirmed setup, beside the live admin connection, each one kept in arrival order to 64, the 64th place only for a report that stands, the next refused `report_refused`, a retry of the latest kept once; the table is append-only and refuses a report of an open setup; no laid report crosses with the pairing | perturbations in `src/enrollment_tests.rs`, `a_laid_report_lands_beside_the_live_link_once_confirmed_and_each_is_kept`, against the real listener with the box's own `setup report --stage laid`: take the laid report through the claim, and the one beside the standing connection is refused `already_connected`; drop the store's `not_confirmed`, and the report on an open setup is refused `store_unavailable`, the table's trigger refusing it behind the store; drop the store's bound, and the 65th is refused `store_unavailable`, the table's CHECK refusing it (each measured 2026-12-12); in `src/link/pairing_tests.rs`, `a_report_that_is_not_one_object_within_64_kib_is_refused`, take a report at any stage, and a first frame with a laid report alone is refused `no_report` rather than `report_refused` (measured 2026-12-12) |
+| once Confirm stands describe offers the laying whatever laid reports are kept, and Check the model waits on a `laid` or `admitted` report naming the confirmed tuple, its post refused 409 before any ask; a tuple of a setup paired before migration `0071` is never waited on, confirmed before it or after | perturbations in `src/enrollment_tests.rs`, `after_a_refused_laid_report_describe_offers_the_laying_and_a_later_laid_one_stands`, end to end: withdraw the laying from describe once a refused report is kept, and the box reads no laying; let any report of the tuple stand, and the check is offered after the refused one; keep no last place, and the 64th, refused, is `accepted`; in `src/confirm_check_tests.rs`, `a_setup_paired_before_the_laid_stage_is_never_held_on_a_laying`: set `laid_follows` true for every new tuple, and the tuple of a setup paired before the stage reads it true (each measured 2026-12-12) |
 | a member the reader does not know is kept and ignored, at any depth, whatever its value | perturbation in `src/survey_tests.rs`, `a_member_the_reader_does_not_know_is_kept_and_ignored_at_any_depth`: refuse a top-level member the reader does not know, and the report carrying one at the top, in `cpu`, in a card and in a drive is refused (measured); `an_unknown_member_with_a_number_past_any_float_is_ignored`: read a number by its value, and an unknown member written `1e400` refuses the report (measured); `an_unknown_member_with_a_lone_surrogate_is_ignored_and_names_compare_by_code_units`: decode a string to UTF-8, and an unknown member holding `"\ud800"` refuses the report; compare names by their text, and two lone surrogates read as one name given twice (each measured) |
 | nesting past 127 arrays and objects is refused under cause 1 | perturbation in `src/survey_tests.rs`, `nesting_is_read_to_the_parsers_own_bound_and_refused_past_it`: double the bound, and 128 levels read (measured) |
 | a refusal's detail quotes a value the report chose cut to 64 bytes and escaped as the box's printer escapes | perturbation in `src/survey_tests.rs`, `a_refusals_detail_quotes_a_value_cut_to_its_bound` and `a_refusals_detail_escapes_a_control_or_non_ascii_byte`: drop the bound, and a 1000-byte `format` is quoted whole; drop the escaping, or quote the `format` or a name given twice in Rust's debug form, and ESC or a non-ASCII byte reaches the detail (each measured) |
@@ -14449,14 +14532,17 @@ a `web-` assertion beside `weaver-admin`'s.
   trace's destination against the record, section 6.1's destination field, section 8.3's
   paragraph on the trace's destination, and the cell on the trace's destination field
   above.
-- **What follows the laying, opened 2026-11-17** (section 8.3): whether the agent starts
-  at once, at boot or at the console's Start. The operator's answers of 2026-11-16 on
-  `toddwbucy/WeaverAgent#579` bear on it. Four passages state the console's Start and
-  Stop and that nothing autostarts the agent, and they stand unchanged: `weaver-web-PRD`
+- **What follows the laying, opened 2026-11-17, closed 2026-12-12 by act 2, the laid
+  stage** (section 8.3): whether the agent starts at once, at boot or at the console's
+  Start. The setup script starts admin-con's link again after the laying and loads
+  nothing; Weaver Web installs the loop, seeds the prompt and loads, each through
+  admin-con (`toddwbucy/WeaverAgent#780`, a draft at
+  `18970e628341a3cb8b4981e6adbe20afe46ab2fd`, cited by its head until it merges). So the
+  agent starts at the console's Start alone. The four passages that state the console's
+  Start and Stop and that nothing autostarts the agent stand unchanged: `weaver-web-PRD`
   section 2 on the console's stop, `weaver-web-PRD` section 10.5, and section 8.3's
-  paragraphs on load and unload and on the console's stop and start. Settled by
-  WeaverAgent's act on the operator contract, then by this repository's act on
-  admin-con's verb map.
+  paragraphs on load and unload and on the console's stop and start. The operator's
+  answers of 2026-11-16 on `toddwbucy/WeaverAgent#579` bear on it.
 - **admin-con's unit now that it runs nothing, opened 2026-11-27** (section 8.1): whether
   admin-con's unit keeps the path parameter and keeps setting none of the
   no-new-privileges directives, the capability and system call filters, the private

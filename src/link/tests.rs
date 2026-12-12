@@ -3858,10 +3858,10 @@ async fn an_admission_on_a_plane_set_to_none_is_refused_not_live() {
 /// `weaver-survey/2` has one stage, so the frame does not parse, and the
 /// connection hears `malformed` and closes. The same frame naming
 /// `pairing` parses and is answered for what it is, here a row no pairing
-/// linked, `no_setup`.
+/// linked, `no_setup`, and so does `laid` (Spec 8.3).
 ///
-/// Perturbation: give `Stage` a second variant `Drives`, and the frame
-/// naming it is answered `no_setup`.
+/// Perturbation: give `Stage` a variant `Drives`, and the frame naming it is
+/// answered `no_setup`.
 #[tokio::test]
 async fn a_setup_report_naming_the_stage_drives_is_refused_malformed() {
     use super::frames::{SetupAsk, Stage};
@@ -3889,6 +3889,11 @@ async fn a_setup_report_naming_the_stage_drives_is_refused_malformed() {
 
     let mut fake = lab.connect(&karl.admin).await;
     fake.send_line(&pairing).await;
+    fake.expect_refusal(Refusal::NoSetup).await;
+
+    let laid = pairing.replace(r#""stage":"pairing""#, r#""stage":"laid""#);
+    let mut fake = lab.connect(&karl.admin).await;
+    fake.send_line(&laid).await;
     fake.expect_refusal(Refusal::NoSetup).await;
 }
 

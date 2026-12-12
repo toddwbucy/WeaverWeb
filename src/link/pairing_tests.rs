@@ -824,12 +824,15 @@ async fn a_first_frame_without_a_report_is_refused_no_report() {
 }
 
 /// **A report that is not one JSON object within 64 KiB is refused
-/// `report_refused`** (Spec 8.2, section 9), and so is a stage named twice,
-/// before the box is listed; a report of exactly 64 KiB is taken, the box
-/// waiting.
+/// `report_refused`** (Spec 8.2, section 9), and so is a stage named twice
+/// and a report at the stage `laid`, alone or beside the pairing's, since
+/// the laying follows Confirm, before the box is listed; a report of
+/// exactly 64 KiB is taken, the box waiting.
 ///
-/// Perturbation: drop the report's bound in `one_report`, and the report
-/// past it is answered `waiting`.
+/// Perturbations: drop the report's bound in `one_report`, and the report
+/// past it is answered `waiting`; take a report at any stage (measured
+/// 2026-12-12), and a first frame with a laid report alone is refused
+/// `no_report` rather than `report_refused`.
 #[tokio::test]
 async fn a_report_that_is_not_one_object_within_64_kib_is_refused() {
     let Some(rig) = rig().await else { return };
@@ -846,6 +849,17 @@ async fn a_report_that_is_not_one_object_within_64_kib_is_refused() {
         vec![pairing("{} trailing".into())],
         vec![pairing(padded(REPORT_BOUND + 1))],
         vec![pairing("{}".into()), pairing("{}".into())],
+        vec![PairReport {
+            stage: Stage::Laid,
+            report: "{}".into(),
+        }],
+        vec![
+            pairing("{}".into()),
+            PairReport {
+                stage: Stage::Laid,
+                report: "{}".into(),
+            },
+        ],
     ] {
         let frame = hello_with(reports);
         assert_eq!(

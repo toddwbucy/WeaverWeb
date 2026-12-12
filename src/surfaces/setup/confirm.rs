@@ -1,3 +1,4 @@
+//! conforms: web-check-the-model-waits-on-a-laid-or-admitted-report-naming-the-confirmed-tuple
 //! conforms: web-the-deployment-tuple-refuses-any-update-or-delete-and-a-setup-is-confirmed-once
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
@@ -456,6 +457,8 @@ struct ConfirmedView {
     tuple_id: String,
     confirmed_by: String,
     confirmed_at: String,
+    /// Whether a laid report follows it (migration `0071`).
+    laid_follows: bool,
 }
 
 #[derive(Template)]
@@ -692,6 +695,7 @@ pub(super) async fn page(
                         tuple_id: c.tuple_id,
                         confirmed_by: c.confirmed_by,
                         confirmed_at: when(c.confirmed_at),
+                        laid_follows: c.laid_follows,
                     }),
                 )
             }
@@ -760,7 +764,16 @@ pub(super) async fn page(
         Err(e) => return fault(e),
     };
     let check = match &confirmed {
-        Some(c) => match check_view(&store, seams, &session.person_id, &setup, &c.tuple_id).await {
+        Some(c) => match check_view(
+            &store,
+            seams,
+            &session.person_id,
+            &setup,
+            &c.tuple_id,
+            c.laid_follows,
+        )
+        .await
+        {
             Ok(check) => Some(check),
             Err(e) => return fault(e),
         },
@@ -1116,6 +1129,93 @@ struct CheckView {
     /// **Read the grants again**, rendered, where the connection's ceiling
     /// lacks `check-model` (Spec 7.2).
     grants_again: Option<String>,
+    /// **The laying**, as the setup script's reports say it (Spec 6.2).
+    laid: LaidView,
+}
+
+impl CheckView {
+    /// **Whether the pane waits on the laying** (Spec 6.2): a laid report
+    /// follows the tuple and none stands for it yet. A superseded setup
+    /// waits on nothing, since its pane leads to the later setup's.
+    fn awaits_laying(&self) -> bool {
+        self.laid.follows && self.laid.standing.is_none() && self.superseded.is_none()
+    }
+}
+
+/// **Why Check the model waits on the laying** (Spec 6.2).
+const LAID_WAIT: &str = "Check the model waits on the laying: the appliance's setup script has not reported this tuple's agent laid or admitted.";
+
+/// **The laying, as Confirm's pane draws it once the setup is confirmed**
+/// (Spec 6.2): the report that stands for the tuple's laying, where one
+/// does, and every report kept, the latest first, a later refused one shown
+/// beside the one that stands (`weaver-laid/1`, section 3).
+struct LaidView {
+    /// Whether a laid report follows the tuple (migration `0071`): a tuple
+    /// confirmed before then was laid at the pairing, and its pane draws
+    /// the step only where a report arrived.
+    follows: bool,
+    standing: Option<LaidRow>,
+    rows: Vec<LaidRow>,
+}
+
+/// One kept laid report, in words.
+struct LaidRow {
+    arrived: String,
+    /// `laid`, `admitted`, `refused` or `unread`.
+    word: &'static str,
+    hue: &'static str,
+    /// The tuple it names, where it was read.
+    tuple: Option<String>,
+    /// Whether that tuple is another than the confirmed one.
+    another: bool,
+    exit: Option<String>,
+    directory: Option<String>,
+    lines: Vec<String>,
+    /// The reader's cause, where it refused the report.
+    unread: Option<String>,
+}
+
+impl LaidRow {
+    fn of(kept: &crate::laid_report::Kept, tuple_id: &str) -> Self {
+        use crate::laid_report::Outcome;
+        let arrived = when(kept.arrived_at);
+        match &kept.read {
+            Ok(laid) => LaidRow {
+                arrived,
+                word: laid.outcome.word(),
+                hue: match laid.outcome {
+                    Outcome::Laid => "ok",
+                    Outcome::Admitted => "hold",
+                    Outcome::Refused => "fail",
+                },
+                another: laid.tuple != tuple_id,
+                tuple: Some(laid.tuple.clone()),
+                exit: Some(match laid.exit {
+                    Some(n) => n.to_string(),
+                    None => "none: the setup script refused before create-agent.sh ran".to_owned(),
+                }),
+                directory: laid.agent_directory.clone(),
+                lines: laid.lines.clone(),
+                unread: None,
+            },
+            Err(refused) => LaidRow {
+                arrived,
+                word: "unread",
+                hue: "fail",
+                tuple: None,
+                another: false,
+                exit: None,
+                directory: None,
+                lines: Vec::new(),
+                unread: Some(format!(
+                    "refused by {}'s cause {}: {}",
+                    crate::laid_report::FORMAT,
+                    refused.cause.number(),
+                    refused.cause.words()
+                )),
+            },
+        }
+    }
 }
 
 /// **A kept check's outcome in words** (Spec 6.2, step 4).
@@ -1207,6 +1307,7 @@ async fn check_view(
     person: &str,
     setup: &crate::store::setup::Setup,
     tuple_id: &str,
+    laid_follows: bool,
 ) -> anyhow::Result<CheckView> {
     // **Whether a check runs is read before its latest row** (CodeRabbit
     // on #400): a check that lands between the two reads is then drawn
@@ -1217,7 +1318,21 @@ async fn check_view(
         .paired
         .as_ref()
         .and_then(|(agent, _)| agent.parse::<AgentId>().ok());
+    let kept = store.laid_reports(&setup.setup_id).await?;
+    let laid = LaidView {
+        follows: laid_follows,
+        standing: crate::laid_report::standing(&kept, tuple_id).map(|k| LaidRow::of(k, tuple_id)),
+        rows: kept
+            .iter()
+            .rev()
+            .map(|k| LaidRow::of(k, tuple_id))
+            .collect(),
+    };
     let held = match agent.as_ref().map(|a| seams.checks.takes(a)) {
+        // **The laying first** (Spec 6.2): until a `laid` or `admitted`
+        // report names the tuple, the declaration the check reads may not
+        // stand on the box.
+        _ if laid.follows && laid.standing.is_none() => Some(LAID_WAIT.to_owned()),
         None => Some("the setup names no paired agent".to_owned()),
         Some(None) => Some(
             "The agent's admin link is down: the check is asked of its admin-con once it is connected."
@@ -1274,6 +1389,7 @@ async fn check_view(
         prepare_href,
         superseded,
         grants_again,
+        laid,
     })
 }
 
@@ -1310,8 +1426,8 @@ async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
         )
             .into_response();
     }
-    let tuple_id = match store.deployment_tuple(setup_id).await {
-        Ok(Some(c)) => c.tuple_id,
+    let (tuple_id, laid_follows) = match store.deployment_tuple(setup_id).await {
+        Ok(Some(c)) => (c.tuple_id, c.laid_follows),
         Ok(None) => {
             return fault(anyhow::anyhow!(
                 "the setup {setup_id} is confirmed and holds no tuple"
@@ -1342,6 +1458,19 @@ async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
                 .into_response();
         }
         Err(e) => return fault(e),
+    }
+    // **The check waits on the laying** (Spec 6.2; the Planner's grade of
+    // 2026-12-12): it reads the declaration the laying writes, so a tuple a
+    // laid report follows is checked only once a `laid` or `admitted`
+    // report names it, and a press before that asks nothing.
+    if laid_follows {
+        match store.laid_reports(setup_id).await {
+            Ok(kept) if crate::laid_report::standing(&kept, &tuple_id).is_some() => {}
+            Ok(_) => {
+                return (StatusCode::CONFLICT, LAID_WAIT).into_response();
+            }
+            Err(e) => return fault(e),
+        }
     }
     let Some(place) = seams.checking.start(&tuple_id) else {
         return (
@@ -1449,9 +1578,10 @@ async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
 }
 
 /// **The check's fragment, re-fetched every 3 s while it runs** (Spec 6.2,
-/// step 2): the check running, 200, which keeps the poll; once it passed,
-/// straight to the agent's Loop page; otherwise its outcome, answered 286,
-/// which stops the poll.
+/// step 2), and every 15 s while the pane waits on the laying: the check
+/// running or the laying awaited, 200, which keeps the poll; once it
+/// passed, straight to the agent's Loop page; otherwise its outcome,
+/// answered 286, which stops the poll.
 async fn check_fragment(
     store: Store,
     seams: &Seams,
@@ -1479,14 +1609,23 @@ async fn check_fragment(
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
     };
-    let tuple_id = match store.deployment_tuple(setup_id).await {
-        Ok(Some(c)) => c.tuple_id,
+    let (tuple_id, laid_follows) = match store.deployment_tuple(setup_id).await {
+        Ok(Some(c)) => (c.tuple_id, c.laid_follows),
         Ok(None) => {
             return (StatusCode::CONFLICT, "the setup is not confirmed").into_response();
         }
         Err(e) => return fault(e),
     };
-    let check = match check_view(&store, seams, &session.person_id, &setup, &tuple_id).await {
+    let check = match check_view(
+        &store,
+        seams,
+        &session.person_id,
+        &setup,
+        &tuple_id,
+        laid_follows,
+    )
+    .await
+    {
         Ok(check) => check,
         Err(e) => return fault(e),
     };
@@ -1504,7 +1643,9 @@ async fn check_fragment(
             .unwrap_or_else(|| format!("/setup/{setup_id}/prepare"));
         return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
     }
-    let status = if check.running.is_some() {
+    // **The pane keeps asking while it waits on the laying** (Spec 6.2),
+    // every 15 s, and stops once a report names the tuple laid or admitted.
+    let status = if check.running.is_some() || check.awaits_laying() {
         StatusCode::OK
     } else {
         StatusCode::from_u16(super::models::POLL_STOPS).expect("286 is a status")

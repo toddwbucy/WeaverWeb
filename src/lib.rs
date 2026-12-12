@@ -63,6 +63,9 @@ pub mod hugging_face;
 mod hugging_face_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod keys_tests;
+pub mod laid_report;
+#[cfg(test)]
+mod laid_report_tests;
 pub mod link;
 pub mod listen;
 #[cfg(test)]

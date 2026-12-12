@@ -143,6 +143,10 @@ pub struct Confirmed {
     pub confirmed_by: String,
     pub confirmed_at: DateTime<Utc>,
     pub tuple: Tuple,
+    /// **Whether a laid report follows it** (migration `0071`): `false` on a
+    /// tuple confirmed before the laying followed Confirm, whose agent was
+    /// laid at the pairing, so Check the model never waits on its report.
+    pub laid_follows: bool,
 }
 
 /// **The members the box is laid from** (Spec 6.2): the decoder's artifact
@@ -696,6 +700,7 @@ impl Store {
             tuple_id: r.get("tuple_id"),
             confirmed_by: r.get("confirmed_by_name"),
             confirmed_at: r.get("confirmed_at"),
+            laid_follows: r.get("laid_follows"),
             tuple: Tuple {
                 decoder: model("decoder")?,
                 adapter,

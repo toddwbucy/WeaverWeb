@@ -2,7 +2,8 @@
 //! `admin-con setup report --stage drives` and `admin-con pair
 //! --drives-report` each answer `usage` (2) as clap reads the arguments,
 //! before any config is read or any dial, since `weaver-survey/2` has one
-//! stage, `pairing`. The paths name nothing that exists, and the console's
+//! stage, `pairing`, and the command's other stage is `laid`, the laying's
+//! report. The paths name nothing that exists, and the console's
 //! address is a documentation address, so a run that went past the
 //! arguments would fail otherwise.
 //!
@@ -50,7 +51,7 @@ fn setup_report_at_the_stage_drives_is_usage() {
     assert_eq!(status, Some(2), "{out}{err}");
     assert_eq!(out, "{\"event\":\"usage\"}\n", "{err}");
     assert!(err.contains("invalid value 'drives' for '--stage"), "{err}");
-    assert!(err.contains("[possible values: pairing]"), "{err}");
+    assert!(err.contains("[possible values: pairing, laid]"), "{err}");
 }
 
 #[test]

@@ -204,6 +204,19 @@ fn took(started_ms: Option<u64>, elapsed_ms: Option<u64>) -> Option<crate::link:
     })
 }
 
+/// **A read's fault as its message says it**: the read's own words, and
+/// at version 7 how long it ran first, as a verb's fault says it.
+fn read_fault_said(verb: &str, f: &admin_service::Fault) -> String {
+    match took(f.started_ms, f.elapsed_ms) {
+        Some(t) => format!(
+            "{verb} ran {} and ended with no answer to read: {}",
+            seconds(t.elapsed_ms),
+            f.detail
+        ),
+        None => format!("{verb} ended with no answer to read: {}", f.detail),
+    }
+}
+
 /// **A duration as a person reads it**: seconds to two places, as
 /// `1.84 s`.
 pub fn seconds(elapsed_ms: u64) -> String {
@@ -1120,10 +1133,7 @@ impl ServiceInvoker {
                     return self.ended(agent, Final::Ran(ran)).map(LoopRead::Refused);
                 }
                 Ok(Some(ControlLine::Fault(f))) => {
-                    return Err(fault(
-                        VerbFault::FAULT,
-                        format!("{VERB} ended with no answer to read: {}", f.detail),
-                    ));
+                    return Err(fault(VerbFault::FAULT, read_fault_said(VERB, &f)));
                 }
                 Ok(Some(ControlLine::Refused(refusal)))
                     if !started && VERB_WORDS.contains(&refusal.word.as_str()) =>
@@ -1460,10 +1470,7 @@ impl ServiceInvoker {
                     return self.ended(agent, Final::Ran(ran)).map(PromptRead::Refused);
                 }
                 Ok(Some(ControlLine::Fault(f))) => {
-                    return Err(fault(
-                        VerbFault::FAULT,
-                        format!("{VERB} ended with no answer to read: {}", f.detail),
-                    ));
+                    return Err(fault(VerbFault::FAULT, read_fault_said(VERB, &f)));
                 }
                 Ok(Some(ControlLine::Refused(refusal)))
                     if !started && VERB_WORDS.contains(&refusal.word.as_str()) =>

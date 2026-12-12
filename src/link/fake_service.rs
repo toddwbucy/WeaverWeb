@@ -259,7 +259,7 @@ pub(crate) struct State {
     /// A verb whose every run ends as a `fault`, no script taken.
     pub(crate) fails: Option<String>,
     /// The runs machine A holds, a `show` never among them.
-    held: Vec<Standing>,
+    pub(crate) held: Vec<Standing>,
     ended: Option<Final>,
     /// Every verb whose root program started, with its principal.
     pub(crate) ran: Vec<(String, Principal)>,
@@ -1255,10 +1255,6 @@ async fn run(
         outstanding.store(false, Ordering::SeqCst);
         say(writer, &bytes).await;
     };
-    // **The run's time** (version 7): its start on the wall clock, and how
-    // long it took, named on the final line at version 7 or later.
-    let started_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
-    let began = std::time::Instant::now();
     // **Never held nor kept as ended**: a `show`, and a `read-loop`, which
     // starts beside any run (section 8.9).
     let show = ["show", "read-loop", "read-prompt", "list-save-points"].contains(&verb.as_str());
@@ -1371,11 +1367,16 @@ async fn run(
         .await;
         return;
     }
-    // **The root program starts.**
+    // **The root program starts**, and the run's time with it (version 7):
+    // one wall-clock reading is the standing run's `started_ms` and the
+    // final line's, and `elapsed_ms` runs from it, so a run held before its
+    // start counts none of the wait.
+    let started_ms = now_ms();
+    let began = std::time::Instant::now();
     {
         let mut s = state.lock().unwrap();
         if let Some(held) = s.held.iter_mut().find(|h| h.run == run) {
-            held.started_ms = Some(now_ms());
+            held.started_ms = Some(started_ms);
         }
         s.ran.push((verb.clone(), principal));
         s.runs.push(format!("start {verb}"));

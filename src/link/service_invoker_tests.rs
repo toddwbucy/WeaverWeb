@@ -278,6 +278,101 @@ async fn a_drop_while_running_is_answered_once_its_run_ends() {
     assert!(kinds(&entries).is_empty());
 }
 
+/// **A read that faults says its time as a verb's fault does** (version
+/// 7): `read-loop` and `read-prompt` ending in a `fault` say how long they
+/// ran before the read's own words; a service of version 6 names no time,
+/// and the read's words stand alone.
+///
+/// Perturbation (measured 2026-12-12): say a read's fault without its time,
+/// and the version 7 message lacks it.
+#[tokio::test]
+async fn a_reads_fault_says_its_time_at_7_and_none_at_6() {
+    for speaks in [7, 6] {
+        for verb in ["read-loop", "read-prompt"] {
+            let fake = FakeService::start(&["read-loop", "read-prompt"], "idle");
+            fake.with(|s| {
+                s.speaks = speaks;
+                s.fails = Some(verb.to_owned());
+            });
+            let (invoker, _) = invoker(&fake, SOON);
+            let fault = if verb == "read-loop" {
+                read_back(&invoker).await.unwrap_err()
+            } else {
+                tokio::time::timeout(SOON, invoker.read_prompt(AGENT, &Principal::Server))
+                    .await
+                    .expect("the read was answered in time")
+                    .unwrap_err()
+            };
+            assert_eq!(fault.kind, VerbFault::FAULT, "{speaks} {verb}: {fault:?}");
+            let timed = fault.message.starts_with(&format!("{verb} ran "))
+                && fault
+                    .message
+                    .contains(" s and ended with no answer to read: ");
+            let bare = fault
+                .message
+                .starts_with(&format!("{verb} ended with no answer to read: "));
+            assert!(
+                if speaks == 7 { timed } else { bare },
+                "{speaks} {verb}: {}",
+                fault.message
+            );
+        }
+    }
+}
+
+/// **A held run's time starts when its root program does** (version 7):
+/// a run held before its start names, on its final line, the same
+/// `started_ms` its standing entry named once started, and an `elapsed_ms`
+/// that counts none of the hold.
+///
+/// Perturbation (measured 2026-12-12): read the fake's clocks at the
+/// admission, before the hold, and the two starts differ.
+#[tokio::test]
+async fn a_held_runs_time_starts_with_its_root_program() {
+    let fake = FakeService::start(&["load"], "idle");
+    let start = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let mut script = Script::answer(Some("load"), json!({"kind": "loaded"}));
+    script.hold_start = Some(start.clone());
+    script.release = Some(release.clone());
+    fake.script(script);
+    let (invoker, _) = invoker(&fake, SOON);
+    let running = {
+        let invoker = invoker.clone();
+        tokio::spawn(async move { invoker.run(AGENT, "load", &person()).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        fake.with(|s| s.held.first().map(|h| h.started_ms)),
+        Some(None),
+        "held before its start, the run stands unstarted"
+    );
+    start.notify_one();
+    let standing = tokio::time::timeout(SOON, async {
+        loop {
+            if let Some(Some(at)) = fake.with(|s| s.held.first().map(|h| h.started_ms)) {
+                return at;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the run started");
+    release.notify_one();
+    let ran = tokio::time::timeout(SOON, running)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let after = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap();
+    let took = ran.took.expect("the run's time at version 7");
+    assert_eq!(took.started_ms, standing, "{took:?}");
+    assert!(
+        took.elapsed_ms <= after - took.started_ms + 5,
+        "the hold is not counted: {took:?}, {after}"
+    );
+}
+
 /// **Dropped while its run stands unstarted, no id held**: the run stands
 /// from its grant with `started_ms` null, is read by its verb, and is
 /// answered when it ends; a `fault` it ends in is admin-con's `fault`.

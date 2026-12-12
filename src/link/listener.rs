@@ -63,7 +63,7 @@ use crate::store::{AgentId, Store};
 use crate::traceview::{TraceEvent, TraceViews};
 use chrono::{DateTime, Utc};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -1640,6 +1640,11 @@ struct Inner {
     /// setup connection's pull.
     ticketed: Mutex<HashMap<u64, (AgentId, SetupHeld)>>,
     next_ticketed: AtomicU64,
+    /// **The describes in flight, one per row** (Spec 8.3; the Planner's
+    /// grade of 2026-12-12): a describe claims nothing, so it is admitted
+    /// beside the live admin connection, and a second one for the same
+    /// row while the first is answered is refused `busy`.
+    describing: Mutex<HashSet<AgentId>>,
     windows: TraceViews,
     acknowledged: Mutex<HashMap<AgentId, Position>>,
     next_ask: AtomicU64,
@@ -2086,6 +2091,7 @@ impl Listener {
                 setups: Mutex::new(HashMap::new()),
                 ticketed: Mutex::new(HashMap::new()),
                 next_ticketed: AtomicU64::new(0),
+                describing: Mutex::new(HashSet::new()),
                 windows: TraceViews::new(),
                 acknowledged: Mutex::new(HashMap::new()),
                 next_ask: AtomicU64::new(1),
@@ -6289,6 +6295,33 @@ struct SetupClaim<'a> {
     key: (AgentId, Plane),
 }
 
+/// A describe's place among the describes in flight, its row's one, given
+/// back however the describe ends.
+struct DescribeHeld<'a> {
+    describing: &'a Mutex<HashSet<AgentId>>,
+    agent: AgentId,
+}
+
+impl<'a> DescribeHeld<'a> {
+    /// The row's place, or `None` where a describe of the row is in flight.
+    fn hold(describing: &'a Mutex<HashSet<AgentId>>, agent: &AgentId) -> Option<Self> {
+        describing
+            .lock()
+            .unwrap()
+            .insert(agent.clone())
+            .then(|| DescribeHeld {
+                describing,
+                agent: agent.clone(),
+            })
+    }
+}
+
+impl Drop for DescribeHeld<'_> {
+    fn drop(&mut self) {
+        self.describing.lock().unwrap().remove(&self.agent);
+    }
+}
+
 /// A ticketed pull's entry, taken out however the pull ends.
 struct TicketedHeld<'a> {
     ticketed: &'a Mutex<HashMap<u64, (AgentId, SetupHeld)>>,
@@ -6310,8 +6343,9 @@ impl Drop for SetupClaim<'_> {
 /// **Serve a setup connection** (Spec 8.3): admitted by the hello's rules,
 /// its roster a check against the certificate's binding and its plane the
 /// admin's, and by one live connection per credential, decided under the
-/// row's lock against the live map and every other setup connection. It
-/// opens no trace door, asks no `show`, writes no link state, so it counts
+/// row's lock against the live map and every other setup connection, but
+/// for its two exceptions, the ticketed pull and the describe, which claim
+/// nothing. It opens no trace door, asks no `show`, writes no link state, so it counts
 /// for nothing in presence, and is answered once and closed.
 #[allow(clippy::too_many_arguments)]
 async fn serve_setup(
@@ -6355,7 +6389,7 @@ async fn serve_setup(
     // here, and the ask is refused `store_unavailable`. The admission commits
     // nothing.
     let bound = setup_bound(inner);
-    // **The ticketed pull, the one exception to one live connection per
+    // **The ticketed pull, the first exception to one live connection per
     // credential** (Spec 8.3; the operator's ruling of 2026-11-29): admitted
     // beside the live admin connection, and claiming nothing, only where the
     // ticket is live, of this row, and names the blob. It never touches the
@@ -6407,56 +6441,82 @@ async fn serve_setup(
         }
         return;
     }
-    let key = (agent.agent_id.clone(), plane);
-    let mut claimed = false;
-    let (close, closing) = watch::channel(false);
-    let locked = tokio::time::timeout_at(
-        until,
-        inner.store.with_row_lock(&agent.agent_id, || {
-            let live = inner.live.lock().unwrap();
-            let mut setups = inner.setups.lock().unwrap();
-            if !live.contains_key(&key) && !setups.contains_key(&key) {
-                setups.insert(
-                    key.clone(),
-                    SetupHeld {
-                        fingerprint: fp.to_owned(),
-                        close: close.clone(),
-                    },
-                );
-                claimed = true;
-            }
-        }),
-    )
-    .await;
-    let unlocked = match locked {
-        Ok(Ok(())) => None,
-        Ok(Err(e)) => Some(format!("could not be locked: {e:#}")),
-        Err(_) => Some(format!("was not locked within {bound:?} of the accept")),
+    // **A describe, the second exception** (Spec 8.3; the Planner's grade
+    // of 2026-12-12): a read, admitted beside the live admin connection and
+    // claiming nothing, so it never displaces admin-con nor refuses its
+    // reconnection, and counts for nothing in presence. One per row at a
+    // time, `busy` past it. The store's answer still checks the asking
+    // credential is live.
+    let _describing = if matches!(asked.ask, SetupAsk::Describe) {
+        let Some(held) = DescribeHeld::hold(&inner.describing, &agent.agent_id) else {
+            tracing::warn!(
+                "link from {peer}: a setup describe for {} while another is answered, refused busy",
+                agent.agent_id
+            );
+            refuse(tx, writer, Refusal::Busy).await;
+            return;
+        };
+        Some(held)
+    } else {
+        None
     };
-    if let Some(why) = unlocked {
-        tracing::error!(
-            "link from {peer}: the row of {} {why}, for a setup ask",
-            agent.agent_id
-        );
-        if claimed {
-            inner.setups.lock().unwrap().remove(&key);
+    let (_claim, closing) = if _describing.is_some() {
+        (None, watch::channel(false).1)
+    } else {
+        let key = (agent.agent_id.clone(), plane);
+        let mut claimed = false;
+        let (close, closing) = watch::channel(false);
+        let locked = tokio::time::timeout_at(
+            until,
+            inner.store.with_row_lock(&agent.agent_id, || {
+                let live = inner.live.lock().unwrap();
+                let mut setups = inner.setups.lock().unwrap();
+                if !live.contains_key(&key) && !setups.contains_key(&key) {
+                    setups.insert(
+                        key.clone(),
+                        SetupHeld {
+                            fingerprint: fp.to_owned(),
+                            close: close.clone(),
+                        },
+                    );
+                    claimed = true;
+                }
+            }),
+        )
+        .await;
+        let unlocked = match locked {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(format!("could not be locked: {e:#}")),
+            Err(_) => Some(format!("was not locked within {bound:?} of the accept")),
+        };
+        if let Some(why) = unlocked {
+            tracing::error!(
+                "link from {peer}: the row of {} {why}, for a setup ask",
+                agent.agent_id
+            );
+            if claimed {
+                inner.setups.lock().unwrap().remove(&key);
+            }
+            refuse(tx, writer, Refusal::StoreUnavailable).await;
+            return;
         }
-        refuse(tx, writer, Refusal::StoreUnavailable).await;
-        return;
-    }
-    if !claimed {
-        tracing::warn!(
-            "link from {peer}: a setup ask for {} while its admin credential is connected, refused",
-            agent.agent_id
-        );
-        #[cfg(test)]
-        inner.already_connected.pass().await;
-        refuse(tx, writer, Refusal::AlreadyConnected).await;
-        return;
-    }
-    let _claim = SetupClaim {
-        setups: &inner.setups,
-        key,
+        if !claimed {
+            tracing::warn!(
+                "link from {peer}: a setup ask for {} while its admin credential is connected, refused",
+                agent.agent_id
+            );
+            #[cfg(test)]
+            inner.already_connected.pass().await;
+            refuse(tx, writer, Refusal::AlreadyConnected).await;
+            return;
+        }
+        (
+            Some(SetupClaim {
+                setups: &inner.setups,
+                key,
+            }),
+            closing,
+        )
     };
     // **A pull holds the claim to its last byte** (Spec 8.3), so a pull
     // beside admin-con's own connection is refused as any setup ask is, and

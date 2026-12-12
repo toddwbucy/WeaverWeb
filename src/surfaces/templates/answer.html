@@ -1,7 +1,8 @@
 {#- **The answer to an ask** (Spec 2.13): the pane that asked draws it in
     place through htmx, and the answer page, for a post made without htmx,
     draws this same fragment, so the two cannot drift. admin's answer
-    verbatim with its exit status as a mark, admin's own words cut and
+    verbatim with its exit status as a mark and the run's time beside it
+    where the service named one, admin's own words cut and
     escaped, the first record, and the decision an unload stopped at its
     save point leaves; or why nothing was asked. No inline script. -#}
 {%- if let Some(missed) = answer.missed %}
@@ -23,7 +24,7 @@
 <section class="pane">
   <header><h2>Answer</h2><span class="backing built">built</span><span class="source">{% if answer.verb == "turn" %}gate-con{% else %}admin-con, <code>{{ answer.verb }}</code>{% endif %}</span></header>
   <div class="body">
-  <p>{% if let Some(mark) = answer.mark %}<span class="status hold">{{ mark }}</span> {% endif %}{{ answer.kind }}{% match answer.exit %}{% when Some with (code) %} <span class="status {% if *code == 0 %}ok{% else %}fail{% endif %}">exit {{ code }}</span>{% when None %}{% endmatch %}</p>
+  <p>{% if let Some(mark) = answer.mark %}<span class="status hold">{{ mark }}</span> {% endif %}{{ answer.kind }}{% match answer.exit %}{% when Some with (code) %} <span class="status {% if *code == 0 %}ok{% else %}fail{% endif %}">exit {{ code }}</span>{% when None %}{% endmatch %}{% if let Some(took) = answer.took %} <span class="note">{{ took }}</span>{% endif %}</p>
   {%- if !answer.first.is_empty() %}
   <p class="note read">Recorded as <span class="mono">{{ answer.first }}</span>.</p>
   {%- endif %}

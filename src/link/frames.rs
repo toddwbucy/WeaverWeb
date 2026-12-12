@@ -1,5 +1,6 @@
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
+//! conforms: web-a-runs-time-is-shown-at-version-7
 //!
 //! The link's vocabulary (Spec section 8, and the clauses of 7.2 the server
 //! enacts): NDJSON over the TLS stream, one frame per line, `svc` the tag.
@@ -351,6 +352,21 @@ pub struct VerbOutcome {
     /// The raw answer, kept when it did not parse so nothing is swallowed.
     pub raw_stdout: Option<String>,
     pub stderr: Option<String>,
+    /// **The run's time, beside the answer and never in it**, where the
+    /// service named it (its version 7, `ran`'s `started_ms` and
+    /// `elapsed_ms`). Absent from an older admin-con or service, and skipped
+    /// when absent, so either side reads the other's frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<Took>,
+}
+
+/// **When a run started and how long it took** (`weaver-admin-operator-
+/// contract` version 7): Unix milliseconds and milliseconds, as the
+/// service wrote them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Took {
+    pub started_ms: u64,
+    pub elapsed_ms: u64,
 }
 
 /// Who a verb is asked for, **a claim and never an authorization input on
@@ -1104,6 +1120,43 @@ pub mod pair_reason {
 #[cfg(test)]
 mod shape {
     use super::*;
+
+    /// **A verb's outcome carries the run's time beside its answer**, and
+    /// either side reads the other's frame: an outcome with a time names
+    /// `took` and reads back with it; one with none names no `took`, so an
+    /// older server reads it as before; and a frame from an older
+    /// admin-con, naming no `took`, reads as none.
+    ///
+    /// Perturbation (measured 2026-12-12): drop `skip_serializing_if` from
+    /// `took`, and an outcome with no time names `"took":null`.
+    #[test]
+    fn a_verbs_time_is_beside_its_answer_and_optional_both_ways() {
+        let mut outcome = VerbOutcome {
+            verb: "load".into(),
+            agent: "karl".into(),
+            exit_code: Some(0),
+            answer: Some(serde_json::json!({"kind": "loaded"})),
+            raw_stdout: None,
+            stderr: None,
+            took: None,
+        };
+        let bare = serde_json::to_value(&outcome).unwrap();
+        assert!(bare.get("took").is_none(), "{bare}");
+        let older: VerbOutcome = serde_json::from_value(bare).unwrap();
+        assert_eq!(older.took, None);
+        outcome.took = Some(Took {
+            started_ms: 1_795_651_200_000,
+            elapsed_ms: 1840,
+        });
+        let timed = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(
+            timed["took"],
+            serde_json::json!({"started_ms": 1_795_651_200_000_u64, "elapsed_ms": 1840})
+        );
+        assert_eq!(timed["answer"], serde_json::json!({"kind": "loaded"}));
+        let again: VerbOutcome = serde_json::from_value(timed).unwrap();
+        assert_eq!(again.took, outcome.took);
+    }
 
     /// The tag is `svc` and the variants are snake case, the seed's shape,
     /// so acts 3 and 4 build against one convention.

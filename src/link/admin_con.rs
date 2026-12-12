@@ -1578,10 +1578,11 @@ fn mark_event(seq: u64, reason: String) -> TraceEvent {
 
 /// **What waits to be sent**: an item read from the door, made a frame only
 /// as it goes, so a replay held in memory costs its records' bytes and
-/// never their parsed events; or a frame of admin-con's own.
+/// never their parsed events; or a frame of admin-con's own, boxed, since
+/// a frame is many times an item's size.
 enum Out {
     Item { item: Item, replayed: bool },
-    Frame(FromClient),
+    Frame(Box<FromClient>),
 }
 
 fn outs(items: Vec<Item>, replayed: bool) -> impl Iterator<Item = Out> {
@@ -1654,7 +1655,7 @@ fn frame_of(item: Item, replayed: bool, seq: &mut u64) -> Option<FromClient> {
 fn frame_out(out: Out, seq: &mut u64) -> Option<FromClient> {
     match out {
         Out::Item { item, replayed } => frame_of(item, replayed, seq),
-        Out::Frame(frame) => Some(frame),
+        Out::Frame(frame) => Some(*frame),
     }
 }
 
@@ -2156,15 +2157,15 @@ async fn serve<I: Invoker>(
 fn step_outs(step: Step) -> Vec<Out> {
     let mut sent: Vec<Out> = outs(step.replayed, true).collect();
     if step.caught_up {
-        sent.push(Out::Frame(FromClient::CaughtUp));
+        sent.push(Out::Frame(Box::new(FromClient::CaughtUp)));
     }
     sent.extend(outs(step.live, false));
     if step.closed {
-        sent.push(Out::Frame(FromClient::Door {
+        sent.push(Out::Frame(Box::new(FromClient::Door {
             open: false,
             wall_ms: now_ms(),
             tail: None,
-        }));
+        })));
     }
     sent
 }
@@ -2274,14 +2275,14 @@ async fn take_opening(
     };
     let boundary = opened.boundary.clone();
     let front = door.begin(opened, &resume, opts.backfill);
-    let mut sent = vec![Out::Frame(FromClient::Door {
+    let mut sent = vec![Out::Frame(Box::new(FromClient::Door {
         open: true,
         wall_ms: now_ms(),
         tail: Some(boundary),
-    })];
+    }))];
     sent.extend(outs(front, true));
     if door.target.is_none() {
-        sent.push(Out::Frame(FromClient::CaughtUp));
+        sent.push(Out::Frame(Box::new(FromClient::CaughtUp)));
     }
     Ok(Some(sent))
 }
@@ -2606,7 +2607,7 @@ async fn relay<I: Invoker>(
                                 let front = door.begin(opened, &resume, opts.backfill);
                                 outbox.extend(outs(front, true));
                                 if door.target.is_none() {
-                                    outbox.push_back(Out::Frame(FromClient::CaughtUp));
+                                    outbox.push_back(Out::Frame(Box::new(FromClient::CaughtUp)));
                                 }
                             }
                             // The hello reported the door open; it closes
@@ -2625,11 +2626,11 @@ async fn relay<I: Invoker>(
                                     opts.agent
                                 );
                                 door.close(false);
-                                outbox.push_back(Out::Frame(FromClient::Door {
+                                outbox.push_back(Out::Frame(Box::new(FromClient::Door {
                                     open: false,
                                     wall_ms: now_ms(),
                                     tail: None,
-                                }));
+                                })));
                             }
                         }
                     }

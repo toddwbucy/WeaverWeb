@@ -76,6 +76,7 @@ fn refused(verb: &str, object: serde_json::Value, stderr: Option<&str>) -> VerbO
         answer: Some(object),
         raw_stdout: None,
         stderr: stderr.map(Into::into),
+        took: None,
     }
 }
 
@@ -88,6 +89,7 @@ fn answered(verb: &str, object: serde_json::Value) -> VerbOutcome {
         answer: Some(object),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

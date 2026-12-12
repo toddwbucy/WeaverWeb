@@ -191,6 +191,7 @@ fn refusal_answer(agent: &str) -> VerbOutcome {
         answer: Some(json!({ "kind": "unauthorized" })),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

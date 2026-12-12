@@ -80,6 +80,7 @@ fn seeded(id: u64, answer: serde_json::Value) -> FromClient {
             answer: Some(answer),
             raw_stdout: None,
             stderr: None,
+            took: None,
         }),
         error: None,
     }

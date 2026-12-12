@@ -117,6 +117,7 @@ fn answered(verb: &str, agent: &str, exit_code: i32, answer: serde_json::Value) 
         answer: Some(answer),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

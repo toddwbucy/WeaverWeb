@@ -153,6 +153,7 @@ impl CheckAsk for CheckStand {
                         answer: Some(object),
                         raw_stdout: None,
                         stderr: None,
+                        took: None,
                     }),
                     Answering::Fault(kind) => Err(VerbError::Fault(VerbFault {
                         kind: kind.into(),

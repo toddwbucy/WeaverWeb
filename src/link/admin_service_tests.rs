@@ -204,14 +204,14 @@ async fn the_fake_judges_an_opening_by_the_table() {
     let answer = read(
         raw_opening(
             &fake.socket,
-            b"{\"weaver_admin\":{\"version\":7,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
+            b"{\"weaver_admin\":{\"version\":8,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
         )
         .await,
     );
     assert_eq!(answer["refused"]["word"], word::VERSION_UNKNOWN);
     assert_eq!(
         answer["refused"]["versions"],
-        serde_json::json!([1, 2, 3, 4, 5, 6])
+        serde_json::json!([1, 2, 3, 4, 5, 6, 7])
     );
     let answer = read(
         raw_opening(
@@ -275,7 +275,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     let fake = FakeService::start(&["show"], "idle");
     for (raw, says) in [
         (
-            &b"{\"open\":{\"version\":6,\"instance\":\"0123456789abcdef\"}}"[..],
+            &b"{\"open\":{\"version\":7,\"instance\":\"0123456789abcdef\"}}"[..],
             "newline",
         ),
         (
@@ -283,7 +283,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             "version",
         ),
         (
-            b"{\"open\":{\"version\":6,\"instance\":\"0123\"}}\n",
+            b"{\"open\":{\"version\":7,\"instance\":\"0123\"}}\n",
             "instance",
         ),
         (b"{\"opened\":{}}\n", "parse"),

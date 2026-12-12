@@ -2,16 +2,17 @@
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 6, carried byte for byte from
-//! its commit `8d4b9556`, the merge of `toddwbucy/WeaverAgent#762`, and pinned
+//! own transcript of its service, versions 1 to 7, carried byte for byte from
+//! its commit `c45fdafb`, the merge of `toddwbucy/WeaverAgent#771`, and pinned
 //! here by SHA-256. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this
 //! repository's types can say is said byte for byte; every line the service
 //! sends parses to this repository's type for it, version 5's answers to the
-//! model's check read as the check's outcomes and version 6's to the seed as
-//! the seed's; and admin-con's own invoker, asking the model's check, the
+//! model's check read as the check's outcomes, version 6's to the seed as
+//! the seed's and version 7's final lines with the run's time; and admin-con's
+//! own invoker, asking a verb at version 7, asking the model's check, the
 //! state's seed, version 4's three reads and a restore of a server that
 //! answers from the transcript alone, sends exactly the transcript's lines
 //! and the seed's frame of the digest its line names.
@@ -33,7 +34,7 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "ac67cf57a8618c51aec7ad96d90c820f74bee65a98c5add02241d22804a5f02c";
+    "e2be0732f557409f2fd305f25aecc59998783d52ead778c93603f14695a0806e";
 
 /// The connector's lines the contract writes to be refused, which no type
 /// of this repository can say: a purpose it does not have, an ask it does
@@ -66,7 +67,7 @@ fn said() -> Vec<Said> {
         .collect()
 }
 
-/// **The transcript is its pin**, 114 lines, each from the connector or the
+/// **The transcript is its pin**, 130 lines, each from the connector or the
 /// service.
 ///
 /// Perturbation (measured 2026-12-05): one byte of the fixture changed, and
@@ -75,7 +76,7 @@ fn said() -> Vec<Said> {
 fn the_transcript_is_its_pin() {
     assert_eq!(admin_service::sha256_hex(TRANSCRIPT), TRANSCRIPT_SHA256);
     let said = said();
-    assert_eq!(said.len(), 114);
+    assert_eq!(said.len(), 130);
     assert!(
         said.iter()
             .all(|s| s.from == "connector" || s.from == "service")
@@ -86,7 +87,7 @@ fn the_transcript_is_its_pin() {
 /// byte**: parsed to the opening's type or to an ask and written again by
 /// the one writer the connector uses, it is the transcript's line; the lines
 /// no type can say are exactly the contract's deliberate refusals. So the
-/// member order, the names and the nesting of every ask of versions 1 to 6,
+/// member order, the names and the nesting of every ask of versions 1 to 7,
 /// `install_prompt`, `prompt`, `save_points`, `restore_named`,
 /// `check_model` and `seed_state` among them, are the service's.
 ///
@@ -174,13 +175,18 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 6 service** (WeaverAgent's
-            // `8d4b9556`), so a refusal here names 6, the state's seed, as
-            // the highest.
+            // **The transcript is of a version 7 service** (WeaverAgent's
+            // `c45fdafb`), so a refusal here names 7, the run's time, as the
+            // highest, and the one opening refused asked 8.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert_eq!(versions.iter().max(), Some(&6), "{versions:?}");
+                assert_eq!(versions.iter().max(), Some(&7), "{versions:?}");
+                assert_eq!(
+                    versions.iter().max().copied(),
+                    Some(admin_service::VERSION),
+                    "{versions:?}"
+                );
             }
             continue;
         }
@@ -257,6 +263,7 @@ fn every_service_line_parses() {
                     answer: Some(ran.answer.clone()),
                     raw_stdout: None,
                     stderr: Some(ran.stderr.clone()),
+                    took: None,
                 };
                 CheckOutcome::of(&Ok(outcome)).1
             }
@@ -346,6 +353,7 @@ fn every_service_line_parses() {
                 answer: Some(ran.answer.clone()),
                 raw_stdout: None,
                 stderr: Some(ran.stderr.clone()),
+                took: None,
             };
             assert_eq!(
                 crate::surfaces::prepare::seed_refusal_said(&outcome),
@@ -362,6 +370,49 @@ fn every_service_line_parses() {
         of("seed state at version 5")[..],
         [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_UNKNOWN
     ));
+    // **Version 7's final lines carry the run's time** (WeaverAgent's
+    // #771): `ran` and `fault` name `started_ms` and `elapsed_ms`, a `run`
+    // answer's `ended` at 7 names them, and the same `ended` at 6 names
+    // neither, rendered at the asking connection's version.
+    match of("verb ran with its time")[..] {
+        [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+            assert_eq!(
+                (ran.verb.as_str(), ran.started_ms, ran.elapsed_ms),
+                ("load", Some(1795651200000), Some(1840))
+            );
+        }
+        ref other => panic!("{other:?}"),
+    }
+    match of("verb fault with its time")[..] {
+        [ControlLine::Started { .. }, ControlLine::Fault(fault)] => {
+            assert_eq!(
+                (fault.verb.as_str(), fault.started_ms, fault.elapsed_ms),
+                ("unload", Some(1795651200000), Some(1840))
+            );
+        }
+        ref other => panic!("{other:?}"),
+    }
+    match of("run ended at version 7")[..] {
+        [ControlLine::Run(run)] => match &run.ended {
+            Some(admin_service::Final::Fault(f)) => {
+                assert_eq!(
+                    (f.started_ms, f.elapsed_ms),
+                    (Some(1795651200000), Some(1840))
+                )
+            }
+            other => panic!("{other:?}"),
+        },
+        ref other => panic!("{other:?}"),
+    }
+    match of("run ended at version 6")[..] {
+        [ControlLine::Run(run)] => match &run.ended {
+            Some(admin_service::Final::Fault(f)) => {
+                assert_eq!((f.started_ms, f.elapsed_ms), (None, None))
+            }
+            other => panic!("{other:?}"),
+        },
+        ref other => panic!("{other:?}"),
+    }
     // **The seed's line names the example's frame**: its length and digest
     // are those of the frame this server writes for the example.
     let line = said()
@@ -469,8 +520,11 @@ fn replay_server() -> (
 }
 
 /// **admin-con's invoker speaks the transcript's lines**: against a server
-/// answering from the transcript alone, it opens at 6, reads the grants
-/// (`seed` alone, the transcript's grant at 6), asks the model's check
+/// answering from the transcript alone, it opens at 7, reads the grants
+/// (`load` and `unload`, the transcript's grant at 7), asks a `load` that
+/// ran and an `unload` that faulted, each with the run's time (the `load`'s
+/// carried beside its answer, the `unload`'s said in its fault), asks the
+/// model's check
 /// (`model_checked` at exit 0), seeds the contract's example
 /// (`state_seeded` at exit 0, its frame of the digest its line names),
 /// reads the prompt (none), lists the
@@ -489,13 +543,38 @@ async fn the_invoker_speaks_the_transcripts_lines() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(grants, ["seed"]);
-    assert_eq!(invoker.version(), Some(6));
+    assert_eq!(grants, ["load", "unload"]);
+    assert_eq!(invoker.version(), Some(7));
     assert!(invoker.speaks_prompt());
     assert!(invoker.speaks_seed());
     let person = Principal::Person {
         person_id: "pe-0123456789abcdef".into(),
     };
+    let loaded = tokio::time::timeout(SOON, invoker.run("a1", "load", &person))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.exit_code, Some(0), "{loaded:?}");
+    assert_eq!(
+        loaded.took,
+        Some(crate::link::frames::Took {
+            started_ms: 1795651200000,
+            elapsed_ms: 1840
+        })
+    );
+    let unloaded = tokio::time::timeout(SOON, invoker.run("a1", "unload", &person))
+        .await
+        .unwrap();
+    match unloaded {
+        Err(fault) => {
+            assert_eq!(fault.kind, VerbFault::FAULT, "{fault:?}");
+            assert!(
+                fault.message.starts_with("unload ran 1.84 s and ended"),
+                "{fault:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
     let checked = tokio::time::timeout(SOON, invoker.check_model("a1", &person))
         .await
         .unwrap()

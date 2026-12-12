@@ -1720,6 +1720,7 @@ mod tests {
             answer: Some(answer),
             raw_stdout: None,
             stderr: None,
+            took: None,
         };
         assert_eq!(
             refusal_said(&outcome(

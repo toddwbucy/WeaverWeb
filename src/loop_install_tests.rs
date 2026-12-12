@@ -57,6 +57,7 @@ fn answer(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
         answer: Some(answer),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

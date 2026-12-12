@@ -544,6 +544,7 @@ fn outcome(verb: &str, exit: i32, kind: &str) -> crate::link::frames::VerbOutcom
         answer: Some(serde_json::json!({ "kind": kind })),
         raw_stdout: None,
         stderr: None,
+        took: None,
     }
 }
 

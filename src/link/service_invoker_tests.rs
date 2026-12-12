@@ -1,5 +1,6 @@
 //! conforms: web-a-verb-asks-the-service-and-reads-its-run-after-a-drop
 //! conforms: web-the-loop-goes-in-and-out-at-version-2
+//! conforms: web-a-runs-time-is-shown-at-version-7
 //!
 //! admin-con's invoker against the fake weaver-admin service
 //! (`fake_service`, written from `weaver-admin-operator-contract` section
@@ -275,6 +276,110 @@ async fn a_drop_while_running_is_answered_once_its_run_ends() {
         .unwrap();
     assert_eq!(ran.answer, Some(json!({"kind": "loaded"})));
     assert!(kinds(&entries).is_empty());
+}
+
+/// **A read that faults says its time as a verb's fault does** (version
+/// 7): `read-loop` and `read-prompt` ending in a `fault` say how long they
+/// ran before the read's own words; a service of version 6 names no time,
+/// and the read's words stand alone.
+///
+/// Perturbation (measured 2026-12-12): say a read's fault without its time,
+/// and the version 7 message lacks it.
+#[tokio::test]
+async fn a_reads_fault_says_its_time_at_7_and_none_at_6() {
+    for speaks in [7, 6] {
+        for verb in ["read-loop", "read-prompt"] {
+            let fake = FakeService::start(&["read-loop", "read-prompt"], "idle");
+            fake.with(|s| {
+                s.speaks = speaks;
+                s.fails = Some(verb.to_owned());
+            });
+            let (invoker, _) = invoker(&fake, SOON);
+            let fault = if verb == "read-loop" {
+                read_back(&invoker).await.unwrap_err()
+            } else {
+                tokio::time::timeout(SOON, invoker.read_prompt(AGENT, &Principal::Server))
+                    .await
+                    .expect("the read was answered in time")
+                    .unwrap_err()
+            };
+            assert_eq!(fault.kind, VerbFault::FAULT, "{speaks} {verb}: {fault:?}");
+            let timed = fault.message.starts_with(&format!("{verb} ran "))
+                && fault
+                    .message
+                    .contains(" s and ended with no answer to read: ");
+            let bare = fault
+                .message
+                .starts_with(&format!("{verb} ended with no answer to read: "));
+            assert!(
+                if speaks == 7 { timed } else { bare },
+                "{speaks} {verb}: {}",
+                fault.message
+            );
+        }
+    }
+}
+
+/// **A held run's time starts when its root program does** (version 7):
+/// a run held before its start names, on its final line, the same
+/// `started_ms` its standing entry named once started, and an `elapsed_ms`
+/// that counts none of the hold.
+///
+/// Perturbation (measured 2026-12-12): read the fake's clocks at the
+/// admission, before the hold, and the two starts differ.
+#[tokio::test]
+async fn a_held_runs_time_starts_with_its_root_program() {
+    let fake = FakeService::start(&["load"], "idle");
+    let start = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let mut script = Script::answer(Some("load"), json!({"kind": "loaded"}));
+    script.hold_start = Some(start.clone());
+    script.release = Some(release.clone());
+    fake.script(script);
+    let (invoker, _) = invoker(&fake, SOON);
+    let running = {
+        let invoker = invoker.clone();
+        tokio::spawn(async move { invoker.run(AGENT, "load", &person()).await })
+    };
+    // **The run stands before it is held**: waited for under the bound, so
+    // an admission slower than the hold is not read as an empty list.
+    tokio::time::timeout(SOON, async {
+        while fake.with(|s| s.held.first().map(|h| h.started_ms)) != Some(None) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the run stood unstarted");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        fake.with(|s| s.held.first().map(|h| h.started_ms)),
+        Some(None),
+        "held before its start, the run stands unstarted"
+    );
+    start.notify_one();
+    let standing = tokio::time::timeout(SOON, async {
+        loop {
+            if let Some(Some(at)) = fake.with(|s| s.held.first().map(|h| h.started_ms)) {
+                return at;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the run started");
+    release.notify_one();
+    let ran = tokio::time::timeout(SOON, running)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let after = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap();
+    let took = ran.took.expect("the run's time at version 7");
+    assert_eq!(took.started_ms, standing, "{took:?}");
+    assert!(
+        took.elapsed_ms <= after - took.started_ms + 5,
+        "the hold is not counted: {took:?}, {after}"
+    );
 }
 
 /// **Dropped while its run stands unstarted, no id held**: the run stands
@@ -844,6 +949,59 @@ async fn read_back(
         .expect("the read was answered in time")
 }
 
+/// **A final line at version 7 carries the run's time** (the operator
+/// contract's version 7, WeaverAgent's #771): a `ran`'s `started_ms` and
+/// `elapsed_ms` come through as the outcome's `took`, beside the answer and
+/// never in it, and a `fault`'s are said in its message; a service of
+/// version 6, opened at 6, names neither, and nothing is said.
+///
+/// Perturbation (measured 2026-12-12): drop the time from `ran`'s outcome
+/// in `ServiceInvoker::ended`, and the `took` is missing.
+#[tokio::test]
+async fn a_final_line_at_7_carries_the_runs_time_and_at_6_none() {
+    for speaks in [7, 6] {
+        let fake = FakeService::start(&["load", "unload"], "idle");
+        fake.with(|s| s.speaks = speaks);
+        fake.script(Script::of(
+            Some("load"),
+            Act::Answer {
+                exit_code: 0,
+                answer: json!({"kind": "loaded"}),
+                stderr: String::new(),
+                stderr_cut: false,
+            },
+        ));
+        fake.script(Script::of(Some("unload"), Act::Fault("signal 9".into())));
+        let (invoker, _entries) = invoker(&fake, SOON);
+        let ran = run(&invoker, "load").await.unwrap();
+        assert_eq!(invoker.version(), Some(speaks));
+        assert_eq!(ran.answer, Some(json!({"kind": "loaded"})));
+        let fault = run(&invoker, "unload").await.unwrap_err();
+        assert!(fault.message.contains("signal 9"), "{}", fault.message);
+        if speaks == 7 {
+            let took = ran.took.expect("the run's time at 7");
+            let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap();
+            assert!(
+                took.started_ms <= now && now - took.started_ms < 60_000,
+                "{took:?}"
+            );
+            assert!(took.elapsed_ms < 60_000, "{took:?}");
+            assert!(
+                fault.message.starts_with("unload ran ") && fault.message.contains(" s and ended"),
+                "{}",
+                fault.message
+            );
+        } else {
+            assert_eq!(ran.took, None);
+            assert!(
+                fault.message.starts_with("unload ran and ended"),
+                "{}",
+                fault.message
+            );
+        }
+    }
+}
+
 /// **A version 2 service is opened at 2 and grants the ten lines**, the
 /// eight and then `install-loop` and `read-loop`, though its grants name
 /// the two of the enrollment too: it refuses 3 naming 1 and 2, and is
@@ -862,7 +1020,7 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 2]);
     assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
@@ -898,7 +1056,7 @@ const TWELVE: [&str; 12] = [
 
 /// **A version 3 service is opened at 3 and grants the twelve lines**, the
 /// ten and then `gate-request` and `gate-adopt`, though its grants name the
-/// fifteen; asked at 6 and opened at 3; it speaks the loop and the
+/// fifteen; asked at 7 and opened at 3; it speaks the loop and the
 /// enrollment and not the prompt.
 ///
 /// Perturbation: let `admin_service::lines` stop at the ten, and the two
@@ -910,7 +1068,7 @@ async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 3]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 3]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
@@ -937,7 +1095,7 @@ const FIFTEEN: [&str; 15] = [
 /// **A version 4 service is opened at 4 and grants the fifteen lines**,
 /// the twelve and then `seed`, `read-prompt` and `list-save-points` (the
 /// contract's section 8.12), though its grants name `check-model` too;
-/// asked at 6 and opened at 4; it speaks the loop, the enrollment and the
+/// asked at 7 and opened at 4; it speaks the loop, the enrollment and the
 /// prompt, and not the model's check.
 ///
 /// Perturbation: let `admin_service::lines` stop at the twelve, and the
@@ -951,7 +1109,7 @@ async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
     assert_eq!(invoker.version(), Some(4));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 4]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 4]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(!invoker.speaks_check());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
@@ -1002,11 +1160,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![6, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![6, 1, 1],
+        vec![7, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -1026,7 +1184,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 6, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 7, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before

@@ -29,7 +29,7 @@
     <li>An agent runs in a VM made from the appliance. This version covers VMs only. One agent per VM is the recommendation.</li>
     <li>The operator holds the hypervisor, the cards, the disks and the network between VMs.</li>
     <li>The appliance comes with no state disk and no models disk. It comes with itself.</li>
-    <li>The operator adds both in the hypervisor, sized to their need: a models disk at least 10 GB larger than the model, and a state disk of 10 GiB recommended. A smaller state disk is warned at pairing and never refused. The 10 GB margin is guidance. No page judges it.</li>
+    <li>The operator adds both in the hypervisor, sized to their need: a models disk at least 10 GB larger than the model, and a state disk of 10 GiB recommended. A state disk whose filesystem is under 9 GiB is warned at pairing and never refused. The 10 GB margin is guidance. No page judges it.</li>
     <li>The setup script lists the drives. The operator picks the models drive and the state drive. Each mount path is preset to our default, and the operator may type another. Where a disk already holds data, the script asks whether to keep it or erase it.</li>
     <li>GB10 Spark-class devices are hardware we want to deploy to and do not have yet.</li>
   </ul>

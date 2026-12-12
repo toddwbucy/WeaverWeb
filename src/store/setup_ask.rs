@@ -2,6 +2,8 @@
 //! conforms: web-the-setup-keeps-the-latest-report-of-each-stage-verbatim
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-setup-describe-sends-ssh-keys-always-empty
+//! conforms: web-a-laid-report-lands-only-on-a-confirmed-setup-and-each-is-kept-to-64
+//! conforms: web-describe-offers-the-laying-once-confirmed-whatever-laid-reports-are-kept
 //! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
 //!
 //! **The setup connection's three asks at the store** (Spec 8.3): what `admin-con
@@ -23,7 +25,7 @@ use crate::hugging_face::cache::snapshot_path;
 use crate::hugging_face::{RepoFile, RepoId};
 use crate::link::frames::{
     Described, DescribedAdapter, DescribedFile, DescribedLaying, DescribedModel, Digests,
-    REPORT_BOUND, Refusal, Stage,
+    LAID_BOUND, REPORT_BOUND, Refusal, Stage,
 };
 use crate::store::Store;
 use crate::store::key::AgentId;
@@ -222,6 +224,13 @@ impl Store {
     /// by the setup, the stage, the cause's number and the refusal's detail
     /// (Spec 8.3). The reader runs after the commit, so neither its result
     /// nor the line can change the write or its answer.
+    ///
+    /// **A laid report** (Spec 8.3) is the other way round: it lands only on
+    /// a confirmed setup, `not_confirmed` on an open one, since the laying
+    /// follows Confirm, and it is kept beside every earlier one in the order
+    /// it arrived (migration `0071`), never replacing one, at most
+    /// `LAID_BOUND` for each setup, `report_refused` past them. Its reader,
+    /// `weaver-laid/1`'s, runs after the commit as the survey's does.
     pub async fn land_report(
         &self,
         agent_id: &AgentId,
@@ -246,7 +255,69 @@ impl Store {
         else {
             return Ok(Err(Refusal::NoSetup));
         };
-        if setup.get::<String, _>("state") == "confirmed" {
+        let setup_id: String = setup.get("setup_id");
+        let confirmed = setup.get::<String, _>("state") == "confirmed";
+        if stage == Stage::Laid {
+            if !confirmed {
+                return Ok(Err(Refusal::NotConfirmed));
+            }
+            // **The next place in arrival order**: the listener answers one
+            // laid report per row at a time, and the key refuses a second
+            // writer of the same place.
+            let latest: Option<(i32, String)> = sqlx::query_as(
+                "SELECT seq, report FROM agent_setup_laid WHERE setup_id = $1 \
+                 ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(&setup_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let kept = latest.as_ref().map_or(0, |(seq, _)| *seq);
+            // **A retry is kept once**: a report of the same bytes as the
+            // latest is the box sending again after an answer it did not
+            // hear, its commit already landed, so it is answered as landed
+            // and takes no place.
+            if latest.as_ref().is_some_and(|(_, kept)| kept == report) {
+                return Ok(Ok(()));
+            }
+            let read = crate::laid_report::read(report.as_bytes());
+            // **The last place is kept for a report that stands**: one that
+            // names the confirmed tuple laid or admitted, so 63 refusals never
+            // leave a setup that cannot be laid.
+            if kept >= LAID_BOUND - 1 {
+                let tuple: Option<String> =
+                    sqlx::query_scalar("SELECT tuple_id FROM deployment_tuple WHERE setup_id = $1")
+                        .bind(&setup_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                let stands = read.as_ref().is_ok_and(|laid| {
+                    laid.outcome.stands() && tuple.as_deref() == Some(laid.tuple.as_str())
+                });
+                if kept >= LAID_BOUND || !stands {
+                    return Ok(Err(Refusal::ReportRefused));
+                }
+            }
+            sqlx::query(
+                "INSERT INTO agent_setup_laid (setup_id, seq, report, arrived_at) \
+                 VALUES ($1, $2, $3, now())",
+            )
+            .bind(&setup_id)
+            .bind(kept + 1)
+            .bind(report)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            if let Err(refused) = read {
+                tracing::warn!(
+                    setup = %setup_id,
+                    seq = kept + 1,
+                    cause = refused.cause.number(),
+                    detail = %refused.detail,
+                    "the laid report's reader refused a setup report"
+                );
+            }
+            return Ok(Ok(()));
+        }
+        if confirmed {
             return Ok(Err(Refusal::SetupClosed));
         }
         sqlx::query(
@@ -271,6 +342,30 @@ impl Store {
             );
         }
         Ok(Ok(()))
+    }
+
+    /// **A setup's laid reports, in the order they arrived** (Spec 8.3;
+    /// migration `0071`), each read by `weaver-laid/1`'s reader, a refused
+    /// one kept with its cause: read on display alone.
+    pub async fn laid_reports(
+        &self,
+        setup_id: &str,
+    ) -> anyhow::Result<Vec<crate::laid_report::Kept>> {
+        let rows = sqlx::query(
+            "SELECT seq, report, arrived_at FROM agent_setup_laid WHERE setup_id = $1 \
+             ORDER BY seq",
+        )
+        .bind(setup_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| crate::laid_report::Kept {
+                seq: r.get("seq"),
+                arrived_at: r.get("arrived_at"),
+                read: crate::laid_report::read(r.get::<String, _>("report").as_bytes()),
+            })
+            .collect())
     }
 
     /// **Which cache file a pull may be served** (Spec 8.3): the blob only

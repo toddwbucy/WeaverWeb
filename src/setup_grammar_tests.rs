@@ -211,6 +211,7 @@ async fn confirmed_setup() -> Option<(
     );
     let (ada, _) = setup_of(&rig, "bob").await;
     let setup = confirmed(&rig, &reported, &ada, "karl", true).await;
+    crate::laid_report_tests::laid(rig.store(), &setup).await;
     Some((rig, ada, setup, identities, fake, cache))
 }
 

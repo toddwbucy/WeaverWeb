@@ -4088,3 +4088,360 @@ async fn a_chosen_appliance_whose_wait_ended_is_said_so_apart_from_one_gone() {
     );
     assert_eq!(setups_named(s, "karl").await, 0);
 }
+
+/// `report` with standard error kept: the status, the outcome line and
+/// what the command said before it.
+async fn report_said(
+    config: &std::path::Path,
+    stage: Stage,
+    text: &[u8],
+) -> (Status, serde_json::Value, String) {
+    let mut p = captured();
+    let status = box_commands::setup_report(&mut p, config, stage, text).await;
+    let (line, err) = outcome_of(p);
+    (status, line, err)
+}
+
+/// **A laid report lands beside the live link once Confirm stands, and each
+/// one is kept** (Spec 8.3; act 2, the laid stage): against the real
+/// listener with the box's own `setup report --stage laid`, a laid report
+/// for an open setup is refused `not_confirmed`, its reason said, and
+/// nothing kept; once confirmed, a laid report and a refused one beside the
+/// standing admin connection are each `accepted` and leave it standing,
+/// while a pairing report beside it is still refused `already_connected`
+/// and, without it, `setup_closed`; both are kept in the order they arrived,
+/// and the refused one sent again, as a box does after an answer it did not
+/// hear, is `accepted` and kept once; at 64 kept the next is refused
+/// `report_refused`, naming the bound, and nothing is written; the table
+/// refuses a change, a removal and a report of an open setup.
+///
+/// Perturbations (measured 2026-12-12): take the laid report through the
+/// claim, and the one beside the standing connection is refused
+/// `already_connected`; drop the store's `not_confirmed`, and the report on
+/// the open setup is refused `store_unavailable`, the table's trigger
+/// refusing it behind the store; drop the store's bound, and the 65th is
+/// refused `store_unavailable`, the table's CHECK refusing it.
+#[tokio::test]
+async fn a_laid_report_lands_beside_the_live_link_once_confirmed_and_each_is_kept() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
+    let setup = setup.unwrap();
+    let on_box = crate::test_dir::tempdir().unwrap();
+    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let id: AgentId = answer.agent_id.parse().unwrap();
+    let admin_config = on_box.path().join("admin-con.toml");
+    let tuple = "dt-0123456789abcdef";
+    let laid = crate::laid_report_tests::laid_report_of(tuple, "laid", Some(0));
+    let refused = crate::laid_report_tests::laid_report_of(tuple, "refused", Some(1));
+
+    let (status, line, err) = report_said(&admin_config, Stage::Laid, laid.as_bytes()).await;
+    assert_eq!(status, Status::Refused, "{line}");
+    assert_eq!(line["reason"], "not_confirmed", "{line}");
+    assert!(
+        err.contains("the agent is laid once Confirm stands in Weaver Web"),
+        "{err}"
+    );
+    assert!(s.laid_reports(&setup).await.unwrap().is_empty());
+
+    confirmed_at_the_schema(s, &setup).await;
+    let Connect::Admitted(standing) = link_of(&admin_config).connect(hello(Plane::Admin)).await
+    else {
+        panic!("the admin connection is admitted");
+    };
+    sent(&admin_config, Stage::Laid, &laid).await;
+    sent(&admin_config, Stage::Laid, &refused).await;
+    sent(&admin_config, Stage::Laid, &refused).await;
+    assert_eq!(
+        s.laid_reports(&setup).await.unwrap().len(),
+        2,
+        "a retry of the latest is kept once"
+    );
+    let row = s.agent(&id).await.unwrap().unwrap();
+    assert!(
+        row.admin.connected,
+        "the standing connection stands beside the laid reports"
+    );
+    let (status, line) = report(&admin_config, Stage::Pairing, b"{}").await;
+    assert_eq!(status, Status::Refused, "{line}");
+    assert_eq!(line["reason"], "already_connected", "{line}");
+    standing.close().await;
+    let (status, line) = report(&admin_config, Stage::Pairing, b"{}").await;
+    assert_eq!(status, Status::Refused, "{line}");
+    assert_eq!(line["reason"], "setup_closed", "{line}");
+
+    let kept = s.laid_reports(&setup).await.unwrap();
+    let read: Vec<(i32, crate::laid_report::Outcome)> = kept
+        .iter()
+        .map(|k| (k.seq, k.read.as_ref().unwrap().outcome))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (1, crate::laid_report::Outcome::Laid),
+            (2, crate::laid_report::Outcome::Refused)
+        ]
+    );
+    assert_eq!(
+        crate::laid_report::standing(&kept, tuple).map(|k| k.seq),
+        Some(1),
+        "the later refusal is shown beside the laying, never in its place"
+    );
+
+    for _ in 2..crate::link::frames::LAID_BOUND {
+        crate::laid_report_tests::laid(s, &setup).await;
+    }
+    assert_eq!(s.laid_reports(&setup).await.unwrap().len(), 64);
+    let (status, line, err) = report_said(&admin_config, Stage::Laid, refused.as_bytes()).await;
+    assert_eq!(status, Status::Refused, "{line}");
+    assert_eq!(line["reason"], "report_refused", "{line}");
+    assert!(err.contains("at most 64 laid reports"), "{err}");
+    assert_eq!(s.laid_reports(&setup).await.unwrap().len(), 64);
+
+    for sql in [
+        "UPDATE agent_setup_laid SET report = '{}'",
+        "DELETE FROM agent_setup_laid",
+        "TRUNCATE agent_setup_laid",
+    ] {
+        let refused = sqlx::query(sql).execute(&s.pool).await.expect_err(sql);
+        assert!(
+            refused.to_string().contains("append-only"),
+            "{sql}: {refused}"
+        );
+    }
+    let (_, _, open) = begin(rig.store(), &ada, "otto").await;
+    let refused = sqlx::query(
+        "INSERT INTO agent_setup_laid (setup_id, seq, report, arrived_at) VALUES ($1, 1, '{}', now())",
+    )
+    .bind(open.unwrap())
+    .execute(&s.pool)
+    .await
+    .expect_err("a laid report of an open setup");
+    assert!(refused.to_string().contains("follows Confirm"), "{refused}");
+}
+
+/// **After a refused laid report, describe offers the laying again, and a
+/// later laid report stands** (Spec 6.2, 8.3; the Planner's note of
+/// 2026-12-12 on act 2, the refused report): end to end, a box enrolled
+/// against the real listener, its setup confirmed through its pages. Before
+/// any report, Confirm's pane draws the Laid step waiting, re-fetched while
+/// it waits, and Check the model is held, its post refused 409; the box's
+/// describe offers the laying. A `refused` report of the tuple is kept, the
+/// pane says it is not laid and the check stays held, and describe still
+/// offers the laying, so the setup script's next run asks for it again. A
+/// later `laid` report then stands: the pane draws it laid, the refused one
+/// beside it, the check no longer waits on the laying and the fragment
+/// stops re-fetching, and describe still offers the laying. A report of
+/// another tuple and an unread one are each shown as what they are and
+/// change nothing that stands. At 63 kept, the last place is kept for a
+/// report that stands: a refused one is refused `report_refused`, a laid one
+/// of the tuple lands 64th, and the next is refused.
+///
+/// Perturbations (measured 2026-12-12): withdraw the laying from describe
+/// once a refused report is kept, and the box reads no laying; let any
+/// report of the tuple stand, and the check is offered after the refused
+/// one; keep no last place, and the 64th, refused, is `accepted`.
+#[tokio::test]
+async fn after_a_refused_laid_report_describe_offers_the_laying_and_a_later_laid_one_stands() {
+    let cache = crate::test_dir::tempdir().unwrap();
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some(rig) = crate::setup_tests::rig_full_with(
+        None,
+        Some(cache.path().to_path_buf()),
+        &base,
+        Arc::new(crate::box_report::Kept),
+    )
+    .await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().cloned(),
+        rig.puller.verified(),
+    );
+    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let on_box = crate::test_dir::tempdir().unwrap();
+    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let admin_config = on_box.path().join("admin-con.toml");
+    sent(
+        &admin_config,
+        Stage::Pairing,
+        &crate::setup_place_tests::laid_pairing_report(),
+    )
+    .await;
+    crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await)
+        .await;
+    let pull = crate::setup_models_tests::pull_of(s, &setup, "decoder").await;
+    assert_eq!(crate::setup_models_tests::ended(s, &pull).await, "verified");
+    let (status, body, _) = crate::setup_place_tests::post(
+        &rig,
+        &ada,
+        &setup,
+        "placement",
+        &[
+            ("version", &version_of(s, &setup).await),
+            ("context_length", "4096"),
+            ("turn_context", "continuous"),
+            ("device", "0"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::setup_place_tests::identity_kept(s).await;
+    let (status, body, _) = crate::setup_place_tests::post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version_of(s, &setup).await)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
+    let confirmed = s.deployment_tuple(&setup).await.unwrap().unwrap();
+    assert!(
+        confirmed.laid_follows,
+        "a tuple written from 0071 is followed by its laying"
+    );
+    let tuple = confirmed.tuple_id;
+    let confirm = format!("/setup/{setup}/confirm");
+    let action = format!(r#"action="/setup/{setup}/confirm/check""#);
+    let waits = "Check the model waits on the laying";
+    let fragment = || async {
+        let (status, _, body) = crate::admin_tests::send_as(
+            &rig.app,
+            "GET",
+            &format!("/setup/{setup}/confirm/check"),
+            None,
+            &ada,
+        )
+        .await;
+        (status, body)
+    };
+    let laying_offered = || async {
+        let (status, line) = describe(&admin_config).await;
+        assert_eq!(status, Status::Done, "{line}");
+        assert_eq!(line["laying"]["tuple"], serde_json::json!(tuple), "{line}");
+    };
+
+    // No report yet: waiting, the check held, the fragment re-fetched.
+    let page = crate::setup_place_tests::read(&rig.app, &confirm, &ada).await;
+    assert!(page.contains("<h3>Laid</h3>"), "{page}");
+    assert!(
+        page.contains(r#"<span class="status hold">waiting</span>"#),
+        "{page}"
+    );
+    assert!(page.contains(waits), "{page}");
+    assert!(!page.contains(&action), "{page}");
+    assert!(
+        page.contains(&format!(
+            r#"hx-get="/setup/{setup}/confirm/check" hx-trigger="every 15s""#
+        )),
+        "{page}"
+    );
+    let (status, body, _) =
+        crate::setup_place_tests::post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains(waits), "{body}");
+    assert_eq!(
+        fragment().await.0,
+        StatusCode::OK,
+        "re-fetched while it waits"
+    );
+    laying_offered().await;
+
+    // A refused report: kept, not laid, the check held, the laying offered.
+    sent(
+        &admin_config,
+        Stage::Laid,
+        &crate::laid_report_tests::laid_report_of(&tuple, "refused", Some(1)),
+    )
+    .await;
+    let page = crate::setup_place_tests::read(&rig.app, &confirm, &ada).await;
+    assert!(
+        page.contains(r#"<span class="status fail">not laid</span>"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<span class="status fail">refused</span>"#),
+        "{page}"
+    );
+    assert!(page.contains(waits), "{page}");
+    assert!(!page.contains(&action), "{page}");
+    let (status, body, _) =
+        crate::setup_place_tests::post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    laying_offered().await;
+
+    // A later laid report stands, the refused one beside it.
+    sent(
+        &admin_config,
+        Stage::Laid,
+        &crate::laid_report_tests::laid_report_of(&tuple, "laid", Some(0)),
+    )
+    .await;
+    // Another tuple's report and an unread one change nothing that stands.
+    sent(
+        &admin_config,
+        Stage::Laid,
+        &crate::laid_report_tests::laid_report_of("dt-fedcba9876543210", "refused", Some(1)),
+    )
+    .await;
+    sent(&admin_config, Stage::Laid, "{}").await;
+    let page = crate::setup_place_tests::read(&rig.app, &confirm, &ada).await;
+    assert!(
+        page.contains(
+            r#"<span class="status ok">laid</span> The appliance's setup script laid the agent from this tuple, under <span class="mono">/mnt/weaver/state</span>"#
+        ),
+        "{page}"
+    );
+    let rows = page.split("<h3>Check the model</h3>").next().unwrap();
+    // The latest first: each row found after the one before it.
+    let mut at = 0;
+    for row in [
+        "unread</span> refused by weaver-laid/1's cause 4",
+        "another tuple's",
+        r#"<span class="status ok">laid</span></td>"#,
+        r#"<span class="status fail">refused</span></td>"#,
+    ] {
+        at += rows[at..]
+            .find(row)
+            .unwrap_or_else(|| panic!("{row} after {at}: {rows}"));
+    }
+    assert!(!page.contains(waits), "{page}");
+    assert_eq!(
+        fragment().await.0.as_u16(),
+        286,
+        "the fragment stops re-fetching once the laying stands"
+    );
+    laying_offered().await;
+
+    // The last place is kept for a report that stands.
+    let refused = crate::laid_report_tests::laid_report_of(&tuple, "refused", Some(1));
+    while s.laid_reports(&setup).await.unwrap().len() < 63 {
+        let seq = s.laid_reports(&setup).await.unwrap().len() + 1;
+        sqlx::query(
+            "INSERT INTO agent_setup_laid (setup_id, seq, report, arrived_at) \
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(&setup)
+        .bind(i32::try_from(seq).unwrap())
+        .bind(&refused)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    }
+    let other = crate::laid_report_tests::laid_report_of(&tuple, "refused", Some(2));
+    let (status, line) = report(&admin_config, Stage::Laid, other.as_bytes()).await;
+    assert_eq!(status, Status::Refused, "{line}");
+    assert_eq!(line["reason"], "report_refused", "{line}");
+    let laid = crate::laid_report_tests::laid_report_of(&tuple, "laid", Some(0));
+    sent(&admin_config, Stage::Laid, &laid).await;
+    assert_eq!(s.laid_reports(&setup).await.unwrap().len(), 64);
+    let (status, line) = report(&admin_config, Stage::Laid, other.as_bytes()).await;
+    assert_eq!(status, Status::Refused, "{line}");
+    assert_eq!(line["reason"], "report_refused", "{line}");
+}

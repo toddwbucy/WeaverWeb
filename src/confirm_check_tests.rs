@@ -287,6 +287,7 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_prepare_state(
     )
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    crate::laid_report_tests::laid(s, &setup).await;
     let tuple = tuple_of(s, &setup).await;
     let confirm = format!("/setup/{setup}/confirm");
     let action = format!(r#"action="/setup/{setup}/confirm/check""#);
@@ -403,6 +404,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     )
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    crate::laid_report_tests::laid(s, &setup).await;
     let tuple = tuple_of(s, &setup).await;
     let confirm = format!("/setup/{setup}/confirm");
     let sha = "a".repeat(64);
@@ -586,6 +588,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             .as_deref(),
         Some(later_tuple)
     );
+    crate::laid_report_tests::laid(s, later).await;
     let asked = rig.checks.asked.load(Ordering::SeqCst);
     rig.checks.answer(Answering::Outcome(
         0,
@@ -715,6 +718,7 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
     )
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    crate::laid_report_tests::laid(s, &setup).await;
     let confirm = format!("/setup/{setup}/confirm");
     for (takes, words) in [
         (None, "The agent's admin link is down"),
@@ -829,6 +833,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     let tuple = tuple_of(s, &setup).await;
+    crate::laid_report_tests::laid(s, &setup).await;
 
     // The admin connection, its admission's `show` answered idle: a load
     // made at the box's console stands at the reconnect.
@@ -1352,6 +1357,7 @@ async fn a_check_whose_row_fails_to_write_is_kept_on_a_later_try() {
     )
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    crate::laid_report_tests::laid(s, &setup).await;
     let tuple = tuple_of(s, &setup).await;
     // A sequence's value survives the refused write's rollback, so the
     // trigger refuses the first two writes and admits the third. The rig's
@@ -1384,4 +1390,91 @@ async fn a_check_whose_row_fails_to_write_is_kept_on_a_later_try() {
     .await
     .unwrap();
     assert_eq!((rows, tries), (1, 3), "one row, on the third try");
+}
+
+/// **A setup paired before the laid stage is never held on a laying**
+/// (Spec 6.2; migration `0071`): its setup script laid the agent's account
+/// and folder right after the pairing and sends no laid report, so a tuple
+/// confirmed from it after the migration reads `laid_follows` false, the
+/// check is offered with no laid report kept, and a laid report that
+/// arrives anyway is shown and holds nothing, never "not laid".
+///
+/// Perturbation (measured 2026-12-12): set `laid_follows` true for every
+/// new tuple, from Confirm's time alone, and the tuple of a setup paired
+/// before the stage reads it true.
+#[tokio::test]
+async fn a_setup_paired_before_the_laid_stage_is_never_held_on_a_laying() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) =
+        crate::setup_models_tests::rig_boxed(true, reported.clone()).await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().cloned(),
+        rig.puller.verified(),
+    );
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
+    let (setup, version) =
+        crate::setup_place_tests::to_confirm(&rig, &reported, &ada, "karl", false, true).await;
+    sqlx::query(
+        "UPDATE agent_setup SET paired_at = (SELECT began_at FROM laid_stage) - interval '1 day' \
+         WHERE setup_id = $1",
+    )
+    .bind(&setup)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
+    let confirmed = s.deployment_tuple(&setup).await.unwrap().unwrap();
+    assert!(!confirmed.laid_follows, "paired before the laid stage");
+
+    let confirm = format!("/setup/{setup}/confirm");
+    let action = format!(r#"action="/setup/{setup}/confirm/check""#);
+    let page = read(&rig.app, &confirm, &ada).await;
+    assert!(!page.contains("<h3>Laid</h3>"), "{page}");
+    assert!(page.contains(&action), "{page}");
+    assert!(
+        !page.contains(&format!(
+            r#"hx-get="/setup/{setup}/confirm/check" hx-trigger="every 15s""#
+        )),
+        "{page}"
+    );
+
+    sqlx::query(
+        "INSERT INTO agent_setup_laid (setup_id, seq, report, arrived_at) \
+         VALUES ($1, 1, $2, now())",
+    )
+    .bind(&setup)
+    .bind(crate::laid_report_tests::laid_report_of(
+        &confirmed.tuple_id,
+        "refused",
+        Some(1),
+    ))
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let page = read(&rig.app, &confirm, &ada).await;
+    assert!(page.contains("<h3>Laid</h3>"), "{page}");
+    assert!(page.contains("laid at the pairing</span>"), "{page}");
+    assert!(!page.contains("not laid</span>"), "{page}");
+    assert!(page.contains(&action), "{page}");
 }

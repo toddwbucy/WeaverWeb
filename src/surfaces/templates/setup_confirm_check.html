@@ -5,7 +5,40 @@
     did not pass; the way on to the agent's Loop page once it did. A setup a
     later confirmed setup of the agent supersedes offers no check and no way
     on, its own check passed or not, and names the later setup's Confirm
-    page instead, since the gate reads that one. -#}
+    page instead, since the gate reads that one. Before the check, the
+    laying (Spec 6.2): the report that stands for the tuple's laying, or
+    the wait for one, and every laid report kept, the latest first; Check
+    the model waits on a laid or admitted report naming the tuple. -#}
+{%- if check.laid.follows || !check.laid.rows.is_empty() %}
+<h3>Laid</h3>
+{%- if let Some(row) = check.laid.standing %}
+{%- if row.word == "laid" %}
+<p><span class="status ok">laid</span> The appliance's setup script laid the agent from this tuple{% if let Some(dir) = row.directory %}, under <span class="mono">{{ dir }}</span>{% endif %}, and reported it at {{ row.arrived }}.</p>
+{%- else %}
+<p><span class="status hold">admitted</span> The appliance's setup script admitted the agent from this tuple, and create-agent.sh exited {% if let Some(exit) = row.exit %}{{ exit }}{% endif %}, reported at {{ row.arrived }}. The agent stands and needs no take-down; its lines below say what to finish by hand.</p>
+{%- endif %}
+{%- else if !check.awaits_laying() %}
+{%- if check.laid.follows %}
+<p><span class="note read">superseded</span> A later confirmed setup of this agent holds the laying, and its laid reports land on that setup; the reports below hold nothing.</p>
+{%- else %}
+<p><span class="note read">laid at the pairing</span> This setup was paired before the laying followed Confirm, so the agent was laid at the pairing and Check the model waits on no report; the reports below hold nothing.</p>
+{%- endif %}
+{%- else if check.laid.rows.is_empty() %}
+<p><span class="status hold">waiting</span> Once Confirm stands, the appliance's setup script lays the agent from this tuple and reports the laying here. No report has arrived. This pane asks again every 15 seconds.</p>
+{%- else %}
+<p><span class="status fail">not laid</span> No report names this tuple's agent laid or admitted; the reports are below, the latest first. Run the appliance's setup script again: it asks Weaver Web for the laying again, and a laid report then takes the refused one's place.</p>
+{%- endif %}
+{%- if !check.laid.rows.is_empty() %}
+<table>
+  <thead><tr><th>Arrived</th><th>Read as</th><th>Tuple</th><th>Exit</th><th>Folder</th><th>Lines</th></tr></thead>
+  <tbody>
+  {%- for row in check.laid.rows %}
+  <tr><td>{{ row.arrived }}</td><td><span class="status {{ row.hue }}">{{ row.word }}</span>{% if let Some(why) = row.unread %} {{ why }}{% endif %}</td><td class="mono">{% if let Some(tuple) = row.tuple %}{{ tuple }}{% if row.another %} <span class="note read">another tuple's</span>{% endif %}{% endif %}</td><td>{% if let Some(exit) = row.exit %}{{ exit }}{% endif %}</td><td class="mono">{% if let Some(dir) = row.directory %}{{ dir }}{% endif %}</td><td class="mono">{% if row.unread.is_none() %}{% if row.lines.is_empty() %}no reason was given{% else %}{% for line in row.lines %}{{ line }}{% if !loop.last %}<br>{% endif %}{% endfor %}{% endif %}{% endif %}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- endif %}
 <h3>Check the model</h3>
 {%- if let Some(at) = check.running %}
 <p><span class="status hold">running</span> Asked at {{ at }}. admin reads every byte of the base on the box as root and compares its file type and SHA-256 with the declaration; a large base takes many minutes. This pane draws the outcome when it lands.</p>

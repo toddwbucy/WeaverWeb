@@ -46,8 +46,8 @@ use crate::deadline::{self, Passed};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
     FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal,
-    Refusal, SetupAsk, ToClient, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome,
-    WireBytes, capability, no_transfer,
+    Refusal, SetupAsk, Stage, ToClient, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault,
+    VerbOutcome, WireBytes, capability, no_transfer,
 };
 use crate::link::prompt_box::{PromptBack, PromptInstall, SaveName, SavePoints, SavePointsBack};
 use crate::link::register::{
@@ -1645,6 +1645,9 @@ struct Inner {
     /// beside the live admin connection, and a second one for the same
     /// row while the first is answered is refused `busy`.
     describing: Mutex<HashSet<AgentId>>,
+    /// **The rows whose laid report is in flight** (Spec 8.3): one per row
+    /// at a time, beside the live admin connection, as a describe is.
+    reporting_laid: Mutex<HashSet<AgentId>>,
     windows: TraceViews,
     acknowledged: Mutex<HashMap<AgentId, Position>>,
     next_ask: AtomicU64,
@@ -2092,6 +2095,7 @@ impl Listener {
                 ticketed: Mutex::new(HashMap::new()),
                 next_ticketed: AtomicU64::new(0),
                 describing: Mutex::new(HashSet::new()),
+                reporting_laid: Mutex::new(HashSet::new()),
                 windows: TraceViews::new(),
                 acknowledged: Mutex::new(HashMap::new()),
                 next_ask: AtomicU64::new(1),
@@ -6295,28 +6299,29 @@ struct SetupClaim<'a> {
     key: (AgentId, Plane),
 }
 
-/// A describe's place among the describes in flight, its row's one, given
-/// back however the describe ends.
-struct DescribeHeld<'a> {
+/// A describe's or a laid report's place among those in flight, its row's
+/// one, given back however the ask ends.
+struct BesideHeld<'a> {
     describing: &'a Mutex<HashSet<AgentId>>,
     agent: AgentId,
 }
 
-impl<'a> DescribeHeld<'a> {
-    /// The row's place, or `None` where a describe of the row is in flight.
+impl<'a> BesideHeld<'a> {
+    /// The row's place, or `None` where an ask of its kind on the row is in
+    /// flight.
     fn hold(describing: &'a Mutex<HashSet<AgentId>>, agent: &AgentId) -> Option<Self> {
         describing
             .lock()
             .unwrap()
             .insert(agent.clone())
-            .then(|| DescribeHeld {
+            .then(|| BesideHeld {
                 describing,
                 agent: agent.clone(),
             })
     }
 }
 
-impl Drop for DescribeHeld<'_> {
+impl Drop for BesideHeld<'_> {
     fn drop(&mut self) {
         self.describing.lock().unwrap().remove(&self.agent);
     }
@@ -6344,8 +6349,8 @@ impl Drop for SetupClaim<'_> {
 /// its roster a check against the certificate's binding and its plane the
 /// admin's, and by one live connection per credential, decided under the
 /// row's lock against the live map and every other setup connection, but
-/// for its two exceptions, the ticketed pull and the describe, which claim
-/// nothing. It opens no trace door, asks no `show`, writes no link state, so it counts
+/// for its three exceptions, the ticketed pull, the describe and the laid
+/// report, which claim nothing. It opens no trace door, asks no `show`, writes no link state, so it counts
 /// for nothing in presence, and is answered once and closed.
 #[allow(clippy::too_many_arguments)]
 async fn serve_setup(
@@ -6441,26 +6446,36 @@ async fn serve_setup(
         }
         return;
     }
-    // **A describe, the second exception** (Spec 8.3; the Planner's grade
-    // of 2026-12-12): a read, admitted beside the live admin connection and
-    // claiming nothing, so it never displaces admin-con nor refuses its
-    // reconnection, and counts for nothing in presence. One per row at a
+    // **A describe and a laid report, the second and third exceptions**
+    // (Spec 8.3; the Planner's grades of 2026-12-12): admitted beside the
+    // live admin connection and claiming nothing, so neither displaces
+    // admin-con nor refuses its reconnection, and neither counts in
+    // presence. The setup script asks both once Confirm stands, while
+    // admin-con's service holds its connection. One of each per row at a
     // time, `busy` past it. The store's answer still checks the asking
     // credential is live.
-    let _describing = if matches!(asked.ask, SetupAsk::Describe) {
-        let Some(held) = DescribeHeld::hold(&inner.describing, &agent.agent_id) else {
-            tracing::warn!(
-                "link from {peer}: a setup describe for {} while another is answered, refused busy",
-                agent.agent_id
-            );
-            refuse(tx, writer, Refusal::Busy).await;
-            return;
-        };
-        Some(held)
-    } else {
-        None
+    let beside = match &asked.ask {
+        SetupAsk::Describe => Some(("describe", &inner.describing)),
+        SetupAsk::Report {
+            stage: Stage::Laid, ..
+        } => Some(("laid report", &inner.reporting_laid)),
+        _ => None,
     };
-    let (_claim, closing) = if _describing.is_some() {
+    let _beside = match beside {
+        Some((what, places)) => {
+            let Some(held) = BesideHeld::hold(places, &agent.agent_id) else {
+                tracing::warn!(
+                    "link from {peer}: a setup {what} for {} while another is answered, refused busy",
+                    agent.agent_id
+                );
+                refuse(tx, writer, Refusal::Busy).await;
+                return;
+            };
+            Some(held)
+        }
+        None => None,
+    };
+    let (_claim, closing) = if _beside.is_some() {
         (None, watch::channel(false).1)
     } else {
         let key = (agent.agent_id.clone(), plane);

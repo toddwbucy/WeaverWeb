@@ -3,7 +3,7 @@
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
 //! own transcript of its service, versions 1 to 7, carried byte for byte from
-//! its commit `c45fdafb`, the merge of `toddwbucy/WeaverAgent#771`, and pinned
+//! its commit `abade583`, the merge of `toddwbucy/WeaverAgent#785`, and pinned
 //! here by SHA-256. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
@@ -34,7 +34,7 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "e2be0732f557409f2fd305f25aecc59998783d52ead778c93603f14695a0806e";
+    "8524cfac48c7c7eef6ed6c34147880df0ea0c8adfe7cf16c74f44a1c56c12fa7";
 
 /// The connector's lines the contract writes to be refused, which no type
 /// of this repository can say: a purpose it does not have, an ask it does
@@ -175,8 +175,8 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 7 service** (WeaverAgent's
-            // `c45fdafb`), so a refusal here names 7, the run's time, as the
+            // **The transcript is of a version 7 service** (version 7
+            // since WeaverAgent's `c45fdafb`), so a refusal here names 7, the run's time, as the
             // highest, and the one opening refused asked 8.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions

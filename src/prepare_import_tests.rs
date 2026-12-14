@@ -20,6 +20,7 @@ use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, StageWrote, TEMPLATE_1_VERSION, VersionSource};
 use crate::store::state_row::{IMPORT, RowSource};
 use crate::store::{AgentId, Store};
+use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_import::{NO_SUCH_TABLE, NOTHING_IMPORTED};
 use crate::verbs_tests::{Operated, operated};
 
@@ -376,6 +377,32 @@ async fn no_grant_answers_404() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(records(&o).await.len(), 2);
+    assert!(rows(&o).await.is_empty());
+}
+
+/// **A grant without `seed` answers 403 with one record** (CodeRabbit on
+/// #443): an observer reads the agent but imports nothing.
+///
+/// Perturbation (measured 2026-12-14): drop the `seed` check from the
+/// grant, and the observer's import lands.
+#[tokio::test]
+async fn a_grant_without_seed_answers_403() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let v1 = staged_nodes(&s, &o.bea, &karl).await;
+    let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = crate::host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (status, _, body) = post(&o, &cay_session, "node", "id,label\n1,one\n", &v1).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body, NOT_GRANTED);
+    assert_eq!(
+        records(&o).await,
+        [(IMPORT.to_owned(), None, Some(NOT_GRANTED.to_owned()))]
+    );
     assert!(rows(&o).await.is_empty());
 }
 

@@ -49,7 +49,12 @@ fn the_connectors_link_no_libcrypto_and_the_server_does() {
 /// **The install's connector build compiles no OpenSSL at all**: without
 /// the default features, `openssl-sys` is in no normal dependency of the
 /// package, so the connectors cannot link it whatever the linker does. Nor
-/// `x509-parser`, the console's request parser.
+/// `x509-parser`, the console's request parser, nor SQLite (`rusqlite` and
+/// its bundled `libsqlite3-sys`, the `schema` feature's), which `ldd` cannot
+/// see, being compiled in (CodeRabbit on #443).
+///
+/// Perturbation (measured 2026-12-14): make `rusqlite` a dependency the
+/// default features do not gate, and the graph holds it.
 ///
 /// Perturbation: make the parser a dependency the default features do not
 /// gate (rcgen's `x509-parser` feature in its own line), and the graph
@@ -77,7 +82,13 @@ fn the_connector_build_without_passkeys_holds_no_openssl() {
     );
     let tree = String::from_utf8_lossy(&output.stdout);
     assert!(tree.contains("weaver-web"), "the tree was read: {tree}");
-    for crate_name in ["openssl-sys", "webauthn-rs", "x509-parser"] {
+    for crate_name in [
+        "openssl-sys",
+        "webauthn-rs",
+        "x509-parser",
+        "rusqlite",
+        "libsqlite3-sys",
+    ] {
         assert!(
             !tree
                 .lines()
@@ -87,8 +98,9 @@ fn the_connector_build_without_passkeys_holds_no_openssl() {
     }
 }
 
-/// **The default graph holds the parser**, so the measurement above reads a
-/// graph that could hold it: the `enrollment` feature brings it in.
+/// **The default graph holds the parser and SQLite**, so the measurement
+/// above reads a graph that could hold them: the `enrollment` feature
+/// brings the parser in and the `schema` feature SQLite.
 #[test]
 fn the_default_build_holds_the_request_parser() {
     let output = Command::new(env!("CARGO"))
@@ -110,8 +122,11 @@ fn the_default_build_holds_the_request_parser() {
         String::from_utf8_lossy(&output.stderr)
     );
     let tree = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        tree.lines().any(|line| line.starts_with("x509-parser ")),
-        "the default graph holds no x509-parser: {tree}"
-    );
+    for crate_name in ["x509-parser", "rusqlite", "libsqlite3-sys"] {
+        assert!(
+            tree.lines()
+                .any(|line| line.starts_with(&format!("{crate_name} "))),
+            "the default graph holds no {crate_name}: {tree}"
+        );
+    }
 }

@@ -647,6 +647,33 @@ async fn a_new_template_starts_from_the_version_loaded() {
             record(NEW, Some("failed"), None),
         ]
     );
+    // From a revision that is not the default (CodeRabbit on #443): its
+    // bytes and its identity, never Template 1's.
+    let text = format!("{TEMPLATE_1}# a revision\n");
+    let (status, headers, body) = plain(
+        app,
+        "POST",
+        &format!("{}/file", page_of(&o.karl)),
+        Some(file_form(TEMPLATE_1_VERSION, 1, &text)),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let revision = led_to(&headers);
+    assert_ne!(revision, TEMPLATE_1_VERSION);
+    let (status, headers, body) = plain(
+        app,
+        "POST",
+        &new_at,
+        Some(format!("name=Revised&from={revision}")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let made = o.rig.store().schema_version(&led_to(&headers)).await;
+    let made = made.unwrap().unwrap();
+    assert_eq!(made.text, text);
+    assert_eq!(made.based_on.as_deref(), Some(revision.as_str()));
 }
 
 /// **A person without a grant meets the unknown agent, and an observer

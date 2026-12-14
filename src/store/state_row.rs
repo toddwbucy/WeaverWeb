@@ -684,13 +684,15 @@ impl Store {
             .iter()
             .map(row_of)
             .collect::<anyhow::Result<_>>()?;
-        if rows_read(&heads) != read {
-            tx.rollback().await?;
-            return Ok(RowWrote::TableMoved(heads.len()));
-        }
+        // An emptied table first, so it is said as empty and never as rows
+        // to read again (the Planner's review of #444).
         if heads.is_empty() {
             tx.rollback().await?;
             return Ok(RowWrote::Unchanged);
+        }
+        if rows_read(&heads) != read {
+            tx.rollback().await?;
+            return Ok(RowWrote::TableMoved(heads.len()));
         }
         sqlx::query(
             "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, \

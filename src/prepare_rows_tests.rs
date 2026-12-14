@@ -829,7 +829,10 @@ async fn clear_records(o: &Operated) -> Vec<Record> {
 /// `clear_state_table`, and the clear over the stale read removes the row
 /// written since. Perturbation (measured 2026-12-14): draw the confirm
 /// whatever the grant (`may_write && ...` taken as `true && ...`), and the
-/// observer's page carries it.
+/// observer's page carries it. Perturbation (measured 2026-12-14): draw the
+/// confirm after a refused clear, and its redraw carries a fresh read.
+/// Perturbation (measured 2026-12-14): check the rows read before an emptied
+/// table, and the empty table is said as rows to read again.
 #[tokio::test]
 async fn a_table_is_cleared_over_the_rows_read() {
     let Some((o, v1, cay, dee)) = prepared().await else {
@@ -873,6 +876,15 @@ async fn a_table_is_cleared_over_the_rows_read() {
         ),
         "{page}"
     );
+    assert_eq!(rows(&o).await.len(), 4);
+    // The refusal's redraw draws no confirm: a second press never removes a
+    // row the person has not read, and the read posted again is refused.
+    assert!(
+        clear_read(&page).is_none(),
+        "no confirm after a refused clear: {page}"
+    );
+    let (status, _, page) = clear(&o, &o.bea_session, &v1, &stale).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert_eq!(rows(&o).await.len(), 4);
 
     // Over the rows read, every row goes.
@@ -923,13 +935,20 @@ async fn a_table_is_cleared_over_the_rows_read() {
         "no confirm on an empty table: {page}"
     );
 
-    // Nothing left to clear.
-    let (status, _, page) = clear(&o, &o.bea_session, &v1, &rows_read(&[])).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(
-        page.contains("The table holds no live row. Nothing was written."),
-        "{page}"
-    );
+    // Nothing left to clear, whatever the read posted: an emptied table is
+    // said as empty, never as rows to read again.
+    for posted in [rows_read(&[]), read.clone()] {
+        let (status, _, page) = clear(&o, &o.bea_session, &v1, &posted).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{page}");
+        assert!(
+            page.contains("The table holds no live row. Nothing was written."),
+            "{page}"
+        );
+        assert!(
+            !page.contains("Read the page again to remove them"),
+            "{page}"
+        );
+    }
 
     // Refused before any reference: 403 for an observer, 404 for no grant.
     let (status, _, body) = clear(&o, &cay, &v1, &read).await;
@@ -942,10 +961,17 @@ async fn a_table_is_cleared_over_the_rows_read() {
     assert_eq!(
         clear_records(&o).await,
         [
+            // The stale read, twice.
             record(CLEAR, None, None),
             record(CLEAR, Some("failed"), None),
             record(CLEAR, None, None),
+            record(CLEAR, Some("failed"), None),
+            // The read of the rows held.
+            record(CLEAR, None, None),
             record(CLEAR, Some("ok"), None),
+            // The emptied table, twice.
+            record(CLEAR, None, None),
+            record(CLEAR, Some("failed"), None),
             record(CLEAR, None, None),
             record(CLEAR, Some("failed"), None),
             record(CLEAR, None, Some(NOT_GRANTED)),
@@ -1037,4 +1063,156 @@ async fn a_row_is_saved_again_from_its_form_as_drawn() {
         "{page}"
     );
     assert_eq!(tags, deep, "the json drawn compact");
+}
+
+/// **A save that changes a row's key into one another live row holds
+/// answers 409**, for a row edited as for a new one, and lands nothing.
+///
+/// Perturbation (measured 2026-12-14): check a key taken for new rows alone
+/// (`read == 0`), and the edit lands a second live row under the key.
+#[tokio::test]
+async fn an_edit_into_a_key_held_answers_409() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    for (id, label) in [("1", "one"), ("2", "two")] {
+        let (status, _, body) = save(
+            &o,
+            &o.bea_session,
+            row_form(&v1, "", 0, &[("id", id), ("label", label)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    }
+    let karl: AgentId = o.karl.parse().unwrap();
+    let two = o
+        .rig
+        .store()
+        .state_rows(&karl, "node")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == "2")
+        .unwrap();
+    let (status, _, page) = save(
+        &o,
+        &o.bea_session,
+        row_form(&v1, &two.row_id, 1, &[("id", "1"), ("label", "two")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(
+        pane(&page).contains("Another live row of the table holds that key."),
+        "{page}"
+    );
+    assert_eq!(
+        rows(&o)
+            .await
+            .into_iter()
+            .map(|(key, version, _)| (key, version))
+            .collect::<Vec<_>>(),
+        [("1".to_owned(), 1), ("2".to_owned(), 1)]
+    );
+}
+
+/// **A clear stays in its table and its agent**: clearing karl's `node`
+/// leaves karl's `edge` rows and another agent's `node` rows standing.
+///
+/// Perturbation (measured 2026-12-14): drop the table from the clear's read
+/// of the live rows (`table_name = $2` taken as `$2::text IS NOT NULL`), and
+/// the rows read spell the `edge` row too, so the clear answers 409; drop
+/// the rows-read check with it, and the clear writes a removal version of
+/// the `edge` row (under the name `node`, which a read of `edge`'s live rows
+/// alone does not see; its versions do).
+#[tokio::test]
+async fn a_clear_stays_in_its_table_and_its_agent() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    // A second version, node and edge, staged over the first for karl.
+    let both = format!(
+        "{NODES}
+[[table]]
+name = \"edge\"
+key = \"id\"
+[[table.column]]
+name = \"id\"
+type = \"integer\"
+required = true
+"
+    );
+    let schema_id = s.mint_key("sc").await.unwrap();
+    let v2 = s.mint_key("sv").await.unwrap();
+    let first = s
+        .state_first(&o.bea, Target::Schema(&schema_id), schema::NEW)
+        .await
+        .unwrap();
+    let wrote = s
+        .new_schema(
+            session_of(&s, &o.bea).await,
+            &o.bea,
+            &karl,
+            &schema_id,
+            "Nodes and edges",
+            &v2,
+            &both,
+            VersionSource::File,
+            None,
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrote, SchemaWrote::Done(1));
+    stage(&s, &o.bea, &karl, &v2, Some(&v1)).await;
+    // Another agent, bea operating it, Nodes staged for it.
+    let (jane, _) = o.rig.register(&o.ada_session, "box-b", "jane").await;
+    let granted = host::grant_add(&s, &o.bea, "operator", Some(&jane), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let jane_id: AgentId = jane.parse().unwrap();
+    let jv = nodes_named(&s, &o.bea, &jane_id, "Nodes for jane").await;
+    stage(&s, &o.bea, &jane_id, &jv, None).await;
+    let rows_at =
+        |agent: &str, table: &str| format!("/agents/{agent}/prepare/schema/tables/{table}/rows");
+    for (agent, version, table, form) in [
+        (&o.karl, &v2, "node", "&c_id=1&c_label=one"),
+        (&o.karl, &v2, "edge", "&c_id=1"),
+        (&jane, &jv, "node", "&c_id=1&c_label=one"),
+    ] {
+        let (status, _, body) = plain(
+            &o,
+            "POST",
+            &rows_at(agent, table),
+            Some(format!("staged={version}&row=&read=0{form}")),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{agent} {table}: {body}");
+    }
+    let held = s.state_rows(&karl, "node").await.unwrap();
+    assert_eq!(held.len(), 1);
+    let others = [
+        (&karl, s.state_rows(&karl, "edge").await.unwrap()),
+        (&jane_id, s.state_rows(&jane_id, "node").await.unwrap()),
+    ];
+    let at = format!("/agents/{}/prepare/schema/tables/node/clear", o.karl);
+    let (status, _, body) = plain(
+        &o,
+        "POST",
+        &at,
+        Some(format!("staged={v2}&read={}", rows_read(&held))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(s.state_rows(&karl, "node").await.unwrap().is_empty());
+    // Every other row keeps its one version: the clear wrote none for it,
+    // under any table's name.
+    for (agent, rows) in &others {
+        assert_eq!(rows.len(), 1);
+        let versions = s.state_row_versions(agent, &rows[0].row_id).await.unwrap();
+        assert_eq!(versions.len(), 1, "{versions:?}");
+        assert!(versions[0].value.is_some());
+    }
 }

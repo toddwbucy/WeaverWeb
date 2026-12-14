@@ -322,6 +322,10 @@ pub struct RowKept {
     pub read: i64,
     pub fields: Option<BTreeMap<String, String>>,
     pub outcome: String,
+    /// The write refused was a clear: the redraw draws no confirm, so a
+    /// second press never removes rows the person has not read; they read
+    /// the page again (the Planner's review of #444).
+    pub clear_refused: bool,
 }
 
 /// A column at the head of the list and the form.
@@ -598,7 +602,8 @@ impl RowsView {
                 removed: v.value.is_none(),
             });
         }
-        let clear = (may_write && !rows.is_empty()).then(|| {
+        let clear = (may_write && !rows.is_empty() && !kept.is_some_and(|k| k.clear_refused))
+            .then(|| {
             let (n, rows_word) = match rows.len() {
                 1 => ("1".to_owned(), "row"),
                 n => (n.to_string(), "rows"),
@@ -873,6 +878,7 @@ pub async fn save(
         read: form.read,
         fields: Some(form.fields.clone()),
         outcome,
+        clear_refused: false,
     };
     let redraw = |status: StatusCode, kept: RowKept| {
         rows_answered(
@@ -996,6 +1002,7 @@ pub async fn remove(
         read,
         fields: None,
         outcome,
+        clear_refused: false,
     };
     let redraw = |status: StatusCode, kept: RowKept| {
         rows_answered(
@@ -1095,6 +1102,7 @@ pub async fn clear(
         read: 0,
         fields: None,
         outcome,
+        clear_refused: true,
     };
     let redraw = |status: StatusCode, kept: RowKept| {
         rows_answered(

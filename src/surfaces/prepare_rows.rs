@@ -50,7 +50,7 @@ use crate::state_value::{WRITTEN_BOUND, indented, written};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::Author;
 use crate::store::state::WRITE_LINE;
-use crate::store::state_row::{REMOVE, RowWrote, SAVE, StateRow};
+use crate::store::state_row::{CLEAR, REMOVE, RowWrote, SAVE, StateRow, rows_read};
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::{GONE, NOT_GRANTED};
 use crate::surfaces::prepare_import::NO_SUCH_TABLE;
@@ -62,6 +62,8 @@ use crate::surfaces::reading::{Seams, fault, not_found, session_of};
 pub const ROWS_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/rows";
 /// A row's removal.
 pub const REMOVE_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/rows/{row}/remove";
+/// Where every live row of a staged table is removed (`POST`).
+pub const CLEAR_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/clear";
 
 /// **The most rows the pane lists**; a line says how many more the table
 /// holds.
@@ -88,7 +90,8 @@ pub const ROW_SAVE_SAID: &str = "A save makes the row's next version over the ve
 /// bounded at [`ROW_FORM_MOST`].
 pub fn routes(seams: Seams) -> Router<Store> {
     let save_seams = seams.clone();
-    let remove_seams = seams;
+    let remove_seams = seams.clone();
+    let clear_seams = seams;
     Router::new()
         .route(
             ROWS_PATH,
@@ -112,6 +115,19 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = remove_seams.clone();
                     async move { remove(store, &seams, headers, agent, table, row, body).await }
+                },
+            )
+            .layer(DefaultBodyLimit::max(ROW_FORM_MOST)),
+        )
+        .route(
+            CLEAR_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path((agent, table)): Path<(String, String)>,
+                      body: Bytes| {
+                    let seams = clear_seams.clone();
+                    async move { clear(store, &seams, headers, agent, table, body).await }
                 },
             )
             .layer(DefaultBodyLimit::max(ROW_FORM_MOST)),
@@ -216,6 +232,21 @@ pub fn parse_remove_form(body: &[u8]) -> Result<(String, i64), &'static str> {
         .as_deref()
         .and_then(version_of)
         .filter(|r| *r >= 1)
+        .ok_or(NOT_THE_ROW_FORM)?;
+    Ok((staged, read))
+}
+
+/// **The clear form**: `staged` and `read`, the rows the page read
+/// ([`rows_read`], 64 lowercase hex digits), each once.
+pub fn parse_clear_form(body: &[u8]) -> Result<(String, String), &'static str> {
+    let mut f = fields(body, |k| matches!(k, "staged" | "read")).ok_or(NOT_THE_ROW_FORM)?;
+    let staged = f
+        .remove("staged")
+        .filter(|v| is_version_id(v))
+        .ok_or(NOT_THE_ROW_FORM)?;
+    let read = f
+        .remove("read")
+        .filter(|r| r.len() == 64 && r.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .ok_or(NOT_THE_ROW_FORM)?;
     Ok((staged, read))
 }
@@ -327,6 +358,15 @@ pub struct VersionLine {
     pub removed: bool,
 }
 
+/// **The clear's confirm**: the table, its count and the rows read, drawn
+/// for a person whose grant carries `seed` where the table holds a live row.
+pub struct ClearView {
+    pub action: String,
+    pub read: String,
+    pub said: String,
+    pub button: String,
+}
+
 /// **The rows pane** (`prepare_rows.html`, included with this named `r`).
 pub struct RowsView {
     pub agent_id: String,
@@ -340,6 +380,7 @@ pub struct RowsView {
     pub new_selected: bool,
     pub action: String,
     pub form: Option<RowFormView>,
+    pub clear: Option<ClearView>,
     pub save_said: &'static str,
     pub versions: Vec<VersionLine>,
     pub versions_said: Option<String>,
@@ -531,6 +572,21 @@ impl RowsView {
                 removed: v.value.is_none(),
             });
         }
+        let clear = (may_write && !rows.is_empty()).then(|| {
+            let (n, rows_word) = match rows.len() {
+                1 => ("1".to_owned(), "row"),
+                n => (n.to_string(), "rows"),
+            };
+            ClearView {
+                action: format!("/agents/{agent}/prepare/schema/tables/{}/clear", table.name),
+                read: rows_read(rows),
+                said: format!(
+                    "This removes the {n} live {rows_word} of the table {}, each as its next version holding no value; earlier versions stay. A row written since this page was read stops the removal, and nothing is removed.",
+                    table.name
+                ),
+                button: format!("Remove the {n} {rows_word} of {}", table.name),
+            }
+        });
         Ok(Some(RowsView {
             agent_id: agent.to_owned(),
             table: table.name.clone(),
@@ -551,6 +607,7 @@ impl RowsView {
             new_href: page,
             action: format!("/agents/{agent}/prepare/schema/tables/{}/rows", table.name),
             form,
+            clear,
             save_said: ROW_SAVE_SAID,
             versions: lines_of_versions,
             versions_said,
@@ -568,7 +625,7 @@ async fn granted(
     store: &Store,
     person: &str,
     id: &AgentId,
-    row_id: &str,
+    target: Target<'_>,
     action: &str,
 ) -> Result<(), Response> {
     let verbs = store.verbs_on(person, id).await.map_err(fault)?;
@@ -584,10 +641,7 @@ async fn granted(
         method: PersonMethod::Session,
     };
     Err(
-        match store
-            .audit_refusal(principal, Target::StateRow(row_id), action, why)
-            .await
-        {
+        match store.audit_refusal(principal, target, action, why).await {
             Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
             Ok(_) => (status, why).into_response(),
             Err(e) => fault(e.context("the refusal could not be recorded")),
@@ -717,6 +771,13 @@ fn refused_said(wrote: &RowWrote) -> Option<(StatusCode, String)> {
             StatusCode::CONFLICT,
             format!("The row is no longer live: it was removed. {NOTHING_WRITTEN}"),
         ),
+        RowWrote::TableMoved(now) => (
+            StatusCode::CONFLICT,
+            format!(
+                "The table's rows changed since the page was read: it holds {now} live {} now. {NOTHING_WRITTEN} Read the page again to remove them.",
+                if *now == 1 { "row" } else { "rows" }
+            ),
+        ),
         _ => return None,
     })
 }
@@ -763,7 +824,15 @@ pub async fn save(
             Err(e) => return fault(e),
         },
     };
-    if let Err(answer) = granted(&store, &session.person_id, &id, &row_id, SAVE).await {
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateRow(&row_id),
+        SAVE,
+    )
+    .await
+    {
         return answer;
     }
     let Resolved {
@@ -881,7 +950,15 @@ pub async fn remove(
         Ok(session) => session,
         Err(answer) => return answer,
     };
-    if let Err(answer) = granted(&store, &session.person_id, &id, &row, REMOVE).await {
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateRow(&row),
+        REMOVE,
+    )
+    .await
+    {
         return answer;
     }
     let place = match resolved(&store, &id, &staged, &table, Some(&row)).await {
@@ -938,6 +1015,106 @@ pub async fn remove(
         other => match refused_said(&other) {
             Some((status, said)) => redraw(status, kept(said)).await,
             None => fault(anyhow::anyhow!("a row's removal answered {other:?}")),
+        },
+    }
+}
+
+/// **Remove every live row of a table** (`POST`), the rows the page read:
+/// the order of a row write, the grant's refusal and the first record
+/// naming the agent; the table holding no live row answers 409.
+pub async fn clear(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    table: String,
+    body: Bytes,
+) -> Response {
+    if !crate::store::identity::is_agent_id(&agent) || !is_identifier(&table) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent or the table asked for is not of its name's shape",
+        )
+            .into_response();
+    }
+    let (staged, read) = match parse_clear_form(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::Agent(&agent),
+        CLEAR,
+    )
+    .await
+    {
+        return answer;
+    }
+    let place = match resolved(&store, &id, &staged, &table, None).await {
+        Ok(resolved) => resolved.place,
+        Err(answer) => return answer,
+    };
+    let kept = |outcome: String| RowKept {
+        row: None,
+        read: 0,
+        fields: None,
+        outcome,
+    };
+    let redraw = |status: StatusCode, kept: RowKept| {
+        rows_answered(
+            &store, seams, &headers, &agent, status, &staged, place, kept,
+        )
+    };
+    match moved(&store, &id, &staged).await {
+        Ok(None) => {}
+        Ok(Some(said)) => return redraw(StatusCode::CONFLICT, kept(said)).await,
+        Err(answer) => return answer,
+    }
+    let step_store = store.clone();
+    let (step_person, step_session) = (session.person_id.clone(), session.session_id);
+    let (step_agent, step_table) = (agent.clone(), table.clone());
+    let stepped = super::admin::step_four_with(&seams.policy, async move {
+        let store = step_store;
+        let first = store
+            .state_first(&step_person, Target::Agent(&step_agent), CLEAR)
+            .await
+            .map_err(|e| fault(e.context("the first record could not be written")))?;
+        let wrote = store
+            .clear_state_table(step_session, &step_person, &id, &step_table, &read, &first)
+            .await;
+        closed(&store, &first, wrote).await
+    })
+    .await;
+    let wrote = match stepped {
+        Ok(wrote) => wrote,
+        Err(answer) => return answer,
+    };
+    match wrote {
+        RowWrote::Done(_) => Redirect::to(&format!(
+            "/agents/{agent}/prepare/schema?version={staged}&table={place}"
+        ))
+        .into_response(),
+        RowWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
+        RowWrote::Unchanged => {
+            redraw(
+                StatusCode::CONFLICT,
+                kept(format!("The table holds no live row. {NOTHING_WRITTEN}")),
+            )
+            .await
+        }
+        other => match refused_said(&other) {
+            Some((status, said)) => redraw(status, kept(said)).await,
+            None => fault(anyhow::anyhow!("a table's clear answered {other:?}")),
         },
     }
 }
@@ -1091,5 +1268,55 @@ required = false
             shown(ColumnType::Json, Some(&serde_json::json!({"a": [1]}))),
             "{\n  \"a\": [\n    1\n  ]\n}"
         );
+    }
+
+    /// **The clear form is read strictly**: the staged version and the rows
+    /// read, 64 lowercase hex digits, each once and no other field.
+    #[test]
+    fn the_clear_form_is_read_strictly() {
+        let read = "0".repeat(64);
+        let body = format!("staged=sv-0000000000000001&read={read}");
+        assert_eq!(
+            parse_clear_form(body.as_bytes()),
+            Ok(("sv-0000000000000001".to_owned(), read.clone()))
+        );
+        for body in [
+            format!("staged=sv-0000000000000001&read={}", "A".repeat(64)),
+            format!("staged=sv-0000000000000001&read={}", "0".repeat(63)),
+            format!("staged=sv-0000000000000001&read={read}&read={read}"),
+            format!("staged=sv-0000000000000001&read={read}&row=x"),
+            format!("read={read}"),
+        ] {
+            assert!(parse_clear_form(body.as_bytes()).is_err(), "{body}");
+        }
+    }
+
+    /// **The rows read are the rows' identities and versions**, whatever
+    /// their order: a row's next version, or another row, reads otherwise.
+    #[test]
+    fn the_rows_read_name_each_row_and_its_version() {
+        use crate::store::state_row::RowSource;
+        let row = |id: &str, version: i64| StateRow {
+            row_id: id.to_owned(),
+            version,
+            table_name: "node".into(),
+            key: "1".into(),
+            value: Some("{}".into()),
+            sha256: None,
+            bytes: None,
+            version_id: "sv-0000000000000001".into(),
+            source: RowSource::Typed,
+            import_id: None,
+            person_id: "pe-0000000000000001".into(),
+            saved_at: chrono::Utc::now(),
+        };
+        let a = row("sr-0000000000000001", 1);
+        let b = row("sr-0000000000000002", 3);
+        let read = rows_read(&[a.clone(), b.clone()]);
+        assert_eq!(read.len(), 64);
+        assert_eq!(read, rows_read(&[b.clone(), a.clone()]));
+        assert_ne!(read, rows_read(&[a.clone(), row("sr-0000000000000002", 4)]));
+        assert_ne!(read, rows_read(std::slice::from_ref(&a)));
+        assert_ne!(rows_read(&[]), read);
     }
 }

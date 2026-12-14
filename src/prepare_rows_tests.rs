@@ -8,7 +8,9 @@
 //! answer 409 with the fields and the version read kept, so a second press
 //! meets the same check; a refused field answers 422 naming its column with
 //! no record; the selected row's versions stand under its form; an observer
-//! reads the rows and no form; no grant answers as an unknown agent. On the
+//! reads the rows and no form; no grant answers as an unknown agent; every
+//! live row of a table is removed in one write over the rows the page read,
+//! a confirm naming the table and its count. On the
 //! verbs' rig (the agent `karl`, `bea` holding `operator`, which carries
 //! `seed`, `cay` holding `observer`, `dee` no grant), against the real
 //! router and store; no test reaches an agent. No name is a real one.
@@ -22,7 +24,7 @@ use crate::passkeys_tests::authenticator;
 use crate::store::audit::Target;
 use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, StageWrote, TEMPLATE_1_VERSION, VersionSource};
-use crate::store::state_row::{REMOVE, RowSource, SAVE};
+use crate::store::state_row::{CLEAR, REMOVE, RowSource, SAVE, rows_read};
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_rows::{NO_SUCH_ROW, ROW_SAVE_SAID};
@@ -65,6 +67,14 @@ async fn prepared() -> Option<(Operated, String, String, String)> {
 /// `person` makes the template `Nodes` from [`NODES`] and stages its
 /// version 1 for `agent`; its version's identity.
 async fn staged_nodes(s: &Store, person: &str, agent: &AgentId) -> String {
+    let version_id = nodes_named(s, person, agent, "Nodes").await;
+    stage(s, person, agent, &version_id, None).await;
+    version_id
+}
+
+/// `person` makes a template named `name` from [`NODES`], staging nothing;
+/// its version 1's identity.
+async fn nodes_named(s: &Store, person: &str, agent: &AgentId, name: &str) -> String {
     let schema_id = s.mint_key("sc").await.unwrap();
     let version_id = s.mint_key("sv").await.unwrap();
     let first = s
@@ -77,7 +87,7 @@ async fn staged_nodes(s: &Store, person: &str, agent: &AgentId) -> String {
             person,
             agent,
             &schema_id,
-            "Nodes",
+            name,
             &version_id,
             NODES,
             VersionSource::File,
@@ -87,7 +97,6 @@ async fn staged_nodes(s: &Store, person: &str, agent: &AgentId) -> String {
         .await
         .unwrap();
     assert_eq!(wrote, SchemaWrote::Done(1));
-    stage(s, person, agent, &version_id, None).await;
     version_id
 }
 
@@ -582,8 +591,11 @@ async fn a_key_taken_and_a_staging_moved_answer_409() {
             record(SAVE, Some("failed"), None),
         ]
     );
+    // Another version that takes the row held is staged (a staging is
+    // refused where a live row does not fit it).
     let karl: AgentId = o.karl.parse().unwrap();
-    stage(o.rig.store(), &o.bea, &karl, TEMPLATE_1_VERSION, Some(&v1)).await;
+    let v2 = nodes_named(o.rig.store(), &o.bea, &karl, "Nodes again").await;
+    stage(o.rig.store(), &o.bea, &karl, &v2, Some(&v1)).await;
     let (status, _, page) = save(
         &o,
         &o.bea_session,
@@ -594,7 +606,7 @@ async fn a_key_taken_and_a_staging_moved_answer_409() {
     let rows_pane = pane(&page);
     assert!(
         rows_pane.contains(&format!(
-            "moved since the page was read: version {TEMPLATE_1_VERSION} is staged now."
+            "moved since the page was read: version {v2} is staged now."
         )),
         "{page}"
     );
@@ -763,4 +775,181 @@ async fn no_grant_answers_404_and_an_observer_is_refused() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(records(&o).await.len(), 6);
     assert_eq!(rows(&o).await.len(), 1);
+}
+
+/// A clear of `node` over the rows `read`.
+async fn clear(
+    o: &Operated,
+    session: &str,
+    staged: &str,
+    read: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let at = format!("/agents/{}/prepare/schema/tables/node/clear", o.karl);
+    plain(
+        o,
+        "POST",
+        &at,
+        Some(format!("staged={staged}&read={read}")),
+        session,
+    )
+    .await
+}
+
+/// The rows a page's clear confirm read, none where it draws none.
+fn clear_read(page: &str) -> Option<String> {
+    let at = page.find("id=\"rows-clear-form\"")?;
+    let rest = &page[at..];
+    let lead = "name=\"read\" value=\"";
+    let at = rest.find(lead).expect("the rows read") + lead.len();
+    Some(rest[at..at + 64].to_owned())
+}
+
+/// The clears' records: each outcome and refusal, oldest first.
+async fn clear_records(o: &Operated) -> Vec<Record> {
+    sqlx::query_as(
+        "SELECT action, outcome, refusal FROM audit WHERE action = $1 ORDER BY at, audit_id",
+    )
+    .bind(CLEAR)
+    .fetch_all(&o.rig.store().pool)
+    .await
+    .unwrap()
+}
+
+/// **Every live row of a table is removed in one write, over the rows the
+/// page read** (the remedy a staging refused for a changed key column
+/// names): the confirm names the table and its count; a row written since
+/// the page was read refuses the clear 409 with the count now and nothing
+/// removed; the clear over the rows read removes each, its next version
+/// holding no value under the clear's first record, and leads back to the
+/// table; a table holding no live row answers 409; an observer meets no
+/// confirm and is refused 403, a person with no grant 404, each with one
+/// record naming the agent.
+///
+/// Perturbation (measured 2026-12-14): skip the rows-read check in
+/// `clear_state_table`, and the clear over the stale read removes the row
+/// written since. Perturbation (measured 2026-12-14): draw the confirm
+/// whatever the grant (`may_write && ...` taken as `true && ...`), and the
+/// observer's page carries it.
+#[tokio::test]
+async fn a_table_is_cleared_over_the_rows_read() {
+    let Some((o, v1, cay, dee)) = prepared().await else {
+        return;
+    };
+    for (id, label) in [("1", "one"), ("2", "two"), ("3", "three")] {
+        let (status, _, body) = save(
+            &o,
+            &o.bea_session,
+            row_form(&v1, "", 0, &[("id", id), ("label", label)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    }
+    let (_, _, page) = plain(&o, "GET", &page_at(&o, &v1, None), None, &o.bea_session).await;
+    let rows_pane = pane(&page);
+    assert!(rows_pane.contains("Remove every row of node"), "{page}");
+    assert!(rows_pane.contains("Remove the 3 rows of node"), "{page}");
+    assert!(
+        rows_pane.contains("This removes the 3 live rows of the table node"),
+        "{page}"
+    );
+    let stale = clear_read(&page).expect("the confirm");
+    let (_, _, cay_page) = plain(&o, "GET", &page_at(&o, &v1, None), None, &cay).await;
+    assert!(clear_read(&cay_page).is_none(), "{cay_page}");
+    assert!(!cay_page.contains("rows-clear"), "{cay_page}");
+
+    // A row written since the page was read stops the clear.
+    let (status, _, body) = save(
+        &o,
+        &o.bea_session,
+        row_form(&v1, "", 0, &[("id", "4"), ("label", "four")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (status, _, page) = clear(&o, &o.bea_session, &v1, &stale).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(
+        page.contains(
+            "The table's rows changed since the page was read: it holds 4 live rows now."
+        ),
+        "{page}"
+    );
+    assert_eq!(rows(&o).await.len(), 4);
+
+    // Over the rows read, every row goes.
+    let (_, _, page) = plain(&o, "GET", &page_at(&o, &v1, None), None, &o.bea_session).await;
+    let read = clear_read(&page).expect("the confirm");
+    let karl: AgentId = o.karl.parse().unwrap();
+    let held = o.rig.store().state_rows(&karl, "node").await.unwrap();
+    assert_eq!(read, rows_read(&held));
+    let (status, headers, body) = clear(&o, &o.bea_session, &v1, &read).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        headers[header::LOCATION].to_str().unwrap(),
+        page_at(&o, &v1, None)
+    );
+    assert!(rows(&o).await.is_empty());
+    let first: String = sqlx::query_scalar(
+        "SELECT audit_id FROM audit WHERE action = $1 AND outcome IS NULL AND refusal IS NULL \
+         ORDER BY at DESC, audit_id DESC LIMIT 1",
+    )
+    .bind(CLEAR)
+    .fetch_one(&o.rig.store().pool)
+    .await
+    .unwrap();
+    for h in &held {
+        let versions = o
+            .rig
+            .store()
+            .state_row_versions(&karl, &h.row_id)
+            .await
+            .unwrap();
+        assert_eq!(versions[0].version, h.version + 1);
+        assert!(versions[0].value.is_none());
+        assert_eq!(versions[0].version_id, h.version_id);
+        assert_eq!(versions[0].source, RowSource::Typed);
+        let named: String = sqlx::query_scalar(
+            "SELECT first_record FROM state_row WHERE row_id = $1 AND version = $2",
+        )
+        .bind(&h.row_id)
+        .bind(versions[0].version)
+        .fetch_one(&o.rig.store().pool)
+        .await
+        .unwrap();
+        assert_eq!(named, first);
+    }
+    let (_, _, page) = plain(&o, "GET", &page_at(&o, &v1, None), None, &o.bea_session).await;
+    assert!(
+        clear_read(&page).is_none(),
+        "no confirm on an empty table: {page}"
+    );
+
+    // Nothing left to clear.
+    let (status, _, page) = clear(&o, &o.bea_session, &v1, &rows_read(&[])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(
+        page.contains("The table holds no live row. Nothing was written."),
+        "{page}"
+    );
+
+    // Refused before any reference: 403 for an observer, 404 for no grant.
+    let (status, _, body) = clear(&o, &cay, &v1, &read).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body, NOT_GRANTED);
+    let (status, _, _) = clear(&o, &dee, &v1, &read).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = clear(&o, &o.bea_session, &v1, "not-a-digest").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        clear_records(&o).await,
+        [
+            record(CLEAR, None, None),
+            record(CLEAR, Some("failed"), None),
+            record(CLEAR, None, None),
+            record(CLEAR, Some("ok"), None),
+            record(CLEAR, None, None),
+            record(CLEAR, Some("failed"), None),
+            record(CLEAR, None, Some(NOT_GRANTED)),
+            record(CLEAR, None, Some("no grant on the agent")),
+        ]
+    );
 }

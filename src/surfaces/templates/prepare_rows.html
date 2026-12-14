@@ -3,7 +3,9 @@
     in scope (`surfaces::prepare_rows`): the table's live rows, the key
     column first, each row selected by the page's `row` query; the row form
     (only for a person whose grant carries seed), a new row's or the row
-    selected's over the version read; and the selected row's versions,
+    selected's over the version read; the confirm that removes every live
+    row of the table, naming it and its count (`ClearView`, for the same
+    person, where the table holds a row); and the selected row's versions,
     newest first. Plain forms, posted without htmx: a landed write answers
     303 back to the row, a refusal redraws the page with the fields as
     typed and the version read kept. No inline script and no `hx-on`. -#}
@@ -61,6 +63,17 @@
     {%- endif %}
     <p class="note read">{{ r.save_said }}</p>
   </section>
+  {%- endif %}
+  {%- if let Some(c) = r.clear %}
+  <details class="schema-rows-clear" id="rows-clear">
+    <summary>Remove every row of {{ r.table }}</summary>
+    <p class="note">{{ c.said }}</p>
+    <form method="post" action="{{ c.action }}" id="rows-clear-form">
+      <input type="hidden" name="staged" value="{{ r.staged }}">
+      <input type="hidden" name="read" value="{{ c.read }}">
+      <button type="submit" class="verb">{{ c.button }}</button>
+    </form>
+  </details>
   {%- endif %}
   {%- if let Some(said) = r.versions_said %}
   <section class="schema-row-versions" aria-label="The row's versions" id="row-versions">

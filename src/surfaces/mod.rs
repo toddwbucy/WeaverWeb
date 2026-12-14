@@ -1502,6 +1502,41 @@ mod tests {
             missed.join("\n")
         );
     }
+
+    /// **Neither file picker reads a file lossily**: each decodes it with
+    /// the strict UTF-8 decoder over its bytes, so a byte that is not UTF-8
+    /// is refused beside the picker and never turned into U+FFFD. A return
+    /// to `file.text()` fails here.
+    ///
+    /// Perturbation (measured 2026-12-14): `prepare.js` taken back to its
+    /// lossy read (`text = await file.text()`), and the test fails naming
+    /// it.
+    #[test]
+    fn the_pickers_decode_strictly() {
+        for (name, module) in [
+            (
+                "prepare.js",
+                include_str!("../../assets/surfaces/prepare.js"),
+            ),
+            (
+                "prepare_import.js",
+                include_str!("../../assets/surfaces/prepare_import.js"),
+            ),
+        ] {
+            let code: String = module
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!code.contains(".text()"), "{name} reads a file lossily");
+            assert!(code.contains("await file.arrayBuffer()"), "{name}");
+            assert!(
+                code.contains("new TextDecoder(\"utf-8\", { fatal: true }).decode(bytes)"),
+                "{name}"
+            );
+            assert!(code.contains("The file is not UTF-8"), "{name}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ const show = () => {
 show();
 document.body.addEventListener("htmx:afterSettle", show);
 
-// **A file read into its box's field**, at most 1 MiB, as text; the form's
+// **A file read into its box's field**, at most 1 MiB, as UTF-8 text; the form's
 // source becomes `file`. A file refused or not read is said beside its
 // picker, the field and its source left as they stood, and the picker is
 // never left invalid, so Save still posts what the field holds. **Only the
@@ -52,9 +52,21 @@ document.addEventListener("change", async (event) => {
     say(input, "The file is over 1 MiB, more than any value's spelling.");
     return;
   }
+  // **Decoded strictly as UTF-8**: a lossy read would turn a byte that is
+  // not UTF-8 into U+FFFD without a word, and Save would keep it, so a file
+  // in another encoding is refused here and the field left as it stood, as
+  // the CSV import's picker does (`prepare_import.js`).
   let text;
   try {
-    text = await file.text();
+    const bytes = await file.arrayBuffer();
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      if (generations.get(form) === generation && form.isConnected) {
+        say(input, "The file is not UTF-8; save it as UTF-8 and choose it again. The field is as it stood.");
+      }
+      return;
+    }
   } catch {
     if (generations.get(form) === generation && form.isConnected) {
       say(input, "The file could not be read; the field is as it stood.");

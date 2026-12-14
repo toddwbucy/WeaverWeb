@@ -1,0 +1,44 @@
+/* The schema page, layout B (Spec 6.4): the library and the loaded
+   version's parts at the left, Structure and File side by side in the
+   centre with the rows under them, Claude Code folded to a narrow tab at
+   the right edge, and a status strip along the bottom. Every value is one
+   of the instrument's tokens; no colour of its own. */
+
+.schema-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-4); }
+.schema-top .strip-tabs { padding: 0; border-bottom: 0; background: transparent; }
+
+.schema-page { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) auto; gap: var(--space-4); align-items: start; }
+.schema-left, .schema-centre { display: grid; gap: var(--space-4); align-content: start; min-width: 0; }
+.schema-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.schema-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+
+.schema-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: var(--space-2); }
+.schema-list li { padding: var(--space-2); border-radius: var(--radius-sm); }
+.schema-list li.here { background: var(--accent-soft); }
+.schema-load { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
+
+.schema-later { opacity: .55; }
+
+.schema-columns input[type=text] { width: 100%; min-width: 6em; }
+.schema-columns td { padding: var(--space-1) var(--space-2); }
+.schema-add input[type=text]::placeholder { color: var(--faint); }
+.schema-text { width: 100%; min-height: 28em; white-space: pre; overflow: auto; }
+
+/* Claude Code folded to a vertical tab; opened, the panel as on the
+   Prepare state page. No script: a details element. */
+.schema-claude { position: sticky; top: var(--space-4); }
+.schema-claude > summary { list-style: none; cursor: pointer; writing-mode: vertical-rl; padding: var(--space-4) var(--space-2);
+  background: var(--inset); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--dim); font: var(--type-nav); }
+.schema-claude > summary::-webkit-details-marker { display: none; }
+.schema-claude[open] > summary { writing-mode: horizontal-tb; margin-bottom: var(--space-2); }
+.schema-claude[open] { width: min(520px, 38vw); }
+
+.schema-strip { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-4); background: var(--panel); border-top: 1px solid var(--line); color: var(--dim); font: var(--type-caption); }
+
+@media (max-width: 1200px) {
+  .schema-page { grid-template-columns: minmax(0, 1fr); }
+  .schema-panes, .schema-acts { grid-template-columns: minmax(0, 1fr); }
+  .schema-claude[open] { width: auto; }
+  .schema-claude > summary { writing-mode: horizontal-tb; }
+}

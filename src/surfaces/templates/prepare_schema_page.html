@@ -1,0 +1,231 @@
+{% extends "instrument.html" %}
+{% block title %}{{ name }}, Prepare state, schema - weaver-web{% endblock %}
+{% block head %}<link rel="stylesheet" href="/assets/surfaces/prepare_schema.css">{% endblock %}
+{% block rail %}
+<nav class="rail" aria-label="Prepare the state of {{ name }}">
+  <span class="stage"><b>1</b> Declare</span>
+  {%- for step in steps %}
+  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
+  {%- endfor %}
+  <span class="left"><a href="/agents/{{ agent_id }}">{{ label }}</a>, {{ agent_id }}; your roles: {{ roles }}</span>
+</nav>
+{% endblock %}
+{% block body %}
+{#- **The schema page, layout B** (Spec 6.4): a top bar with the agent,
+    the Prepare state tabs and the staged schema's pills; the library and
+    the loaded version's parts at the left; Structure and File side by side
+    over the same version, the rows under them; Claude Code folded at the
+    right edge; the status strip along the bottom. Every write is a plain
+    form; Load this version is a GET and changes nothing. -#}
+<h1>Prepare state</h1>
+<div class="schema-top">
+  <span class="mono">{{ name }}</span>
+  <nav class="strip-tabs" aria-label="Prepare state">
+    <a href="/agents/{{ agent_id }}/prepare">State entries</a>
+    <a href="/agents/{{ agent_id }}/prepare/schema" class="here" aria-current="page">Schema</a>
+  </nav>
+  {%- if let Some(st) = staged %}
+  <span class="pill" id="staged-pill">{{ st.said }}</span>
+  <span class="status {% if st.proof.all %}ok{% else %}fail{% endif %}" id="staged-proof">{{ st.proof.said }}</span>
+  {%- else %}
+  <span class="absent" id="staged-pill">{{ none_staged }}</span>
+  {%- endif %}
+</div>
+{%- if let Some(outcome) = outcome %}
+{%- if pane == "top" %}
+<p class="note" role="status">{{ outcome }}</p>
+{%- endif %}
+{%- endif %}
+{%- if !may_write %}
+<p class="note read">{{ observer_said }}</p>
+{%- endif %}
+<div class="schema-page">
+<div class="schema-left">
+<section class="pane" id="library">
+  <header><h2>Schema library</h2><span class="source">Weaver Web's store</span></header>
+  <div class="body">
+  {%- if library.is_empty() %}
+  <p class="note read">{{ no_template }}</p>
+  {%- endif %}
+  <ul class="schema-list">
+  {%- for t in library %}
+    <li{% if t.loaded %} class="here"{% endif %}>
+      <span>{{ t.name }}</span> <span class="pill">v{{ t.newest }}</span>
+      <form method="get" action="/agents/{{ agent_id }}/prepare/schema" class="schema-load">
+        <label>Version <select name="version">
+          {%- for v in t.versions %}<option value="{{ v.version_id }}"{% if v.selected %} selected{% endif %}>v{{ v.version }}</option>{% endfor %}
+        </select></label>
+        <button type="submit">Load this version</button>
+      </form>
+    </li>
+  {%- endfor %}
+  </ul>
+  </div>
+</section>
+<section class="pane schema-later" id="clone" aria-disabled="true">
+  <header><h2>Clone another agent's state</h2></header>
+  <div class="body">
+    <button type="button" disabled aria-describedby="clone-why">Clone another agent's state</button>
+    <p class="note read" id="clone-why">{{ clone_later }}</p>
+  </div>
+</section>
+{%- if let Some(l) = loaded %}
+<section class="pane" id="parts">
+  <header><h2>{{ l.schema_name }} v{{ l.version }}</h2><span class="source">{% if let Some(b) = l.based_on %}{{ b }}{% else %}the first version{% endif %}</span></header>
+  <div class="body">
+  <h3>Tables</h3>
+  <ul class="schema-list" id="tables">
+    {%- for t in l.tables %}
+    <li{% if t.selected %} class="here"{% endif %}><a href="{{ t.href }}"{% if t.selected %} aria-current="true"{% endif %}><span class="mono">{{ t.name }}</span></a> <span class="note read">{{ t.columns }} columns</span></li>
+    {%- endfor %}
+    <li{% if l.new_selected %} class="here"{% endif %}><a href="{{ l.new_table_href }}">New table</a></li>
+  </ul>
+  <h3>Named queries</h3>
+  {%- if l.queries.is_empty() %}
+  <p class="note read">No named query.</p>
+  {%- endif %}
+  <ul class="schema-list" id="queries">
+    {%- for q in l.queries %}
+    <li><span class="mono">{{ q.name }}</span>{% if !q.parameters.is_empty() %} <span class="note read mono">{{ q.parameters }}</span>{% endif %}
+      {%- if let Some(why) = q.refused %} <span class="status fail">refused</span><span class="note read">{{ why }}</span>{% else %} <span class="status ok">proved</span>{% endif %}
+      {%- if !q.about.is_empty() %}<br><span class="note read">{{ q.about }}</span>{% endif %}</li>
+    {%- endfor %}
+  </ul>
+  <h3>Election: what the tee keeps</h3>
+  {%- if let Some(e) = l.election %}
+  <p class="note read" id="election">{{ e }}</p>
+  {%- else %}
+  <p class="note read" id="election">No election: the agent's default, every kind with its envelope.</p>
+  {%- endif %}
+  </div>
+</section>
+{%- endif %}
+</div>
+<div class="schema-centre">
+{%- if let Some(l) = loaded %}
+<div class="schema-panes">
+<section class="pane" id="structure">
+  <header><h2>Structure</h2><span class="source">{{ l.schema_name }} v{{ l.version }}{% if l.structure.is_new %}, a new table{% else %}, table {{ l.structure.name }}{% endif %}</span></header>
+  <div class="body">
+  {%- if let Some(outcome) = outcome %}{% if pane == "structure" %}
+  <p class="note" role="status">{{ outcome }}</p>
+  {%- endif %}{% endif %}
+  <form method="post" action="/agents/{{ agent_id }}/prepare/schema/structure" id="structure-form">
+    <input type="hidden" name="version" value="{{ l.version_id }}">
+    <input type="hidden" name="read" value="{{ l.newest }}">
+    <input type="hidden" name="table" value="{{ l.structure.table }}">
+    <label class="field">The table's name <input type="text" name="name" class="mono" value="{{ l.structure.name }}" maxlength="63" spellcheck="false" autocomplete="off"></label>
+    <label class="field">What it holds <input type="text" name="about" value="{{ l.structure.about }}"></label>
+    <table class="schema-columns">
+      <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Key</th><th scope="col">About</th><th scope="col">Remove</th></tr></thead>
+      <tbody>
+      {%- for c in l.structure.rows %}
+      <tr>
+        <td><input type="text" name="c{{ c.n }}_name" class="mono" value="{{ c.name }}" aria-label="Column {{ c.n }}'s name" spellcheck="false" autocomplete="off"></td>
+        <td><select name="c{{ c.n }}_type" aria-label="Column {{ c.n }}'s type">{% for t in types %}<option value="{{ t }}"{% if *t == c.column_type %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></td>
+        <td><input type="checkbox" name="c{{ c.n }}_required"{% if c.required %} checked{% endif %} aria-label="Column {{ c.n }} required"></td>
+        <td><input type="radio" name="key" value="{{ c.n }}"{% if c.key %} checked{% endif %} aria-label="Column {{ c.n }} is the key"></td>
+        <td><input type="text" name="c{{ c.n }}_about" value="{{ c.about }}" aria-label="Column {{ c.n }}'s about"></td>
+        <td><input type="checkbox" name="c{{ c.n }}_remove" aria-label="Remove column {{ c.n }}"></td>
+      </tr>
+      {%- endfor %}
+      {%- if let Some(n) = l.structure.add %}
+      <tr class="schema-add">
+        <td><input type="text" name="c{{ n }}_name" class="mono" value="" placeholder="Add column" aria-label="Add column: its name" spellcheck="false" autocomplete="off"></td>
+        <td><select name="c{{ n }}_type" aria-label="Add column: its type">{% for t in types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></td>
+        <td><input type="checkbox" name="c{{ n }}_required" aria-label="Add column: required"></td>
+        <td><input type="radio" name="key" value="{{ n }}" aria-label="Add column: the key"></td>
+        <td><input type="text" name="c{{ n }}_about" value="" aria-label="Add column: its about"></td>
+        <td></td>
+      </tr>
+      {%- endif %}
+      </tbody>
+    </table>
+    {%- if may_write %}
+    <button type="submit" class="verb">Save as the next version</button>
+    {%- endif %}
+  </form>
+  <p class="note read">{{ save_said }}</p>
+  <p class="note read">{{ structure_keeps }}</p>
+  </div>
+</section>
+<section class="pane" id="file">
+  <header><h2>File</h2><span class="source mono">schema.toml, {{ l.schema_name }} v{{ l.version }}</span></header>
+  <div class="body">
+  {%- if let Some(outcome) = outcome %}{% if pane == "file" %}
+  <p class="note" role="status" id="file-refusal">{{ outcome }}</p>
+  {%- endif %}{% endif %}
+  <form method="post" action="/agents/{{ agent_id }}/prepare/schema/file" id="file-form">
+    <input type="hidden" name="version" value="{{ l.version_id }}">
+    <input type="hidden" name="read" value="{{ l.newest }}">
+    <label class="field">The whole file <textarea name="text" class="mono schema-text" rows="28" spellcheck="false" autocomplete="off">
+{{ l.text }}</textarea></label>
+    {%- if may_write %}
+    <button type="submit" class="verb">Save as the next version</button>
+    {%- endif %}
+  </form>
+  <p class="note read">{{ save_said }}</p>
+  </div>
+</section>
+</div>
+<section class="pane" id="rows">
+  <header><h2>Rows{% if !l.structure.is_new %} of {{ l.structure.name }}{% endif %}</h2><span class="source">Weaver Web's store</span></header>
+  <div class="body">
+  <p class="note read">{{ rows_later }}</p>
+  {#- **The rows pane's slot**: a later part places the CSV import form
+      here. -#}
+  <section id="rows-pane" aria-label="Rows"></section>
+  </div>
+</section>
+{%- if may_write %}
+<div class="schema-acts">
+<section class="pane" id="stage">
+  <header><h2>Stage this version</h2><span class="source">for {{ name }}</span></header>
+  <div class="body">
+  {%- if let Some(outcome) = outcome %}{% if pane == "stage" %}
+  <p class="note" role="status">{{ outcome }}</p>
+  {%- endif %}{% endif %}
+  <form method="post" action="/agents/{{ agent_id }}/prepare/schema/stage">
+    <input type="hidden" name="version" value="{{ l.version_id }}">
+    <input type="hidden" name="read" value="{{ staged_read }}">
+    {%- if loaded_staged %}
+    <button type="submit" class="verb" disabled aria-describedby="stage-why">Stage {{ l.schema_name }} v{{ l.version }}</button><span class="why" id="stage-why">This version is the one staged.</span>
+    {%- else %}
+    <button type="submit" class="verb">Stage {{ l.schema_name }} v{{ l.version }}</button>
+    {%- endif %}
+  </form>
+  </div>
+</section>
+<section class="pane" id="new-template">
+  <header><h2>New template</h2><span class="source">from {{ l.schema_name }} v{{ l.version }}</span></header>
+  <div class="body">
+  {%- if let Some(outcome) = outcome %}{% if pane == "new" %}
+  <p class="note" role="status">{{ outcome }}</p>
+  {%- endif %}{% endif %}
+  <form method="post" action="/agents/{{ agent_id }}/prepare/schema/new">
+    <input type="hidden" name="from" value="{{ l.version_id }}">
+    <label class="field">Its name <input type="text" name="name" value="{{ new_name }}" maxlength="100" required></label>
+    <button type="submit" class="verb">Make the template</button>
+  </form>
+  </div>
+</section>
+</div>
+{%- endif %}
+{%- endif %}
+</div>
+<details class="schema-claude" id="claude">
+  <summary>Claude Code</summary>
+  <section class="prepare-claude" aria-label="Claude Code">
+{% include "claude_panel.html" %}
+  </section>
+</details>
+</div>
+{%- if let Some(l) = loaded %}
+<footer class="schema-strip" id="status-strip" aria-label="The version's bounds">
+  <span>{{ l.tables_said }}</span>
+  <span>Queries proved: {{ l.proof.proved }} of {{ l.proof.total }} (at most {{ queries_bound }})</span>
+  <span>{{ l.file_said }}</span>
+  <span class="status {% if l.proof.all %}ok{% else %}fail{% endif %}">{{ l.proof.said }}</span>
+</footer>
+{%- endif %}
+{% endblock %}

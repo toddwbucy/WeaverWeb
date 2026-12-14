@@ -161,10 +161,13 @@ async fn an_import_of_three_rows_lands_as_rows() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(
-        headers[header::LOCATION],
-        format!("/agents/{}/prepare/schema?table=node", o.karl)
-    );
+    // Back to the staged version with `node` selected by its place, and the
+    // page it names is drawn.
+    let back = format!("/agents/{}/prepare/schema?version={v1}&table=0", o.karl);
+    assert_eq!(headers[header::LOCATION], back);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &back, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(decoded(&page).contains("Rows of node"), "{page}");
     assert_eq!(
         rows(&o).await,
         [
@@ -231,7 +234,7 @@ async fn a_bad_row_lands_nothing_and_names_its_line() {
     );
     assert!(
         page.contains(&format!(
-            "href=\"/agents/{}/prepare/schema?table=node\"",
+            "href=\"/agents/{}/prepare/schema?version={v1}&table=0\"",
             o.karl
         )),
         "{page}"

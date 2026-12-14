@@ -398,9 +398,28 @@ async fn a_save_over_a_moved_newest_answers_409() {
         page.contains(&format!(">\n{second}</textarea>")),
         "kept: {page}"
     );
+    // The redrawn forms carry the newest the refused save read, not the
+    // newest now: a second press meets the same check, and only a fresh read
+    // of the page moves it forward.
+    assert!(page.contains("name=\"read\" value=\"1\""), "{page}");
+    assert!(!page.contains("name=\"read\" value=\"2\""), "{page}");
+    let (status, _, page) = plain(
+        app,
+        "POST",
+        &save_at,
+        Some(file_form(TEMPLATE_1_VERSION, 1, &second)),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "pressed again: {page}");
     assert_eq!(
         records(&o).await[2..],
-        [record(SAVE, None, None), record(SAVE, Some("failed"), None)]
+        [
+            record(SAVE, None, None),
+            record(SAVE, Some("failed"), None),
+            record(SAVE, None, None),
+            record(SAVE, Some("failed"), None),
+        ]
     );
     let versions = o.rig.store().schema_versions(TEMPLATE_1_SCHEMA).await;
     assert_eq!(versions.unwrap().len(), 2);
@@ -463,6 +482,11 @@ async fn stage_and_stage_again() {
         plain(app, "POST", &stage_at, Some(stage(&v2, "")), &o.bea_session).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert!(page.contains("Template 1 v1 is staged now"), "{page}");
+    // The redrawn Stage form keeps the staging it read, none.
+    assert!(
+        !page.contains(&format!("name=\"read\" value=\"{TEMPLATE_1_VERSION}\"")),
+        "{page}"
+    );
     let (status, _, body) = plain(
         app,
         "POST",

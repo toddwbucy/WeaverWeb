@@ -48,9 +48,21 @@ document.addEventListener("change", async (event) => {
     say(input, "The file is over 1 MiB, more than an import takes.");
     return;
   }
+  // **Decoded strictly as UTF-8**: `file.text()` would turn a byte that is
+  // not UTF-8 into U+FFFD without a word, and the server would keep it, so a
+  // file saved in another encoding is refused here and the field left as it
+  // stood (the self-check of 2026-12-14).
   let text;
   try {
-    text = await file.text();
+    const bytes = await file.arrayBuffer();
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      if (generations.get(form) === generation && form.isConnected) {
+        say(input, "The file is not UTF-8; save it as UTF-8 CSV and choose it again. The field is as it stood.");
+      }
+      return;
+    }
   } catch {
     if (generations.get(form) === generation && form.isConnected) {
       say(input, "The file could not be read; the field is as it stood.");

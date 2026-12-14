@@ -526,3 +526,49 @@ async fn an_import_lands_whole_or_not_at_all() {
     assert_eq!(rows[0].import_id, rows[2].import_id);
     assert!(rows[0].import_id.is_some() && rows[1].import_id.is_none());
 }
+
+/// **A large import lands in one read and one write** (Spec 6.4): 20,000
+/// rows, about the most a file of 1 MiB holds at this table's width, land
+/// as new rows; the same file again writes nothing; with every other label
+/// changed, half land as next versions. Each import reads the table's live
+/// rows once, so it stays well inside the write's bound.
+///
+/// Measured 2026-12-14 before the fix: each row looked its key up over every
+/// version of the table, and the cost grew with the square of the rows.
+#[tokio::test]
+async fn a_large_import_lands_in_one_read_and_one_write() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (_, v1, _) = new_schema(&s, &o.bea, &karl, "Nodes", NODES).await;
+    stage(&s, &o.bea, &karl, &v1, None).await;
+    let texts = |changed: bool| -> Vec<String> {
+        (1..=20_000)
+            .map(|n| {
+                let label = if changed && n % 2 == 0 {
+                    "changed"
+                } else {
+                    "label"
+                };
+                format!(r#"{{"id": {n}, "label": "{label}"}}"#)
+            })
+            .collect()
+    };
+    let started = std::time::Instant::now();
+    for (changed, expected) in [(false, 20_000), (false, 0), (true, 10_000)] {
+        let file = texts(changed);
+        let file: Vec<&str> = file.iter().map(String::as_str).collect();
+        assert_eq!(
+            import(&s, &o.bea, &karl, &v1, &file).await,
+            RowWrote::Done(expected)
+        );
+    }
+    let took = started.elapsed();
+    println!("three imports of 20,000 rows took {took:?}");
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+    let rows = s.state_rows(&karl, "node").await.unwrap();
+    assert_eq!(rows.len(), 20_000);
+    assert_eq!(rows.iter().filter(|r| r.version == 2).count(), 10_000);
+}

@@ -111,7 +111,7 @@
   {%- endif %}{% endif %}
   <form method="post" action="/agents/{{ agent_id }}/prepare/schema/structure" id="structure-form">
     <input type="hidden" name="version" value="{{ l.version_id }}">
-    <input type="hidden" name="read" value="{{ l.newest }}">
+    <input type="hidden" name="read" value="{{ l.read }}">
     <input type="hidden" name="table" value="{{ l.structure.table }}">
     <label class="field">The table's name <input type="text" name="name" class="mono" value="{{ l.structure.name }}" maxlength="63" spellcheck="false" autocomplete="off"></label>
     <label class="field">What it holds <input type="text" name="about" value="{{ l.structure.about }}"></label>
@@ -156,7 +156,7 @@
   {%- endif %}{% endif %}
   <form method="post" action="/agents/{{ agent_id }}/prepare/schema/file" id="file-form">
     <input type="hidden" name="version" value="{{ l.version_id }}">
-    <input type="hidden" name="read" value="{{ l.newest }}">
+    <input type="hidden" name="read" value="{{ l.read }}">
     <label class="field">The whole file <textarea name="text" class="mono schema-text" rows="28" spellcheck="false" autocomplete="off">
 {{ l.text }}</textarea></label>
     {%- if may_write %}

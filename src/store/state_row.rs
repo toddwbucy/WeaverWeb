@@ -434,8 +434,10 @@ impl Store {
         rows: &[RowValue],
         first: &str,
     ) -> anyhow::Result<RowWrote> {
+        // **A key twice**, found in one pass over the file.
+        let mut seen = std::collections::HashSet::with_capacity(rows.len());
         for (n, row) in rows.iter().enumerate() {
-            if rows[..n].iter().any(|earlier| earlier.key() == row.key()) {
+            if !seen.insert(row.key()) {
                 return Ok(RowWrote::KeyTwice(n));
             }
         }
@@ -449,35 +451,85 @@ impl Store {
             tx.rollback().await?;
             return Ok(why);
         }
-        let mut written = 0;
+        // **The table's live rows, read once** under the state lock, keyed by
+        // their keys, so an import's cost grows with its rows and the
+        // table's, not with their product (the self-check of 2026-12-14).
+        let heads: std::collections::HashMap<String, StateRow> = sqlx::query(live!())
+            .bind(agent.as_str())
+            .bind(table)
+            .fetch_all(&mut *tx)
+            .await?
+            .iter()
+            .map(row_of)
+            .map(|head| head.map(|h| (h.key.clone(), h)))
+            .collect::<anyhow::Result<_>>()?;
+        let mut held: Vec<(&RowValue, String, i64)> = Vec::new();
+        let mut fresh: Vec<&RowValue> = Vec::new();
         for row in rows {
-            let (row_id, version) = match live_with_key(&mut tx, agent, table, row.key()).await? {
-                Some(head) if head.value.as_deref() == Some(row.spelling()) => continue,
-                Some(head) => (head.row_id, head.version + 1),
-                None => (
-                    sqlx::query_scalar::<_, String>("SELECT weaver_key('sr')")
-                        .fetch_one(&mut *tx)
-                        .await?,
-                    1,
-                ),
-            };
-            insert_row(
-                &mut tx,
-                &row_id,
-                version,
-                agent,
-                table,
-                row.key(),
-                Some(row),
-                judged_by,
-                RowSource::Import,
-                Some(import_id),
-                person,
-                first,
-            )
-            .await?;
-            written += 1;
+            match heads.get(row.key()) {
+                Some(head) if head.value.as_deref() == Some(row.spelling()) => {}
+                Some(head) => held.push((row, head.row_id.clone(), head.version + 1)),
+                None => fresh.push(row),
+            }
         }
+        // The new rows' identities, minted by the store in one query.
+        let minted: Vec<String> =
+            sqlx::query_scalar("SELECT weaver_key('sr') FROM generate_series(1, $1)")
+                .bind(fresh.len() as i64)
+                .fetch_all(&mut *tx)
+                .await?;
+        anyhow::ensure!(
+            minted.len() == fresh.len(),
+            "the store minted {} of {} row identities",
+            minted.len(),
+            fresh.len()
+        );
+        let written: Vec<(&RowValue, String, i64)> = held
+            .into_iter()
+            .chain(fresh.into_iter().zip(minted).map(|(row, id)| (row, id, 1)))
+            .collect();
+        // **Every version written in one statement**, the import's whole.
+        if !written.is_empty() {
+            sqlx::query(
+                "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, \
+                 sha256, bytes, removed, version_id, source, import_id, person_id, \
+                 first_record) \
+                 SELECT r, v, $7, $8, k, val, sha, b, false, $9, $10, $11, $12, $13 \
+                 FROM UNNEST($1::text[], $2::bigint[], $3::text[], $4::text[], $5::text[], \
+                 $6::int[]) AS u(r, v, k, val, sha, b)",
+            )
+            .bind(written.iter().map(|w| w.1.clone()).collect::<Vec<_>>())
+            .bind(written.iter().map(|w| w.2).collect::<Vec<_>>())
+            .bind(
+                written
+                    .iter()
+                    .map(|w| w.0.key().to_owned())
+                    .collect::<Vec<_>>(),
+            )
+            .bind(
+                written
+                    .iter()
+                    .map(|w| w.0.spelling().to_owned())
+                    .collect::<Vec<_>>(),
+            )
+            .bind(written.iter().map(|w| w.0.sha256()).collect::<Vec<_>>())
+            .bind(
+                written
+                    .iter()
+                    .map(|w| w.0.spelling().len() as i32)
+                    .collect::<Vec<_>>(),
+            )
+            .bind(agent.as_str())
+            .bind(table)
+            .bind(judged_by)
+            .bind(RowSource::Import.word())
+            .bind(import_id)
+            .bind(person)
+            .bind(first)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let written = written.len() as i64;
         commit_with_outcome(tx, IMPORT, self, first).await?;
         Ok(RowWrote::Done(written))
     }

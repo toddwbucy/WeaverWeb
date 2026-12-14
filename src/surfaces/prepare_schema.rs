@@ -445,6 +445,13 @@ struct Said {
     text: Option<String>,
     structure: Option<StructureForm>,
     name: Option<String>,
+    /// **The newest number a refused save read**, carried into the redrawn
+    /// forms, so a second press meets the same check and only a fresh read
+    /// of the page moves it forward (the system prompt box's rule).
+    read: Option<i64>,
+    /// **The staging a refused stage read** (empty for none), carried the
+    /// same way.
+    staged_read: Option<String>,
 }
 
 /// One version in a template's picker.
@@ -512,7 +519,9 @@ struct Loaded {
     version_id: String,
     schema_name: String,
     version: i64,
-    newest: i64,
+    /// The newest number the save forms carry: the one a refused save read,
+    /// else the newest the page reads now.
+    read: i64,
     based_on: Option<String>,
     text: String,
     tables: Vec<TableLink>,
@@ -806,7 +815,10 @@ async fn loaded_view(
         new_selected: selected == TableAt::New,
         schema_name,
         version: version.version,
-        newest,
+        read: said
+            .read
+            .or(said.structure.as_ref().map(|f| f.read))
+            .unwrap_or(newest),
         based_on,
         text: said.text.clone().unwrap_or_else(|| version.text.clone()),
         tables_said: format!("Tables: {} of {TABLES_BOUND}", file.tables.len()),
@@ -1003,10 +1015,12 @@ async fn answered(
         Ok(read) => read,
         Err(e) => return fault(e),
     };
-    let staged_read = staged
-        .as_ref()
-        .map(|s| s.version.version_id.clone())
-        .unwrap_or_default();
+    let staged_read = said.staged_read.clone().unwrap_or_else(|| {
+        staged
+            .as_ref()
+            .map(|s| s.version.version_id.clone())
+            .unwrap_or_default()
+    });
     let loaded_staged =
         matches!((&staged, &loaded), (Some(s), Some(l)) if s.version.version_id == l.version_id);
     let import = match (&loaded, may_write && loaded_staged) {
@@ -1226,10 +1240,12 @@ pub async fn save_file(
         version: Some(form.version.clone()),
         table: None,
     };
+    let read = form.read;
     let kept = |outcome: String, text: String| Said {
         outcome: Some(outcome),
         pane: Pane::File,
         text: Some(text),
+        read: Some(read),
         ..Said::default()
     };
     let session = match session_of(&store, &seams.policy, &headers).await {
@@ -1513,6 +1529,7 @@ pub async fn stage(
         Ok(form) => form,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
+    let staged_read_posted = read.clone().unwrap_or_default();
     let session = match session_of(&store, &seams.policy, &headers).await {
         Ok(session) => session,
         Err(answer) => return answer,
@@ -1593,6 +1610,7 @@ pub async fn stage(
     let said = Said {
         outcome: Some(outcome),
         pane: Pane::Stage,
+        staged_read: Some(staged_read_posted),
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, query, said).await

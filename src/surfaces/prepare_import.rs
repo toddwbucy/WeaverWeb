@@ -85,7 +85,11 @@ pub struct Imported {
 }
 
 /// **The import form**: `csv` and `staged`, each once and nothing else,
-/// decoded strictly.
+/// decoded strictly. **The file's line breaks are taken back to LF**: a
+/// browser posts every line break of a textarea as CR LF, so a file read
+/// in by the picker would otherwise reach the rows with CR LF inside its
+/// quoted cells, and grow a byte a line against the file's bound; as the
+/// File pane's text is (`prepare_schema`).
 pub fn parse_import(body: &[u8]) -> Result<Imported, &'static str> {
     let (mut csv, mut staged) = (None, None);
     for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
@@ -104,7 +108,10 @@ pub fn parse_import(body: &[u8]) -> Result<Imported, &'static str> {
         *slot = Some(strict(value).ok_or(NOT_THE_IMPORT_FORM)?);
     }
     match (csv, staged) {
-        (Some(csv), Some(staged)) if !staged.is_empty() => Ok(Imported { csv, staged }),
+        (Some(csv), Some(staged)) if !staged.is_empty() => Ok(Imported {
+            csv: csv.replace("\r\n", "\n"),
+            staged,
+        }),
         _ => Err(NOT_THE_IMPORT_FORM),
     }
 }
@@ -189,6 +196,9 @@ struct Refused {
     chrome: super::Chrome,
     agent_id: String,
     table: String,
+    /// The schema page to go back to: the staged version with the table
+    /// selected by its place, where it is known.
+    back: String,
     said: String,
     line: Option<usize>,
     column: Option<String>,
@@ -233,12 +243,14 @@ impl Said {
 
 /// **The refusal page at `status`**, never kept by a cache; where the
 /// page's chrome cannot be read, its sentence alone.
+#[allow(clippy::too_many_arguments)]
 async fn refused_page(
     store: &Store,
     person: &str,
     name: String,
     agent: &str,
     table: &str,
+    back: String,
     status: StatusCode,
     said: Said,
 ) -> Response {
@@ -268,6 +280,7 @@ async fn refused_page(
         chrome,
         agent_id: agent.to_owned(),
         table: table.to_owned(),
+        back,
         said: said.said,
         line: said.line,
         column: said.column,
@@ -365,19 +378,25 @@ pub async fn import(
         Ok(None) => return (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
         Err(e) => return fault(e),
     };
-    let refuse = |status: StatusCode, said: Said| {
+    let refuse = |back: String, status: StatusCode, said: Said| {
         refused_page(
             &store,
             &session.person_id,
             session.name.clone(),
             &agent,
             &table,
+            back,
             status,
             said,
         )
     };
+    // **Where the person goes back to**: the schema page, which loads the
+    // version staged; once the table's place in it is read, that version
+    // with the table selected, since the page selects a table by its place.
+    let page_path = format!("/agents/{agent}/prepare/schema");
     if staged.version.version_id != form.staged {
         return refuse(
+            page_path,
             StatusCode::CONFLICT,
             Said::moved(Some(&staged.version.version_id)),
         )
@@ -387,13 +406,23 @@ pub async fn import(
         Ok(file) => file,
         Err(r) => return fault(anyhow::anyhow!("a staged version does not parse: {r}")),
     };
-    let Some(declared) = file.table(&table) else {
+    let Some(place) = file.tables.iter().position(|t| t.name == table) else {
         return (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response();
     };
+    let declared = &file.tables[place];
+    let back = format!(
+        "{page_path}?version={}&table={place}",
+        staged.version.version_id
+    );
     let (lines, rows): (Vec<usize>, Vec<_>) = match lined_rows_from_csv(declared, &form.csv) {
         Ok(lined) => lined.into_iter().unzip(),
         Err(refused) => {
-            return refuse(StatusCode::UNPROCESSABLE_ENTITY, Said::of_file(refused)).await;
+            return refuse(
+                back,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Said::of_file(refused),
+            )
+            .await;
         }
     };
     let key = declared.key.clone();
@@ -444,9 +473,7 @@ pub async fn import(
     })
     .await;
     match stepped {
-        Ok(Landed::Done) => {
-            Redirect::to(&format!("/agents/{agent}/prepare/schema?table={table}")).into_response()
-        }
+        Ok(Landed::Done) => Redirect::to(&back).into_response(),
         Ok(Landed::KeyTwice(n)) => {
             let line = lines.get(n).copied().unwrap_or(1);
             let said = Said::of_file(CsvRefused {
@@ -454,9 +481,11 @@ pub async fn import(
                 column: Some(key),
                 why: "holds a key an earlier line holds".to_owned(),
             });
-            refuse(StatusCode::UNPROCESSABLE_ENTITY, said).await
+            refuse(back, StatusCode::UNPROCESSABLE_ENTITY, said).await
         }
-        Ok(Landed::Moved(now)) => refuse(StatusCode::CONFLICT, Said::moved(now.as_deref())).await,
+        Ok(Landed::Moved(now)) => {
+            refuse(page_path, StatusCode::CONFLICT, Said::moved(now.as_deref())).await
+        }
         Ok(Landed::NoTable) => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
         Err(answer) => answer,
     }
@@ -471,9 +500,11 @@ mod tests {
     #[test]
     fn the_import_form_is_read_strictly() {
         assert_eq!(
-            parse_import(b"csv=id%2Clabel%0D%0A1%2Cone&staged=sv-0000000000000001"),
+            parse_import(
+                b"csv=id%2Clabel%0D%0A1%2C%22line+one%0D%0Aline+two%22&staged=sv-0000000000000001"
+            ),
             Ok(Imported {
-                csv: "id,label\r\n1,one".into(),
+                csv: "id,label\n1,\"line one\nline two\"".into(),
                 staged: "sv-0000000000000001".into(),
             })
         );

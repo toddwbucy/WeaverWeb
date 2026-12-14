@@ -47,6 +47,7 @@ pub mod loop_sketch;
 pub mod loop_template;
 pub mod markdown;
 pub mod prepare;
+pub mod prepare_schema;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;
@@ -255,6 +256,10 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/trace.js", get(trace_module))
         .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
+        .route(
+            "/assets/surfaces/prepare_schema.css",
+            get(prepare_schema_sheet),
+        )
         .route("/assets/fonts/{file}", get(font));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
@@ -353,6 +358,17 @@ async fn prepare_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/prepare.js"),
+    )
+}
+
+/// **The schema page's stylesheet** (Spec 6.4, layout B), one hand-written
+/// file vendored into the binary: the page's columns, its folded Claude Code
+/// tab and its status strip, over the instrument's tokens.
+async fn prepare_schema_sheet() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../../assets/surfaces/prepare_schema.css"),
     )
 }
 

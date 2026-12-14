@@ -91,7 +91,9 @@ pub struct Imported {
 /// browser posts every line break of a textarea as CR LF, so a file read
 /// in by the picker would otherwise reach the rows with CR LF inside its
 /// quoted cells, and grow a byte a line against the file's bound; as the
-/// File pane's text is (`prepare_schema`).
+/// File pane's text is (`prepare_schema`). A lone CR is taken to LF too, as
+/// a browser takes it to CR LF, so no text cell holds a CR and a row's form
+/// gives its value back byte for byte ([`super::prepare_rows::line_feeds`]).
 pub fn parse_import(body: &[u8]) -> Result<Imported, &'static str> {
     let (mut csv, mut staged) = (None, None);
     for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
@@ -111,7 +113,7 @@ pub fn parse_import(body: &[u8]) -> Result<Imported, &'static str> {
     }
     match (csv, staged) {
         (Some(csv), Some(staged)) if !staged.is_empty() => Ok(Imported {
-            csv: csv.replace("\r\n", "\n"),
+            csv: super::prepare_rows::line_feeds(&csv),
             staged,
         }),
         _ => Err(NOT_THE_IMPORT_FORM),

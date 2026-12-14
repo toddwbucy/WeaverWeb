@@ -72,10 +72,14 @@ pub const ROWS_SHOWN: usize = 200;
 /// whole value.
 pub const CELL_SHOWN: usize = 120;
 
-/// **The most bytes a row form's request carries**: a row of at most
-/// [`WRITTEN_BOUND`] bytes percent-encoded by the browser's form, each byte
-/// at most three, and the fields' names and the other fields beside it.
-pub const ROW_FORM_MOST: usize = 3 * WRITTEN_BOUND + 16 * 1024;
+/// **The most bytes a row form's request carries**: the fields as drawn,
+/// at most [`WRITTEN_BOUND`] bytes together ([`RowsView::read`] draws a
+/// `json` field compact where indenting would pass it), each byte at most
+/// six as the browser posts it (a line break goes as CR LF percent-encoded),
+/// and the fields' names and the other fields beside them. So a row the
+/// store holds is saved again from its form, never met by a bare 413
+/// (the self-check of 2026-12-14).
+pub const ROW_FORM_MOST: usize = 6 * WRITTEN_BOUND + 16 * 1024;
 
 /// The form posted is not the row form, or names a field twice.
 pub const NOT_THE_ROW_FORM: &str = "The form is not the row form.";
@@ -209,7 +213,7 @@ pub fn parse_row_form(body: &[u8]) -> Result<RowForm, &'static str> {
         .into_iter()
         .map(|(k, v)| {
             let name = column_field(&k).unwrap_or_default().to_owned();
-            (name, v.replace("\r\n", "\n"))
+            (name, line_feeds(&v))
         })
         .collect();
     Ok(RowForm {
@@ -234,6 +238,14 @@ pub fn parse_remove_form(body: &[u8]) -> Result<(String, i64), &'static str> {
         .filter(|r| *r >= 1)
         .ok_or(NOT_THE_ROW_FORM)?;
     Ok((staged, read))
+}
+
+/// **Every line break taken to LF**, a CR LF and a lone CR alike, as a
+/// browser's form takes a text box's to CR LF: so no text value holds a
+/// CR, and a value drawn in a box comes back byte for byte (the self-check
+/// of 2026-12-14).
+pub fn line_feeds(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// **The clear form**: `staged` and `read`, the rows the page read
@@ -516,26 +528,40 @@ impl RowsView {
                 },
             };
             let typed = kept.and_then(|k| k.fields.as_ref());
-            let fields = columns
-                .iter()
-                .map(|c| {
-                    let value = match typed {
-                        Some(typed) => typed.get(&c.name).cloned().unwrap_or_default(),
-                        None if row.is_some() => {
-                            shown(c.column_type, object.as_ref().and_then(|o| o.get(&c.name)))
+            // A `json` field is drawn indented unless the fields drawn so
+            // would pass the row's bound, and then compact: indenting has
+            // no bound of its own, and the form's request is sized on the
+            // fields as drawn (`ROW_FORM_MOST`).
+            let draw = |compact: bool| -> Vec<FieldView> {
+                columns
+                    .iter()
+                    .map(|c| {
+                        let held = object.as_ref().and_then(|o| o.get(&c.name));
+                        let value = match typed {
+                            Some(typed) => typed.get(&c.name).cloned().unwrap_or_default(),
+                            None if row.is_some() => match (compact, held) {
+                                (true, Some(v)) if c.column_type == ColumnType::Json => {
+                                    v.to_string()
+                                }
+                                _ => shown(c.column_type, held),
+                            },
+                            None => String::new(),
+                        };
+                        FieldView {
+                            name: c.name.clone(),
+                            column_type: c.column_type.as_str(),
+                            key: c.name == table.key,
+                            required: c.required,
+                            wide: c.column_type == ColumnType::Json || value.contains(['\n', '\r']),
+                            value,
                         }
-                        None => String::new(),
-                    };
-                    FieldView {
-                        name: c.name.clone(),
-                        column_type: c.column_type.as_str(),
-                        key: c.name == table.key,
-                        required: c.required,
-                        wide: c.column_type == ColumnType::Json || value.contains('\n'),
-                        value,
-                    }
-                })
-                .collect();
+                    })
+                    .collect()
+            };
+            let mut fields = draw(false);
+            if fields.iter().map(|f| f.value.len()).sum::<usize>() > WRITTEN_BOUND {
+                fields = draw(true);
+            }
             let remove_action = match &row {
                 Some(r) => format!(
                     "/agents/{agent}/prepare/schema/tables/{}/rows/{r}/remove",
@@ -1318,5 +1344,23 @@ required = false
         assert_ne!(read, rows_read(&[a.clone(), row("sr-0000000000000002", 4)]));
         assert_ne!(read, rows_read(std::slice::from_ref(&a)));
         assert_ne!(rows_read(&[]), read);
+    }
+
+    /// **Every line break is taken to LF**, a CR LF and a lone CR alike, in
+    /// the row form and the import: no text value holds a CR.
+    ///
+    /// Perturbation (measured 2026-12-14): take CR LF alone to LF, and a
+    /// lone CR stands in the field.
+    #[test]
+    fn every_line_break_is_taken_to_lf() {
+        let form =
+            parse_row_form(b"staged=sv-0000000000000001&row=&read=0&c_label=a%0Db%0D%0Ac%0Ad")
+                .unwrap();
+        assert_eq!(form.fields["label"], "a\nb\nc\nd");
+        let imported = crate::surfaces::prepare_import::parse_import(
+            b"csv=id%2Clabel%0D1%2C%22a%0Db%22%0D%0A&staged=sv-0000000000000001",
+        )
+        .unwrap();
+        assert_eq!(imported.csv, "id,label\n1,\"a\nb\"\n");
     }
 }

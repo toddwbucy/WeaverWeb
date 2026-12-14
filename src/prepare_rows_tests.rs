@@ -953,3 +953,88 @@ async fn a_table_is_cleared_over_the_rows_read() {
         ]
     );
 }
+
+/// A field as the page draws it: a box's text or an input's value.
+fn drawn(page: &str, column: &str) -> String {
+    let at = page
+        .find(&format!("name=\"c_{column}\""))
+        .expect("the field");
+    let opened = page[..at].rfind('<').unwrap();
+    let rest = &page[at..];
+    if page[opened..].starts_with("<textarea") {
+        let start = rest.find(">\n").unwrap() + 2;
+        let end = rest.find("</textarea>").unwrap();
+        rest[start..end].to_owned()
+    } else {
+        let start = rest.find("value=\"").unwrap() + 7;
+        let end = start + rest[start..].find('"').unwrap();
+        rest[start..end].to_owned()
+    }
+}
+
+/// **A row the store holds is saved again from its form as drawn, byte for
+/// byte**: a text holding a line break comes back from its box, and a
+/// `json` value whose indented spelling would pass the row's bound is
+/// drawn compact, so posting the form untouched, as a browser does (each
+/// line break as CR LF), answers that nothing changed, never a bare 413.
+///
+/// Perturbation (measured 2026-12-14): draw every `json` field indented,
+/// and the untouched form's post answers 413.
+#[tokio::test]
+async fn a_row_is_saved_again_from_its_form_as_drawn() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    let deep = format!("{}{}0{}", "[".repeat(50), "0,".repeat(5999), "]".repeat(50));
+    let (status, headers, body) = save(
+        &o,
+        &o.bea_session,
+        row_form(
+            &v1,
+            "",
+            0,
+            &[("id", "1"), ("label", "x\r\ny"), ("tags", &deep)],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let row = led_to(&o, &v1, &headers);
+    let (_, _, page) = plain(
+        &o,
+        "GET",
+        &page_at(&o, &v1, Some(&row)),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    let rows_pane = pane(&page);
+    let (id, label, tags) = (
+        drawn(rows_pane, "id"),
+        drawn(rows_pane, "label"),
+        drawn(rows_pane, "tags"),
+    );
+    assert_eq!(label, "x\ny", "the text in its box");
+    // As a browser posts it: every line break of a box as CR LF.
+    let browser = |v: &str| v.replace('\n', "\r\n");
+    let (status, _, page) = save(
+        &o,
+        &o.bea_session,
+        row_form(
+            &v1,
+            &row,
+            1,
+            &[
+                ("id", &browser(&id)),
+                ("label", &browser(&label)),
+                ("tags", &browser(&tags)),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(
+        page.contains("Nothing changed: the row is its newest version's, byte for byte."),
+        "{page}"
+    );
+    assert_eq!(tags, deep, "the json drawn compact");
+}

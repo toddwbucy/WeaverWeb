@@ -21,6 +21,7 @@
 
 #[cfg(feature = "schema")]
 pub mod prove;
+pub mod row;
 
 use serde_json::{Map, Value};
 use toml::Value as Toml;

@@ -1,0 +1,483 @@
+//! conforms: web-a-staged-tables-rows-are-kept-in-weaver-web
+//!
+//! **The rows of the staged schema's tables** (Spec 6.4; migration
+//! `0072`): each row versioned, each version the row object's compact
+//! spelling as [`crate::schema_file::row`] judged it, under the staged
+//! version it was judged by. At most one live row of an agent's table holds
+//! a key. A row is removed by a version that holds no value.
+//!
+//! **Each write takes a write's order** (Spec 2.13), as a state entry's
+//! does: its first record before it, then, in one transaction under the
+//! identity exclusion held shared, the session and the grant re-checked,
+//! the agent's state lock taken, **the staged version the row was judged
+//! by still the one staged** and declaring the table, the head read
+//! checked, and the rows inserted with the `ok` outcome committed with
+//! them. **A CSV import is all or nothing**: every row it carries lands in
+//! that one transaction, under the import's one first record, or none
+//! does. No value enters a record, a log line or an error.
+
+use chrono::{DateTime, Utc};
+use sqlx::{Postgres, Row, Transaction};
+
+use crate::schema_file::{self, row::RowValue};
+use crate::store::access::shared_hold;
+use crate::store::commit::commit_with_outcome;
+use crate::store::state::{authority_stands, lock_state, met};
+use crate::store::{AgentId, Store};
+
+/// The action a person's row edit is audited under (target the row).
+pub const SAVE: &str = "state row save";
+/// The action a row's removal is audited under (target the row).
+pub const REMOVE: &str = "state row remove";
+/// The action a CSV import is audited under (target the import).
+pub const IMPORT: &str = "state rows import";
+
+/// **How a row version was written.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowSource {
+    /// A person's edit on the page.
+    Typed,
+    /// A CSV import's row.
+    Import,
+}
+
+impl RowSource {
+    pub fn word(self) -> &'static str {
+        match self {
+            RowSource::Typed => "typed",
+            RowSource::Import => "import",
+        }
+    }
+
+    fn of(word: &str) -> anyhow::Result<RowSource> {
+        Ok(match word {
+            "typed" => RowSource::Typed,
+            "import" => RowSource::Import,
+            other => anyhow::bail!("a row's source is not known: {other}"),
+        })
+    }
+}
+
+/// **A row version.** `value`, `sha256` and `bytes` are none where the
+/// version removes the row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateRow {
+    pub row_id: String,
+    pub version: i64,
+    pub table_name: String,
+    /// The key column's value, in its compact spelling.
+    pub key: String,
+    pub value: Option<String>,
+    pub sha256: Option<String>,
+    pub bytes: Option<i32>,
+    /// The staged schema version the row was judged by.
+    pub version_id: String,
+    pub source: RowSource,
+    pub import_id: Option<String>,
+    pub person_id: String,
+    pub saved_at: DateTime<Utc>,
+}
+
+/// **What a row write did.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowWrote {
+    /// Written: a row edit's version, or an import's count of rows written.
+    Done(i64),
+    /// Another live row of the table holds the key.
+    KeyTaken,
+    /// The row's head is not the version read; the version now.
+    Stale(i64),
+    /// The value is the head's, byte for byte.
+    Unchanged,
+    /// No such live row of the agent and table.
+    Unknown,
+    /// The staged version is not the one the rows were judged by; the one
+    /// staged now. The page judges them again.
+    StagingMoved(Option<String>),
+    /// The staged version declares no table of the name.
+    NoTable,
+    /// An import names one key twice; the second row's index from 0.
+    KeyTwice(usize),
+    /// The session or the grant fell before the write.
+    AuthorityGone,
+}
+
+/// A row version's columns.
+macro_rules! columns {
+    () => {
+        "row_id, version, table_name, key, value, sha256, bytes, version_id, source, import_id, \
+         person_id, saved_at"
+    };
+}
+
+fn row_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<StateRow> {
+    Ok(StateRow {
+        row_id: r.get("row_id"),
+        version: r.get("version"),
+        table_name: r.get("table_name"),
+        key: r.get("key"),
+        value: r.get("value"),
+        sha256: r.get("sha256"),
+        bytes: r.get("bytes"),
+        version_id: r.get("version_id"),
+        source: RowSource::of(r.get("source"))?,
+        import_id: r.get("import_id"),
+        person_id: r.get("person_id"),
+        saved_at: r.get("saved_at"),
+    })
+}
+
+/// **The live heads of an agent's table**: each row's newest version,
+/// those that remove a row left out.
+macro_rules! live {
+    () => {
+        concat!(
+            "SELECT ",
+            columns!(),
+            " FROM (SELECT DISTINCT ON (row_id) * FROM state_row \
+             WHERE agent_id = $1 AND table_name = $2 ORDER BY row_id, version DESC) h \
+             WHERE NOT removed"
+        )
+    };
+}
+
+/// The staged version, still `judged_by` and declaring `table`; or why not.
+async fn staging_stands(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: &AgentId,
+    judged_by: &str,
+    table: &str,
+) -> anyhow::Result<Result<(), RowWrote>> {
+    let staged: Option<(String, String)> = sqlx::query_as(
+        "SELECT st.version_id, v.text FROM agent_schema_staged st \
+         JOIN schema_version v USING (version_id) WHERE st.agent_id = $1 \
+         ORDER BY st.staged_seq DESC LIMIT 1",
+    )
+    .bind(agent.as_str())
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((version_id, text)) = staged else {
+        return Ok(Err(RowWrote::StagingMoved(None)));
+    };
+    if version_id != judged_by {
+        return Ok(Err(RowWrote::StagingMoved(Some(version_id))));
+    }
+    let file = schema_file::parse(text.as_bytes())
+        .map_err(|r| anyhow::anyhow!("a staged version does not parse: {r}"))?;
+    Ok(if file.table(table).is_some() {
+        Ok(())
+    } else {
+        Err(RowWrote::NoTable)
+    })
+}
+
+/// A row's head of the agent and table, removed or not, or none.
+async fn head_in(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: &AgentId,
+    table: &str,
+    row_id: &str,
+) -> anyhow::Result<Option<(StateRow, bool)>> {
+    let r = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        ", removed FROM state_row WHERE agent_id = $1 AND table_name = $2 \
+         AND row_id = $3 ORDER BY version DESC LIMIT 1"
+    ))
+    .bind(agent.as_str())
+    .bind(table)
+    .bind(row_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    r.map(|r| Ok((row_of(&r)?, r.get::<bool, _>("removed"))))
+        .transpose()
+}
+
+/// The live row of the agent's table holding `key`, or none.
+async fn live_with_key(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: &AgentId,
+    table: &str,
+    key: &str,
+) -> anyhow::Result<Option<StateRow>> {
+    sqlx::query(concat!(live!(), " AND key = $3"))
+        .bind(agent.as_str())
+        .bind(table)
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?
+        .as_ref()
+        .map(row_of)
+        .transpose()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_row(
+    tx: &mut Transaction<'_, Postgres>,
+    row_id: &str,
+    version: i64,
+    agent: &AgentId,
+    table: &str,
+    key: &str,
+    row: Option<&RowValue>,
+    judged_by: &str,
+    source: RowSource,
+    import_id: Option<&str>,
+    person: &str,
+    first: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
+         removed, version_id, source, import_id, person_id, first_record) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+    )
+    .bind(row_id)
+    .bind(version)
+    .bind(agent.as_str())
+    .bind(table)
+    .bind(key)
+    .bind(row.map(RowValue::spelling))
+    .bind(row.map(RowValue::sha256))
+    .bind(row.map(|r| r.spelling().len() as i32))
+    .bind(row.is_none())
+    .bind(judged_by)
+    .bind(source.word())
+    .bind(import_id)
+    .bind(person)
+    .bind(first)
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+}
+
+impl Store {
+    /// **An agent's table's live rows**, each its newest version, in the
+    /// order of their keys' spellings.
+    pub async fn state_rows(&self, agent: &AgentId, table: &str) -> anyhow::Result<Vec<StateRow>> {
+        sqlx::query(concat!(live!(), " ORDER BY key, row_id"))
+            .bind(agent.as_str())
+            .bind(table)
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(row_of)
+            .collect()
+    }
+
+    /// **A row's versions**, newest first, its removals among them.
+    pub async fn state_row_versions(&self, row_id: &str) -> anyhow::Result<Vec<StateRow>> {
+        sqlx::query(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM state_row WHERE row_id = $1 ORDER BY version DESC"
+        ))
+        .bind(row_id)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(row_of)
+        .collect()
+    }
+
+    /// **A person saves a row** of `table` under `row_id`, over the version
+    /// `read` (0 for a new row, whose identity the page minted), judged by
+    /// the staged version `judged_by`, after its first record ([`SAVE`],
+    /// target the row): the staging stands, the head is the one read and
+    /// live, no other live row holds the key, and the value is not the
+    /// head's.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_state_row(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        judged_by: &str,
+        table: &str,
+        row_id: &str,
+        read: i64,
+        row: &RowValue,
+        first: &str,
+    ) -> anyhow::Result<RowWrote> {
+        let mut tx = shared_hold(self).await?;
+        if !authority_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(RowWrote::AuthorityGone);
+        }
+        lock_state(&mut tx, agent).await?;
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
+        let head = head_in(&mut tx, agent, table, row_id).await?;
+        let version = match (&head, read) {
+            (None, 0) => 1,
+            (Some((head, false)), read) if read > 0 => {
+                if head.version != read {
+                    tx.rollback().await?;
+                    return Ok(RowWrote::Stale(head.version));
+                }
+                if head.value.as_deref() == Some(row.spelling()) {
+                    tx.rollback().await?;
+                    return Ok(RowWrote::Unchanged);
+                }
+                head.version + 1
+            }
+            (Some((head, _)), 0) => {
+                tx.rollback().await?;
+                return Ok(RowWrote::Stale(head.version));
+            }
+            _ => {
+                tx.rollback().await?;
+                return Ok(RowWrote::Unknown);
+            }
+        };
+        if let Some(other) = live_with_key(&mut tx, agent, table, row.key()).await?
+            && other.row_id != row_id
+        {
+            tx.rollback().await?;
+            return Ok(RowWrote::KeyTaken);
+        }
+        let inserted = insert_row(
+            &mut tx,
+            row_id,
+            version,
+            agent,
+            table,
+            row.key(),
+            Some(row),
+            judged_by,
+            RowSource::Typed,
+            None,
+            person,
+            first,
+        )
+        .await;
+        if met(&inserted, "state_row_pkey") {
+            tx.rollback().await?;
+            return Ok(RowWrote::Stale(version));
+        }
+        inserted?;
+        commit_with_outcome(tx, SAVE, self, first).await?;
+        Ok(RowWrote::Done(version))
+    }
+
+    /// **A person removes a row**, over the version `read`, after its
+    /// first record ([`REMOVE`], target the row): a version holding no
+    /// value, under the staged version it was last judged by.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn remove_state_row(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        table: &str,
+        row_id: &str,
+        read: i64,
+        first: &str,
+    ) -> anyhow::Result<RowWrote> {
+        let mut tx = shared_hold(self).await?;
+        if !authority_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(RowWrote::AuthorityGone);
+        }
+        lock_state(&mut tx, agent).await?;
+        let Some((head, false)) = head_in(&mut tx, agent, table, row_id).await? else {
+            tx.rollback().await?;
+            return Ok(RowWrote::Unknown);
+        };
+        if head.version != read {
+            tx.rollback().await?;
+            return Ok(RowWrote::Stale(head.version));
+        }
+        let version = head.version + 1;
+        let inserted = insert_row(
+            &mut tx,
+            row_id,
+            version,
+            agent,
+            table,
+            &head.key,
+            None,
+            &head.version_id,
+            RowSource::Typed,
+            None,
+            person,
+            first,
+        )
+        .await;
+        if met(&inserted, "state_row_pkey") {
+            tx.rollback().await?;
+            return Ok(RowWrote::Stale(version));
+        }
+        inserted?;
+        commit_with_outcome(tx, REMOVE, self, first).await?;
+        Ok(RowWrote::Done(version))
+    }
+
+    /// **A person imports a table's rows** from one CSV file as `import_id`,
+    /// judged by the staged version `judged_by`, after the import's one
+    /// first record ([`IMPORT`], target the import), all or nothing: no key
+    /// twice in the file; a key a live row holds lands as that row's next
+    /// version, one whose value is the head's left as it stands; any other
+    /// as a new row, its identity minted by the store. Rows the file does
+    /// not name stand. Answers the count of rows written.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn import_state_rows(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        judged_by: &str,
+        table: &str,
+        import_id: &str,
+        rows: &[RowValue],
+        first: &str,
+    ) -> anyhow::Result<RowWrote> {
+        for (n, row) in rows.iter().enumerate() {
+            if rows[..n].iter().any(|earlier| earlier.key() == row.key()) {
+                return Ok(RowWrote::KeyTwice(n));
+            }
+        }
+        let mut tx = shared_hold(self).await?;
+        if !authority_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(RowWrote::AuthorityGone);
+        }
+        lock_state(&mut tx, agent).await?;
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
+        let mut written = 0;
+        for row in rows {
+            let (row_id, version) = match live_with_key(&mut tx, agent, table, row.key()).await? {
+                Some(head) if head.value.as_deref() == Some(row.spelling()) => continue,
+                Some(head) => (head.row_id, head.version + 1),
+                None => (
+                    sqlx::query_scalar::<_, String>("SELECT weaver_key('sr')")
+                        .fetch_one(&mut *tx)
+                        .await?,
+                    1,
+                ),
+            };
+            insert_row(
+                &mut tx,
+                &row_id,
+                version,
+                agent,
+                table,
+                row.key(),
+                Some(row),
+                judged_by,
+                RowSource::Import,
+                Some(import_id),
+                person,
+                first,
+            )
+            .await?;
+            written += 1;
+        }
+        commit_with_outcome(tx, IMPORT, self, first).await?;
+        Ok(RowWrote::Done(written))
+    }
+}

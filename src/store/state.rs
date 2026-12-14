@@ -195,7 +195,10 @@ pub struct SeedEntry {
 }
 
 /// The agent's state lock, held to the transaction's end.
-async fn lock_state(tx: &mut Transaction<'_, Postgres>, agent: &AgentId) -> anyhow::Result<()> {
+pub(crate) async fn lock_state(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: &AgentId,
+) -> anyhow::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
         .bind(STATE_LOCK_CLASS)
         .bind(agent.as_str())
@@ -206,7 +209,7 @@ async fn lock_state(tx: &mut Transaction<'_, Postgres>, agent: &AgentId) -> anyh
 
 /// The session and a live grant carrying [`WRITE_LINE`], re-checked inside
 /// the write's transaction.
-async fn authority_stands(
+pub(crate) async fn authority_stands(
     tx: &mut Transaction<'_, Postgres>,
     session_id: i64,
     person: &str,
@@ -326,7 +329,7 @@ async fn insert_draft(
 
 /// Whether an insert met the named one-row-per-version constraint: two
 /// writes over the same head, the later stale.
-fn met(result: &Result<(), sqlx::Error>, constraint: &str) -> bool {
+pub(crate) fn met(result: &Result<(), sqlx::Error>, constraint: &str) -> bool {
     matches!(result, Err(sqlx::Error::Database(e)) if e.constraint() == Some(constraint))
 }
 

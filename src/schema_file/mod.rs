@@ -19,9 +19,11 @@
 //! read, and a test fails where the reserved names, the bounds or template 1
 //! here and in the copy differ.
 
+pub mod lines;
 #[cfg(feature = "schema")]
 pub mod prove;
 pub mod row;
+pub mod write;
 
 use serde_json::{Map, Value};
 use toml::Value as Toml;

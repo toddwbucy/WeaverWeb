@@ -172,9 +172,13 @@
   <header><h2>Rows{% if !l.structure.is_new %} of {{ l.structure.name }}{% endif %}</h2><span class="source">Weaver Web's store</span></header>
   <div class="body">
   <p class="note read">{{ rows_later }}</p>
-  {#- **The rows pane's slot**: a later part places the CSV import form
-      here. -#}
-  <section id="rows-pane" aria-label="Rows"></section>
+  {#- **The rows pane's import**: the selected table's CSV import form,
+      where the staged version is loaded and the person may write. -#}
+  <section id="rows-pane" aria-label="Rows">
+  {%- if let Some(i) = import %}
+  {% include "prepare_import_form.html" %}
+  {%- endif %}
+  </section>
   </div>
 </section>
 {%- if may_write %}

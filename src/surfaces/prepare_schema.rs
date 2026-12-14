@@ -562,6 +562,10 @@ struct Page {
     save_said: &'static str,
     structure_keeps: &'static str,
     rows_later: &'static str,
+    /// The selected table's CSV import form: only for a person who may
+    /// write, with the staged version loaded and one of its tables selected,
+    /// since an import is judged by the staged version's table.
+    import: Option<super::prepare_import::ImportForm>,
     types: [&'static str; 4],
     queries_bound: usize,
 }
@@ -1003,6 +1007,21 @@ async fn answered(
         .unwrap_or_default();
     let loaded_staged =
         matches!((&staged, &loaded), (Some(s), Some(l)) if s.version.version_id == l.version_id);
+    let import = match (&loaded, may_write && loaded_staged) {
+        (Some(l), true) => match l.tables.iter().find(|t| t.selected) {
+            Some(t) => match store.state_rows(&id, &t.name).await {
+                Ok(rows) => Some(super::prepare_import::ImportForm::of(
+                    agent,
+                    &t.name,
+                    &l.version_id,
+                    &rows,
+                )),
+                Err(e) => return fault(e),
+            },
+            None => None,
+        },
+        _ => None,
+    };
     finished(
         status,
         Page {
@@ -1047,6 +1066,7 @@ async fn answered(
             save_said: SAVE_SAID,
             structure_keeps: STRUCTURE_KEEPS,
             rows_later: ROWS_LATER,
+            import,
             types: ["text", "integer", "boolean", "json"],
             queries_bound: QUERIES_BOUND,
         }

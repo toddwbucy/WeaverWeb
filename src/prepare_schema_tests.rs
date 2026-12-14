@@ -527,6 +527,69 @@ async fn stage_and_stage_again() {
     );
 }
 
+/// **The rows pane's import form**: a person who may write meets the
+/// selected table's CSV import on the staged version alone; an observer,
+/// and a version loaded that is not the one staged, meet none, since an
+/// import is judged by the staged version's table.
+#[tokio::test]
+async fn the_import_form_stands_on_the_staged_version_alone() {
+    let Some((o, cay_session, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let import_at = format!(
+        "action=\"/agents/{}/prepare/schema/tables/entries/import\"",
+        o.karl
+    );
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
+    assert!(!page.contains(&import_at), "nothing staged: {page}");
+    let (status, _, body) = plain(
+        app,
+        "POST",
+        &format!("{}/stage", page_of(&o.karl)),
+        Some(format!("version={TEMPLATE_1_VERSION}&read=")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
+    assert!(page.contains(&import_at), "{page}");
+    assert!(
+        page.contains(&format!("name=\"staged\" value=\"{TEMPLATE_1_VERSION}\"")),
+        "{page}"
+    );
+    assert!(
+        page.contains(crate::surfaces::prepare_import::TRAVELS),
+        "{page}"
+    );
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &cay_session).await;
+    assert!(!page.contains(&import_at), "an observer: {page}");
+    // A second version saved and loaded, not staged: no import over it.
+    let (status, headers, _) = plain(
+        app,
+        "POST",
+        &format!("{}/file", page_of(&o.karl)),
+        Some(file_form(
+            TEMPLATE_1_VERSION,
+            1,
+            &format!("{TEMPLATE_1}# two\n"),
+        )),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let v2 = led_to(&headers);
+    let (_, _, page) = plain(
+        app,
+        "GET",
+        &format!("{}?version={v2}", page_of(&o.karl)),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert!(!page.contains(&import_at), "a version not staged: {page}");
+}
+
 /// **New template from the version loaded**: made, its version 1 the
 /// version's bytes; a name taken refused 409, the name kept.
 #[tokio::test]

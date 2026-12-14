@@ -47,6 +47,7 @@ pub mod loop_sketch;
 pub mod loop_template;
 pub mod markdown;
 pub mod prepare;
+pub mod prepare_import;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;
@@ -255,6 +256,10 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/trace.js", get(trace_module))
         .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
+        .route(
+            "/assets/surfaces/prepare_import.js",
+            get(prepare_import_module),
+        )
         .route("/assets/fonts/{file}", get(font));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
@@ -353,6 +358,17 @@ async fn prepare_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/prepare.js"),
+    )
+}
+
+/// **The CSV import form's module** (Spec 6.4), one hand-written file
+/// vendored into the binary: a chosen file read as text into the form's
+/// field. It writes nothing.
+async fn prepare_import_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/prepare_import.js"),
     )
 }
 

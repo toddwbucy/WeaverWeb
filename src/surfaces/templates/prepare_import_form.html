@@ -1,0 +1,22 @@
+{#- **A table's CSV import form** (Spec 6.4), a fragment for the page that
+    draws a table's rows in its rows pane (`<section id="rows-pane">`).
+    Its values, one `ImportForm` named `i` (`surfaces::prepare_import`):
+      i.agent_id   the agent's identity, `ag-`
+      i.table      the table's name, as the staged schema declares it
+      i.staged     the staged schema version the page read, `sv-`
+      i.travels    the sentence on how a table travels to the agent
+      i.size_said  the table's spelled size now, against one part's bound
+    A plain form, posted without htmx: a kept import answers 303 back to
+    the table, a refusal a page of its own. Without script the person
+    pastes the file into the field; with it, `prepare_import.js` reads a
+    chosen file into the field. No inline script and no `hx-on`. -#}
+<form method="post" action="/agents/{{ i.agent_id }}/prepare/schema/tables/{{ i.table }}/import" class="stack csv-import">
+  <input type="hidden" name="staged" value="{{ i.staged }}">
+  <p class="note read">{{ i.travels }}</p>
+  <p class="note read">{{ i.size_said }}</p>
+  <label>The rows of {{ i.table }}, as CSV: a header naming its columns, then one row per line <textarea name="csv" class="mono" rows="8" spellcheck="false" required></textarea></label>
+  <label class="csv-file" hidden>Or read it from a file <input type="file" data-csv-file accept=".csv,text/csv,text/plain"></label>
+  <p class="note">Every row is judged as an edit is; one bad line refuses the whole file, and nothing is imported.</p>
+  <button type="submit" class="verb">Import</button>
+</form>
+<script type="module" src="/assets/surfaces/prepare_import.js"></script>

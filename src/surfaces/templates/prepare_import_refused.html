@@ -1,0 +1,25 @@
+{% extends "instrument.html" %}
+{% block title %}Import into {{ table }} refused - weaver-web{% endblock %}
+{% block body %}
+{#- **A CSV import refused** (Spec 6.4), as a page of its own, since the
+    import form posts without htmx: the sentence, and where the file was
+    refused its line, column and why; then the way back to the table.
+    No inline script. -#}
+<h1>Import into {{ table }} refused</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<p class="note" role="alert">{{ said }}</p>
+{%- if let Some(line) = line %}
+<dl class="facts">
+  <dt>Line</dt><dd>{{ line }}</dd>
+  {%- if let Some(column) = column %}
+  <dt>Column</dt><dd class="mono">{{ column }}</dd>
+  {%- endif %}
+  {%- if let Some(why) = why %}
+  <dt>Why</dt><dd>{{ why }}</dd>
+  {%- endif %}
+</dl>
+{%- endif %}
+<p class="back"><a href="/agents/{{ agent_id }}/prepare/schema?table={{ table }}">Back to the table {{ table }}</a></p>
+</div>
+{% endblock %}

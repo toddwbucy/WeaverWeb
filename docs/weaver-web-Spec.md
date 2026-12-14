@@ -9256,6 +9256,125 @@ stored row is read under a new rule. The audit's targets gain three kinds, each 
 identity: `state_entry` (`se-`), `state_draft` (`sd-`) and `state_held` (`sh-`); a seed's first
 record is its verb's, on the agent, as an install's is.
 
+**The schema templates** (migration `0072`; the operator's picks of 2026-12-12 and layout B
+of 2026-12-13). A schema template is a named `schema.toml`, kept in Weaver Web as numbered
+versions. A version is staged for an agent, and its tables' rows are kept beside it. Laying
+the staged version on the agent and installing its rows is a later act; until then a staged
+version is replaceable, and nothing here reaches the agent.
+
+- **The file's grammar is the agent's**, S1 of weaver-types-Spec section 2.1, as read at
+  WeaverAgent `a0510f87` (`schema_file::SCHEMA_FILE_READ_AT`). `schema_file::parse` takes
+  the file whole and answers its first refusal, naming the field (a dotted path such as
+  `table.0.column.1.type`). The bounds are the agent's: 65,536 bytes a file, 32 tables, 32
+  columns a table, 32 named queries, 8,192 bytes a query's SQL, 61,440 bytes an entry; the
+  reserved names and prefixes are its list, and `file` besides, which WeaverAgent's C2 act
+  reserves so that its refusal of the file names the file alone; it is refused ahead of the
+  copy read (`schema_file::RESERVED_AHEAD_OF_THE_COPY`), and its test fails once the copy
+  carries it.
+- **A named query is proved** before it is shown as proved (`schema_file::prove`, behind the
+  `schema` feature, which the server requires and the connectors leave out; rusqlite 0.37.0
+  bundled, as WeaverAgent's `weaver-state` carries it): the file's tables are made in an
+  in-memory store and each query is prepared against them, reading those tables alone. A
+  query that does not prove refuses neither a save nor a staging. The page says which fail,
+  and the move checks the proof.
+- **Template 1** is made by the migration, byte for byte `schema_file::TEMPLATE_1`, as
+  `sc-0000000000000001` with version 1 `sv-0000000000000001`, its source `template`, by no
+  person.
+- **A template's name** is 1 to 100 bytes with no control character (no line break, no NUL), and no two templates share a
+  name under lower case (`schema_one_name`).
+- **A version is saved over the newest one the page read.** Saving never changes a version:
+  it makes the next one, based on the version shown. A newest that moved since the read
+  answers 409 naming the newest now; the newest's own bytes again answer 409 as unchanged; a
+  file the grammar refuses answers 422 and is kept in its field. **A refused save redraws
+  its forms with the newest number it read**, so pressing Save again meets the same check,
+  and only a fresh read of the page moves it forward. **The File pane** saves its
+  text as typed, its line breaks taken to LF as the browser's CR LF arrives, and a refusal
+  names the line of the file that fails (`schema_file::lines`: a present field's key line,
+  a missing one's nearest part above it, a text that is not TOML the parse error's line; a
+  quoted key holding a dot is found at its own line, the longest run of the path that names a
+  key taken first).
+  **The Structure form** saves the whole file written again in one layout
+  (`schema_file::write`, `parse(write(f)) == f` for every file the grammar takes), so a
+  comment or a layout of the text is not kept, and the form says so; its refusals name the
+  field. Its last column row is the empty Add column row, which the form names (`add`) and
+  leaves out only while it is empty; a column whose name is cleared is judged with its
+  empty name and refused, never removed, since only Remove removes a column, and a refused
+  save redraws every column as typed, an incomplete one among them. New table selects a
+  table not yet written.
+- **A new template** takes a name and the version loaded: its version 1 is that version's
+  bytes, based on it.
+- **One version is staged for an agent**, the latest row of `agent_schema_staged`. Staging
+  names the version the page showed as staged, or none: a staging that moved answers 409
+  naming the version staged now, and the version staged already answers 409; the redrawn
+  form keeps the staging it read. **A version is staged only where every live row fits it**:
+  inside the staging's transaction, under the agent's state lock, every live row of every
+  table is judged against the version (`state_row::misfits_under`). A row of a table the
+  version does not hold, a row its table's column rules refuse, and a table holding rows
+  whose key column the staged version names otherwise are each a misfit, and the staging
+  answers 409 with nothing staged: a table refused whole is said as a table to empty first,
+  or to keep its key column, apart from the rows refused one by one, and of each the first
+  ten are named (table, and a row's key, and why) and the rest counted. A table whose key
+  column changes is refused whole: its rows are removed first. So
+  every live row always fits the version staged, and no two live rows of a table hold one
+  key.
+- **A table's rows** (`state_row`) are kept per agent and table, and a row is read only
+  under its agent, each row under its key as
+  versions, its removal a version with no value. A row's value is one object of the table's
+  columns, judged by the staged version's table as a hand edit is (`schema_file::row`): only
+  its columns, the key and every required column present and not null, an integer in i64, a
+  boolean, a text, a json value of the write grammar; a column not required and absent or
+  null is left out. It is kept in the board's spelling, columns in the table's order, at
+  most 61,440 bytes. A table holds at most one live row under a key, and a row written under
+  a version that is no longer staged answers 409 naming the version staged now.
+- **A CSV import** (`POST /agents/{agent}/prepare/schema/tables/{table}/import`,
+  `surfaces::prepare_import`, `schema_file::csv`) takes one table's rows in one file: RFC
+  4180 with a comma, quoted fields holding commas, doubled quotes and line breaks, LF or CR
+  LF, a byte order mark ignored; the field's line breaks are taken to LF as the File pane's
+  are, and the picker reads a file as UTF-8 strictly, saying beside it where the file is not
+  UTF-8. The header row names exactly the table's columns, each
+  once, in any order; a name that is no column is named by its place, the file's text never
+  said back. Blank lines after the last record are no records. A cell is read by its column's type: empty is absent, `text` as is,
+  `integer` an optional minus and digits within i64, `boolean` `true` or `false`, `json` a
+  value of the write grammar. Every row is judged before anything is recorded, and **the
+  whole file is refused at its first bad line** with 422 naming the line, the column and
+  why, and nothing imported; a key given twice is refused at its second line, naming the
+  first. The file is at most 1 MiB of text; the request at most 6 MiB and 4 KiB, since the
+  form posts a line break as CR LF percent-encoded, six bytes for the file's one, so a file
+  within its bound is judged and answered on the page, never by a bare 413. A kept import lands in one transaction, reading the table's
+  live rows once and writing every version in one statement, a bounded number of statements
+  whatever its rows: a key held becomes its row's
+  next version, a new key a new row, an unchanged row is left, and each version written
+  names the import (`si-`) and its person. A kept import, and a refusal's way back, lead to
+  the staged version with the table selected. **The form stands on the staged version
+  alone**, for a person whose grant carries `seed`, and says before the file is kept that a
+  table travels to the agent in parts of at most 61,440 bytes each, which land together in
+  one Install state run, with the table's spelled size now.
+- **Every write takes the order of section 2.13**, as the prepared state's do: its form
+  first (400), the session, the grant with one refusal record (none answers as an unknown
+  agent, one without `seed` 403), every reference resolved (404, no record), the content
+  judged (422, no record), then the first record, then the write under the agent's state
+  lock, re-checking the grant carrying `seed` inside its transaction, a write that does not
+  land answering its record failed. The records name `schema new`, `schema version save`,
+  `schema stage`, `state row save`, `state row remove` and `state rows import`.
+- **The page** (`GET /agents/{agent}/prepare/schema`, `surfaces::prepare_schema`; a tab
+  beside the entries on the Prepare state page) is layout B. The left column holds the
+  library (each template, its versions and Load this version, which changes nothing), Clone
+  another agent's state shown closed with a line saying it comes later, and the loaded
+  version's tables, its named queries with their proof and its election ("what the tee
+  keeps"). The centre holds Structure and File side by side over the same version, and
+  under them the selected table's rows pane, which carries the import. The Claude Code panel
+  is folded to a vertical tab at the right edge (a `details` element, no script). A strip
+  along the bottom says the tables against 32, the queries proved and the file's size
+  against 64 KiB; the top bar's pills say the staged template and version, what it is
+  based on, and its proof. With no version named the page loads the staged version, else
+  Template 1's newest.
+- **Every table of the schema templates is append-only by trigger.** Each is new in `0072`,
+  so no stored row is read under a new rule. The audit's targets gain four kinds, each by its
+  row's identity: `schema` (`sc-`), `schema_version` (`sv-`), `state_row` (`sr-`) and
+  `state_import` (`si-`); a staging's first record is on the agent. The audit's kind check is
+  written again with the four added and refuses nothing it took before, so every stored
+  record meets it.
+
 ```graph
 node: web-the-prepared-state-is-kept-in-weaver-web
 kind: assertion
@@ -9274,6 +9393,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-state-value-is-the-write-grammars-in-the-boards-spelling
+```
+
+```graph
+node: web-a-schema-template-is-kept-as-numbered-versions
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-schema-template-is-kept-as-numbered-versions
+```
+
+```graph
+node: web-a-csv-import-lands-whole-or-not-at-all
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-csv-import-lands-whole-or-not-at-all
 ```
 
 ## 7. The seams
@@ -13486,7 +13625,7 @@ a local address, through the same seam that sets the API's base.
 | `admin-con setup report --stage drives` and `admin-con pair --drives-report`, version 1's two forms, each answer `usage` (2) as the arguments are read, before any config is read or any dial | perturbation in `tests/box_commands_usage.rs`, `setup_report_at_the_stage_drives_is_usage` and `pair_with_a_drives_report_is_usage`, which run the built admin-con: take `drives` as a stage again, or take `--drives-report` again, and each test fails (measured 2026-11-25) |
 | a `setup` frame whose report names version 1's stage `drives` does not parse at the listener and is refused `malformed`, and the same frame naming `pairing` is answered for what it is | perturbation in `src/link/tests.rs`, `a_setup_report_naming_the_stage_drives_is_refused_malformed`: take `drives` as another name of `pairing`, and the frame is answered `no_setup` (measured 2026-11-26) |
 | an adopted admin-con connects, and its row reads admin alone | end to end in `src/enrollment_tests.rs`: `admin-con request`, then `pair` against the real listener with the code its `waiting` line shows entered through the page, then `admin-con adopt`, and admin-con is admitted on the row, which reads admin alone and never present. `request` and `adopt` are shown in `src/link/key_config_tests.rs`: the key laid new in its group at 0640 and read by the key's trust rule, a path that stands or a link refused, and a group the account may not set leaving no file; in a folder whose default access list grants another uid read, the key carrying no list (perturbation: drop the removal, and the key carries the named entry); a certificate over a P-384 key carrying the requested key's bytes in an extension refused `key_mismatch` (perturbation: search the certificate's bytes for the key, and it passes the key's check); `adopt` writing the members and `key_file` new at `--out` at 0644, the key file named never opened, the config then laid at 0640 loading through its connector with its key; and a crossed key, another authority, a relative `--key-file`, a request line that is not one, an answer with no certificate for the plane and an `--out` that stands each refused, nothing written |
-| the connectors' build holds no `x509-parser` | measurement in `tests/connectors_link.rs`: the package's normal graph without the default features holds no `x509-parser`, and the default graph holds it, which the `enrollment` feature brings in. Make the parser a dependency the default features do not gate, and the graph holds it |
+| the connectors' build holds no `x509-parser` | measurement in `tests/connectors_link.rs`: the package's normal graph without the default features holds no `x509-parser`, and the default graph holds it, which the `enrollment` feature brings in; nor SQLite (`rusqlite`, `libsqlite3-sys`), which the default graph holds by the `schema` feature and which `ldd` cannot see, being compiled in. Make the parser a dependency the default features do not gate, and the graph holds it; make `rusqlite` one, and the graph holds it |
 | at the pairing the box takes the console's chain only where the server's certificate chains to the authority presented with it, and the pairing is TLS 1.3 alone | perturbation in `src/link/pairing_tests.rs`: a console that presents its certificate with another authority's completes no handshake with the box, and a client offering the pairing protocol under TLS 1.2 alone completes none with the listener. Let the box's check pass any chain, or build the pairing's configuration on the default versions, and each completes |
 | a first frame without a `pairing` stage report is refused `no_report`, and one whose report is not one JSON object within 64 KiB is refused `report_refused`, each before the box is listed; a frame carrying a report at version 1's stage `drives`, alone or beside a `pairing` report, is refused `frame_refused` | perturbation in `src/link/pairing_tests.rs`, `a_first_frame_without_a_report_is_refused_no_report` and `a_report_that_is_not_one_object_within_64_kib_is_refused`: a hello with no report, one whose report is an array, one past 64 KiB and one naming `pairing` twice each hear their refusal and none is listed. Drop the checks at the first frame, and the box is listed. Read `drives` as `pairing` (a serde alias), and the two frames naming `drives` are not refused `frame_refused` (measured 2026-11-25) |
 | a first frame whose report's `format` does not read as `weaver-survey/2` is refused `format_refused` before the box is listed, whatever the cause, and a report of version 2 refused by the reader for another cause waits | perturbation in `src/link/pairing_tests.rs`, `a_report_not_of_version_2_by_its_format_is_refused_format_refused`, version 1's worked example, version 3, a version with a trailing space, `format` missing, null, a number or given twice, and whitespace past one newline each refused `format_refused`, a lone surrogate refused `frame_refused`, two reports of version 2 refused by the reader for other causes waiting, and a report opening with a byte-order mark refused `report_refused` first, and in `src/survey_tests.rs`, `the_first_frame_reads_the_format_alone`, each case by its outcome: drop the format's check at the frame, and the reports of other versions wait; take a `format` given twice, or read the report with its trailing whitespace trimmed, and both tests fail (each measured 2026-11-25); let the frame's check take a byte-order mark as white space, and the marked report hears `format_refused` (measured 2026-11-26) |
@@ -13799,6 +13938,8 @@ a local address, through the same seam that sets the API's base.
 | the System prompt box saves its text in Weaver Web: each save the agent's next version, with its person, time, digest and length, append-only by trigger and audited, a first record before it and an outcome after, in the order parse, gate, resolve, audited write; a save over an older version than the newest refused stale and one of the newest's text refused unchanged, each keeping the typed text with the base it was sent with, so a second Save of the redrawn form is refused stale again and only a fresh read of the box advances the base; a refusal answered at its status with its typed text though the box's redraw is slow, the redraw read after the bounded step returns, each of its store parts under a bound of its own; the text checked by the agent's rule before any record; who may save is a person whose live grant carries `seed`, rechecked inside the write; with no version saved the box holds the shipped default, marked as not saved; the note to Claude Code names the latest saved version by its version and digest and never its text (section 6.3, 7.5, 2.16) | in `src/store/system_prompt_tests.rs`, `the_shipped_default_is_the_briefs_text`: keep the file's last line break, and the text ends in one; `a_save_lands_as_the_next_version_and_an_edit_is_a_new_one`: drop the version's check, and the stale save lands; drop the unchanged check, and the same text lands again; `a_save_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's save lands; `the_saved_versions_are_append_only`: drop the row trigger, and the update changes the text; in `src/prompt_box_tests.rs`, `save_checks_the_text_and_keeps_a_refused_one`: let the text past its check, and the control character leaves a first record; keep no typed text on a stale save, and the box holds the saved text; `the_prompts_text_is_checked_before_any_record`: the same, and the empty prompt leaves a refusal record; `save_takes_text_on_an_agent_whose_admin_is_older`: offer Save by the connection's version, and the older agent's box is read only; drop the surface's check for `seed`, and the observer's post is refused by the store's recheck rather than with its own line; `a_refused_save_keeps_its_base_until_the_box_is_read_again`: draw the latest version as Save's base on a refused save, or put Install prompt's version in Save's field, and the redrawn form carries base 2; keep another base than the one sent with a text the rule refuses, and its redrawn base is not 1; `a_refused_save_answers_its_refusal_though_its_redraw_is_slow` (the read's answer held past the deadline step four placed): read the box again inside a bounded step, and the stale save answers 503; `a_save_answers_though_the_box_is_not_read_again_in_time`: bound no store part of the redraw, and the stale save waits out the stalled saved-version read; in `src/claude_context_tests.rs`, `the_note_names_the_saved_system_prompt`: write the default's line whatever is saved, and version 2 is not found (each measured 2026-12-09) |
 | an agent's prepared state is kept in Weaver Web: an entry declared, revised and retired as versions, its key the same in each, at most one live per key and at most 32 live, under the agent's state lock; a person's draft landing over the head it was made over, kept in the board's spelling with its digest and length, a save over a moved head answering the head now, an unchanged value and one not of the entry's shape refused, a retired entry taking none; Claude Code's write landing over the head it read, the turn's own with no first record, and held otherwise, a held change confirmed over the head standing or discarded, never acted on twice; every write re-checking the grant carrying `seed` inside its transaction, audited with a first record and an outcome, no value in any record; a seed's record holding versions, digests and lengths alone; every table append-only by trigger and holding its own rules (section 6.4) | in `src/store/state_tests.rs`, `an_entry_is_declared_revised_and_retired_as_versions`: drop the key's check, and the second `verbs` is declared; drop the version's check, and the revision over version 1 is answered unchanged, not stale; read the list by newest version's time, and the revised entry moves to the end; `at_most_32_entries_are_live`: count every version rather than the live entries, and the first retire-then-declare is refused; `a_draft_lands_over_its_head_and_a_moved_head_answers_it`: drop the head's check, and the save over version 1 lands as version 3; drop the shape's check, and the number lands on the text entry; `each_write_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's declaring lands; `claude_codes_write_lands_over_its_head_and_is_held_otherwise`: land a write whatever head it was made over, and the second write is version 2, not held; drop the confirm's head check, and the confirm over version 0 lands; `a_seeds_record_holds_digests_alone_and_the_tables_are_append_only`: drop the drafts' row trigger, and their update is taken; `the_tables_hold_their_own_rules`: drop the person's-record check, and the draft with no first record is taken (each measured 2026-12-10) |
 | a state value is the loop contract's write grammar in the board's own spelling: null never whole, no fraction, exponent or -0, integers from -2^63 to 2^64 - 1, nesting at most 64, at most 61,440 bytes spelled; object members in the order written, a key named twice refused, a lone surrogate refused; the spelling byte for byte the board fixture's `encode` (section 6.4) | in `src/state_value.rs`, `a_value_is_spelled_as_the_board_writes_it`: spell the value again through `serde_json::Value`, whose map sorts its keys, and the first value is spelled with `a` before `b`; `the_spelling_is_the_boards_encode`: spell `/` as `\/`, and the first value's spelling differs from the board's; `a_value_the_grammar_refuses_is_refused`: let -0 through, and it is spelled (each measured 2026-12-10) |
+| a schema template is kept in Weaver Web as numbered versions (section 6.4): Template 1 made byte for byte by `0072`; a version saved over the newest the page read, a moved newest answering the newest now and the newest's own bytes answering unchanged; a refused file answering the line that fails; a Structure save written again so that it parses as the form's structure; one version staged for an agent, over the staging the page read; a row of a table kept under its key as versions, judged by the staged version's table, at most one live under a key; each write's first record before it, after its grant and every reference are checked | perturbations, each measured 2026-12-14: in `src/store/schema_tests.rs`, `a_template_is_saved_as_numbered_versions`: drop the read check, and the save over a moved newest lands; `a_row_is_kept_under_the_staged_version`: drop the key check, and a second live row lands under a held key; in `src/prepare_schema_tests.rs`, `a_file_save_lands_and_a_refused_one_names_its_line`: name the refusal's field without its line, and the 422 lacks the line; `a_structure_save_of_an_added_column_lands`: drop the Add column row, and the saved version has two columns; `a_save_over_a_moved_newest_answers_409`: send the newest number rather than the one read, and the second save lands; `stage_and_stage_again`: send no `read`, and the re-staging is refused as stale; `no_grant_is_unknown_and_an_observer_cannot_write`: check the grant after the version is resolved, and a person with no grant meets 404 with no record; `the_import_form_stands_on_the_staged_version_alone`: offer the form on any version loaded, and it stands where nothing is staged; `a_save_over_a_moved_newest_answers_409`: redraw the File form with the newest now rather than the read posted, and it carries `2`; `a_version_is_staged_only_where_every_row_fits`: stage without judging the rows, and a version adding a required column is staged over rows without it; `schema_file::tests::a_table_named_file_is_refused`: rename `file` on the reserved list, and the file parses; `a_template_is_saved_as_numbered_versions`: check line breaks alone, and a NUL in a name answers a fault after the first record; `a_row_is_kept_under_the_staged_version`: read a row's versions without its agent, and another agent's lookup finds them; `schema_file::lines`'s `a_quoted_key_holding_a_dot_is_found`: follow the path one part at a time, and the key is named at the wrong line; the round trip `parse(write(f)) == f` is a unit test in `src/schema_file/write.rs` |
+| a CSV import of a table's rows lands whole or not at all (section 6.4): the header names the table's columns exactly, every row is judged as a hand edit is, the whole file is refused at its first bad line with nothing recorded and nothing imported, a key given twice refused at its second line, and a kept import is one transaction, one new row version per changed row naming the import and its person | perturbations, each measured 2026-12-14: in `src/schema_file/csv.rs`'s tests, drop the key-twice check, and `a_key_twice_is_refused_at_the_second` fails; take a header that leaves a column out, and `the_header_is_judged_at_line_1` fails; in `src/store/schema_tests.rs`, `an_import_lands_whole_or_not_at_all`: drop the store's key-twice check, and the import lands; in `src/prepare_import_tests.rs`, `a_bad_row_lands_nothing_and_names_its_line`: write the first record before the refusal is answered, and a record is left behind; `an_import_of_three_rows_lands_as_rows`: send a kept import back by the table's name, and the address is not the page's; `a_large_import_lands_in_one_read_and_one_write` counts each import's statements from sqlx's statement log (13 to 15) and fails past 40: mint each new row's identity in a query of its own, and it fails; `prepare_import_tests::a_file_within_its_bound_is_never_a_bare_413`: bound the body at three bytes a file byte, and the post answers 413; `schema_file::csv`'s `the_header_is_judged_at_line_1`: name the unknown column by its text, and the refusal repeats it; `trailing_blank_lines_are_no_records`: stop at the file's end alone, and a trailing blank line is refused |
 | the Prepare state page carries the system prompt box, the declared entries and Seed for every grant holder, its forms for a grant carrying `seed` alone; declaring, revising and retiring answer in the entries' box, each refused before any record where its form or a field does not fit, with one refusal record where the grant lacks `seed`, a refusal after the record answering that record failed and keeping what was typed with the version read; Declare disabled while 32 entries are live; a head not of its entry's shape marked (section 6.4) | perturbations in `src/prepare_tests.rs`, each measured 2026-12-11: `the_page_carries_three_panes_for_every_grant_holder`, offer the forms whatever the grant, and the observer's page carries the declare form; `declaring_revising_and_retiring_answer_in_the_box`, keep the head's version in a stale revision's form, and the form no longer carries the version read, and leave a refused declaration's record unanswered, and its first record stands alone; `a_write_whose_fields_do_not_fit_is_refused_before_any_record`, leave the sentence to the store's check, and a sentence on two lines answers 500; `the_grant_carrying_seed_is_checked_with_one_refusal_record`, check any grant, and the observer's declaration writes a first record and is refused as an ended authority; `the_agent_full_offers_no_declare`, offer Declare whatever the count, and the full page offers it; `a_head_not_of_its_shape_is_marked`, mark no head, and the revised entry's box carries no mark |
 | an entry's value is saved from its box, typed, pasted or read from a file by the page's module, over the head the box read: it shows indented with its members in the order written and its versions newest first; a form or value the grammar refuses, or a value not of its entry's shape, is refused before any record and kept; a save over a moved head answers the difference against the head standing and lands only by Confirm over that head; a value the same as the head's is refused with its record answered failed; the grant carrying `seed` is checked with one refusal record naming the draft (section 6.4) | perturbations measured 2026-12-11: in `src/prepare_tests.rs`, `a_value_saved_lands_as_versions_and_shows_in_its_box`: read the value form at the version before the head, and the box after the first save carries read 0; `a_save_over_a_moved_head_answers_the_difference_and_lands_by_confirm`: confirm over the version the box first read, and Confirm carries read 0; compare the head with itself, and the difference holds no line; `a_value_that_does_not_fit_is_refused_before_any_record`: leave the shape to the store, and a value not of its shape answers 409 after a record; take any grant for the save, and the observer's save writes a first record and is refused as an ended authority; in `src/state_value.rs`, `a_spelling_indented_keeps_its_order_and_its_strings`: read no string as a string, and a comma and braces inside one break its line |
 | a change Claude Code made over a head it did not read stands in its entry's box for every reader, with its turn, the version it read, the head then and the difference against the head now, and lands only by a Confirm over that head, as the next version, source `claude`, naming its turn; Discard sets it aside; a change acted on or of a retired entry answers as unknown with no record; each act has its first record, and a grant not carrying `seed` is refused with one | `src/prepare_tests.rs`, `a_change_claude_code_made_over_another_head_is_held_and_lands_by_confirm`: draw the change's Confirm over the head Claude Code read rather than the head now, and the moved Confirm's box offers version 1 again; resolve a held change without its entry, and the retired entry's change writes a first record and answers 409 (each measured 2026-12-11) |

@@ -184,6 +184,18 @@ pub enum Target<'a> {
     /// identity (`sh-`), for a person's confirm or discard of it (Spec
     /// 6.4, migration `0068`).
     StateHeld(&'a str),
+    /// A schema template, by its identity (`sc-`), for its making (Spec
+    /// 6.4, migration `0072`).
+    Schema(&'a str),
+    /// A template's version, by its identity (`sv-`), for its save (Spec
+    /// 6.4, migration `0072`).
+    SchemaVersion(&'a str),
+    /// A row of a staged table, by its identity (`sr-`), for a person's
+    /// edit or removal of it (Spec 6.4, migration `0072`).
+    StateRow(&'a str),
+    /// A CSV import of a table's rows, by its identity (`si-`), one record
+    /// for all its rows (Spec 6.4, migration `0072`).
+    StateImport(&'a str),
 }
 
 impl Target<'_> {
@@ -217,6 +229,10 @@ impl Target<'_> {
             Target::StateEntry(_) => "state_entry",
             Target::StateDraft(_) => "state_draft",
             Target::StateHeld(_) => "state_held",
+            Target::Schema(_) => "schema",
+            Target::SchemaVersion(_) => "schema_version",
+            Target::StateRow(_) => "state_row",
+            Target::StateImport(_) => "state_import",
         }
     }
 
@@ -248,6 +264,10 @@ impl Target<'_> {
             | Target::StateEntry(id)
             | Target::StateDraft(id)
             | Target::StateHeld(id)
+            | Target::Schema(id)
+            | Target::SchemaVersion(id)
+            | Target::StateRow(id)
+            | Target::StateImport(id)
             | Target::Turn(id) => Some(id),
         }
     }

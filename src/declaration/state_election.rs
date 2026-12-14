@@ -116,13 +116,13 @@ impl StateElection {
     }
 }
 
-const FIELD: &str = "state_election";
+pub(crate) const FIELD: &str = "state_election";
 
 /// **The election a JSON value is, or the refusal naming its field**, judged
 /// alone; the store's rule beside it is [`super::Document::parse`]'s.
 /// Inside a present election every member is required, as the agent's
 /// grammar requires them.
-pub(super) fn parse(value: &Value) -> Result<StateElection, Refused> {
+pub(crate) fn parse(value: &Value) -> Result<StateElection, Refused> {
     let top = object(value, FIELD, &["all_kinds", "keys"])?;
     let all_kinds = match top.get("all_kinds") {
         None | Some(Value::Null) => {

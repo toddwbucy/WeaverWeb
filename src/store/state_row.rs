@@ -26,6 +26,19 @@ use crate::store::commit::commit_with_outcome;
 use crate::store::state::{authority_stands, lock_state, met};
 use crate::store::{AgentId, Store};
 
+/// **A live row the version to be staged does not take**: its table, its
+/// key (none where the whole table is refused, as for a changed key column),
+/// and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Misfit {
+    pub table: String,
+    pub key: Option<String>,
+    pub why: String,
+}
+
+/// Why a table's rows do not fit: the version holds no such table.
+pub const NO_SUCH_TABLE: &str = "the version holds no table of this name";
+
 /// The action a person's row edit is audited under (target the row).
 pub const SAVE: &str = "state row save";
 /// The action a row's removal is audited under (target the row).
@@ -249,6 +262,79 @@ async fn insert_row(
     .execute(&mut **tx)
     .await
     .map(|_| ())
+}
+
+/// **Every live row of an agent judged against the version to be staged**,
+/// `text`, read inside the staging's transaction under the agent's state
+/// lock (Spec 6.4): a row of a table the version does not hold, a row the
+/// table's column rules refuse, and a table holding rows whose key column
+/// the staged version `held` names otherwise are each a misfit, so every
+/// live row always fits the version staged and no two hold one key. A table
+/// whose key column changes is refused whole: its rows are removed or
+/// imported again first. Answers none where every row fits.
+pub(crate) async fn misfits_under(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: &AgentId,
+    held: Option<&str>,
+    text: &str,
+) -> anyhow::Result<Vec<Misfit>> {
+    let staging = schema_file::parse(text.as_bytes())
+        .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
+    let held = match held {
+        Some(held) => Some(
+            schema_file::parse(held.as_bytes())
+                .map_err(|r| anyhow::anyhow!("the staged version does not parse: {r}"))?,
+        ),
+        None => None,
+    };
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM (SELECT DISTINCT ON (row_id) * FROM state_row WHERE agent_id = $1 \
+         ORDER BY row_id, version DESC) h WHERE NOT removed ORDER BY table_name, key, row_id"
+    ))
+    .bind(agent.as_str())
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut misfits = Vec::new();
+    let mut rekeyed: Vec<String> = Vec::new();
+    for row in rows.iter().map(row_of) {
+        let row = row?;
+        let misfit = |key: Option<&str>, why: String| Misfit {
+            table: row.table_name.clone(),
+            key: key.map(str::to_owned),
+            why,
+        };
+        let Some(table) = staging.table(&row.table_name) else {
+            misfits.push(misfit(Some(&row.key), NO_SUCH_TABLE.to_owned()));
+            continue;
+        };
+        let was = held.as_ref().and_then(|h| h.table(&row.table_name));
+        if let Some(was) = was.filter(|was| was.key != table.key) {
+            if !rekeyed.contains(&row.table_name) {
+                rekeyed.push(row.table_name.clone());
+                misfits.push(misfit(
+                    None,
+                    format!(
+                        "its key column changes from {} to {} while it holds rows; remove its rows first",
+                        was.key, table.key
+                    ),
+                ));
+            }
+            continue;
+        }
+        let object: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(row.value.as_deref().unwrap_or("{}"))?;
+        match schema_file::row::judge_object(table, &object) {
+            Err(refused) => misfits.push(misfit(Some(&row.key), refused.to_string())),
+            Ok(judged) if judged.key() != row.key => misfits.push(misfit(
+                Some(&row.key),
+                "its key reads otherwise under this version".to_owned(),
+            )),
+            Ok(_) => {}
+        }
+    }
+    Ok(misfits)
 }
 
 impl Store {

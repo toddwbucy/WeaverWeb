@@ -44,10 +44,12 @@ use crate::surfaces::reading::{Seams, fault, not_found, session_of};
 pub const IMPORT_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/import";
 
 /// **The most bytes an import's request carries**: a file of
-/// [`CSV_BOUND`] percent-encoded by the browser's form, each byte at most
-/// three (`%2C`), and the `staged` field and the names beside it. The
-/// file's own bound is judged on its decoded text.
-pub const IMPORT_FORM_MOST: usize = 3 * CSV_BOUND + 4096;
+/// [`CSV_BOUND`] posted by the browser's form at its worst, a line break
+/// sent as CR LF and percent-encoded (`%0D%0A`), six bytes for the file's
+/// one, and the `staged` field and the names beside it. The file's own
+/// bound is judged on its decoded text, so a file within it never meets a
+/// bare 413.
+pub const IMPORT_FORM_MOST: usize = 6 * CSV_BOUND + 4096;
 
 /// The form posted is not the import form, or names a field twice.
 pub const NOT_THE_IMPORT_FORM: &str = "The form is not the import form.";

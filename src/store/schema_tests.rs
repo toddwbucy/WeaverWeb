@@ -258,6 +258,13 @@ async fn a_template_is_saved_as_numbered_versions() {
         new_schema(&s, &o.bea, &karl, "", NODES).await.2,
         SchemaWrote::BadName
     );
+    // A NUL, which the store's text refuses, is refused as a bad name before
+    // the write, never as a fault after its first record (perturbation,
+    // measured 2026-12-14: check line breaks alone, and this answers a fault).
+    assert_eq!(
+        new_schema(&s, &o.bea, &karl, "a\0b", NODES).await.2,
+        SchemaWrote::BadName
+    );
     assert!(matches!(
         new_schema(&s, &o.bea, &karl, "Bad", "colour = 1").await.2,
         SchemaWrote::Refused(_)
@@ -351,7 +358,7 @@ async fn a_row_is_kept_under_the_staged_version() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let (_, v1, _) = new_schema(&s, &o.bea, &karl, "Nodes", NODES).await;
+    let (schema_id, v1, _) = new_schema(&s, &o.bea, &karl, "Nodes", NODES).await;
     let a = s.mint_key("sr").await.unwrap();
     let b = s.mint_key("sr").await.unwrap();
     let one = r#"{"id": 1, "label": "one"}"#;
@@ -408,10 +415,18 @@ async fn a_row_is_kept_under_the_staged_version() {
         RowWrote::Done(1)
     );
     assert_eq!(s.state_row_versions(&karl, &a).await.unwrap().len(), 3);
-    // Named by another agent, the row is none of its.
+    // Named by another agent, the row is none of its (perturbation, measured
+    // 2026-12-14: read the versions without the agent, and they are found).
     let other: AgentId = "ag-00000000000000ff".parse().unwrap();
     assert!(s.state_row_versions(&other, &a).await.unwrap().is_empty());
-    stage(&s, &o.bea, &karl, TEMPLATE_1_VERSION, Some(&v1)).await;
+    // A second version that takes the rows held, staged over v1.
+    let note =
+        format!("{NODES}[[table.column]]\nname = \"note\"\ntype = \"text\"\nrequired = false\n");
+    let (v2, _) = save(&s, &o.bea, &karl, &schema_id, &v1, 1, &note).await;
+    assert!(matches!(
+        stage(&s, &o.bea, &karl, &v2, Some(&v1)).await,
+        StageWrote::Done(_)
+    ));
     let c = s.mint_key("sr").await.unwrap();
     assert_eq!(
         save_row(
@@ -424,8 +439,31 @@ async fn a_row_is_kept_under_the_staged_version() {
             r#"{"id": 2, "label": "two"}"#
         )
         .await,
-        RowWrote::StagingMoved(Some(TEMPLATE_1_VERSION.to_owned()))
+        RowWrote::StagingMoved(Some(v2.clone()))
     );
+    // With no row held, Template 1 stages, and a row of a table it does not
+    // hold is none.
+    let first = s
+        .state_first(&o.bea, Target::StateRow(&b), state_row::REMOVE)
+        .await
+        .unwrap();
+    let removed = s
+        .remove_state_row(
+            session_of(&s, &o.bea).await,
+            &o.bea,
+            &karl,
+            "node",
+            &b,
+            1,
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed, RowWrote::Done(2));
+    assert!(matches!(
+        stage(&s, &o.bea, &karl, TEMPLATE_1_VERSION, Some(&v2)).await,
+        StageWrote::Done(_)
+    ));
     assert_eq!(
         save_row(
             &s,
@@ -533,8 +571,12 @@ async fn an_import_lands_whole_or_not_at_all() {
 /// **A large import lands in one read and one write** (Spec 6.4): 20,000
 /// rows, about the most a file of 1 MiB holds at this table's width, land
 /// as new rows; the same file again writes nothing; with every other label
-/// changed, half land as next versions. Each import reads the table's live
-/// rows once, so it stays well inside the write's bound.
+/// changed, half land as next versions. Each import runs a bounded number
+/// of statements whatever its rows, counted from sqlx's statement log, so
+/// it stays well inside the write's bound.
+///
+/// Perturbation (measured 2026-12-14): mint each new row's identity in a
+/// query of its own, and the first import counts 20,000 statements more.
 ///
 /// Measured 2026-12-14 before the fix: each row looked its key up over every
 /// version of the table, and the cost grew with the square of the rows.
@@ -559,14 +601,28 @@ async fn a_large_import_lands_in_one_read_and_one_write() {
             })
             .collect()
     };
+    let logged = crate::test_log::Captured::default();
+    let _logging = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_writer(logged.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .finish(),
+    );
     let started = std::time::Instant::now();
     for (changed, expected) in [(false, 20_000), (false, 0), (true, 10_000)] {
         let file = texts(changed);
         let file: Vec<&str> = file.iter().map(String::as_str).collect();
+        logged.0.lock().unwrap().clear();
         assert_eq!(
             import(&s, &o.bea, &karl, &v1, &file).await,
             RowWrote::Done(expected)
         );
+        let text = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
+        let statements = text.lines().filter(|l| l.contains("sqlx::query")).count();
+        println!("an import of {expected} rows written ran {statements} statements");
+        assert!(statements > 0, "the statement log is read: {text}");
+        assert!(statements <= 40, "{statements} statements for one import");
     }
     let took = started.elapsed();
     println!("three imports of 20,000 rows took {took:?}");
@@ -574,4 +630,104 @@ async fn a_large_import_lands_in_one_read_and_one_write() {
     let rows = s.state_rows(&karl, "node").await.unwrap();
     assert_eq!(rows.len(), 20_000);
     assert_eq!(rows.iter().filter(|r| r.version == 2).count(), 10_000);
+}
+
+/// **A version is staged only where every live row fits it** (Spec 6.4):
+/// with rows held under v1, a version adding a required column names each
+/// row, one keying `node` by another column names the table, and one
+/// without `node` names each row, each refused with nothing staged; a
+/// version adding a column not required stages, and the rows stand.
+///
+/// Perturbation (measured 2026-12-14): stage without judging the rows, and
+/// the version adding a required column is staged over rows without it.
+#[tokio::test]
+async fn a_version_is_staged_only_where_every_row_fits() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (schema_id, v1, _) = new_schema(&s, &o.bea, &karl, "Nodes", NODES).await;
+    stage(&s, &o.bea, &karl, &v1, None).await;
+    assert_eq!(
+        import(
+            &s,
+            &o.bea,
+            &karl,
+            &v1,
+            &[
+                r#"{"id": 1, "label": "one"}"#,
+                r#"{"id": 2, "label": "two"}"#
+            ]
+        )
+        .await,
+        RowWrote::Done(2)
+    );
+    // Each version saved over the newest, based on v1.
+    let mut newest = 1;
+    let rank =
+        format!("{NODES}[[table.column]]\nname = \"rank\"\ntype = \"integer\"\nrequired = true\n");
+    let (v2, wrote) = save(&s, &o.bea, &karl, &schema_id, &v1, newest, &rank).await;
+    assert!(matches!(wrote, SchemaWrote::Done(_)), "{wrote:?}");
+    newest += 1;
+    let StageWrote::Misfits(misfits) = stage(&s, &o.bea, &karl, &v2, Some(&v1)).await else {
+        panic!("a required column the rows lack is staged");
+    };
+    assert_eq!(
+        misfits.iter().map(|m| m.key.as_deref()).collect::<Vec<_>>(),
+        [Some("1"), Some("2")]
+    );
+    assert!(misfits[0].why.starts_with("rank: "), "{misfits:?}");
+    let rekeyed = NODES.replace("key = \"id\"", "key = \"label\"");
+    let (v3, wrote) = save(&s, &o.bea, &karl, &schema_id, &v1, newest, &rekeyed).await;
+    assert!(matches!(wrote, SchemaWrote::Done(_)), "{wrote:?}");
+    newest += 1;
+    let StageWrote::Misfits(misfits) = stage(&s, &o.bea, &karl, &v3, Some(&v1)).await else {
+        panic!("a changed key column over held rows is staged");
+    };
+    assert_eq!(misfits.len(), 1, "{misfits:?}");
+    assert_eq!(
+        (misfits[0].table.as_str(), misfits[0].key.as_deref()),
+        ("node", None)
+    );
+    assert!(
+        misfits[0].why.contains("changes from id to label"),
+        "{misfits:?}"
+    );
+    let (v4, wrote) = save(
+        &s,
+        &o.bea,
+        &karl,
+        &schema_id,
+        &v1,
+        newest,
+        &NODES.replace("name = \"node\"", "name = \"edge\""),
+    )
+    .await;
+    assert!(matches!(wrote, SchemaWrote::Done(_)), "{wrote:?}");
+    newest += 1;
+    let StageWrote::Misfits(misfits) = stage(&s, &o.bea, &karl, &v4, Some(&v1)).await else {
+        panic!("a version without the rows' table is staged");
+    };
+    assert_eq!(misfits.len(), 2);
+    assert!(misfits.iter().all(|m| m.why == state_row::NO_SUCH_TABLE));
+    assert_eq!(
+        s.staged_schema(&karl)
+            .await
+            .unwrap()
+            .unwrap()
+            .version
+            .version_id,
+        v1,
+        "nothing staged"
+    );
+    let note =
+        format!("{NODES}[[table.column]]\nname = \"note\"\ntype = \"text\"\nrequired = false\n");
+    let (v5, wrote) = save(&s, &o.bea, &karl, &schema_id, &v1, newest, &note).await;
+    assert!(matches!(wrote, SchemaWrote::Done(_)), "{wrote:?}");
+    assert!(matches!(
+        stage(&s, &o.bea, &karl, &v5, Some(&v1)).await,
+        StageWrote::Done(_)
+    ));
+    assert_eq!(s.state_rows(&karl, "node").await.unwrap().len(), 2);
 }

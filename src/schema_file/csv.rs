@@ -105,9 +105,13 @@ impl<'a> Records<'a> {
     }
 
     /// The next record, none past the file's end: a line break ending the
-    /// last record leaves nothing after it.
+    /// last record leaves nothing after it, and nor do blank lines after it,
+    /// which an editor or a spreadsheet often leaves.
     fn next_record(&mut self) -> Option<Result<(usize, Vec<String>), CsvRefused>> {
-        if self.at >= self.text.len() {
+        if self.text.as_bytes()[self.at.min(self.text.len())..]
+            .iter()
+            .all(|b| *b == b'\n' || *b == b'\r')
+        {
             return None;
         }
         Some(self.record())
@@ -179,15 +183,21 @@ impl<'a> Records<'a> {
 /// column otherwise.
 fn header_columns<'t>(table: &'t Table, names: &[String]) -> Result<Vec<&'t Column>, CsvRefused> {
     let mut columns: Vec<&Column> = Vec::with_capacity(names.len());
-    for name in names {
+    for (place, name) in names.iter().enumerate() {
         if name.is_empty() {
             return Err(refused(1, None, UNNAMED));
         }
+        // **Named by its place, never by its text**: the file's text is not
+        // said back, as nowhere in this module.
         let Some(column) = table.column(name) else {
             return Err(refused(
                 1,
-                Some(name),
-                format!("is not a column of the table {}", table.name),
+                None,
+                format!(
+                    "The header's name {} is not a column of the table {}.",
+                    place + 1,
+                    table.name
+                ),
             ));
         };
         if columns.iter().any(|c| c.name == column.name) {
@@ -396,11 +406,18 @@ required = false
     }
 
     /// **The header names exactly the table's columns, each once**,
-    /// refused at line 1 naming the column otherwise.
+    /// refused at line 1 naming the column otherwise; a name that is no
+    /// column is named by its place, its text never said back.
+    ///
+    /// Perturbation (measured 2026-12-14): name the unknown column by its
+    /// text, and the refusal repeats it.
     #[test]
     fn the_header_is_judged_at_line_1() {
+        let (_, _, why) = refusal("id,label,done,tags,other\n1,x,,,\n");
+        assert!(why.contains("name 5 is not a column"), "{why}");
+        assert!(!why.contains("other"), "{why}");
         for (text, column) in [
-            ("id,label,done,tags,other\n1,x,,,\n", Some("other")),
+            ("id,label,done,tags,other\n1,x,,,\n", None),
             ("id,label,done,label\n1,x,,\n", Some("label")),
             ("id,label,done\n1,x,\n", Some("tags")),
             ("id,label,done,tags,\n1,x,,,\n", None),
@@ -510,5 +527,18 @@ required = false
         let (line, _, why) = refusal(&text);
         assert_eq!(line, 3);
         assert_eq!(why, state_value::TOO_LONG);
+    }
+
+    /// **Blank lines after the last record are no records**, which an
+    /// editor or a spreadsheet often leaves; one between records still is.
+    ///
+    /// Perturbation (measured 2026-12-14): stop at the file's end alone, and
+    /// the trailing blank line is refused as a record.
+    #[test]
+    fn trailing_blank_lines_are_no_records() {
+        let rows = rows_from_csv(&table(), "id,label,done,tags\n1,x,,\n\n\r\n\n").unwrap();
+        assert_eq!(rows.len(), 1);
+        let (line, _, _) = refusal("id,label,done,tags\n1,x,,\n\n2,y,,\n");
+        assert_eq!(line, 3);
     }
 }

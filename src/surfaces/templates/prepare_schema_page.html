@@ -134,7 +134,7 @@
         <td><select name="c{{ n }}_type" aria-label="Add column: its type">{% for t in types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></td>
         <td><input type="checkbox" name="c{{ n }}_required" aria-label="Add column: required"></td>
         <td><input type="radio" name="key" value="{{ n }}" aria-label="Add column: the key"></td>
-        <td><input type="text" name="c{{ n }}_about" value="" aria-label="Add column: its about"></td>
+        <td><input type="text" name="c{{ n }}_about" value="" aria-label="Add column: its about"><input type="hidden" name="add" value="{{ n }}"></td>
         <td></td>
       </tr>
       {%- endif %}

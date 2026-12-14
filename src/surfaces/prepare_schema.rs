@@ -278,6 +278,21 @@ pub struct StructureForm {
     pub about: String,
     pub key: Option<usize>,
     pub columns: Vec<ColumnForm>,
+    /// **The Add column row's number**, which the form names (`add`), so
+    /// that only that row is left out when it is left empty, and a column
+    /// whose name was cleared is judged, never dropped (CodeRabbit on #443).
+    pub add: Option<usize>,
+}
+
+impl StructureForm {
+    /// Whether column `n` is the Add column row, left empty.
+    fn untouched_add(&self, n: usize) -> bool {
+        self.add == Some(n)
+            && self
+                .columns
+                .get(n)
+                .is_some_and(|c| c.name.trim().is_empty() && c.about.trim().is_empty())
+    }
 }
 
 /// A column member's name, `cN_member`, as its number and member.
@@ -293,8 +308,10 @@ fn column_member(key: &str) -> Option<(usize, &str)> {
 
 pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
     let mut f = fields(body, |k| {
-        matches!(k, "version" | "read" | "table" | "name" | "about" | "key")
-            || column_member(k).is_some()
+        matches!(
+            k,
+            "version" | "read" | "table" | "name" | "about" | "key" | "add"
+        ) || column_member(k).is_some()
     })
     .ok_or(NOT_THE_FORM)?;
     let version = f
@@ -319,6 +336,14 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
         Some(k) => Some(
             version_of(&k)
                 .and_then(|k| usize::try_from(k).ok())
+                .ok_or(NOT_THE_FORM)?,
+        ),
+    };
+    let add = match f.remove("add") {
+        None => None,
+        Some(a) => Some(
+            version_of(&a)
+                .and_then(|a| usize::try_from(a).ok())
                 .ok_or(NOT_THE_FORM)?,
         ),
     };
@@ -356,12 +381,16 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
         about,
         key,
         columns,
+        add,
     })
 }
 
 /// **The table the Structure form describes**: each column kept unless
-/// removed, the empty row left out, the key the column of its number
-/// (empty where none is marked, which the parse refuses with its words).
+/// removed, the Add column row left out where it is left empty, the key the
+/// column of its number (empty where none is marked, which the parse
+/// refuses with its words). A column whose name was cleared is kept with
+/// its empty name, which the parse refuses: clearing a name never removes
+/// a column; Remove does.
 pub fn table_of(form: &StructureForm) -> Result<Table, &'static str> {
     let key = form
         .key
@@ -369,8 +398,8 @@ pub fn table_of(form: &StructureForm) -> Result<Table, &'static str> {
         .map(|c| c.name.trim().to_owned())
         .unwrap_or_default();
     let mut columns = Vec::new();
-    for c in &form.columns {
-        if c.remove || (c.name.trim().is_empty() && c.about.trim().is_empty()) {
+    for (n, c) in form.columns.iter().enumerate() {
+        if c.remove || form.untouched_add(n) {
             continue;
         }
         columns.push(Column {
@@ -702,7 +731,9 @@ fn structure_view(
                 .columns
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| !c.remove && !c.name.trim().is_empty())
+                // Kept as typed, an incomplete row among them; only a
+                // removed column and the Add column row left empty go.
+                .filter(|(n, c)| !c.remove && !form.untouched_add(*n))
                 .map(|(n, c)| ColumnRow {
                     n,
                     name: c.name.clone(),
@@ -1719,28 +1750,59 @@ pub const MISFITS_NAMED: usize = 10;
 /// The most characters of a row's key a misfit shows.
 const KEY_SHOWN: usize = 64;
 
-/// **A staging refused for rows the version does not take**, in words: the
-/// first [`MISFITS_NAMED`], each by its table and key, and how many more.
+/// **A staging refused for rows the version does not take**, in words: a
+/// table refused whole (its key column changed while it holds rows) said
+/// as a table to empty, apart from the rows the version refuses one by one
+/// (CodeRabbit on #443); the first [`MISFITS_NAMED`] of each said by table
+/// and key, and how many more.
 pub fn misfits_said(misfits: &[crate::store::state_row::Misfit]) -> String {
-    let mut said = format!(
-        "This version does not take {} of the rows held, so nothing is staged. Remove those rows or import them again, or stage a version that takes them.",
-        match misfits.len() {
-            1 => "one".to_owned(),
-            n => n.to_string(),
+    let (tables, rows): (Vec<_>, Vec<_>) = misfits.iter().partition(|m| m.key.is_none());
+    let mut said =
+        "This version does not fit what the agent holds, so nothing is staged.".to_owned();
+    if !tables.is_empty() {
+        said.push_str(&format!(
+            " {} its key column while {} rows: empty {} first, or keep the key column as it is.",
+            match tables.len() {
+                1 => "One table changes".to_owned(),
+                n => format!("{n} tables change"),
+            },
+            if tables.len() == 1 {
+                "it holds"
+            } else {
+                "they hold"
+            },
+            if tables.len() == 1 { "it" } else { "them" },
+        ));
+        for m in tables.iter().take(MISFITS_NAMED) {
+            said.push_str(&format!(" Table {}: {}.", m.table, m.why));
         }
-    );
-    for m in misfits.iter().take(MISFITS_NAMED) {
-        match &m.key {
-            Some(key) => {
-                let shown: String = key.chars().take(KEY_SHOWN).collect();
-                let cut = if shown.len() < key.len() { "..." } else { "" };
-                said.push_str(&format!(" Table {}, key {shown}{cut}: {}.", m.table, m.why));
-            }
-            None => said.push_str(&format!(" Table {}: {}.", m.table, m.why)),
+        if tables.len() > MISFITS_NAMED {
+            said.push_str(&format!(
+                " And {} more tables.",
+                tables.len() - MISFITS_NAMED
+            ));
         }
     }
-    if misfits.len() > MISFITS_NAMED {
-        said.push_str(&format!(" And {} more.", misfits.len() - MISFITS_NAMED));
+    if !rows.is_empty() {
+        said.push_str(&format!(
+            " {} the version refuses: remove {} or import {} again, or stage a version that takes {}.",
+            match rows.len() {
+                1 => "One row held is a row".to_owned(),
+                n => format!("{n} rows held are rows"),
+            },
+            if rows.len() == 1 { "it" } else { "them" },
+            if rows.len() == 1 { "it" } else { "them" },
+            if rows.len() == 1 { "it" } else { "them" },
+        ));
+        for m in rows.iter().take(MISFITS_NAMED) {
+            let key = m.key.as_deref().unwrap_or_default();
+            let shown: String = key.chars().take(KEY_SHOWN).collect();
+            let cut = if shown.len() < key.len() { "..." } else { "" };
+            said.push_str(&format!(" Table {}, key {shown}{cut}: {}.", m.table, m.why));
+        }
+        if rows.len() > MISFITS_NAMED {
+            said.push_str(&format!(" And {} more rows.", rows.len() - MISFITS_NAMED));
+        }
     }
     said
 }
@@ -1860,12 +1922,17 @@ mod tests {
 
     #[test]
     fn the_structure_form_is_read_strictly() {
-        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=value&c1_type=json&c1_required=on&c1_about=x&c2_name=&c2_type=text&c2_about=";
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=value&c1_type=json&c1_required=on&c1_about=x&c2_name=&c2_type=text&c2_about=&add=2";
         let form = parse_structure(body).expect("the form");
         assert_eq!(form.columns.len(), 3);
         assert_eq!(form.key, Some(0));
+        assert_eq!(form.add, Some(2));
         let table = table_of(&form).unwrap();
-        assert_eq!(table.columns.len(), 2, "the empty row left out");
+        assert_eq!(
+            table.columns.len(),
+            2,
+            "the Add column row left empty is left out"
+        );
         assert_eq!(table.key, "key");
         // A field twice, a field not the form's, a column past a gap.
         assert!(
@@ -1897,5 +1964,87 @@ mod tests {
         );
         assert!(parse_stage(b"version=sv-0000000000000001").is_err());
         assert!(parse_stage(b"version=sv-0000000000000001&read=x").is_err());
+    }
+
+    /// **Clearing a column's name never removes it** (CodeRabbit on #443):
+    /// a cleared name on a column that is not the Add column row is kept,
+    /// empty, for the parse to refuse; an Add column row with an about but
+    /// no name is kept too; only Remove and the Add column row left empty
+    /// leave a column out.
+    ///
+    /// Perturbation (measured 2026-12-14): leave out every row with an empty
+    /// name and about, and the cleared column is dropped.
+    #[test]
+    fn clearing_a_columns_name_never_removes_it() {
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=&c1_type=json&c1_about=&c2_name=&c2_type=text&c2_about=&add=2";
+        let table = table_of(&parse_structure(body).unwrap()).unwrap();
+        assert_eq!(
+            table
+                .columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["key", ""],
+            "the cleared column is kept, for the parse to refuse"
+        );
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=&c1_type=text&c1_about=what+it+holds&add=1";
+        let table = table_of(&parse_structure(body).unwrap()).unwrap();
+        assert_eq!(
+            table.columns.len(),
+            2,
+            "an Add column row with an about is kept"
+        );
+    }
+
+    /// **A table refused whole is said apart from rows refused one by one**
+    /// (CodeRabbit on #443): a changed key column asks for the table to be
+    /// emptied, never for its rows to be imported again.
+    #[test]
+    fn a_table_refused_whole_is_said_apart_from_its_rows() {
+        use crate::store::state_row::Misfit;
+        let table = Misfit {
+            table: "node".into(),
+            key: None,
+            why:
+                "its key column changes from id to label while it holds rows; remove its rows first"
+                    .into(),
+        };
+        let said = misfits_said(std::slice::from_ref(&table));
+        assert!(
+            said.contains("One table changes its key column while it holds rows: empty it first"),
+            "{said}"
+        );
+        assert!(!said.contains("import"), "{said}");
+        let row = Misfit {
+            table: "edge".into(),
+            key: Some("7".into()),
+            why: "rank: is required".into(),
+        };
+        let said = misfits_said(&[table, row]);
+        assert!(
+            said.contains("One row held is a row the version refuses"),
+            "{said}"
+        );
+        assert!(
+            said.contains("Table edge, key 7: rank: is required."),
+            "{said}"
+        );
+    }
+
+    /// **A refused save redraws an incomplete column as typed** (CodeRabbit
+    /// on #443): an Add column row given an about but no name stays on the
+    /// page to be finished, and a new Add column row follows it.
+    ///
+    /// Perturbation (measured 2026-12-14): leave out every row with no name
+    /// in the redraw, and the about is lost.
+    #[test]
+    fn a_refused_save_redraws_an_incomplete_column() {
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=&c1_type=text&c1_about=what+it+holds&add=1";
+        let form = parse_structure(body).unwrap();
+        let file = crate::schema_file::parse(crate::schema_file::TEMPLATE_1.as_bytes()).unwrap();
+        let view = structure_view(&file, TableAt::Index(0), Some(&form));
+        assert_eq!(view.rows.len(), 2);
+        assert_eq!(view.rows[1].about, "what it holds");
+        assert_eq!(view.add, Some(2));
     }
 }

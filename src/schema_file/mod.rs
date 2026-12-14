@@ -19,6 +19,7 @@
 //! read, and a test fails where the reserved names, the bounds or template 1
 //! here and in the copy differ.
 
+pub mod csv;
 #[cfg(feature = "schema")]
 pub mod prove;
 pub mod row;

@@ -1,3 +1,5 @@
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
+//!
 //! **A schema file written back to its text** (Spec 6.4): the Structure
 //! form's save makes the whole file from the edited structure, since the
 //! form edits the parts and not the bytes. For every file the parse

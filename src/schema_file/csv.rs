@@ -1,3 +1,5 @@
+//! conforms: web-a-csv-import-lands-whole-or-not-at-all
+//!
 //! **A table's rows from one CSV file** (Spec 6.4): the file read by RFC
 //! 4180, each record turned into a row object by its columns' types and
 //! judged by [`judge_object`], the rules a person's edit on the page meets.

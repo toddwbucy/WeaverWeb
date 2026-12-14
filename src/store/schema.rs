@@ -1,4 +1,4 @@
-//! conforms: web-a-schema-version-is-its-bytes-and-never-changes
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
 //!
 //! **Schema templates and the schema staged for an agent** (Spec 6.4;
 //! migration `0072`; the operator's rulings of 2026-12-11 and 2026-12-12):

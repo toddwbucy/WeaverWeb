@@ -1,3 +1,5 @@
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
+//!
 //! **The line a refusal names** (Spec 6.4): a [`super::Refused`]'s field,
 //! a dotted path such as `table.0.column.1.type`, mapped to the 1-based
 //! line of the source text that holds it, so the whole-file editor says

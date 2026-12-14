@@ -1,4 +1,5 @@
-//! conforms: web-a-staged-tables-rows-are-kept-in-weaver-web
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
+//! conforms: web-a-csv-import-lands-whole-or-not-at-all
 //!
 //! **The rows of the staged schema's tables** (Spec 6.4; migration
 //! `0072`): each row versioned, each version the row object's compact

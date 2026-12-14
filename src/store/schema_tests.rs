@@ -1,5 +1,5 @@
-//! conforms: web-a-schema-version-is-its-bytes-and-never-changes
-//! conforms: web-a-staged-tables-rows-are-kept-in-weaver-web
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
+//! conforms: web-a-csv-import-lands-whole-or-not-at-all
 //!
 //! **Schema templates, staging and rows** (`src/store/schema.rs`,
 //! `src/store/state_row.rs`, migration `0072`; Spec 6.4): template 1 made

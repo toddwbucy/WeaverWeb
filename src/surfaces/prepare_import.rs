@@ -1,4 +1,4 @@
-//! conforms: web-a-staged-tables-rows-are-kept-in-weaver-web
+//! conforms: web-a-csv-import-lands-whole-or-not-at-all
 //!
 //! **A table's rows imported from one CSV file** (Spec 6.4): `POST
 //! /agents/{agent}/prepare/schema/tables/{table}/import`, a plain form of

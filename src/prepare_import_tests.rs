@@ -1,4 +1,4 @@
-//! conforms: web-a-staged-tables-rows-are-kept-in-weaver-web
+//! conforms: web-a-csv-import-lands-whole-or-not-at-all
 //!
 //! **A table's rows imported from one CSV file** (Spec 6.4;
 //! `src/surfaces/prepare_import.rs`): an import lands every row as one
@@ -194,8 +194,8 @@ async fn an_import_of_three_rows_lands_as_rows() {
 /// why, at 422: nothing lands and nothing is recorded. A quoted line break
 /// moves the line named.
 ///
-/// Perturbation: judge the rows after the first record, and the refused
-/// import leaves a `failed` record behind it.
+/// Perturbation (measured 2026-12-14): write the first record before the
+/// refusal is answered, and the refused import leaves a record behind it.
 #[tokio::test]
 async fn a_bad_row_lands_nothing_and_names_its_line() {
     let Some(o) = operated(&["show"]).await else {

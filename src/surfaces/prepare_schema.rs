@@ -1,3 +1,5 @@
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
+//!
 //! **The Prepare state page's schema** (Spec 6.4; layout B, the operator's
 //! pick): `GET /agents/{agent}/prepare/schema` for every person holding a
 //! grant on the agent, read as every reading page is, no grant answered

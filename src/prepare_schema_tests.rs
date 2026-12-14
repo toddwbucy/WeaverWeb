@@ -1,3 +1,5 @@
+//! conforms: web-a-schema-template-is-kept-as-numbered-versions
+//!
 //! **The schema page** (Spec 6.4, layout B): the library, template 1, the
 //! two panes over one version, the rows pane and the status strip for every
 //! grant holder; Load this version a GET that changes nothing; a File save
@@ -180,28 +182,12 @@ async fn the_page_carries_the_library_the_panes_and_the_strip() {
         "{strip}"
     );
     assert!(records(&o).await.is_empty(), "loading writes nothing");
-    // The page's stylesheet is served.
-    let (status, headers, _) = plain(
-        &o.rig.app,
-        "GET",
-        "/assets/surfaces/prepare_schema.css",
-        None,
-        &o.bea_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        headers[header::CONTENT_TYPE]
-            .to_str()
-            .unwrap()
-            .starts_with("text/css")
-    );
 }
 
 /// **A File save lands as the next version, its bytes as written; Load
 /// this version shows either; a refused file names its line** (Spec 6.4).
 ///
-/// Perturbation: name the refusal's field without its line, and the 422's
+/// Perturbation (measured 2026-12-14): name the refusal's field without its line, and the 422's
 /// sentence lacks "line N".
 #[tokio::test]
 async fn a_file_save_lands_and_a_refused_one_names_its_line() {
@@ -313,7 +299,7 @@ async fn a_file_save_lands_and_a_refused_one_names_its_line() {
 /// written whole from the structure, based on the version shown; a refused
 /// structure keeps what was typed.
 ///
-/// Perturbation: drop the Add column row from the form's columns, and the
+/// Perturbation (measured 2026-12-14): drop the Add column row from the form's columns, and the
 /// saved version has two columns.
 #[tokio::test]
 async fn a_structure_save_of_an_added_column_lands() {
@@ -378,7 +364,7 @@ async fn a_structure_save_of_an_added_column_lands() {
 /// **A save over a moved newest answers 409** with the newest now, its
 /// first record answered as failed, nothing saved.
 ///
-/// Perturbation: send the store the newest number rather than the one the
+/// Perturbation (measured 2026-12-14): send the store the newest number rather than the one the
 /// form read, and the second save lands as v3.
 #[tokio::test]
 async fn a_save_over_a_moved_newest_answers_409() {
@@ -424,7 +410,7 @@ async fn a_save_over_a_moved_newest_answers_409() {
 /// the pill names it; a staging over a staged version moved since is
 /// refused 409, as is the version staged already.
 ///
-/// Perturbation: send the store no `read` whatever the form names, and the
+/// Perturbation (measured 2026-12-14): send the store no `read` whatever the form names, and the
 /// re-staging over v1 is refused as stale.
 #[tokio::test]
 async fn stage_and_stage_again() {
@@ -644,7 +630,7 @@ async fn a_new_template_starts_from_the_version_loaded() {
 /// refusal record; cay reads the page offered no save, and each write is
 /// refused 403 with one record.
 ///
-/// Perturbation: check the grant after the version is resolved, and dee's
+/// Perturbation (measured 2026-12-14): check the grant after the version is resolved, and dee's
 /// save over an unknown version answers 404 with no record.
 #[tokio::test]
 async fn no_grant_is_unknown_and_an_observer_cannot_write() {

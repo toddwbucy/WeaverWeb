@@ -407,7 +407,10 @@ async fn a_row_is_kept_under_the_staged_version() {
         save_row(&s, &o.bea, &karl, &v1, &b, 0, one).await,
         RowWrote::Done(1)
     );
-    assert_eq!(s.state_row_versions(&a).await.unwrap().len(), 3);
+    assert_eq!(s.state_row_versions(&karl, &a).await.unwrap().len(), 3);
+    // Named by another agent, the row is none of its.
+    let other: AgentId = "ag-00000000000000ff".parse().unwrap();
+    assert!(s.state_row_versions(&other, &a).await.unwrap().is_empty());
     stage(&s, &o.bea, &karl, TEMPLATE_1_VERSION, Some(&v1)).await;
     let c = s.mint_key("sr").await.unwrap();
     assert_eq!(

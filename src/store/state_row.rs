@@ -265,13 +265,20 @@ impl Store {
             .collect()
     }
 
-    /// **A row's versions**, newest first, its removals among them.
-    pub async fn state_row_versions(&self, row_id: &str) -> anyhow::Result<Vec<StateRow>> {
+    /// **An agent's row's versions**, newest first, its removals among them;
+    /// none where the row is another agent's, so a route reading a row named
+    /// in its path never shows another agent's row.
+    pub async fn state_row_versions(
+        &self,
+        agent: &AgentId,
+        row_id: &str,
+    ) -> anyhow::Result<Vec<StateRow>> {
         sqlx::query(concat!(
             "SELECT ",
             columns!(),
-            " FROM state_row WHERE row_id = $1 ORDER BY version DESC"
+            " FROM state_row WHERE agent_id = $1 AND row_id = $2 ORDER BY version DESC"
         ))
+        .bind(agent.as_str())
         .bind(row_id)
         .fetch_all(&self.pool)
         .await?

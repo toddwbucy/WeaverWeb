@@ -378,3 +378,27 @@ async fn no_grant_answers_404() {
     assert_eq!(records(&o).await.len(), 2);
     assert!(rows(&o).await.is_empty());
 }
+
+/// **A file within its bound never meets a bare 413**: a browser posts each
+/// line break as CR LF percent-encoded, six bytes for the file's one, so a
+/// file under 1 MiB of line breaks inside a quoted cell posts over 5 MB.
+/// It reaches the import and is refused there with its line (the cell is
+/// past a row's bound), not by the body's limit.
+///
+/// Perturbation (measured 2026-12-14): bound the body at three bytes a file
+/// byte, and the post answers 413.
+#[tokio::test]
+async fn a_file_within_its_bound_is_never_a_bare_413() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let v1 = staged_nodes(&s, &o.bea, &karl).await;
+    let csv = format!("id,label\r\n1,\"{}\"\r\n", "\r\n".repeat(900_000));
+    let posted = form(&csv, &v1);
+    assert!(posted.len() > 5_000_000, "{}", posted.len());
+    let (status, _, page) = post(&o, &o.bea_session, "node", &csv, &v1).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(page.contains("refused at line 2"), "{page}");
+}

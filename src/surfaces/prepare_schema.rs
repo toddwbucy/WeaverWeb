@@ -1606,6 +1606,7 @@ pub async fn stage(
             StatusCode::CONFLICT,
             "That version is the one staged already.".to_owned(),
         ),
+        StageWrote::Misfits(misfits) => (StatusCode::CONFLICT, misfits_said(&misfits)),
     };
     let said = Said {
         outcome: Some(outcome),
@@ -1614,6 +1615,38 @@ pub async fn stage(
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, query, said).await
+}
+
+/// The most misfits a refused staging names; the rest are counted.
+pub const MISFITS_NAMED: usize = 10;
+
+/// The most characters of a row's key a misfit shows.
+const KEY_SHOWN: usize = 64;
+
+/// **A staging refused for rows the version does not take**, in words: the
+/// first [`MISFITS_NAMED`], each by its table and key, and how many more.
+pub fn misfits_said(misfits: &[crate::store::state_row::Misfit]) -> String {
+    let mut said = format!(
+        "This version does not take {} of the rows held, so nothing is staged. Remove those rows or import them again, or stage a version that takes them.",
+        match misfits.len() {
+            1 => "one".to_owned(),
+            n => n.to_string(),
+        }
+    );
+    for m in misfits.iter().take(MISFITS_NAMED) {
+        match &m.key {
+            Some(key) => {
+                let shown: String = key.chars().take(KEY_SHOWN).collect();
+                let cut = if shown.len() < key.len() { "..." } else { "" };
+                said.push_str(&format!(" Table {}, key {shown}{cut}: {}.", m.table, m.why));
+            }
+            None => said.push_str(&format!(" Table {}: {}.", m.table, m.why)),
+        }
+    }
+    if misfits.len() > MISFITS_NAMED {
+        said.push_str(&format!(" And {} more.", misfits.len() - MISFITS_NAMED));
+    }
+    said
 }
 
 /// **Make a template from the version loaded** (`POST`): the form (400),

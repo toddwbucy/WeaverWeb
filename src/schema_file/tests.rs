@@ -64,7 +64,8 @@ fn template_1_is_the_agents_as_read() {
 
 /// **The reserved names are the copy's**: every identifier the passage
 /// names between "A table never takes a name" and the refusal that closes
-/// it, and none more.
+/// it, and none more, besides the names reserved ahead of the copy, each of
+/// which the copy does not name yet.
 #[test]
 fn the_reserved_names_are_the_agents_as_read() {
     let prose = prose();
@@ -79,6 +80,13 @@ fn the_reserved_names_are_the_agents_as_read() {
         .step_by(2)
         .filter(|token| is_identifier(token))
         .collect();
+    for ahead in RESERVED_AHEAD_OF_THE_COPY {
+        assert!(
+            !named.contains(&ahead),
+            "the copy names {ahead} now; take it off RESERVED_AHEAD_OF_THE_COPY"
+        );
+    }
+    named.extend(RESERVED_AHEAD_OF_THE_COPY);
     named.sort_unstable();
     named.dedup();
     let mut ours: Vec<&str> = RESERVED
@@ -275,4 +283,19 @@ fn the_lists_are_bounded() {
     assert!(parse(queries(QUERIES_BOUND).as_bytes()).is_ok());
     let r = refusal(&queries(QUERIES_BOUND + 1));
     assert_eq!((r.word, r.field.as_str()), (Word::BadValue, "query"));
+}
+
+/// **A table named `file` is refused** (reserved ahead of the copy read):
+/// the agent's C2 act names the file itself `file` in its refusal, so no
+/// table takes that name.
+///
+/// Perturbation (measured 2026-12-14): take `file` off the reserved list, and
+/// the file parses.
+#[test]
+fn a_table_named_file_is_refused() {
+    let text = TEMPLATE_1.replace("name = \"entries\"", "name = \"file\"");
+    assert_ne!(text, TEMPLATE_1);
+    let refused = parse(text.as_bytes()).unwrap_err();
+    assert_eq!(refused.word, Word::BadValue);
+    assert_eq!(refused.field, "table.0.name");
 }

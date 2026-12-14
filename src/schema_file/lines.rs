@@ -28,22 +28,31 @@ pub fn line_of(source: &str, field: &str) -> usize {
     }
     let mut at: Option<Range<usize>> = None;
     let mut here = Node::Table(document.get_ref());
-    for member in field.split('.') {
+    // **A quoted key may hold a dot** (`"a.b" = 1`), which the path joins
+    // as `a.b`: at a table, the longest run of the path's parts that names a
+    // key is taken first, so such a key is found at its own line.
+    let parts: Vec<&str> = field.split('.').collect();
+    let mut i = 0;
+    while i < parts.len() {
         let next = match here {
-            Node::Table(table) => table
-                .iter()
-                .find(|(key, _)| key.get_ref().as_ref() == member)
-                .map(|(key, value)| (key.span(), value)),
-            Node::Array(items) => member
+            Node::Table(table) => (1..=parts.len() - i).rev().find_map(|run| {
+                let name = parts[i..i + run].join(".");
+                table
+                    .iter()
+                    .find(|(key, _)| key.get_ref().as_ref() == name)
+                    .map(|(key, value)| (run, key.span(), value))
+            }),
+            Node::Array(items) => parts[i]
                 .parse::<usize>()
                 .ok()
                 .and_then(|n| items.get(n))
-                .map(|item| (item.span(), item)),
+                .map(|item| (1, item.span(), item)),
             Node::Leaf => None,
         };
-        let Some((span, value)) = next else {
+        let Some((run, span, value)) = next else {
             break;
         };
+        i += run;
         at = Some(span);
         here = Node::of(value);
     }
@@ -170,5 +179,18 @@ mod tests {
         assert!(parse(text.as_bytes()).is_err());
         assert_eq!(line_of(text, ""), 4);
         assert_eq!(line_of(TEMPLATE_1, ""), 1);
+    }
+
+    /// **A quoted key holding a dot is found at its own line**, not at the
+    /// part of the path above it.
+    ///
+    /// Perturbation (measured 2026-12-14): follow the path one part at a
+    /// time, and the key is named at line 1.
+    #[test]
+    fn a_quoted_key_holding_a_dot_is_found() {
+        let source = format!("{TEMPLATE_1}\"a.b\" = 1\n");
+        let refused = parse(source.as_bytes()).unwrap_err();
+        assert!(refused.field.ends_with(".a.b"), "{refused:?}");
+        assert_eq!(line_of(&source, &refused.field), source.lines().count());
     }
 }

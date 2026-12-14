@@ -24,6 +24,7 @@ use crate::schema_file;
 use crate::store::access::shared_hold;
 use crate::store::commit::commit_with_outcome;
 use crate::store::state::{self, authority_stands, lock_state, met};
+use crate::store::state_row;
 use crate::store::{AgentId, Store};
 
 /// The action a template's making is audited under (target the template).
@@ -142,11 +143,16 @@ pub enum StageWrote {
     Unknown,
     /// The session or the grant fell before the write.
     AuthorityGone,
+    /// Live rows the version does not take, each named (Spec 6.4): nothing
+    /// is staged until every row fits.
+    Misfits(Vec<state_row::Misfit>),
 }
 
-/// Whether a template's name is one line of 1 to [`NAME_BYTES`] bytes.
+/// Whether a template's name is 1 to [`NAME_BYTES`] bytes with no control
+/// character: no line break, and no NUL, which the store's text refuses
+/// after the write's first record.
 pub fn name_fits(name: &str) -> bool {
-    !name.trim().is_empty() && name.len() <= NAME_BYTES && !name.contains(['\n', '\r'])
+    !name.trim().is_empty() && name.len() <= NAME_BYTES && !name.chars().any(char::is_control)
 }
 
 /// A version's columns, of `schema_version v`.
@@ -467,6 +473,21 @@ impl Store {
         if current.as_deref() == Some(version_id) {
             tx.rollback().await?;
             return Ok(StageWrote::Unchanged);
+        }
+        // **Every live row judged against the version**, under the lock.
+        let text_of = |v: &str| {
+            sqlx::query_scalar::<_, String>("SELECT text FROM schema_version WHERE version_id = $1")
+                .bind(v.to_owned())
+        };
+        let text = text_of(version_id).fetch_one(&mut *tx).await?;
+        let held = match current.as_deref() {
+            Some(current) => Some(text_of(current).fetch_one(&mut *tx).await?),
+            None => None,
+        };
+        let misfits = state_row::misfits_under(&mut tx, agent, held.as_deref(), &text).await?;
+        if !misfits.is_empty() {
+            tx.rollback().await?;
+            return Ok(StageWrote::Misfits(misfits));
         }
         let seq: i64 = sqlx::query_scalar(
             "INSERT INTO agent_schema_staged (agent_id, version_id, person_id, first_record) \

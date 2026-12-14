@@ -48,7 +48,7 @@ pub const ENTRY_BOUND: usize = 61_440;
 /// indexes, the table-valued functions a query may read, and the cutover
 /// engine's catalog (state-content/1 and /2). A name beginning `sqlite_` or
 /// `field_elected_` is refused besides.
-pub const RESERVED: [&str; 41] = [
+pub const RESERVED: [&str; 42] = [
     // The store's tables and indexes.
     "event",
     "field",
@@ -63,6 +63,8 @@ pub const RESERVED: [&str; 41] = [
     // The table-valued functions a query may read.
     "json_each",
     "json_tree",
+    // The name the agent's refusal of the file itself takes.
+    "file",
     // state-content/1's tables.
     "store_meta",
     "content_block",
@@ -96,6 +98,13 @@ pub const RESERVED: [&str; 41] = [
     "governing_version",
     "governing_current",
 ];
+
+/// **The reserved names ahead of the copy read**: `file`, which
+/// WeaverAgent's C2 act reserves so that its `schema-refused: file` names the
+/// file alone, is not yet in the passage read at [`SCHEMA_FILE_READ_AT`]. It
+/// is refused now, and its test fails once the copy carries it, so it is
+/// taken off this list when the copy moves.
+pub const RESERVED_AHEAD_OF_THE_COPY: [&str; 1] = ["file"];
 
 /// The prefixes no table name takes: the engine's, and the election's
 /// indexes.

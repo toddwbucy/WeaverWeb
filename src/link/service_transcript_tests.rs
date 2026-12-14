@@ -2,9 +2,11 @@
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 7, carried byte for byte from
-//! its commit `abade583`, the merge of `toddwbucy/WeaverAgent#785`, and pinned
-//! here by SHA-256. Each line is one JSON object: the `case`, who
+//! own transcript of its service, versions 1 to 8, carried byte for byte from
+//! its commit `d9cb3b35`, the merge of `toddwbucy/WeaverAgent#783`, and pinned
+//! here by SHA-256. admin-con speaks version 7, which a version 8 service
+//! speaks too; version 8's two asks, `lay_schema` and `install_state`, are
+//! not yet this repository's to say. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this
@@ -34,13 +36,15 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "8524cfac48c7c7eef6ed6c34147880df0ea0c8adfe7cf16c74f44a1c56c12fa7";
+    "2bac54fa4bd5a45d972b5b6aa528807d79881eb8f0633a577d8916e36b3cba11";
 
-/// The connector's lines the contract writes to be refused, which no type
-/// of this repository can say: a purpose it does not have, an ask it does
-/// not have, an ask naming `length` that frames no bytes, and a seed
-/// naming no frame.
-const UNSAYABLE: [&str; 7] = [
+/// The connector's lines no type of this repository can say, in the
+/// transcript's order: the contract's deliberate refusals (a purpose it does
+/// not have, an ask it does not have, an ask naming `length` that frames no
+/// bytes, a seed naming no frame, and `lay_schema` asked at version 7), and
+/// version 8's `lay_schema` and `install_state`, which this repository does
+/// not yet say.
+const UNSAYABLE: [&str; 12] = [
     "opening refused: purpose",
     "ask unknown",
     "length outside install_loop",
@@ -48,6 +52,11 @@ const UNSAYABLE: [&str; 7] = [
     "length outside the three framed asks",
     "length outside the four framed asks",
     "seed state at version 5",
+    "schema laid",
+    "schema refused: grammar",
+    "state installed",
+    "length outside the six framed asks",
+    "lay schema at version 7",
 ];
 
 /// One line of the transcript.
@@ -67,7 +76,7 @@ fn said() -> Vec<Said> {
         .collect()
 }
 
-/// **The transcript is its pin**, 130 lines, each from the connector or the
+/// **The transcript is its pin**, 152 lines, each from the connector or the
 /// service.
 ///
 /// Perturbation (measured 2026-12-05): one byte of the fixture changed, and
@@ -76,7 +85,7 @@ fn said() -> Vec<Said> {
 fn the_transcript_is_its_pin() {
     assert_eq!(admin_service::sha256_hex(TRANSCRIPT), TRANSCRIPT_SHA256);
     let said = said();
-    assert_eq!(said.len(), 130);
+    assert_eq!(said.len(), 152);
     assert!(
         said.iter()
             .all(|s| s.from == "connector" || s.from == "service")
@@ -175,18 +184,15 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 7 service** (version 7
-            // since WeaverAgent's `c45fdafb`), so a refusal here names 7, the run's time, as the
-            // highest, and the one opening refused asked 8.
+            // **The transcript is of a version 8 service** (version 8
+            // since WeaverAgent's `d9cb3b35`), so a refusal here names 8,
+            // the schema laid, as the highest, the one opening refused
+            // asked 9, and admin-con's own version is one it speaks.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert_eq!(versions.iter().max(), Some(&7), "{versions:?}");
-                assert_eq!(
-                    versions.iter().max().copied(),
-                    Some(admin_service::VERSION),
-                    "{versions:?}"
-                );
+                assert_eq!(versions.iter().max(), Some(&8), "{versions:?}");
+                assert!(versions.contains(&admin_service::VERSION), "{versions:?}");
             }
             continue;
         }

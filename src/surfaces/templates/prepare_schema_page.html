@@ -170,10 +170,16 @@
 <section class="pane" id="rows">
   <header><h2>Rows{% if !l.structure.is_new %} of {{ l.structure.name }}{% endif %}</h2><span class="source">Weaver Web's store</span></header>
   <div class="body">
+  {%- if rows.is_none() %}
   <p class="note read">{{ rows_later }}</p>
-  {#- **The rows pane's import**: the selected table's CSV import form,
-      where the staged version is loaded and the person may write. -#}
+  {%- endif %}
+  {#- **The rows pane**: the selected table's rows, a row's form and its
+      versions where the staged version is loaded (`prepare_rows.html`),
+      then the table's CSV import form where the person may write. -#}
   <section id="rows-pane" aria-label="Rows">
+  {%- if let Some(r) = rows %}
+  {% include "prepare_rows.html" %}
+  {%- endif %}
   {%- if let Some(i) = import %}
   {% include "prepare_import_form.html" %}
   {%- endif %}

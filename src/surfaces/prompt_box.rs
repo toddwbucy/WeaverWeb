@@ -157,6 +157,8 @@ pub mod why {
     pub const NOT_CONNECTED: &str = "admin-con is not connected.";
     pub const BEFORE_FOUR: &str = "The appliance's admin is older.";
     pub const SEED_NOT_CEILING: &str = "The ceiling lacks seed.";
+    /// At version 8 the install runs on `install-state` (Spec 7.9).
+    pub const INSTALL_STATE_NOT_CEILING: &str = "The ceiling lacks install-state.";
     pub const READ_NOT_CEILING: &str = "The ceiling lacks read-prompt.";
     pub const LIST_NOT_CEILING: &str = "The ceiling lacks list-save-points.";
     pub const RESTORE_NOT_CEILING: &str = "The ceiling lacks restore.";
@@ -166,7 +168,7 @@ pub mod why {
     pub const NONE_LOADABLE: &str = "No save point can be restored.";
     pub const NOT_SAVED: &str = "No version is saved yet.";
     /// Every reason, for the test of their length.
-    pub const ALL: [&str; 15] = [
+    pub const ALL: [&str; 16] = [
         SEED_NOT_GRANTED,
         READ_NOT_GRANTED,
         LIST_NOT_GRANTED,
@@ -174,6 +176,7 @@ pub mod why {
         NOT_CONNECTED,
         BEFORE_FOUR,
         SEED_NOT_CEILING,
+        INSTALL_STATE_NOT_CEILING,
         READ_NOT_CEILING,
         LIST_NOT_CEILING,
         RESTORE_NOT_CEILING,
@@ -201,14 +204,17 @@ pub struct Offers {
 
 /// The facts the offers are read from: the person's grants on the agent,
 /// whether admin-con is connected and stated `prompt` (`None` where it is
-/// not connected), its ceiling, and the register row's load state and
-/// transition.
+/// not connected), its ceiling, the register row's load state and
+/// transition, and whether admin-con stated `move` (`at_eight`), where the
+/// install runs on `install-state` and the ceiling is read for that line
+/// (Spec 7.9); the grant stays `seed`, the server's line for the prompt.
 pub fn offers(
     granted: &BTreeSet<String>,
     takes: Option<bool>,
     ceiling: &[String],
     load_state: Option<&str>,
     in_transition: bool,
+    at_eight: bool,
 ) -> Offers {
     let carried = |line: &str, not_granted, not_ceiling| {
         if !granted.contains(line) {
@@ -232,8 +238,18 @@ pub fn offers(
     Offers {
         save: (!granted.contains(crate::store::system_prompt::SAVE_LINE))
             .then_some(why::SEED_NOT_GRANTED),
-        install: carried("seed", why::SEED_NOT_GRANTED, why::SEED_NOT_CEILING)
-            .or_else(|| unloaded(true)),
+        install: if at_eight {
+            // The grant is `seed`'s, the ceiling's line `install-state`'s.
+            carried("seed", why::SEED_NOT_GRANTED, why::SEED_NOT_CEILING)
+                .filter(|why| *why != why::SEED_NOT_CEILING)
+                .or_else(|| {
+                    (!ceiling.iter().any(|c| c == "install-state"))
+                        .then_some(why::INSTALL_STATE_NOT_CEILING)
+                })
+        } else {
+            carried("seed", why::SEED_NOT_GRANTED, why::SEED_NOT_CEILING)
+        }
+        .or_else(|| unloaded(true)),
         read: carried("read-prompt", why::READ_NOT_GRANTED, why::READ_NOT_CEILING),
         list: carried(
             "list-save-points",
@@ -853,6 +869,7 @@ async fn offers_of(
         &live_ceiling(&row),
         row.load_state.as_deref(),
         row.in_transition_at.is_some(),
+        listener.takes_moves(id) == Some(true),
     )))
 }
 
@@ -1648,7 +1665,7 @@ mod tests {
         let all = set(&LINES);
         let ceiling: Vec<String> = LINES.iter().map(|l| (*l).to_owned()).collect();
         let at = |granted: &BTreeSet<String>, takes, ceiling: &[String], state, moving| {
-            offers(granted, takes, ceiling, state, moving)
+            offers(granted, takes, ceiling, state, moving, false)
         };
         assert_eq!(
             at(&all, Some(true), &ceiling, Some("unloaded"), false),
@@ -1694,6 +1711,29 @@ mod tests {
         assert_eq!(moving.restore, None);
         let unread = at(&all, Some(true), &ceiling, None, false);
         assert_eq!(unread.install, Some(why::NOT_READ));
+        // **At version 8 the install is read on `install-state`'s line**
+        // (Spec 7.9): a ceiling carrying `seed` alone refuses it, one
+        // carrying `install-state` alone offers it, and the grant stays
+        // `seed`'s. Perturbation (measured 2026-12-15): read the ceiling on
+        // `seed` at version 8, and the ceiling of `seed` alone offers it.
+        let eight = |ceiling: &[&str]| {
+            let ceiling: Vec<String> = ceiling.iter().map(|l| (*l).to_owned()).collect();
+            offers(&all, Some(true), &ceiling, Some("unloaded"), false, true).install
+        };
+        assert_eq!(eight(&["seed"]), Some(why::INSTALL_STATE_NOT_CEILING));
+        assert_eq!(eight(&["install-state"]), None);
+        assert_eq!(
+            offers(
+                &set(&["install-state"]),
+                Some(true),
+                &["install-state".to_owned()],
+                Some("unloaded"),
+                false,
+                true
+            )
+            .install,
+            Some(why::SEED_NOT_GRANTED)
+        );
         for reason in why::ALL {
             assert!(
                 reason.chars().count() <= crate::surfaces::loop_grid::WHY_MOST,

@@ -141,6 +141,12 @@ pub struct ServerConfig {
     /// enters the repository.
     #[serde(default)]
     pub claude_code: bool,
+    /// **Install state on the schema's page** (Spec 7.9): off by default,
+    /// on the Planner's word of 2026-12-15 that it stays switched off on the
+    /// page until the operator says. While off, the Move pane says so and
+    /// its route answers 403 with no record; Lay schema stands either way.
+    #[serde(default)]
+    pub install_state: bool,
     /// `weaver-claude`'s socket. **With `wire_test_socket` it mounts the
     /// drafts paths whatever the switch** (the operator's ruling 2 of
     /// 2026-12-12): a person reads, writes and tests a draft with no AI.

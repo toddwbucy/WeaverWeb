@@ -50,6 +50,7 @@ pub mod relay;
 pub mod request;
 pub mod service_invoker;
 pub mod setup_pull;
+pub mod state_install;
 pub mod state_seed;
 pub mod transfer_box;
 pub mod transfers;

@@ -913,7 +913,7 @@ async fn a_value_that_does_not_fit_is_refused_before_any_record() {
 /// surface over a fake service mounted beside the app: the rig, cay's
 /// session and the turn's identity. bea holds `operator`, which carries
 /// `seed`.
-async fn turned() -> Option<(Operated, String, String)> {
+pub(crate) async fn turned() -> Option<(Operated, String, String)> {
     use crate::claude::client::Client;
     use crate::claude_code_tests::{Fake, ask, policy};
     use crate::claude_conversation_tests::{Turns, ended, turn};

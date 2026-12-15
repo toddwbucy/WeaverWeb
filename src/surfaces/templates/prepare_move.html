@@ -1,0 +1,54 @@
+{#- **The Move pane** (Spec 6.4, 7.9): Lay schema, then Install state, each
+    with what it sends now and its button, offered only where every
+    condition holds, else disabled with its first failing reason and, where
+    the store's content is what fails, the sentence naming it. Each form
+    names the version and the digest the page read, so a move is only of
+    what the page showed. Plain forms. Closed, the pane proves nothing and
+    judges no row: it names the version laid and a link that opens it. -#}
+<section class="pane" id="move">
+  <header><h2>Move</h2><span class="source">to the agent, at version 8</span></header>
+  <div class="body">
+  {%- if let Some(outcome) = m.outcome %}
+  <p class="note" role="status" id="move-outcome">{{ outcome }}</p>
+  {%- endif %}
+  {%- if let Some(laid) = m.laid %}
+  <p class="note read" id="laid">{{ laid }}</p>
+  {%- endif %}
+  {%- if !m.open %}
+  <p class="note"><a href="/agents/{{ m.agent_id }}/prepare/schema?move=open#move" id="move-open">Read the move</a>: what Lay schema and Install state would send now, each checked.</p>
+  {%- else %}
+  <p class="note">{{ m.lay_once }}</p>
+  {%- if let Some(total) = m.lay.total %}
+  <p class="note read" id="lay-total">{{ total }}</p>
+  {%- endif %}
+  {%- if let Some(detail) = m.lay.detail %}
+  <p class="note" id="lay-detail">{{ detail }}</p>
+  {%- endif %}
+  <form method="post" action="/agents/{{ m.agent_id }}/prepare/schema/lay">
+    <input type="hidden" name="staged" value="{{ m.lay.read }}">
+    <input type="hidden" name="digest" value="{{ m.lay.digest }}">
+    {%- if m.lay.offered %}
+    <button type="submit" class="verb">Lay schema</button>
+    {%- else %}
+    <button type="submit" class="verb" disabled aria-describedby="lay-why">Lay schema</button><span class="why" id="lay-why">{{ m.lay.why }}</span>
+    {%- endif %}
+  </form>
+  <p class="note">{{ m.replaces }}</p>
+  {%- if let Some(total) = m.install.total %}
+  <p class="note read" id="install-total">{{ total }}</p>
+  {%- endif %}
+  {%- if let Some(detail) = m.install.detail %}
+  <p class="note" id="install-detail">{{ detail }}</p>
+  {%- endif %}
+  <form method="post" action="/agents/{{ m.agent_id }}/prepare/schema/install">
+    <input type="hidden" name="laid" value="{{ m.install.read }}">
+    <input type="hidden" name="digest" value="{{ m.install.digest }}">
+    {%- if m.install.offered %}
+    <button type="submit" class="verb">Install state</button>
+    {%- else %}
+    <button type="submit" class="verb" disabled aria-describedby="install-why">Install state</button><span class="why" id="install-why">{{ m.install.why }}</span>
+    {%- endif %}
+  </form>
+  {%- endif %}
+  </div>
+</section>

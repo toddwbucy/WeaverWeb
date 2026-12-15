@@ -54,6 +54,7 @@ use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
     TupleWrite,
 };
+use crate::link::state_install::{SchemaLay, StateInstall};
 use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold, verbs_granted_in};
 use crate::store::alerts::{AlertKind, InboxRow, Raise, STDERR_BOUND, TakenEntry, bounded as cut};
@@ -561,6 +562,14 @@ struct LiveConnection {
     /// is held. A seed asked of one that did not is refused as outside what
     /// it carries, whatever the ceiling names.
     seeds: bool,
+    /// **Whether this connection takes the move's two frames** (Spec 7.9,
+    /// 8): its hello stated [`capability::MOVE`], which admin-con states
+    /// only where its service opened at the operator contract's version 8,
+    /// as `loops` is held. A lay or an install asked of one that did not is
+    /// refused as outside what it carries, whatever the ceiling names, and
+    /// on one that did the prompt's install is judged by the ceiling on
+    /// `install-state`, the line admin-con runs it on.
+    moves: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -647,6 +656,14 @@ enum Expect {
     StateSeeded {
         prompt: (String, i32),
         entries: Vec<(String, String, i32)>,
+    },
+    /// `schema_laid`, naming the digest, the length, the version and the
+    /// origin sent, and whether it stood already.
+    Laid {
+        sha256: String,
+        bytes: usize,
+        version: u64,
+        origin: String,
     },
 }
 
@@ -953,14 +970,23 @@ pub enum Act {
     /// **The agent's state, seeded** (Spec 6.4, 7.5): the system prompt and
     /// every live entry's head in one `seed_state`, by `seed`.
     SeedState(StateSeed),
+    /// **The agent's schema, laid** (Spec 6.4, 7.9): the staged version's
+    /// file, its queries proved, in one `lay_schema`, by `lay-schema`.
+    LaySchema(SchemaLay),
+    /// **The agent's state, installed** (Spec 6.4, 7.9): the seed's frame
+    /// with each table of the version laid as one entry of its rows, in one
+    /// `install_state`, by `install-state`.
+    InstallState(StateInstall),
 }
 
 /// **The capability an act needs of its connection beyond its line** (Spec
-/// 7.5, 8): version 4's asks need `prompt`, the state's seed `seed`.
+/// 7.5, 7.9, 8): version 4's asks need `prompt`, the state's seed `seed`,
+/// the move's two `move`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Needs {
     Prompt,
     Seed,
+    Move,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1107,7 +1133,9 @@ impl Act {
             | Act::ReadPrompt
             | Act::SavePoints
             | Act::RestoreNamed(_)
-            | Act::SeedState(_) => Plane::Admin,
+            | Act::SeedState(_)
+            | Act::LaySchema(_)
+            | Act::InstallState(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1137,6 +1165,25 @@ impl Act {
                         .collect(),
                 }
             }
+            Act::LaySchema(lay) => Expect::Laid {
+                sha256: lay.sha256.clone(),
+                bytes: lay.bytes.len(),
+                version: lay.version,
+                origin: lay.version_id.clone(),
+            },
+            // **An install is answered as a seed** (the contract's section
+            // 8.16): `state_seeded`, each entry as sent, a table's among them.
+            Act::InstallState(install) => {
+                let (_, sha256, bytes) = install.prompt();
+                Expect::StateSeeded {
+                    prompt: (sha256.to_owned(), bytes),
+                    entries: install
+                        .entries()
+                        .iter()
+                        .map(|e| (e.key.clone(), e.sha256.clone(), e.bytes))
+                        .collect(),
+                }
+            }
             _ => Expect::Nothing,
         }
     }
@@ -1144,9 +1191,10 @@ impl Act {
     /// **Whether the act is a generic verb naming a line version 4 asks by
     /// its own act** (Spec 7.5): `seed`, `read-prompt` and
     /// `list-save-points` go only as their typed acts, which check the
-    /// capability and the answer's shape. A plain `restore` stays a verb.
+    /// capability and the answer's shape, as version 8's `lay-schema` and
+    /// `install-state` do (Spec 7.9). A plain `restore` stays a verb.
     fn is_typed_line_as_verb(&self) -> bool {
-        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points"))
+        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state"))
     }
 
     /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
@@ -1160,6 +1208,7 @@ impl Act {
                 Some(Needs::Prompt)
             }
             Act::SeedState(_) => Some(Needs::Seed),
+            Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
             _ => None,
         }
     }
@@ -1189,6 +1238,20 @@ impl Act {
                     entries: seed.entries().to_vec(),
                 })
             }
+            Act::LaySchema(lay) => Some(Beside::Lay {
+                version_id: lay.version_id.clone(),
+                version: lay.version,
+                sha256: lay.sha256.clone(),
+                bytes: lay.bytes.len(),
+            }),
+            Act::InstallState(install) => {
+                let (version, sha256, bytes) = install.prompt();
+                Some(Beside::Install {
+                    laid: install.laid_version_id().to_owned(),
+                    prompt: (version, sha256.to_owned(), bytes),
+                    entries: install.entries().to_vec(),
+                })
+            }
             _ => None,
         }
     }
@@ -1209,6 +1272,8 @@ impl Act {
             Act::SavePoints => "list-save-points",
             Act::RestoreNamed(_) => "restore",
             Act::SeedState(_) => "seed",
+            Act::LaySchema(_) => "lay-schema",
+            Act::InstallState(_) => "install-state",
         }
     }
 
@@ -1294,6 +1359,29 @@ impl Act {
                 sha256,
                 bytes: WireBytes::of(&bytes),
             },
+            Act::LaySchema(SchemaLay {
+                version_id,
+                version,
+                sha256,
+                bytes,
+            }) => ToClient::LaySchema {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                version,
+                origin: version_id,
+                bytes: WireBytes::of(&bytes),
+            },
+            Act::InstallState(StateInstall { sha256, bytes, .. }) => ToClient::InstallState {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                bytes: WireBytes::of(&bytes),
+            },
             // **The listing rides a `verb` frame** (Spec 7.5): it carries
             // nothing beside its line.
             Act::SavePoints => ToClient::Verb {
@@ -1332,6 +1420,17 @@ enum Beside {
     State {
         prompt: (i64, String, i32),
         entries: Vec<crate::store::state::SeedEntry>,
+    },
+    Lay {
+        version_id: String,
+        version: u64,
+        sha256: String,
+        bytes: usize,
+    },
+    Install {
+        laid: String,
+        prompt: (i64, String, i32),
+        entries: Vec<crate::link::state_install::InstallEntry>,
     },
 }
 
@@ -2564,6 +2663,17 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.seeds)
+    }
+
+    /// **Whether the agent's admin connection takes the move's two frames**
+    /// (Spec 7.9, 8): its hello stated [`capability::MOVE`]. `None` where
+    /// no admitted admin connection stands; the schema's page reads `false`
+    /// as the service at an older version.
+    pub fn takes_moves(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.moves)
     }
 
     /// **Whether a person's "Read the grants again" would close the
@@ -3999,6 +4109,38 @@ impl Inner {
                     )
                     .await
                 }
+                Beside::Lay {
+                    version_id,
+                    version,
+                    sha256,
+                    bytes,
+                } => {
+                    deadline::before(
+                        self.store.schema_lay_record(
+                            first, agent, person, version_id, *version, sha256, *bytes,
+                        ),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::Install {
+                    laid,
+                    prompt,
+                    entries,
+                } => {
+                    deadline::before(
+                        self.store.state_install_record(
+                            first,
+                            agent,
+                            person,
+                            laid,
+                            (prompt.0, &prompt.1, prompt.2),
+                            entries,
+                        ),
+                        deadline,
+                    )
+                    .await
+                }
             };
             match recorded {
                 Ok(Ok(())) => {}
@@ -4177,7 +4319,16 @@ impl Inner {
             return Ok(None);
         };
         let ceiling = conn.ceiling.as_deref().cloned().unwrap_or_default();
-        if !ceiling.contains(verb) {
+        // **The prompt's install is judged on the line admin-con runs it
+        // on** (Spec 7.9): `install-state` on a connection that stated
+        // `move`, whose service reads that line's grant for it; `seed`
+        // below.
+        let judged = if conn.moves && needs == Some(Needs::Prompt) && verb == "seed" {
+            "install-state"
+        } else {
+            verb
+        };
+        if !ceiling.contains(judged) {
             return Err((
                 VerbError::OutsideCeiling {
                     verb: verb.to_owned(),
@@ -4243,6 +4394,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the seed capability".into(),
+            ));
+        }
+        // **The move's two only of a connection that stated `move`** (Spec
+        // 7.9, 8), on the same ground: a service below version 8 has no
+        // such lines.
+        if needs == Some(Needs::Move) && !conn.moves {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the move capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -5356,6 +5519,27 @@ impl Answer {
                     Err(
                         "its state_seeded does not name the prompt's digest and length sent, a save point and each entry as sent",
                     )
+                }
+            }
+            Expect::Laid {
+                sha256,
+                bytes,
+                version,
+                origin,
+            } => {
+                // **The lay names what was sent** (the contract's section
+                // 8.16): the digest, the length, the number and the origin,
+                // and whether it stood already.
+                let laid = text("kind") == Some("schema_laid")
+                    && text("sha256") == Some(sha256.as_str())
+                    && named("bytes").and_then(|b| b.as_u64()) == Some(*bytes as u64)
+                    && named("version").and_then(|v| v.as_u64()) == Some(*version)
+                    && text("origin") == Some(origin.as_str())
+                    && named("again").is_some_and(|a| a.is_boolean());
+                if laid {
+                    Ok(())
+                } else {
+                    Err("its schema_laid does not name the digest, length, version and origin sent")
                 }
             }
             Expect::SavePoints => match answer {
@@ -7384,6 +7568,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::SEED));
+    // **The move goes only to an admin-con that states `move`** (Spec 7.9,
+    // 8).
+    let moves = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::MOVE));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -7453,6 +7643,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         prompts,
                         checks,
                         seeds,
+                        moves,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,
@@ -7543,7 +7734,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     if plane == Plane::Admin
         && let Some(declared) = &ceiling
     {
-        if declared.is_empty() && (loops || gates || prompts || checks || seeds) {
+        if declared.is_empty() && (loops || gates || prompts || checks || seeds || moves) {
             tokio::spawn(read_grants_again_later(
                 inner.clone(),
                 agent.agent_id.clone(),

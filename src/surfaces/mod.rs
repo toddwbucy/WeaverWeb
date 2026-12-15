@@ -48,6 +48,7 @@ pub mod loop_template;
 pub mod markdown;
 pub mod prepare;
 pub mod prepare_import;
+pub mod prepare_move;
 pub mod prepare_rows;
 pub mod prepare_schema;
 pub mod prompt_box;

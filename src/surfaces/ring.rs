@@ -13,6 +13,8 @@
 //! steps are lit on the ring; `links=all` draws every link between a step
 //! and a table. A name that is no step's or table's selects nothing, and the
 //! column shows the whole database. A step named wins over a table named.
+//! A member named twice is read at its first, an invalid first value
+//! included: `step=nope&step=check` selects nothing.
 //!
 //! **The tables the agent does not define** (Spec 6.3: WeaverAgent defines
 //! the behaviour tables, the vocabulary, risky words, the tools table and
@@ -468,7 +470,9 @@ pub enum Selected {
     Table(&'static Table),
 }
 
-/// The value of the query's member `name`, if any.
+/// The value of the query's member `name`, if any: its first, whatever it
+/// holds, so a member named twice is read at its first (an invalid first
+/// selects nothing).
 fn member<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
     query?
         .split('&')
@@ -974,7 +978,11 @@ mod tests {
     }
 
     /// **The query names the selection**: a step wins, a name of no step
-    /// or table selects nothing, and the board's members open the board.
+    /// or table selects nothing, a member named twice is read at its first,
+    /// and the board's members open the board.
+    ///
+    /// Perturbation (measured 2026-12-15): read a member at its last, and
+    /// `step=check&step=model` selects Model.
     #[test]
     fn the_query_names_the_selection() {
         assert!(matches!(selected_of(Some("step=check")), Selected::Step(s) if s.id == "check"));
@@ -994,6 +1002,20 @@ mod tests {
                 "{nothing:?}"
             );
         }
+        // **A member named twice is read at its first**, an invalid first
+        // value included.
+        assert!(
+            matches!(selected_of(Some("step=check&step=model")), Selected::Step(s) if s.id == "check")
+        );
+        assert!(matches!(
+            selected_of(Some("step=nope&step=check")),
+            Selected::Nothing
+        ));
+        assert!(matches!(
+            selected_of(Some("table=nope&table=tools")),
+            Selected::Nothing
+        ));
+        assert!(!all_links(Some("links=some&links=all")));
         assert!(all_links(Some("step=check&links=all")));
         assert!(!all_links(Some("links=some")));
         for board in [

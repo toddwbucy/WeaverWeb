@@ -24,10 +24,10 @@ use crate::passkeys_tests::authenticator;
 use crate::store::audit::Target;
 use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, StageWrote, TEMPLATE_1_VERSION, VersionSource};
-use crate::store::state_row::{CLEAR, REMOVE, RowSource, SAVE, rows_read};
+use crate::store::state_row::{CLEAR, REMOVE, RowSource, RowWrote, SAVE, rows_read};
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::NOT_GRANTED;
-use crate::surfaces::prepare_rows::{NO_SUCH_ROW, ROW_SAVE_SAID};
+use crate::surfaces::prepare_rows::{NO_SUCH_ROW, ROW_SAVE_SAID, ROWS_NOT_STAGED};
 use crate::surfaces::prepare_schema::ROWS_LATER;
 use crate::verbs_tests::{Operated, operated};
 
@@ -553,6 +553,10 @@ async fn a_refused_field_answers_422_naming_its_column() {
 /// **A key another live row holds answers 409**, the fields kept, its
 /// first record failed; a staging moved since the page was read answers
 /// 409 naming the version staged now, with the fields kept and no record.
+///
+/// Perturbation (measured 2026-12-14): draw the pane as on the staged
+/// version whatever is staged, and the redraw of v1 lists the row and
+/// offers a clear.
 #[tokio::test]
 async fn a_key_taken_and_a_staging_moved_answer_409() {
     let Some((o, v1, _, _)) = prepared().await else {
@@ -618,6 +622,11 @@ async fn a_key_taken_and_a_staging_moved_answer_409() {
         rows_pane.contains(&format!("name=\"staged\" value=\"{v1}\"")),
         "{page}"
     );
+    // The redraw keeps v1, no longer staged: it lists no row under v1's
+    // columns and offers no clear (CodeRabbit on #444).
+    assert!(rows_pane.contains(ROWS_NOT_STAGED), "{page}");
+    assert!(!rows_pane.contains("id=\"rows-list\""), "{page}");
+    assert!(!rows_pane.contains("rows-clear"), "{page}");
     assert_eq!(records(&o).await.len(), 4);
     assert_eq!(rows(&o).await.len(), 1);
 }
@@ -1118,6 +1127,10 @@ async fn an_edit_into_a_key_held_answers_409() {
 /// **A clear stays in its table and its agent**: clearing karl's `node`
 /// leaves karl's `edge` rows and another agent's `node` rows standing.
 ///
+/// A clear under a version no longer staged answers the staging moved.
+/// Perturbation (measured 2026-12-14): drop the staging check from the
+/// clear, and the clear under v1 lands.
+///
 /// Perturbation (measured 2026-12-14): drop the table from the clear's read
 /// of the live rows (`table_name = $2` taken as `$2::text IS NOT NULL`), and
 /// the rows read spell the `edge` row too, so the clear answers 409; drop
@@ -1192,6 +1205,26 @@ required = true
     }
     let held = s.state_rows(&karl, "node").await.unwrap();
     assert_eq!(held.len(), 1);
+    // A clear under the version a page showed before v2 was staged answers
+    // the staging moved under the lock, and removes nothing.
+    let first = s
+        .state_first(&o.bea, Target::Agent(&o.karl), CLEAR)
+        .await
+        .unwrap();
+    let wrote = s
+        .clear_state_table(
+            session_of(&s, &o.bea).await,
+            &o.bea,
+            &karl,
+            &v1,
+            "node",
+            &rows_read(&held),
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrote, RowWrote::StagingMoved(Some(v2.clone())));
+    assert_eq!(s.state_rows(&karl, "node").await.unwrap().len(), 1);
     let others = [
         (&karl, s.state_rows(&karl, "edge").await.unwrap()),
         (&jane_id, s.state_rows(&jane_id, "node").await.unwrap()),

@@ -482,13 +482,15 @@ impl Store {
 
     /// **A person removes a row**, over the version `read`, after its
     /// first record ([`REMOVE`], target the row): a version holding no
-    /// value, under the staged version it was last judged by.
+    /// value, under the staged version it was last judged by, where the
+    /// version staged is still `judged_by`, the one the page showed.
     #[allow(clippy::too_many_arguments)]
     pub async fn remove_state_row(
         &self,
         session_id: i64,
         person: &str,
         agent: &AgentId,
+        judged_by: &str,
         table: &str,
         row_id: &str,
         read: i64,
@@ -500,6 +502,12 @@ impl Store {
             return Ok(RowWrote::AuthorityGone);
         }
         lock_state(&mut tx, agent).await?;
+        // The version the page showed still staged and declaring the
+        // table, checked under the lock as a save's is (CodeRabbit on #444).
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
         let Some((head, false)) = head_in(&mut tx, agent, table, row_id).await? else {
             tx.rollback().await?;
             return Ok(RowWrote::Unknown);
@@ -654,18 +662,21 @@ impl Store {
 
     /// **A person removes every live row of a table**, after the clear's
     /// first record ([`CLEAR`], target the agent): under the agent's state
-    /// lock, where the live rows spell `read` ([`rows_read`]), each row's
+    /// lock, where the version staged is still `judged_by` and the live rows
+    /// spell `read` ([`rows_read`]), each row's
     /// next version holds no value, under the staged version it was last
     /// judged by, all in one statement. A table holding no live row is
     /// [`RowWrote::Unchanged`]; other rows than those read,
     /// [`RowWrote::TableMoved`] with the count now. Answers the count of
     /// rows removed. The remedy a staging refused for a changed key column
     /// names (Spec 6.4).
+    #[allow(clippy::too_many_arguments)]
     pub async fn clear_state_table(
         &self,
         session_id: i64,
         person: &str,
         agent: &AgentId,
+        judged_by: &str,
         table: &str,
         read: &str,
         first: &str,
@@ -676,6 +687,12 @@ impl Store {
             return Ok(RowWrote::AuthorityGone);
         }
         lock_state(&mut tx, agent).await?;
+        // The version the page showed still staged and declaring the
+        // table, checked under the lock as a save's is (CodeRabbit on #444).
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
         let heads: Vec<StateRow> = sqlx::query(live!())
             .bind(agent.as_str())
             .bind(table)

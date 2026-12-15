@@ -1113,6 +1113,7 @@ async fn answered(
                     &live,
                     selected.as_deref(),
                     may_write,
+                    loaded_staged,
                     said.rows.as_ref(),
                 )
                 .await?;

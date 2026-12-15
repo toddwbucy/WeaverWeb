@@ -350,7 +350,9 @@ async fn a_version_is_staged_and_replaced() {
 /// the version staged now.
 ///
 /// Perturbation (measured 2026-12-14): drop the key check, and a second
-/// row of key 1 lands.
+/// row of key 1 lands. Perturbation (measured 2026-12-14): drop the staging
+/// check from the removal, and a removal under a version no longer staged
+/// lands.
 #[tokio::test]
 async fn a_row_is_kept_under_the_staged_version() {
     let Some(o) = operated(&["show"]).await else {
@@ -401,6 +403,7 @@ async fn a_row_is_kept_under_the_staged_version() {
             session_of(&s, &o.bea).await,
             &o.bea,
             &karl,
+            &v1,
             "node",
             &a,
             2,
@@ -443,6 +446,8 @@ async fn a_row_is_kept_under_the_staged_version() {
     );
     // With no row held, Template 1 stages, and a row of a table it does not
     // hold is none.
+    // A removal under the version the page showed, v1, no longer staged,
+    // answers the staging moved under the lock and removes nothing.
     let first = s
         .state_first(&o.bea, Target::StateRow(&b), state_row::REMOVE)
         .await
@@ -452,6 +457,25 @@ async fn a_row_is_kept_under_the_staged_version() {
             session_of(&s, &o.bea).await,
             &o.bea,
             &karl,
+            &v1,
+            "node",
+            &b,
+            1,
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed, RowWrote::StagingMoved(Some(v2.clone())));
+    let first = s
+        .state_first(&o.bea, Target::StateRow(&b), state_row::REMOVE)
+        .await
+        .unwrap();
+    let removed = s
+        .remove_state_row(
+            session_of(&s, &o.bea).await,
+            &o.bea,
+            &karl,
+            &v2,
             "node",
             &b,
             1,

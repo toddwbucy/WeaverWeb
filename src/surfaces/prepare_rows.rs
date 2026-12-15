@@ -68,7 +68,7 @@ pub const CLEAR_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/clea
 /// **The most rows the pane lists**; a line says how many more the table
 /// holds.
 pub const ROWS_SHOWN: usize = 200;
-/// **The most bytes a cell of the list shows**; the row's form shows the
+/// **The most characters a cell of the list shows**; the row's form shows the
 /// whole value.
 pub const CELL_SHOWN: usize = 120;
 
@@ -80,6 +80,11 @@ pub const CELL_SHOWN: usize = 120;
 /// store holds is saved again from its form, never met by a bare 413
 /// (the self-check of 2026-12-14).
 pub const ROW_FORM_MOST: usize = 6 * WRITTEN_BOUND + 16 * 1024;
+
+/// **The rows pane of a version no longer staged** says why it lists no
+/// row: a refused write's redraw keeps the version it posted, whose columns
+/// may not be those the rows are judged by now.
+pub const ROWS_NOT_STAGED: &str = "This version is no longer staged, so the table's rows are not listed under it. Read the page again for the version staged now.";
 
 /// The form posted is not the row form, or names a field twice.
 pub const NOT_THE_ROW_FORM: &str = "The form is not the row form.";
@@ -435,14 +440,12 @@ fn cell(column_type: ColumnType, value: Option<&Value>) -> String {
         (ColumnType::Text, Some(Value::String(s))) => s.replace('\n', " "),
         (_, Some(v)) => v.to_string(),
     };
-    if text.len() <= CELL_SHOWN {
-        return text;
+    // Cut by characters, as the Spec counts them, never by bytes, so a cell
+    // of non-ASCII text shows as many as one of ASCII (CodeRabbit on #444).
+    match text.char_indices().nth(CELL_SHOWN) {
+        None => text,
+        Some((end, _)) => format!("{}...", &text[..end]),
     }
-    let mut end = CELL_SHOWN;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...", &text[..end])
 }
 
 /// A person's name as a version shows it.
@@ -466,8 +469,12 @@ impl RowsView {
     /// **The rows pane** for `table` (at `place` in the staged version
     /// `staged`) of `agent`, its live `rows` read, `selected` the row the
     /// page asks for, the form only where the person `may_write`, and
-    /// `kept` what a refused write typed. None where the row selected is
-    /// not one of the agent's table's.
+    /// `kept` what a refused write typed. Where `staged` is no longer the
+    /// version staged (`on_staged` false, a refused write's redraw of the
+    /// version it posted), the live rows are not listed under its columns
+    /// and no clear is offered: the form, the read and the sentence stand
+    /// (CodeRabbit on #444). None where the row selected is not one of the
+    /// agent's table's.
     #[allow(clippy::too_many_arguments)]
     pub async fn read(
         store: &Store,
@@ -479,8 +486,10 @@ impl RowsView {
         rows: &[StateRow],
         selected: Option<&str>,
         may_write: bool,
+        on_staged: bool,
         kept: Option<&RowKept>,
     ) -> anyhow::Result<Option<RowsView>> {
+        let listed: &[StateRow] = if on_staged { rows } else { &[] };
         let page = format!("/agents/{agent}/prepare/schema?version={staged}&table={place}");
         let columns = ordered(table);
         let versions = match selected {
@@ -493,7 +502,7 @@ impl RowsView {
             }
             None => Vec::new(),
         };
-        let lines = rows
+        let lines = listed
             .iter()
             .take(ROWS_SHOWN)
             .map(|r| {
@@ -509,12 +518,13 @@ impl RowsView {
             })
             .collect();
         let count_said = match rows.len() {
+            _ if !on_staged => ROWS_NOT_STAGED.to_owned(),
             0 => "The table holds no live row.".to_owned(),
             1 => "The table holds 1 live row.".to_owned(),
             n => format!("The table holds {n} live rows, in the order of their keys."),
         };
-        let more_said = (rows.len() > ROWS_SHOWN).then(|| {
-            let more = rows.len() - ROWS_SHOWN;
+        let more_said = (listed.len() > ROWS_SHOWN).then(|| {
+            let more = listed.len() - ROWS_SHOWN;
             format!(
                 "{more} more {} not listed: the first {ROWS_SHOWN} are.",
                 if more == 1 { "row is" } else { "rows are" }
@@ -602,7 +612,9 @@ impl RowsView {
                 removed: v.value.is_none(),
             });
         }
-        let clear = (may_write && !rows.is_empty() && !kept.is_some_and(|k| k.clear_refused))
+        let clear = (may_write
+            && !listed.is_empty()
+            && !kept.is_some_and(|k| k.clear_refused))
             .then(|| {
             let (n, rows_word) = match rows.len() {
                 1 => ("1".to_owned(), "row"),
@@ -1017,6 +1029,7 @@ pub async fn remove(
     let step_store = store.clone();
     let (step_person, step_session) = (session.person_id.clone(), session.session_id);
     let (step_table, step_row) = (table.clone(), row.clone());
+    let judged_by = staged.clone();
     let stepped = super::admin::step_four_with(&seams.policy, async move {
         let store = step_store;
         let first = store
@@ -1028,6 +1041,7 @@ pub async fn remove(
                 step_session,
                 &step_person,
                 &id,
+                &judged_by,
                 &step_table,
                 &step_row,
                 read,
@@ -1117,6 +1131,7 @@ pub async fn clear(
     let step_store = store.clone();
     let (step_person, step_session) = (session.person_id.clone(), session.session_id);
     let (step_agent, step_table) = (agent.clone(), table.clone());
+    let judged_by = staged.clone();
     let stepped = super::admin::step_four_with(&seams.policy, async move {
         let store = step_store;
         let first = store
@@ -1124,7 +1139,15 @@ pub async fn clear(
             .await
             .map_err(|e| fault(e.context("the first record could not be written")))?;
         let wrote = store
-            .clear_state_table(step_session, &step_person, &id, &step_table, &read, &first)
+            .clear_state_table(
+                step_session,
+                &step_person,
+                &id,
+                &judged_by,
+                &step_table,
+                &read,
+                &first,
+            )
             .await;
         closed(&store, &first, wrote).await
     })
@@ -1139,6 +1162,7 @@ pub async fn clear(
         ))
         .into_response(),
         RowWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
+        RowWrote::NoTable => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
         RowWrote::Unchanged => {
             redraw(
                 StatusCode::CONFLICT,
@@ -1370,5 +1394,25 @@ required = false
         )
         .unwrap();
         assert_eq!(imported.csv, "id,label\n1,\"a\nb\"\n");
+    }
+
+    /// **A cell is cut at 120 characters**, never at 120 bytes.
+    ///
+    /// Perturbation (measured 2026-12-14): cut at 120 bytes, and 61
+    /// two-byte characters are cut.
+    #[test]
+    fn a_cell_is_cut_at_its_characters() {
+        let text = |s: String| Some(Value::String(s));
+        let wide = "\u{e9}".repeat(CELL_SHOWN);
+        assert_eq!(cell(ColumnType::Text, text(wide.clone()).as_ref()), wide);
+        let over = "\u{e9}".repeat(CELL_SHOWN + 1);
+        assert_eq!(
+            cell(ColumnType::Text, text(over).as_ref()),
+            format!("{wide}...")
+        );
+        assert_eq!(
+            cell(ColumnType::Text, text("a".repeat(CELL_SHOWN)).as_ref()),
+            "a".repeat(CELL_SHOWN)
+        );
     }
 }

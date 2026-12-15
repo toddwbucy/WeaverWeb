@@ -63,12 +63,16 @@ document.addEventListener("change", async (event) => {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
       if (generations.get(form) === generation && form.isConnected) {
+        // The selection cleared, so choosing the same file again, saved
+        // as UTF-8, is a change the picker hears (CodeRabbit on #444).
+        input.value = "";
         say(input, "The file is not UTF-8; save it as UTF-8 and choose it again. The field is as it stood.");
       }
       return;
     }
   } catch {
     if (generations.get(form) === generation && form.isConnected) {
+      input.value = "";
       say(input, "The file could not be read; the field is as it stood.");
     }
     return;

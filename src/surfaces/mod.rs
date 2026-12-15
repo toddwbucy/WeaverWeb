@@ -1536,6 +1536,18 @@ mod tests {
                 "{name}"
             );
             assert!(code.contains("The file is not UTF-8"), "{name}");
+            // Every refusal of a file clears the selection first, so the
+            // same file chosen again is a change the picker hears
+            // (CodeRabbit on #444). Perturbation (measured 2026-12-14):
+            // drop the clear from the not-UTF-8 branch, and it fails.
+            let lines: Vec<&str> = code.lines().map(str::trim).collect();
+            let refusals: Vec<usize> = (0..lines.len())
+                .filter(|&i| lines[i].starts_with("say(input, \"The file"))
+                .collect();
+            assert_eq!(refusals.len(), 3, "{name}: {refusals:?}");
+            for i in refusals {
+                assert_eq!(lines[i - 1], "input.value = \"\";", "{name}: {}", lines[i]);
+            }
         }
     }
 }

@@ -1599,8 +1599,11 @@ pub enum AskPoint {
 type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 /// The most verbs a ceiling may name, and the longest name: the hello is
-/// bounded like every frame's content (Spec 8, eight verbs today).
-const CEILING_BOUND: usize = 16;
+/// bounded like every frame's content (Spec 8). Eighteen, every line a
+/// grants answer may name at the operator contract's version 8 (its
+/// section 8.16), which admin-con speaks; a test pins the two together, so
+/// a later version's lines move it in the same act.
+pub(crate) const CEILING_BOUND: usize = 18;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,

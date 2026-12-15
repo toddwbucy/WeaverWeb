@@ -136,8 +136,16 @@ pub(crate) enum Act {
     /// ([`State::check`]). What an unscripted `check-model` answers.
     CheckModel,
     /// The state's seed, the frame and the digest its ask named: what an
-    /// unscripted `seed_state` answers.
+    /// unscripted `seed_state` or `install_state` answers.
     SeedState { bytes: Vec<u8>, sha256: String },
+    /// The schema's lay, the bytes and the frame's members: what an
+    /// unscripted `lay_schema` answers.
+    LaySchema {
+        bytes: Vec<u8>,
+        sha256: String,
+        version: u64,
+        origin: String,
+    },
     /// Gate-con's key and request made, as `gate-request` makes them: what
     /// an unscripted `gate-request` answers.
     GateRequest,
@@ -285,7 +293,9 @@ pub(crate) struct State {
     pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
-    /// The highest version the fake speaks: 6 by default, 5 for a service
+    /// The highest version the fake speaks: 8 by default, 7 for a service
+    /// with no schema lay and no state install, 6 for one whose final lines
+    /// carry no run's time, 5 for a service
     /// with no state seed, 4 for one with no model's check, 3 for one with
     /// no prompt, 2 for a service of
     /// the loop and no enrollment, or 1 for one of the eight verbs alone.
@@ -313,8 +323,17 @@ pub(crate) struct State {
     pub(crate) check: (i32, serde_json::Value),
     /// How many `check_model` asks the fake took.
     pub(crate) checks: u64,
-    /// The bytes of every `seed_state` whose bytes all arrived, in order.
+    /// The bytes of every `seed_state` and `install_state` whose bytes all
+    /// arrived, in order.
     pub(crate) seeds: Vec<Vec<u8>>,
+    /// The line each of [`State::seeds`] ran: `seed` for a `seed_state`,
+    /// `install-state` for an `install_state` (section 8.16).
+    pub(crate) seed_lines: Vec<&'static str>,
+    /// The bytes of every `lay_schema` whose bytes all arrived, in order.
+    pub(crate) lays: Vec<Vec<u8>>,
+    /// **The schema laid**: its bytes, digest, version and origin, as a
+    /// `lay_schema` that passed laid them.
+    pub(crate) schema: Option<(Vec<u8>, String, u64, String)>,
 }
 
 /// The artifact the fake's default `model_checked` names.
@@ -397,7 +416,7 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 7,
+            speaks: 8,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
@@ -419,6 +438,9 @@ impl FakeService {
             ),
             checks: 0,
             seeds: Vec::new(),
+            seed_lines: Vec::new(),
+            lays: Vec::new(),
+            schema: None,
         }));
         let listener = UnixListener::bind(&socket).unwrap();
         let shared = state.clone();
@@ -799,7 +821,8 @@ async fn control(
         let framed = (version >= 2 && name == "install_loop")
             || (version >= 3 && name == "gate_adopt")
             || (version >= 4 && name == "install_prompt")
-            || (version >= 6 && name == "seed_state");
+            || (version >= 6 && name == "seed_state")
+            || (version >= 8 && (name == "lay_schema" || name == "install_state"));
         if body.get("length").is_some() && !framed {
             say(&writer, &malformed()).await;
             close(&writer).await;
@@ -1043,14 +1066,14 @@ async fn control(
                         &writer,
                         &outstanding,
                         version,
-                        "seed".into(),
+                        admin_service::prompt_line(version).into(),
                         principal,
                         act,
                     )
                     .await;
                 });
             }
-            "seed_state" if framed => {
+            "seed_state" | "install_state" if framed => {
                 // **Section 8.9's frame at the seed's bound** (section
                 // 8.14): a frame of another shape, or bytes late, is refused
                 // `ask_malformed` and closes the connection.
@@ -1085,7 +1108,16 @@ async fn control(
                     close(&writer).await;
                     return;
                 }
-                state.lock().unwrap().seeds.push(bytes.clone());
+                let line = if name == "install_state" {
+                    "install-state"
+                } else {
+                    "seed"
+                };
+                {
+                    let mut s = state.lock().unwrap();
+                    s.seeds.push(bytes.clone());
+                    s.seed_lines.push(line);
+                }
                 outstanding.store(true, Ordering::SeqCst);
                 let (state, writer, outstanding) =
                     (state.clone(), writer.clone(), outstanding.clone());
@@ -1096,7 +1128,84 @@ async fn control(
                         &writer,
                         &outstanding,
                         version,
-                        "seed".into(),
+                        line.into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "lay_schema" if framed => {
+                // **Section 8.9's frame at the schema's bound, with its two
+                // members** (section 8.16): a frame of another shape, or
+                // bytes late, is refused `ask_malformed` and closes the
+                // connection.
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=admin_service::SCHEMA_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let schema_version = body
+                    .get("version")
+                    .and_then(|v| v.as_u64())
+                    .filter(|v| (1..=i64::MAX as u64).contains(v));
+                let origin = body
+                    .get("origin")
+                    .and_then(|o| o.as_str())
+                    .filter(|o| {
+                        (1..=admin_service::ORIGIN_BOUND).contains(&o.len())
+                            && o.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                    })
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (
+                    Some(length),
+                    Some(sha256),
+                    Some(schema_version),
+                    Some(origin),
+                    Some(principal),
+                ) = (length, sha256, schema_version, origin, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().lays.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::LaySchema {
+                        bytes,
+                        sha256,
+                        version: schema_version,
+                        origin,
+                    };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "lay-schema".into(),
                         principal,
                         act,
                     )
@@ -1652,6 +1761,63 @@ async fn run(
                             save_point,
                         };
                         (0, answer)
+                    }
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::LaySchema {
+                bytes,
+                sha256,
+                version: schema_version,
+                origin,
+            } => {
+                // **The root program's lay** (section 8.16): the digest,
+                // then the grammar; nothing laid lays it, the same laid
+                // again answers `again`, and any other refuses `laid`.
+                let digest = admin_service::sha256_hex(&bytes);
+                let (exit_code, answer) = if digest != sha256 {
+                    (
+                        1,
+                        serde_json::json!({"kind": "schema_refused", "cause": "digest"}),
+                    )
+                } else if crate::schema_file::parse(&bytes).is_err() {
+                    (
+                        1,
+                        serde_json::json!({"kind": "schema_refused", "cause": "grammar"}),
+                    )
+                } else {
+                    let this = (
+                        bytes.clone(),
+                        digest.clone(),
+                        schema_version,
+                        origin.clone(),
+                    );
+                    let again = match &s.schema {
+                        None => {
+                            s.schema = Some(this);
+                            Some(false)
+                        }
+                        Some(laid) if *laid == this => Some(true),
+                        Some(_) => None,
+                    };
+                    match again {
+                        Some(again) => (
+                            0,
+                            serde_json::json!({"kind": "schema_laid", "sha256": digest, "bytes": bytes.len(), "version": schema_version, "origin": origin, "again": again}),
+                        ),
+                        None => (
+                            1,
+                            serde_json::json!({"kind": "schema_refused", "cause": "laid"}),
+                        ),
                     }
                 };
                 Final::Ran(Ran {

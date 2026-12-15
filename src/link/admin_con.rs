@@ -1,4 +1,5 @@
 //! conforms: web-a-connector-never-acts-on-the-agent
+//! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
 //!
 //! admin-con, the management plane's connector (Spec sections 7.2 and 8):
 //! beside the agent as its own unprivileged service user, a client of the
@@ -206,14 +207,18 @@ pub trait Invoker: Send + Sync + 'static {
     fn speaks_prompt(&self) -> bool {
         false
     }
-    /// **Install the agent's system prompt** (Spec 7.4), a verb ask by
-    /// `seed` in everything, its bytes already checked against `sha256` by
-    /// admin-con. An invoker that carries no prompt answers `not_started`.
+    /// **Install the agent's system prompt** (Spec 7.4, 7.9), a verb ask by
+    /// `seed`, or by `install-state` at version 8, its bytes already checked
+    /// against `sha256` by admin-con. `moves` is whether the hello stated
+    /// `move`, so that its ceiling judged `install-state`: where it did not,
+    /// a connection that opens at 8 runs nothing. An invoker that carries no
+    /// prompt answers `not_started`.
     fn install_prompt(
         &self,
         _agent: &str,
         _sha256: &str,
         _bytes: &[u8],
+        _moves: bool,
         _principal: &Principal,
     ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
         std::future::ready(Err(VerbFault {
@@ -302,6 +307,48 @@ pub trait Invoker: Send + Sync + 'static {
         std::future::ready(Err(VerbFault {
             kind: VerbFault::NOT_STARTED.into(),
             message: "this invoker carries no state seed; seed did not run".into(),
+        }))
+    }
+    /// **Whether the hello states `move`** (Spec 7.5, 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 8. An invoker that
+    /// carries neither the schema's lay nor the state's install says no, and
+    /// is never sent their frames; its `install_prompt` runs on `seed`.
+    fn speaks_move(&self) -> bool {
+        false
+    }
+    /// **Lay the agent's schema** (Spec 7.5; the contract's section 8.16),
+    /// a verb ask by `lay-schema` in everything, its frame already checked
+    /// by admin-con against `sha256`, the file's grammar and the members'
+    /// rules. An invoker that carries no lay answers `not_started`.
+    fn lay_schema(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _version: u64,
+        _origin: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no schema lay; lay-schema did not run".into(),
+        }))
+    }
+    /// **Install the agent's state** (Spec 7.5; the contract's section
+    /// 8.16), a verb ask by `install-state` in everything, its frame already
+    /// checked by admin-con as a seed's. An invoker that carries no install
+    /// answers `not_started`.
+    fn install_state(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no state install; install-state did not run".into(),
         }))
     }
 }
@@ -1663,6 +1710,9 @@ fn frame_out(out: Out, seq: &mut u64) -> Option<FromClient> {
 /// and the opening of the door it reports, none where the door is closed.
 struct Prepared {
     ceiling: BTreeSet<String>,
+    /// Whether the hello stated `move`: the line an `install_prompt` is
+    /// admitted under follows it ([`admin_service::prompt_line`]).
+    moves: bool,
     opened: Option<Opened>,
     /// When the hello left for the server: the server connection's time
     /// from here is not the opening's.
@@ -1802,6 +1852,7 @@ pub async fn run<I: Invoker>(
                 let mut prompts = false;
                 let mut checks = false;
                 let mut seeds = false;
+                let mut moves = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
@@ -1810,6 +1861,7 @@ pub async fn run<I: Invoker>(
                             prompts = invoker.speaks_prompt();
                             checks = invoker.speaks_check();
                             seeds = invoker.speaks_seed();
+                            moves = invoker.speaks_move();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1851,6 +1903,7 @@ pub async fn run<I: Invoker>(
                 let tail = opened.as_ref().map(|o| o.boundary.clone());
                 shared.prepared = Some(Prepared {
                     ceiling: ceiling.clone(),
+                    moves,
                     opened,
                     measured: tokio::time::Instant::now(),
                 });
@@ -1875,6 +1928,7 @@ pub async fn run<I: Invoker>(
                         prompts,
                         checks,
                         seeds,
+                        moves,
                         offered.is_ok(),
                     )),
                     no_transfer: offered.err().map(str::to_owned),
@@ -2009,6 +2063,9 @@ enum AskKind {
     InstallPrompt {
         sha256: String,
         bytes: Vec<u8>,
+        /// Whether the hello stated `move`, its ceiling judging
+        /// `install-state`.
+        moves: bool,
     },
     ReadPrompt,
     SavePoints,
@@ -2021,6 +2078,19 @@ enum AskKind {
     /// The agent's state seeded: the frame's digest and bytes, decoded and
     /// checked against each other and the frame's rules when it came.
     SeedState {
+        sha256: String,
+        bytes: Vec<u8>,
+    },
+    /// The agent's schema laid: the file's digest, the server's version for
+    /// it, its origin and the bytes, checked when the frame came.
+    LaySchema {
+        sha256: String,
+        version: u64,
+        origin: String,
+        bytes: Vec<u8>,
+    },
+    /// The agent's state installed: as a seed's, checked when it came.
+    InstallState {
         sha256: String,
         bytes: Vec<u8>,
     },
@@ -2043,9 +2113,14 @@ const INSTALL_LOOP: &str = "install-loop";
 const GATE_REQUEST: &str = "gate-request";
 /// The line of a `gate_adopt`, which answers in a `verb` frame.
 const GATE_ADOPT: &str = "gate-adopt";
-/// The line of an `install_prompt` and of a `seed_state`, each answered in
-/// a `verb` frame.
+/// The line of a `seed_state`, and of an `install_prompt` below version 8,
+/// each answered in a `verb` frame.
 const SEED: &str = "seed";
+/// The line of a `lay_schema`, which answers in a `verb` frame.
+const LAY_SCHEMA: &str = "lay-schema";
+/// The line of an `install_state`, and of an `install_prompt` from version
+/// 8, each answered in a `verb` frame.
+pub(crate) const INSTALL_STATE: &str = "install-state";
 /// The line of a `read_prompt`, which answers in a `prompt` frame of its own.
 const READ_PROMPT: &str = "read-prompt";
 /// The line of the save points, asked in a `verb` frame and sent to the
@@ -2073,13 +2148,18 @@ struct Asks {
     waiting: VecDeque<Ask>,
     /// The ids the server reported landed, for the hold to read.
     landed: Vec<u64>,
+    /// **The line an `install_prompt` runs on** on this connection, which
+    /// the ceiling must carry beside `seed`: `install-state` where the hello
+    /// stated `move`, `seed` where not (the contract's section 8.16).
+    prompt_line: &'static str,
 }
 
 impl Asks {
-    fn new() -> Self {
+    fn new(moves: bool) -> Self {
         Self {
             waiting: VecDeque::new(),
             landed: Vec::new(),
+            prompt_line: if moves { INSTALL_STATE } else { SEED },
         }
     }
 
@@ -2299,6 +2379,7 @@ async fn relay<I: Invoker>(
     };
     let Prepared {
         ceiling,
+        moves,
         mut opened,
         measured,
     } = prepared;
@@ -2350,7 +2431,7 @@ async fn relay<I: Invoker>(
         }
         None => door.close(false),
     }
-    let mut queue = Asks::new();
+    let mut queue = Asks::new(moves);
     let mut in_flight = futures::stream::FuturesUnordered::new();
     // Whether a waiting ask's hold behind a detached process was logged.
     let mut held_logged = false;
@@ -2490,10 +2571,22 @@ async fn relay<I: Invoker>(
                                 .gate_adopt(&agent, &sha256, &bytes, &principal)
                                 .await
                                 .map(Done::Verb),
-                            AskKind::InstallPrompt { sha256, bytes } => invoker
-                                .install_prompt(&agent, &sha256, &bytes, &principal)
+                            // **Named `seed` to the server**, the server's line
+                            // for the prompt, though a service of version 8 runs
+                            // it on `install-state` and its `ran` names that line
+                            // (the contract's section 8.16). The answer's object
+                            // is carried untouched.
+                            AskKind::InstallPrompt {
+                                sha256,
+                                bytes,
+                                moves,
+                            } => invoker
+                                .install_prompt(&agent, &sha256, &bytes, moves, &principal)
                                 .await
-                                .map(Done::Verb),
+                                .map(|mut outcome| {
+                                    outcome.verb = SEED.to_owned();
+                                    Done::Verb(outcome)
+                                }),
                             AskKind::ReadPrompt => invoker
                                 .read_prompt(&agent, &principal)
                                 .await
@@ -2512,6 +2605,19 @@ async fn relay<I: Invoker>(
                                 .map(Done::Verb),
                             AskKind::SeedState { sha256, bytes } => invoker
                                 .seed_state(&agent, &sha256, &bytes, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::LaySchema {
+                                sha256,
+                                version,
+                                origin,
+                                bytes,
+                            } => invoker
+                                .lay_schema(&agent, &sha256, version, &origin, &bytes, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::InstallState { sha256, bytes } => invoker
+                                .install_state(&agent, &sha256, &bytes, &principal)
                                 .await
                                 .map(Done::Verb),
                         };
@@ -3058,14 +3164,16 @@ async fn admit(
 /// **The capabilities admin-con's hello states** (Spec 8): `close_show`
 /// always, `transfer` where the models place stands (Spec 8.3), `loop`
 /// where its service speaks the operator contract's version 2 or later,
-/// `gate` where it speaks version 3, `prompt` where it speaks version 4, and
-/// `check` where it speaks version 5 (Spec 7.4).
+/// `gate` where it speaks version 3, `prompt` where it speaks version 4,
+/// `check` where it speaks version 5, `seed` where it speaks version 6 and
+/// `move` where it speaks version 8 (Spec 7.4, 7.5).
 fn capabilities(
     loops: bool,
     gates: bool,
     prompts: bool,
     checks: bool,
     seeds: bool,
+    moves: bool,
     transfer: bool,
 ) -> Vec<String> {
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
@@ -3086,6 +3194,9 @@ fn capabilities(
     }
     if seeds {
         names.push(capability::SEED.to_owned());
+    }
+    if moves {
+        names.push(capability::MOVE.to_owned());
     }
     names
 }
@@ -3124,8 +3235,9 @@ async fn handle(
             verb,
             principal,
         }) => {
-            // **A loop's, an enrollment's or a prompt's line is asked by its
-            // own frame** (Spec 7.4): a `verb` frame naming one is the
+            // **A loop's, an enrollment's, a prompt's, a schema's or a
+            // state's line is asked by its own frame** (Spec 7.4, 7.9): a
+            // `verb` frame naming one is the
             // server's defect, answered and not run, since it would reach the
             // service without the bytes or the answer its frame carries.
             // **`list-save-points` and `check-model` are asked in a `verb`
@@ -3139,6 +3251,8 @@ async fn handle(
                 GATE_ADOPT,
                 SEED,
                 READ_PROMPT,
+                LAY_SCHEMA,
+                INSTALL_STATE,
             ]
             .contains(&verb.as_str())
             {
@@ -3297,6 +3411,33 @@ async fn handle(
                 }
             });
             match checked {
+                // **From version 8 the service runs it on `install-state`**
+                // and reads that line's grant (the contract's section
+                // 8.16), so the ceiling must carry that line too. The answer
+                // still names `seed`, the server's line for the prompt. Below
+                // 8 the line is `seed`, which `admit` judges with its own
+                // words.
+                Ok(_) if queue.prompt_line != SEED && !ceiling.contains(queue.prompt_line) => {
+                    let line = queue.prompt_line;
+                    tracing::error!(
+                        "{agent}: the server asked install_prompt, whose line {line} is outside the declared ceiling; answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::OUTSIDE_CEILING.into(),
+                        message: format!(
+                            "seed, run on {line} at version 8, is outside the ceiling admin-con declared ({})",
+                            if ceiling.is_empty() {
+                                "empty".to_owned()
+                            } else {
+                                ceiling.iter().cloned().collect::<Vec<_>>().join(", ")
+                            }
+                        ),
+                    };
+                    conn.send(fault_frame(id, SEED, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
                 Ok(bytes) => {
                     admit(
                         conn,
@@ -3306,7 +3447,11 @@ async fn handle(
                         id,
                         SEED.to_owned(),
                         principal,
-                        AskKind::InstallPrompt { sha256, bytes },
+                        AskKind::InstallPrompt {
+                            sha256,
+                            bytes,
+                            moves: queue.prompt_line == INSTALL_STATE,
+                        },
                     )
                     .await
                 }
@@ -3371,6 +3516,113 @@ async fn handle(
                         ),
                     };
                     conn.send(fault_frame(id, SEED, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::LaySchema {
+            id,
+            principal,
+            sha256,
+            version,
+            origin,
+            bytes,
+        }) => {
+            // **Checked as the contract has a connector check a schema**
+            // (Spec 7.5; the contract's section 8.16): bytes that do not
+            // decode, do not match the digest, or are not a file the schema
+            // grammar admits within its bound, or a version or origin
+            // outside their rules (`admin_service::check_schema`), are the
+            // server's defect, answered `not_started` and never written to
+            // the service.
+            let checked = bytes.decode().map_err(String::from).and_then(|bytes| {
+                if crate::link::admin_service::sha256_hex(&bytes) != sha256 {
+                    Err("its bytes are not the digest it names".to_owned())
+                } else {
+                    crate::link::admin_service::check_schema(&bytes, version, &origin)
+                        .map(|()| bytes)
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        LAY_SCHEMA.to_owned(),
+                        principal,
+                        AskKind::LaySchema {
+                            sha256,
+                            version,
+                            origin,
+                            bytes,
+                        },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's lay_schema was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the lay_schema frame was malformed: {why}; lay-schema did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, LAY_SCHEMA, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::InstallState {
+            id,
+            principal,
+            sha256,
+            bytes,
+        }) => {
+            // **Checked as a seed is** (Spec 7.5; the contract's section
+            // 8.16, `seed_state` renamed): the digest and the frame's shape
+            // and bounds. A table's rows are judged against the laid schema
+            // by the server before it sends and by the root program after.
+            let checked = bytes.decode().map_err(String::from).and_then(|bytes| {
+                if crate::link::admin_service::sha256_hex(&bytes) != sha256 {
+                    Err("its bytes are not the digest it names".to_owned())
+                } else {
+                    crate::link::admin_service::check_seed(&bytes).map(|_| bytes)
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        INSTALL_STATE.to_owned(),
+                        principal,
+                        AskKind::InstallState { sha256, bytes },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's install_state was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the install_state frame was malformed: {why}; install-state did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, INSTALL_STATE, fault))
                         .await
                         .err()
                         .map(Ended::Lost)

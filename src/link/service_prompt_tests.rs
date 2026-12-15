@@ -46,6 +46,12 @@ fn person() -> Principal {
 
 /// An invoker of the fake, its entries attached, its poll short.
 fn invoker(fake: &FakeService) -> (ServiceInvoker, Entries) {
+    // **Version 4's prompt, at a service of version 7**, whose prompt runs
+    // on `seed`; at version 8 it runs on `install-state` (the contract's
+    // section 8.16), which `admin_con_lays_the_schema_and_installs_the_state_at_version_8`
+    // carries.
+    // A test that set an earlier version keeps it.
+    fake.with(|s| s.speaks = s.speaks.min(7));
     let mut invoker = ServiceInvoker::new(&fake.socket, AGENT, SOON);
     invoker.poll = Duration::from_millis(50);
     let entries = Entries::new("admin-con");
@@ -70,9 +76,12 @@ fn text(text: &str) -> (Vec<u8>, String) {
 }
 
 async fn seed(invoker: &ServiceInvoker, sha: &str, bytes: &[u8]) -> Result<VerbOutcome, VerbFault> {
-    tokio::time::timeout(SOON, invoker.install_prompt(AGENT, sha, bytes, &person()))
-        .await
-        .expect("the install was answered in time")
+    tokio::time::timeout(
+        SOON,
+        invoker.install_prompt(AGENT, sha, bytes, false, &person()),
+    )
+    .await
+    .expect("the install was answered in time")
 }
 
 async fn read(invoker: &ServiceInvoker) -> Result<PromptRead, VerbFault> {

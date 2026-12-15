@@ -45,6 +45,28 @@ pub const SAVE: &str = "state row save";
 pub const REMOVE: &str = "state row remove";
 /// The action a CSV import is audited under (target the import).
 pub const IMPORT: &str = "state rows import";
+/// The action removing every live row of a table is audited under (target
+/// the agent; each removal version names the record as its first).
+pub const CLEAR: &str = "state rows clear";
+
+/// **The rows a page read**, as one digest: SHA-256 over each live row's
+/// identity and version, `row_id:version` a line, in the order of the
+/// identities. A clear posts it and is refused where the table's live rows
+/// under the lock spell another, so a clear removes the rows its confirm
+/// counted and no row written since.
+pub fn rows_read(rows: &[StateRow]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut heads: Vec<(&str, i64)> = rows
+        .iter()
+        .map(|r| (r.row_id.as_str(), r.version))
+        .collect();
+    heads.sort_unstable();
+    let mut hasher = Sha256::new();
+    for (row_id, version) in heads {
+        hasher.update(format!("{row_id}:{version}\n").as_bytes());
+    }
+    format!("{:x}", hasher.finalize())
+}
 
 /// **How a row version was written.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +134,9 @@ pub enum RowWrote {
     NoTable,
     /// An import names one key twice; the second row's index from 0.
     KeyTwice(usize),
+    /// A clear's table holds other live rows than the page read; how many
+    /// it holds now.
+    TableMoved(usize),
     /// The session or the grant fell before the write.
     AuthorityGone,
 }
@@ -457,13 +482,15 @@ impl Store {
 
     /// **A person removes a row**, over the version `read`, after its
     /// first record ([`REMOVE`], target the row): a version holding no
-    /// value, under the staged version it was last judged by.
+    /// value, under the staged version it was last judged by, where the
+    /// version staged is still `judged_by`, the one the page showed.
     #[allow(clippy::too_many_arguments)]
     pub async fn remove_state_row(
         &self,
         session_id: i64,
         person: &str,
         agent: &AgentId,
+        judged_by: &str,
         table: &str,
         row_id: &str,
         read: i64,
@@ -475,6 +502,12 @@ impl Store {
             return Ok(RowWrote::AuthorityGone);
         }
         lock_state(&mut tx, agent).await?;
+        // The version the page showed still staged and declaring the
+        // table, checked under the lock as a save's is (CodeRabbit on #444).
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
         let Some((head, false)) = head_in(&mut tx, agent, table, row_id).await? else {
             tx.rollback().await?;
             return Ok(RowWrote::Unknown);
@@ -625,5 +658,83 @@ impl Store {
         let written = written.len() as i64;
         commit_with_outcome(tx, IMPORT, self, first).await?;
         Ok(RowWrote::Done(written))
+    }
+
+    /// **A person removes every live row of a table**, after the clear's
+    /// first record ([`CLEAR`], target the agent): under the agent's state
+    /// lock, where the version staged is still `judged_by` and the live rows
+    /// spell `read` ([`rows_read`]), each row's
+    /// next version holds no value, under the staged version it was last
+    /// judged by, all in one statement. A table holding no live row is
+    /// [`RowWrote::Unchanged`]; other rows than those read,
+    /// [`RowWrote::TableMoved`] with the count now. Answers the count of
+    /// rows removed. The remedy a staging refused for a changed key column
+    /// names (Spec 6.4).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn clear_state_table(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        judged_by: &str,
+        table: &str,
+        read: &str,
+        first: &str,
+    ) -> anyhow::Result<RowWrote> {
+        let mut tx = shared_hold(self).await?;
+        if !authority_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(RowWrote::AuthorityGone);
+        }
+        lock_state(&mut tx, agent).await?;
+        // The version the page showed still staged and declaring the
+        // table, checked under the lock as a save's is (CodeRabbit on #444).
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
+        let heads: Vec<StateRow> = sqlx::query(live!())
+            .bind(agent.as_str())
+            .bind(table)
+            .fetch_all(&mut *tx)
+            .await?
+            .iter()
+            .map(row_of)
+            .collect::<anyhow::Result<_>>()?;
+        // An emptied table first, so it is said as empty and never as rows
+        // to read again (the Planner's review of #444).
+        if heads.is_empty() {
+            tx.rollback().await?;
+            return Ok(RowWrote::Unchanged);
+        }
+        if rows_read(&heads) != read {
+            tx.rollback().await?;
+            return Ok(RowWrote::TableMoved(heads.len()));
+        }
+        sqlx::query(
+            "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, \
+             sha256, bytes, removed, version_id, source, import_id, person_id, first_record) \
+             SELECT r, v, $5, $6, k, NULL, NULL, NULL, true, j, $7, NULL, $8, $9 \
+             FROM UNNEST($1::text[], $2::bigint[], $3::text[], $4::text[]) AS u(r, v, k, j)",
+        )
+        .bind(heads.iter().map(|h| h.row_id.clone()).collect::<Vec<_>>())
+        .bind(heads.iter().map(|h| h.version + 1).collect::<Vec<_>>())
+        .bind(heads.iter().map(|h| h.key.clone()).collect::<Vec<_>>())
+        .bind(
+            heads
+                .iter()
+                .map(|h| h.version_id.clone())
+                .collect::<Vec<_>>(),
+        )
+        .bind(agent.as_str())
+        .bind(table)
+        .bind(RowSource::Typed.word())
+        .bind(person)
+        .bind(first)
+        .execute(&mut *tx)
+        .await?;
+        let cleared = heads.len() as i64;
+        commit_with_outcome(tx, CLEAR, self, first).await?;
+        Ok(RowWrote::Done(cleared))
     }
 }

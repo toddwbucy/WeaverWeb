@@ -161,12 +161,14 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let grants_seams = seams.clone();
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let import_seams = seams.clone();
+    let rows_seams = seams.clone();
     let schema_seams = seams.clone();
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
         .merge(super::loop_page::routes(loop_seams))
         .merge(super::prepare::routes(prepare_seams))
         .merge(super::prepare_import::routes(import_seams))
+        .merge(super::prepare_rows::routes(rows_seams))
         .merge(super::prepare_schema::routes(schema_seams))
         .route(
             "/agents",

@@ -739,3 +739,17 @@ input[type=file] { font: var(--type-control); }
 .csv-import textarea { width: 100%; min-height: 8rem; padding: var(--space-2) var(--space-3); font: var(--type-id); white-space: pre; }
 .csv-file { display: flex; align-items: center; gap: var(--space-2); }
 .csv-file[hidden] { display: none; }
+
+/* A staged table's rows in the schema page's rows pane (Spec 6.4): the
+   list, the key column first and the selected row marked as the library's
+   is; the row's form, one field per column; the row's versions. */
+.schema-rows-pane { display: grid; gap: var(--space-3); margin-bottom: var(--space-4); }
+.schema-rows-scroll { max-height: 28rem; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
+.schema-rows td { white-space: nowrap; }
+.schema-rows tr.here td { background: var(--accent-soft); }
+.schema-row-form { display: grid; gap: var(--space-2); }
+.schema-row-form input[type=text] { width: 100%; }
+.schema-row-form textarea { width: 100%; min-height: 6rem; white-space: pre; }
+.schema-row-versions table { font: var(--type-cell); }
+.schema-rows-clear { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--warn-bg); }
+.schema-rows-clear summary { cursor: pointer; }

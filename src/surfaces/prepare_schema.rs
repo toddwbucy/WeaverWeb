@@ -19,8 +19,10 @@
 //!   ([`crate::schema_file::lines`]).
 //! - **Stage this version** for the agent, over the staged version the page
 //!   showed, and **New template** from the version loaded.
-//! - **The rows pane** stands under the panes, its heading and an empty
-//!   state; rows come in a later step.
+//! - **The rows pane** stands under the panes: on the version staged for
+//!   the agent, with one of its tables selected, the table's live rows, a
+//!   row's form and its versions ([`super::prepare_rows`]), then the
+//!   table's CSV import ([`super::prepare_import`]).
 //!
 //! **Every write takes the admin writes' order** (Spec 2.13), as the
 //! entries' do (`surfaces::prepare`): the form checked before any record
@@ -74,8 +76,9 @@ pub const SAVE_SAID: &str =
     "Saving never changes the version shown; it makes the next one, based on it.";
 /// Under the Structure pane: what a Structure save does not keep.
 pub const STRUCTURE_KEEPS: &str = "A Structure save writes the whole file afresh, without the file's comments or layout; save from File to keep them.";
-/// The rows pane's empty state.
-pub const ROWS_LATER: &str = "Rows come in a later step.";
+/// **The rows pane's empty state**: where its rows are read and edited.
+/// (The name is the step's that first drew the pane, kept for its readers.)
+pub const ROWS_LATER: &str = "A table's rows are read and edited on the version staged for this agent, with one of its tables selected.";
 /// Clone another agent's state, not offered yet.
 pub const CLONE_LATER: &str = "Cloning another agent's state comes in a later step.";
 /// No version is staged for the agent.
@@ -444,14 +447,17 @@ pub fn parse_new(body: &[u8]) -> Result<(String, String), &'static str> {
 
 // ---------------------------------------------------------------- views
 
-/// **The page's query**: `version`, the version loaded, and `table`, the
-/// table selected (its number, or `new`).
+/// **The page's query**: `version`, the version loaded, `table`, the
+/// table selected (its number, or `new`), and `row`, the row of the rows
+/// pane selected (`sr-`).
 #[derive(Deserialize, Default, Debug, Clone)]
 pub struct PageQuery {
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
     pub table: Option<String>,
+    #[serde(default)]
+    pub row: Option<String>,
 }
 
 /// Which pane a write's outcome is said in.
@@ -463,6 +469,7 @@ enum Pane {
     Structure,
     Stage,
     New,
+    Rows,
 }
 
 /// **What a refused write answers on the page**: the sentence, its pane,
@@ -481,6 +488,9 @@ struct Said {
     /// **The staging a refused stage read** (empty for none), carried the
     /// same way.
     staged_read: Option<String>,
+    /// **What a refused row write typed and read**, carried the same way
+    /// into the rows pane.
+    rows: Option<super::prepare_rows::RowKept>,
 }
 
 /// One version in a template's picker.
@@ -602,6 +612,11 @@ struct Page {
     save_said: &'static str,
     structure_keeps: &'static str,
     rows_later: &'static str,
+    /// **The rows pane**: on the staged version with one of its tables
+    /// selected (or a refused row write's redraw), the table's live rows,
+    /// the row form where the person may write, and the selected row's
+    /// versions.
+    rows: Option<super::prepare_rows::RowsView>,
     /// The selected table's CSV import form: only for a person who may
     /// write, with the staged version loaded and one of its tables selected,
     /// since an import is judged by the staged version's table.
@@ -910,6 +925,17 @@ async fn answered(
         )
             .into_response();
     }
+    if query
+        .row
+        .as_deref()
+        .is_some_and(|r| !super::prepare_rows::is_row_id(r))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the row asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
     let table = match query.table.as_deref() {
         None => None,
         Some(raw) => match TableAt::of(raw) {
@@ -1054,20 +1080,58 @@ async fn answered(
     });
     let loaded_staged =
         matches!((&staged, &loaded), (Some(s), Some(l)) if s.version.version_id == l.version_id);
-    let import = match (&loaded, may_write && loaded_staged) {
-        (Some(l), true) => match l.tables.iter().find(|t| t.selected) {
-            Some(t) => match store.state_rows(&id, &t.name).await {
-                Ok(rows) => Some(super::prepare_import::ImportForm::of(
+    // **The rows pane and the import**, on the staged version with one of
+    // its tables selected; the rows pane also where a refused row write
+    // redraws the version it posted, so its fields stand and a second press
+    // meets the same check. The import only for a person who may write, on
+    // the staged version alone.
+    let place = loaded
+        .as_ref()
+        .and_then(|l| l.tables.iter().position(|t| t.selected));
+    let (rows, import) = match (&loaded, &version, place) {
+        (Some(l), Some(v), Some(place)) if loaded_staged || said.rows.is_some() => {
+            let read = async {
+                let file = schema_file::parse(v.text.as_bytes())
+                    .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
+                let table = file
+                    .tables
+                    .get(place)
+                    .ok_or_else(|| anyhow::anyhow!("the table selected is not the version's"))?;
+                let live = store.state_rows(&id, &table.name).await?;
+                let selected = said
+                    .rows
+                    .as_ref()
+                    .and_then(|k| k.row.clone())
+                    .or(query.row.clone());
+                let view = super::prepare_rows::RowsView::read(
+                    store,
                     agent,
-                    &t.name,
+                    &id,
                     &l.version_id,
-                    &rows,
-                )),
+                    place,
+                    table,
+                    &live,
+                    selected.as_deref(),
+                    may_write,
+                    loaded_staged,
+                    said.rows.as_ref(),
+                )
+                .await?;
+                let import = (may_write && loaded_staged).then(|| {
+                    super::prepare_import::ImportForm::of(agent, &table.name, &l.version_id, &live)
+                });
+                Ok::<_, anyhow::Error>((view, import))
+            };
+            match read.await {
+                Ok((Some(view), import)) => (Some(view), import),
+                Ok((None, _)) => {
+                    return (StatusCode::NOT_FOUND, super::prepare_rows::NO_SUCH_ROW)
+                        .into_response();
+                }
                 Err(e) => return fault(e),
-            },
-            None => None,
-        },
-        _ => None,
+            }
+        }
+        _ => (None, None),
     };
     finished(
         status,
@@ -1108,17 +1172,47 @@ async fn answered(
                 Pane::Structure => "structure",
                 Pane::Stage => "stage",
                 Pane::New => "new",
+                Pane::Rows => "rows",
             },
             new_name: said.name.unwrap_or_default(),
             save_said: SAVE_SAID,
             structure_keeps: STRUCTURE_KEEPS,
             rows_later: ROWS_LATER,
+            rows,
             import,
             types: ["text", "integer", "boolean", "json"],
             queries_bound: QUERIES_BOUND,
         }
         .render(),
     )
+}
+
+/// **The page redrawn for a refused row write** (`surfaces::prepare_rows`)
+/// at `status`: the version `staged` the write posted, the table at
+/// `place` and the row it named selected, its fields as typed and the
+/// version it read kept in the rows pane's form.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn rows_answered(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    status: StatusCode,
+    staged: &str,
+    place: usize,
+    kept: super::prepare_rows::RowKept,
+) -> Response {
+    let query = PageQuery {
+        version: Some(staged.to_owned()),
+        table: Some(TableAt::Index(place).word()),
+        row: kept.row.clone(),
+    };
+    let said = Said {
+        pane: Pane::Rows,
+        rows: Some(kept),
+        ..Said::default()
+    };
+    answered(store, seams, headers, agent, status, query, said).await
 }
 
 // ---------------------------------------------------------------- writes
@@ -1270,6 +1364,7 @@ pub async fn save_file(
     let query = PageQuery {
         version: Some(form.version.clone()),
         table: None,
+        row: None,
     };
     let read = form.read;
     let kept = |outcome: String, text: String| Said {
@@ -1422,6 +1517,7 @@ pub async fn save_structure(
     let query = PageQuery {
         version: Some(form.version.clone()),
         table: Some(form.table.word()),
+        row: None,
     };
     let session = match session_of(&store, &seams.policy, &headers).await {
         Ok(session) => session,
@@ -1609,6 +1705,7 @@ pub async fn stage(
     let query = PageQuery {
         version: Some(version.clone()),
         table: None,
+        row: None,
     };
     let (status, outcome) = match wrote {
         StageWrote::Done(_) => {
@@ -1757,6 +1854,7 @@ pub async fn new_template(
     let query = PageQuery {
         version: Some(from.clone()),
         table: None,
+        row: None,
     };
     let kept = |outcome: String, name: String| Said {
         outcome: Some(outcome),

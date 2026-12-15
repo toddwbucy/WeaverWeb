@@ -114,6 +114,8 @@ mod prepare_console_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_import_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod prepare_rows_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod prepare_schema_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_seed_tests;

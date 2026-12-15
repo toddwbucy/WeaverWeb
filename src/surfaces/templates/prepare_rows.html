@@ -1,0 +1,92 @@
+{#- **A staged table's rows** (Spec 6.4), a fragment for the schema page's
+    rows pane (`<section id="rows-pane">`), with one `RowsView` named `r`
+    in scope (`surfaces::prepare_rows`): the table's live rows, the key
+    column first, each row selected by the page's `row` query; the row form
+    (only for a person whose grant carries seed), a new row's or the row
+    selected's over the version read; the confirm that removes every live
+    row of the table, naming it and its count (`ClearView`, for the same
+    person, where the table holds a row); and the selected row's versions,
+    newest first. Plain forms, posted without htmx: a landed write answers
+    303 back to the row, a refusal redraws the page with the fields as
+    typed and the version read kept. No inline script and no `hx-on`. -#}
+<div class="schema-rows-pane">
+  {%- if let Some(outcome) = r.outcome %}
+  <p class="note" role="status" id="rows-outcome">{{ outcome }}</p>
+  {%- endif %}
+  <p class="note read" id="rows-count">{{ r.count_said }}</p>
+  {%- if !r.lines.is_empty() %}
+  <div class="schema-rows-scroll">
+  <table class="schema-rows" id="rows-list">
+    <thead><tr>
+      {%- for h in r.heads %}<th scope="col"><span class="mono">{{ h.name }}</span> {{ h.column_type }}{% if h.key %}, the key{% endif %}</th>{% endfor -%}
+    </tr></thead>
+    <tbody>
+    {%- for line in r.lines %}
+    <tr{% if line.selected %} class="here"{% endif %}>
+      {%- for c in line.cells %}
+      {%- if loop.first %}<td class="mono"><a href="{{ line.href }}"{% if line.selected %} aria-current="true"{% endif %}>{{ c }}</a></td>{% else %}<td class="mono">{{ c }}</td>{% endif %}
+      {%- endfor -%}
+    </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+  {%- if let Some(more) = r.more_said %}
+  <p class="note read" id="rows-more">{{ more }}</p>
+  {%- endif %}
+  {%- if let Some(f) = r.form %}
+  <section class="schema-row-form" aria-label="The row's form">
+    <h3>{% if f.is_new %}A new row of {{ r.table }}{% else %}The row <span class="mono">{{ f.row }}</span>, over its version {{ f.read }}{% endif %}</h3>
+    <form method="post" action="{{ r.action }}" class="stack" id="row-form">
+      <input type="hidden" name="staged" value="{{ r.staged }}">
+      <input type="hidden" name="row" value="{{ f.row }}">
+      <input type="hidden" name="read" value="{{ f.read }}">
+      {%- for x in f.fields %}
+      <label class="field"><span><span class="mono">{{ x.name }}</span> {{ x.column_type }}{% if x.key %}, the key{% endif %}{% if x.required %}, required{% endif %}</span>
+      {%- if x.wide %}
+      <textarea name="c_{{ x.name }}" class="mono" rows="6" spellcheck="false" autocomplete="off">
+{{ x.value }}</textarea>
+      {%- else %}
+      <input type="text" name="c_{{ x.name }}" class="mono" value="{{ x.value }}" spellcheck="false" autocomplete="off">
+      {%- endif %}</label>
+      {%- endfor %}
+      <button type="submit" class="verb primary">Save the row</button>
+    </form>
+    {%- if !f.is_new %}
+    <form method="post" action="{{ f.remove_action }}" id="row-remove">
+      <input type="hidden" name="staged" value="{{ r.staged }}">
+      <input type="hidden" name="read" value="{{ f.read }}">
+      <button type="submit" class="verb">Remove the row</button>
+    </form>
+    <a href="{{ r.new_href }}" class="btn">New row</a>
+    {%- endif %}
+    <p class="note read">{{ r.save_said }}</p>
+  </section>
+  {%- endif %}
+  {%- if let Some(c) = r.clear %}
+  <details class="schema-rows-clear" id="rows-clear">
+    <summary>Remove every row of {{ r.table }}</summary>
+    <p class="note">{{ c.said }}</p>
+    <form method="post" action="{{ c.action }}" id="rows-clear-form">
+      <input type="hidden" name="staged" value="{{ r.staged }}">
+      <input type="hidden" name="read" value="{{ c.read }}">
+      <button type="submit" class="verb">{{ c.button }}</button>
+    </form>
+  </details>
+  {%- endif %}
+  {%- if let Some(said) = r.versions_said %}
+  <section class="schema-row-versions" aria-label="The row's versions" id="row-versions">
+    <h3>Versions</h3>
+    <p class="note read">{{ said }}</p>
+    <table>
+      <thead><tr><th scope="col">Version</th><th scope="col">Saved at</th><th scope="col">By</th><th scope="col">Source</th><th scope="col">Removed</th></tr></thead>
+      <tbody>
+      {%- for v in r.versions %}
+      <tr><td>{{ v.version }}</td><td>{{ v.at }}</td><td>{{ v.by }}</td><td>{{ v.source }}</td><td>{% if v.removed %}removed{% endif %}</td></tr>
+      {%- endfor %}
+      </tbody>
+    </table>
+  </section>
+  {%- endif %}
+</div>

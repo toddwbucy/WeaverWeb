@@ -48,6 +48,7 @@ pub mod loop_template;
 pub mod markdown;
 pub mod prepare;
 pub mod prepare_import;
+pub mod prepare_rows;
 pub mod prepare_schema;
 pub mod prompt_box;
 pub mod reading;
@@ -1501,6 +1502,53 @@ mod tests {
             "inputs the stylesheet does not draw:\n{}",
             missed.join("\n")
         );
+    }
+
+    /// **Neither file picker reads a file lossily**: each decodes it with
+    /// the strict UTF-8 decoder over its bytes, so a byte that is not UTF-8
+    /// is refused beside the picker and never turned into U+FFFD. A return
+    /// to `file.text()` fails here.
+    ///
+    /// Perturbation (measured 2026-12-14): `prepare.js` taken back to its
+    /// lossy read (`text = await file.text()`), and the test fails naming
+    /// it.
+    #[test]
+    fn the_pickers_decode_strictly() {
+        for (name, module) in [
+            (
+                "prepare.js",
+                include_str!("../../assets/surfaces/prepare.js"),
+            ),
+            (
+                "prepare_import.js",
+                include_str!("../../assets/surfaces/prepare_import.js"),
+            ),
+        ] {
+            let code: String = module
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!code.contains(".text()"), "{name} reads a file lossily");
+            assert!(code.contains("await file.arrayBuffer()"), "{name}");
+            assert!(
+                code.contains("new TextDecoder(\"utf-8\", { fatal: true }).decode(bytes)"),
+                "{name}"
+            );
+            assert!(code.contains("The file is not UTF-8"), "{name}");
+            // Every refusal of a file clears the selection first, so the
+            // same file chosen again is a change the picker hears
+            // (CodeRabbit on #444). Perturbation (measured 2026-12-14):
+            // drop the clear from the not-UTF-8 branch, and it fails.
+            let lines: Vec<&str> = code.lines().map(str::trim).collect();
+            let refusals: Vec<usize> = (0..lines.len())
+                .filter(|&i| lines[i].starts_with("say(input, \"The file"))
+                .collect();
+            assert_eq!(refusals.len(), 3, "{name}: {refusals:?}");
+            for i in refusals {
+                assert_eq!(lines[i - 1], "input.value = \"\";", "{name}: {}", lines[i]);
+            }
+        }
     }
 }
 

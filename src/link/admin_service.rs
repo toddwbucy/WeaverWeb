@@ -5,6 +5,7 @@
 //! conforms: web-the-models-check-is-asked-at-version-5
 //! conforms: web-the-state-is-seeded-at-version-6
 //! conforms: web-a-runs-time-is-shown-at-version-7
+//! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
@@ -17,9 +18,13 @@
 //! itself. Version 5, the model's check, is read from section 8.13 as
 //! WeaverAgent's #750 merged it (WeaverAgent main `29021b0f`); version 6,
 //! the widened seed, from section 8.14 as WeaverAgent's #762 merged it
-//! (WeaverAgent main `8d4b9556`).
+//! (WeaverAgent main `8d4b9556`); version 8, the schema laid and the state
+//! installed, from section 8.16 as WeaverAgent's #783 merged it (WeaverAgent
+//! main `d9cb3b35`).
 //!
-//! **Each connection opens at a version the caller names**: version 6,
+//! **Each connection opens at a version the caller names**: version 8,
+//! which adds `lay_schema` and `install_state` (the contract's section
+//! 8.16); version 7, which puts the run's time on its final lines; version 6,
 //! which adds `seed_state` (the contract's section 8.14); version 5,
 //! which adds `check_model` (section 8.13); version 4,
 //! which adds `install_prompt`, `prompt`, `save_points` and `restore_named`
@@ -29,9 +34,10 @@
 //! that speaks no later one (Spec 7.4). The connection keeps the version it
 //! opened at.
 //!
-//! **A loop's, a prompt's and a seed's bytes travel raw beside their line**
-//! (sections 8.9, 8.12 and 8.14): an `install_loop`, `install_prompt` or
-//! `seed_state` line naming `length` and `sha256`, then exactly `length`
+//! **A loop's, a prompt's, a seed's and a schema's bytes travel raw beside
+//! their line** (sections 8.9, 8.12, 8.14 and 8.16): an `install_loop`,
+//! `install_prompt`, `seed_state`, `lay_schema` or `install_state` line
+//! naming `length` and `sha256`, then exactly `length`
 //! bytes, written within `BYTES_WAIT`; a
 //! `loop` or `prompt` answer's header, then exactly the bytes it names, read
 //! within `BYTES_WAIT` and no more.
@@ -64,11 +70,16 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 7, a
-/// run's time on its final line, beside the widened seed (section 8.14),
-/// the model's check at pairing, the prompt and a previous state, gate-con's
-/// enrollment and the loop.
-pub const VERSION: u64 = 7;
+/// **The contract version this connector opens at** (section 8.2): 8, the
+/// schema laid and the state installed (section 8.16), beside a run's time
+/// on its final line, the widened seed, the model's check at pairing, the
+/// prompt and a previous state, gate-con's enrollment and the loop.
+pub const VERSION: u64 = 8;
+
+/// **The version that carries the schema laid and the state installed**
+/// (section 8.16): `lay_schema` and `install_state`, the lines `lay-schema`
+/// and `install-state`, and `install_prompt` run on `install-state`.
+pub const MOVE_VERSION: u64 = 8;
 
 /// **The version whose final lines carry the run's time**: `ran` and
 /// `fault` name `started_ms` and `elapsed_ms` after `verb`, and a `run`
@@ -307,11 +318,25 @@ pub const PROMPT_LINES: [&str; 3] = ["seed", "read-prompt", "list-save-points"];
 /// fifteen: `check_model` is asked by it.
 pub const CHECK_LINES: [&str; 1] = ["check-model"];
 
+/// **The two lines version 8 adds** (section 8.16), listed after the
+/// sixteen: `lay_schema` is asked by the first, `install_state` by the
+/// second, and `install_prompt` too at version 8.
+pub const MOVE_LINES: [&str; 2] = ["lay-schema", "install-state"];
+
+/// **The longest schema file a `lay_schema` frame carries**, 64 KiB
+/// (section 8.16), the schema file's own bound.
+pub const SCHEMA_BOUND: usize = crate::schema_file::FILE_BOUND;
+
+/// **The longest `origin` a `lay_schema` frame names**, 255 bytes, each
+/// printable ASCII (section 8.16; `[state-schema]`'s rule).
+pub const ORIGIN_BOUND: usize = 255;
+
 /// **The lines a grants answer may name at `version`**: the eight, at 2 the
 /// two of the loop after them, at 3 the two of gate-con's enrollment after
-/// those, at 4 the three of the prompt and the save points after those, and
-/// at 5 the model's check after those, sixteen in all (section 8.3). Version
-/// 6 adds no line: `seed_state` is asked by `seed` (section 8.14).
+/// those, at 4 the three of the prompt and the save points after those, at
+/// 5 the model's check after those, sixteen in all (section 8.3), and at 8
+/// the schema's lay and the state's install after those, eighteen. Versions
+/// 6 and 7 add no line: `seed_state` is asked by `seed` (section 8.14).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
     if version >= LOOP_VERSION {
@@ -326,7 +351,51 @@ pub fn lines(version: u64) -> Vec<&'static str> {
     if version >= CHECK_VERSION {
         lines.extend(CHECK_LINES);
     }
+    if version >= MOVE_VERSION {
+        lines.extend(MOVE_LINES);
+    }
     lines
+}
+
+/// **The line an `install_prompt` runs at `version`** (section 8.16):
+/// `install-state` from version 8, `seed` before it. Its grant is that
+/// line's, and a standing run of it is listed under that line.
+pub fn prompt_line(version: u64) -> &'static str {
+    if version >= MOVE_VERSION {
+        "install-state"
+    } else {
+        "seed"
+    }
+}
+
+/// **A schema the server may send, or admin-con carry** (section 8.16): 1
+/// to [`SCHEMA_BOUND`] bytes the schema file's grammar admits
+/// (`schema_file::parse`), `version` from 1 to 2^63 - 1 and `origin` 1 to
+/// [`ORIGIN_BOUND`] printable ASCII bytes. The first sentence it fails.
+/// The grammar does not prove a named query: that is the server's, before
+/// it sends (`schema_file::prove`), and the agent's member proves it again
+/// at its open.
+pub fn check_schema(bytes: &[u8], version: u64, origin: &str) -> Result<(), String> {
+    if !(1..=SCHEMA_BOUND).contains(&bytes.len()) {
+        return Err(format!(
+            "its bytes are {}, outside 1 to {SCHEMA_BOUND}",
+            bytes.len()
+        ));
+    }
+    if !(1..=i64::MAX as u64).contains(&version) {
+        return Err(format!("its version {version} is outside 1 to 2^63 - 1"));
+    }
+    if origin.is_empty()
+        || origin.len() > ORIGIN_BOUND
+        || !origin.bytes().all(|b| (0x20..=0x7e).contains(&b))
+    {
+        return Err(format!(
+            "its origin is not 1 to {ORIGIN_BOUND} printable ASCII bytes"
+        ));
+    }
+    crate::schema_file::parse(bytes)
+        .map(|_| ())
+        .map_err(|refused| format!("the schema file is refused: {refused}"))
 }
 
 /// The eight verbs, in the order a grants answer lists them (section 8.3).
@@ -461,6 +530,26 @@ pub enum Ask {
     /// prompt and the entries (`state_value::seed_frame`), whose digest is
     /// `sha256`. A verb ask by `seed`, as `install_prompt` is.
     SeedState {
+        length: u64,
+        sha256: String,
+        principal: Principal,
+    },
+    /// **The agent's schema laid** (section 8.16), at version 8: the line,
+    /// then exactly `length` raw bytes, the schema file as the server wrote
+    /// it, whose digest is `sha256`, with the server's `version` for it and
+    /// its `origin`. A verb ask by `lay-schema`.
+    LaySchema {
+        length: u64,
+        sha256: String,
+        version: u64,
+        origin: String,
+        principal: Principal,
+    },
+    /// **The agent's state installed** (section 8.16), at version 8:
+    /// `seed_state` renamed, its frame the same (`state_value::seed_frame`),
+    /// a table's rows an entry under the table's name. A verb ask by
+    /// `install-state`.
+    InstallState {
         length: u64,
         sha256: String,
         principal: Principal,

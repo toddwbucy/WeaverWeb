@@ -6,6 +6,7 @@
 //! conforms: web-the-models-check-is-asked-at-version-5
 //! conforms: web-the-state-is-seeded-at-version-6
 //! conforms: web-a-runs-time-is-shown-at-version-7
+//! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -94,8 +95,9 @@
 use crate::link::admin_con::Invoker;
 use crate::link::admin_service::{
     self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND,
-    GATE_VERSION, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, Opened, PROMPT_BOUND,
-    PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, SEED_VERSION, VERSION, word,
+    GATE_VERSION, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, MOVE_VERSION, Opened,
+    PROMPT_BOUND, PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, SEED_VERSION, VERSION,
+    word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -323,6 +325,18 @@ enum Sent<'a> {
         bytes: &'a [u8],
         principal: &'a Principal,
     },
+    LaySchema {
+        sha256: &'a str,
+        version: u64,
+        origin: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
+    InstallState {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
 }
 
 impl Sent<'_> {
@@ -340,6 +354,8 @@ impl Sent<'_> {
             }
             Sent::CheckModel(_) => Some((CHECK_VERSION, "no model's check")),
             Sent::SeedState { .. } => Some((SEED_VERSION, "no state seed")),
+            Sent::LaySchema { .. } => Some((MOVE_VERSION, "no schema lay")),
+            Sent::InstallState { .. } => Some((MOVE_VERSION, "no state install")),
         }
     }
 }
@@ -363,6 +379,10 @@ struct Dropped {
     instance: String,
     /// What the service held just before the verb's ask.
     baseline: Baseline,
+    /// **The line a prompt's install ran on**, read from the verb's own
+    /// connection, which follows the version it opened at (the contract's
+    /// section 8.16); none for any other verb, whose line is its own.
+    line: Option<&'static str>,
 }
 
 /// **The service's runs just before a verb's ask**, from a `run` on the
@@ -412,6 +432,15 @@ impl ServiceInvoker {
     /// verbs alone (Spec 7.4).
     pub fn version(&self) -> Option<u64> {
         self.versions.lock().unwrap().opened
+    }
+
+    /// **As after a service of `instance` refused `VERSION` and opened at
+    /// `version`**: the invoker opens at `version` while that instance
+    /// answers. A test's seam, for a server whose transcript holds a later
+    /// version's opening.
+    #[cfg(test)]
+    pub(crate) fn opens_below(&self, instance: &str, version: u64) {
+        self.versions.lock().unwrap().below = Some((instance.to_owned(), version));
     }
 
     /// A connector failure entry, where the entries are attached.
@@ -609,6 +638,15 @@ impl ServiceInvoker {
                 conn.version
             ))));
         }
+        // **A prompt's install runs on the line of the version this
+        // connection opened at** (the contract's section 8.16), which a
+        // restarted service may have moved since the grants were read; a
+        // drop is then read by that line.
+        let line = match &sent {
+            Sent::InstallPrompt { .. } => Some(admin_service::prompt_line(conn.version)),
+            _ => None,
+        };
+        let verb: &str = line.unwrap_or(verb);
         // **The baseline**, on the verb's own connection, before its ask:
         // nothing is asked yet, so any failure here is `not_started`.
         let baseline = if READS.contains(&verb) {
@@ -651,6 +689,7 @@ impl ServiceInvoker {
             run: None,
             instance: conn.instance.clone(),
             baseline,
+            line,
         };
         // **A listing is a read**, as the prompt's is: each of its lines
         // within `line_wait`, so a service that stops answering one is left
@@ -734,6 +773,34 @@ impl ServiceInvoker {
                 principal,
             } => {
                 let ask = Ask::SeedState {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::LaySchema {
+                sha256,
+                version,
+                origin,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::LaySchema {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    version,
+                    origin: origin.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::InstallState {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::InstallState {
                     length: bytes.len() as u64,
                     sha256: sha256.to_owned(),
                     principal: principal.clone(),
@@ -1177,7 +1244,11 @@ impl ServiceInvoker {
         bytes: &[u8],
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
-        const VERB: &str = "seed";
+        // **Its line is `install-state` from version 8** (the contract's
+        // section 8.16), `seed` before it: named here by the version the
+        // grants were read at, and asked and read after a drop by the version
+        // its own connection opened at (`ask_verb`).
+        let verb = admin_service::prompt_line(self.version().unwrap_or(FIRST_VERSION));
         let refuse = |message: String| {
             Err(VerbFault {
                 kind: VerbFault::NOT_STARTED.into(),
@@ -1186,18 +1257,18 @@ impl ServiceInvoker {
         };
         if !(1..=PROMPT_BOUND).contains(&bytes.len()) {
             return refuse(format!(
-                "a prompt of {} bytes is outside 1 to {PROMPT_BOUND}; {VERB} was not asked and did not run",
+                "a prompt of {} bytes is outside 1 to {PROMPT_BOUND}; {verb} was not asked and did not run",
                 bytes.len()
             ));
         }
         let digest = admin_service::sha256_hex(bytes);
         if digest != sha256 {
             return refuse(format!(
-                "the prompt's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+                "the prompt's digest is {digest}, not the {sha256} the server named; {verb} was not asked and did not run"
             ));
         }
         tracing::info!(
-            "{agent}: asking the service {VERB}, {} bytes of sha256 {sha256}, for {principal:?}",
+            "{agent}: asking the service {verb}, {} bytes of sha256 {sha256}, for {principal:?}",
             bytes.len()
         );
         let sent = Sent::InstallPrompt {
@@ -1205,9 +1276,15 @@ impl ServiceInvoker {
             bytes,
             principal,
         };
-        match self.ask_verb(agent, VERB, sent).await {
+        match self.ask_verb(agent, verb, sent).await {
             Ok(done) => done,
-            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+            Err(dropped) => {
+                {
+                    let line = dropped.line.unwrap_or(verb);
+                    self.after_drop(agent, line, dropped)
+                }
+                .await
+            }
         }
     }
 
@@ -1253,6 +1330,106 @@ impl ServiceInvoker {
             bytes.len()
         );
         let sent = Sent::SeedState {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **The agent's schema, laid** (Spec 7.5; the contract's section
+    /// 8.16): `bytes`, the schema file whose digest the server named as
+    /// `sha256`, with the server's `version` for it and its `origin`, to the
+    /// service's `lay_schema`. Checked first, before a byte is written:
+    /// bytes whose digest is not `sha256`, or a file, version or origin
+    /// outside their rules (`admin_service::check_schema`), are
+    /// `not_started` with nothing sent. Then it is a verb ask by
+    /// `lay-schema` in everything. The root program judges the file again.
+    pub async fn lay_schema(
+        &self,
+        agent: &str,
+        sha256: &str,
+        version: u64,
+        origin: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "lay-schema";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the schema's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        if let Err(why) = admin_service::check_schema(bytes, version, origin) {
+            return refuse(format!(
+                "the schema's frame is refused: {why}; {VERB} was not asked and did not run"
+            ));
+        }
+        tracing::info!(
+            "{agent}: asking the service lay_schema, {} bytes of sha256 {sha256}, version {version}, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::LaySchema {
+            sha256,
+            version,
+            origin,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **The agent's state, installed** (Spec 7.5; the contract's section
+    /// 8.16): `seed_state` renamed, run on `install-state`, and checked as
+    /// a seed is before a byte is written (`admin_service::check_seed`). A
+    /// table's rows are judged against the laid schema by the server before
+    /// it sends and by the root program after; admin-con holds no schema.
+    pub async fn install_state(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "install-state";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the state's digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        let entries = match admin_service::check_seed(bytes) {
+            Ok(frame) => frame.entries.len(),
+            Err(why) => {
+                return refuse(format!(
+                    "the state's frame is refused: {why}; {VERB} was not asked and did not run"
+                ));
+            }
+        };
+        tracing::info!(
+            "{agent}: asking the service install_state, {} bytes of sha256 {sha256} carrying {entries} entries, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::InstallState {
             sha256,
             bytes,
             principal,
@@ -1551,6 +1728,34 @@ impl Invoker for ServiceInvoker {
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
         ServiceInvoker::seed_state(self, agent, sha256, bytes, principal).await
+    }
+
+    /// **`move` is stated where the grants' connection opened at version
+    /// 8** (Spec 7.5, the contract's section 8.16), read as `seed` is.
+    fn speaks_move(&self) -> bool {
+        self.version().is_some_and(|v| v >= MOVE_VERSION)
+    }
+
+    async fn lay_schema(
+        &self,
+        agent: &str,
+        sha256: &str,
+        version: u64,
+        origin: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::lay_schema(self, agent, sha256, version, origin, bytes, principal).await
+    }
+
+    async fn install_state(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::install_state(self, agent, sha256, bytes, principal).await
     }
 
     async fn install_prompt(

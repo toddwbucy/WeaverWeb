@@ -204,14 +204,14 @@ async fn the_fake_judges_an_opening_by_the_table() {
     let answer = read(
         raw_opening(
             &fake.socket,
-            b"{\"weaver_admin\":{\"version\":8,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
+            b"{\"weaver_admin\":{\"version\":9,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
         )
         .await,
     );
     assert_eq!(answer["refused"]["word"], word::VERSION_UNKNOWN);
     assert_eq!(
         answer["refused"]["versions"],
-        serde_json::json!([1, 2, 3, 4, 5, 6, 7])
+        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8])
     );
     let answer = read(
         raw_opening(
@@ -275,7 +275,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     let fake = FakeService::start(&["show"], "idle");
     for (raw, says) in [
         (
-            &b"{\"open\":{\"version\":7,\"instance\":\"0123456789abcdef\"}}"[..],
+            &b"{\"open\":{\"version\":8,\"instance\":\"0123456789abcdef\"}}"[..],
             "newline",
         ),
         (
@@ -283,7 +283,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             "version",
         ),
         (
-            b"{\"open\":{\"version\":7,\"instance\":\"0123\"}}\n",
+            b"{\"open\":{\"version\":8,\"instance\":\"0123\"}}\n",
             "instance",
         ),
         (b"{\"opened\":{}}\n", "parse"),
@@ -1011,5 +1011,62 @@ async fn a_log_connection_carries_its_messages_and_the_newest_replaces_the_older
     assert_eq!(
         fake.with(|s| s.opened.iter().filter(|p| **p == Purpose::Log).count()),
         4
+    );
+}
+
+/// **The listener's ceiling bound holds every line admin-con can name**:
+/// eighteen at version 8, the sixteen, then `lay-schema` and
+/// `install-state` (the contract's section 8.16), so a version 8 admin-con's
+/// hello is never refused as past its bound.
+///
+/// Perturbation (measured 2026-12-15): leave the bound at sixteen, and it
+/// fails.
+#[test]
+fn the_ceiling_bound_holds_every_line_admin_con_names() {
+    let lines = admin_service::lines(admin_service::VERSION);
+    assert_eq!(lines.len(), 18);
+    assert_eq!(&lines[16..], admin_service::MOVE_LINES);
+    assert_eq!(super::listener::CEILING_BOUND, lines.len());
+}
+
+/// **A schema's frame is judged by its members and the file's grammar**
+/// (the contract's section 8.16): the transcript's example passes; an empty
+/// file, a version of 0 or past 2^63 - 1, an empty origin, one past 255
+/// bytes or holding a byte outside printable ASCII, and a file the grammar
+/// refuses each fail with their sentence.
+///
+/// Perturbation (measured 2026-12-15): drop the origin's printable check,
+/// and the origin holding a tab passes.
+#[test]
+fn a_schemas_frame_is_judged_by_its_members_and_its_grammar() {
+    let good = super::service_transcript_tests::SCHEMA_EXAMPLE;
+    assert_eq!(
+        admin_service::check_schema(good, 3, "sv-0123456789abcdef"),
+        Ok(())
+    );
+    assert!(admin_service::check_schema(b"", 3, "o").is_err());
+    assert!(admin_service::check_schema(good, 0, "o").is_err());
+    assert!(admin_service::check_schema(good, i64::MAX as u64 + 1, "o").is_err());
+    assert_eq!(
+        admin_service::check_schema(good, i64::MAX as u64, "o"),
+        Ok(())
+    );
+    assert!(admin_service::check_schema(good, 3, "").is_err());
+    assert!(admin_service::check_schema(good, 3, &"o".repeat(256)).is_err());
+    assert_eq!(
+        admin_service::check_schema(good, 3, &"o".repeat(255)),
+        Ok(())
+    );
+    assert!(admin_service::check_schema(good, 3, "a\tb").is_err());
+    let refused = admin_service::check_schema(b"[[table]]\nname = 1\n", 3, "o").unwrap_err();
+    assert!(
+        refused.starts_with("the schema file is refused: "),
+        "{refused}"
+    );
+    let past = vec![b' '; admin_service::SCHEMA_BOUND + 1];
+    assert!(
+        admin_service::check_schema(&past, 3, "o")
+            .unwrap_err()
+            .contains("outside 1 to 65536")
     );
 }

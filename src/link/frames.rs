@@ -59,6 +59,13 @@ pub mod capability {
     /// (its section 8.14), so a connector whose service speaks an earlier
     /// one is never sent it. Its line is `seed`, as `install_prompt`'s is.
     pub const SEED: &str = "seed";
+    /// **The connector takes the `lay_schema` and `install_state` frames**
+    /// (Spec 7.5, 8): stated only where its service opened at the operator
+    /// contract's version 8 (its section 8.16), so a connector whose service
+    /// speaks an earlier one is never sent either. Their lines are
+    /// `lay-schema` and `install-state`, and such a connector runs an
+    /// `install_prompt` on `install-state` too.
+    pub const MOVE: &str = "move";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
@@ -827,6 +834,32 @@ pub enum ToClient {
     /// checks against `sha256` and the frame's rules before it writes one
     /// to the service; answered by a `verb` frame.
     SeedState {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
+    },
+    /// **The agent's schema, laid** (Spec 7.5): sent only to an admin-con
+    /// that stated `move` and whose ceiling carries `lay-schema`. The bytes
+    /// are the schema file as the server wrote it, in base64, at most 65,536
+    /// decoded, with the server's `version` for the file and its `origin`,
+    /// which admin-con checks against `sha256`, the file's grammar and the
+    /// two members' rules before it writes one to the service; answered by a
+    /// `verb` frame.
+    LaySchema {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        version: u64,
+        origin: String,
+        bytes: WireBytes,
+    },
+    /// **The agent's state, installed** (Spec 7.5): `seed_state` renamed,
+    /// sent only to an admin-con that stated `move` and whose ceiling
+    /// carries `install-state`. The bytes are the seed's frame, a table's
+    /// rows an entry under the table's name, checked as a seed's; answered
+    /// by a `verb` frame.
+    InstallState {
         id: u64,
         principal: Principal,
         sha256: String,

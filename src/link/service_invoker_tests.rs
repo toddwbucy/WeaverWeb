@@ -412,6 +412,56 @@ async fn a_drop_before_started_reads_the_run_by_its_verb() {
     assert_eq!(fault.kind, VerbFault::FAULT);
 }
 
+/// **A prompt's install dropped is read by the line its own connection
+/// ran it on** (the contract's section 8.16): the grants read at 8, the
+/// service restarted at 7, where the prompt runs on `seed`; the install's
+/// connection opens at 7, its run stands unstarted under `seed` when the
+/// connection drops, and the run is read by that line and answered when it
+/// ends, not taken as never run.
+///
+/// Perturbation (measured 2026-12-15): read the drop by the line the grants'
+/// version names, and the run under `seed` is not the install's, which is
+/// answered `not_started` at once.
+#[tokio::test]
+async fn a_dropped_prompt_install_is_read_by_its_connections_line() {
+    let fake = FakeService::start(&["seed", "install-state"], "idle");
+    let (invoker, _) = invoker(&fake, SOON);
+    assert_eq!(invoker.grants().await.unwrap(), ["seed", "install-state"]);
+    assert_eq!(invoker.version(), Some(8));
+    fake.with(|s| s.speaks = 7);
+    fake.restart();
+    let bytes = b"a prompt\n".to_vec();
+    let sha = super::admin_service::sha256_hex(&bytes);
+    let start = Arc::new(Notify::new());
+    let mut script = Script::of(
+        Some("seed"),
+        Act::Seed {
+            bytes: bytes.clone(),
+            sha256: sha.clone(),
+        },
+    );
+    script.hold_start = Some(start.clone());
+    script.cut = Cut::Unstarted;
+    fake.script(script);
+    let running = {
+        let invoker = invoker.clone();
+        tokio::spawn(async move { invoker.install_prompt(AGENT, &sha, &bytes, &person()).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !running.is_finished(),
+        "the run under seed is the install's, polled on"
+    );
+    start.notify_one();
+    let done = tokio::time::timeout(SOON, running)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    assert_eq!(done.verb, "seed");
+}
+
 /// **Nothing of its own after a drop, and the last run ended set aside**
 /// (the drop table's third row): an earlier `load` ended and is the
 /// service's last ended; a second `load` whose connection drops with
@@ -1020,7 +1070,7 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 2]);
     assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
@@ -1068,7 +1118,7 @@ async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 3]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 3]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
@@ -1109,7 +1159,7 @@ async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
     assert_eq!(invoker.version(), Some(4));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 4]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 4]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(!invoker.speaks_check());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
@@ -1160,11 +1210,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![7, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![7, 1, 1],
+        vec![8, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -1184,7 +1234,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 7, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 8, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before

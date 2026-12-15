@@ -88,15 +88,15 @@ fn version_6_names_version_5s_sixteen_lines() {
     assert_eq!(admin_service::lines(6), admin_service::lines(5));
 }
 
-/// **Version 7 is opened and names version 6's sixteen lines** (the
-/// contract's version 7, WeaverAgent's #771): it adds the run's time to
-/// the final lines and no line, and version 8 stays unspoken.
+/// **Version 7 names version 6's sixteen lines** (the contract's version
+/// 7, WeaverAgent's #771): it adds the run's time to the final lines and no
+/// line. admin-con opens at 8 (section 8.16), which
+/// `the_ceiling_bound_holds_every_line_admin_con_names` pins.
 ///
-/// Perturbation (measured 2026-12-12): open at 6 (`VERSION`), and the pin
-/// on the version opened fails.
+/// Perturbation (measured 2026-12-12): open at 6 (`TIMED_VERSION`), and the
+/// pin on the version that carries the time fails.
 #[test]
-fn version_7_is_opened_and_names_version_6s_lines() {
-    assert_eq!(admin_service::VERSION, 7);
+fn version_7_names_version_6s_lines() {
     assert_eq!(admin_service::TIMED_VERSION, 7);
     assert_eq!(admin_service::lines(7), admin_service::lines(6));
 }
@@ -117,7 +117,7 @@ async fn the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it() {
     let fake = FakeService::start(&SIXTEEN, "unloaded");
     let (invoker, entries) = invoker(&fake);
     assert_eq!(invoker.grants().await.unwrap(), SIXTEEN);
-    assert_eq!(invoker.version(), Some(7));
+    assert_eq!(invoker.version(), Some(8));
     assert!(Invoker::speaks_seed(&invoker));
 
     let done = seed(
@@ -219,7 +219,7 @@ async fn a_version_5_service_is_sent_no_seed() {
     assert_eq!(invoker.version(), Some(5));
     assert!(!Invoker::speaks_seed(&invoker));
     assert!(Invoker::speaks_check(&invoker));
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [7, 5]);
+    assert_eq!(fake.with(|s| s.asked.clone())[..2], [8, 5]);
     assert!(fake.with(|s| s.seeds.is_empty()));
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

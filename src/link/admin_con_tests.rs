@@ -226,6 +226,41 @@ impl Invoker for Service {
         Invoker::seed_state(&self.invoker, agent, sha256, bytes, principal).await
     }
 
+    fn speaks_move(&self) -> bool {
+        self.invoker.speaks_move()
+    }
+
+    async fn lay_schema(
+        &self,
+        agent: &str,
+        sha256: &str,
+        version: u64,
+        origin: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::lay_schema(
+            &self.invoker,
+            agent,
+            sha256,
+            version,
+            origin,
+            bytes,
+            principal,
+        )
+        .await
+    }
+
+    async fn install_state(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::install_state(&self.invoker, agent, sha256, bytes, principal).await
+    }
+
     async fn check_model(
         &self,
         agent: &str,
@@ -5508,6 +5543,9 @@ async fn admin_con_carries_the_prompt_and_a_previous_state_at_version_4() {
     let trace = Trace::new();
     let invoker = Service::new(&PROMPT_FIFTEEN, "unloaded");
     invoker.fake.with(|s| {
+        // Version 4's prompt at a service of version 7, whose prompt runs
+        // on `seed`; version 8's is the next test's.
+        s.speaks = 7;
         s.bytes_wait = Duration::from_millis(500);
         s.save_points = serde_json::json!({"kind": "save_points", "lines": [{
             "name": "0001-a.save-point",
@@ -5933,18 +5971,292 @@ async fn admin_con_carries_the_states_seed_at_version_6() {
     con.stop().await;
 }
 
+/// **admin-con lays the schema and installs the state at version 8**
+/// (Spec 7.5; the contract's section 8.16): its hello states `move` where
+/// its service opened at 8; a `lay_schema` frame reaches the service as its
+/// own ask, the file's bytes exactly with the frame's version and origin,
+/// answered `schema_laid` in a `verb` frame; an `install_state` frame is
+/// run on `install-state` and answered `state_seeded`; an `install_prompt`
+/// is run on `install-state` too and answered under `seed`, the server's
+/// line for it; a frame whose bytes are not the digest it names, a file the
+/// grammar refuses or an origin outside its rule is answered `not_started`
+/// as malformed, nothing of it reaching the service. A version 8 service
+/// that grants neither new line has the lay and the prompt's install
+/// answered `outside_ceiling`, and a service of version 7 leaves `move` out
+/// of the hello.
+///
+/// Perturbation (measured 2026-12-15): drop the schema's check at
+/// admin-con's intake, and the file the grammar refuses reaches the
+/// invoker, which answers `not_started` naming its own check rather than
+/// the frame's malformation. Perturbation (measured 2026-12-15): admit the
+/// prompt's install under `seed` at version 8, and the service granting
+/// sixteen is asked it and the `outside_ceiling` answer never comes.
+/// Perturbation (measured 2026-12-15): leave the prompt's outcome named as
+/// the service's `ran` names it, and the answer names `install-state`, not
+/// `seed`.
+#[tokio::test]
+async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
+    use super::frames::WireBytes;
+    let schema = super::service_transcript_tests::SCHEMA_EXAMPLE;
+    let example = crate::state_value::tests::EXAMPLE_FRAME.as_bytes();
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let mut sixteen = PROMPT_FIFTEEN.to_vec();
+    sixteen.push("check-model");
+    let mut eighteen = sixteen.clone();
+    eighteen.extend(super::admin_service::MOVE_LINES);
+    let invoker = Service::new(&eighteen, "unloaded");
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, mut reader, mut write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::MOVE.to_owned()),
+        "the hello states move"
+    );
+    let ceiling = ceiling.expect("a ceiling");
+    assert_eq!(ceiling.len(), 18, "{ceiling:?}");
+
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 100,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer_to(&mut reader, 100).await,
+        FromClient::Verb { error: None, .. }
+    ));
+    write.write_all(&landed(100)).await.unwrap();
+
+    let person = Principal::Person {
+        person_id: "pe-0123456789abcdef".into(),
+    };
+    let lay = |id: u64, sha256: String, version: u64, origin: &str, bytes: &[u8]| {
+        frame_line(&ToClient::LaySchema {
+            id,
+            principal: person.clone(),
+            sha256,
+            version,
+            origin: origin.to_owned(),
+            bytes: WireBytes::of(bytes),
+        })
+    };
+    let schema_sha = super::admin_service::sha256_hex(schema);
+    write
+        .write_all(&lay(
+            1,
+            schema_sha.clone(),
+            3,
+            "sv-0123456789abcdef",
+            schema,
+        ))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 1).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.verb, "lay-schema");
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            let answer = outcome.answer.expect("an answer");
+            assert_eq!(answer["kind"], "schema_laid");
+            assert_eq!(answer["version"], 3);
+            assert_eq!(answer["origin"], "sv-0123456789abcdef");
+            assert_eq!(answer["again"], false);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(invoker.fake.with(|s| s.lays.clone()), vec![schema.to_vec()]);
+
+    write
+        .write_all(&frame_line(&ToClient::InstallState {
+            id: 2,
+            principal: person.clone(),
+            sha256: super::admin_service::sha256_hex(example),
+            bytes: WireBytes::of(example),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 2).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.verb, "install-state");
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            assert_eq!(outcome.answer.expect("an answer")["kind"], "state_seeded");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        invoker.fake.with(|s| s.seed_lines.clone()),
+        ["install-state"]
+    );
+
+    let prompt = b"a prompt\n";
+    write
+        .write_all(&frame_line(&ToClient::InstallPrompt {
+            id: 3,
+            principal: person.clone(),
+            sha256: super::admin_service::sha256_hex(prompt),
+            bytes: WireBytes::of(prompt),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 3).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.verb, "seed");
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(invoker.fake.with(|s| s.prompts.len()), 1);
+
+    let refused = b"[[table]]\nname = 1\n";
+    for (id, frame) in [
+        (4, lay(4, "a".repeat(64), 3, "o", schema)),
+        (
+            5,
+            lay(
+                5,
+                super::admin_service::sha256_hex(refused),
+                3,
+                "o",
+                refused,
+            ),
+        ),
+        (6, lay(6, schema_sha.clone(), 3, "a\tb", schema)),
+        (7, lay(7, schema_sha.clone(), 0, "o", schema)),
+    ] {
+        write.write_all(&frame).await.unwrap();
+        match answer_to(&mut reader, id).await {
+            FromClient::Verb {
+                error: Some(fault), ..
+            } => {
+                assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+                assert!(
+                    fault.message.contains("lay_schema frame was malformed"),
+                    "{id}: {fault:?}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    write
+        .write_all(&frame_line(&ToClient::InstallState {
+            id: 8,
+            principal: person.clone(),
+            sha256: "a".repeat(64),
+            bytes: WireBytes::of(example),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 8).await {
+        FromClient::Verb {
+            error: Some(fault), ..
+        } => {
+            assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+            assert!(
+                fault.message.contains("install_state frame was malformed"),
+                "{fault:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        invoker.fake.with(|s| (s.lays.len(), s.seeds.len())),
+        (1, 1),
+        "nothing more reached the service"
+    );
+    con.stop().await;
+
+    // **A version 8 service granting neither new line**: the lay and the
+    // prompt's install are outside the ceiling, the prompt's naming the
+    // line it runs on.
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&sixteen, "unloaded");
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (mut reader, mut write) = server.admit(15).await;
+    write
+        .write_all(&lay(1, schema_sha.clone(), 3, "o", schema))
+        .await
+        .unwrap();
+    write
+        .write_all(&frame_line(&ToClient::InstallPrompt {
+            id: 2,
+            principal: person.clone(),
+            sha256: super::admin_service::sha256_hex(prompt),
+            bytes: WireBytes::of(prompt),
+        }))
+        .await
+        .unwrap();
+    for (id, names) in [(1, "lay-schema"), (2, "install-state")] {
+        match answer_to(&mut reader, id).await {
+            FromClient::Verb {
+                error: Some(fault), ..
+            } => {
+                assert_eq!(fault.kind, VerbFault::OUTSIDE_CEILING, "{fault:?}");
+                assert!(fault.message.contains(names), "{fault:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        invoker.fake.with(|s| (s.lays.len(), s.prompts.len())),
+        (0, 0)
+    );
+    con.stop().await;
+
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&sixteen, "unloaded");
+    invoker.fake.with(|s| s.speaks = 7);
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, _reader, _write) = server.admit_hello(15).await;
+    let FromClient::Hello { capabilities, .. } = hello else {
+        panic!("{hello:?}");
+    };
+    let capabilities = capabilities.unwrap_or_default();
+    assert!(
+        !capabilities.contains(&super::frames::capability::MOVE.to_owned()),
+        "a version 7 service: no move stated"
+    );
+    assert!(capabilities.contains(&super::frames::capability::SEED.to_owned()));
+    con.stop().await;
+}
+
 /// **admin-con answers a prompt frame it may not run without running it**
 /// (Spec 7.4, 8): an `install_prompt` whose bytes are not the digest it
 /// names, and a `restore_named` naming no save point of its shape, are
 /// answered `not_started` as malformed; an install, a read, a listing and
 /// a restore outside the ceiling are answered `outside_ceiling`, the read
-/// in a `prompt` frame; a `verb` frame naming `seed` or `read-prompt` is
-/// answered `not_started`. Nothing reaches the service, and the connection
-/// is kept.
+/// in a `prompt` frame, the install's at version 8 naming `seed`, the line
+/// it runs on and the ceiling; a `verb` frame naming `seed`, `read-prompt`,
+/// `lay-schema` or `install-state` is answered `not_started`. Nothing
+/// reaches the service, and the connection is kept.
 ///
 /// Perturbation (measured 2026-12-05): drop the save point's shape check at
 /// the frame, and the empty name is answered `outside_ceiling` rather than
-/// as malformed.
+/// as malformed. Perturbation (measured 2026-12-15): leave `lay-schema` out
+/// of the lines a `verb` frame may not name, and it is admitted as a plain
+/// verb.
 #[tokio::test]
 async fn admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it() {
     use super::frames::WireBytes;
@@ -6038,6 +6350,26 @@ async fn admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it() {
             VerbFault::NOT_STARTED,
             "own frame",
         ),
+        (
+            ToClient::Verb {
+                id: 9,
+                verb: "lay-schema".into(),
+                principal: Principal::Server,
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "own frame",
+        ),
+        (
+            ToClient::Verb {
+                id: 10,
+                verb: "install-state".into(),
+                principal: Principal::Server,
+            },
+            "verb",
+            VerbFault::NOT_STARTED,
+            "own frame",
+        ),
     ];
     for (n, (ask, frame, kind, says)) in asks.into_iter().enumerate() {
         write.write_all(&frame_line(&ask)).await.unwrap();
@@ -6053,13 +6385,13 @@ async fn admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it() {
     }
     write
         .write_all(&frame_line(&ToClient::Verb {
-            id: 9,
+            id: 11,
             verb: "show".into(),
             principal: Principal::Server,
         }))
         .await
         .unwrap();
-    match answer_to(&mut reader, 9).await {
+    match answer_to(&mut reader, 11).await {
         FromClient::Verb { error, .. } => assert!(error.is_none(), "the connection was kept"),
         other => panic!("{other:?}"),
     }

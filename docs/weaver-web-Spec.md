@@ -3597,6 +3597,12 @@ no Hugging Face tool is needed on the machine:
 
 ### 2.16 Claude Code beside the console
 
+**Claude Code leaves the agent page** (section 6.3, the operator's pick of 2026-12-15, act 6):
+its column there becomes the agent's chat, its settings stand under IAM, Claude Code, and what
+it proposes arrives on the agent page as a proposed row a person confirms or declines. Claude
+Code as a paired session, reaching Weaver Web only through a published contract, waits until
+that contract exists. What follows describes Claude Code as it stands until act 6 lands.
+
 **Claude Code drafts a wire and its test beside the console, and a second service runs
 that test**, on the operator's answers of 2026-11-30 to the Executor's plan of
 2026-11-29 (`docs/project/brief-2026-11-30-claude-code-on-the-console.md`). That test is
@@ -5866,7 +5872,13 @@ the paired Pair page, the board and the prompt tuple panel on Build, and the enr
 this build does not serve it on New agent and the Pair page. **A confirmed setup's
 pages are its record** (grammar item 4). Models, Adapter and Placement draw the picks,
 the context length, the turn context and the kept cards as records, with no input, no
-browse, no pick and no "no pick" mark, since a confirmed setup never changes.
+browse, no pick and no "no pick" mark, since a confirmed setup never changes. **A confirmed
+agent iterates from its agent page** (section 6.3): a change of the context length or the
+cache precision there writes a new setup record (the operator's pick of 2026-12-15), the
+confirmed one standing unchanged as the record of what the earlier iteration ran, and lands at
+the agent's next load (the Planner's reading of that pick, section 6.3). **The rail's last tab becomes Agent** with that page (section 6.3,
+act 2): Models, Adapter, Placement, Confirm, then Agent in the place of Prepare state
+and Loop.
 **Every page of the setup carries its foot** (the same notes): the previous page on the
 left, or Start on New agent, which has none, and the next page on the right where its
 condition holds. The Pair page's previous is New agent; the Models page's is its
@@ -6512,7 +6524,110 @@ the puller's queue: no frame leaves on the link, no verb is asked, and nothing i
 installed. The box's side of each held part is stated in sections 8.2 and 8.3, and what
 they leave open is section 10's.
 
-### 6.3 The loop page
+### 6.3 The agent page, the loop around its database
+
+**One agent page replaces Prepare state and the Loop page** (the operator's design session
+of 2026-12-15, his picks on the hub that day, 17:12 to 17:14 UTC, and the Planner's ruling of
+the same day on its address). The sub-tabs Prepare state and Loop become one sub-tab, Agent.
+Models, Adapter, Placement and Confirm stay as the setup's tabs before it. The page
+stands at the agent's loop address, `GET /agents/{agent}/loop`, and the Prepare state address,
+`GET /agents/{agent}/prepare`, answers 303 to it with the database open, so a link to either
+reaches it. The text from "**The loop the agent runs**" below describes the page as it stands
+today, the board; it stands until the act that replaces it lands (the planned block at the end
+of this section names each act), and that act removes the text its code replaces.
+
+**The fixed loop is the drawing.** The middle of the page is the loop, drawn as a ring around
+the agent's database. The free board, with its pieces and wires, goes. Nothing on the ring
+moves: an operator changes the agent's behaviour by changing rows in its tables. The ring
+draws twelve steps, in this order, each with the tables or the panel it reads:
+
+| Step | What it reads |
+|---|---|
+| Person | the agent's chat, the far column |
+| Gate in | risky words, read on the raw English |
+| English to STE | the model and its contexts, the adapter's context |
+| Classify the STE | the gate-input behaviour table, the vocabulary, risky words |
+| State calls | the state-output behaviour table, settings (the hop budget), results history |
+| Build the prompt | prompts, settings (the re-ranker) |
+| Model | the model and its contexts, the plain context |
+| Classify the output | the model-output behaviour table, the vocabulary |
+| Supervisory | the supervisory table |
+| STE to English | the model and its contexts, the adapter's context |
+| Check | no table; it always runs |
+| Gate out | no table |
+
+**A behaviour table** (the operator's term of 2026-12-15) is one of the "tables which match
+STE100 verbs to pre-staged autonomic actions", in his words; what columns it holds beyond the
+verb is WeaverAgent's to define. Tools are run by those actions, so the tools
+table lights the three steps where an action can fire: Classify the STE, State calls and
+Classify the output. **A table that sits on no step** (the round-trip samples, the trace
+tables) is drawn inside the database, covering no step. **WeaverAgent defines the behaviour
+tables, the vocabulary, risky words, the tools table and the settings**, and none is defined
+yet. Until each is, its step is drawn with its tables named and empty, and the column says
+that the agent defines no such table yet. Build the prompt reads the system prompt now (the
+system prompt box, below), and the three model passes read the model and its contexts now.
+
+**Selecting works both ways.** Select a step and the tables it reads open in the tables
+column. Select a table and the steps it covers are lit on the ring. "Draw every link" draws
+the whole map at once. With nothing selected the tables column shows the whole database. The
+selection is the page's query, so a selection is a link and is read with no script.
+
+**The database itself opens the schema**: the library, the versions, the rows, the import,
+staging, Seed and Install state, and Fork to a new agent, which comes later. This is what
+Prepare state and its Schema tab hold today (section 6.4), with
+the declared entries and the system prompt box beside it. **The wire file stays** (the
+operator's pick of 2026-12-15): Weaver Web still saves, installs and reads back a loop file
+(section 7.4), as an advanced pane under the database.
+
+**Where it runs** is a second view of the same loop, a switch above the drawing, and the page
+opens on the ring. It draws one column for each part of the agent: the gate, the harness, the
+model in its adapter context, the model in its plain context, state and tools. A turn goes
+down the page in time order. Each call leaves the harness and its answer comes back to it, so
+an operator sees that every classify is a read from state and where each model pass runs. The
+selection is the ring's.
+
+**The model and its contexts open from any of the three model passes**: the model, the
+adapter, the context length, the turn context and the devices, as the agent's current setup
+record holds them. **An operator may change the context length and the cache precision on a
+confirmed agent** (the operator's pick of 2026-12-15: "think of that last one as part of the
+itteration of developing an agent"), and it writes a new setup record. **A change is an
+iteration** (the Planner's reading of that pick, told to the operator on 2026-12-15 and not
+corrected): the new setup record never overwrites the earlier one, the agent's page says which
+setup record each iteration ran, and the change lands at the agent's next load, never under a
+loaded agent. The cache
+precision (8-bit or 16-bit) and two contexts are not declaration members today: their choices
+are drawn, off, each with its reason, until WeaverAgent offers them, and a check that a
+choice fits the card, worked out from measured figures, waits for them too.
+
+**The columns.** At the full width the ring has the middle; the tables column stands at its
+right by default, and the agent's chat at the far right (the operator's pick of 2026-12-15).
+Each side column folds. Each column is moved by dragging its title, or from the keyboard,
+and its place and width are kept per person. A table opens in a wide, centred view for long
+rows. **On smaller screens the drawing keeps the middle**: at about 1440 pixels the two side
+columns become rails at the edges, each opening as a drawer over the drawing that Escape
+closes, and on a phone the ring unrolls into a numbered list of the twelve steps, a step
+opening its tables under it. No inline script, as on every surface (section 2.13).
+
+**The agent's chat** is the far column: a person places a turn through the gate (section 7.1),
+reads its answer and where it went on the trace, opens the row it hit, changes it, saves,
+pushes and tries again. The chat holds only the turns the open page placed (the operator's
+pick of 2026-12-15): a turn's text is never recorded, so a reload starts it empty. Which
+behaviour-table row a turn hit, and a turn held at a step, need the trace to name them, which
+waits for WeaverAgent.
+
+**Save tables and Push are two buttons** (the operator's pick of 2026-12-15). Save tables keeps
+the changes in Weaver Web and runs the checks; the head says how many tables changed since the
+last save. Push sends them to the agent: it is the move (section 7.9), Lay schema where none is
+laid and then Install state, each under its own grant line, `lay-schema` and `install-state`
+(section 2.13), and the head says which tables the agent runs, by the time of the last install
+answered. **Push is drawn switched off** with Install
+state's reason until the operator turns Install state on.
+
+**Claude Code leaves the agent page** (the operator's pick of 2026-12-15): its column becomes
+the agent's chat, and Claude Code's settings stand under IAM, Claude Code (section 2.16). What
+it proposes arrives on the agent page as a proposed row, marked as proposed, with Confirm and
+Decline beside it, as a person's own row would be confirmed. Claude Code as a paired session,
+reaching Weaver Web only through a published contract, waits until that contract exists.
 
 **The loop the agent runs is one the operator creates in Weaver Web**, on the operator's
 words of 2026-11-25: "January runs a loop the operator created in Weaver Web. Any
@@ -9056,7 +9171,187 @@ from: weaver-web
 to: web-a-fixed-piece-or-port-is-selected-by-its-query-member
 ```
 
+**Planned by the one agent page** (the act of 2026-12-15, its Spec as act 1). The assertions
+below are the acts', each enforced, its `conforms:` header written and its section 9 row
+measured by the act and sub-act named beside it. Act 2 is the page and its ring: (a) the
+sub-tab and the two addresses, (b) the ring and its selection, (c) the chat. Act 3 is the
+columns: (a) moved and kept per person, with the wide table, (b) smaller screens. Act 4 is
+Where it runs. Act 5 is (a) Save tables, (b) Push, (c) the model's iteration. Act 6 takes
+Claude Code off the agent page: (a) the panel goes, (b) proposals as proposed rows. Act 7
+retires the board, which keeps the wire file's save, install and read back (section 7.4), and
+retires the board's assertions above with their headers. The migrations' tables stay: they
+are append-only records, their writes go, and no migration drops a row. Until an act lands,
+the assertions it retires stand for the code as it is.
+
+Their acts: `web-the-agent-tab-replaces-prepare-state-and-the-loop`, 2a;
+`web-the-prepare-address-answers-the-agents-loop-address`, 2a;
+`web-the-ring-draws-the-twelve-steps-around-the-database`, 2b;
+`web-a-step-opens-its-tables-and-a-table-lights-its-steps`, 2b;
+`web-a-table-the-agent-does-not-define-is-drawn-empty-and-said`, 2b;
+`web-the-chat-places-a-turn-and-records-no-text`, 2c;
+`web-a-columns-place-and-width-are-kept-per-person`, 3a;
+`web-a-table-opens-wide`, 3a; `web-a-smaller-screen-keeps-the-drawing-in-the-middle`, 3b;
+`web-where-it-runs-shares-the-rings-selection`, 4;
+`web-save-tables-keeps-and-checks-and-sends-nothing`, 5a;
+`web-push-is-the-move-and-waits-for-install-states-switch`, 5b;
+`web-a-model-change-is-a-new-setup-record-at-the-next-load`, 5c;
+`web-claude-code-stands-on-no-agent-page`, 6a; `web-a-proposal-is-a-proposed-row`, 6b.
+
+```graph
+node: web-the-agent-tab-replaces-prepare-state-and-the-loop
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-agent-tab-replaces-prepare-state-and-the-loop
+```
+
+```graph
+node: web-the-prepare-address-answers-the-agents-loop-address
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-prepare-address-answers-the-agents-loop-address
+```
+
+```graph
+node: web-the-ring-draws-the-twelve-steps-around-the-database
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-ring-draws-the-twelve-steps-around-the-database
+```
+
+```graph
+node: web-a-step-opens-its-tables-and-a-table-lights-its-steps
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-step-opens-its-tables-and-a-table-lights-its-steps
+```
+
+```graph
+node: web-a-table-the-agent-does-not-define-is-drawn-empty-and-said
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-table-the-agent-does-not-define-is-drawn-empty-and-said
+```
+
+```graph
+node: web-the-chat-places-a-turn-and-records-no-text
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-chat-places-a-turn-and-records-no-text
+```
+
+```graph
+node: web-a-columns-place-and-width-are-kept-per-person
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-columns-place-and-width-are-kept-per-person
+```
+
+```graph
+node: web-a-table-opens-wide
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-table-opens-wide
+```
+
+```graph
+node: web-a-smaller-screen-keeps-the-drawing-in-the-middle
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-smaller-screen-keeps-the-drawing-in-the-middle
+```
+
+```graph
+node: web-where-it-runs-shares-the-rings-selection
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-where-it-runs-shares-the-rings-selection
+```
+
+```graph
+node: web-save-tables-keeps-and-checks-and-sends-nothing
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-save-tables-keeps-and-checks-and-sends-nothing
+```
+
+```graph
+node: web-push-is-the-move-and-waits-for-install-states-switch
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-push-is-the-move-and-waits-for-install-states-switch
+```
+
+```graph
+node: web-a-model-change-is-a-new-setup-record-at-the-next-load
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-model-change-is-a-new-setup-record-at-the-next-load
+```
+
+```graph
+node: web-claude-code-stands-on-no-agent-page
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-claude-code-stands-on-no-agent-page
+```
+
+```graph
+node: web-a-proposal-is-a-proposed-row
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-proposal-is-a-proposed-row
+```
+
 ### 6.4 The Prepare state page
+
+**This page becomes the database on the agent page** (section 6.3, act 2): its panes open from
+the ring's database, and its address answers 303 to the agent's loop address. Its Claude Code
+panel goes with act 6. What follows describes the page as it stands until then.
 
 **An agent's path is pairing, then Prepare state, then the loop** (the operator's ruling of
 2026-12-10; `docs/project/brief-2026-12-10-the-prepare-state.md`). Prepare state fills the
@@ -9468,6 +9763,10 @@ to: web-a-csv-import-lands-whole-or-not-at-all
 ## 7. The seams
 
 ### 7.1 The gate
+
+**The agent page's chat places a turn here** (section 6.3, act 2): the person's turn of
+`POST /agents/{agent}/turn`, its text in the frame and in no record. The chat holds only the
+turns the open page placed.
 
 A turn crosses at the gate as any client's does. The gate does not stream,
 so a whole-turn answer is presented whole and an in-flight state is clear
@@ -11092,6 +11391,9 @@ and a link that opens it.
   So once a lay is answered Seed is refused while the switch is off (the page's reason, 403
   with no record), and in every case a Seed whose keyed entry is named as a laid table or a
   part of one is refused before any record (422).
+- **Push is the move on the agent page** (section 6.3, act 5): one button, Lay schema where
+  none is laid and then Install state, drawn switched off with Install state's reason while
+  the switch is off.
 - **At version 8 the prompt's install is judged on `install-state`'s line**: on a
   connection that stated `move` the held ask reads the ceiling for `install-state`, the line
   admin-con runs it on, and the prompt box says "The ceiling lacks install-state." where it

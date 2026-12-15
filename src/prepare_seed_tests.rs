@@ -105,7 +105,7 @@ async fn page(o: &Operated) -> String {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/prepare", o.karl),
+        &format!("/agents/{}/loop?database=open", o.karl),
         None,
         &o.bea_session,
     )

@@ -927,55 +927,52 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     )
     .await
     .unwrap();
-    // **A passed check leads on to Prepare state** (Spec 6.4): the agent's
-    // own page for ada, who holds a role on it, the setup's step for bob.
+    // **A passed check leads on to the agent's database** (Spec 6.2, 6.3):
+    // the agent page with its database open for ada, who holds a role on
+    // it, the setup's Agent step for bob.
     let (status, to, _) = redirect(ada.clone(), "check").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(to, Some(format!("/agents/{agent}/prepare")));
+    assert_eq!(to, Some(format!("/agents/{agent}/loop?database=open")));
     let (status, to, body) = redirect(bob.clone(), "check").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(to, Some(format!("/setup/{setup}/prepare")));
+    assert_eq!(to, Some(format!("/setup/{setup}/agent")));
     // The Confirm page drawn after the check passed links bob to the
-    // setup's Prepare state step and none of the agent's pages.
+    // setup's Agent step and none of the agent's pages.
     let landed = read(&app, &confirm, &bob).await;
     assert!(
         landed.contains(&format!(
-            "href=\"/setup/{setup}/prepare\">Go to the Prepare state step"
-        )) && !landed.contains(&format!("/agents/{agent}/loop\""))
+            "href=\"/setup/{setup}/agent\">Go to the Agent step"
+        )) && !landed.contains(&format!("/agents/{agent}/loop"))
             && !landed.contains(&format!("/agents/{agent}/prepare\"")),
         "{landed}"
     );
-    let step = read(&app, &format!("/setup/{setup}/prepare"), &bob).await;
+    let step = read(&app, &format!("/setup/{setup}/agent"), &bob).await;
     assert!(
         step.contains("<a class=\"step here\" href=")
-            && !step.contains(&format!("/agents/{agent}/prepare\"")),
+            && !step.contains(&format!("/agents/{agent}/loop")),
         "{step}"
     );
-    let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
-    assert!(
-        !build.contains(&format!("/agents/{agent}/loop\"")),
-        "{build}"
-    );
-    // **The rail's Prepare state and Loop steps** lead ada to the agent's
-    // pages and bob to the setup's steps, on every setup page.
+    // **The rail's Agent step** leads ada to the agent page and bob to the
+    // setup's Agent step, on every setup page, and no step is named
+    // Prepare state or Loop.
     let step = |href: String, title: &str| format!("href=\"{href}\">{title}</a>");
     for (session, at) in [
         (&ada, format!("/agents/{agent}")),
         (&bob, format!("/setup/{setup}")),
     ] {
-        let loop_at = if at.starts_with("/agents") {
+        let agent_at = if at.starts_with("/agents") {
             format!("{at}/loop")
         } else {
-            format!("{at}/build")
+            format!("{at}/agent")
         };
-        for page in ["models", "placement", "confirm", "prepare", "build"] {
+        for page in ["models", "placement", "confirm", "agent"] {
             let shown = read(&app, &format!("/setup/{setup}/{page}"), session).await;
             assert!(
-                shown.contains(&step(format!("{at}/prepare"), "Prepare state")),
+                shown.contains(&step(agent_at.clone(), "Agent")),
                 "{page}: {shown}"
             );
             assert!(
-                shown.contains(&step(loop_at.clone(), "Loop")),
+                !shown.contains(">Prepare state</a>") && !shown.contains(">Loop</a>"),
                 "{page}: {shown}"
             );
         }
@@ -1011,13 +1008,13 @@ async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     tuple_written(s, &setup).await;
 
-    let build = read(&app, &format!("/setup/{setup}/build"), &ada).await;
+    let build = read(&app, &format!("/setup/{setup}/agent"), &ada).await;
     let href = build
         .split("<a href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .find(|href| href.starts_with("/agents/") && href.ends_with("/loop"))
-        .unwrap_or_else(|| panic!("the Build page links no loop page: {build}"))
+        .unwrap_or_else(|| panic!("the Agent step links no agent page: {build}"))
         .to_owned();
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{href}: {page}");
@@ -1090,36 +1087,32 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
 
     let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(
-        models.contains(&format!("<a class=\"step\" href=\"{href}\">Loop</a>")),
+        models.contains(&format!("<a class=\"step\" href=\"{href}\">Agent</a>")),
         "{models}"
     );
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = crate::loop_tests::decoded(&page);
     assert!(
-        page.contains(&format!("<a class=\"step here\" href=\"{href}\">Loop</a>")),
+        page.contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
         "{page}"
     );
-    // **The Prepare state page carries the same rail** (Spec 6.4), Prepare
-    // state marked between Confirm and the Loop, each the agent's page.
-    let prepare = format!("/agents/{agent}/prepare");
-    let (status, _, shown) = crate::admin_tests::send_as(&app, "GET", &prepare, None, &ada).await;
+    // **The database carries the same rail** (Spec 6.3), Agent marked after
+    // Confirm, the last step.
+    let database = format!("/agents/{agent}/loop?database=open");
+    let (status, _, shown) = crate::admin_tests::send_as(&app, "GET", &database, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{shown}");
     let rail = shown
         .split("<nav class=\"rail\"")
         .nth(1)
         .and_then(|r| r.split("</nav>").next())
         .expect("the rail");
-    let (confirm_at, prepare_at, loop_at) = (
+    let (confirm_at, agent_at) = (
         rail.find(">Confirm</a>").expect("Confirm"),
-        rail.find(&format!(
-            "<a class=\"step here\" href=\"{prepare}\">Prepare state</a>"
-        ))
-        .expect("Prepare state, marked"),
-        rail.find(&format!("<a class=\"step\" href=\"{href}\">Loop</a>"))
-            .expect("the Loop"),
+        rail.find(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>"))
+            .expect("Agent, marked"),
     );
-    assert!(confirm_at < prepare_at && prepare_at < loop_at, "{rail}");
+    assert!(confirm_at < agent_at, "{rail}");
     assert!(
         page.contains(&format!(
             "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"

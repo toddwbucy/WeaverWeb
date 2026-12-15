@@ -225,7 +225,7 @@ pub(super) async fn seed_view(
     let why = carried_why.or(seed.as_ref().err().copied());
     let grants_again = crate::surfaces::grants_again::form_beside(
         id.as_str(),
-        &format!("/agents/{}/prepare", id.as_str()),
+        &crate::surfaces::prepare::database_href(id.as_str()),
         &[why],
     );
     Ok(SeedView {

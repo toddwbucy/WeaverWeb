@@ -22,10 +22,10 @@
 </table>
 {%- endif %}
 {%- if row.passed && check.superseded.is_none() %}
-{%- if let Some(href) = check.prepare_href %}
-<p><a href="{{ href }}">Go to the agent's Prepare state page</a>.</p>
+{%- if let Some(href) = check.database_href %}
+<p><a href="{{ href }}">Go to the agent's database</a>.</p>
 {%- else %}
-<p><a href="/setup/{{ check.setup_id }}/prepare">Go to the Prepare state step</a>.</p>
+<p><a href="/setup/{{ check.setup_id }}/agent">Go to the Agent step</a>.</p>
 {%- endif %}
 {%- endif %}
 {%- else if check.superseded.is_none() %}

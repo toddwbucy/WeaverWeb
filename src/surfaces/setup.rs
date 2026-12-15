@@ -1,4 +1,5 @@
 //! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
+//! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
 //! conforms: web-the-start-page-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
@@ -108,7 +109,7 @@ pub struct Seams {
 }
 
 /// The answer to a setup's identity of the wrong shape.
-const MALFORMED_SETUP: &str = "a setup's identity is st- and sixteen lowercase hex";
+pub(crate) const MALFORMED_SETUP: &str = "a setup's identity is st- and sixteen lowercase hex";
 
 /// **The appliance's setup command** (the WeaverAgent seat's script at its
 /// head of 2026-11-25, not final until the script lands in a repository):
@@ -135,28 +136,26 @@ pub(crate) const FIRST_PASSWORD: &str = "Its first password";
 /// and no tab of the setup's. **The adapter's step comes right after the model's** (the operator's
 /// words of 2026-11-27, the Planner's brief of 2026-11-28, part 4): the
 /// decoder is picked on Models, and its pick lands on Adapter, which picks
-/// an adapter from a repository or goes on with none. **Prepare state
-/// stands between Confirm and the Loop** (Spec 6.4; the operator's ruling
-/// of 2026-12-10: an agent's path is pairing, then Prepare state, then the
-/// loop).
+/// an adapter from a repository or goes on with none. **Agent is the last
+/// tab** (Spec 6.2, 6.3; the operator's design of 2026-12-15): the one agent
+/// page, its loop around its database, in the place of Prepare state and
+/// the Loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Models,
     Adapter,
     Placement,
     Confirm,
-    Prepare,
-    Build,
+    Agent,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 5] = [
         Page::Models,
         Page::Adapter,
         Page::Placement,
         Page::Confirm,
-        Page::Prepare,
-        Page::Build,
+        Page::Agent,
     ];
 
     fn slug(self) -> &'static str {
@@ -165,8 +164,7 @@ impl Page {
             Page::Adapter => "adapter",
             Page::Placement => "placement",
             Page::Confirm => "confirm",
-            Page::Prepare => "prepare",
-            Page::Build => "build",
+            Page::Agent => "agent",
         }
     }
 
@@ -176,21 +174,18 @@ impl Page {
             Page::Adapter => "Adapter",
             Page::Placement => "Placement",
             Page::Confirm => "Confirm",
-            Page::Prepare => "Prepare state",
-            Page::Build => "Loop",
+            Page::Agent => "Agent",
         }
     }
 
-    /// **The page's address for this setup.** The last two steps are the
-    /// agent's own pages (Spec 6.3, 6.4; the operator's walk notes 7 and
-    /// 8): Prepare state and the Loop tab open the agent's Prepare state
-    /// page and its loop page where Confirm stands and the box is paired
-    /// and the person reading may open them (`loop_open`), and the setup's
-    /// stub of each otherwise.
+    /// **The page's address for this setup.** The last step is the agent's
+    /// own page (Spec 6.3): the Agent tab opens the agent page, at the
+    /// agent's loop address, where Confirm stands and the box is paired
+    /// and the person reading may open it (`loop_open`), and the setup's
+    /// stub otherwise.
     fn href(self, setup: &Setup, loop_open: bool) -> String {
         let agents = match self {
-            Page::Prepare => prepare_href(setup),
-            Page::Build => loop_href(setup),
+            Page::Agent => loop_href(setup),
             _ => None,
         };
         match agents {
@@ -210,50 +205,38 @@ fn agent_href(setup: &Setup, tail: &str) -> Option<String> {
         .map(|(agent, _)| format!("/agents/{agent}/{tail}"))
 }
 
-/// **The agent's loop page**, where Confirm stands and the setup's box is
-/// paired.
+/// **The agent page**, at the agent's loop address (Spec 6.3), where
+/// Confirm stands and the setup's box is paired.
 fn loop_href(setup: &Setup) -> Option<String> {
     agent_href(setup, "loop")
 }
 
-/// **The agent's Prepare state page** (Spec 6.4), where Confirm stands and
-/// the setup's box is paired.
-fn prepare_href(setup: &Setup) -> Option<String> {
-    agent_href(setup, "prepare")
+/// **The agent page with its database open** (Spec 6.3, 6.4), where
+/// Confirm stands and the setup's box is paired: where the path goes after
+/// Confirm, the state prepared before the loop is run.
+fn database_href(setup: &Setup) -> Option<String> {
+    agent_href(setup, super::prepare::DATABASE_TAIL)
 }
 
-/// **A step of the Loop page's rail**: the setup's pages, the Loop tab the
-/// one marked.
+/// **A step of the agent page's rail**: the setup's pages, the Agent tab
+/// the one marked.
 pub(crate) struct RailStep {
     pub(crate) title: &'static str,
     pub(crate) href: String,
     pub(crate) here: bool,
 }
 
-/// **The Loop page's rail for an agent's setup** (Spec 6.3): the setup's
-/// pages in the path's order, the Loop tab marked. The Loop page answers
-/// only a person holding a role on the agent, so its own rail opens it.
-pub(crate) fn loop_rail(setup: &Setup) -> Vec<RailStep> {
-    agent_rail(setup, Page::Build)
-}
-
-/// **The Prepare state page's rail for an agent's setup** (Spec 6.4): the
-/// setup's pages in the path's order, Prepare state marked. The page
-/// answers only a person holding a role on the agent, so its own rail
-/// opens the agent's pages.
-pub(crate) fn prepare_rail(setup: &Setup) -> Vec<RailStep> {
-    agent_rail(setup, Page::Prepare)
-}
-
-/// The setup's pages from an agent's own page `here`, the agent's pages
-/// opened.
-fn agent_rail(setup: &Setup, here: Page) -> Vec<RailStep> {
+/// **The agent page's rail for an agent's setup** (Spec 6.3): the setup's
+/// pages in the path's order, Agent marked, on the loop, the database and
+/// the schema alike. The page answers only a person holding a role on the
+/// agent, so its own rail opens it.
+pub(crate) fn agent_rail(setup: &Setup) -> Vec<RailStep> {
     Page::ALL
         .iter()
         .map(|p| RailStep {
             title: p.title(),
             href: p.href(setup, true),
-            here: *p == here,
+            here: *p == Page::Agent,
         })
         .collect()
 }
@@ -273,16 +256,16 @@ async fn loop_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result
     Ok(!store.roles_on(person, &id).await?.is_empty())
 }
 
-/// **The agent's Prepare state page, for the person reading**, where they
-/// may open it ([`loop_open`]), else `None`: where a passed check leads
-/// (Spec 6.2, 6.4), the next page on the path after Confirm.
-async fn prepare_href_for(
+/// **The agent page with its database open, for the person reading**,
+/// where they may open it ([`loop_open`]), else `None`: where a passed
+/// check leads (Spec 6.2, 6.3), the next page on the path after Confirm.
+async fn database_href_for(
     store: &Store,
     person: &str,
     setup: &Setup,
 ) -> anyhow::Result<Option<String>> {
     Ok(if loop_open(store, person, setup).await? {
-        prepare_href(setup)
+        database_href(setup)
     } else {
         None
     })
@@ -352,12 +335,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
     // The pages drawn here alone. The rest are their child modules'.
     router = router
         .route(
-            &format!("/setup/{{setup}}/{}", Page::Prepare.slug()),
-            read!(Page::Prepare),
+            &format!("/setup/{{setup}}/{}", Page::Agent.slug()),
+            read!(Page::Agent),
+        )
+        // **The two steps Agent replaced** (Spec 6.3) answer 303 to it, so
+        // a link to either reaches it.
+        .route(
+            "/setup/{setup}/prepare",
+            get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
         )
         .route(
-            &format!("/setup/{{setup}}/{}", Page::Build.slug()),
-            read!(Page::Build),
+            "/setup/{setup}/build",
+            get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
         );
     router
         .route("/setup/{setup}/directories", get(directories_moved))
@@ -401,8 +390,8 @@ struct Next {
 /// The frame of `here`. **Confirm's way forward is Confirm itself**, so
 /// the confirm page offers the next page only once the setup is confirmed
 /// (Spec 6.2). `loop_open` says whether the person reading may open the
-/// agent's loop page ([`loop_open`]), so the Loop step leads there or to
-/// the build page.
+/// agent page ([`loop_open`]), so the Agent step leads there or to the
+/// setup's Agent step.
 fn frame(setup: &Setup, here: Page, loop_open: bool) -> Frame {
     let at = Page::ALL.iter().position(|p| *p == here).unwrap_or(0);
     let next = Page::ALL
@@ -1040,32 +1029,37 @@ async fn directories_moved(Path(setup): Path<String>) -> Response {
         .into_response()
 }
 
-#[derive(Template)]
-#[template(path = "setup_build.html")]
-struct BuildPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
-    frame: Frame,
-    /// **The agent's loop page** (Spec 6.2, 6.3), where Confirm stands and
-    /// the setup's box is paired: the register row the pairing wrote.
-    loop_href: Option<String>,
+/// **A step Agent replaced, read** (Spec 6.3): 303 to the setup's Agent
+/// step where the setup's identity has its shape, refused 400 in the
+/// setup pages' words otherwise, reading nothing: the step it leads to
+/// checks the admin and the setup.
+fn agent_step_moved(setup: &str) -> Response {
+    if !is_setup_id(setup) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(
+            header::LOCATION,
+            format!("/setup/{setup}/{}", Page::Agent.slug()),
+        )],
+    )
+        .into_response()
 }
 
-/// **The setup's Prepare state step** (Spec 6.4): where the agent's state
-/// is prepared, and a link to its own page where the person may open it.
+/// **The setup's Agent step** (Spec 6.2, 6.3): what lays the agent, and a
+/// link to the agent page where the person may open it.
 #[derive(Template)]
-#[template(path = "setup_prepare.html")]
-struct PreparePage {
+#[template(path = "setup_agent.html")]
+struct AgentPage {
     here: &'static str,
     who: String,
     admin: bool,
     chrome: super::Chrome,
     frame: Frame,
-    /// **The agent's Prepare state page**, where Confirm stands, the
-    /// setup's box is paired and the person holds a role on the agent.
-    prepare_href: Option<String>,
+    /// **The agent page**, where Confirm stands, the setup's box is paired
+    /// and the person holds a role on the agent.
+    loop_href: Option<String>,
 }
 
 /// **One page of a setup**, drawn from the store and the config alone.
@@ -1091,22 +1085,13 @@ async fn page(
     let frame = frame(&setup, at, loop_open);
     let who = session.name.clone();
     let rendered = match at {
-        Page::Build => BuildPage {
+        Page::Agent => AgentPage {
             here: "declarations",
             who,
             admin: true,
             chrome,
             frame,
             loop_href: loop_open.then(|| loop_href(&setup)).flatten(),
-        }
-        .render(),
-        Page::Prepare => PreparePage {
-            here: "declarations",
-            who,
-            admin: true,
-            chrome,
-            frame,
-            prepare_href: loop_open.then(|| prepare_href(&setup)).flatten(),
         }
         .render(),
         // Each is its child module's, never routed here.

@@ -100,10 +100,14 @@ pub fn back_of(agent: &str, back: Option<&str>) -> String {
     let Some(back) = back else {
         return page;
     };
+    // **The Prepare state address** stays one, a form drawn before the
+    // agent page took its place going back there and answered 303 on
+    // (Spec 6.3).
     let own = [
         page.clone(),
         format!("{page}/run"),
         format!("{page}/prepare"),
+        crate::surfaces::prepare::database_href(agent),
     ];
     if own.iter().any(|p| p == back) {
         return back.to_owned();

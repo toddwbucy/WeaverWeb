@@ -150,7 +150,7 @@ async fn what_this_version_does_not_offer_is_one_note_below_the_panes() {
             "pair",
             vec!["<li>An agent on a host rather than an appliance."],
         ),
-        ("build", vec!["<li>The board and the prompt tuple panel, "]),
+        ("agent", vec!["<li>The board and the prompt tuple panel, "]),
         ("adapter", vec![]),
         ("confirm", vec![]),
     ] {
@@ -237,7 +237,7 @@ async fn a_confirmed_setups_pages_are_its_record() {
         format!("/setup/{setup}/adapter"),
         format!("/setup/{setup}/placement"),
         format!("/setup/{setup}/confirm"),
-        format!("/setup/{setup}/build"),
+        format!("/setup/{setup}/agent"),
         format!("/pair/{setup}"),
     ] {
         let page = read(&rig.app, &uri, &ada).await;

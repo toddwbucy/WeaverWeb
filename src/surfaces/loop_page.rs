@@ -1,4 +1,5 @@
 //! conforms: web-the-wire-file-is-empty-with-no-loop-saved
+//! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //! conforms: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
 //! conforms: web-a-wire-file-is-refused-past-its-bound-empty-with-a-nul-or-not-utf8
 //! conforms: web-only-an-operator-holder-saves-a-loop
@@ -255,6 +256,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       RawQuery(query): RawQuery| {
                     let seams = seams.clone();
                     async move {
+                        // **The database open** (Spec 6.3): what the
+                        // Prepare state page drew, on the agent page.
+                        if super::prepare::database_open(query.as_deref()) {
+                            return super::prepare::database(
+                                store,
+                                &seams,
+                                headers,
+                                agent,
+                                query.as_deref(),
+                            )
+                            .await;
+                        }
                         super::loop_grid::page(store, &seams, headers, agent, query).await
                     }
                 },

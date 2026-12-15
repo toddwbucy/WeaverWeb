@@ -5645,7 +5645,7 @@ installed, validated or seeded.
 
 ### 6.2 The setup pages
 
-**Declare's path is New agent, the setup pages and the build page**, opened from the
+**Declare's path is New agent, the setup pages and the Agent step**, opened from the
 Agents list (section 2.8),
 on the operator's rulings of 2026-11-16 (setup pages) and items 1 to 20 of their
 addendum, and on the operator's rulings of 2026-11-23. The decisions this section takes
@@ -5730,7 +5730,7 @@ moves.
 **The pages are an admin's**, the server-wide admin grant: a setup comes before the register row its pairing writes, so no agent row
 exists for a per-agent role. The agent's own pages answer a grant on the agent alone
 (section 2.13), so **Confirm grants the person who confirmed `operator` on the paired
-agent** (below), and the Build page's link to the loop page opens for them. Every route stands under section 2.13's session gate and
+agent** (below), and the Agent step's link to the agent page opens for them. Every route stands under section 2.13's session gate and
 `Origin` check, a session whose person holds no live admin grant is refused at every
 route, and every write is an admin write in section 2.13's one order, audited with the
 admin as principal by `session`. Reads are not audited.
@@ -5755,7 +5755,10 @@ admin as principal by `session`. Reads are not audited.
 - `GET /setup`: leads to the Agents list (section 2.8), which opens each agent's
   declaration
 - `GET /setup/{su}/{page}`, where `{page}` is `models`, `adapter`, `placement`,
-  `confirm` or `build`
+  `confirm` or `agent`
+- `GET /setup/{su}/prepare` and `GET /setup/{su}/build`, the two steps Agent replaced:
+  303 to `/setup/{su}/agent`, reading nothing, a setup identity of another shape refused
+  400 (section 6.3)
 - `GET /setup/{su}/directories`: leads to the Pair page (303), reading nothing
 - `POST /setup/{su}/models`: a pick, an adapter's carrying its scale
 - `POST /setup/{su}/models/drop`: the adapter's pick dropped
@@ -5868,7 +5871,7 @@ once, above the title. No pane's title and no rail's tab carries one. **No pane 
 unbuilt.** What the version does not offer stands in the page's one "Not in this
 version" note below its panes (grammar item 3): the roster beyond one decoder and one
 adapter on Models, another shard order and the fit on Placement, an agent on a host on
-the paired Pair page, the board and the prompt tuple panel on Build, and the enrollment where
+the paired Pair page, the board and the prompt tuple panel on the Agent step, and the enrollment where
 this build does not serve it on New agent and the Pair page. **A confirmed setup's
 pages are its record** (grammar item 4). Models, Adapter and Placement draw the picks,
 the context length, the turn context and the kept cards as records, with no input, no
@@ -5876,9 +5879,8 @@ browse, no pick and no "no pick" mark, since a confirmed setup never changes. **
 agent iterates from its agent page** (section 6.3): a change of the context length or the
 cache precision there writes a new setup record (the operator's pick of 2026-12-15), the
 confirmed one standing unchanged as the record of what the earlier iteration ran, and lands at
-the agent's next load (the Planner's reading of that pick, section 6.3). **The rail's last tab becomes Agent** with that page (section 6.3,
-act 2): Models, Adapter, Placement, Confirm, then Agent in the place of Prepare state
-and Loop.
+the agent's next load (the Planner's reading of that pick, section 6.3). **The rail's last tab is Agent** (section 6.3, act 2a, 2026-12-15):
+Models, Adapter, Placement, Confirm, then Agent in the place of Prepare state and Loop.
 **Every page of the setup carries its foot** (the same notes): the previous page on the
 left, or Start on New agent, which has none, and the next page on the right where its
 condition holds. The Pair page's previous is New agent; the Models page's is its
@@ -5927,7 +5929,7 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 | Adapter | the step right after Models, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to Placement; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
 | Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
 | Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row; once asked, the transfer's file rows with each file's bar and result | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted, and writes the tuple only once the transfer puts every file on the models disk (section 8.3) |
-| Build | one pane, marked unbuilt, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5), and, where Confirm stands and the setup is paired, linking the agent's loop page (section 6.3) for a person holding a role on the agent | the board and the prompt tuple panel, held by the rulings |
+| Agent | one pane, `ok` where the person may open the agent page and Blocked otherwise, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5), and, where Confirm stands and the setup is paired, linking the agent page (section 6.3) for a person holding a role on the agent | the board and the prompt tuple panel, held by the rulings |
 
 **In the Pair page's visible text the server is "Weaver Web", and "console" is the
 appliance's alone** (the Planner's ruling of 2026-11-24 on the review): the appliance's
@@ -6312,7 +6314,7 @@ cards, and the box's members read from the report, every drive
 mounted, whatever its size. Until then Confirm holds and
 says which members it waits on, naming the report, the drive or the ordinal. A post to
 Confirm with a member unread is refused, writing nothing. Confirm then goes to the
-agent's Loop page (section 6.3).
+agent page (section 6.3).
 
 **The precision is declared at Confirm** (the operator's rulings of 2026-12-10 on the
 Planner's brief of that day, Q3 and Q4; WeaverAgent #750, `weaver-types-Spec`'s serving
@@ -6340,7 +6342,7 @@ declared and that a new setup confirms the agent with its precision.
 check of section 7.6). The check reads the agent's declaration on the box, which the box
 lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once the setup
 is confirmed, Confirm's pane draws the Check the model step in its own place, so no
-separate link is clicked to reach it, and the step leads to the Loop page:
+separate link is clicked to reach it, and the step leads to the agent page:
 
 1. **One post asks the check** as the person's own `check-model` verb, through the held ask a
    person's verb takes (section 2.13): admitted, the session and the grants checked under
@@ -6367,8 +6369,8 @@ separate link is clicked to reach it, and the step leads to the Loop page:
    keyed by the ask's first record so a landed row is never written twice; the step draws
    the check running meanwhile.
 4. **On `model_checked` at exit 0** the pane names the file type and the files read and
-   leads to the next page on the path, the agent's Prepare state page (section 6.4), for a
-   person holding a role on it, and to the setup's Prepare state step for one holding
+   leads to the next page on the path, the agent page with its database open (section
+   6.3), for a person holding a role on it, and to the setup's Agent step for one holding
    none, whom the agent's page answers 404. **On `model_mismatch`** it shows the check that failed
    (the file type or the base's SHA-256), the declared value, the found value and the
    path, the found value as the contract's section 8.13 writes it (at #757, commit
@@ -6452,9 +6454,9 @@ button back; once it ended, the button reads "Confirm again". Once the setup is
 confirmed the fragment draws Check the model in the same pane (above), and once the check
 answers `model_checked` it leads straight to the next page on the path (the operator's
 second walk of 2026-12-03: "we just didnt go strait to the loop page, I had to click a
-sperate link"), which since the operator's ruling of 2026-12-10 is the agent's Prepare
-state page (section 6.4), for a person holding a role on the agent, as the confirming
-admin does by Confirm's grant; it leads to the setup's Prepare state step where no agent
+sperate link"), which since the operator's design of 2026-12-15 is the agent page with its
+database open (section 6.3), for a person holding a role on the agent, as the confirming
+admin does by Confirm's grant; it leads to the setup's Agent step where no agent
 is paired or where the person holds no role on it, since the agent's pages answer such a
 person as an unknown agent (404), and that step then links none of them. A `done` transfer of a setup still
 open is re-fetched 30 seconds more for the tuple's write, and the pane then says to
@@ -6532,7 +6534,13 @@ the same day on its address). The sub-tabs Prepare state and Loop become one sub
 Models, Adapter, Placement and Confirm stay as the setup's tabs before it. The page
 stands at the agent's loop address, `GET /agents/{agent}/loop`, and the Prepare state address,
 `GET /agents/{agent}/prepare`, answers 303 to it with the database open, so a link to either
-reaches it. The text from "**The loop the agent runs**" below describes the page as it stands
+reaches it. **Act 2a landed on 2026-12-15**: the Agent tab, the 303 (an entry's identity in its
+query carried, a member of another shape dropped, reading nothing, an agent's identity of
+another shape refused 400), and the database at `/agents/{agent}/loop?database=open`, which
+draws what the Prepare state page drew; the Schema tab keeps its addresses under
+`/agents/{agent}/prepare/schema`. Until the ring lands (2b) the middle of the loop is the
+board, and the rail carries the agent page's two views beside the setup's tabs, the loop and
+the database, the one shown marked. The text from "**The loop the agent runs**" below describes the page as it stands
 today, the board; it stands until the act that replaces it lands (the planned block at the end
 of this section names each act), and that act removes the text its code replaces.
 
@@ -9181,7 +9189,8 @@ Claude Code off the agent page: (a) the panel goes, (b) proposals as proposed ro
 retires the board, which keeps the wire file's save, install and read back (section 7.4), and
 retires the board's assertions above with their headers. The migrations' tables stay: they
 are append-only records, their writes go, and no migration drops a row. Until an act lands,
-the assertions it retires stand for the code as it is.
+the assertions it retires stand for the code as it is. **2a landed on 2026-12-15** and
+enforces its two assertions; it retired none.
 
 Their acts: `web-the-agent-tab-replaces-prepare-state-and-the-loop`, 2a;
 `web-the-prepare-address-answers-the-agents-loop-address`, 2a;
@@ -9349,9 +9358,11 @@ to: web-a-proposal-is-a-proposed-row
 
 ### 6.4 The Prepare state page
 
-**This page becomes the database on the agent page** (section 6.3, act 2): its panes open from
-the ring's database, and its address answers 303 to the agent's loop address. Its Claude Code
-panel goes with act 6. What follows describes the page as it stands until then.
+**This page is the database on the agent page** (section 6.3, act 2a, 2026-12-15): it is drawn
+at `/agents/{agent}/loop?database=open`, titled The database, under the Agent tab, and its
+old address answers 303 there; its panes open from the ring's database once the ring lands
+(2b), and its Claude Code panel goes with act 6. What follows describes its panes and writes,
+which stand, under the page's old name where the text was written before 2a.
 
 **An agent's path is pairing, then Prepare state, then the loop** (the operator's ruling of
 2026-12-10; `docs/project/brief-2026-12-10-the-prepare-state.md`). Prepare state fills the
@@ -9360,8 +9371,8 @@ entries the agent's loop reads, fills each with a value, and seeds the system pr
 every entry in one act while the agent is unloaded. The loop then reads an entry with its
 normal `read`.
 
-**The page** (`GET /agents/{agent}/prepare`) stands after the setup and before the Loop
-page; the setup rail gains Prepare state between Confirm and the Loop. It carries three
+**The page** (`GET /agents/{agent}/loop?database=open` since act 2a, its old address
+`GET /agents/{agent}/prepare` answering 303 there) stands under the Agent tab. It carries three
 panes: the system prompt box, moved whole from the Loop page with its routes under
 `/agents/{agent}/prepare/...` (the Loop page keeps one linked line); the declared entries,
 each in its own box; and Seed. Every write is a plain form that also posts through htmx into
@@ -14588,6 +14599,8 @@ a local address, through the same seam that sets the API's base.
 | a reload asks `load` only after `unload` exits 0 (section 6.3) | perturbation in `src/loop_tests.rs`, `a_reload_asks_load_only_after_unload_exits_0`, against the real listener and a fake admin-con at the frame level: ask `load` after any answer, and an `unload` refused is followed by a `load` frame; say a step's refusal by its kind alone, and the refused `load` names no member (measured 2026-12-01) |
 | only a person holding `operator` on the agent reloads, whatever verbs another role carries, each refusal one record before any frame (section 6.3) | perturbation in `src/loop_tests.rs`, `only_an_operator_holder_reloads`: drop the handler's `operator` check, and the observer's reload sends an `unload` frame |
 | a reload left half done draws the unload that ran at the refusal's status and raises one alert, the door's or its own (sections 2.14, 6.3) | perturbations in `src/loop_tests.rs`: `a_refused_load_draws_the_unload_that_ran`, answer a 500 with nothing drawn, and the page is the plain fault; raise the reload's alert whether or not the door raised one, and a second alert stands; `a_reload_left_half_done_raises_an_alert`, raise nothing from the reload, and no alert stands |
+| the Agent tab replaces Prepare state and the Loop: the setup's rail is Models, Adapter, Placement, Confirm, Agent, Agent opening the agent page, and the two old steps answer 303 to the Agent step (sections 6.2, 6.3) | perturbations in `src/setup_tests.rs`, `the_agent_tab_replaces_prepare_state_and_the_loop`: answer the old steps 200 in the place of 303, and their status is 200; name the Agent tab Loop, and no step named Agent is marked |
+| the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the board is drawn in the database's place |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

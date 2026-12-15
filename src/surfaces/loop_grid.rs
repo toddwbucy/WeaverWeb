@@ -107,7 +107,7 @@ use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
 use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, when};
-use crate::surfaces::setup::{RailStep, loop_rail};
+use crate::surfaces::setup::{RailStep, agent_rail};
 use crate::surfaces::step_contracts::{self, CodeAgainst, Laid, StepCard, WireCard};
 
 /// Why Run end to end is drawn disabled.
@@ -1681,7 +1681,7 @@ pub(crate) async fn page(
         name: row.name.clone(),
         label: format!("{}/{}", row.r#box, row.name),
         roles: roles.join(", "),
-        steps: setup.as_ref().map(loop_rail).unwrap_or_default(),
+        steps: setup.as_ref().map(agent_rail).unwrap_or_default(),
         mark,
         mark_class,
         planes,

@@ -1105,9 +1105,9 @@ struct CheckView {
     /// Why the form is not offered, where it is not: the admin link down,
     /// or a service that takes no check.
     held: Option<String>,
-    /// The agent's Prepare state page, the next on the path (Spec 6.4),
-    /// where the check passed and the person holds a role there.
-    prepare_href: Option<String>,
+    /// The agent page with its database open, the next on the path (Spec
+    /// 6.3), where the check passed and the person holds a role there.
+    database_href: Option<String>,
     /// The agent's latest confirmed setup, where it is not this one: the
     /// box holds that setup's declaration and the load's gate reads its
     /// tuple, so this pane offers no check and warns of no hold
@@ -1260,8 +1260,8 @@ async fn check_view(
         None => None,
     };
     let passed = latest.as_ref().is_some_and(|c| c.passed());
-    let prepare_href = if passed {
-        super::prepare_href_for(store, person, setup).await?
+    let database_href = if passed {
+        super::database_href_for(store, person, setup).await?
     } else {
         None
     };
@@ -1271,7 +1271,7 @@ async fn check_view(
         latest: latest.as_ref().map(CheckRow::of),
         passed,
         held,
-        prepare_href,
+        database_href,
         superseded,
         grants_again,
     })
@@ -1490,18 +1490,18 @@ async fn check_fragment(
         Ok(check) => check,
         Err(e) => return fault(e),
     };
-    // **A check passed leads on** (Spec 6.2, 6.4): to the next page on the
-    // path, the agent's Prepare state page for a person holding a role on
-    // it, else to the setup's Prepare state step, since the agent's page
+    // **A check passed leads on** (Spec 6.2, 6.3): to the next page on the
+    // path, the agent page with its database open for a person holding a
+    // role on it, else to the setup's Agent step, since the agent's page
     // answers such a person 404 (CodeRabbit on #400). **A
     // superseded setup leads nowhere** though its own check passed: its
     // pane names the later setup's Confirm page, whose check the gate
     // reads (CodeRabbit on #400).
     if check.running.is_none() && check.passed && check.superseded.is_none() {
         let next = check
-            .prepare_href
+            .database_href
             .clone()
-            .unwrap_or_else(|| format!("/setup/{setup_id}/prepare"));
+            .unwrap_or_else(|| format!("/setup/{setup_id}/agent"));
         return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
     }
     let status = if check.running.is_some() {

@@ -339,13 +339,13 @@ async fn the_pair_page_draws_the_network_and_what_a_blank_appliance_lacks() {
 /// Perturbation: the old sentence put back, "The box lays the agent from
 /// the deployment tuple once Confirm stands." (measured 2026-11-26).
 #[tokio::test]
-async fn the_build_page_says_the_account_is_laid_at_the_pairing() {
+async fn the_agent_step_says_the_account_is_laid_at_the_pairing() {
     let reported = Arc::new(Reported::default());
     let Some((rig, _fake, _, _cache)) = rig_boxed(false, reported.clone()).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let build = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
+    let build = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
     assert!(
         build.contains("<p class=\"lede\">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands."),
         "{build}"
@@ -356,13 +356,13 @@ async fn the_build_page_says_the_account_is_laid_at_the_pairing() {
     );
 }
 
-/// **Build links the agent's loop page where Confirm stands and the box
+/// **The Agent step links the agent page where Confirm stands and the box
 /// is paired** (Spec 6.2, 6.3), and not before Confirm, and only for a
 /// person holding a role on the agent, as Confirm's grant gives the
 /// confirming admin; the setup here is confirmed by hand, so the grant is
 /// written by hand too.
 #[tokio::test]
-async fn the_build_page_links_the_loop_page_once_confirmed() {
+async fn the_agent_step_links_the_agent_page_once_confirmed() {
     let reported = Arc::new(Reported::default());
     let Some((rig, _fake, _, _cache)) = rig_boxed(false, reported.clone()).await else {
         return;
@@ -373,15 +373,15 @@ async fn the_build_page_links_the_loop_page_once_confirmed() {
         .fetch_one(&rig.store().pool)
         .await
         .unwrap();
-    let link = format!("<a href=\"/agents/{agent}/loop\">its loop page</a>");
-    let open = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
+    let link = format!("<a href=\"/agents/{agent}/loop\">its agent page</a>");
+    let open = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
     assert!(!open.contains(&link), "not before Confirm: {open}");
     sqlx::query("UPDATE agent_setup SET state = 'confirmed' WHERE setup_id = $1")
         .bind(&setup)
         .execute(&rig.store().pool)
         .await
         .unwrap();
-    let confirmed = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
+    let confirmed = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
     assert!(
         !confirmed.contains(&link),
         "not without a role: {confirmed}"
@@ -393,7 +393,7 @@ async fn the_build_page_links_the_loop_page_once_confirmed() {
     let granted =
         crate::host::grant_add(rig.store(), &person, "operator", Some(&agent), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let granted = read(&rig.app, &format!("/setup/{setup}/build"), &ada).await;
+    let granted = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
     assert!(granted.contains(&link), "{granted}");
 }
 

@@ -2663,10 +2663,10 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let ready = read(confirm.clone()).await;
     assert!(ready.contains(&action), "{ready}");
     assert!(ready.contains("card-b, 0000:07:00.0, 23.99 GiB"), "{ready}");
-    // The Build page says what lays the agent, and then that Confirm
+    // The Agent step says what lays the agent, and then that Confirm
     // stands; what it does not offer stands in its one note (the
     // operator's walk of 2026-11-19 and design of 2026-11-29).
-    let build = format!("/setup/{setup}/build");
+    let build = format!("/setup/{setup}/agent");
     let waiting = read(build.clone()).await;
     assert!(
         waiting.contains("from the deployment tuple once Confirm stands.</p>")

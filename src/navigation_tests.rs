@@ -534,7 +534,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         &format!("/setup/{setup}/adapter"),
         &format!("/setup/{setup}/placement"),
         &format!("/setup/{setup}/confirm"),
-        &format!("/setup/{setup}/build"),
+        &format!("/setup/{setup}/agent"),
     ] {
         pages.push((uri.to_owned(), page(&rig.app, uri, &ada).await));
     }

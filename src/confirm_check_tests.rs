@@ -349,7 +349,7 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_prepare_state(
     }
     let redirect = redirect.expect("the fragment leads on once the check passed");
     assert!(
-        redirect.starts_with("/agents/ag-") && redirect.ends_with("/prepare"),
+        redirect.starts_with("/agents/ag-") && redirect.ends_with("/loop?database=open"),
         "{redirect}"
     );
     let passed = read(&rig.app, &confirm, &ada).await;

@@ -274,9 +274,10 @@ impl Invoker for Service {
         agent: &str,
         sha256: &str,
         bytes: &[u8],
+        moves: bool,
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
-        Invoker::install_prompt(&self.invoker, agent, sha256, bytes, principal).await
+        Invoker::install_prompt(&self.invoker, agent, sha256, bytes, moves, principal).await
     }
 
     async fn read_prompt(
@@ -5994,6 +5995,11 @@ async fn admin_con_carries_the_states_seed_at_version_6() {
 /// Perturbation (measured 2026-12-15): leave the prompt's outcome named as
 /// the service's `ran` names it, and the answer names `install-state`, not
 /// `seed`.
+///
+/// Perturbation (measured 2026-12-15): admit the prompt's install as if
+/// every hello stated `move`, and a hello at 7 lets the upgraded service
+/// run it on `install-state`. Perturbation (measured 2026-12-15): let a
+/// hello below 8 take the version 8 refusal, and its words name version 8.
 #[tokio::test]
 async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
     use super::frames::WireBytes;
@@ -6225,11 +6231,17 @@ async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
     );
     con.stop().await;
 
+    // **A hello at 7, then the service upgraded to 8**: the hello's ceiling
+    // judged `seed` alone, so a prompt's install on a connection the
+    // restarted service opens at 8, where it would run on `install-state`,
+    // is refused before a byte is written, though the service grants it.
     let server = FakeServer::start().await;
-    let invoker = Service::new(&sixteen, "unloaded");
+    let mut granted = sixteen.clone();
+    granted.push("install-state");
+    let invoker = Service::new(&granted, "unloaded");
     invoker.fake.with(|s| s.speaks = 7);
     let con = Running::start(prompt_config(&server, &trace), invoker.clone());
-    let (hello, _reader, _write) = server.admit_hello(15).await;
+    let (hello, mut reader, mut write) = server.admit_hello(15).await;
     let FromClient::Hello { capabilities, .. } = hello else {
         panic!("{hello:?}");
     };
@@ -6239,6 +6251,74 @@ async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
         "a version 7 service: no move stated"
     );
     assert!(capabilities.contains(&super::frames::capability::SEED.to_owned()));
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 100,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer_to(&mut reader, 100).await,
+        FromClient::Verb { error: None, .. }
+    ));
+    write.write_all(&landed(100)).await.unwrap();
+    // A new `instance` alone, the service's start, so the trace's relay,
+    // which the fake's restart would also close, stays open.
+    invoker.fake.with(|s| {
+        s.speaks = 8;
+        s.instance = "fedcba9876543210".into();
+    });
+    let prompt = b"a prompt\n".to_vec();
+    write
+        .write_all(&frame_line(&ToClient::InstallPrompt {
+            id: 1,
+            principal: Principal::Server,
+            sha256: super::admin_service::sha256_hex(&prompt),
+            bytes: WireBytes::of(&prompt),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 1).await {
+        FromClient::Verb { error, .. } => {
+            let fault = error.expect("refused");
+            assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+            assert!(fault.message.contains("next hello"), "{fault:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        invoker.fake.with(|s| s.prompts.is_empty()),
+        "nothing of the prompt ran"
+    );
+    con.stop().await;
+
+    // **Below 8 the prompt's line is `seed`**, judged by `admit` in its own
+    // words, which name no version 8.
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&["show"], "unloaded");
+    invoker.fake.with(|s| s.speaks = 7);
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (mut reader, mut write) = server.admit(15).await;
+    write
+        .write_all(&frame_line(&ToClient::InstallPrompt {
+            id: 1,
+            principal: Principal::Server,
+            sha256: super::admin_service::sha256_hex(&prompt),
+            bytes: WireBytes::of(&prompt),
+        }))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 1).await {
+        FromClient::Verb { error, .. } => {
+            let fault = error.expect("refused");
+            assert_eq!(fault.kind, VerbFault::OUTSIDE_CEILING, "{fault:?}");
+            assert!(fault.message.contains("seed"), "{fault:?}");
+            assert!(!fault.message.contains("version 8"), "{fault:?}");
+        }
+        other => panic!("{other:?}"),
+    }
     con.stop().await;
 }
 

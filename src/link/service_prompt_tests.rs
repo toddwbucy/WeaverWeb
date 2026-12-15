@@ -76,9 +76,12 @@ fn text(text: &str) -> (Vec<u8>, String) {
 }
 
 async fn seed(invoker: &ServiceInvoker, sha: &str, bytes: &[u8]) -> Result<VerbOutcome, VerbFault> {
-    tokio::time::timeout(SOON, invoker.install_prompt(AGENT, sha, bytes, &person()))
-        .await
-        .expect("the install was answered in time")
+    tokio::time::timeout(
+        SOON,
+        invoker.install_prompt(AGENT, sha, bytes, false, &person()),
+    )
+    .await
+    .expect("the install was answered in time")
 }
 
 async fn read(invoker: &ServiceInvoker) -> Result<PromptRead, VerbFault> {

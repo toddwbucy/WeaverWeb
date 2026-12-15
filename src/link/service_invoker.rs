@@ -45,15 +45,17 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 7, and the fall back below it** (Spec 7.2, 7.8, 8.2): every
-//! control connection opens at version 7. A service that speaks an earlier
-//! one alone refuses `version_unknown` naming the versions it speaks;
-//! admin-con then opens at the highest of them below 7, and keeps opening at
-//! it for as long as the service holds the same `instance`, the start it
-//! opened under. A connection whose `instance` is another is a restarted
-//! service, which may speak 7, so the next opening asks 7 again. At 7 a
-//! final line carries the run's time, which below 7 none does. At 7, 6 and 5
-//! the grants name sixteen lines, the fifteen and `check-model`; at 4 the fifteen, the
+//! **Version 8, and the fall back below it** (Spec 7.2, 7.8, 7.9, 8.2):
+//! every control connection opens at version 8. A service that speaks an
+//! earlier one alone refuses `version_unknown` naming the versions it
+//! speaks; admin-con then opens at the highest of them below 8, and keeps
+//! opening at it for as long as the service holds the same `instance`, the
+//! start it opened under. A connection whose `instance` is another is a
+//! restarted service, which may speak 8, so the next opening asks 8 again.
+//! From 7 a final line carries the run's time, which below 7 none does. At
+//! 8 the grants name eighteen lines, the sixteen, `lay-schema` and
+//! `install-state`, and a prompt's install runs on `install-state`; at 7, 6
+//! and 5 the sixteen, the fifteen and `check-model`; at 4 the fifteen, the
 //! twelve and `seed`, `read-prompt` and `list-save-points`; at 3 the twelve, the ten and `gate-request` and
 //! `gate-adopt`; at 2 the ten, the eight and `install-loop` and `read-loop`;
 //! at 1 the eight. **An ask a connection's version does not carry is never
@@ -92,7 +94,7 @@
 //! `ModelUnread`, which the server reads (admin-con parses no refusal class
 //! of admin's).
 
-use crate::link::admin_con::Invoker;
+use crate::link::admin_con::{INSTALL_STATE, Invoker};
 use crate::link::admin_service::{
     self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND,
     GATE_VERSION, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, MOVE_VERSION, Opened,
@@ -312,6 +314,9 @@ enum Sent<'a> {
     InstallPrompt {
         sha256: &'a str,
         bytes: &'a [u8],
+        /// Whether the hello stated `move`, its ceiling judging
+        /// `install-state`.
+        moves: bool,
         principal: &'a Principal,
     },
     SavePoints(&'a Principal),
@@ -646,6 +651,19 @@ impl ServiceInvoker {
             Sent::InstallPrompt { .. } => Some(admin_service::prompt_line(conn.version)),
             _ => None,
         };
+        // **A line the hello's ceiling did not judge is never run**: a hello
+        // of a service below 8 declared no `install-state`, so a prompt's
+        // install on a connection the upgraded service opens at 8 is refused
+        // here, before a byte is written, until admin-con's next hello judges
+        // the line.
+        if let Sent::InstallPrompt { moves: false, .. } = &sent
+            && line == Some(INSTALL_STATE)
+        {
+            return Ok(Err(not_started(format!(
+                "the service now opens at version {}, where the prompt's install runs on {INSTALL_STATE}, a line the ceiling admin-con declared at its hello does not carry; seed did not run, and the line is judged at admin-con's next hello",
+                conn.version
+            ))));
+        }
         let verb: &str = line.unwrap_or(verb);
         // **The baseline**, on the verb's own connection, before its ask:
         // nothing is asked yet, so any failure here is `not_started`.
@@ -737,6 +755,7 @@ impl ServiceInvoker {
                 sha256,
                 bytes,
                 principal,
+                ..
             } => {
                 let ask = Ask::InstallPrompt {
                     length: bytes.len() as u64,
@@ -1242,6 +1261,7 @@ impl ServiceInvoker {
         agent: &str,
         sha256: &str,
         bytes: &[u8],
+        moves: bool,
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
         // **Its line is `install-state` from version 8** (the contract's
@@ -1274,6 +1294,7 @@ impl ServiceInvoker {
         let sent = Sent::InstallPrompt {
             sha256,
             bytes,
+            moves,
             principal,
         };
         match self.ask_verb(agent, verb, sent).await {
@@ -1763,9 +1784,10 @@ impl Invoker for ServiceInvoker {
         agent: &str,
         sha256: &str,
         bytes: &[u8],
+        moves: bool,
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
-        ServiceInvoker::install_prompt(self, agent, sha256, bytes, principal).await
+        ServiceInvoker::install_prompt(self, agent, sha256, bytes, moves, principal).await
     }
 
     async fn read_prompt(

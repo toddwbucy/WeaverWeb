@@ -207,14 +207,18 @@ pub trait Invoker: Send + Sync + 'static {
     fn speaks_prompt(&self) -> bool {
         false
     }
-    /// **Install the agent's system prompt** (Spec 7.4), a verb ask by
-    /// `seed` in everything, its bytes already checked against `sha256` by
-    /// admin-con. An invoker that carries no prompt answers `not_started`.
+    /// **Install the agent's system prompt** (Spec 7.4, 7.9), a verb ask by
+    /// `seed`, or by `install-state` at version 8, its bytes already checked
+    /// against `sha256` by admin-con. `moves` is whether the hello stated
+    /// `move`, so that its ceiling judged `install-state`: where it did not,
+    /// a connection that opens at 8 runs nothing. An invoker that carries no
+    /// prompt answers `not_started`.
     fn install_prompt(
         &self,
         _agent: &str,
         _sha256: &str,
         _bytes: &[u8],
+        _moves: bool,
         _principal: &Principal,
     ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
         std::future::ready(Err(VerbFault {
@@ -2059,6 +2063,9 @@ enum AskKind {
     InstallPrompt {
         sha256: String,
         bytes: Vec<u8>,
+        /// Whether the hello stated `move`, its ceiling judging
+        /// `install-state`.
+        moves: bool,
     },
     ReadPrompt,
     SavePoints,
@@ -2113,7 +2120,7 @@ const SEED: &str = "seed";
 const LAY_SCHEMA: &str = "lay-schema";
 /// The line of an `install_state`, and of an `install_prompt` from version
 /// 8, each answered in a `verb` frame.
-const INSTALL_STATE: &str = "install-state";
+pub(crate) const INSTALL_STATE: &str = "install-state";
 /// The line of a `read_prompt`, which answers in a `prompt` frame of its own.
 const READ_PROMPT: &str = "read-prompt";
 /// The line of the save points, asked in a `verb` frame and sent to the
@@ -2569,8 +2576,12 @@ async fn relay<I: Invoker>(
                             // it on `install-state` and its `ran` names that line
                             // (the contract's section 8.16). The answer's object
                             // is carried untouched.
-                            AskKind::InstallPrompt { sha256, bytes } => invoker
-                                .install_prompt(&agent, &sha256, &bytes, &principal)
+                            AskKind::InstallPrompt {
+                                sha256,
+                                bytes,
+                                moves,
+                            } => invoker
+                                .install_prompt(&agent, &sha256, &bytes, moves, &principal)
                                 .await
                                 .map(|mut outcome| {
                                     outcome.verb = SEED.to_owned();
@@ -3403,8 +3414,10 @@ async fn handle(
                 // **From version 8 the service runs it on `install-state`**
                 // and reads that line's grant (the contract's section
                 // 8.16), so the ceiling must carry that line too. The answer
-                // still names `seed`, the server's line for the prompt.
-                Ok(_) if !ceiling.contains(queue.prompt_line) => {
+                // still names `seed`, the server's line for the prompt. Below
+                // 8 the line is `seed`, which `admit` judges with its own
+                // words.
+                Ok(_) if queue.prompt_line != SEED && !ceiling.contains(queue.prompt_line) => {
                     let line = queue.prompt_line;
                     tracing::error!(
                         "{agent}: the server asked install_prompt, whose line {line} is outside the declared ceiling; answered and not run"
@@ -3434,7 +3447,11 @@ async fn handle(
                         id,
                         SEED.to_owned(),
                         principal,
-                        AskKind::InstallPrompt { sha256, bytes },
+                        AskKind::InstallPrompt {
+                            sha256,
+                            bytes,
+                            moves: queue.prompt_line == INSTALL_STATE,
+                        },
                     )
                     .await
                 }

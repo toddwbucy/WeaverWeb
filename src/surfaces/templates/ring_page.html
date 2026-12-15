@@ -148,6 +148,39 @@
   {%- endif %}
   </div>
 </aside>
+{#- **The agent's chat** (Spec 6.3, act 2c), the far column: a person whose
+    grants carry `turn`, with gate-con connected, places a turn through the
+    reading surface's own route, and its answer is appended to the chat's
+    log through htmx. The log holds only the turns this page placed, and is
+    empty at every load: a turn's text is never recorded, and the answer
+    carries nothing of it. `chat.js` draws the person's own words in the log
+    as the turn leaves, as text; without script the answers alone are drawn,
+    and without htmx the form posts and the answer is its own page. -#}
+<aside class="ring-chat" id="chat" aria-labelledby="chat-title">
+  <header class="column-head">
+    <p class="crumb">The agent's chat</p>
+    <h2 id="chat-title">Talk to {{ name }}</h2>
+    <p class="kind">through the gate</p>
+  </header>
+  <div class="column-body">
+  <p class="note read">{{ chat_said }}</p>
+  {%- if let Some(said) = chat.said %}
+  <p class="note read" id="chat-said">{{ said }}</p>
+  {%- else %}
+  {%- if let Some(shared) = chat.shared %}
+  <p class="note read">{{ shared }}</p>
+  {%- endif %}
+  <div class="chat-log" id="chat-log" aria-live="polite"></div>
+  <div class="asked" id="chat-asked"><p class="asking note read" role="status">Placing the turn through gate-con: its answer is drawn here within the page's wait of {{ chat.wait }} s.</p></div>
+  <form method="post" action="/agents/{{ agent_id }}/turn" class="chat-compose" hx-post="/agents/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#chat-asked">
+    <textarea name="text" rows="3" required aria-label="Your turn to the agent"></textarea>
+    <button type="submit" class="verb primary">Place the turn</button>
+  </form>
+  <p class="note"><a href="/agents/{{ agent_id }}">Where each turn went: the live trace, on the agent's page</a></p>
+  {%- endif %}
+  </div>
+</aside>
 </div>
 </div>
+<script type="module" src="/assets/surfaces/chat.js"></script>
 {% endblock %}

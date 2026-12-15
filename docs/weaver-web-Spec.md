@@ -6546,7 +6546,8 @@ the ring and the tables column (below), and the board stands until act 7 at
 post where they did. The rail carries the agent page's views beside the setup's tabs, the
 loop, the database and the board, the one shown marked. The text from "**The loop the agent
 runs**" below describes the board; where it or section 9 names the Loop page or its address
-for the board, the board is at `?board=open` since 2b. It stands until the act that replaces
+for the board, the board is at `?board=open` since 2b. **Act 2c landed on 2026-12-15**: the
+agent's chat stands as the ring's far column (below), and the Person step reads it. It stands until the act that replaces
 it lands (the planned block at the end of this section names each act), and that act removes
 the text its code replaces.
 
@@ -6632,7 +6633,15 @@ opening its tables under it. No inline script, as on every surface (section 2.13
 **The agent's chat** is the far column: a person places a turn through the gate (section 7.1),
 reads its answer and where it went on the trace, opens the row it hit, changes it, saves,
 pushes and tries again. The chat holds only the turns the open page placed (the operator's
-pick of 2026-12-15): a turn's text is never recorded, so a reload starts it empty. Which
+pick of 2026-12-15): a turn's text is never recorded, so a reload starts it empty. Since act 2c
+the composer is drawn where the person's grants carry `turn` and gate-con is connected, and
+otherwise the chat says why in the words of the board's Talk to the agent tab, which stands
+with the board; its form posts to the agent's turn route (section 2.13) and each answer is
+appended to the chat's log through htmx, the person's own words drawn beside it by the chat's
+module as text, which sends and keeps nothing. Where a turn went on the trace is the agent's
+page's live trace, which the chat links. Without script the answers alone are drawn, and
+without htmx the form posts and the answer is its own page. Below the full width the chat
+stands under the drawing and the tables; the folds, the drags and the rails are act 3. Which
 behaviour-table row a turn hit, and a turn held at a step, need the trace to name them, which
 waits for WeaverAgent.
 
@@ -9206,7 +9215,7 @@ retires the board's assertions above with their headers. The migrations' tables 
 are append-only records, their writes go, and no migration drops a row. Until an act lands,
 the assertions it retires stand for the code as it is. **2a landed on 2026-12-15** and
 enforces its two assertions; it retired none. **2b landed on 2026-12-15** and enforces its
-three; it retired none.
+three; it retired none. **2c landed on 2026-12-15** and enforces its one; it retired none.
 
 Their acts: `web-the-agent-tab-replaces-prepare-state-and-the-loop`, 2a;
 `web-the-prepare-address-answers-the-agents-loop-address`, 2a;
@@ -14623,6 +14632,7 @@ a local address, through the same seam that sets the API's base.
 | the loop's address draws the ring: the twelve steps in the loop's order, each a link, around the agent's database, itself a link to the database view, holding the twelve tables; the board stands at `?board=open` and wherever the query carries a member of its own; a person holding no grant is answered 404 (section 6.3, act 2b) | perturbations in `src/ring_tests.rs`, `the_ring_draws_the_twelve_steps_around_the_database`: draw the steps in reverse, and they are out of order; send the bare loop address to the board, and no ring is drawn; open the board on `board=open` alone, and a link with `object` draws the ring; in `src/surfaces/mod.rs`, `the_boards_kinds_are_strokes_beside_their_words` holds the ring's kinds as the board's: draw its gate in `n-service`, give its words a kind's fill, or stroke its behaviour group in a kind, and it fails; `the_rings_selection_is_its_widest_line`: set a selected step at 2.5, or a link at 3, and it fails (each measured 2026-12-15) |
 | a step opens its tables and a table lights its steps: the query's `step` marks the step, lights the tiles of the tables it reads with a link to each and holds them in the column, a model pass the model and its contexts; `table` marks the tile, lights the steps it covers with a link to each and names them, the tools the three steps where an action can fire; nothing selected, or a name of neither, shows the whole database; `links=all` draws every link (section 6.3, act 2b) | perturbations in `src/ring_tests.rs`, `a_step_opens_its_tables_and_a_table_lights_its_steps`: light no step for a selected table, and Classify the STE is not lit for the tools; let a step's tables be its own reads alone, and Classify the STE opens no Tools; draw no faint links, and `links=all` draws only the selection's; in `src/surfaces/ring.rs`, `the_query_names_the_selection`: read a member named twice at its last, and `step=check&step=model` selects Model (each measured 2026-12-15) |
 | a table the agent does not define is drawn named and empty, its tile saying "not defined", and the column says the agent defines no such table yet, alone or among a step's tables; the prompts read the system prompt now, linked in the agent's database (section 6.3, act 2b) | perturbation in `src/ring_tests.rs`, `a_table_the_agent_does_not_define_is_drawn_empty_and_said`: hold the vocabulary as the system prompt is held, and its tile and column say nothing of its absence (measured 2026-12-15) |
+| the agent's chat, the ring's far column, holds the composer where the person's grants carry `turn` and gate-con is connected, and otherwise says why; its form posts to the agent's turn route and appends each answer to the chat's log, empty at every load; a turn's text reaches gate-con and no answer, record or later load; the chat's module draws the person's words as text and opens no request and no storage; the Person step reads the chat (section 6.3, act 2c) | perturbation in `src/ring_tests.rs`: `the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the grants and gate-con, swap the answer into the log's place, or link the Person step to the agent's page, and it fails; `the_chat_places_a_turn_and_records_no_text`: draw anything in the log at the load, and the reload's log is not empty; `the_chats_module_draws_words_as_text_and_keeps_nothing`: write the words through `innerHTML`, and it fails (each measured 2026-12-15) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

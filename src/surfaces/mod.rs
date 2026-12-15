@@ -260,6 +260,7 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/trace.js", get(trace_module))
         .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
+        .route("/assets/surfaces/chat.js", get(chat_module))
         .route(
             "/assets/surfaces/prepare_import.js",
             get(prepare_import_module),
@@ -362,6 +363,18 @@ async fn prepare_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/prepare.js"),
+    )
+}
+
+/// **The agent's chat module** (Spec 6.3, act 2c), one hand-written file
+/// vendored into the binary: the person's own words drawn in the chat's log
+/// as their turn leaves, as text, and the field cleared once answered. It
+/// sends nothing and keeps nothing.
+async fn chat_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/chat.js"),
     )
 }
 

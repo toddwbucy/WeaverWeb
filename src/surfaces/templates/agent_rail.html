@@ -3,13 +3,15 @@
     an agent whose setup is paired, Agent the one marked, in the place of
     Prepare state and the Loop; then the agent page's two views, the loop
     and the database, the one shown marked (`view`, set before the include:
-    `loop` or `database`); then the agent. The stage is named once, at the
+    `loop`, `database`, or `schema`, the database's Schema tab, where the
+    database is marked but the strip's Schema tab is the current page, so
+    one link alone carries `aria-current`); then the agent. The stage is named once, at the
     rail's head. -#}
 <nav class="rail" aria-label="The agent {{ name }}">
   <span class="stage"><b>1</b> Declare</span>
   {%- for step in steps %}
   <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
   {%- endfor %}
-  <span class="views" id="agent-views"><a href="/agents/{{ agent_id }}/loop"{% if view == "loop" %} class="here" aria-current="page"{% endif %}>The loop</a><a href="/agents/{{ agent_id }}/loop?database=open"{% if view == "database" %} class="here" aria-current="page"{% endif %}>The database</a></span>
+  <span class="views" id="agent-views"><a href="/agents/{{ agent_id }}/loop"{% if view == "loop" %} class="here" aria-current="page"{% endif %}>The loop</a><a href="/agents/{{ agent_id }}/loop?database=open"{% if view == "database" %} class="here" aria-current="page"{% else if view == "schema" %} class="here"{% endif %}>The database</a></span>
   <span class="left"><a href="/agents/{{ agent_id }}">{{ label }}</a>, {{ agent_id }}; your roles: {{ roles }}</span>
 </nav>

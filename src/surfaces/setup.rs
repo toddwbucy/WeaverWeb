@@ -394,11 +394,20 @@ struct Next {
 /// setup's Agent step.
 fn frame(setup: &Setup, here: Page, loop_open: bool) -> Frame {
     let at = Page::ALL.iter().position(|p| *p == here).unwrap_or(0);
+    // **Confirm's way forward is the agent's database** (Spec 6.2, 6.3), as
+    // its passed check's is: the state is prepared before the loop is run,
+    // so the foot's Next opens the agent page with its database open where
+    // the person may open it, and the setup's Agent step otherwise.
     let next = Page::ALL
         .get(at + 1)
         .filter(|_| here != Page::Confirm || setup.state == "confirmed")
         .map(|p| Next {
-            href: p.href(setup, loop_open),
+            href: match p {
+                Page::Agent if loop_open => {
+                    database_href(setup).unwrap_or_else(|| p.href(setup, loop_open))
+                }
+                _ => p.href(setup, loop_open),
+            },
             title: p.title(),
         });
     Frame {

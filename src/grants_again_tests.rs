@@ -185,7 +185,13 @@ async fn press(rig: &Rig, karl: &str, back: &str, session: &str) -> (StatusCode,
         &rig.app,
         "POST",
         &format!("/agents/{karl}/grants"),
-        Some(format!("back={}", back.replace('/', "%2F"))),
+        Some(format!(
+            "back={}",
+            back.replace('/', "%2F")
+                .replace('?', "%3F")
+                .replace('=', "%3D")
+                .replace('&', "%26")
+        )),
         session,
     )
     .await;
@@ -213,13 +219,16 @@ async fn audited(rig: &Rig, karl: &str) -> (i64, i64, i64) {
 /// **The button reads the grants again** (Spec 7.2, 2.13): an admin-con
 /// admitted on an empty ceiling, the service granting the sixteen lines
 /// since; the press is a first record, the close and its outcome, answered
-/// by a 303 to the page it came from, and admin-con's next hello declares
+/// by a 303 to the page it came from, here the agent's database, where the
+/// prompt box and Seed draw the form (Spec 6.3), and admin-con's next hello declares
 /// the sixteen, written on the row at that admission. Pressed again with
 /// every granted verb inside the ceiling, it is refused 403 with one
 /// record, and nothing closes.
 ///
-/// Perturbation (measured 2026-12-11): pull no close in
-/// `Inner::close_to_read_grants`, and the ceiling never holds sixteen lines.
+/// Perturbations: pull no close in `Inner::close_to_read_grants`, and the
+/// ceiling never holds sixteen lines (measured 2026-12-11); take the
+/// database out of `back_of`'s own pages, and the press goes back to the
+/// agent's page (measured 2026-12-15).
 #[tokio::test]
 async fn the_button_reads_the_grants_again() {
     let Some((rig, laid, karl, session)) = granted(&[], true).await else {
@@ -230,7 +239,7 @@ async fn the_button_reads_the_grants_again() {
     laid.service
         .with(|s| s.grants = Grants::List(SIXTEEN.iter().map(|g| (*g).to_owned()).collect()));
 
-    let back = format!("/agents/{karl}/prepare");
+    let back = format!("/agents/{karl}/loop?database=open");
     let (status, at) = press(&rig, &karl, &back, &session).await;
     assert_eq!(
         (status, at.as_str()),

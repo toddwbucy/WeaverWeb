@@ -846,15 +846,15 @@ async fn grant_adds(s: &Store) -> i64 {
 /// (Spec 6.2, 6.3, 6.4; the review of 2026-12-03): after ada confirms, the
 /// transfer's fragment sends ada and a second admin, bob, holding no grant
 /// on the agent, to the Confirm page, where Check the model stands; once a
-/// check passed, the check's fragment sends ada to the agent's Prepare
-/// state page, the next on the path, and bob to the setup's Prepare state
-/// step (CodeRabbit on #400), and neither that step nor the build page
-/// links the agent's pages; the rail's Prepare state and Loop steps on
-/// every setup page lead bob to the setup's steps, since the agent's pages
-/// would answer bob 404, and ada to the agent's pages.
+/// check passed, the check's fragment sends ada to the agent page with its
+/// database open, the next on the path, and bob to the setup's Agent step
+/// (CodeRabbit on #400), which links none of the agent's pages; the rail's
+/// Agent step on every setup page leads bob to the setup's Agent step,
+/// since the agent's pages would answer bob 404, and ada to the agent page.
 ///
-/// Perturbation: send every admin to the agent's Prepare state page, and
-/// bob's redirect is a page that answers 404.
+/// Perturbation (measured 2026-12-15, act 2a): send every admin to the
+/// agent page with its database open, and bob's redirect is a page that
+/// answers 404.
 #[tokio::test]
 async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
@@ -979,9 +979,9 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     }
 }
 
-/// **The person who confirms an agent opens the loop page the Build page
+/// **The person who confirms an agent opens the agent page the Agent step
 /// links** (Spec 6.2): an admin, holding no grant on the agent, confirms
-/// the setup, follows the Build page's link to the agent's loop page, and
+/// the setup, follows the Agent step's link to the agent page, and
 /// the page answers, naming `operator` among their roles; the grant is
 /// theirs, authored by them, and audited as a grant is, a `grant add`
 /// whose target is the grant and whose outcome is `ok`, by the person.
@@ -989,7 +989,7 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
 /// Perturbation: write no grant at Confirm, as main did before this act,
 /// and the loop page answers "no such agent" (404).
 #[tokio::test]
-async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
+async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
         return;
     };
@@ -1045,16 +1045,17 @@ async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
     );
 }
 
-/// **The Loop tab opens the agent's own loop page in its grid** (Spec 6.3;
-/// the operator's walk notes 7 and 8): once Confirm stands and the box is
-/// paired, the setup's last step is named Loop and opens the agent's loop
-/// page, whose rail marks the Loop tab and whose left column holds the
-/// deployment record as Confirm locked it.
+/// **The Agent tab opens the agent page in its grid** (Spec 6.3; the
+/// operator's walk notes 7 and 8, his design of 2026-12-15): once Confirm
+/// stands and the box is paired, the setup's last step is named Agent and
+/// opens the agent page, whose rail marks the Agent tab and whose left
+/// column holds the deployment record as Confirm locked it; the database
+/// carries the same rail, Agent after Confirm.
 ///
-/// Perturbation: leave the step on the build page's stub, and the rail's
-/// Loop links no loop page.
+/// Perturbation (measured 2026-12-15, act 2a): leave the step on the
+/// setup's Agent step, and the rail's Agent links no agent page.
 #[tokio::test]
-async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
+async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
         return;
     };

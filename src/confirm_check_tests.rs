@@ -252,20 +252,20 @@ async fn fragment(
 }
 
 /// **Check the model follows Confirm in Confirm's own pane, and once passed
-/// leads to the agent's Loop page** (Spec 6.2, steps 1 to 4; the operator's
+/// leads to the agent's database** (Spec 6.2, steps 1 to 4; the operator's
 /// ruling of 2026-12-10, Q2): once confirmed, the pane offers Check the
 /// model; its post answers at once, to the Confirm page; while the check
 /// runs the pane draws it running with no form and polls, its fragment
 /// answering 200, and a second post is refused 409 with nothing asked; the
 /// answer `model_checked` at exit 0 is kept against the tuple, by the
-/// person, and the fragment then leads to the agent's Prepare state page,
-/// the next on the path (Spec 6.4); the page draws the
+/// person, and the fragment then leads to the agent page with its database
+/// open, the next on the path (Spec 6.3); the page draws the
 /// pass, the file type and the files read, and the way on, with no form.
 ///
 /// Perturbations (each measured 2026-12-10): take no place for the tuple,
 /// and the second post is asked; keep no row, and no check is kept.
 #[tokio::test]
-async fn check_the_model_follows_confirm_and_once_passed_leads_to_prepare_state() {
+async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_database() {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let Some((rig, _fake, _, _cache)) =

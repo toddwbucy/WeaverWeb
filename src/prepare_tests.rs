@@ -169,7 +169,8 @@ async fn the_page_carries_three_panes_for_every_grant_holder() {
 /// Perturbations (measured 2026-12-15): answer the Prepare address 200 in
 /// the place of 303, and its status is 200; take out the loop address's
 /// branch on `database=open`, and the board is drawn in the database's
-/// place.
+/// place; mark the database current on the Schema page, and two links
+/// carry `aria-current`.
 #[tokio::test]
 async fn the_prepare_address_answers_the_agents_loop_address() {
     let Some((o, _cay, dee)) = prepared().await else {
@@ -236,6 +237,44 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
         "{board}"
     );
     assert!(!board.contains("<h1>The database</h1>"), "{board}");
+    // **The Schema tab is the one current page** on its own page: the rail
+    // marks the database without `aria-current`, the strip's Schema tab
+    // carries it.
+    let (status, _, schema) = plain(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}/prepare/schema", o.karl),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{schema}");
+    let rail = schema
+        .split("<nav class=\"rail\"")
+        .nth(1)
+        .and_then(|r| r.split("</nav>").next())
+        .expect("the rail");
+    let strip = schema
+        .split("<nav class=\"strip-tabs\"")
+        .nth(1)
+        .and_then(|r| r.split("</nav>").next())
+        .expect("the strip");
+    assert!(
+        rail.contains(&format!(
+            "<a href=\"/agents/{}/loop?database=open\" class=\"here\">The database</a>",
+            o.karl
+        )),
+        "{rail}"
+    );
+    assert_eq!(
+        rail.matches("aria-current").count() + strip.matches("aria-current").count(),
+        1,
+        "{rail} {strip}"
+    );
+    assert!(
+        strip.contains("class=\"here\" aria-current=\"page\">Schema</a>"),
+        "{strip}"
+    );
 }
 
 /// **Declaring, revising and retiring answer in the entries' box** (Spec

@@ -1,8 +1,8 @@
 {% extends "instrument.html" %}
 {% block title %}{{ name }}, the database, schema - weaver-web{% endblock %}
 {% block rail %}
-{#- **The Agent tab** (Spec 6.3), the database shown. -#}
-{%- let view = "database" %}
+{#- **The Agent tab** (Spec 6.3), the database shown at its Schema tab. -#}
+{%- let view = "schema" %}
 {% include "agent_rail.html" %}
 {% endblock %}
 {% block body %}

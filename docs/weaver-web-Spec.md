@@ -5873,10 +5873,10 @@ this build does not serve it on New agent and the Pair page. **A confirmed setup
 pages are its record** (grammar item 4). Models, Adapter and Placement draw the picks,
 the context length, the turn context and the kept cards as records, with no input, no
 browse, no pick and no "no pick" mark, since a confirmed setup never changes. **A confirmed
-agent iterates from its agent page** (section 6.3, the operator's pick of 2026-12-15): a
-change of the context length or the cache precision there writes a new setup record, the
-confirmed one standing unchanged as the record of what the earlier iteration ran, and lands
-at the agent's next load. **The rail's last tab becomes Agent** with that page (section 6.3,
+agent iterates from its agent page** (section 6.3): a change of the context length or the
+cache precision there writes a new setup record (the operator's pick of 2026-12-15), the
+confirmed one standing unchanged as the record of what the earlier iteration ran, and lands at
+the agent's next load (the Planner's reading of that pick, section 6.3). **The rail's last tab becomes Agent** with that page (section 6.3,
 act 2): Models, Adapter, Placement, Confirm, then Agent in the place of Prepare state
 and Loop.
 **Every page of the setup carries its foot** (the same notes): the previous page on the
@@ -6556,8 +6556,9 @@ draws twelve steps, in this order, each with the tables or the panel it reads:
 | Check | no table; it always runs |
 | Gate out | no table |
 
-**A behaviour table** (the operator's term of 2026-12-15) is a table that matches an STE100
-verb and a noun to a pre-staged autonomic action. Tools are run by those actions, so the tools
+**A behaviour table** (the operator's term of 2026-12-15) is one of the "tables which match
+STE100 verbs to pre-staged autonomic actions", in his words; what columns it holds beyond the
+verb is WeaverAgent's to define. Tools are run by those actions, so the tools
 table lights the three steps where an action can fire: Classify the STE, State calls and
 Classify the output. **A table that sits on no step** (the round-trip samples, the trace
 tables) is drawn inside the database, covering no step. **WeaverAgent defines the behaviour
@@ -6589,9 +6590,11 @@ selection is the ring's.
 adapter, the context length, the turn context and the devices, as the agent's current setup
 record holds them. **An operator may change the context length and the cache precision on a
 confirmed agent** (the operator's pick of 2026-12-15: "think of that last one as part of the
-itteration of developing an agent"). A change is an iteration: it writes a new setup record
-and never overwrites the earlier one, the agent's page says which setup record each iteration
-ran, and the change lands at the agent's next load, never under a loaded agent. The cache
+itteration of developing an agent"), and it writes a new setup record. **A change is an
+iteration** (the Planner's reading of that pick, told to the operator on 2026-12-15 and not
+corrected): the new setup record never overwrites the earlier one, the agent's page says which
+setup record each iteration ran, and the change lands at the agent's next load, never under a
+loaded agent. The cache
 precision (8-bit or 16-bit) and two contexts are not declaration members today: their choices
 are drawn, off, each with its reason, until WeaverAgent offers them, and a check that a
 choice fits the card, worked out from measured figures, waits for them too.

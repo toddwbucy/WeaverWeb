@@ -266,6 +266,8 @@ button, input, select, textarea { font: inherit; color: var(--fg); }
 .rail a.here, .rail .step.here { color: var(--fg); border-bottom-color: var(--accent); }
 .rail a + a::before, .rail .step + .step::before { content: ""; width: 1px; height: 16px; background: var(--line); margin-right: var(--space-3); }
 .rail .left { margin-left: auto; color: var(--dim); font-size: 15px; align-self: center; }
+/* The agent page's two views on its rail, the loop and the database (Spec 6.3), set off from the setup's tabs. */
+.rail .views { display: inline-flex; align-items: stretch; margin-left: var(--space-3); padding-left: var(--space-3); border-left: 1px solid var(--line); }
 
 /* The stage mark: a boxed numeral and the stage's name. */
 .stage { display: inline-flex; align-items: center; gap: var(--space-2); font: var(--type-label); color: var(--dim); }

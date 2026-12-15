@@ -1447,7 +1447,7 @@ async fn post_turn(
     let page = from.page;
     let back = match page {
         TurnPage::Loop => format!("/agents/{agent}/loop#strip"),
-        TurnPage::Prepare => format!("/agents/{agent}/prepare#claude"),
+        TurnPage::Prepare => format!("{}#claude", super::prepare::database_href(&agent)),
     };
     let answer = asked_then_from(
         store.clone(),

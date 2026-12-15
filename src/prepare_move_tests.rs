@@ -1037,7 +1037,7 @@ async fn once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry() {
         let bea = o.bea.clone();
         let off = o.rig.app.clone();
         let on = o.rig.with_install_state();
-        let prepare = format!("/agents/{}/prepare", o.karl);
+        let prepare = format!("/agents/{}/loop?database=open", o.karl);
         let uri = format!("/agents/{}/prepare/seed", o.karl);
         let posted = format!("prompt=1&frame={}", "a".repeat(64));
         crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;

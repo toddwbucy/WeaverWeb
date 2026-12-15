@@ -824,7 +824,7 @@ fn drawn(
         .or_else(|| (!rows.iter().any(|r| r.not_loadable.is_none())).then_some(why::NONE_LOADABLE));
     let grants_again = crate::surfaces::grants_again::form_beside(
         agent,
-        &format!("/agents/{agent}/prepare"),
+        &crate::surfaces::prepare::database_href(agent),
         &[offers.install, offers.read, offers.list, offers.restore],
     );
     BoxView {

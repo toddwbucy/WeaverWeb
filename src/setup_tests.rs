@@ -1,4 +1,5 @@
 //! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
+//! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
 //! conforms: web-the-start-page-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //!
@@ -701,7 +702,7 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
         format!("/setup/{setup}/models"),
         format!("/setup/{setup}/placement"),
         format!("/setup/{setup}/confirm"),
-        format!("/setup/{setup}/build"),
+        format!("/setup/{setup}/agent"),
         format!("/pair/{unknown}"),
         format!("/setup/{unknown}/models"),
         format!("/setup/{unknown}/placement"),
@@ -835,17 +836,9 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         "{shown}"
     );
     new_agent.push(("the Pair page, paired".to_owned(), shown));
-    // The adapter's page and the Prepare state step are walked last of the
-    // six, so the indexes the checks below read stand as they stood before
-    // them.
-    for p in [
-        "models",
-        "placement",
-        "confirm",
-        "build",
-        "adapter",
-        "prepare",
-    ] {
+    // The adapter's page is walked last of the five, so the indexes the
+    // checks below read stand as they stood before it.
+    for p in ["models", "placement", "confirm", "agent", "adapter"] {
         let uri = format!("/setup/{setup}/{p}");
         walked.push((uri.clone(), page(&rig.app, &uri, &ada).await));
     }
@@ -882,26 +875,19 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
             "{uri}: no setup rail"
         );
     }
-    // Every page of a setup carries the rail of its six pages in order,
+    // Every page of a setup carries the rail of its five pages in order,
     // the current one marked, each served, and none of them Pairing.
     let models = &walked[0].1;
     let rail = between(models, r#"<nav class="rail""#, "</nav>").unwrap();
-    let order: Vec<usize> = [
-        "Models",
-        "Adapter",
-        "Placement",
-        "Confirm",
-        "Prepare state",
-        "Loop",
-    ]
-    .iter()
-    .map(|t| {
-        rail.find(&format!("\">{t}</a>"))
-            .unwrap_or_else(|| panic!("{t}: {rail}"))
-    })
-    .collect();
+    let order: Vec<usize> = ["Models", "Adapter", "Placement", "Confirm", "Agent"]
+        .iter()
+        .map(|t| {
+            rail.find(&format!("\">{t}</a>"))
+                .unwrap_or_else(|| panic!("{t}: {rail}"))
+        })
+        .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{rail}");
-    assert_eq!(rail.matches(r#"<a class="step"#).count(), 6, "{rail}");
+    assert_eq!(rail.matches(r#"<a class="step"#).count(), 5, "{rail}");
     assert!(
         rail.contains(&format!(
             r#"<a class="step here" href="/setup/{setup}/models">"#
@@ -921,9 +907,8 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         format!(r#"<a href="/pair/{setup}">Previous: Pair</a>"#),
         previous("Adapter"),
         previous("Placement"),
-        format!(r#"<a href="/setup/{setup}/prepare">Previous: Prepare state</a>"#),
-        previous("Models"),
         previous("Confirm"),
+        previous("Models"),
     ];
     for (at, foot) in feet.iter().enumerate() {
         let pager = between(&walked[at].1, r#"<nav class="pager""#, "</nav>")
@@ -1007,7 +992,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         (0, "adapter\">Next: Adapter"),
         (4, "placement\">Next: Placement"),
         (1, "confirm\">Next: Confirm"),
-        (5, "build\">Next: Loop"),
     ] {
         assert!(
             walked[at].1.contains(&format!(
@@ -1077,13 +1061,13 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers["location"], pairing.as_str());
-    // The build page says the console does not declare what no setup page
+    // The Agent step says the console does not declare what no setup page
     // asks yet, and that a load does not need it; it links no retired
     // screen.
     let build = &walked
         .iter()
-        .find(|(uri, _)| uri.ends_with("/build"))
-        .expect("the build page is walked")
+        .find(|(uri, _)| uri.ends_with("/agent"))
+        .expect("the Agent step is walked")
         .1;
     assert!(
         build.contains(
@@ -1159,7 +1143,7 @@ async fn a_declaration_opens_once_its_box_is_paired() {
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
     let setup = setup.unwrap();
-    for p in ["models", "adapter", "placement", "confirm", "build"] {
+    for p in ["models", "adapter", "placement", "confirm", "agent"] {
         let uri = format!("/setup/{setup}/{p}");
         let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &ada).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
@@ -1741,10 +1725,64 @@ async fn new_agent_holds_what_an_agent_needs_the_steps_and_one_form() {
     others.push(format!("/pair/{setup}"));
     none_hold_it(&rig.app, &ada, &others, "begun the old way, unpaired").await;
     paired(s, &setup).await;
-    for p in ["models", "adapter", "placement", "confirm", "build"] {
+    for p in ["models", "adapter", "placement", "confirm", "agent"] {
         others.push(format!("/setup/{setup}/{p}"));
     }
     none_hold_it(&rig.app, &ada, &others, "paired").await;
+}
+
+/// **The Agent tab replaces Prepare state and the Loop** (Spec 6.2, 6.3;
+/// the operator's design of 2026-12-15): the setup's two steps it replaced,
+/// `/setup/{setup}/prepare` and `/setup/{setup}/build`, answer 303 to its
+/// Agent step, `/setup/{setup}/agent`, reading nothing, a setup identity of
+/// another shape refused 400 in the setup pages' words; the Agent step is
+/// the rail's last, marked on its own page, which says the agent page is
+/// Blocked until Confirm stands.
+///
+/// Perturbations (measured 2026-12-15): answer the two old steps 200 in the
+/// place of 303, and their status is 200; name the Agent tab Loop, and no
+/// step named Agent is marked.
+#[tokio::test]
+async fn the_agent_tab_replaces_prepare_state_and_the_loop() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
+    let setup = setup.unwrap();
+    paired(s, &setup).await;
+    for old in ["prepare", "build"] {
+        let uri = format!("/setup/{setup}/{old}");
+        let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &ada).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
+        assert_eq!(
+            headers[header::LOCATION],
+            format!("/setup/{setup}/agent"),
+            "{uri}"
+        );
+        let malformed = format!("/setup/karl/{old}");
+        let (status, _, body) = send_as(&rig.app, "GET", &malformed, None, &ada).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+        assert_eq!(body, crate::surfaces::setup::MALFORMED_SETUP, "{malformed}");
+    }
+    let agent = page(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
+    let rail = between(&agent, r#"<nav class="rail""#, "</nav>").unwrap();
+    let marked = format!(r#"<a class="step here" href="/setup/{setup}/agent">Agent</a>"#);
+    let confirm = format!(r#"<a class="step" href="/setup/{setup}/confirm">Confirm</a>"#);
+    assert!(
+        rail.find(&confirm).expect("Confirm") < rail.find(&marked).expect("Agent, marked"),
+        "{rail}"
+    );
+    assert!(
+        !rail.contains(">Prepare state</a>") && !rail.contains(">Loop</a>"),
+        "{rail}"
+    );
+    assert!(agent.contains("<h2>Agent</h2>"), "{agent}");
+    assert!(
+        agent.contains(r#"<span class="status blocked">Blocked</span>"#),
+        "{agent}"
+    );
 }
 
 /// **New agent gives Weaver Web's management address, never the data

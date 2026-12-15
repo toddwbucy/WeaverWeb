@@ -81,7 +81,7 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         return;
     };
     let s = o.rig.store().clone();
-    let prepare = format!("/agents/{}/prepare", o.karl);
+    let prepare = format!("/agents/{}/loop?database=open", o.karl);
     let (status, page) = read(&app, &prepare, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     for part in [
@@ -217,17 +217,17 @@ async fn an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts() 
     assert!(status.is_success(), "{status}: {said}");
     let karl: AgentId = o.karl.parse().unwrap();
     let entry = s.state_entries(&karl).await.unwrap()[0].entry_id.clone();
-    let prepare = format!("/agents/{}/prepare", o.karl);
+    let prepare = format!("/agents/{}/loop?database=open", o.karl);
 
     let (_, page) = read(&app, &prepare, &o.ada_session).await;
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{}/prepare?entry={entry}#claude\">Ask Claude Code about greeting</a>",
+            "<a href=\"/agents/{}/loop?database=open&entry={entry}#claude\">Ask Claude Code about greeting</a>",
             o.karl
         )),
         "{page}"
     );
-    let (_, page) = read(&app, &format!("{prepare}?entry={entry}"), &o.ada_session).await;
+    let (_, page) = read(&app, &format!("{prepare}&entry={entry}"), &o.ada_session).await;
     assert!(
         page.contains("<span class=\"kind\">Entry</span> <span class=\"mono\">greeting</span>"),
         "{page}"
@@ -392,7 +392,7 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             .await
             .unwrap();
     }
-    let prepare_href = format!("/agents/{}/prepare", o.karl);
+    let prepare_href = format!("/agents/{}/loop?database=open", o.karl);
     let loop_href = format!("/agents/{}/loop", o.karl);
     let (status, on_prepare) = read(&app, &box_of("prepare"), &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{on_prepare}");

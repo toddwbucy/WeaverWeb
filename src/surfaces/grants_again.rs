@@ -100,10 +100,14 @@ pub fn back_of(agent: &str, back: Option<&str>) -> String {
     let Some(back) = back else {
         return page;
     };
+    // **The Prepare state address** stays one, a form drawn before the
+    // agent page took its place going back there and answered 303 on
+    // (Spec 6.3).
     let own = [
         page.clone(),
         format!("{page}/run"),
         format!("{page}/prepare"),
+        crate::surfaces::prepare::database_href(agent),
     ];
     if own.iter().any(|p| p == back) {
         return back.to_owned();
@@ -224,8 +228,9 @@ mod tests {
     const AGENT: &str = "ag-0123456789abcdef";
 
     /// **The way back is one of the agent's pages or a setup's Confirm
-    /// page**, and the agent's page for anything else: never another
-    /// agent's page, another site or a query.
+    /// page**, the agent's database among them (Spec 6.3) and the Prepare
+    /// address it replaced, and the agent's page for anything else: never
+    /// another agent's page, another site or another query.
     #[test]
     fn the_way_back_is_a_closed_set() {
         let page = format!("/agents/{AGENT}");
@@ -233,6 +238,7 @@ mod tests {
             page.clone(),
             format!("{page}/run"),
             format!("{page}/prepare"),
+            format!("{page}/loop?database=open"),
             "/setup/st-0123456789abcdef/confirm".to_owned(),
         ] {
             assert_eq!(back_of(AGENT, Some(&own)), own);
@@ -243,6 +249,9 @@ mod tests {
             Some("https://elsewhere.example/"),
             Some("//elsewhere.example/"),
             Some(&format!("{page}/prepare?x=1")),
+            Some(&format!("{page}/loop")),
+            Some(&format!("{page}/loop?database=open&x=1")),
+            Some("/agents/ag-fedcba9876543210/loop?database=open"),
             Some("/setup/st-zz/confirm"),
             Some("/setup/st-0123456789abcdef/confirm/../x"),
         ] {

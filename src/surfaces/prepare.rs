@@ -1,10 +1,13 @@
 //! conforms: web-the-prepared-state-is-kept-in-weaver-web
+//! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //!
-//! **The Prepare state page** (Spec 6.4; the operator's ruling of
-//! 2026-12-10: an agent's path is pairing, then Prepare state, then the
-//! loop). `GET /agents/{agent}/prepare` carries three panes for every person
-//! holding a grant on the agent, read as every reading page is, no grant
-//! answered exactly as an unknown agent:
+//! **The agent page with its database open** (Spec 6.3, 6.4), where the
+//! Prepare state page stood (the operator's ruling of 2026-12-10: an
+//! agent's path is pairing, then Prepare state, then the loop; his design
+//! of 2026-12-15: one agent page). `GET /agents/{agent}/loop?database=open`
+//! carries three panes for every person holding a grant on the agent, read
+//! as every reading page is, no grant answered exactly as an unknown agent,
+//! and the old address `GET /agents/{agent}/prepare` answers 303 there:
 //!
 //! - **The system prompt box**, moved whole from the Loop page with its
 //!   routes under `/agents/{agent}/prepare/...` (`surfaces::prompt_box`),
@@ -53,10 +56,9 @@ pub use seed::{
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use serde::Deserialize;
 
 use crate::state_value::{ENTRIES_MOST, Shape, check_key, indented, written};
 use crate::store::audit::{PersonMethod, Principal, Target};
@@ -70,10 +72,39 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::claude_conversation::{ClaudePanel, ConversationView, Tie, conversation_of};
 use crate::surfaces::prompt_box::{strict, version_of};
 use crate::surfaces::reading::{Seams, fault, not_found, readable, session_of};
-use crate::surfaces::setup::{RailStep, prepare_rail};
+use crate::surfaces::setup::{RailStep, agent_rail};
 
-/// The page's address.
+/// **The Prepare state address**, which answers 303 to the agent page with
+/// its database open (Spec 6.3).
 pub const PAGE_PATH: &str = "/agents/{agent}/prepare";
+/// **The query member that opens the database** on the agent page, at the
+/// agent's loop address (Spec 6.3).
+pub const DATABASE_OPEN: &str = "database=open";
+/// **The agent page with its database open**, under `/agents/{agent}/`.
+pub const DATABASE_TAIL: &str = "loop?database=open";
+
+/// **The agent page with its database open** for `agent` (Spec 6.3): where
+/// the Prepare state page stood.
+pub fn database_href(agent: &str) -> String {
+    format!("/agents/{agent}/{DATABASE_TAIL}")
+}
+
+/// **Whether a raw query opens the database**: one of its members is
+/// `database=open`.
+pub fn database_open(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.split('&').any(|m| m == DATABASE_OPEN))
+}
+
+/// **The entry a raw query selects**, the value of its `entry` member where
+/// it is an entry's identity, else none: the one member the database view
+/// reads besides `database`.
+fn entry_of(query: Option<&str>) -> Option<String> {
+    query?
+        .split('&')
+        .find_map(|m| m.strip_prefix("entry="))
+        .filter(|e| is_entry_id(e))
+        .map(str::to_owned)
+}
 /// Declaring an entry's address.
 pub const DECLARE_PATH: &str = "/agents/{agent}/prepare/entries";
 /// Revising or retiring an entry's address.
@@ -117,7 +148,7 @@ pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the 
 /// The page's routes and the system prompt box's, merged into the reading
 /// surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
-    let (page_seams, declare_seams, entry_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let (declare_seams, entry_seams) = (seams.clone(), seams.clone());
     let (draft_seams, held_seams, state_seed_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     let prompt_save_seams = seams;
@@ -125,12 +156,8 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .route(
             PAGE_PATH,
             axum::routing::get(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      Query(query): Query<PageQuery>| {
-                    let seams = page_seams.clone();
-                    async move { page(store, &seams, headers, agent, query).await }
+                |Path(agent): Path<String>, RawQuery(query): RawQuery| async move {
+                    moved(&agent, query.as_deref())
                 },
             ),
         )
@@ -574,7 +601,7 @@ fn tie_of(agent: &str, entry: Option<&str>, rows: &[Row]) -> Option<Tie> {
         card: String::new(),
         part: false,
         kind: "Entry",
-        clear: format!("/agents/{agent}/prepare#claude"),
+        clear: format!("{}#claude", database_href(agent)),
         entry: Some(row.entry_id.clone()),
     })
 }
@@ -843,21 +870,35 @@ fn finished(status: StatusCode, html: Result<String, askama::Error>) -> Response
     }
 }
 
-/// **The page read** (`GET`).
-/// **The page's query**: `entry`, the entry selected for Claude Code, by
-/// its identity.
-#[derive(Deserialize, Default)]
-pub struct PageQuery {
-    #[serde(default)]
-    entry: Option<String>,
+/// **The Prepare state address, read** (Spec 6.3): 303 to the agent page
+/// with its database open, its `entry` carried where it is an entry's
+/// identity, reading nothing. An identity of another shape is refused 400
+/// in the reading pages' words, as the page it leads to refuses it.
+fn moved(agent: &str, query: Option<&str>) -> Response {
+    if !crate::store::identity::is_agent_id(agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let to = match entry_of(query) {
+        Some(entry) => format!("{}&entry={entry}", database_href(agent)),
+        None => database_href(agent),
+    };
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
 }
 
-pub async fn page(
+/// **The agent page with its database open** (`GET
+/// /agents/{agent}/loop?database=open`, Spec 6.3), what the Prepare state
+/// page drew: the system prompt box, the entries and Seed, an `entry`
+/// member selecting an entry for Claude Code.
+pub async fn database(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
     agent: String,
-    query: PageQuery,
+    query: Option<&str>,
 ) -> Response {
     answered(
         &store,
@@ -866,7 +907,7 @@ pub async fn page(
         &agent,
         StatusCode::OK,
         Said {
-            tie: query.entry,
+            tie: entry_of(query),
             ..Said::default()
         },
     )
@@ -995,7 +1036,7 @@ async fn answered(
             name: row.name.clone(),
             label: format!("{}/{}", row.r#box, row.name),
             roles: roles.join(", "),
-            steps: setup.as_ref().map(prepare_rail).unwrap_or_default(),
+            steps: setup.as_ref().map(agent_rail).unwrap_or_default(),
             claude: ClaudePanel::of(
                 agent,
                 CLAUDE_RULES,

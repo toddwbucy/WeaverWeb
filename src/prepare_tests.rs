@@ -1,4 +1,5 @@
 //! conforms: web-the-prepared-state-is-kept-in-weaver-web
+//! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //!
 //! **The Prepare state page** (Spec 6.4): three panes for every grant
 //! holder; declaring, revising and retiring an entry for a person whose
@@ -80,9 +81,10 @@ async fn plain(
     (status, headers, decoded(&body))
 }
 
-/// The page's address for `agent`.
+/// The page's address for `agent`: the agent page with its database open
+/// (Spec 6.3), where the Prepare state page stood.
 fn page_of(agent: &str) -> String {
-    format!("/agents/{agent}/prepare")
+    format!("/agents/{agent}/loop?database=open")
 }
 
 /// The records of the prepared state's entries: each action, its outcome
@@ -153,6 +155,126 @@ async fn the_page_carries_three_panes_for_every_grant_holder() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = plain(&o.rig.app, "GET", &page_of("karl"), None, &o.bea_session).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// **The Prepare state address answers the agent's loop address** (Spec
+/// 6.3, the Planner's ruling of 2026-12-15): `GET /agents/{agent}/prepare`
+/// answers 303 to `/agents/{agent}/loop?database=open`, an entry's identity
+/// in its query carried and a member of another shape dropped, for any
+/// reader, since it reads nothing; the page it leads to is the database,
+/// for a grant holder, under the Agent tab with the database marked among
+/// the agent page's two views, and 404 for a person holding no grant. An
+/// agent's identity of another shape is refused 400 in the pages' words.
+///
+/// Perturbations (measured 2026-12-15): answer the Prepare address 200 in
+/// the place of 303, and its status is 200; take out the loop address's
+/// branch on `database=open`, and the board is drawn in the database's
+/// place; mark the database current on the Schema page, and two links
+/// carry `aria-current`.
+#[tokio::test]
+async fn the_prepare_address_answers_the_agents_loop_address() {
+    let Some((o, _cay, dee)) = prepared().await else {
+        return;
+    };
+    let database = format!("/agents/{}/loop?database=open", o.karl);
+    let entry = "se-0123456789abcdef";
+    for (asked, to) in [
+        (format!("/agents/{}/prepare", o.karl), database.clone()),
+        (
+            format!("/agents/{}/prepare?entry={entry}", o.karl),
+            format!("{database}&entry={entry}"),
+        ),
+        (
+            format!("/agents/{}/prepare?entry=../x&y=1", o.karl),
+            database.clone(),
+        ),
+    ] {
+        for session in [&o.bea_session, &dee] {
+            let (status, headers, body) = plain(&o.rig.app, "GET", &asked, None, session).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{asked}: {body}");
+            assert_eq!(headers[header::LOCATION], to.as_str(), "{asked}");
+        }
+    }
+    let (status, _, said) = plain(
+        &o.rig.app,
+        "GET",
+        "/agents/karl/prepare",
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+    assert_eq!(said, "the agent asked for is not of its identity's shape");
+
+    let (status, _, page) = plain(&o.rig.app, "GET", &database, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<h1>The database</h1>"), "{page}");
+    assert!(page.contains("id=\"entries\""), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a></span>",
+            o.karl
+        )),
+        "{page}"
+    );
+    let (status, _, _) = plain(&o.rig.app, "GET", &database, None, &dee).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // **The loop shown** marks the other view, and draws no database.
+    let (status, _, board) = plain(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}/loop", o.karl),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{board}");
+    assert!(
+        board.contains(&format!(
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a></span>",
+            o.karl
+        )),
+        "{board}"
+    );
+    assert!(!board.contains("<h1>The database</h1>"), "{board}");
+    // **The Schema tab is the one current page** on its own page: the rail
+    // marks the database without `aria-current`, the strip's Schema tab
+    // carries it.
+    let (status, _, schema) = plain(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}/prepare/schema", o.karl),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{schema}");
+    let rail = schema
+        .split("<nav class=\"rail\"")
+        .nth(1)
+        .and_then(|r| r.split("</nav>").next())
+        .expect("the rail");
+    let strip = schema
+        .split("<nav class=\"strip-tabs\"")
+        .nth(1)
+        .and_then(|r| r.split("</nav>").next())
+        .expect("the strip");
+    assert!(
+        rail.contains(&format!(
+            "<a href=\"/agents/{}/loop?database=open\" class=\"here\">The database</a>",
+            o.karl
+        )),
+        "{rail}"
+    );
+    assert_eq!(
+        rail.matches("aria-current").count() + strip.matches("aria-current").count(),
+        1,
+        "{rail} {strip}"
+    );
+    assert!(
+        strip.contains("class=\"here\" aria-current=\"page\">Schema</a>"),
+        "{strip}"
+    );
 }
 
 /// **Declaring, revising and retiring answer in the entries' box** (Spec

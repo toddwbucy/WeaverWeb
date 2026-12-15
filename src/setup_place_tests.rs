@@ -992,15 +992,15 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert!(shown.contains(&confirmed.tuple_id), "{shown}");
     assert!(shown.contains("card-b, 0000:07:00.0"), "{shown}");
     assert!(!shown.contains(&action), "{shown}");
-    // Confirm leads on to Prepare state, the agent's own page once Confirm
-    // stands and the box is paired (Spec 6.4).
+    // Confirm leads on to Agent, the agent page with its database open once
+    // Confirm stands and the box is paired (Spec 6.2, 6.3).
     let next = match rig.store().setup(&setup).await.unwrap().unwrap().paired {
-        Some((agent, _)) => format!("/agents/{agent}/prepare"),
-        None => format!("/setup/{setup}/prepare"),
+        Some((agent, _)) => format!("/agents/{agent}/loop?database=open"),
+        None => format!("/setup/{setup}/agent"),
     };
     assert!(
         shown.contains(&format!(
-            r#"<a class="btn primary" href="{next}">Next: Prepare state</a>"#
+            r#"<a class="btn primary" href="{next}">Next: Agent</a>"#
         )),
         "{shown}"
     );

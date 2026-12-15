@@ -1,13 +1,9 @@
 {% extends "instrument.html" %}
-{% block title %}{{ name }}, Prepare state, schema - weaver-web{% endblock %}
+{% block title %}{{ name }}, the database, schema - weaver-web{% endblock %}
 {% block rail %}
-<nav class="rail" aria-label="Prepare the state of {{ name }}">
-  <span class="stage"><b>1</b> Declare</span>
-  {%- for step in steps %}
-  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
-  {%- endfor %}
-  <span class="left"><a href="/agents/{{ agent_id }}">{{ label }}</a>, {{ agent_id }}; your roles: {{ roles }}</span>
-</nav>
+{#- **The Agent tab** (Spec 6.3), the database shown at its Schema tab. -#}
+{%- let view = "schema" %}
+{% include "agent_rail.html" %}
 {% endblock %}
 {% block body %}
 {#- **The schema page, layout B** (Spec 6.4): a top bar with the agent,
@@ -16,11 +12,11 @@
     over the same version, the rows under them; Claude Code folded at the
     right edge; the status strip along the bottom. Every write is a plain
     form; Load this version is a GET and changes nothing. -#}
-<h1>Prepare state</h1>
+<h1>The database</h1>
 <div class="schema-top">
   <span class="mono">{{ name }}</span>
-  <nav class="strip-tabs" aria-label="Prepare state">
-    <a href="/agents/{{ agent_id }}/prepare">State entries</a>
+  <nav class="strip-tabs" aria-label="The database">
+    <a href="/agents/{{ agent_id }}/loop?database=open">State entries</a>
     <a href="/agents/{{ agent_id }}/prepare/schema" class="here" aria-current="page">Schema</a>
   </nav>
   {%- if let Some(st) = staged %}

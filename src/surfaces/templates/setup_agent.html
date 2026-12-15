@@ -1,0 +1,32 @@
+{% extends "setup_frame.html" %}
+{% block panes %}
+{#- **The setup's Agent step** (Spec 6.2, 6.3): the one agent page, its loop
+    around its database, in the place of the Prepare state and Loop steps,
+    which answer 303 here. What lays the agent, and, where Confirm stands,
+    the box is paired and the person reading holds a role on the agent, a
+    link to the agent page; otherwise the pane is Blocked and says what it
+    waits on. The page's "Not in this version" note names the fields the
+    console does not declare yet, which a load does not need (the Planner's
+    brief of 2026-11-28, part 5). -#}
+<section class="pane">
+  <header><h2>Agent</h2><span class="backing built">built</span>{% if loop_href.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the setup, and your roles on its agent</span></header>
+  <div class="body">
+    <p class="lede">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands{% if frame.state == "confirmed" %}, and Confirm stands{% endif %}.</p>
+    <p>The agent page draws the agent's loop around its database: its system prompt, the entries its loop reads, its schema and Seed, and the wire file it runs.</p>
+    {%- if let Some(href) = loop_href %}
+    <p class="loop">The agent is on <a href="{{ href }}">its agent page</a>.</p>
+    {%- endif %}
+  </div>
+  {%- if loop_href.is_none() %}
+  <footer>Waits on Confirm standing, the box paired, and a role on the agent.</footer>
+  {%- endif %}
+</section>
+{% endblock %}
+{% block not_in_version %}
+<aside class="not-in-version" aria-label="Not in this version">
+  <h2>Not in this version</h2>
+  <ul>
+    <li>The board and the prompt tuple panel, held by the rulings. The console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt. A load does not need them.</li>
+  </ul>
+</aside>
+{% endblock %}

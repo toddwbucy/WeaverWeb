@@ -117,7 +117,9 @@ impl TurnPage {
     pub fn href(self, agent: &str) -> String {
         match self {
             TurnPage::Loop => format!("/agents/{agent}/loop"),
-            TurnPage::Prepare => format!("/agents/{agent}/prepare"),
+            // **The agent page with its database open** (Spec 6.3), where
+            // the Prepare state page stood.
+            TurnPage::Prepare => crate::surfaces::prepare::database_href(agent),
         }
     }
 }

@@ -413,7 +413,7 @@ async fn a_table_the_agent_does_not_define_is_drawn_empty_and_said() {
 /// grants and gate-con, and the chat without gate-con says no reason; swap
 /// the answer into the log's place instead of appending it, and the
 /// composer's tag fails; link the Person step to the agent's page, and it
-/// fails.
+/// fails; drop the field's `autocomplete="off"`, and it fails.
 #[tokio::test]
 async fn the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected() {
     let Some((o, _)) = ringed().await else {
@@ -443,7 +443,12 @@ async fn the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_conne
         assert!(tag.contains(&part), "{part}: {tag}");
     }
     assert_eq!(log_of(chat), "", "the log is empty at the load");
-    assert!(chat.contains("name=\"text\""), "{chat}");
+    // **A reload starts the chat empty**, its field too: the browser is
+    // told not to restore unsent text (the Planner's review of #452).
+    assert!(
+        chat.contains("<textarea name=\"text\" rows=\"3\" required autocomplete=\"off\""),
+        "{chat}"
+    );
     assert!(!chat.contains(TALK_SHARED), "one holder: no note: {chat}");
 
     // The Person step reads the chat.
@@ -529,8 +534,14 @@ async fn the_chat_places_a_turn_and_records_no_text() {
 /// it opens no request and touches no storage, so a reload starts the chat
 /// empty.
 ///
-/// Perturbation (measured 2026-12-15): write the words through
-/// `innerHTML`, and it fails.
+/// The field is cleared only on a 2xx answer, since the page's htmx swaps
+/// a refusal (400, 403, 409, 503) without its error flag and calls it
+/// successful; a turn the server did not answer leaves a line in the log
+/// (the Planner's review of #452).
+///
+/// Perturbations (measured 2026-12-15): write the words through
+/// `innerHTML`, and it fails; clear the field on htmx's `successful`, and
+/// it fails; drop the no-answer line, and it fails.
 #[tokio::test]
 async fn the_chats_module_draws_words_as_text_and_keeps_nothing() {
     let Some((o, _)) = ringed().await else {
@@ -557,12 +568,39 @@ async fn the_chats_module_draws_words_as_text_and_keeps_nothing() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(code.contains("words.textContent = field.value;"), "{code}");
+    // The field cleared on a 2xx alone, and the only clear.
+    let clear = code.find("field.value = \"\";").expect("the clear");
+    let gate = code[..clear].rfind("if (").expect("its condition");
+    assert_eq!(
+        &code[gate..clear].trim_end(),
+        &"if (status >= 200 && status < 300) {",
+        "{code}"
+    );
+    assert_eq!(code.matches("field.value = \"\";").count(), 1, "{code}");
+    assert!(
+        code.contains("const status = event.detail.xhr ? event.detail.xhr.status : 0;"),
+        "{code}"
+    );
+    // A turn left unanswered is said in the log, as text.
+    assert!(
+        code.contains("No answer came back for this turn.")
+            && code.contains("none.textContent = NO_ANSWER;")
+            && code.contains("log.append(none);"),
+        "{code}"
+    );
     for never in [
         "innerHTML",
         "outerHTML",
         "insertAdjacentHTML",
+        "createContextualFragment",
+        "DOMParser",
+        "document.write",
         "fetch(",
         "XMLHttpRequest",
+        "sendBeacon",
+        "WebSocket",
+        "EventSource",
+        "htmx.ajax",
         "localStorage",
         "sessionStorage",
         "indexedDB",

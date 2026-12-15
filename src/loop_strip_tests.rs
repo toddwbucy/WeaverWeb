@@ -80,7 +80,7 @@ async fn the_strip_stands_for_an_admin_where_the_switch_is_on() {
     let Some(o) = rigged().await else {
         return;
     };
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
@@ -164,12 +164,22 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     let app = o
         .rig
         .with_claude_code(Client::new(claude.socket.clone(), tester.socket.clone()));
-    let page_of = |query: &str| format!("/agents/{}/loop{query}", o.karl);
+    let page_of = |query: &str| {
+        format!(
+            "/agents/{}/loop{}",
+            o.karl,
+            if query.is_empty() {
+                "?board=open"
+            } else {
+                query
+            }
+        )
+    };
     let (_, _, page) = send_as(&app, "GET", &page_of(""), None, &o.ada_session).await;
     let page = decoded(&page);
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{k}/loop#strip\" class=\"here\" aria-current=\"page\">Claude Code <span class=\"pill\">edits the loop and the state</span></a><a href=\"/agents/{k}/loop?strip=talk#strip\">{GATE_MARK}Talk to the agent <span class=\"pill\">through the gate</span></a>",
+            "<a href=\"/agents/{k}/loop?board=open#strip\" class=\"here\" aria-current=\"page\">Claude Code <span class=\"pill\">edits the loop and the state</span></a><a href=\"/agents/{k}/loop?strip=talk#strip\">{GATE_MARK}Talk to the agent <span class=\"pill\">through the gate</span></a>",
             k = o.karl
         )),
         "{page}"
@@ -244,7 +254,7 @@ async fn every_answer_lands_in_a_row_the_strip_holds() {
     let app = o
         .rig
         .with_claude_code(Client::new(claude.socket.clone(), tester.socket.clone()));
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     let mut named: Vec<String> = Vec::new();

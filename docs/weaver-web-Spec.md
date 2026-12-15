@@ -6539,11 +6539,16 @@ reaches it. **Act 2a landed on 2026-12-15**: the Agent tab, the 303 (an entry's 
 query carried, a member of another shape dropped, reading nothing, an agent's identity of
 another shape refused 400), and the database at `/agents/{agent}/loop?database=open`, which
 draws what the Prepare state page drew; the Schema tab keeps its addresses under
-`/agents/{agent}/prepare/schema`. Until the ring lands (2b) the middle of the loop is the
-board, and the rail carries the agent page's two views beside the setup's tabs, the loop and
-the database, the one shown marked. The text from "**The loop the agent runs**" below describes the page as it stands
-today, the board; it stands until the act that replaces it lands (the planned block at the end
-of this section names each act), and that act removes the text its code replaces.
+`/agents/{agent}/prepare/schema`. **Act 2b landed on 2026-12-15**: the loop's address draws
+the ring and the tables column (below), and the board stands until act 7 at
+`/agents/{agent}/loop?board=open`, and wherever the query carries a member of the board's own
+(`object`, `part`, `wire`, `strip`), so a link to it from before 2b still opens it; its forms
+post where they did. The rail carries the agent page's views beside the setup's tabs, the
+loop, the database and the board, the one shown marked. The text from "**The loop the agent
+runs**" below describes the board; where it or section 9 names the Loop page or its address
+for the board, the board is at `?board=open` since 2b. It stands until the act that replaces
+it lands (the planned block at the end of this section names each act), and that act removes
+the text its code replaces.
 
 **The fixed loop is the drawing.** The middle of the page is the loop, drawn as a ring around
 the agent's database. The free board, with its pieces and wires, goes. Nothing on the ring
@@ -6573,13 +6578,20 @@ Classify the output. **A table that sits on no step** (the round-trip samples, t
 tables) is drawn inside the database, covering no step. **WeaverAgent defines the behaviour
 tables, the vocabulary, risky words, the tools table and the settings**, and none is defined
 yet. Until each is, its step is drawn with its tables named and empty, and the column says
-that the agent defines no such table yet. Build the prompt reads the system prompt now (the
-system prompt box, below), and the three model passes read the model and its contexts now.
+that the agent defines no such table yet. The results history, the round-trip samples and the
+trace tables are read by no step today either, and are drawn the same way (act 2b). Build the
+prompt reads the system prompt now (the system prompt box, below), and the three model passes
+read the model and its contexts now: until act 5c, the deployment record as Confirm locked it,
+read only, which a person holding no admin grant is told is an admin's, as on the board.
 
 **Selecting works both ways.** Select a step and the tables it reads open in the tables
 column. Select a table and the steps it covers are lit on the ring. "Draw every link" draws
 the whole map at once. With nothing selected the tables column shows the whole database. The
-selection is the page's query, so a selection is a link and is read with no script.
+selection is the page's query, so a selection is a link and is read with no script: `step`
+names a step, `table` a table, and `links=all` draws every link; a step named wins over a table
+named, a name that is neither selects nothing, and a member named twice is read at its first,
+an invalid first value included (act 2b). The database itself is a link to
+the database view.
 
 **The database itself opens the schema**: the library, the versions, the rows, the import,
 staging, Seed and Install state, and Fork to a new agent, which comes later. This is what
@@ -9193,7 +9205,8 @@ retires the board, which keeps the wire file's save, install and read back (sect
 retires the board's assertions above with their headers. The migrations' tables stay: they
 are append-only records, their writes go, and no migration drops a row. Until an act lands,
 the assertions it retires stand for the code as it is. **2a landed on 2026-12-15** and
-enforces its two assertions; it retired none.
+enforces its two assertions; it retired none. **2b landed on 2026-12-15** and enforces its
+three; it retired none.
 
 Their acts: `web-the-agent-tab-replaces-prepare-state-and-the-loop`, 2a;
 `web-the-prepare-address-answers-the-agents-loop-address`, 2a;
@@ -14170,7 +14183,7 @@ a local address, through the same seam that sets the API's base.
 | the console holds a person's second identical verb while the first is in flight, from its check to its answer, and nothing else | perturbation, in `src/verbs_tests.rs` against the real listener and a fake admin-con: drop the hold, and `a_second_identical_verb_is_held_while_the_first_is_in_flight` finds the second `load` at admin-con; keep the hold past the answer, and the third is held; raise an alert for it, record no refusal, or name no first, and it fails; claim the ask only at its enqueue, and `a_second_ask_is_held_from_the_firsts_check` sends two frames; hold by verb alone or by person alone, and `a_different_verb_and_another_persons_same_verb_are_not_held` holds one; keep the connection's asks beyond it, and `the_hold_ends_with_its_connection` holds the load after the reconnection; leave a claim on the connection when its ask ends before its frame, and `a_claim_ends_with_an_ask_that_ends_before_its_frame` holds the next (11 cases, each caught) |
 | past the page's wait an ask through htmx says in its pane when it was taken, as what, and where its outcome goes | perturbation, in `src/verbs_tests.rs`, `past_the_bound_an_htmx_ask_says_so_in_its_pane`: drop the time, the first record, the wait, or the connection's hold from the line, of a verb or a turn, and it fails (6 cases, each caught) |
 | the agent page asks in place: each form posts through htmx and without it, each verb on a queue and in a slot of its own outside `#run`, a pending verb form kept through the poll's swap, and the asking line names the wait | perturbation, in `src/verbs_tests.rs`, `the_agent_page_asks_in_place`: put a verb's slot inside `#run`, and the poll's fragment carries it; drop the poll's `abort` or its immediate settle, a verb form's own queue, disabled button, indicator, id or `hx-preserve` (a warned verb's in `transition_tests::the_run_panes_re_read_by_themselves`), or the turn form's dropped second submit or disabled button, and a pending form can be redrawn, pressed again unseen or posted plain; put the verbs back on one queue, and a verb is held behind another's request; name a wait not the bound, and the asking line misstates it; drop the stylesheet's rule, and the asking line never shows; the browser checks of 2026-11-13 and 2026-11-14 under the CSP header hold what the attributes do (16 cases, each caught) |
-| the agent page says the save point the next load restores is named on the Loop page, under the system prompt, linking it, and no longer restates admin's `[restore]` rule (section 2.13, 7.5) | `the_agent_page_names_the_loop_page_for_a_save_point` in `src/reading_tests.rs`: restore the old statement, and its words are found (measured 2026-12-05) |
+| the agent page says the save point the next load restores is named in the agent's database, under the system prompt, linking it (the Loop page until the box moved, linked there since act 2b), and no longer restates admin's `[restore]` rule (section 2.13, 7.5) | `the_agent_page_names_the_loop_page_for_a_save_point` in `src/reading_tests.rs`: restore the old statement, and its words are found (measured 2026-12-05) |
 | a verb admin's state table refuses in the row's last reading is warned of beside its form and offered still, read at the build's pin | perturbation, in `src/transition_tests.rs`, `the_agent_page_warns_of_a_verb_the_state_table_refuses`, against the real listener and a fake admin-con: read idle, `load` is warned `AgentRunning` and `save-point` and `unload` are not; read active, `load` and `save-point` are warned; read in transition, both are warned with the lock held and free told apart, dated by the transition; read unloaded, `save-point` alone; each warning names the reading and its date and every form stays; drop the warning from the template, change a cell, or ignore a standing transition, and the case fails; `the_state_table_cells_follow_the_contract_as_read` in `src/surfaces/admin_table.rs`: every cell stands on the words of the contract's section 4.1 as held in `admin-table-5ec7ecf8.md`, and every warning is the derivation's; change a cell or a copy's word, and the case fails; and `the_state_table_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
 | a turn's text is in no audit record and no log line | perturbation, in `src/verbs_tests.rs`: put the text in the first record, and the row carries it; log it at debug in the held section, and the process's capture of every line finds it |
 | every person, role or grant written has an audit record naming its principal, and its outcome is a second record naming the first | perturbation, **owed**: update the first record with the outcome instead of appending a second, and an ask whose answer is lost reads as never answered with no trace of the rewrite; write a grant with the audit write dropped, and the grant lands with no record; add a passkey with the audit write dropped, and the write lands with no record; record the material in an authentication write's record, and a read of the audit table is a set of credentials. The server's own asks and a person's verbs and turns stand in their own rows. Lands with the IAM act |
@@ -14606,7 +14619,10 @@ a local address, through the same seam that sets the API's base.
 | only a person holding `operator` on the agent reloads, whatever verbs another role carries, each refusal one record before any frame (section 6.3) | perturbation in `src/loop_tests.rs`, `only_an_operator_holder_reloads`: drop the handler's `operator` check, and the observer's reload sends an `unload` frame |
 | a reload left half done draws the unload that ran at the refusal's status and raises one alert, the door's or its own (sections 2.14, 6.3) | perturbations in `src/loop_tests.rs`: `a_refused_load_draws_the_unload_that_ran`, answer a 500 with nothing drawn, and the page is the plain fault; raise the reload's alert whether or not the door raised one, and a second alert stands; `a_reload_left_half_done_raises_an_alert`, raise nothing from the reload, and no alert stands |
 | the Agent tab replaces Prepare state and the Loop: the setup's rail is Models, Adapter, Placement, Confirm, Agent, Agent opening the agent page, and the two old steps answer 303 to the Agent step (sections 6.2, 6.3) | perturbations in `src/setup_tests.rs`, `the_agent_tab_replaces_prepare_state_and_the_loop`: answer the old steps 200 in the place of 303, and their status is 200; name the Agent tab Loop, and no step named Agent is marked |
-| the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the board is drawn in the database's place |
+| the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the board (the ring since act 2b) is drawn in the database's place |
+| the loop's address draws the ring: the twelve steps in the loop's order, each a link, around the agent's database, itself a link to the database view, holding the twelve tables; the board stands at `?board=open` and wherever the query carries a member of its own; a person holding no grant is answered 404 (section 6.3, act 2b) | perturbations in `src/ring_tests.rs`, `the_ring_draws_the_twelve_steps_around_the_database`: draw the steps in reverse, and they are out of order; send the bare loop address to the board, and no ring is drawn; open the board on `board=open` alone, and a link with `object` draws the ring; in `src/surfaces/mod.rs`, `the_boards_kinds_are_strokes_beside_their_words` holds the ring's kinds as the board's: draw its gate in `n-service`, give its words a kind's fill, or stroke its behaviour group in a kind, and it fails; `the_rings_selection_is_its_widest_line`: set a selected step at 2.5, or a link at 3, and it fails (each measured 2026-12-15) |
+| a step opens its tables and a table lights its steps: the query's `step` marks the step, lights the tiles of the tables it reads with a link to each and holds them in the column, a model pass the model and its contexts; `table` marks the tile, lights the steps it covers with a link to each and names them, the tools the three steps where an action can fire; nothing selected, or a name of neither, shows the whole database; `links=all` draws every link (section 6.3, act 2b) | perturbations in `src/ring_tests.rs`, `a_step_opens_its_tables_and_a_table_lights_its_steps`: light no step for a selected table, and Classify the STE is not lit for the tools; let a step's tables be its own reads alone, and Classify the STE opens no Tools; draw no faint links, and `links=all` draws only the selection's; in `src/surfaces/ring.rs`, `the_query_names_the_selection`: read a member named twice at its last, and `step=check&step=model` selects Model (each measured 2026-12-15) |
+| a table the agent does not define is drawn named and empty, its tile saying "not defined", and the column says the agent defines no such table yet, alone or among a step's tables; the prompts read the system prompt now, linked in the agent's database (section 6.3, act 2b) | perturbation in `src/ring_tests.rs`, `a_table_the_agent_does_not_define_is_drawn_empty_and_said`: hold the vocabulary as the system prompt is held, and its tile and column say nothing of its absence (measured 2026-12-15) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

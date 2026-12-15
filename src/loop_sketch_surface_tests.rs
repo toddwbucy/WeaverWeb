@@ -61,7 +61,15 @@ async fn grid(o: &Operated, session: &str, query: &str) -> String {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop{query}", o.karl),
+        &format!(
+            "/agents/{}/loop{}",
+            o.karl,
+            if query.is_empty() {
+                "?board=open"
+            } else {
+                query
+            }
+        ),
         None,
         session,
     )
@@ -240,7 +248,7 @@ async fn a_drawn_card_changes_on_its_contract_card() {
         return;
     };
     let action = format!("action=\"/agents/{}/loop/sketches\"", o.karl);
-    for query in ["", "?draw=new"] {
+    for query in ["", "?board=open&draw=new"] {
         let page = grid(&o, &o.bea_session, query).await;
         let contract = between(&page, "id=\"loop-contract\"", "</aside>");
         assert!(!contract.contains(&action), "{query}: {contract}");

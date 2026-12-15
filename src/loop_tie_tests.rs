@@ -87,7 +87,15 @@ async fn grid(app: &axum::Router, o: &Operated, session: &str, query: &str) -> S
     let (status, _, page) = send_as(
         app,
         "GET",
-        &format!("/agents/{}/loop{query}", o.karl),
+        &format!(
+            "/agents/{}/loop{}",
+            o.karl,
+            if query.is_empty() {
+                "?board=open"
+            } else {
+                query
+            }
+        ),
         None,
         session,
     )
@@ -152,7 +160,7 @@ async fn a_selection_ties_the_strips_send_to_its_card() {
     // Talk to the agent's tab carries no chip.
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{}/loop#strip\" aria-label=\"Remove put_turn: its card no longer goes with the message\">x</a>",
+            "<a href=\"/agents/{}/loop?board=open#strip\" aria-label=\"Remove put_turn: its card no longer goes with the message\">x</a>",
             o.karl
         )),
         "{page}"
@@ -437,7 +445,7 @@ async fn a_later_version_selected_reads_as_itself() {
         "the board marks its name's row, the assembly's: {page}"
     );
     assert!(
-        page.contains(&format!("?object={}#board", first.object_id)),
+        page.contains(&format!("&object={}#board", first.object_id)),
         "the row stays the assembly's version: {page}"
     );
 }
@@ -495,6 +503,7 @@ async fn a_selection_keeps_the_strips_tab() {
         &crate::store::loop_sketch_tests::card("none"),
     )
     .await;
+    // The strip's tab is a board member of its own (act 2b).
     let page_href = format!("/agents/{}/loop", o.karl);
     let talk = grid(&o.rig.app, &o, &o.ada_session, "?strip=talk").await;
     let plain = grid(&o.rig.app, &o, &o.ada_session, "").await;
@@ -505,7 +514,7 @@ async fn a_selection_keeps_the_strips_tab() {
             2,
             "the board's and the table's: {talk}"
         );
-        let bare = format!("href=\"{page_href}?object={id}#board\"");
+        let bare = format!("href=\"{page_href}?board=open&object={id}#board\"");
         assert!(!talk.contains(&bare), "{bare}: {talk}");
         assert_eq!(plain.matches(&bare).count(), 2, "{plain}");
     }

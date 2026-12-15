@@ -9,7 +9,7 @@
     The textarea's text starts on the line after its tag, since a browser
     drops one newline right after it. No inline script. -#}
 <h1>{{ name }}: code and test</h1>
-<p class="lede"><span class="mono">{{ agent_id }}</span>; the files are the agent's drafts folder's, which Claude Code's session writes too; <a href="/agents/{{ agent_id }}/loop">back to the Loop board</a></p>
+<p class="lede"><span class="mono">{{ agent_id }}</span>; the files are the agent's drafts folder's, which Claude Code's session writes too; <a href="/agents/{{ agent_id }}/loop?board=open">back to the board</a></p>
 <div class="stack">
 {%- if let Some(y) = yours %}
 <section class="pane" id="yours">

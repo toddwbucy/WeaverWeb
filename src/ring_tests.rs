@@ -541,7 +541,8 @@ async fn the_chat_places_a_turn_and_records_no_text() {
 ///
 /// Perturbations (measured 2026-12-15): write the words through
 /// `innerHTML`, and it fails; clear the field on htmx's `successful`, and
-/// it fails; drop the no-answer line, and it fails.
+/// it fails; drop the no-answer line, and it fails; clear the field
+/// whatever it holds, and it fails.
 #[tokio::test]
 async fn the_chats_module_draws_words_as_text_and_keeps_nothing() {
     let Some((o, _)) = ringed().await else {
@@ -567,12 +568,22 @@ async fn the_chats_module_draws_words_as_text_and_keeps_nothing() {
         .filter(|l| !l.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(code.contains("words.textContent = field.value;"), "{code}");
-    // The field cleared on a 2xx alone, and the only clear.
+    // The words sent are the field's as the turn leaves, drawn as text.
+    assert!(code.contains("    sent = field.value;"), "{code}");
+    assert!(code.contains("words.textContent = sent;"), "{code}");
+    // The field cleared on a 2xx alone, while it still holds the words
+    // sent (CodeRabbit on #449: a draft typed in flight stays), and the
+    // only clear.
     let clear = code.find("field.value = \"\";").expect("the clear");
-    let gate = code[..clear].rfind("if (").expect("its condition");
+    let held = code[..clear].rfind("if (").expect("its condition");
     assert_eq!(
-        &code[gate..clear].trim_end(),
+        &code[held..clear].trim_end(),
+        &"if (field.value === sent) {",
+        "{code}"
+    );
+    let gate = code[..held].rfind("if (").expect("the status");
+    assert_eq!(
+        &code[gate..held].trim_end(),
         &"if (status >= 200 && status < 300) {",
         "{code}"
     );

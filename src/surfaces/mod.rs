@@ -1379,6 +1379,41 @@ mod tests {
         }
     }
 
+    /// **The ring's links keep their focus outline** (CodeRabbit on #449):
+    /// a step, a tile and the database draw keyboard focus as the board
+    /// does, the ring's outline round the link, apart from the stroke a
+    /// selection or a light sets, so a selected or lit step still shows it.
+    ///
+    /// Perturbation (measured 2026-12-15): switch a step's focus outline
+    /// off, and it fails.
+    #[test]
+    fn the_rings_links_keep_their_focus_outline() {
+        let css = css();
+        for selector in [
+            "svg.ring .step:focus-visible",
+            "svg.ring .tile:focus-visible",
+            "svg.ring .db:focus-visible",
+        ] {
+            assert_eq!(
+                last_value(&css, selector, "outline").as_deref(),
+                Some("2px solid var(--ring)"),
+                "{selector}"
+            );
+        }
+        for (_, selectors, body) in rules(&css) {
+            for one in selectors.split(',').map(str::trim) {
+                if one.starts_with("svg.ring") && one.contains(":focus-visible") {
+                    for (property, value) in declarations(&body) {
+                        assert!(
+                            !(property == "outline" && value == "none"),
+                            "{one}: focus keeps its outline"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// **The selected state is the ring over every kind**, wider than any
     /// line the board draws, with a halo in the ring and its label bold, so
     /// a selected part or line stands out on a wide screen and is not told

@@ -204,6 +204,28 @@ fn lay_of(
     Err((why::UNPROVED, None))
 }
 
+/// **The tables of the version laid on the agent** (Spec 7.9), or none
+/// where no lay is answered: Seed refuses a keyed entry named as one of
+/// them, or as a part of one, as Install state does. A laid version the
+/// store no longer parses names no table, since it was proved before it
+/// was sent.
+pub(crate) async fn laid_tables(
+    store: &Store,
+    id: &AgentId,
+) -> anyhow::Result<Option<Vec<String>>> {
+    let Some(laid) = store.schema_laid(id).await? else {
+        return Ok(None);
+    };
+    let Some(version) = store.schema_version(&laid.version_id).await? else {
+        return Ok(Some(Vec::new()));
+    };
+    Ok(Some(
+        crate::schema_file::parse(version.text.as_bytes())
+            .map(|file| file.tables.into_iter().map(|t| t.name).collect())
+            .unwrap_or_default(),
+    ))
+}
+
 /// **The install the store holds now, or why none can be sent**: a version
 /// laid and staged, the prompt and every head as a seed reads them, and
 /// each table of the version laid with its live rows, every row judged
@@ -252,7 +274,7 @@ pub(crate) async fn install_prepared(
         InstallUnfit::EntryNamesTable(key) => (
             why::ENTRY_NAMES_TABLE,
             Some(format!(
-                "The entry {key} names a table of the schema laid; rename or retire it."
+                "The entry {key} names a table of the schema laid, or a part of one; rename or retire it."
             )),
         ),
         InstallUnfit::Row { table, key, why } => {
@@ -284,9 +306,28 @@ pub(crate) struct MoveButton {
     pub(crate) digest: String,
 }
 
+impl MoveButton {
+    /// A button of a closed pane, read nothing.
+    fn closed() -> Self {
+        MoveButton {
+            offered: false,
+            why: "",
+            total: None,
+            detail: None,
+            read: String::new(),
+            digest: String::new(),
+        }
+    }
+}
+
 /// **The Move pane as it draws.**
 pub(crate) struct MoveView {
     pub(crate) agent_id: String,
+    /// **Whether the pane is open** (Spec 7.9): the queries proved and the
+    /// rows judged only where the person opens it or asks a move, never on
+    /// every draw of the schema page. Closed, it names the version laid
+    /// and a link that opens it.
+    pub(crate) open: bool,
     pub(crate) lay_once: &'static str,
     pub(crate) replaces: &'static str,
     /// The version laid, said, or none.
@@ -297,15 +338,39 @@ pub(crate) struct MoveView {
 }
 
 /// **The pane read** for `person`, with an ask's `outcome` where one was
-/// asked; `install_on` is the server's switch.
+/// asked; `install_on` is the server's switch, and `open` whether the pane
+/// is read whole.
 pub(crate) async fn move_view(
     store: &Store,
     listener: &Listener,
     person: &str,
     id: &AgentId,
     install_on: bool,
+    open: bool,
     outcome: Option<String>,
 ) -> anyhow::Result<MoveView> {
+    let laid = match store.schema_laid(id).await? {
+        Some(laid) => match store.schema_version(&laid.version_id).await? {
+            Some(v) => Some(format!(
+                "Laid: version {} ({}), digest {}.",
+                v.version, laid.version_id, laid.sha256
+            )),
+            None => Some(format!("Laid: {}.", laid.version_id)),
+        },
+        None => None,
+    };
+    if !open {
+        return Ok(MoveView {
+            agent_id: id.as_str().to_owned(),
+            open,
+            lay_once: LAY_ONCE,
+            replaces: INSTALL_REPLACES,
+            laid,
+            lay: MoveButton::closed(),
+            install: MoveButton::closed(),
+            outcome,
+        });
+    }
     let granted = store.verbs_on(person, id).await?;
     let row = store.agent(id).await?;
     let takes = listener.takes_moves(id);
@@ -319,16 +384,6 @@ pub(crate) async fn move_view(
             row.in_transition_at.is_some(),
         ),
         None => Some(why::NOT_READ),
-    };
-    let laid = match store.schema_laid(id).await? {
-        Some(laid) => match store.schema_version(&laid.version_id).await? {
-            Some(v) => Some(format!(
-                "Laid: version {} ({}), digest {}.",
-                v.version, laid.version_id, laid.sha256
-            )),
-            None => Some(format!("Laid: {}.", laid.version_id)),
-        },
-        None => None,
     };
     let lay = match lay_prepared(store, id).await? {
         Ok((lay, named)) => MoveButton {
@@ -398,6 +453,7 @@ pub(crate) async fn move_view(
     };
     Ok(MoveView {
         agent_id: id.as_str().to_owned(),
+        open,
         lay_once: LAY_ONCE,
         replaces: INSTALL_REPLACES,
         laid,
@@ -498,7 +554,11 @@ pub async fn lay(
     );
     // **The ask and its answer's record in a task the request cannot cut**:
     // the lay's answer is kept beside its record once admin answers
-    // `schema_laid`, whatever became of the request.
+    // `schema_laid`, whatever became of the request; an answer that cannot
+    // be kept is said on the page, since the page names the version laid
+    // from it alone.
+    let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let task_unkept = unkept.clone();
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
             .ask_under(admission, &task_asker, &task_id, Act::LaySchema(lay))
@@ -515,6 +575,7 @@ pub async fn lay(
                 .and_then(|a| a.as_bool())
             && let Err(e) = task_store.schema_lay_answered(&first, again).await
         {
+            task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
             tracing::error!(
                 "{task_id}: a lay's answer could not be kept beside its record {first}: {e:#}"
             );
@@ -531,10 +592,15 @@ pub async fn lay(
                 .and_then(|a| a.get("again"))
                 .and_then(|a| a.as_bool())
                 == Some(true);
-            if again {
+            let said = if again {
                 format!("Laid already: {named} stood as laid, and nothing was written.")
             } else {
                 format!("Laid: {named}.")
+            };
+            if unkept.load(std::sync::atomic::Ordering::SeqCst) {
+                format!("{said} {LAY_UNKEPT}")
+            } else {
+                said
             }
         },
         crate::surfaces::prompt_box::refusal_said,
@@ -545,6 +611,12 @@ pub async fn lay(
     };
     super::prepare_schema::move_answered(&store, seams, &headers, &agent, status, outcome).await
 }
+
+/// A lay's answer this server could not keep (Spec 7.9).
+pub const LAY_UNKEPT: &str = "This server could not keep admin's answer, so the page names no version laid: lay the same version again, and admin answers that it stands.";
+/// An install's save point this server could not keep.
+pub const INSTALL_UNKEPT: &str =
+    "This server could not keep the save point beside the install's record.";
 
 /// **Install state** (`POST`, Spec 6.4, 7.9): switched off, 403 with no
 /// record; else the form parsed (400); the session, the admission and any
@@ -611,7 +683,9 @@ pub async fn install(
         id.clone(),
     );
     // **The ask and its answer's record in a task the request cannot cut**,
-    // as a seed's.
+    // as a seed's; a save point that cannot be kept is said on the page.
+    let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let task_unkept = unkept.clone();
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
             .ask_under(admission, &task_asker, &task_id, Act::InstallState(install))
@@ -628,6 +702,7 @@ pub async fn install(
                 .and_then(|s| s.as_str())
             && let Err(e) = task_store.state_install_answered(&first, save_point).await
         {
+            task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
             tracing::error!(
                 "{task_id}: an install's save point could not be kept beside its record {first}: {e:#}"
             );
@@ -638,7 +713,7 @@ pub async fn install(
     let (status, _, outcome) = match said_of(
         asked,
         |outcome| {
-            format!(
+            let said = format!(
                 "Installed: the system prompt's version {version} and {entries} {}, save point {}.",
                 if entries == 1 { "entry" } else { "entries" },
                 outcome
@@ -647,7 +722,12 @@ pub async fn install(
                     .and_then(|a| a.get("save_point"))
                     .and_then(|s| s.as_str())
                     .unwrap_or("not named")
-            )
+            );
+            if unkept.load(std::sync::atomic::Ordering::SeqCst) {
+                format!("{said} {INSTALL_UNKEPT}")
+            } else {
+                said
+            }
         },
         crate::surfaces::prepare::seed_refusal_said,
         INSTALL_NOT_CONFIRMED,

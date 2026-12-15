@@ -21,11 +21,15 @@ use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
 use crate::loop_tests::decoded;
+use crate::state_value::Shape;
 use crate::store::audit::Target;
 use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
+use crate::store::state::PersonSource;
+use crate::store::state_tests::{declare, save};
 use crate::store::{AgentId, Store};
-use crate::surfaces::prepare_move::{INSTALL_STALE, LAY_STALE, why};
+use crate::surfaces::prepare::seed_why;
+use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNKEPT, LAY_STALE, LAY_UNKEPT, why};
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// A schema whose one query proves.
@@ -170,18 +174,66 @@ async fn template(s: &Store, person: &str, agent: &AgentId, name: &str, text: &s
     version_id
 }
 
-/// The schema page as bea reads it on `app`.
+/// The schema page as bea reads it on `app`, its Move pane open.
 async fn page_on(o: &Operated, app: &axum::Router) -> String {
-    let (status, _, page) = send_as(
+    read_as(
+        o,
         app,
-        "GET",
-        &format!("/agents/{}/prepare/schema", o.karl),
-        None,
-        &o.bea_session,
+        &format!("/agents/{}/prepare/schema?move=open", o.karl),
     )
-    .await;
+    .await
+}
+
+/// The page at `uri` as bea reads it on `app`.
+async fn read_as(o: &Operated, app: &axum::Router, uri: &str) -> String {
+    let (status, _, page) = send_as(app, "GET", uri, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     decoded(&page)
+}
+
+/// The Seed button disabled with `why`, as the Prepare state page draws it.
+fn seed_disabled(why: &str) -> String {
+    format!(
+        "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"state-seed-why\">Seed</button><span class=\"why\" id=\"state-seed-why\">{why}</span>"
+    )
+}
+
+/// The records a person's asks wrote.
+async fn records(o: &Operated) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit WHERE principal = 'person'")
+        .fetch_one(&o.rig.store().pool)
+        .await
+        .unwrap()
+}
+
+/// An entry keyed `key` declared on karl and valued `value`, as text.
+async fn entry(o: &Operated, key: &str, value: &str) {
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (entry, _) = declare(s, &o.bea, &karl, key, Shape::Text).await;
+    save(s, &o.bea, &karl, &entry, 0, value, PersonSource::Typed).await;
+}
+
+/// Every insert into the answer's table refused by a trigger, as a store
+/// that cannot keep an answer refuses it: the lay's (`lay`) or the
+/// install's.
+async fn refusing(o: &Operated, lay: bool) {
+    let pool = &o.rig.store().pool;
+    sqlx::raw_sql(
+        "CREATE FUNCTION wwt_refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let trigger = if lay {
+        "CREATE TRIGGER wwt_refuse BEFORE INSERT ON schema_lay_answer \
+         FOR EACH ROW EXECUTE FUNCTION wwt_refuse()"
+    } else {
+        "CREATE TRIGGER wwt_refuse BEFORE INSERT ON state_install_answer \
+         FOR EACH ROW EXECUTE FUNCTION wwt_refuse()"
+    };
+    sqlx::raw_sql(trigger).execute(pool).await.unwrap();
 }
 
 /// The button `label` disabled with `why`, its reason's id `id`.
@@ -417,8 +469,19 @@ async fn lay_schema_sends_the_staged_file_once_its_queries_prove() {
     );
 
     // **Another version staged is refused**: a changed schema is a new
-    // agent.
-    crate::prepare_rows_tests::stage(&s, &bea, &karl, &unproved, Some(&moved)).await;
+    // agent. A staging is refused once a lay is answered, so the other
+    // version is staged as one made while the lay was in flight leaves it.
+    sqlx::query(
+        "INSERT INTO agent_schema_staged (agent_id, version_id, person_id, first_record) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(&o.karl)
+    .bind(&unproved)
+    .bind(&bea)
+    .bind(s.mint_key("au").await.unwrap())
+    .execute(&s.pool)
+    .await
+    .unwrap();
     let said = page_on(&o, &app).await;
     assert!(
         said.contains(&disabled("Lay schema", "lay-why", why::LAID_OTHER)),
@@ -860,15 +923,425 @@ async fn at_version_8_the_prompts_install_is_judged_on_install_state() {
     }
 }
 
-/// **A lay's answer naming another origin is refused at the door** (Spec
-/// 7.9; the contract's section 8.16): the answer is the connection's fault,
-/// and no version is kept as laid.
+/// **A lay's answer out of what was sent is refused at the door** (Spec
+/// 7.9; the contract's section 8.16): an answer naming another origin,
+/// digest, length or version, or whose `again` is not a boolean, is the
+/// connection's fault, and no version is kept as laid.
 ///
-/// Perturbation (measured 2026-12-15): leave the origin out of the door's
-/// `schema_laid` check, and the answer is taken, no refusal reaching
+/// Perturbations (each measured 2026-12-15): leave the origin, the digest,
+/// the length or the version out of the door's `schema_laid` check, or
+/// take any `again`, and that answer is taken, no refusal reaching
 /// admin-con.
 #[tokio::test]
-async fn a_laid_answer_naming_another_origin_is_refused_at_the_door() {
+async fn a_laid_answer_out_of_what_was_sent_is_refused_at_the_door() {
+    let digest = sha256_hex(MOVED.as_bytes());
+    let base = json!({
+        "kind": "schema_laid",
+        "sha256": digest,
+        "bytes": MOVED.len(),
+        "version": 1,
+        "again": false,
+    });
+    for (member, value) in [
+        ("origin", json!("sv-ffffffffffffffff")),
+        ("sha256", json!("f".repeat(64))),
+        ("bytes", json!(MOVED.len() + 1)),
+        ("version", json!(2)),
+        ("again", json!("no")),
+    ] {
+        let Some(mut o) = rigged().await else {
+            return;
+        };
+        let s = o.rig.store().clone();
+        let karl: AgentId = o.karl.parse().unwrap();
+        let bea = o.bea.clone();
+        let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+        crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+        let (posting, session, at, posted) = (
+            o.rig.app.clone(),
+            o.bea_session.clone(),
+            format!("/agents/{}/prepare/schema/lay", o.karl),
+            form(&moved, &digest),
+        );
+        let asked =
+            tokio::spawn(
+                async move { send_as(&posting, "POST", &at, Some(posted), &session).await },
+            );
+        let id = match next(&mut o.admin_con).await {
+            ToClient::LaySchema { id, .. } => id,
+            other => panic!("{member}: expected the lay, got {other:?}"),
+        };
+        let mut answer = base.clone();
+        answer["origin"] = json!(moved);
+        answer[member] = value;
+        o.admin_con.send(answered(id, "lay-schema", answer)).await;
+        match next(&mut o.admin_con).await {
+            ToClient::Refusal { .. } => {}
+            other => panic!("{member}: expected the answer refused, got {other:?}"),
+        }
+        let (status, _, said) = asked.await.unwrap();
+        assert_ne!(status, StatusCode::OK, "{member}: {said}");
+        assert_eq!(s.schema_laid(&karl).await.unwrap(), None, "{member}");
+        let answers: i64 = sqlx::query_scalar("SELECT count(*) FROM schema_lay_answer")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+        assert_eq!(answers, 0, "{member}");
+    }
+}
+
+/// **A key names a laid table or a part of one** (Spec 7.9; the operator
+/// contract's section 8.16): the table's name, or that name, a `.` and
+/// digits, a leading zero among them; never another table's prefix, a name
+/// with nothing or anything but digits after its `.`.
+#[test]
+fn a_key_names_a_table_or_a_part_of_one() {
+    use crate::link::state_install::names_a_table;
+    for (key, names) in [
+        ("node", true),
+        ("node.2", true),
+        ("node.02", true),
+        ("node.1", true),
+        ("node.", false),
+        ("node.x", false),
+        ("node.2x", false),
+        ("nodes", false),
+        ("nod", false),
+        ("edge.2", false),
+    ] {
+        assert_eq!(names_a_table(key, ["node", "other"]), names, "{key}");
+    }
+}
+
+/// **Once a schema is laid, Seed waits for Install state's switch, and
+/// never sends an entry named as a laid table or a part of one** (Spec
+/// 7.9; the Planner's ruling of 2026-12-15 on #447): a seed replaces all
+/// of state, the tables' rows among it, and the agent lands an entry keyed
+/// by a laid table as that table's rows. Switched off, Seed is disabled
+/// with its reason and its post refused 403; on, it is offered, and an
+/// entry keyed `node` or `node.2` disables it and refuses its post 422;
+/// each refusal with no record and nothing sent.
+///
+/// Perturbations (each measured 2026-12-15): drop the switch's check in
+/// Seed's `prepared`, and the default server's Seed is not refused for
+/// the switch; drop the table-name check, and the entry keyed by the
+/// table is offered.
+#[tokio::test]
+async fn once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry() {
+    for key in ["node", "node.2"] {
+        let Some(mut o) = rigged().await else {
+            return;
+        };
+        let s = o.rig.store().clone();
+        let karl: AgentId = o.karl.parse().unwrap();
+        let bea = o.bea.clone();
+        let off = o.rig.app.clone();
+        let on = o.rig.with_install_state();
+        let prepare = format!("/agents/{}/prepare", o.karl);
+        let uri = format!("/agents/{}/prepare/seed", o.karl);
+        let posted = format!("prompt=1&frame={}", "a".repeat(64));
+        crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+        entry(&o, "k", "\"v\"").await;
+        let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+        crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+        laid(&o, &moved).await;
+
+        let said = read_as(&o, &off, &prepare).await;
+        assert!(
+            said.contains(&seed_disabled(seed_why::LAID_SWITCHED_OFF)),
+            "{said}"
+        );
+        let before = records(&o).await;
+        let (status, _, said) =
+            send_as(&off, "POST", &uri, Some(posted.clone()), &o.bea_session).await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::FORBIDDEN, seed_why::LAID_SWITCHED_OFF)
+        );
+        assert_eq!(records(&o).await, before, "no record");
+        let said = read_as(&o, &on, &prepare).await;
+        assert!(
+            said.contains("<button type=\"submit\" class=\"verb\">Seed</button>"),
+            "{said}"
+        );
+
+        entry(&o, key, "\"[]\"").await;
+        let said = read_as(&o, &on, &prepare).await;
+        assert!(
+            said.contains(&seed_disabled(seed_why::ENTRY_NAMES_TABLE)),
+            "{key}: {said}"
+        );
+        let before = records(&o).await;
+        let (status, _, said) = send_as(&on, "POST", &uri, Some(posted), &o.bea_session).await;
+        assert_eq!(
+            (status, said.as_str()),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                seed_why::ENTRY_NAMES_TABLE
+            ),
+            "{key}"
+        );
+        assert_eq!(records(&o).await, before, "{key}: no record");
+        nothing_asked(&mut o.admin_con).await;
+        let seeds: i64 = sqlx::query_scalar("SELECT count(*) FROM state_seed")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+        assert_eq!(seeds, 0, "{key}");
+    }
+}
+
+/// **A person whose roles lack the move's lines is refused under the
+/// hold** (Spec 2.13, 7.9): the grant is read on `lay-schema` and
+/// `install-state`, never on `seed`, so with the operator narrowed to
+/// 0066's fifteen both buttons are disabled with their grant's reason, and
+/// each post that reaches the held ask is refused 403 with one refusal
+/// record and nothing sent.
+///
+/// Perturbation (measured 2026-12-15): read Install state's grant on
+/// `seed`, and the install is sent.
+#[tokio::test]
+async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    sqlx::query(
+        "UPDATE role SET verbs = array_remove(array_remove(verbs, 'lay-schema'), 'install-state'), \
+         version = version + 1 WHERE name = 'operator'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let said = page_on(&o, &on).await;
+    assert!(
+        said.contains(&disabled("Lay schema", "lay-why", why::LAY_NOT_GRANTED)),
+        "{said}"
+    );
+    assert!(
+        said.contains(&disabled(
+            "Install state",
+            "install-why",
+            why::INSTALL_NOT_GRANTED
+        )),
+        "{said}"
+    );
+    let before = records(&o).await;
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &format!("/agents/{}/prepare/schema/lay", o.karl),
+        Some(form(&moved, &sha256_hex(MOVED.as_bytes()))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert_eq!(records(&o).await, before + 1, "one refusal record");
+    nothing_asked(&mut o.admin_con).await;
+
+    laid(&o, &moved).await;
+    let frame = r#"{"prompt":"p","entries":[{"key":"node","value":[]}]}"#;
+    let before = records(&o).await;
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &format!("/agents/{}/prepare/schema/install", o.karl),
+        Some(install_form(&moved, &sha256_hex(frame.as_bytes()))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert_eq!(records(&o).await, before + 1, "one refusal record");
+    nothing_asked(&mut o.admin_con).await;
+}
+
+/// **Install state's other refusals come before any record** (Spec 7.9):
+/// an entry keyed by a laid table or a part of one, more than 32 entries,
+/// a frame past 262,144 bytes and two rows holding one key are each said
+/// beside a disabled Install state and refused 422 with their sentence, no
+/// record and nothing sent.
+///
+/// Perturbation (measured 2026-12-15): drop the table-name check in
+/// `StateInstall::new`, and the entry keyed `node.2` is offered.
+#[tokio::test]
+async fn install_states_other_refusals_come_before_any_record() {
+    let big = format!("\"{}\"", "a".repeat(crate::state_value::WRITTEN_BOUND - 2));
+    let names = |key: &str| {
+        format!(
+            "The entry {key} names a table of the schema laid, or a part of one; rename or retire it."
+        )
+    };
+    let cases: [(&str, &'static str, String); 5] = [
+        ("node", why::ENTRY_NAMES_TABLE, names("node")),
+        ("node.2", why::ENTRY_NAMES_TABLE, names("node.2")),
+        ("33", why::TOO_MANY, why::TOO_MANY.to_owned()),
+        ("big", why::PAST_BOUND, why::PAST_BOUND.to_owned()),
+        (
+            "twice",
+            why::ROW_MISFIT,
+            crate::link::state_install::row_said("node", "1b", "another row holds its key"),
+        ),
+    ];
+    for (case, why_said, body) in cases {
+        let Some(mut o) = rigged().await else {
+            return;
+        };
+        let s = o.rig.store().clone();
+        let karl: AgentId = o.karl.parse().unwrap();
+        let bea = o.bea.clone();
+        let on = o.rig.with_install_state();
+        crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+        let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+        crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+        laid(&o, &moved).await;
+        match case {
+            "33" => {
+                for n in 0..32 {
+                    entry(&o, &format!("k{n}"), "\"v\"").await;
+                }
+            }
+            "big" => {
+                for n in 0..5 {
+                    entry(&o, &format!("k{n}"), &big).await;
+                }
+            }
+            "twice" => {
+                row(&o, &moved, "node", "1", r#"{"id":1,"label":"a"}"#).await;
+                row(&o, &moved, "node", "1b", r#"{"id":1,"label":"b"}"#).await;
+            }
+            key => entry(&o, key, "\"[]\"").await,
+        }
+        let said = page_on(&o, &on).await;
+        assert!(
+            said.contains(&disabled("Install state", "install-why", why_said)),
+            "{case}: {said}"
+        );
+        let before = records(&o).await;
+        let (status, _, said) = send_as(
+            &on,
+            "POST",
+            &format!("/agents/{}/prepare/schema/install", o.karl),
+            Some(install_form(&moved, &"a".repeat(64))),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, body.as_str()),
+            "{case}"
+        );
+        assert_eq!(records(&o).await, before, "{case}: no record");
+        nothing_asked(&mut o.admin_con).await;
+    }
+}
+
+/// **Install state waits while a change is held** (Spec 6.4, 7.9): with
+/// the version laid and staged, a change Claude Code made over a head it
+/// did not read refuses Install state's post 409 with Seed's reason, before
+/// the form is compared, no record and nothing sent.
+///
+/// Perturbation (measured 2026-12-15): answer the held change 422, and
+/// the post's status is not the conflict.
+#[tokio::test]
+async fn install_state_waits_while_a_change_is_held() {
+    use crate::store::state::FromClaude;
+    use crate::store::state_tests::from_claude;
+    let Some((mut o, _, turn_id)) = crate::prepare_tests::turned().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    save(
+        &s,
+        &bea,
+        &karl,
+        &plan,
+        0,
+        "{\"step\":1}",
+        PersonSource::Typed,
+    )
+    .await;
+    let FromClaude::Held(_) =
+        from_claude(&s, &karl, &plan, 0, "{\"step\":2}", &turn_id, &bea).await
+    else {
+        panic!("held")
+    };
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    laid(&o, &moved).await;
+    let before = records(&o).await;
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &format!("/agents/{}/prepare/schema/install", o.karl),
+        Some(install_form(&moved, &"a".repeat(64))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!((status, said.as_str()), (StatusCode::CONFLICT, why::HELD));
+    assert_eq!(records(&o).await, before, "no record");
+    nothing_asked(&mut o.admin_con).await;
+}
+
+/// **A staging of another version is refused once a lay is answered**
+/// (Spec 6.4, 7.9): a staged version is replaceable only until then, since
+/// a changed schema is a new agent; the staging is refused 409 in the Stage
+/// pane, and the version laid stays staged.
+///
+/// Perturbation (measured 2026-12-15): drop the lay's check in
+/// `stage_schema`, and the other version is staged.
+#[tokio::test]
+async fn a_staging_of_another_version_is_refused_once_a_lay_is_answered() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    let other = template(&s, &bea, &karl, "Other", UNPROVED).await;
+    laid(&o, &moved).await;
+    let (status, _, said) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/prepare/schema/stage", o.karl),
+        Some(format!("version={other}&read={moved}")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(
+        decoded(&said).contains(&format!(
+            "{moved} is laid on the agent, so no other version is staged"
+        )),
+        "{said}"
+    );
+    let staged = s.staged_schema(&karl).await.unwrap().unwrap();
+    assert_eq!(staged.version.version_id, moved);
+}
+
+/// **An answer this server cannot keep is said on the page** (Spec 7.9):
+/// where the lay's answer cannot be written the page names no version
+/// laid, so it says so and how to ask again; where an install's save point
+/// cannot be written, it says that too.
+///
+/// Perturbations (each measured 2026-12-15): say nothing of an unkept lay
+/// answer, and the page's outcome lacks the sentence; the same for an
+/// install's save point.
+#[tokio::test]
+async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
+    // The lay.
     let Some(mut o) = rigged().await else {
         return;
     };
@@ -877,6 +1350,7 @@ async fn a_laid_answer_naming_another_origin_is_refused_at_the_door() {
     let bea = o.bea.clone();
     let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    refusing(&o, true).await;
     let digest = sha256_hex(MOVED.as_bytes());
     let (posting, session, at, posted) = (
         o.rig.app.clone(),
@@ -899,21 +1373,97 @@ async fn a_laid_answer_naming_another_origin_is_refused_at_the_door() {
                 "sha256": digest,
                 "bytes": MOVED.len(),
                 "version": 1,
-                "origin": "sv-ffffffffffffffff",
+                "origin": moved,
                 "again": false,
             }),
         ))
         .await;
-    match next(&mut o.admin_con).await {
-        ToClient::Refusal { .. } => {}
-        other => panic!("expected the answer refused, got {other:?}"),
-    }
     let (status, _, said) = asked.await.unwrap();
-    assert_ne!(status, StatusCode::OK, "{said}");
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(decoded(&said).contains(LAY_UNKEPT), "{said}");
     assert_eq!(s.schema_laid(&karl).await.unwrap(), None);
-    let answers: i64 = sqlx::query_scalar("SELECT count(*) FROM schema_lay_answer")
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    assert_eq!(answers, 0);
+
+    // The install.
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    laid(&o, &moved).await;
+    refusing(&o, false).await;
+    let frame = r#"{"prompt":"p","entries":[{"key":"node","value":[]}]}"#;
+    let (session, at, posted) = (
+        o.bea_session.clone(),
+        format!("/agents/{}/prepare/schema/install", o.karl),
+        install_form(&moved, &sha256_hex(frame.as_bytes())),
+    );
+    let asked =
+        tokio::spawn(async move { send_as(&on, "POST", &at, Some(posted), &session).await });
+    let id = match next(&mut o.admin_con).await {
+        ToClient::InstallState { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(answered(
+            id,
+            "install-state",
+            json!({
+                "kind": "state_seeded",
+                "sha256": sha256_hex(b"p"),
+                "bytes": 1,
+                "save_point": SAVED,
+                "entries": [{"key": "node", "sha256": sha256_hex(b"[]"), "bytes": 2}],
+            }),
+        ))
+        .await;
+    let (status, _, said) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(decoded(&said).contains(INSTALL_UNKEPT), "{said}");
+}
+
+/// **The Move pane is read only when it is opened** (Spec 7.9): a draw of
+/// the schema page proves no query and judges no row; closed, the pane
+/// names the version laid and a link that opens it, and opened, or after a
+/// move, it shows what each button would send.
+///
+/// Perturbation (measured 2026-12-15): read the pane open on every draw,
+/// and the closed page offers Lay schema.
+#[tokio::test]
+async fn the_move_pane_is_read_only_when_it_is_opened() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    let app = o.rig.app.clone();
+    let closed = read_as(&o, &app, &format!("/agents/{}/prepare/schema", o.karl)).await;
+    assert!(
+        closed.contains(&format!(
+            "<a href=\"/agents/{}/prepare/schema?move=open#move\" id=\"move-open\">Read the move</a>",
+            o.karl
+        )),
+        "{closed}"
+    );
+    assert!(!closed.contains("Lay schema</button>"), "{closed}");
+    assert!(!closed.contains("every named query proved"), "{closed}");
+    let open = page_on(&o, &app).await;
+    assert!(
+        open.contains("<button type=\"submit\" class=\"verb\">Lay schema</button>"),
+        "{open}"
+    );
+    assert!(open.contains("every named query proved"), "{open}");
+    laid(&o, &moved).await;
+    let closed = read_as(&o, &app, &format!("/agents/{}/prepare/schema", o.karl)).await;
+    assert!(
+        closed.contains(&format!("Laid: version 1 ({moved})")),
+        "{closed}"
+    );
 }

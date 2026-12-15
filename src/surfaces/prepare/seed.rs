@@ -59,6 +59,12 @@ pub mod why {
     pub const PAST_BOUND: &str = "The seed passes 262,144 bytes.";
     /// The frame read back is refused.
     pub const REFUSED: &str = "The seed's frame is refused.";
+    /// A schema is laid and Install state is switched off (Spec 7.9): a
+    /// seed replaces all of state, the tables' rows among it.
+    pub const LAID_SWITCHED_OFF: &str = "A schema is laid, and Install state is switched off.";
+    /// A keyed entry is named as a table of the schema laid, or a part of
+    /// one (Spec 7.9).
+    pub use crate::surfaces::prepare_move::why::ENTRY_NAMES_TABLE;
 }
 
 /// **Whether the agent's connection carries Seed, or why not** (Spec 7.5):
@@ -91,18 +97,34 @@ pub fn carried(
     }
 }
 
-/// **The seed the store holds now, or why none can be sent**: the latest
-/// saved prompt, every live entry with its head, in the order first
-/// declared, each of its shape, and no change held; then the frame, within
-/// its bound. The reason is the page's sentence, never a value.
+/// **The seed the store holds now, or why none can be sent**: no schema
+/// laid while Install state is switched off (`install_on`), since a seed
+/// replaces all of state and the switch keeps the tables' rows from the
+/// agent (Spec 7.9); the latest saved prompt, every live entry with its
+/// head, in the order first declared, each of its shape, and no change
+/// held; no entry named as a laid table or a part of one, which the agent
+/// would land as that table's rows; then the frame, within its bound. The
+/// reason is the page's sentence, never a value.
 pub(super) async fn prepared(
     store: &Store,
     id: &AgentId,
+    install_on: bool,
 ) -> anyhow::Result<Result<StateSeed, &'static str>> {
+    let tables = crate::surfaces::prepare_move::laid_tables(store, id).await?;
+    if tables.is_some() && !install_on {
+        return Ok(Err(why::LAID_SWITCHED_OFF));
+    }
     let (prompt, heads) = match heads(store, id).await? {
         Ok(read) => read,
         Err(why) => return Ok(Err(why)),
     };
+    if let Some(tables) = &tables
+        && heads.iter().any(|(entry, _)| {
+            crate::link::state_install::names_a_table(&entry.key, tables.iter().map(String::as_str))
+        })
+    {
+        return Ok(Err(why::ENTRY_NAMES_TABLE));
+    }
     Ok(
         StateSeed::new(prompt.version, &prompt.text, &heads).map_err(|unfit| match unfit {
             SeedUnfit::Prompt(unfit) => unfit_said(&unfit),
@@ -165,6 +187,7 @@ pub(super) async fn seed_view(
     listener: &Listener,
     person: &str,
     id: &AgentId,
+    install_on: bool,
     outcome: Option<String>,
 ) -> anyhow::Result<SeedView> {
     let granted = store.verbs_on(person, id).await?;
@@ -179,7 +202,7 @@ pub(super) async fn seed_view(
         ),
         None => Some(why::NOT_READ),
     };
-    let seed = prepared(store, id).await?;
+    let seed = prepared(store, id, install_on).await?;
     let (total, prompt_version, frame) = match &seed {
         Ok(seed) => (
             Some(format!(
@@ -251,9 +274,11 @@ pub fn parse_seed(body: &[u8]) -> Result<(i64, String), &'static str> {
 /// **Seed** (`POST`, Spec 6.4, 7.5): the form parsed (400); the session,
 /// the admission and any grant on the agent (none answered as an unknown
 /// agent, one refusal record naming [`SEED_ACTION`]); then the seed the
-/// store holds now, refused before any record where it cannot be made
-/// (422, its sentence: no prompt, an entry with no value or not of its
-/// shape, a frame past its bound), where a change is held (409), or where
+/// store holds now, refused before any record where a schema is laid and
+/// Install state is switched off (403), where it cannot be made (422, its
+/// sentence: no prompt, an entry with no value or not of its shape, an
+/// entry named as a laid table or a part of one, a frame past its bound),
+/// where a change is held (409), or where
 /// it is not the seed the page showed (409); then the person's
 /// `seed_state` through the held ask, whose grant, ceiling and capability
 /// are checked under its hold, and the answer's save point kept beside the
@@ -286,10 +311,13 @@ pub async fn seed(
         Ok(a) => a,
         Err(answer) => return answer,
     };
-    let seed = match prepared(&store, &id).await {
+    let seed = match prepared(&store, &id, seams.cfg.install_state).await {
         Ok(Ok(seed)) => seed,
         Ok(Err(why)) if why == why::HELD => {
             return (StatusCode::CONFLICT, why).into_response();
+        }
+        Ok(Err(why)) if why == why::LAID_SWITCHED_OFF => {
+            return (StatusCode::FORBIDDEN, why).into_response();
         }
         Ok(Err(why)) => return (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
         Err(e) => return fault(e),

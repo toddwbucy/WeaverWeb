@@ -866,19 +866,27 @@ async fn the_door_reads_a_kept_prompt_within_the_reads_bound() {
 }
 
 /// **`seed`, `read-prompt` and `list-save-points` go only as their own
-/// acts** (Spec 7.5): asked as a plain verb, each is refused before any
+/// acts** (Spec 7.5), as version 8's `lay-schema` and `install-state` do
+/// (Spec 7.9): asked as a plain verb, each is refused before any
 /// record or frame, so none skips the capability or the answer's check; a
 /// plain `restore` still goes as a verb.
 ///
-/// Perturbation (measured 2026-12-05): drop the refusal of a typed line
-/// as a plain verb, and the seed is not refused.
+/// Perturbations: drop the refusal of a typed line as a plain verb
+/// (measured 2026-12-05), and the seed is not refused; drop the move's two
+/// from it (measured 2026-12-15), and `lay-schema` is not refused.
 #[tokio::test]
 async fn the_prompt_lines_are_never_asked_as_plain_verbs() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
     let mut fake = admitted(&lab, &karl, &FIFTEEN, true).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
-    for line in ["seed", "read-prompt", "list-save-points"] {
+    for line in [
+        "seed",
+        "read-prompt",
+        "list-save-points",
+        "lay-schema",
+        "install-state",
+    ] {
         let refused =
             tokio::time::timeout(SOON, lab.listener.verb_for_person(&person, &karl.id, line))
                 .await

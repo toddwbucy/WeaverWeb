@@ -146,6 +146,10 @@ pub enum StageWrote {
     /// Live rows the version does not take, each named (Spec 6.4): nothing
     /// is staged until every row fits.
     Misfits(Vec<state_row::Misfit>),
+    /// A lay of the version named is answered on the agent (Spec 6.4,
+    /// 7.9): a staged version is replaceable only until then, since a
+    /// changed schema is a new agent.
+    Laid(String),
 }
 
 /// Whether a template's name is 1 to [`NAME_BYTES`] bytes with no control
@@ -473,6 +477,20 @@ impl Store {
         if current.as_deref() == Some(version_id) {
             tx.rollback().await?;
             return Ok(StageWrote::Unchanged);
+        }
+        // **No other version once a lay is answered** (Spec 6.4, 7.9).
+        let laid: Option<String> = sqlx::query_scalar(
+            "SELECT l.version_id FROM schema_lay l JOIN schema_lay_answer a USING (first_record) \
+             WHERE l.agent_id = $1 ORDER BY a.answered_at DESC, l.asked_at DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(laid) = laid
+            && laid != version_id
+        {
+            tx.rollback().await?;
+            return Ok(StageWrote::Laid(laid));
         }
         // **Every live row judged against the version**, under the lock.
         let text_of = |v: &str| {

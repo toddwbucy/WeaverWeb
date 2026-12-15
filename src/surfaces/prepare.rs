@@ -910,7 +910,15 @@ async fn answered(
         may_write: granted.contains(WRITE_LINE),
     };
     let seeding = seed_said.is_some();
-    let s = match seed::seed_view(store, &seams.asker, &reader.person, &reader.id, seed_said).await
+    let s = match seed::seed_view(
+        store,
+        &seams.asker,
+        &reader.person,
+        &reader.id,
+        seams.cfg.install_state,
+        seed_said,
+    )
+    .await
     {
         Ok(s) => s,
         Err(e) => return not_read(status, wrote, e),

@@ -475,8 +475,8 @@ pub fn parse_new(body: &[u8]) -> Result<(String, String), &'static str> {
 // ---------------------------------------------------------------- views
 
 /// **The page's query**: `version`, the version loaded, `table`, the
-/// table selected (its number, or `new`), and `row`, the row of the rows
-/// pane selected (`sr-`).
+/// table selected (its number, or `new`), `row`, the row of the rows pane
+/// selected (`sr-`), and `move`, `open` where the Move pane is read whole.
 #[derive(Deserialize, Default, Debug, Clone)]
 pub struct PageQuery {
     #[serde(default)]
@@ -485,6 +485,8 @@ pub struct PageQuery {
     pub table: Option<String>,
     #[serde(default)]
     pub row: Option<String>,
+    #[serde(default, rename = "move")]
+    pub open_move: Option<String>,
 }
 
 /// Which pane a write's outcome is said in.
@@ -1117,6 +1119,7 @@ async fn answered(
         &session.person_id,
         &id,
         seams.cfg.install_state,
+        said.pane == Pane::Move || query.open_move.as_deref() == Some("open"),
         (said.pane == Pane::Move)
             .then(|| said.outcome.clone())
             .flatten(),
@@ -1254,6 +1257,7 @@ pub(crate) async fn rows_answered(
         version: Some(staged.to_owned()),
         table: Some(TableAt::Index(place).word()),
         row: kept.row.clone(),
+        open_move: None,
     };
     let said = Said {
         pane: Pane::Rows,
@@ -1440,6 +1444,7 @@ pub async fn save_file(
         version: Some(form.version.clone()),
         table: None,
         row: None,
+        open_move: None,
     };
     let read = form.read;
     let kept = |outcome: String, text: String| Said {
@@ -1593,6 +1598,7 @@ pub async fn save_structure(
         version: Some(form.version.clone()),
         table: Some(form.table.word()),
         row: None,
+        open_move: None,
     };
     let session = match session_of(&store, &seams.policy, &headers).await {
         Ok(session) => session,
@@ -1715,8 +1721,8 @@ pub async fn save_structure(
 /// **Stage a version for the agent** (`POST`): the form (400), the
 /// session, the grant ([`STAGE`], target the agent), the version resolved
 /// (unknown 404), then the first record and the staging over the staged
-/// version the page showed (moved 409, the one staged already 409); staged,
-/// 303 to the page showing it.
+/// version the page showed (moved 409, the one staged already 409, another
+/// version once a lay is answered 409); staged, 303 to the page showing it.
 pub async fn stage(
     store: Store,
     seams: &Seams,
@@ -1781,6 +1787,7 @@ pub async fn stage(
         version: Some(version.clone()),
         table: None,
         row: None,
+        open_move: None,
     };
     let (status, outcome) = match wrote {
         StageWrote::Done(_) => {
@@ -1810,6 +1817,12 @@ pub async fn stage(
             "That version is the one staged already.".to_owned(),
         ),
         StageWrote::Misfits(misfits) => (StatusCode::CONFLICT, misfits_said(&misfits)),
+        StageWrote::Laid(laid) => (
+            StatusCode::CONFLICT,
+            format!(
+                "{laid} is laid on the agent, so no other version is staged: a changed schema is a new agent."
+            ),
+        ),
     };
     let said = Said {
         outcome: Some(outcome),
@@ -1930,6 +1943,7 @@ pub async fn new_template(
         version: Some(from.clone()),
         table: None,
         row: None,
+        open_move: None,
     };
     let kept = |outcome: String, name: String| Said {
         outcome: Some(outcome),

@@ -161,6 +161,22 @@ pub enum InstallUnfit {
     Frame(String),
 }
 
+/// **Whether an entry's key is a laid table's, or a part's of one**
+/// (the operator contract's section 8.16): a table's name, or that name, a
+/// `.` and one or more digits, which the root program judges as a part of
+/// the table's rows whatever follows the `.`. Install state sends each
+/// table itself, and Seed sends no table's rows, so a keyed entry of
+/// either shape is refused on both.
+pub fn names_a_table<'a>(key: &str, tables: impl IntoIterator<Item = &'a str>) -> bool {
+    tables.into_iter().any(|table| {
+        key == table
+            || key
+                .strip_prefix(table)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 /// **A row refused on the page**: the table, the key as stored and why,
 /// never a value.
 pub fn row_said(table: &str, key: &str, why: &str) -> String {
@@ -182,7 +198,10 @@ impl StateInstall {
         rows: &std::collections::BTreeMap<String, Vec<StateRow>>,
     ) -> Result<Self, InstallUnfit> {
         admin_service::check_prompt(prompt).map_err(InstallUnfit::Prompt)?;
-        if let Some((entry, _)) = heads.iter().find(|(e, _)| laid.table(&e.key).is_some()) {
+        if let Some((entry, _)) = heads
+            .iter()
+            .find(|(e, _)| names_a_table(&e.key, laid.tables.iter().map(|t| t.name.as_str())))
+        {
             return Err(InstallUnfit::EntryNamesTable(entry.key.clone()));
         }
         let count = heads.len() + laid.tables.len();

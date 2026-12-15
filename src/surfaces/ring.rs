@@ -118,7 +118,9 @@ pub const STEPS: [Step; 12] = [
         about: "You, in plain English. A turn goes round the loop and its answer comes back to you.",
         reads: &[],
         model: None,
-        note: Some("The person's turn is placed through the gate on the agent's page."),
+        note: Some(
+            "The person's turn is placed through the gate in the agent's chat, the far column.",
+        ),
     },
     Step {
         id: "gatein",
@@ -470,6 +472,23 @@ pub enum Selected {
     Table(&'static Table),
 }
 
+/// **The agent's chat**, the far column (Spec 6.3, act 2c): the Person
+/// step's link reads it.
+pub const CHAT_HREF: &str = "#chat";
+/// What the chat says of itself: what it holds and where a turn goes.
+pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the trace. This chat holds only the turns this page placed: a turn's text is never recorded, so a reload starts the chat empty.";
+
+/// **What the chat knows of the agent's turns** (Spec 6.3, act 2c), read
+/// as the board's Talk to the agent tab reads them: why no composer
+/// stands, or the shared-conversation note and the page's wait.
+/// Presentation alone: the turn's route checks everything again.
+struct Chat {
+    said: Option<&'static str>,
+    shared: Option<&'static str>,
+    /// The page's wait for an answer, the silence bound, in seconds.
+    wait: u64,
+}
+
 /// The value of the query's member `name`, if any: its first, whatever it
 /// holds, so a member named twice is read at its first (an invalid first
 /// selects nothing).
@@ -810,7 +829,7 @@ pub fn column(
                 said,
             }),
             note: s.note,
-            note_link: (s.id == "person").then(|| (format!("/agents/{agent}"), "The agent's page")),
+            note_link: (s.id == "person").then(|| (CHAT_HREF.to_owned(), "The agent's chat")),
             database: None,
         },
         Selected::Table(t) => Column {
@@ -860,6 +879,8 @@ struct RingPage {
     links_said: &'static str,
     all: bool,
     covers_none: &'static str,
+    chat: Chat,
+    chat_said: &'static str,
 }
 
 /// **The agent page with its loop drawn as the ring** (Spec 6.3, act 2b),
@@ -895,9 +916,13 @@ pub(crate) async fn page(
         } else {
             (None, None)
         };
-        Ok::<_, anyhow::Error>((admin, chrome, setup, confirmed))
+        // **The chat's facts** (act 2c): the person's verbs on the agent
+        // and whether more than one person holds `turn` on it.
+        let granted = store.verbs_on(&session.person_id, &id).await?;
+        let shared = store.shared_turn().await?.iter().any(|a| a == id.as_str());
+        Ok::<_, anyhow::Error>((admin, chrome, setup, confirmed, granted, shared))
     };
-    let (admin, chrome, setup, confirmed) = match read.await {
+    let (admin, chrome, setup, confirmed, granted, shared) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -914,6 +939,16 @@ pub(crate) async fn page(
         Selected::Nothing => None,
     };
     let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
+    let chat_why = super::loop_grid::talk_said(
+        row.admin_alone(),
+        granted.contains("turn"),
+        row.gate.connected,
+    );
+    let chat = Chat {
+        said: chat_why,
+        shared: (chat_why.is_none() && shared).then_some(super::loop_grid::TALK_SHARED),
+        wait: seams.asker.silence().as_secs(),
+    };
     let page = RingPage {
         here: "agents",
         who: session.name,
@@ -938,6 +973,8 @@ pub(crate) async fn page(
         },
         all,
         covers_none: COVERS_NONE,
+        chat,
+        chat_said: CHAT_SAID,
         agent_id: agent,
     };
     match page.render() {

@@ -995,7 +995,9 @@ input[type=file] { font: var(--type-control); }
 .ring-head h1 { margin: 0; font: var(--type-title); }
 .ring-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .ring-grid { display: grid; gap: var(--gap-w); padding: var(--space-4) var(--space-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
-@container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } }
+@container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } .ring-chat { grid-column: 1 / -1; } }
+/* At the full width the agent's chat stands at the far right (act 2c, the operator's pick of 2026-12-15). */
+@container ring (min-width: 100rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem) minmax(20rem, 24rem); } .ring-chat { grid-column: auto; } }
 .ring-drawing { min-width: 0; }
 .ring-drawing > .note { margin: 0 0 var(--space-2); }
 svg.ring { display: block; width: 100%; height: auto; font-family: var(--font-sans); }
@@ -1052,4 +1054,13 @@ svg.ring-key .k-tools { stroke: var(--n-script); }
 .ring-model { margin: 0 0 var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line-soft); }
 .ring-table.empty h3::after { content: " (empty)"; color: var(--faint); font-weight: 400; }
 .ring-db { width: 100%; border-collapse: collapse; }
+/* The agent's chat (act 2c): the turns this page placed, the person's words and each answer, then the composer. */
+.ring-chat { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.ring-chat .column-head { display: block; }
+.ring-chat .crumb, .ring-chat .kind { margin: 0; font: var(--type-caption); color: var(--dim); }
+.ring-chat .column-body { padding: var(--space-3) var(--space-4); }
+.chat-log { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2) 0; max-height: 60vh; overflow-y: auto; }
+.chat-turn { margin: 0; padding: var(--space-2) var(--space-3); background: var(--inset); border-radius: var(--radius-sm); white-space: pre-wrap; }
+.chat-compose { display: flex; flex-direction: column; gap: var(--space-2); }
+.chat-compose textarea { width: 100%; }
 .ring-db th, .ring-db td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); }

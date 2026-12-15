@@ -846,15 +846,15 @@ async fn grant_adds(s: &Store) -> i64 {
 /// (Spec 6.2, 6.3, 6.4; the review of 2026-12-03): after ada confirms, the
 /// transfer's fragment sends ada and a second admin, bob, holding no grant
 /// on the agent, to the Confirm page, where Check the model stands; once a
-/// check passed, the check's fragment sends ada to the agent's Prepare
-/// state page, the next on the path, and bob to the setup's Prepare state
-/// step (CodeRabbit on #400), and neither that step nor the build page
-/// links the agent's pages; the rail's Prepare state and Loop steps on
-/// every setup page lead bob to the setup's steps, since the agent's pages
-/// would answer bob 404, and ada to the agent's pages.
+/// check passed, the check's fragment sends ada to the agent page with its
+/// database open, the next on the path, and bob to the setup's Agent step
+/// (CodeRabbit on #400), which links none of the agent's pages; the rail's
+/// Agent step on every setup page leads bob to the setup's Agent step,
+/// since the agent's pages would answer bob 404, and ada to the agent page.
 ///
-/// Perturbation: send every admin to the agent's Prepare state page, and
-/// bob's redirect is a page that answers 404.
+/// Perturbation (measured 2026-12-15, act 2a): send every admin to the
+/// agent page with its database open, and bob's redirect is a page that
+/// answers 404.
 #[tokio::test]
 async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
@@ -927,64 +927,61 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     )
     .await
     .unwrap();
-    // **A passed check leads on to Prepare state** (Spec 6.4): the agent's
-    // own page for ada, who holds a role on it, the setup's step for bob.
+    // **A passed check leads on to the agent's database** (Spec 6.2, 6.3):
+    // the agent page with its database open for ada, who holds a role on
+    // it, the setup's Agent step for bob.
     let (status, to, _) = redirect(ada.clone(), "check").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(to, Some(format!("/agents/{agent}/prepare")));
+    assert_eq!(to, Some(format!("/agents/{agent}/loop?database=open")));
     let (status, to, body) = redirect(bob.clone(), "check").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(to, Some(format!("/setup/{setup}/prepare")));
+    assert_eq!(to, Some(format!("/setup/{setup}/agent")));
     // The Confirm page drawn after the check passed links bob to the
-    // setup's Prepare state step and none of the agent's pages.
+    // setup's Agent step and none of the agent's pages.
     let landed = read(&app, &confirm, &bob).await;
     assert!(
         landed.contains(&format!(
-            "href=\"/setup/{setup}/prepare\">Go to the Prepare state step"
-        )) && !landed.contains(&format!("/agents/{agent}/loop\""))
+            "href=\"/setup/{setup}/agent\">Go to the Agent step"
+        )) && !landed.contains(&format!("/agents/{agent}/loop"))
             && !landed.contains(&format!("/agents/{agent}/prepare\"")),
         "{landed}"
     );
-    let step = read(&app, &format!("/setup/{setup}/prepare"), &bob).await;
+    let step = read(&app, &format!("/setup/{setup}/agent"), &bob).await;
     assert!(
         step.contains("<a class=\"step here\" href=")
-            && !step.contains(&format!("/agents/{agent}/prepare\"")),
+            && !step.contains(&format!("/agents/{agent}/loop")),
         "{step}"
     );
-    let build = read(&app, &format!("/setup/{setup}/build"), &bob).await;
-    assert!(
-        !build.contains(&format!("/agents/{agent}/loop\"")),
-        "{build}"
-    );
-    // **The rail's Prepare state and Loop steps** lead ada to the agent's
-    // pages and bob to the setup's steps, on every setup page.
+    // **The rail's Agent step** leads ada to the agent page and bob to the
+    // setup's Agent step, on every setup page, and no step is named
+    // Prepare state or Loop.
     let step = |href: String, title: &str| format!("href=\"{href}\">{title}</a>");
     for (session, at) in [
         (&ada, format!("/agents/{agent}")),
         (&bob, format!("/setup/{setup}")),
     ] {
-        let loop_at = if at.starts_with("/agents") {
+        let agent_at = if at.starts_with("/agents") {
             format!("{at}/loop")
         } else {
-            format!("{at}/build")
+            format!("{at}/agent")
         };
-        for page in ["models", "placement", "confirm", "prepare", "build"] {
+        for page in ["models", "placement", "confirm", "agent"] {
             let shown = read(&app, &format!("/setup/{setup}/{page}"), session).await;
             assert!(
-                shown.contains(&step(format!("{at}/prepare"), "Prepare state")),
+                shown.contains(&step(agent_at.clone(), "Agent")),
                 "{page}: {shown}"
             );
             assert!(
-                shown.contains(&step(loop_at.clone(), "Loop")),
+                !shown.contains(">Prepare state</a>") && !shown.contains(">Loop</a>"),
                 "{page}: {shown}"
             );
         }
     }
 }
 
-/// **The person who confirms an agent opens the loop page the Build page
+/// **The person who confirms an agent opens the agent page the Agent step
 /// links** (Spec 6.2): an admin, holding no grant on the agent, confirms
-/// the setup, follows the Build page's link to the agent's loop page, and
+/// the setup, follows the Agent step's link to the agent page, and
 /// the page answers, naming `operator` among their roles; the grant is
 /// theirs, authored by them, and audited as a grant is, a `grant add`
 /// whose target is the grant and whose outcome is `ok`, by the person.
@@ -992,7 +989,7 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
 /// Perturbation: write no grant at Confirm, as main did before this act,
 /// and the loop page answers "no such agent" (404).
 #[tokio::test]
-async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
+async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
         return;
     };
@@ -1011,13 +1008,13 @@ async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     tuple_written(s, &setup).await;
 
-    let build = read(&app, &format!("/setup/{setup}/build"), &ada).await;
+    let build = read(&app, &format!("/setup/{setup}/agent"), &ada).await;
     let href = build
         .split("<a href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .find(|href| href.starts_with("/agents/") && href.ends_with("/loop"))
-        .unwrap_or_else(|| panic!("the Build page links no loop page: {build}"))
+        .unwrap_or_else(|| panic!("the Agent step links no agent page: {build}"))
         .to_owned();
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{href}: {page}");
@@ -1048,16 +1045,17 @@ async fn the_person_who_confirms_opens_the_loop_page_the_build_page_links() {
     );
 }
 
-/// **The Loop tab opens the agent's own loop page in its grid** (Spec 6.3;
-/// the operator's walk notes 7 and 8): once Confirm stands and the box is
-/// paired, the setup's last step is named Loop and opens the agent's loop
-/// page, whose rail marks the Loop tab and whose left column holds the
-/// deployment record as Confirm locked it.
+/// **The Agent tab opens the agent page in its grid** (Spec 6.3; the
+/// operator's walk notes 7 and 8, his design of 2026-12-15): once Confirm
+/// stands and the box is paired, the setup's last step is named Agent and
+/// opens the agent page, whose rail marks the Agent tab and whose left
+/// column holds the deployment record as Confirm locked it; the database
+/// carries the same rail, Agent after Confirm.
 ///
-/// Perturbation: leave the step on the build page's stub, and the rail's
-/// Loop links no loop page.
+/// Perturbation (measured 2026-12-15, act 2a): leave the step on the
+/// setup's Agent step, and the rail's Agent links no agent page.
 #[tokio::test]
-async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
+async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
         return;
     };
@@ -1090,44 +1088,61 @@ async fn the_loop_tab_opens_the_agents_loop_page_in_its_grid() {
 
     let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(
-        models.contains(&format!("<a class=\"step\" href=\"{href}\">Loop</a>")),
+        models.contains(&format!("<a class=\"step\" href=\"{href}\">Agent</a>")),
         "{models}"
     );
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = crate::loop_tests::decoded(&page);
     assert!(
-        page.contains(&format!("<a class=\"step here\" href=\"{href}\">Loop</a>")),
+        page.contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
         "{page}"
     );
-    // **The Prepare state page carries the same rail** (Spec 6.4), Prepare
-    // state marked between Confirm and the Loop, each the agent's page.
-    let prepare = format!("/agents/{agent}/prepare");
-    let (status, _, shown) = crate::admin_tests::send_as(&app, "GET", &prepare, None, &ada).await;
+    // **The database carries the same rail** (Spec 6.3), Agent marked after
+    // Confirm, the last step.
+    let database = format!("/agents/{agent}/loop?database=open");
+    let (status, _, shown) = crate::admin_tests::send_as(&app, "GET", &database, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{shown}");
     let rail = shown
         .split("<nav class=\"rail\"")
         .nth(1)
         .and_then(|r| r.split("</nav>").next())
         .expect("the rail");
-    let (confirm_at, prepare_at, loop_at) = (
+    let (confirm_at, agent_at) = (
         rail.find(">Confirm</a>").expect("Confirm"),
-        rail.find(&format!(
-            "<a class=\"step here\" href=\"{prepare}\">Prepare state</a>"
-        ))
-        .expect("Prepare state, marked"),
-        rail.find(&format!("<a class=\"step\" href=\"{href}\">Loop</a>"))
-            .expect("the Loop"),
+        rail.find(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>"))
+            .expect("Agent, marked"),
     );
-    assert!(confirm_at < prepare_at && prepare_at < loop_at, "{rail}");
+    assert!(confirm_at < agent_at, "{rail}");
     assert!(
         page.contains(&format!(
             "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"
         )),
         "{page}"
     );
-    let record = &page[page.find("id=\"deployment-record\"").expect("the record")..];
+    // **The record** stands on the board's left column, and the ring's model
+    // passes hold it too (act 2b).
+    let board = format!("{href}?board=open");
+    let (status, _, board) = crate::admin_tests::send_as(&app, "GET", &board, None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{board}");
+    let board = crate::loop_tests::decoded(&board);
+    let record = &board[board.find("id=\"deployment-record\"").expect("the record")..];
     let record = &record[..record.find("</details>").expect("its end")];
+    let (status, _, ring) =
+        crate::admin_tests::send_as(&app, "GET", &format!("{href}?step=model"), None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{ring}");
+    let ring = crate::loop_tests::decoded(&ring);
+    let model = &ring[ring.find("id=\"ring-model\"").expect("the model panel")..];
+    let model = &model[..model.find("</section>").expect("its end")];
+    for fact in [
+        format!("<dt>tuple</dt><dd><span>{}</span></dd>", confirmed.tuple_id),
+        format!(
+            "<dt>context length</dt><dd><span>{} tokens</span></dd>",
+            confirmed.tuple.context_length
+        ),
+    ] {
+        assert!(model.contains(&fact), "{fact}: {model}");
+    }
     for mark in [
         format!(
             "<th>tuple</th><td class=\"mono\">{}</td>",
@@ -1202,7 +1217,7 @@ async fn an_open_replacement_setup_hides_no_confirmed_record() {
         "the rail's setup is the open one"
     );
     assert_eq!(shown.state, "open");
-    let href = format!("/agents/{agent}/loop");
+    let href = format!("/agents/{agent}/loop?board=open");
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = crate::loop_tests::decoded(&page);

@@ -1489,7 +1489,7 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     let (status, _, loop_page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?board=open", o.karl),
         None,
         &session,
     )
@@ -1497,7 +1497,7 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     assert_eq!(status, StatusCode::OK, "{loop_page}");
     assert!(
         loop_page.contains(&format!(
-            "id=\"system-prompt\">\n    <summary>System prompt <span class=\"backing built\">built</span></summary><div class=\"body\"><p class=\"note read\"><a href=\"/agents/{0}/prepare#system-prompt\">{1}</a>",
+            "id=\"system-prompt\">\n    <summary>System prompt <span class=\"backing built\">built</span></summary><div class=\"body\"><p class=\"note read\"><a href=\"/agents/{0}/loop?database=open#system-prompt\">{1}</a>",
             o.karl,
             crate::surfaces::loop_grid::PROMPT_LINK
         )),

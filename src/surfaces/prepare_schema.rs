@@ -56,7 +56,7 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::claude_conversation::{ClaudePanel, ConversationView, conversation_of};
 use crate::surfaces::prompt_box::{strict, version_of};
 use crate::surfaces::reading::{Seams, fault, not_found, readable, session_of};
-use crate::surfaces::setup::{RailStep, prepare_rail};
+use crate::surfaces::setup::{RailStep, agent_rail};
 
 /// The page's address.
 pub const PAGE_PATH: &str = "/agents/{agent}/prepare/schema";
@@ -1193,7 +1193,7 @@ async fn answered(
             name: row.name.clone(),
             label: format!("{}/{}", row.r#box, row.name),
             roles: roles.join(", "),
-            steps: setup.as_ref().map(prepare_rail).unwrap_or_default(),
+            steps: setup.as_ref().map(agent_rail).unwrap_or_default(),
             claude: ClaudePanel::of(
                 agent,
                 super::prepare::CLAUDE_RULES,

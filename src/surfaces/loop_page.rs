@@ -1,4 +1,5 @@
 //! conforms: web-the-wire-file-is-empty-with-no-loop-saved
+//! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //! conforms: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
 //! conforms: web-a-wire-file-is-refused-past-its-bound-empty-with-a-nul-or-not-utf8
 //! conforms: web-only-an-operator-holder-saves-a-loop
@@ -255,7 +256,25 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       RawQuery(query): RawQuery| {
                     let seams = seams.clone();
                     async move {
-                        super::loop_grid::page(store, &seams, headers, agent, query).await
+                        // **The database open** (Spec 6.3): what the
+                        // Prepare state page drew, on the agent page.
+                        if super::prepare::database_open(query.as_deref()) {
+                            return super::prepare::database(
+                                store,
+                                &seams,
+                                headers,
+                                agent,
+                                query.as_deref(),
+                            )
+                            .await;
+                        }
+                        // **The board** (Spec 6.3, act 2b) where the query
+                        // opens it, until act 7; else the ring.
+                        if super::ring::board_open(query.as_deref()) {
+                            return super::loop_grid::page(store, &seams, headers, agent, query)
+                                .await;
+                        }
+                        super::ring::page(store, &seams, headers, agent, query).await
                     }
                 },
             )
@@ -510,7 +529,7 @@ pub(crate) async fn landed_answer(
     match landed {
         Ok(Saved::Done { .. }) => (
             StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("/agents/{agent}/loop"))],
+            [(header::LOCATION, super::ring::board_href(agent))],
         )
             .into_response(),
         Ok(Saved::AuthorityGone) => {

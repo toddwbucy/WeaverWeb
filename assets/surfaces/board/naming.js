@@ -122,8 +122,9 @@ export const namerOf = ({ svg, view, placeHref, say, select, redraw, released })
       const landed = new URL(answer.responseURL || window.location.href, window.location.href);
       const object = landed.searchParams.get("object");
       const talk = new URLSearchParams(window.location.search).get("strip") === "talk";
-      const here = window.location.pathname + (object ? `?object=${encodeURIComponent(object)}` : "");
-      await select(here + (talk ? `${object ? "&" : "?"}strip=talk` : ""));
+      // The board's own address (act 2b): the bare loop address is the ring.
+      const here = window.location.pathname + "?board=open" + (object ? `&object=${encodeURIComponent(object)}` : "");
+      await select(here + (talk ? "&strip=talk" : ""));
       redraw();
       say(`The step ${name}: saved at its place.`);
       return;

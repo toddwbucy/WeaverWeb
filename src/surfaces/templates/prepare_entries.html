@@ -33,7 +33,7 @@
   <summary><span class="mono">{{ r.key }}</span> <span class="pill">{{ r.shape }}</span></summary>
   <div class="body">
     {%- if e.ask_about %}
-    <p class="note read"><a href="/agents/{{ e.agent_id }}/prepare?entry={{ r.entry_id }}#claude">Ask Claude Code about {{ r.key }}</a></p>
+    <p class="note read"><a href="/agents/{{ e.agent_id }}/loop?database=open&amp;entry={{ r.entry_id }}#claude">Ask Claude Code about {{ r.key }}</a></p>
     {%- endif %}
     {%- if let Some(said) = r.said %}
     <p class="note" role="status">{{ said }}</p>

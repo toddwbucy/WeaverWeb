@@ -50,17 +50,10 @@
 {% block title %}the loop of {{ name }} - weaver-web{% endblock %}
 {% block head %}<link rel="stylesheet" href="/loop/columns.css">{% endblock %}
 {% block rail %}
-{#- **The Loop tab** (Spec 6.3; the operator's walk notes 7 and 8): the
-    setup's pages in the path's order where an admin reads an agent whose
-    setup is paired, its Build page named Loop and opening this page; else
-    the page's own mark alone. The stage is named once, at the rail's head. -#}
-<nav class="rail" aria-label="The loop of {{ name }}">
-  <span class="stage"><b>1</b> Declare</span>
-  {%- for step in steps %}
-  <a class="step{% if step.here %} here{% endif %}" href="{{ step.href }}">{{ step.title }}</a>
-  {%- endfor %}
-  <span class="left"><a href="/agents/{{ agent_id }}">{{ label }}</a>, {{ agent_id }}; your roles: {{ roles }}</span>
-</nav>
+{#- **The Agent tab** (Spec 6.3), the board shown, which stands until act 7
+    at `?board=open` and wherever the query carries a member of its own. -#}
+{%- let view = "board" %}
+{% include "agent_rail.html" %}
 {% endblock %}
 {% block mainclass %} full{% endblock %}
 {% block body %}
@@ -122,7 +115,7 @@
     {#- **The box and the save points moved to Prepare state** (Spec 6.3,
         6.4; the operator's ruling of 2026-12-10): the Loop page keeps one
         line linking them. -#}
-    <div class="body"><p class="note read"><a href="/agents/{{ agent_id }}/prepare#system-prompt">{{ prompt_said }}</a></p></div>
+    <div class="body"><p class="note read"><a href="/agents/{{ agent_id }}/loop?database=open#system-prompt">{{ prompt_said }}</a></p></div>
   </details>
   <details class="loop-box" open id="pieces">
     <summary>Pieces <span class="backing built">built</span></summary>

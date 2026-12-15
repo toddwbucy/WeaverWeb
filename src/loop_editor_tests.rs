@@ -48,7 +48,7 @@ const RULES_JS: &str = include_str!("../assets/surfaces/board/rules.js");
 /// The grid page for `session`, a query after `?` where given, decoded.
 async fn grid(o: &Operated, session: &str, query: &str) -> String {
     let uri = if query.is_empty() {
-        format!("/agents/{}/loop", o.karl)
+        format!("/agents/{}/loop?board=open", o.karl)
     } else {
         format!("/agents/{}/loop?{query}", o.karl)
     };
@@ -1053,7 +1053,7 @@ fn the_boards_gestures_keep_apart() {
         "        if (!document.hasFocus() || nameField.value.trim()) return;\n        if (unname()) say(\"\");",
         // Saved: closed, its card selected, the board redrawn.
         "    if (status >= 200 && status < 300) {\n      unname();",
-        "      await select(here + (talk ? `${object ? \"&\" : \"?\"}strip=talk` : \"\"));\n      redraw();",
+        "      await select(here + (talk ? \"&strip=talk\" : \"\"));\n      redraw();",
         // Refused: the box stays open with the refusal's sentence.
         "    nameSaid.textContent = status === 409 ? TAKEN : status === 0 ? NOT_SENT : answer.responseText.trim();\n    nameField.focus();",
         // A redraw held for the pending step runs once it is gone.

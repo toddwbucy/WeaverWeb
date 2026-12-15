@@ -253,7 +253,10 @@ pub async fn place(
             Ok(Placed::Done) if htmx => StatusCode::NO_CONTENT.into_response(),
             Ok(Placed::Done) => (
                 StatusCode::SEE_OTHER,
-                [(header::LOCATION, format!("/agents/{agent}/loop#board"))],
+                [(
+                    header::LOCATION,
+                    format!("{}#board", super::ring::board_href(&agent)),
+                )],
             )
                 .into_response(),
             Ok(Placed::AuthorityGone) => {

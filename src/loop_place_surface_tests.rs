@@ -25,7 +25,7 @@ async fn grid(o: &Operated, session: &str) -> String {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?board=open", o.karl),
         None,
         session,
     )
@@ -113,7 +113,7 @@ async fn a_move_places_the_item_and_the_board_draws_it_there() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         headers.get(axum::http::header::LOCATION).unwrap(),
-        &format!("/agents/{}/loop#board", o.karl)
+        &format!("/agents/{}/loop?board=open#board", o.karl)
     );
     let page = grid(&o, &o.bea_session).await;
     assert!(

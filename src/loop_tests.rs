@@ -272,7 +272,8 @@ async fn which_loop_ran_is_said_from_the_row() {
 }
 
 /// **The agent page links its loop page**, under the Declare pane, for
-/// every grant holder.
+/// every grant holder: the agent page drawing its loop, and its board,
+/// where the wire file is, until act 7 (Spec 6.3, act 2b).
 #[tokio::test]
 async fn the_agent_page_links_its_loop_page() {
     let Some(o) = operated(&["show"]).await else {
@@ -290,8 +291,8 @@ async fn the_agent_page_links_its_loop_page() {
     let declare = page.find("id=\"declaration\"").expect("the Declare pane");
     let link = page
         .find(&format!(
-            "<a href=\"/agents/{}/loop\">its loop page</a>",
-            o.karl
+            "<a href=\"/agents/{}/loop\">its agent page</a>, and the wire file it runs is on <a href=\"/agents/{}/loop?board=open\">its board</a>",
+            o.karl, o.karl
         ))
         .expect("the link");
     assert!(link > declare, "under the Declare pane");
@@ -403,7 +404,11 @@ async fn a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8() {
     assert!(s.loop_head(&karl).await.unwrap().is_none());
     let (status, headers, answer) = post(save_form(WIRES.as_bytes(), "0")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
-    assert_eq!(headers[axum::http::header::LOCATION], uri.as_str());
+    // A save goes back to the board, where the wire file is (act 2b).
+    assert_eq!(
+        headers[axum::http::header::LOCATION],
+        format!("{uri}?board=open").as_str()
+    );
     let head = s.loop_head(&karl).await.unwrap().unwrap();
     assert_eq!(head.sha256, digest(WIRES), "the text keeps its digest");
     assert_eq!(head.text, WIRES);

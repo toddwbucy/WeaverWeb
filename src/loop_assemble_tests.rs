@@ -291,7 +291,7 @@ async fn a_removed_step_is_not_assembled() {
     object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
     object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
     let page = |o: &Operated| {
-        let uri = format!("/agents/{}/loop", o.karl);
+        let uri = format!("/agents/{}/loop?board=open", o.karl);
         let app = o.rig.app.clone();
         let session = o.bea_session.clone();
         async move {

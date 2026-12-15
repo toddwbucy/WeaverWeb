@@ -27,7 +27,7 @@ use crate::verbs_tests::{Operated, operated, send_hx};
 /// The grid page for `session`, a query after `?` where given, decoded.
 async fn grid(o: &Operated, session: &str, query: &str) -> String {
     let uri = if query.is_empty() {
-        format!("/agents/{}/loop", o.karl)
+        format!("/agents/{}/loop?board=open", o.karl)
     } else {
         format!("/agents/{}/loop?{query}", o.karl)
     };
@@ -130,7 +130,7 @@ async fn a_wire_is_added_and_removed_through_details() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         headers.get(axum::http::header::LOCATION).unwrap(),
-        &format!("/agents/{}/loop#board", o.karl)
+        &format!("/agents/{}/loop?board=open#board", o.karl)
     );
     assert!(s.wires(&karl).await.unwrap().is_empty());
 

@@ -1120,8 +1120,29 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
         )),
         "{page}"
     );
-    let record = &page[page.find("id=\"deployment-record\"").expect("the record")..];
+    // **The record** stands on the board's left column, and the ring's model
+    // passes hold it too (act 2b).
+    let board = format!("{href}?board=open");
+    let (status, _, board) = crate::admin_tests::send_as(&app, "GET", &board, None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{board}");
+    let board = crate::loop_tests::decoded(&board);
+    let record = &board[board.find("id=\"deployment-record\"").expect("the record")..];
     let record = &record[..record.find("</details>").expect("its end")];
+    let (status, _, ring) =
+        crate::admin_tests::send_as(&app, "GET", &format!("{href}?step=model"), None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{ring}");
+    let ring = crate::loop_tests::decoded(&ring);
+    let model = &ring[ring.find("id=\"ring-model\"").expect("the model panel")..];
+    let model = &model[..model.find("</section>").expect("its end")];
+    for fact in [
+        format!("<dt>tuple</dt><dd><span>{}</span></dd>", confirmed.tuple_id),
+        format!(
+            "<dt>context length</dt><dd><span>{} tokens</span></dd>",
+            confirmed.tuple.context_length
+        ),
+    ] {
+        assert!(model.contains(&fact), "{fact}: {model}");
+    }
     for mark in [
         format!(
             "<th>tuple</th><td class=\"mono\">{}</td>",
@@ -1196,7 +1217,7 @@ async fn an_open_replacement_setup_hides_no_confirmed_record() {
         "the rail's setup is the open one"
     );
     assert_eq!(shown.state, "open");
-    let href = format!("/agents/{agent}/loop");
+    let href = format!("/agents/{agent}/loop?board=open");
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = crate::loop_tests::decoded(&page);

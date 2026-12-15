@@ -160,7 +160,7 @@ impl Proposing {
 
     /// The Loop page for `session`, decoded.
     async fn page(&self, session: &str) -> String {
-        let uri = format!("/agents/{}/loop", self.o.karl);
+        let uri = format!("/agents/{}/loop?board=open", self.o.karl);
         let (status, _, page) = send_as(&self.o.rig.app, "GET", &uri, None, session).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         decoded(&page)

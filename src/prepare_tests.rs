@@ -168,8 +168,8 @@ async fn the_page_carries_three_panes_for_every_grant_holder() {
 ///
 /// Perturbations (measured 2026-12-15): answer the Prepare address 200 in
 /// the place of 303, and its status is 200; take out the loop address's
-/// branch on `database=open`, and the board is drawn in the database's
-/// place; mark the database current on the Schema page, and two links
+/// branch on `database=open`, and the board (the ring since act 2b) is
+/// drawn in the database's place; mark the database current on the Schema page, and two links
 /// carry `aria-current`.
 #[tokio::test]
 async fn the_prepare_address_answers_the_agents_loop_address() {
@@ -212,14 +212,15 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert!(page.contains("id=\"entries\""), "{page}");
     assert!(
         page.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{page}"
     );
     let (status, _, _) = plain(&o.rig.app, "GET", &database, None, &dee).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // **The loop shown** marks the other view, and draws no database.
+    // **The loop shown** marks the other view, and draws no database; the
+    // loop is the ring since act 2b, and the board marks its own view.
     let (status, _, board) = plain(
         &o.rig.app,
         "GET",
@@ -231,12 +232,28 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert_eq!(status, StatusCode::OK, "{board}");
     assert!(
         board.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{board}"
     );
     assert!(!board.contains("<h1>The database</h1>"), "{board}");
+    let (status, _, board) = plain(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}/loop?board=open", o.karl),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{board}");
+    assert!(
+        board.contains(&format!(
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\" class=\"here\" aria-current=\"page\">The board</a></span>",
+            o.karl
+        )),
+        "{board}"
+    );
     // **The Schema tab is the one current page** on its own page: the rail
     // marks the database without `aria-current`, the strip's Schema tab
     // carries it.

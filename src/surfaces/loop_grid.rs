@@ -115,7 +115,7 @@ pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.
 /// **The system prompt box's line** (Spec 6.3, 6.4, 7.5): the box and the
 /// save points stand on the Prepare state page, which the line links.
 /// loaded the box in its place.
-pub const PROMPT_LINK: &str = "The system prompt and the save points are on the Prepare state page";
+pub const PROMPT_LINK: &str = "The system prompt and the save points are in the database";
 /// **The system prompt as State's panel says it**: read in the box.
 pub const PROMPT_IN_THE_BOX: &str =
     "read in the Prepare state page's System prompt box, from the agent";
@@ -731,8 +731,9 @@ fn short(sha256: &str) -> &str {
     sha256.get(..12).unwrap_or(sha256)
 }
 
-/// **The deployment record's rows**, as Confirm locked the tuple.
-fn record_rows(confirmed: &Confirmed) -> Vec<(&'static str, String)> {
+/// **The deployment record's rows**, as Confirm locked the tuple; the
+/// ring's model panel reads them too (Spec 6.3, act 2b).
+pub(crate) fn record_rows(confirmed: &Confirmed) -> Vec<(&'static str, String)> {
     let t = &confirmed.tuple;
     let model = |m: &crate::store::tuple::Model| {
         format!("{} at {}, {}", m.repository, short(&m.commit), m.choice)
@@ -775,6 +776,18 @@ fn record_rows(confirmed: &Confirmed) -> Vec<(&'static str, String)> {
 /// **The tuple's chips**: the deployment tuple's members where the record
 /// is shown, then the loop file's digest.
 fn chips(confirmed: Option<&Confirmed>, head: Option<&str>) -> Vec<String> {
+    let mut chips = tuple_chips(confirmed);
+    chips.push(match head {
+        Some(sha256) => format!("loop file sha256 {}", short(sha256)),
+        None => "no loop saved".to_owned(),
+    });
+    chips
+}
+
+/// **The deployment tuple's chips** where the record is shown: the
+/// decoder, the adapter and the context length. The ring's head carries
+/// these alone (Spec 6.3, act 2b), the loop file being the board's.
+pub(crate) fn tuple_chips(confirmed: Option<&Confirmed>) -> Vec<String> {
     let mut chips = Vec::new();
     if let Some(c) = confirmed {
         chips.push(c.tuple.decoder.choice.clone());
@@ -784,10 +797,6 @@ fn chips(confirmed: Option<&Confirmed>, head: Option<&str>) -> Vec<String> {
         });
         chips.push(format!("context {}", c.tuple.context_length));
     }
-    chips.push(match head {
-        Some(sha256) => format!("loop file sha256 {}", short(sha256)),
-        None => "no loop saved".to_owned(),
-    });
     chips
 }
 
@@ -823,7 +832,7 @@ impl Strip {
         };
         let claude_href = match &kept {
             Some(member) => format!("{page}?{member}#strip"),
-            None => format!("{page}#strip"),
+            None => format!("{page}?{}#strip", super::ring::BOARD_OPEN),
         };
         let talk_href = match &kept {
             Some(member) => format!("{page}?strip=talk&{member}#strip"),
@@ -1024,6 +1033,10 @@ pub(crate) async fn page(
     );
     let install_loop = head.as_ref().map(|h| h.loop_id.clone()).unwrap_or_default();
     let page_href = format!("/agents/{agent}/loop");
+    // **The board's own address** (Spec 6.3, act 2b): the ring holds the
+    // loop's address, and the board's links carry `board=open` or a member
+    // of its own; its forms post under `page_href` as before.
+    let board_href = super::ring::board_href(&agent);
     // **A platform part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.
     let part = part_of(query.as_deref());
@@ -1046,7 +1059,7 @@ pub(crate) async fn page(
     let pick_href = if tab_of(query.as_deref()) == Some("talk") {
         format!("{page_href}?strip=talk")
     } else {
-        page_href.clone()
+        board_href.clone()
     };
     // **The board's objects** (act J3, child 3): the assembly's in calling
     // order, then each object it does not name at its head, by name, so a
@@ -1461,7 +1474,7 @@ pub(crate) async fn page(
             } else {
                 "Drawn card"
             },
-            clear: format!("{page_href}#strip"),
+            clear: format!("{board_href}#strip"),
             entry: None,
         })
     });
@@ -1475,7 +1488,7 @@ pub(crate) async fn page(
             card: String::new(),
             part: true,
             kind: "Platform",
-            clear: format!("{page_href}#strip"),
+            clear: format!("{board_href}#strip"),
             entry: None,
         })
     });
@@ -1718,7 +1731,7 @@ pub(crate) async fn page(
         columns_class: super::columns::kept(&headers).drawn(details_empty),
         back: match query.as_deref() {
             Some(q) => super::columns::back_to(Some(&format!("{page_href}?{q}"))),
-            None => page_href.clone(),
+            None => board_href.clone(),
         },
         draw,
         next_version_said: NEXT_VERSION_SAID,

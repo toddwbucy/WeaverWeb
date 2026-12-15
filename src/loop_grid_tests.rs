@@ -48,7 +48,15 @@ async fn rigged() -> Option<Operated> {
 
 /// The Loop page, read as `session`, with `query` after its address.
 async fn grid(o: &Operated, session: &str, query: &str) -> String {
-    let uri = format!("/agents/{}/loop{query}", o.karl);
+    let uri = format!(
+        "/agents/{}/loop{}",
+        o.karl,
+        if query.is_empty() {
+            "?board=open"
+        } else {
+            query
+        }
+    );
     let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     decoded(&page)
@@ -116,7 +124,7 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
     .iter()
     .map(|(n, ob)| {
         let mark = format!(
-            "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\"",
+            "<a class=\"object\" href=\"/agents/{}/loop?board=open&object={}#board\" aria-label=\"object {n}, {}, process, from gate to decoder\"",
             o.karl, ob.object_id, ob.name
         );
         page.find(&mark)
@@ -128,7 +136,7 @@ async fn the_board_draws_the_heads_assembly_in_calling_order() {
         "calling order: {drawn:?}"
     );
     let loose = format!(
-        "<a class=\"object\" href=\"/agents/{}/loop?object={}#board\" aria-label=\"saved object left_out, process, from gate to decoder, not assembled\"",
+        "<a class=\"object\" href=\"/agents/{}/loop?board=open&object={}#board\" aria-label=\"saved object left_out, process, from gate to decoder, not assembled\"",
         o.karl, left_out.object_id
     );
     let at = page
@@ -324,7 +332,7 @@ async fn a_text_head_draws_its_line() {
     let (status, _, body) = send_as(
         &o.rig.app,
         "POST",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?board=open", o.karl),
         Some("version=0&text=def+on_turn%28board%2C+text%29%3A%0A++++return%0A".into()),
         &o.bea_session,
     )
@@ -461,7 +469,7 @@ async fn the_selection_by_query_member_shows_its_panel() {
     let page = grid(&o, &o.bea_session, &format!("?object={}", put.object_id)).await;
     assert!(
         page.contains(&format!(
-            "<a class=\"object selected\" href=\"/agents/{}/loop?object={}#board\"",
+            "<a class=\"object selected\" href=\"/agents/{}/loop?board=open&object={}#board\"",
             o.karl, put.object_id
         )),
         "{page}"
@@ -643,7 +651,7 @@ async fn the_loop_page_writes_the_loop_by_assemble_alone() {
     let (_, _, page) = send_as(
         &app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?board=open", o.karl),
         None,
         &o.ada_session,
     )
@@ -1135,7 +1143,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     for part in crate::surfaces::loop_parts::SELECTABLE {
         let fixture = crate::store::loop_place::FIXTURES.contains(&part);
         let link = format!(
-            "<a class=\"staged\" href=\"/agents/{}/loop?part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\"{}",
+            "<a class=\"staged\" href=\"/agents/{}/loop?board=open&part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\"{}",
             o.karl,
             part_said(part),
             if fixture {
@@ -1181,7 +1189,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     let page = grid(&o, &o.bea_session, "?part=gate").await;
     assert!(
         page.contains(&format!(
-            "<a class=\"staged selected\" href=\"/agents/{}/loop?part=gate#board\" aria-label=\"the gate, of the platform, selected\" data-fixture=\"gate\"",
+            "<a class=\"staged selected\" href=\"/agents/{}/loop?board=open&part=gate#board\" aria-label=\"the gate, of the platform, selected\" data-fixture=\"gate\"",
             o.karl
         )),
         "{page}"
@@ -1388,7 +1396,7 @@ async fn a_board_with_no_loop_saved_draws_an_empty_frame() {
     let (status, _, body) = send_as(
         &o.rig.app,
         "POST",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?board=open", o.karl),
         Some("version=0&text=def+on_turn%28board%2C+text%29%3A%0A++++return%0A".into()),
         &o.bea_session,
     )
@@ -1756,7 +1764,15 @@ async fn the_loop_page_draws_the_columns_the_browser_keeps() {
     }
 
     let query = "?strip=talk&object=ob-0123456789abcdef";
-    let back = format!("/agents/{}/loop{query}", o.karl);
+    let back = format!(
+        "/agents/{}/loop{}",
+        o.karl,
+        if query.is_empty() {
+            "?board=open"
+        } else {
+            query
+        }
+    );
     let all = format!(
         "{}; {}=fl.fo.fp.l500",
         o.ada_session,
@@ -1893,8 +1909,8 @@ async fn contract_is_one_panel_for_the_objects_and_the_selection() {
         "{details}"
     );
     assert!(!details.contains("All objects"), "{details}");
-    let all = format!("/agents/{}/loop", o.karl);
-    let row = format!("<a class=\"mono\" href=\"{all}?object=ob-");
+    let all = format!("/agents/{}/loop?board=open", o.karl);
+    let row = format!("<a class=\"mono\" href=\"{all}&object=ob-");
     assert!(
         details.contains(&row),
         "a row selects its object: {details}"
@@ -1919,7 +1935,8 @@ async fn contract_is_one_panel_for_the_objects_and_the_selection() {
     let first = picked[picked.find('>').unwrap() + 1..].trim_start();
     assert!(
         first.starts_with(&format!(
-            "<p><a href=\"{all}?strip=talk\">All objects</a></p>"
+            "<p><a href=\"/agents/{}/loop?strip=talk\">All objects</a></p>",
+            o.karl
         )),
         "the way back clears the selection and keeps the tab: {details}"
     );
@@ -1993,7 +2010,7 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
     }
     // Each wire at the step is a link to its card, in Contract and on the
     // board.
-    let link = format!("/agents/{}/loop?wire={inside}#board", o.karl);
+    let link = format!("/agents/{}/loop?board=open&wire={inside}#board", o.karl);
     assert!(
         page.contains(&format!(
             "<a class=\"mono\" href=\"{link}\">wire 1, from put to reply</a>"

@@ -266,7 +266,7 @@ button, input, select, textarea { font: inherit; color: var(--fg); }
 .rail a.here, .rail .step.here { color: var(--fg); border-bottom-color: var(--accent); }
 .rail a + a::before, .rail .step + .step::before { content: ""; width: 1px; height: 16px; background: var(--line); margin-right: var(--space-3); }
 .rail .left { margin-left: auto; color: var(--dim); font-size: 15px; align-self: center; }
-/* The agent page's two views on its rail, the loop and the database (Spec 6.3), set off from the setup's tabs. */
+/* The agent page's views on its rail, the loop, the database and the board while it stands (Spec 6.3), set off from the setup's tabs. */
 .rail .views { display: inline-flex; align-items: stretch; margin-left: var(--space-3); padding-left: var(--space-3); border-left: 1px solid var(--line); }
 
 /* The stage mark: a boxed numeral and the stage's name. */
@@ -983,3 +983,73 @@ input[type=file] { font: var(--type-control); }
 .schema-row-versions table { font: var(--type-cell); }
 .schema-rows-clear { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--warn-bg); }
 .schema-rows-clear summary { cursor: pointer; }
+
+/* The ring (Spec 6.3, act 2b; the operator's design of 2026-12-15): the fixed loop drawn by the
+   server around the agent's database, the tables column at its right. Every step, table and the
+   database is a link; the selection is the page's query, so nothing here needs a script. The
+   selected step or table is the widest line, as on the board; what it lights stays under the
+   board's selected width. */
+.ring-page { container: ring / inline-size; }
+.ring-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); }
+.ring-head h1 { margin: 0; font: var(--type-title); }
+.ring-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.ring-grid { display: grid; gap: var(--gap-w); padding: var(--space-4) var(--space-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } }
+.ring-drawing { min-width: 0; }
+.ring-drawing > .note { margin: 0 0 var(--space-2); }
+svg.ring { display: block; width: 100%; height: auto; font-family: var(--font-sans); }
+svg.ring .flow { stroke: var(--faint); stroke-width: 2; fill: none; }
+svg.ring marker path { fill: var(--faint); }
+svg.ring .t1 { fill: var(--fg); font-size: 17px; font-weight: 700; }
+svg.ring .t2 { fill: var(--dim); font-size: 14px; }
+svg.ring .step rect.box { fill: var(--panel); stroke: var(--dim); stroke-width: 2; }
+svg.ring .step:hover rect.box { fill: var(--inset); }
+svg.ring .step:focus { outline: none; }
+svg.ring .step:focus-visible rect.box, svg.ring .tile:focus-visible rect, svg.ring .db:focus-visible rect { stroke: var(--ring); stroke-width: 2.5; }
+svg.ring .k-gate rect.box { stroke: var(--n-route); }
+svg.ring .k-model rect.box { stroke: var(--n-service); }
+svg.ring .k-adapter rect.box { stroke: var(--n-service); stroke-dasharray: 7 4; }
+svg.ring .k-harness rect.box { stroke: var(--dim); }
+svg.ring .k-state rect.box { stroke: var(--n-data); }
+svg.ring .k-person rect.box { stroke: var(--n-external); }
+svg.ring .step.selected rect.box { stroke: var(--ring); stroke-width: 3.5; }
+svg.ring .step.cover rect.box { stroke: var(--ring); stroke-width: 2.5; }
+svg.ring .db rect { fill: var(--inset); stroke: var(--n-data); stroke-width: 1.5; }
+svg.ring .db .dbtitle { fill: var(--fg); font-size: 18px; font-weight: 700; }
+svg.ring .group { fill: none; stroke: var(--line); stroke-dasharray: 4 4; pointer-events: none; }
+svg.ring .glabel { fill: var(--dim); font-size: 14px; pointer-events: none; }
+svg.ring .tile rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+svg.ring .tile.beh rect { stroke: var(--n-data); }
+svg.ring .tile.tool rect { stroke: var(--n-script); }
+svg.ring .tile.ro rect { stroke-dasharray: 5 4; }
+svg.ring .tile:hover rect { fill: var(--inset); }
+svg.ring .tile.selected rect { stroke: var(--ring); stroke-width: 3.5; }
+svg.ring .tile.cover rect { stroke: var(--ring); stroke-width: 2.5; }
+svg.ring .tile .n { fill: var(--fg); font-size: 17px; font-weight: 700; }
+svg.ring .tile .c { fill: var(--faint); font-size: 15px; font-family: var(--font-mono); }
+svg.ring .links { pointer-events: none; }
+svg.ring .link { stroke: var(--ring); stroke-width: 2.5; fill: none; stroke-linecap: round; }
+svg.ring .link.faint { stroke: var(--faint); stroke-width: 2; stroke-dasharray: 2 6; }
+.ring-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); font: var(--type-caption); color: var(--dim); }
+.ring-legend span { display: inline-flex; align-items: center; gap: var(--space-1); }
+svg.ring-key { width: 18px; height: 6px; }
+svg.ring-key line { stroke: var(--dim); stroke-width: 2.5; }
+svg.ring-key .k-gate { stroke: var(--n-route); }
+svg.ring-key .k-adapter { stroke: var(--n-service); stroke-dasharray: 4 2; }
+svg.ring-key .k-model { stroke: var(--n-service); }
+svg.ring-key .k-harness { stroke: var(--dim); }
+svg.ring-key .k-state { stroke: var(--n-data); }
+svg.ring-key .k-tools { stroke: var(--n-script); }
+.ring-legend a { margin-left: auto; }
+.ring-tables { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.ring-tables .column-head { display: block; }
+.ring-tables .crumb, .ring-tables .kind { margin: 0; font: var(--type-caption); color: var(--dim); }
+.ring-tables .column-body { padding: var(--space-3) var(--space-4); }
+.ring-tables .about { margin: 0 0 var(--space-2); }
+.ring-tables .covers { margin: 0 0 var(--space-2); color: var(--dim); }
+.ring-tables h3 { margin: var(--space-3) 0 var(--space-1); font: var(--type-label); }
+.ring-model { margin: 0 0 var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line-soft); }
+.ring-table.empty h3::after { content: " (empty)"; color: var(--faint); font-weight: 400; }
+.ring-db { width: 100%; border-collapse: collapse; }
+.ring-db th, .ring-db td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); }

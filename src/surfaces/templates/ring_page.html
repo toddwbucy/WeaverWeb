@@ -1,0 +1,153 @@
+{% extends "instrument.html" %}
+{% block title %}{{ name }}, the loop - weaver-web{% endblock %}
+{% block rail %}
+{#- **The Agent tab** (Spec 6.3), the loop shown. -#}
+{%- let view = "loop" %}
+{% include "agent_rail.html" %}
+{% endblock %}
+{% block mainclass %} full{% endblock %}
+{% block body %}
+{#- **The agent page, the loop around its database** (Spec 6.3, act 2b; the
+    operator's design of 2026-12-15): the head; the ring, drawn by the
+    server, the twelve steps in their order around the agent's database,
+    each step, each table and the database a plain link, so the page reads
+    with no script; and the tables column at its right, for the selection
+    the query names. Nothing on the ring moves. -#}
+<div class="ring-page">
+<header class="ring-head">
+  <h1>{{ name }}</h1>
+  <span class="status{{ mark_class }}">{{ mark }}</span>
+  {%- for plane in planes %}
+  <span class="status {{ plane.hue }}" title="{{ plane.detail }}">{{ plane.connector }} {{ plane.word }}</span>
+  {%- endfor %}
+  <span class="tuple">{% for chip in chips %}<span class="pill">{{ chip }}</span>{% endfor %}</span>
+</header>
+<div class="ring-grid">
+<section class="ring-drawing" id="ring" aria-label="The loop and the database">
+  <p class="note read">The steps in order, the same for every agent. What changes is in the database.</p>
+  <svg class="ring" viewBox="0 -24 1100 640" role="group" aria-label="The fixed loop drawn as a ring around the agent's database">
+    <defs>
+      <marker id="ring-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+    </defs>
+    <g>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M110,76 H134"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M286,76 H304"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M456,76 H474"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M626,76 H644"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M796,76 H814"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M966,76 H990"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M992,544 H968"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M816,544 H798"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M646,544 H628"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M476,544 H458"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M306,544 H288"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M136,544 H112"/>
+      <path class="flow" marker-end="url(#ring-arrow)" d="M700,30 C700,-14 752,-14 752,28"/>
+      <text class="t2" x="764" y="-2">may chain, within the hop budget</text>
+    </g>
+    <g>
+      {%- for s in drawing.steps %}
+      <a href="{{ s.href }}" class="{{ s.class }}" data-step aria-label="{{ s.aria }}"{% if s.current %} aria-current="true"{% endif %}>
+        <rect class="box" x="{{ s.x }}" y="{{ s.y }}" width="{{ s.w }}" height="{{ s.h }}" rx="10"/>
+        {%- for (y, line) in s.lines %}
+        <text class="t1" x="{{ s.cx }}" y="{{ y }}" text-anchor="middle">{{ line }}</text>
+        {%- endfor %}
+        <text class="t2" x="{{ s.cx }}" y="{{ s.sub_y }}" text-anchor="middle">{{ s.sub }}</text>
+      </a>
+      {%- endfor %}
+    </g>
+    <a href="{{ database_href }}" class="db" aria-label="The agent's database: open the schema, the entries, the system prompt and Seed">
+      <rect x="150" y="140" width="806" height="340" rx="16"/>
+      <text class="dbtitle" x="172" y="172">The agent's database</text>
+    </a>
+    <rect class="group" x="162" y="184" width="782" height="104" rx="10"/>
+    <text class="glabel" x="176" y="206">Behaviour tables: an STE verb and a noun, then an action</text>
+    <g>
+      {%- for t in drawing.tiles %}
+      <a href="{{ t.href }}" class="{{ t.class }}" data-table aria-label="{{ t.aria }}"{% if t.current %} aria-current="true"{% endif %}>
+        <rect x="{{ t.x }}" y="{{ t.y }}" width="182" height="66" rx="8"/>
+        <text class="n" x="{{ t.x + 12 }}" y="{{ t.y + 27 }}">{{ t.short }}</text>
+        <text class="c" x="{{ t.x + 12 }}" y="{{ t.y + 51 }}">{{ t.held }}</text>
+      </a>
+      {%- endfor %}
+    </g>
+    <g class="links">
+      {%- for l in drawing.links %}
+      <path class="link{% if l.faint %} faint{% endif %}" d="{{ l.d }}"/>
+      {%- endfor %}
+    </g>
+  </svg>
+  <div class="ring-legend" aria-label="Legend">
+    {#- Each kind's stroke beside its word, as on the ring. -#}
+    <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-gate" x1="0" y1="3" x2="18" y2="3"/></svg>gate</span>
+    <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-adapter" x1="0" y1="3" x2="18" y2="3"/></svg>STE adapter</span>
+    <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-model" x1="0" y1="3" x2="18" y2="3"/></svg>model</span>
+    <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-harness" x1="0" y1="3" x2="18" y2="3"/></svg>harness step</span>
+    <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-state" x1="0" y1="3" x2="18" y2="3"/></svg>state and its tables</span>
+    <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-tools" x1="0" y1="3" x2="18" y2="3"/></svg>tools</span>
+    <a href="{{ links_href }}" id="every-link"{% if all %} aria-pressed="true"{% endif %}>{{ links_said }}</a>
+  </div>
+</section>
+<aside class="ring-tables" id="ring-tables" aria-labelledby="ring-tables-title">
+  <header class="column-head">
+    <p class="crumb">{{ column.crumb }}</p>
+    <h2 id="ring-tables-title">{{ column.title }}</h2>
+    <p class="kind">{{ column.kind }}</p>
+  </header>
+  <div class="column-body">
+  {%- if let Some(about) = column.about %}
+  <p class="about">{{ about }}</p>
+  {%- endif %}
+  {%- if let Some(covers) = column.covers %}
+  {%- if covers.is_empty() %}
+  <p class="covers">{{ covers_none }}</p>
+  {%- else %}
+  <p class="covers">Covers: {% for (href, title) in covers %}{% if !loop.first %}, {% endif %}<a href="{{ href }}">{{ title }}</a>{% endfor %}</p>
+  {%- endif %}
+  {%- endif %}
+  {%- if let Some(m) = column.model %}
+  <section class="ring-model" id="ring-model">
+    <h3>The model and its contexts</h3>
+    <p class="note read">This pass runs in {{ m.context }}.</p>
+    {%- if m.record.is_empty() %}
+    <p class="note read">{{ m.said }}</p>
+    {%- else %}
+    <dl class="facts">
+      {%- for (what, value) in m.record %}
+      <dt>{{ what }}</dt><dd><span>{{ value }}</span></dd>
+      {%- endfor %}
+    </dl>
+    {%- endif %}
+  </section>
+  {%- endif %}
+  {%- for t in column.tables %}
+  <section class="ring-table{% if t.not_defined %} empty{% endif %}">
+    <h3><a href="{{ t.href }}">{{ t.full }}</a></h3>
+    <p class="note read">{{ t.said }}</p>
+    {%- if let Some((href, words)) = t.link %}
+    <p><a href="{{ href }}">{{ words }}</a></p>
+    {%- endif %}
+  </section>
+  {%- endfor %}
+  {%- if let Some(note) = column.note %}
+  <p class="note read">{{ note }}</p>
+  {%- endif %}
+  {%- if let Some((href, words)) = column.note_link %}
+  <p><a href="{{ href }}">{{ words }}</a></p>
+  {%- endif %}
+  {%- if let Some(rows) = column.database %}
+  <table class="ring-db">
+    <thead><tr><th>Table</th><th>Holds</th><th>Steps</th></tr></thead>
+    <tbody>
+    {%- for r in rows %}
+    <tr><td><a href="{{ r.href }}">{{ r.full }}</a></td><td>{{ r.held }}</td><td>{{ r.steps }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  <p><a href="{{ database_href }}" id="open-database">Open the database: the schema, the entries, the system prompt and Seed</a></p>
+  {%- endif %}
+  </div>
+</aside>
+</div>
+</div>
+{% endblock %}

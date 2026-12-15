@@ -111,7 +111,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     let Some((o, app, claude, _tester)) = rigged(&turns).await else {
         return;
     };
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
@@ -268,7 +268,7 @@ async fn every_grant_holder_reads_and_the_admin_grant_writes() {
     let turn = turn_of(&answer);
     ended(o.rig.store(), 1).await;
 
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
@@ -363,7 +363,7 @@ async fn a_lost_session_is_said_where_it_happened() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(decoded(&refused).contains(SEND_AGAIN), "{refused}");
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     assert!(page.contains(SESSION_LOST_NEXT), "{page}");
@@ -497,7 +497,7 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
     let Some((o, app, claude, _tester)) = rigged(&turns).await else {
         return;
     };
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     let hook = format!(
@@ -585,7 +585,10 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
         "{page}"
     );
     assert!(
-        page.contains(&format!("<a href=\"/agents/{}/loop\">Back</a>", o.karl)),
+        page.contains(&format!(
+            "<a href=\"/agents/{}/loop?board=open\">Back</a>",
+            o.karl
+        )),
         "{page}"
     );
     let (status, refused) = post_form(&app, MEMORY, &[], &o.bea_session, false).await;
@@ -1627,7 +1630,7 @@ async fn a_send_refused_in_a_mode_not_admitted_opens_no_session() {
     assert_eq!(last["session"], first["session"]);
     assert_eq!(last["continues"], true);
     assert_eq!(sessions().await, before);
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     for notice in [
@@ -1786,7 +1789,7 @@ async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
         ],
         "each session records the mode it was opened in"
     );
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     assert!(!page.contains(SESSION_LOST), "{page}");

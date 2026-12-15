@@ -1489,7 +1489,7 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     let (status, _, loop_page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/loop?board=open", o.karl),
         None,
         &session,
     )

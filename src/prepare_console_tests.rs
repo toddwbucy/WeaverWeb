@@ -147,7 +147,12 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
     assert_eq!(pages(&s).await, vec![Some("prepare".to_owned())]);
 
     // **The Loop page draws the same turn**, its composer posting `loop`.
-    let (status, page) = read(&app, &format!("/agents/{}/loop", o.karl), &o.ada_session).await;
+    let (status, page) = read(
+        &app,
+        &format!("/agents/{}/loop?board=open", o.karl),
+        &o.ada_session,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains(&format!("id=\"turn-{turn}\"")), "{page}");
     assert!(page.contains("asked from the Prepare state page"), "{page}");
@@ -393,7 +398,7 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             .unwrap();
     }
     let prepare_href = format!("/agents/{}/loop?database=open", o.karl);
-    let loop_href = format!("/agents/{}/loop", o.karl);
+    let loop_href = format!("/agents/{}/loop?board=open", o.karl);
     let (status, on_prepare) = read(&app, &box_of("prepare"), &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{on_prepare}");
     let (_, on_loop) = read(&app, &box_of("loop"), &o.ada_session).await;

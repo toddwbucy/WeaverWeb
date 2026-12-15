@@ -268,7 +268,13 @@ pub fn routes(seams: Seams) -> Router<Store> {
                             )
                             .await;
                         }
-                        super::loop_grid::page(store, &seams, headers, agent, query).await
+                        // **The board** (Spec 6.3, act 2b) where the query
+                        // opens it, until act 7; else the ring.
+                        if super::ring::board_open(query.as_deref()) {
+                            return super::loop_grid::page(store, &seams, headers, agent, query)
+                                .await;
+                        }
+                        super::ring::page(store, &seams, headers, agent, query).await
                     }
                 },
             )
@@ -523,7 +529,7 @@ pub(crate) async fn landed_answer(
     match landed {
         Ok(Saved::Done { .. }) => (
             StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("/agents/{agent}/loop"))],
+            [(header::LOCATION, super::ring::board_href(agent))],
         )
             .into_response(),
         Ok(Saved::AuthorityGone) => {

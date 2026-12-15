@@ -54,6 +54,7 @@ pub mod prepare_schema;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;
+pub mod ring;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
@@ -1215,7 +1216,8 @@ mod tests {
     /// 2026-12-07): each part and line of the Loop board is drawn in the
     /// Floorplan design's colour for its kind, as the brand book's table
     /// says, and no `n-` or `k-` colour reaches text, a fill of words or a
-    /// rule outside the board and its legend, so hue carries the kind and
+    /// rule outside the board and its legend, or the ring and its key (Spec
+    /// 6.3, act 2b, the board's successor), so hue carries the kind and
     /// nothing else.
     ///
     /// Perturbation: draw the gate in `n-service`, and it fails; give the
@@ -1253,8 +1255,11 @@ mod tests {
                 for one in selectors.split(',') {
                     let one = one.trim();
                     assert!(
-                        one.starts_with("svg.flow ") || one.starts_with(".loop-piece."),
-                        "{one}: a kind's colour stays on the board and its legend"
+                        one.starts_with("svg.flow ")
+                            || one.starts_with(".loop-piece.")
+                            || one.starts_with("svg.ring ")
+                            || one.starts_with("svg.ring-key "),
+                        "{one}: a kind's colour stays on the board and its legend, or the ring and its key"
                     );
                     assert!(
                         !one.contains(".label") && !one.contains(".id") && !one.contains("text"),

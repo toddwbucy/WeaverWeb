@@ -116,7 +116,8 @@ impl TurnPage {
     /// The page's address for an agent.
     pub fn href(self, agent: &str) -> String {
         match self {
-            TurnPage::Loop => format!("/agents/{agent}/loop"),
+            // **The board** (Spec 6.3, act 2b), where the panel stands.
+            TurnPage::Loop => crate::surfaces::ring::board_href(agent),
             // **The agent page with its database open** (Spec 6.3), where
             // the Prepare state page stood.
             TurnPage::Prepare => crate::surfaces::prepare::database_href(agent),

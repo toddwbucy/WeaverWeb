@@ -310,7 +310,10 @@ fn done(agent: &str, htmx: bool) -> Response {
     } else {
         (
             StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("/agents/{agent}/loop#board"))],
+            [(
+                header::LOCATION,
+                format!("{}#board", super::ring::board_href(agent)),
+            )],
         )
             .into_response()
     }

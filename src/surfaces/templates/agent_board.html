@@ -50,8 +50,9 @@
 {% block title %}the loop of {{ name }} - weaver-web{% endblock %}
 {% block head %}<link rel="stylesheet" href="/loop/columns.css">{% endblock %}
 {% block rail %}
-{#- **The Agent tab** (Spec 6.3), the loop shown. -#}
-{%- let view = "loop" %}
+{#- **The Agent tab** (Spec 6.3), the board shown, which stands until act 7
+    at `?board=open` and wherever the query carries a member of its own. -#}
+{%- let view = "board" %}
 {% include "agent_rail.html" %}
 {% endblock %}
 {% block mainclass %} full{% endblock %}

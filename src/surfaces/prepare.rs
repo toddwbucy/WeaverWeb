@@ -44,6 +44,7 @@
 //!   replaces all of the agent's state.
 
 mod seed;
+pub(crate) use seed::heads as seed_heads;
 pub use seed::{
     ENTRIES_REFUSED, NOT_THE_SEED_FORM, SEED_ACTION, SEED_NOT_CONFIRMED, SEED_PATH, SEED_STALE,
     carried, parse_seed, refusal_said as seed_refusal_said, why as seed_why,
@@ -243,7 +244,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
 
 /// **The fields of a form**, each named in `names` and given at most once,
 /// decoded strictly; any other field, or one given twice, refuses the form.
-fn fields<const N: usize>(body: &[u8], names: [&str; N]) -> Option<[Option<String>; N]> {
+pub(crate) fn fields<const N: usize>(body: &[u8], names: [&str; N]) -> Option<[Option<String>; N]> {
     let mut found: [Option<String>; N] = std::array::from_fn(|_| None);
     for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
         let (key, value) = match pair.iter().position(|b| *b == b'=') {

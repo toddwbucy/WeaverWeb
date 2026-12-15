@@ -78,6 +78,7 @@ pub(crate) fn server_config(
         model_cache: None,
         no_sign_in_as: None,
         claude_code: false,
+        install_state: false,
         claude_socket: None,
         wire_test_socket: None,
         sign_in: vec![crate::config::SignInMethod::Passkey],
@@ -281,6 +282,33 @@ impl Rig {
         gate::guard(
             crate::surfaces::script_policy(reading.merge(claude_code))
                 .with_state(self.fresh.store.clone()),
+            policy,
+        )
+    }
+
+    /// **The reading surface with Install state switched on** (Spec 7.9),
+    /// on this rig's store and listener. Sessions opened through
+    /// [`Rig::app`] serve here too.
+    pub(crate) fn with_install_state(&self) -> axum::Router {
+        let mut cfg = server_config(self.dir.path(), self.listener.address());
+        cfg.install_state = true;
+        let policy = gate::Policy {
+            origin: Some(ORIGIN.to_owned()),
+            idle: Duration::from_secs(3600),
+            absolute: Duration::from_secs(12 * 3600),
+            write_bound: Duration::from_secs(60),
+            standing: None,
+        };
+        let reading = crate::surfaces::reading::routes(crate::surfaces::reading::Seams {
+            policy: policy.clone(),
+            windows: self.listener.windows().clone(),
+            recheck: TEST_RECHECK,
+            asker: self.listener.clone(),
+            authority: self.authority.clone(),
+            cfg: Arc::new(cfg),
+        });
+        gate::guard(
+            crate::surfaces::script_policy(reading).with_state(self.fresh.store.clone()),
             policy,
         )
     }

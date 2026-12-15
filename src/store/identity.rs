@@ -28,9 +28,10 @@ pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 /// **A role's verbs are drawn from this vocabulary alone**: the verbs a box
 /// rule may grant (Spec 7.2), `turn`, the loop's two lines at the operator
 /// contract's version 2 (Spec 7.4; migration `0041`), and the prompt's
-/// three lines at its version 4 (Spec 7.5; migration `0051`), and the
-/// model's check at its version 5 (Spec 7.6; migration `0066`).
-pub const VOCABULARY: [&str; 15] = [
+/// three lines at its version 4 (Spec 7.5; migration `0051`), the
+/// model's check at its version 5 (Spec 7.6; migration `0066`), and the
+/// move's two lines at its version 8 (Spec 7.9; migration `0073`).
+pub const VOCABULARY: [&str; 17] = [
     "show",
     "validate",
     "load",
@@ -46,6 +47,8 @@ pub const VOCABULARY: [&str; 15] = [
     "read-prompt",
     "list-save-points",
     "check-model",
+    "lay-schema",
+    "install-state",
 ];
 
 /// **The model's check** (Spec 7.6, 6.2): in the vocabulary and the
@@ -53,6 +56,13 @@ pub const VOCABULARY: [&str; 15] = [
 /// confirmed, by a `verb` frame of a connection that stated `check`; never
 /// among the agent page's plain lifecycle forms.
 pub const CHECK_LINES: [&str; 1] = ["check-model"];
+
+/// **The move's two lines** (Spec 7.9): in the vocabulary and the
+/// `operator` role, and asked only from the Prepare state page's schema, by
+/// frames of their own carrying the schema file or the state, of a
+/// connection that stated `move`; never among the agent page's plain
+/// lifecycle forms.
+pub const MOVE_LINES: [&str; 2] = ["lay-schema", "install-state"];
 
 /// **The prompt's three lines** (Spec 7.5): in the vocabulary and the
 /// roles, and asked only from the Loop page, `seed` and `read-prompt` by

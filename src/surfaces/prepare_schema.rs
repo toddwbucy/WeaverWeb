@@ -99,7 +99,8 @@ pub const NOT_PROVED_HERE: &str = "not proved: this build carries no engine";
 /// The page's routes, merged into the reading surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (page_seams, file_seams, structure_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let (stage_seams, new_seams) = (seams.clone(), seams);
+    let (stage_seams, new_seams) = (seams.clone(), seams.clone());
+    let (lay_seams, install_seams) = (seams.clone(), seams);
     Router::new()
         .route(
             PAGE_PATH,
@@ -146,6 +147,32 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = stage_seams.clone();
                     async move { stage(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::prepare_move::LAY_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = lay_seams.clone();
+                    async move { super::prepare_move::lay(store, &seams, headers, agent, body).await }
+                },
+            ),
+        )
+        .route(
+            super::prepare_move::INSTALL_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = install_seams.clone();
+                    async move {
+                        super::prepare_move::install(store, &seams, headers, agent, body).await
+                    }
                 },
             ),
         )
@@ -470,6 +497,7 @@ enum Pane {
     Stage,
     New,
     Rows,
+    Move,
 }
 
 /// **What a refused write answers on the page**: the sentence, its pane,
@@ -623,6 +651,9 @@ struct Page {
     import: Option<super::prepare_import::ImportForm>,
     types: [&'static str; 4],
     queries_bound: usize,
+    /// **The Move pane** (Spec 7.9): Lay schema and Install state, each
+    /// with its first failing reason.
+    moving: super::prepare_move::MoveView,
 }
 
 /// The page's HTML at its status, never kept by a cache.
@@ -1080,6 +1111,21 @@ async fn answered(
     });
     let loaded_staged =
         matches!((&staged, &loaded), (Some(s), Some(l)) if s.version.version_id == l.version_id);
+    let moving = match super::prepare_move::move_view(
+        store,
+        &seams.asker,
+        &session.person_id,
+        &id,
+        seams.cfg.install_state,
+        (said.pane == Pane::Move)
+            .then(|| said.outcome.clone())
+            .flatten(),
+    )
+    .await
+    {
+        Ok(view) => view,
+        Err(e) => return fault(e),
+    };
     // **The rows pane and the import**, on the staged version with one of
     // its tables selected; the rows pane also where a refused row write
     // redraws the version it posted, so its fields stand and a second press
@@ -1173,6 +1219,7 @@ async fn answered(
                 Pane::Stage => "stage",
                 Pane::New => "new",
                 Pane::Rows => "rows",
+                Pane::Move => "move",
             },
             new_name: said.name.unwrap_or_default(),
             save_said: SAVE_SAID,
@@ -1182,6 +1229,7 @@ async fn answered(
             import,
             types: ["text", "integer", "boolean", "json"],
             queries_bound: QUERIES_BOUND,
+            moving,
         }
         .render(),
     )
@@ -1213,6 +1261,33 @@ pub(crate) async fn rows_answered(
         ..Said::default()
     };
     answered(store, seams, headers, agent, status, query, said).await
+}
+
+/// **The page redrawn with a move's outcome** (`surfaces::prepare_move`)
+/// at `status`, said in the Move pane.
+pub(crate) async fn move_answered(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    status: StatusCode,
+    outcome: String,
+) -> Response {
+    let said = Said {
+        outcome: Some(outcome),
+        pane: Pane::Move,
+        ..Said::default()
+    };
+    answered(
+        store,
+        seams,
+        headers,
+        agent,
+        status,
+        PageQuery::default(),
+        said,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------- writes

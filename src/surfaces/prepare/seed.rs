@@ -99,6 +99,28 @@ pub(super) async fn prepared(
     store: &Store,
     id: &AgentId,
 ) -> anyhow::Result<Result<StateSeed, &'static str>> {
+    let (prompt, heads) = match heads(store, id).await? {
+        Ok(read) => read,
+        Err(why) => return Ok(Err(why)),
+    };
+    Ok(
+        StateSeed::new(prompt.version, &prompt.text, &heads).map_err(|unfit| match unfit {
+            SeedUnfit::Prompt(unfit) => unfit_said(&unfit),
+            SeedUnfit::TooMany(_) | SeedUnfit::Frame(_) => why::REFUSED,
+            SeedUnfit::PastBound(_) => why::PAST_BOUND,
+        }),
+    )
+}
+
+/// **The prompt and the heads the store holds now, or why none can be
+/// sent**: the latest saved prompt, every live entry with its head, in the
+/// order first declared, each of its shape, and no change held. A seed and
+/// an install (`surfaces::prepare_move`) send these alike.
+pub(crate) async fn heads(
+    store: &Store,
+    id: &AgentId,
+) -> anyhow::Result<Result<(crate::store::system_prompt::Saved, Vec<(Entry, Draft)>), &'static str>>
+{
     let Some(prompt) = store.system_prompt_latest(id).await? else {
         return Ok(Err(why::NO_PROMPT));
     };
@@ -116,13 +138,7 @@ pub(super) async fn prepared(
     if !store.state_held_open(id).await?.is_empty() {
         return Ok(Err(why::HELD));
     }
-    Ok(
-        StateSeed::new(prompt.version, &prompt.text, &heads).map_err(|unfit| match unfit {
-            SeedUnfit::Prompt(unfit) => unfit_said(&unfit),
-            SeedUnfit::TooMany(_) | SeedUnfit::Frame(_) => why::REFUSED,
-            SeedUnfit::PastBound(_) => why::PAST_BOUND,
-        }),
-    )
+    Ok(Ok((prompt, heads)))
 }
 
 /// **The Seed pane as it draws.**

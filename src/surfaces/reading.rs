@@ -1279,13 +1279,15 @@ enum Asking {
 /// turn's and not a verb's, without the loop's two lines, which are asked
 /// by frames of their own carrying the wire file or reading it back (Spec
 /// 7.4), without the prompt's three lines, which the Loop page alone
-/// asks (Spec 7.5), and without the model's check, which Confirm's pane
-/// alone asks (Spec 7.6); never by the page's plain forms.
+/// asks (Spec 7.5), without the model's check, which Confirm's pane alone
+/// asks (Spec 7.6), and without the move's two lines, which the schema's
+/// page alone asks (Spec 7.9); never by the page's plain forms.
 fn lifecycle(verb: &str) -> bool {
     verb != "turn"
         && !crate::store::identity::LOOP_LINES.contains(&verb)
         && !crate::store::identity::PROMPT_LINES.contains(&verb)
         && !crate::store::identity::CHECK_LINES.contains(&verb)
+        && !crate::store::identity::MOVE_LINES.contains(&verb)
         && VOCABULARY.contains(&verb)
 }
 

@@ -80,6 +80,7 @@ pub(crate) fn cfg(sign_in: &[SignInMethod]) -> ServerConfig {
         model_cache: None,
         no_sign_in_as: None,
         claude_code: false,
+        install_state: false,
         claude_socket: None,
         wire_test_socket: None,
         sign_in: sign_in.to_vec(),

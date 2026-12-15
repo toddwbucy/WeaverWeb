@@ -101,7 +101,13 @@ async fn nodes_named(s: &Store, person: &str, agent: &AgentId, name: &str) -> St
 }
 
 /// `person` stages `version_id` for `agent` over the staged version `read`.
-async fn stage(s: &Store, person: &str, agent: &AgentId, version_id: &str, read: Option<&str>) {
+pub(crate) async fn stage(
+    s: &Store,
+    person: &str,
+    agent: &AgentId,
+    version_id: &str,
+    read: Option<&str>,
+) {
     let first = s
         .state_first(person, Target::Agent(agent.as_str()), schema::STAGE)
         .await

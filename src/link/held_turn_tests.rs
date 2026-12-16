@@ -1,0 +1,657 @@
+//! **A person's answer to a held turn at the server** (the operator
+//! contract's section 8.17, version 9): a release or a refusal is asked only
+//! where the person's grants on the agent carry its line, the connection's
+//! ceiling grants it and the connection stated `hold`. It has its first
+//! record before its frame, the line, the run and the turn beside it, and its
+//! outcome when its answer lands; and the answer is checked at the door
+//! against the held turn asked. Fake admin-cons drive a real listener, as
+//! `link::tests` does.
+//!
+//! Every perturbation below names its guard, and was measured with the guard
+//! removed.
+
+use super::admin_service::{self, HeldAnswer};
+use super::frames::{FromClient, Plane, Principal, Refusal, ToClient, VerbOutcome, capability};
+use super::held_turn::HeldTurnAnswer;
+use super::listener::VerbError;
+use super::tests::{Fake, Lab, Registered, SOON, person_as, position, show_answer};
+use crate::store::AgentId;
+use serde_json::json;
+use std::time::Duration;
+
+const RUN: &str = "0123456789abcdef";
+const TURN: &str = "t-7";
+
+/// admin-con with `ceiling`, stating `hold` where `holds` says so, admitted:
+/// its admission's `show` answered and landed, the replay caught up.
+async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> Fake {
+    let mut fake = lab.connect(&agent.admin).await;
+    let mut capabilities = vec![
+        capability::CLOSE_SHOW.to_owned(),
+        capability::LOOP.to_owned(),
+        capability::GATE.to_owned(),
+        capability::PROMPT.to_owned(),
+        capability::CHECK.to_owned(),
+        capability::SEED.to_owned(),
+        capability::MOVE.to_owned(),
+    ];
+    if holds {
+        capabilities.push(capability::HOLD.to_owned());
+    }
+    fake.send(FromClient::Hello {
+        agent: agent.name.clone(),
+        plane: Plane::Admin,
+        tail: Some(position(100)),
+        ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
+        door: Some(true),
+        capabilities: Some(capabilities),
+        no_transfer: None,
+    })
+    .await;
+    match fake.recv().await {
+        Some(ToClient::HelloAnswer { .. }) => {}
+        other => panic!("expected the hello answer, got {other:?}"),
+    }
+    let id = match fake.recv().await {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the server's show, got {other:?}"),
+    };
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(show_answer(&agent.name, "idle", None)),
+        error: None,
+    })
+    .await;
+    assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
+    fake.send(FromClient::CaughtUp).await;
+    lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
+        .await;
+    fake
+}
+
+/// One audit record of a held turn's lines: identity, action, what it
+/// answers, its outcome, its refusal.
+type Row = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The first records alone: neither a refusal nor an outcome.
+fn firsts(rows: Vec<Row>) -> Vec<Row> {
+    rows.into_iter()
+        .filter(|r| r.2.is_none() && r.4.is_none())
+        .collect()
+}
+
+/// Every refusal of a held turn's two lines on the agent, oldest first: its
+/// action, its outcome and its reason.
+async fn refusals(lab: &Lab, agent: &AgentId) -> Vec<(String, Option<String>, Option<String>)> {
+    records(lab, agent)
+        .await
+        .into_iter()
+        .filter(|r| r.4.is_some())
+        .map(|r| (r.1, r.3, r.4))
+        .collect()
+}
+
+/// Every audit record of a held turn's two lines on the agent by a person,
+/// oldest first.
+async fn records(lab: &Lab, agent: &AgentId) -> Vec<Row> {
+    sqlx::query_as(
+        "SELECT audit_id, action, answers, outcome, refusal FROM audit \
+         WHERE target_id = $1 AND principal = 'person' \
+         AND action IN ('release-turn', 'refuse-turn') \
+         ORDER BY at, audit_id",
+    )
+    .bind(agent.as_str())
+    .fetch_all(&lab.store.pool)
+    .await
+    .unwrap()
+}
+
+/// The outcome answering `first`, once written, or `None` where none is
+/// written within the wait.
+async fn outcome_of(lab: &Lab, first: &str) -> Option<String> {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let outcome: Option<String> =
+            sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+                .bind(first)
+                .fetch_optional(&lab.store.pool)
+                .await
+                .unwrap();
+        if outcome.is_some() || tokio::time::Instant::now() >= until {
+            return outcome;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Nothing arrives on the fake within a short wait.
+async fn nothing_sent(fake: &mut Fake) {
+    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), fake.recv()).await {
+        panic!("nothing was to reach admin-con, got {frame:?}");
+    }
+}
+
+/// admin's answer to `verb` at exit `code`, its object `answer`.
+fn ran(agent: &str, verb: &str, code: i32, answer: serde_json::Value) -> VerbOutcome {
+    VerbOutcome {
+        verb: verb.into(),
+        agent: agent.into(),
+        exit_code: Some(code),
+        answer: Some(answer),
+        raw_stdout: None,
+        stderr: None,
+        took: None,
+    }
+}
+
+fn release() -> HeldTurnAnswer {
+    HeldTurnAnswer::new(HeldAnswer::Release, RUN, TURN).unwrap()
+}
+
+/// The next `held_turn` frame's id, its members checked.
+async fn next_held(fake: &mut Fake, line: &str, person_id: &str) -> u64 {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the held turn's answer")
+    {
+        Some(ToClient::HeldTurn {
+            id,
+            principal,
+            answer,
+            run,
+            turn,
+        }) => {
+            assert_eq!(
+                principal,
+                Principal::Person {
+                    person_id: person_id.to_owned()
+                }
+            );
+            assert_eq!(answer.line(), line);
+            assert_eq!((run.as_str(), turn.as_str()), (RUN, TURN));
+            id
+        }
+        other => panic!("expected a held_turn, got {other:?}"),
+    }
+}
+
+/// **A held turn's answer is judged when it is made** (the contract's
+/// section 8.17): a run and a turn of 1 to 256 bytes with no control
+/// character are taken; an empty one, one past 256 bytes, and one holding
+/// a control character are refused, naming which.
+#[test]
+fn a_held_turns_answer_is_judged_when_it_is_made() {
+    let held = HeldTurnAnswer::new(HeldAnswer::Refuse, RUN, &"t".repeat(256)).unwrap();
+    assert_eq!(held.line(), "refuse-turn");
+    assert_eq!(held.run(), RUN);
+    for (run, turn, names) in [
+        ("", TURN, "run"),
+        (RUN, "", "turn"),
+        (RUN, &"t".repeat(257) as &str, "turn"),
+        ("r\u{0}", TURN, "run"),
+        (RUN, "t\u{9f}", "turn"),
+    ] {
+        let why = HeldTurnAnswer::new(HeldAnswer::Release, run, turn).unwrap_err();
+        assert!(why.contains(names), "{why}");
+    }
+}
+
+/// **A held turn's answer is sent only where the ceiling, the capability
+/// and the grant carry it** (the contract's section 8.17, Spec 2.13): to an
+/// admin-con that stated no `hold`, and to one whose ceiling lacks the line,
+/// it is refused outside the ceiling; to a person holding no grant on the
+/// agent it is refused as an unknown agent, and to one whose roles lack the
+/// line, the seeded `observer`, as not granted; nothing reaches admin-con,
+/// no first record is written, and each refusal is its one record: the
+/// line, its reason and no outcome. The seeded `operator` carries both
+/// lines.
+///
+/// Perturbations (each measured 2026-12-16): drop the `hold` check in the
+/// listener, and the answer reaches the admin-con that stated none; seed
+/// the two lines into `observer`, and the observer's answer is sent; write
+/// no refusal's record, and the refusals' rows are missing.
+#[tokio::test]
+async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it()
+{
+    let Some(lab) = Lab::open().await else { return };
+    let nine = admin_service::lines(9);
+
+    let karl = lab.register("karl").await;
+    let mut fake = admitted(&lab, &karl, &nine, false).await;
+    assert_eq!(lab.listener.takes_holds(&karl.id), Some(false));
+    let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
+    let refused = lab
+        .listener
+        .held_turn_for_person(&operator, &karl.id, release())
+        .await;
+    assert!(
+        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "release-turn"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+
+    let otto = lab.register("otto").await;
+    let mut fake = admitted(&lab, &otto, &admin_service::lines(8), true).await;
+    assert_eq!(lab.listener.takes_holds(&otto.id), Some(true));
+    let operator = person_as(&lab.store, &otto.id, Some("operator")).await;
+    let refused = lab
+        .listener
+        .held_turn_for_person(&operator, &otto.id, release())
+        .await;
+    assert!(
+        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "release-turn"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &nine, true).await;
+    let nobody = person_as(&lab.store, &ada.id, None).await;
+    let refused = lab
+        .listener
+        .held_turn_for_person(&nobody, &ada.id, release())
+        .await;
+    assert!(matches!(refused, Err(VerbError::NoGrant)), "{refused:?}");
+    let observer = person_as(&lab.store, &ada.id, Some("observer")).await;
+    for (answer, line) in [
+        (HeldAnswer::Release, "release-turn"),
+        (HeldAnswer::Refuse, "refuse-turn"),
+    ] {
+        let refused = lab
+            .listener
+            .held_turn_for_person(
+                &observer,
+                &ada.id,
+                HeldTurnAnswer::new(answer, RUN, TURN).unwrap(),
+            )
+            .await;
+        assert!(
+            matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == line),
+            "{refused:?}"
+        );
+    }
+    nothing_sent(&mut fake).await;
+    for agent in [&karl.id, &otto.id, &ada.id] {
+        let firsts = firsts(records(&lab, agent).await);
+        assert!(firsts.is_empty(), "no first record: {firsts:?}");
+    }
+    let hold = "admin-con did not state the hold capability";
+    let ceiling = "outside the connection's ceiling";
+    let grant = "no grant on the agent";
+    let roles = "the roles held on the agent do not carry the verb";
+    for (agent, expected) in [
+        (&karl.id, vec![("release-turn", hold)]),
+        (&otto.id, vec![("release-turn", ceiling)]),
+        (
+            &ada.id,
+            vec![
+                ("release-turn", grant),
+                ("release-turn", roles),
+                ("refuse-turn", roles),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            refusals(&lab, agent).await,
+            expected
+                .into_iter()
+                .map(|(line, why)| (line.to_owned(), None, Some(why.to_owned())))
+                .collect::<Vec<_>>(),
+            "{agent}"
+        );
+    }
+    let operator = lab.store.role("operator").await.unwrap().unwrap();
+    assert!(
+        crate::store::identity::HOLD_LINES
+            .iter()
+            .all(|line| operator.verbs.iter().any(|v| v == line)),
+        "{:?}",
+        operator.verbs
+    );
+}
+
+/// **A role may carry `refuse-turn` without `release-turn`** (the
+/// contract's section 8.17, Spec 2.13): each answer is judged on its own
+/// line, so a person whose role carries `refuse-turn` alone is refused a
+/// release as not granted, nothing sent and the refusal its one record, and
+/// is let refuse: the frame goes, and its first record is answered `ok`.
+/// The role is the test's own, carrying `show` and `refuse-turn`, and is
+/// removed at the end, since the link's tests share one store.
+///
+/// Perturbation (measured 2026-12-16): judge both answers on
+/// `refuse-turn`'s line, and the release is sent.
+#[tokio::test]
+async fn a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let role = format!("refuser-{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO role (name, scope, verbs) VALUES ($1, 'agent', ARRAY['show', 'refuse-turn'])",
+    )
+    .bind(&role)
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    let person = person_as(&lab.store, &ada.id, Some(&role)).await;
+
+    let refused = lab
+        .listener
+        .held_turn_for_person(&person, &ada.id, release())
+        .await;
+    assert!(
+        matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "release-turn"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+    assert_eq!(
+        refusals(&lab, &ada.id).await,
+        [(
+            "release-turn".to_owned(),
+            None,
+            Some("the roles held on the agent do not carry the verb".to_owned())
+        )]
+    );
+
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .held_turn_for_person(
+                    &person,
+                    &agent,
+                    HeldTurnAnswer::new(HeldAnswer::Refuse, RUN, TURN).unwrap(),
+                )
+                .await
+        })
+    };
+    let id = next_held(&mut fake, "refuse-turn", &person.person_id).await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "refuse-turn",
+            0,
+            json!({"kind": "turn_refused", "run": RUN, "turn": TURN}),
+        )),
+        error: None,
+    })
+    .await;
+    let done = tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.answer.unwrap()["kind"], "turn_refused");
+    let firsts = firsts(records(&lab, &ada.id).await);
+    assert_eq!(
+        firsts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["refuse-turn"]
+    );
+    assert_eq!(outcome_of(&lab, &firsts[0].0).await.as_deref(), Some("ok"));
+
+    sqlx::query("DELETE FROM role_grant WHERE role = $1")
+        .bind(&role)
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM role WHERE name = $1")
+        .bind(&role)
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+}
+
+/// **A held turn's answer reaches admin-con, and its record names the
+/// turn** (the contract's section 8.17, Spec 2.13): the frame carries the
+/// person, the answer, the run and the turn; the first record's action is
+/// the answer's line, and beside it the answer's record names the line,
+/// the run and the turn. `turn_released` naming them is the answer, `ok`;
+/// a refusal's `not_held` at exit 1 is carried as it came, `failed`.
+///
+/// Perturbation (measured 2026-12-16): write no record beside the answer's
+/// first, and the record is missing.
+#[tokio::test]
+async fn a_held_turns_answer_reaches_admin_con_and_its_record_names_the_turn() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .held_turn_for_person(&person, &agent, release())
+                .await
+        })
+    };
+    let id = next_held(&mut fake, "release-turn", &person.person_id).await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "release-turn",
+            0,
+            json!({"kind": "turn_released", "run": RUN, "turn": TURN}),
+        )),
+        error: None,
+    })
+    .await;
+    let done = tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.answer.unwrap()["kind"], "turn_released");
+
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .held_turn_for_person(
+                    &person,
+                    &agent,
+                    HeldTurnAnswer::new(HeldAnswer::Refuse, RUN, TURN).unwrap(),
+                )
+                .await
+        })
+    };
+    let id = next_held(&mut fake, "refuse-turn", &person.person_id).await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "refuse-turn",
+            1,
+            json!({"kind": "not_held", "run": RUN, "turn": TURN}),
+        )),
+        error: None,
+    })
+    .await;
+    let done = tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.exit_code, Some(1));
+    assert_eq!(done.answer.unwrap()["kind"], "not_held");
+
+    let firsts = firsts(records(&lab, &ada.id).await);
+    assert_eq!(
+        firsts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["release-turn", "refuse-turn"]
+    );
+    assert_eq!(outcome_of(&lab, &firsts[0].0).await.as_deref(), Some("ok"));
+    assert_eq!(
+        outcome_of(&lab, &firsts[1].0).await.as_deref(),
+        Some("failed")
+    );
+    let rows = lab.store.held_answers(&ada.id).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (
+                r.first_record.as_str(),
+                r.line.as_str(),
+                r.run.as_str(),
+                r.turn.as_str(),
+                r.person_id.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                firsts[0].0.as_str(),
+                "release-turn",
+                RUN,
+                TURN,
+                person.person_id.as_str()
+            ),
+            (
+                firsts[1].0.as_str(),
+                "refuse-turn",
+                RUN,
+                TURN,
+                person.person_id.as_str()
+            ),
+        ]
+    );
+}
+
+/// **An answer naming another turn, or the other answer, is refused at the
+/// door** (the contract's section 8.17): a `turn_released` naming another
+/// turn, one naming another run, and a `turn_refused` for a release are
+/// each the peer's protocol violation, refused as malformed, the connection
+/// closed and the ask's first record left without an outcome.
+///
+/// Perturbation (measured 2026-12-16): take a held turn's answer without
+/// checking it names what was sent, and the first is answered.
+#[tokio::test]
+async fn an_answer_naming_another_turn_is_refused_at_the_door() {
+    let Some(lab) = Lab::open().await else { return };
+    for (name, answer) in [
+        (
+            "karl",
+            json!({"kind": "turn_released", "run": RUN, "turn": "t-8"}),
+        ),
+        (
+            "otto",
+            json!({"kind": "turn_released", "run": "fedcba9876543210", "turn": TURN}),
+        ),
+        (
+            "ada",
+            json!({"kind": "turn_refused", "run": RUN, "turn": TURN}),
+        ),
+    ] {
+        let agent = lab.register(name).await;
+        let mut fake = admitted(&lab, &agent, &admin_service::lines(9), true).await;
+        let person = person_as(&lab.store, &agent.id, Some("operator")).await;
+        let asked = {
+            let (listener, id_, person_) = (lab.listener.clone(), agent.id.clone(), person.clone());
+            tokio::spawn(async move {
+                listener
+                    .held_turn_for_person(&person_, &id_, release())
+                    .await
+            })
+        };
+        let id = next_held(&mut fake, "release-turn", &person.person_id).await;
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(ran(&agent.name, "release-turn", 0, answer.clone())),
+            error: None,
+        })
+        .await;
+        fake.expect_refusal_frame(Refusal::Malformed).await;
+        let answered = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
+        assert!(answered.is_err(), "{name}: {answered:?}");
+        let recorded = records(&lab, &agent.id).await;
+        assert_eq!(recorded.len(), 1, "{name}: the first alone: {recorded:?}");
+        assert_eq!(firsts(recorded).len(), 1, "{name}: with no outcome");
+    }
+}
+
+/// **A held turn's lines are never asked as plain verbs** (the contract's
+/// sections 8.17 and 8.18): `release-turn`, `refuse-turn` and
+/// `install-tables` named as a verb are the server's own refusal, before
+/// any record, and nothing reaches admin-con.
+///
+/// Perturbation (measured 2026-12-16): drop the three from
+/// `Act::is_typed_line_as_verb`, and `release-turn` is not refused.
+#[tokio::test]
+async fn a_held_turns_lines_are_never_asked_as_plain_verbs() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(9), true).await;
+    let person = person_as(&lab.store, &karl.id, Some("operator")).await;
+    for line in ["release-turn", "refuse-turn", "install-tables"] {
+        let refused =
+            tokio::time::timeout(SOON, lab.listener.verb_for_person(&person, &karl.id, line))
+                .await
+                .expect("answered at once");
+        assert!(
+            matches!(&refused, Err(VerbError::Server(why)) if why.contains("its own act")),
+            "{line}: {refused:?}"
+        );
+    }
+    nothing_sent(&mut fake).await;
+    assert!(records(&lab, &karl.id).await.is_empty(), "no record");
+}
+
+/// **The answer's record holds its shape and is append-only** (migration
+/// `0076`): a line of the two, a run and a turn of 1 to 256 bytes with no
+/// control character are written; another line, an empty run, a turn past
+/// 256 bytes, and one holding a C0 or C1 control are refused; the row is
+/// never updated, deleted or truncated.
+///
+/// Perturbation (measured 2026-12-16): drop the turn's control-character
+/// check from the table, and the C1 control is written.
+#[tokio::test]
+async fn the_answers_record_holds_its_shape_and_is_append_only() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let s = &lab.store;
+    let first = |n: u32| format!("au-{n:016x}");
+    let long = "t".repeat(256);
+    assert!(
+        s.record_held_answer(
+            &first(1),
+            &ada.id,
+            &person.person_id,
+            "release-turn",
+            RUN,
+            &long
+        )
+        .await
+        .is_ok()
+    );
+    let past = "t".repeat(257);
+    for (n, line, run, turn) in [
+        (2, "install-tables", RUN, TURN),
+        (3, "refuse-turn", "", TURN),
+        (4, "refuse-turn", RUN, past.as_str()),
+        (5, "refuse-turn", RUN, "t\u{1b}7"),
+        (6, "refuse-turn", RUN, "t\u{85}7"),
+    ] {
+        assert!(
+            s.record_held_answer(&first(n), &ada.id, &person.person_id, line, run, turn)
+                .await
+                .is_err(),
+            "{line} {run:?} {turn:?}"
+        );
+    }
+    for statement in [
+        "UPDATE held_answer SET turn = 'x'",
+        "DELETE FROM held_answer",
+        "TRUNCATE held_answer",
+    ] {
+        let refused = sqlx::query(statement).execute(&s.pool).await;
+        assert!(refused.is_err(), "{statement}");
+    }
+    assert_eq!(s.held_answers(&ada.id).await.unwrap().len(), 1);
+}

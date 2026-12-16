@@ -10,6 +10,8 @@
 //! conforms: web-verb-refused-before-an-ask-unless-granted
 //! conforms: web-a-bounded-write-is-never-sent-once-its-deadline-has-come
 //! conforms: web-a-hellos-admission-is-bounded-from-its-connections-accept-and-leaves-no-live-entry-past-its-deadline
+//! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
+//! conforms: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -49,6 +51,7 @@ use crate::link::frames::{
     Refusal, SetupAsk, ToClient, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome,
     WireBytes, capability, no_transfer,
 };
+use crate::link::held_turn::HeldTurnAnswer;
 use crate::link::prompt_box::{PromptBack, PromptInstall, SaveName, SavePoints, SavePointsBack};
 use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
@@ -570,6 +573,13 @@ struct LiveConnection {
     /// on one that did the prompt's install is judged by the ceiling on
     /// `install-state`, the line admin-con runs it on.
     moves: bool,
+    /// **Whether this connection takes a held turn's answer** (the
+    /// contract's section 8.17): its hello stated [`capability::HOLD`],
+    /// which admin-con states only where its service opened at the operator
+    /// contract's version 9, as `loops` is held. An answer asked of one that
+    /// did not is refused as outside what it carries, whatever the ceiling
+    /// names.
+    holds: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -664,6 +674,13 @@ enum Expect {
         bytes: usize,
         version: u64,
         origin: String,
+    },
+    /// `turn_released` for a release and `turn_refused` for a refusal,
+    /// naming the run and the turn sent (the contract's section 8.17).
+    HeldAnswered {
+        kind: &'static str,
+        run: String,
+        turn: String,
     },
 }
 
@@ -977,16 +994,21 @@ pub enum Act {
     /// with each table of the version laid as one entry of its rows, in one
     /// `install_state`, by `install-state`.
     InstallState(StateInstall),
+    /// **A held turn released or refused** (the operator contract's section
+    /// 8.17): the answer, and the run and turn the trace's `Held` record
+    /// names, in one `held_turn`, by `release-turn` or `refuse-turn`.
+    HeldTurn(HeldTurnAnswer),
 }
 
 /// **The capability an act needs of its connection beyond its line** (Spec
 /// 7.5, 7.9, 8): version 4's asks need `prompt`, the state's seed `seed`,
-/// the move's two `move`.
+/// the move's two `move`, a held turn's answer `hold`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Needs {
     Prompt,
     Seed,
     Move,
+    Hold,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1135,7 +1157,8 @@ impl Act {
             | Act::RestoreNamed(_)
             | Act::SeedState(_)
             | Act::LaySchema(_)
-            | Act::InstallState(_) => Plane::Admin,
+            | Act::InstallState(_)
+            | Act::HeldTurn(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1171,6 +1194,14 @@ impl Act {
                 version: lay.version,
                 origin: lay.version_id.clone(),
             },
+            Act::HeldTurn(held) => Expect::HeldAnswered {
+                kind: match held.answer {
+                    crate::link::admin_service::HeldAnswer::Release => "turn_released",
+                    crate::link::admin_service::HeldAnswer::Refuse => "turn_refused",
+                },
+                run: held.run.clone(),
+                turn: held.turn.clone(),
+            },
             // **An install is answered as a seed** (the contract's section
             // 8.16): `state_seeded`, each entry as sent, a table's among them.
             Act::InstallState(install) => {
@@ -1192,9 +1223,10 @@ impl Act {
     /// its own act** (Spec 7.5): `seed`, `read-prompt` and
     /// `list-save-points` go only as their typed acts, which check the
     /// capability and the answer's shape, as version 8's `lay-schema` and
-    /// `install-state` do (Spec 7.9). A plain `restore` stays a verb.
+    /// `install-state` do (Spec 7.9), and version 9's three lines (the
+    /// contract's sections 8.17 and 8.18). A plain `restore` stays a verb.
     fn is_typed_line_as_verb(&self) -> bool {
-        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state"))
+        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables"))
     }
 
     /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
@@ -1209,6 +1241,7 @@ impl Act {
             }
             Act::SeedState(_) => Some(Needs::Seed),
             Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
+            Act::HeldTurn(_) => Some(Needs::Hold),
             _ => None,
         }
     }
@@ -1252,6 +1285,7 @@ impl Act {
                     entries: install.entries().to_vec(),
                 })
             }
+            Act::HeldTurn(held) => Some(Beside::Held(held.clone())),
             _ => None,
         }
     }
@@ -1274,6 +1308,7 @@ impl Act {
             Act::SeedState(_) => "seed",
             Act::LaySchema(_) => "lay-schema",
             Act::InstallState(_) => "install-state",
+            Act::HeldTurn(held) => held.line(),
         }
     }
 
@@ -1382,6 +1417,15 @@ impl Act {
                 sha256,
                 bytes: WireBytes::of(&bytes),
             },
+            Act::HeldTurn(HeldTurnAnswer { answer, run, turn }) => ToClient::HeldTurn {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                answer,
+                run,
+                turn,
+            },
             // **The listing rides a `verb` frame** (Spec 7.5): it carries
             // nothing beside its line.
             Act::SavePoints => ToClient::Verb {
@@ -1432,6 +1476,8 @@ enum Beside {
         prompt: (i64, String, i32),
         entries: Vec<crate::link::state_install::InstallEntry>,
     },
+    /// A held turn's answer: the line, and the run and turn it names.
+    Held(HeldTurnAnswer),
 }
 
 /// **Who asks a verb through the server** (Spec 2.13): the session that
@@ -1698,11 +1744,11 @@ pub enum AskPoint {
 type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 /// The most verbs a ceiling may name, and the longest name: the hello is
-/// bounded like every frame's content (Spec 8). Eighteen, every line a
-/// grants answer may name at the operator contract's version 8 (its
-/// section 8.16), which admin-con speaks; a test pins the two together, so
-/// a later version's lines move it in the same act.
-pub(crate) const CEILING_BOUND: usize = 18;
+/// bounded like every frame's content (Spec 8). Twenty-one, every line a
+/// grants answer may name at the operator contract's version 9 (its
+/// sections 8.17 and 8.18), which admin-con speaks; a test pins the two
+/// together, so a later version's lines move it in the same act.
+pub(crate) const CEILING_BOUND: usize = 21;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,
@@ -2676,6 +2722,17 @@ impl Listener {
             .map(|c| c.moves)
     }
 
+    /// **Whether the agent's admin connection takes a held turn's answer**
+    /// (the contract's section 8.17): its hello stated
+    /// [`capability::HOLD`]. `None` where no admitted admin connection
+    /// stands.
+    pub fn takes_holds(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.holds)
+    }
+
     /// **Whether a person's "Read the grants again" would close the
     /// agent's admin connection now** (Spec 7.2, 2.13): an admitted admin
     /// connection stands, one admin line `granted` carries is outside its
@@ -3494,6 +3551,25 @@ impl Listener {
             .await
     }
 
+    /// **A person's answer to a held turn** (the operator contract's section
+    /// 8.17, 2.13), on the same terms with the answer's line, `release-turn`
+    /// or `refuse-turn`, the connection having stated `hold`; beside its
+    /// first record stand the line, the run and the turn. admin's answer is
+    /// awaited without a bound. A refusal at exit 1 (`not_held`,
+    /// `unanswered` and the others) is the outcome as it came, `failed`.
+    pub async fn held_turn_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        held: HeldTurnAnswer,
+    ) -> Result<VerbOutcome, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::HeldTurn(held))
+            .await?
+            .answer()
+            .await
+    }
+
     /// **A person's turn** (Spec 7.1, 2.13), admitted, placed through the
     /// same held ask as a verb, and its close awaited without a bound. **No
     /// deadline on the close**: the gate serializes turns and a queued turn
@@ -4141,6 +4217,20 @@ impl Inner {
                     )
                     .await
                 }
+                Beside::Held(held) => {
+                    deadline::before(
+                        self.store.record_held_answer(
+                            first,
+                            agent,
+                            person,
+                            held.line(),
+                            held.run(),
+                            held.turn(),
+                        ),
+                        deadline,
+                    )
+                    .await
+                }
             };
             match recorded {
                 Ok(Ok(())) => {}
@@ -4406,6 +4496,18 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the move capability".into(),
+            ));
+        }
+        // **A held turn's answer only of a connection that stated `hold`**
+        // (the contract's section 8.17), on the same ground: a service
+        // below version 9 has no such lines.
+        if needs == Some(Needs::Hold) && !conn.holds {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the hold capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -5540,6 +5642,20 @@ impl Answer {
                     Ok(())
                 } else {
                     Err("its schema_laid does not name the digest, length, version and origin sent")
+                }
+            }
+            Expect::HeldAnswered { kind, run, turn } => {
+                // **The answer names the held turn asked** (the contract's
+                // section 8.17): `turn_released` for a release and
+                // `turn_refused` for a refusal, each naming the run and the
+                // turn sent.
+                let answered = text("kind") == Some(*kind)
+                    && text("run") == Some(run.as_str())
+                    && text("turn") == Some(turn.as_str());
+                if answered {
+                    Ok(())
+                } else {
+                    Err("its answer does not name the held turn asked by the answer asked")
                 }
             }
             Expect::SavePoints => match answer {
@@ -7574,6 +7690,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::MOVE));
+    // **A held turn's answer goes only to an admin-con that states `hold`**
+    // (the contract's section 8.17).
+    let holds = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::HOLD));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -7644,6 +7766,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         checks,
                         seeds,
                         moves,
+                        holds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,

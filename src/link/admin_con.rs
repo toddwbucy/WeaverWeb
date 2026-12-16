@@ -1,5 +1,6 @@
 //! conforms: web-a-connector-never-acts-on-the-agent
 //! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
+//! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
 //!
 //! admin-con, the management plane's connector (Spec sections 7.2 and 8):
 //! beside the agent as its own unprivileged service user, a client of the
@@ -28,6 +29,7 @@
 //! only one verb runs at a time.
 
 use crate::link::admin_log;
+use crate::link::admin_service::{self, HeldAnswer};
 use crate::link::client::{
     self, Backoff, Connection, Ended, Incoming, Link, LinkConfig, LinkStatus,
 };
@@ -349,6 +351,49 @@ pub trait Invoker: Send + Sync + 'static {
         std::future::ready(Err(VerbFault {
             kind: VerbFault::NOT_STARTED.into(),
             message: "this invoker carries no state install; install-state did not run".into(),
+        }))
+    }
+    /// **Whether the hello states `hold`** (Spec 8): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 9. An invoker that
+    /// carries neither a held turn's answer nor the tables' install says
+    /// no, and is never sent their frames.
+    fn speaks_hold(&self) -> bool {
+        false
+    }
+    /// **Release or refuse a held turn** (the contract's section 8.17), a
+    /// verb ask by `release-turn` or `refuse-turn`, by the answer, in
+    /// everything. An invoker that carries no answer answers `not_started`.
+    fn held_turn(
+        &self,
+        _agent: &str,
+        answer: HeldAnswer,
+        _run: &str,
+        _turn: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: format!(
+                "this invoker carries no held turn's answer; {} did not run",
+                answer.line()
+            ),
+        }))
+    }
+    /// **Install the eight tables alone** (the contract's section 8.18), a
+    /// verb ask by `install-tables` in everything, its frame already
+    /// checked by admin-con. An invoker that carries no install answers
+    /// `not_started`.
+    fn install_tables(
+        &self,
+        _agent: &str,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no tables' install; install-tables did not run".into(),
         }))
     }
 }
@@ -1853,6 +1898,7 @@ pub async fn run<I: Invoker>(
                 let mut checks = false;
                 let mut seeds = false;
                 let mut moves = false;
+                let mut holds = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
@@ -1862,6 +1908,7 @@ pub async fn run<I: Invoker>(
                             checks = invoker.speaks_check();
                             seeds = invoker.speaks_seed();
                             moves = invoker.speaks_move();
+                            holds = invoker.speaks_hold();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1919,16 +1966,20 @@ pub async fn run<I: Invoker>(
                     // service the grants came from speaks version 2**
                     // (Spec 7.4), read just after the grants, and `gate` where
                     // it speaks version 3, and `prompt` where it speaks version
-                    // 4, `check` where it speaks 5 and `seed` where it speaks
-                    // 6; **`transfer` only where the models place stands**
+                    // 4, `check` where it speaks 5, `seed` where it speaks
+                    // 6, `move` where it speaks 8 and `hold` where it speaks
+                    // 9; **`transfer` only where the models place stands**
                     // (Spec 8.3).
                     capabilities: Some(capabilities(
-                        loops,
-                        gates,
-                        prompts,
-                        checks,
-                        seeds,
-                        moves,
+                        Speaks {
+                            loops,
+                            gates,
+                            prompts,
+                            checks,
+                            seeds,
+                            moves,
+                            holds,
+                        },
                         offered.is_ok(),
                     )),
                     no_transfer: offered.err().map(str::to_owned),
@@ -2094,6 +2145,19 @@ enum AskKind {
         sha256: String,
         bytes: Vec<u8>,
     },
+    /// A held turn released or refused: the answer, and the run and turn
+    /// checked against the contract's shape when the frame came.
+    HeldTurn {
+        answer: HeldAnswer,
+        run: String,
+        turn: String,
+    },
+    /// The eight tables installed alone: the frame's digest and bytes,
+    /// checked when it came.
+    InstallTables {
+        sha256: String,
+        bytes: Vec<u8>,
+    },
 }
 
 /// **The bound on an ask** (Spec 7.2): the model's check has its own, one
@@ -2121,6 +2185,12 @@ const LAY_SCHEMA: &str = "lay-schema";
 /// The line of an `install_state`, and of an `install_prompt` from version
 /// 8, each answered in a `verb` frame.
 pub(crate) const INSTALL_STATE: &str = "install-state";
+/// The lines of a `held_turn`, by its answer, each answered in a `verb`
+/// frame (the contract's section 8.17).
+const RELEASE_TURN: &str = "release-turn";
+const REFUSE_TURN: &str = "refuse-turn";
+/// The line of an `install_tables`, which answers in a `verb` frame.
+const INSTALL_TABLES: &str = "install-tables";
 /// The line of a `read_prompt`, which answers in a `prompt` frame of its own.
 const READ_PROMPT: &str = "read-prompt";
 /// The line of the save points, asked in a `verb` frame and sent to the
@@ -2618,6 +2688,14 @@ async fn relay<I: Invoker>(
                                 .map(Done::Verb),
                             AskKind::InstallState { sha256, bytes } => invoker
                                 .install_state(&agent, &sha256, &bytes, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::HeldTurn { answer, run, turn } => invoker
+                                .held_turn(&agent, answer, &run, &turn, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::InstallTables { sha256, bytes } => invoker
+                                .install_tables(&agent, &sha256, &bytes, &principal)
                                 .await
                                 .map(Done::Verb),
                         };
@@ -3167,15 +3245,28 @@ async fn admit(
 /// `gate` where it speaks version 3, `prompt` where it speaks version 4,
 /// `check` where it speaks version 5, `seed` where it speaks version 6 and
 /// `move` where it speaks version 8 (Spec 7.4, 7.5).
-fn capabilities(
+/// **What the service the grants came from speaks**, read just after them,
+/// each a capability word of the hello.
+struct Speaks {
     loops: bool,
     gates: bool,
     prompts: bool,
     checks: bool,
     seeds: bool,
     moves: bool,
-    transfer: bool,
-) -> Vec<String> {
+    holds: bool,
+}
+
+fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
+    let Speaks {
+        loops,
+        gates,
+        prompts,
+        checks,
+        seeds,
+        moves,
+        holds,
+    } = speaks;
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
     if transfer {
         names.push(capability::TRANSFER.to_owned());
@@ -3197,6 +3288,9 @@ fn capabilities(
     }
     if moves {
         names.push(capability::MOVE.to_owned());
+    }
+    if holds {
+        names.push(capability::HOLD.to_owned());
     }
     names
 }
@@ -3253,6 +3347,9 @@ async fn handle(
                 READ_PROMPT,
                 LAY_SCHEMA,
                 INSTALL_STATE,
+                RELEASE_TURN,
+                REFUSE_TURN,
+                INSTALL_TABLES,
             ]
             .contains(&verb.as_str())
             {
@@ -3623,6 +3720,96 @@ async fn handle(
                         ),
                     };
                     conn.send(fault_frame(id, INSTALL_STATE, fault))
+                        .await
+                        .err()
+                        .map(Ended::Lost)
+                }
+            }
+        }
+        Incoming::Frame(ToClient::HeldTurn {
+            id,
+            principal,
+            answer,
+            run,
+            turn,
+        }) => {
+            // **Checked as the contract has the service check them** (its
+            // section 8.17): a run or turn outside 1 to 256 bytes, or with a
+            // control character, is the server's defect, answered
+            // `not_started` and never sent to the service.
+            let line = answer.line();
+            if admin_service::is_held_id(&run) && admin_service::is_held_id(&turn) {
+                admit(
+                    conn,
+                    queue,
+                    ceiling,
+                    agent,
+                    id,
+                    line.to_owned(),
+                    principal,
+                    AskKind::HeldTurn { answer, run, turn },
+                )
+                .await
+            } else {
+                tracing::error!(
+                    "{agent}: the server's held_turn was malformed; answered and not run"
+                );
+                let fault = VerbFault {
+                    kind: VerbFault::NOT_STARTED.into(),
+                    message: format!(
+                        "the held_turn frame was malformed: its run or turn is outside 1 to {} bytes without a control character; {line} did not run",
+                        admin_service::HELD_ID_BOUND
+                    ),
+                };
+                conn.send(fault_frame(id, line, fault))
+                    .await
+                    .err()
+                    .map(Ended::Lost)
+            }
+        }
+        Incoming::Frame(ToClient::InstallTables {
+            id,
+            principal,
+            sha256,
+            bytes,
+        }) => {
+            // **Checked before it is queued** (the contract's section
+            // 8.18): the digest, and one JSON object of one member,
+            // `entries`, within the bound. Which tables stand and every row
+            // are the server's to judge before it sends and the root
+            // program's after.
+            let checked = bytes.decode().map_err(String::from).and_then(|bytes| {
+                if admin_service::sha256_hex(&bytes) != sha256 {
+                    Err("its bytes are not the digest it names".to_owned())
+                } else {
+                    admin_service::check_tables(&bytes).map(|()| bytes)
+                }
+            });
+            match checked {
+                Ok(bytes) => {
+                    admit(
+                        conn,
+                        queue,
+                        ceiling,
+                        agent,
+                        id,
+                        INSTALL_TABLES.to_owned(),
+                        principal,
+                        AskKind::InstallTables { sha256, bytes },
+                    )
+                    .await
+                }
+                Err(why) => {
+                    tracing::error!(
+                        "{agent}: the server's install_tables was malformed ({why}); answered and not run"
+                    );
+                    let fault = VerbFault {
+                        kind: VerbFault::NOT_STARTED.into(),
+                        message: format!(
+                            "the install_tables frame was malformed: {why}; install-tables did not run"
+                        ),
+                    };
+                    conn.send(fault_frame(id, INSTALL_TABLES, fault))
                         .await
                         .err()
                         .map(Ended::Lost)

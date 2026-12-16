@@ -261,6 +261,31 @@ impl Invoker for Service {
         Invoker::install_state(&self.invoker, agent, sha256, bytes, principal).await
     }
 
+    fn speaks_hold(&self) -> bool {
+        self.invoker.speaks_hold()
+    }
+
+    async fn held_turn(
+        &self,
+        agent: &str,
+        answer: super::admin_service::HeldAnswer,
+        run: &str,
+        turn: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::held_turn(&self.invoker, agent, answer, run, turn, principal).await
+    }
+
+    async fn install_tables(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::install_tables(&self.invoker, agent, sha256, bytes, principal).await
+    }
+
     async fn check_model(
         &self,
         agent: &str,
@@ -6319,6 +6344,253 @@ async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
         }
         other => panic!("{other:?}"),
     }
+    con.stop().await;
+}
+
+/// **admin-con takes a held turn's answer and the tables at version 9**
+/// (the contract's sections 8.17 and 8.18): a service of version 9 granting
+/// the twenty-one has the hello state `hold` and a ceiling of twenty-one; a
+/// `held_turn` frame is its own ask on the line of its answer, the run and
+/// turn reaching the service as sent, answered `turn_released` or
+/// `turn_refused` in a `verb` frame naming that line; an `install_tables`
+/// frame is run on `install-tables` and answered `tables_installed`; a
+/// held turn whose turn passes 256 bytes or holds a control character, and
+/// tables whose bytes are not the digest they name or are not one object of
+/// one member, are answered `not_started` as malformed, and a `verb` frame
+/// naming either answer's line `not_started`, nothing of them reaching the
+/// service. A version 9 service granting the eighteen alone has both asks
+/// answered `outside_ceiling`, and a service of version 8 leaves `hold` out
+/// of the hello.
+///
+/// Perturbation (measured 2026-12-16): drop the run and turn's check at
+/// admin-con's intake, and the turn past 256 bytes reaches the invoker,
+/// which answers `not_started` naming its own check rather than the frame's
+/// malformation. Perturbation (measured 2026-12-16): state `hold` at every
+/// hello, and the version 8 service's hello names it.
+#[tokio::test]
+async fn admin_con_takes_a_held_turns_answer_and_the_tables_at_version_9() {
+    use super::admin_service::HeldAnswer;
+    use super::frames::WireBytes;
+    let tables = br#"{"entries":{"tools":[],"rules":[]}}"#;
+    let server = FakeServer::start().await;
+    let trace = Trace::new();
+    let twenty_one = super::admin_service::lines(9);
+    let invoker = Service::new(&twenty_one, "unloaded");
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, mut reader, mut write) = server.admit_hello(15).await;
+    let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = hello
+    else {
+        panic!("{hello:?}");
+    };
+    assert!(
+        capabilities
+            .unwrap_or_default()
+            .contains(&super::frames::capability::HOLD.to_owned()),
+        "the hello states hold"
+    );
+    let ceiling = ceiling.expect("a ceiling");
+    assert_eq!(ceiling.len(), 21, "{ceiling:?}");
+
+    write
+        .write_all(&frame_line(&ToClient::Verb {
+            id: 100,
+            verb: "show".into(),
+            principal: Principal::Server,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer_to(&mut reader, 100).await,
+        FromClient::Verb { error: None, .. }
+    ));
+    write.write_all(&landed(100)).await.unwrap();
+
+    let person = Principal::Person {
+        person_id: "pe-0123456789abcdef".into(),
+    };
+    let held = |id: u64, answer: HeldAnswer, turn: &str| {
+        frame_line(&ToClient::HeldTurn {
+            id,
+            principal: person.clone(),
+            answer,
+            run: "0123456789abcdef".into(),
+            turn: turn.to_owned(),
+        })
+    };
+    for (id, answer, line, kind) in [
+        (1, HeldAnswer::Release, "release-turn", "turn_released"),
+        (2, HeldAnswer::Refuse, "refuse-turn", "turn_refused"),
+    ] {
+        write.write_all(&held(id, answer, "t-7")).await.unwrap();
+        match answer_to(&mut reader, id).await {
+            FromClient::Verb {
+                outcome: Some(outcome),
+                error: None,
+                ..
+            } => {
+                assert_eq!(outcome.verb, line);
+                assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+                let answer = outcome.answer.expect("an answer");
+                assert_eq!(answer["kind"], kind);
+                assert_eq!(answer["run"], "0123456789abcdef");
+                assert_eq!(answer["turn"], "t-7");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let tables_frame = |id: u64, sha256: String, bytes: &[u8]| {
+        frame_line(&ToClient::InstallTables {
+            id,
+            principal: person.clone(),
+            sha256,
+            bytes: WireBytes::of(bytes),
+        })
+    };
+    write
+        .write_all(&tables_frame(
+            3,
+            super::admin_service::sha256_hex(tables),
+            tables,
+        ))
+        .await
+        .unwrap();
+    match answer_to(&mut reader, 3).await {
+        FromClient::Verb {
+            outcome: Some(outcome),
+            error: None,
+            ..
+        } => {
+            assert_eq!(outcome.verb, "install-tables");
+            assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+            assert_eq!(
+                outcome.answer.expect("an answer")["kind"],
+                "tables_installed"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let long = "t".repeat(257);
+    let two = br#"{"entries":{},"prompt":"p"}"#;
+    for (id, frame, says) in [
+        (
+            4,
+            held(4, HeldAnswer::Release, &long),
+            "held_turn frame was malformed",
+        ),
+        (
+            5,
+            held(5, HeldAnswer::Refuse, "t\u{7}"),
+            "held_turn frame was malformed",
+        ),
+        (
+            6,
+            tables_frame(6, "a".repeat(64), tables),
+            "install_tables frame was malformed",
+        ),
+        (
+            7,
+            tables_frame(7, super::admin_service::sha256_hex(two), two),
+            "install_tables frame was malformed",
+        ),
+        (
+            8,
+            frame_line(&ToClient::Verb {
+                id: 8,
+                verb: "release-turn".into(),
+                principal: person.clone(),
+            }),
+            "own frame",
+        ),
+    ] {
+        write.write_all(&frame).await.unwrap();
+        match answer_to(&mut reader, id).await {
+            FromClient::Verb {
+                error: Some(fault), ..
+            } => {
+                assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
+                assert!(fault.message.contains(says), "{id}: {fault:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        invoker.fake.with(|s| s.holds.clone()),
+        vec![
+            (
+                "release-turn",
+                "0123456789abcdef".to_owned(),
+                "t-7".to_owned()
+            ),
+            (
+                "refuse-turn",
+                "0123456789abcdef".to_owned(),
+                "t-7".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        invoker.fake.with(|s| s.tables.clone()),
+        vec![tables.to_vec()],
+        "nothing more reached the service"
+    );
+    con.stop().await;
+
+    // **A version 9 service granting the eighteen alone**: both asks are
+    // outside the ceiling, each naming its line.
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&super::admin_service::lines(8), "unloaded");
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (mut reader, mut write) = server.admit(15).await;
+    write
+        .write_all(&held(1, HeldAnswer::Release, "t-7"))
+        .await
+        .unwrap();
+    write
+        .write_all(&tables_frame(
+            2,
+            super::admin_service::sha256_hex(tables),
+            tables,
+        ))
+        .await
+        .unwrap();
+    for (id, names) in [(1, "release-turn"), (2, "install-tables")] {
+        match answer_to(&mut reader, id).await {
+            FromClient::Verb {
+                error: Some(fault), ..
+            } => {
+                assert_eq!(fault.kind, VerbFault::OUTSIDE_CEILING, "{fault:?}");
+                assert!(fault.message.contains(names), "{fault:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(
+        invoker
+            .fake
+            .with(|s| s.holds.is_empty() && s.tables.is_empty())
+    );
+    con.stop().await;
+
+    // **A version 8 service**: no `hold` stated, `move` standing.
+    let server = FakeServer::start().await;
+    let invoker = Service::new(&super::admin_service::lines(8), "unloaded");
+    invoker.fake.with(|s| s.speaks = 8);
+    let con = Running::start(prompt_config(&server, &trace), invoker.clone());
+    let (hello, _reader, _write) = server.admit_hello(15).await;
+    let FromClient::Hello { capabilities, .. } = hello else {
+        panic!("{hello:?}");
+    };
+    let capabilities = capabilities.unwrap_or_default();
+    assert!(
+        !capabilities.contains(&super::frames::capability::HOLD.to_owned()),
+        "a version 8 service: no hold stated"
+    );
+    assert!(capabilities.contains(&super::frames::capability::MOVE.to_owned()));
     con.stop().await;
 }
 

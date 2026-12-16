@@ -117,7 +117,7 @@ async fn the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it() {
     let fake = FakeService::start(&SIXTEEN, "unloaded");
     let (invoker, entries) = invoker(&fake);
     assert_eq!(invoker.grants().await.unwrap(), SIXTEEN);
-    assert_eq!(invoker.version(), Some(8));
+    assert_eq!(invoker.version(), Some(9));
     assert!(Invoker::speaks_seed(&invoker));
 
     let done = seed(
@@ -219,7 +219,7 @@ async fn a_version_5_service_is_sent_no_seed() {
     assert_eq!(invoker.version(), Some(5));
     assert!(!Invoker::speaks_seed(&invoker));
     assert!(Invoker::speaks_check(&invoker));
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [8, 5]);
+    assert_eq!(fake.with(|s| s.asked.clone())[..2], [9, 5]);
     assert!(fake.with(|s| s.seeds.is_empty()));
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

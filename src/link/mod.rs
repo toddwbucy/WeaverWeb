@@ -38,6 +38,7 @@ pub mod frames;
 pub mod gate_con;
 #[cfg(feature = "enrollment")]
 pub mod gate_enrollment;
+pub mod held_turn;
 pub mod key_config;
 pub mod listener;
 pub mod pair_client;
@@ -74,6 +75,8 @@ pub(crate) mod fake_service;
 #[cfg(all(test, feature = "enrollment"))]
 mod gate_enrollment_tests;
 #[cfg(test)]
+mod held_turn_tests;
+#[cfg(test)]
 mod key_config_tests;
 #[cfg(test)]
 mod loop_asks_tests;
@@ -87,6 +90,8 @@ mod run_end_tests;
 mod server_asks_tests;
 #[cfg(test)]
 mod service_check_tests;
+#[cfg(test)]
+mod service_hold_tests;
 #[cfg(test)]
 mod service_invoker_tests;
 #[cfg(test)]

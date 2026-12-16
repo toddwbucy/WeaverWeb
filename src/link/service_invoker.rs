@@ -7,6 +7,7 @@
 //! conforms: web-the-state-is-seeded-at-version-6
 //! conforms: web-a-runs-time-is-shown-at-version-7
 //! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
+//! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of
@@ -97,9 +98,9 @@
 use crate::link::admin_con::{INSTALL_STATE, Invoker};
 use crate::link::admin_service::{
     self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND,
-    GATE_VERSION, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer, MOVE_VERSION, Opened,
-    PROMPT_BOUND, PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, SEED_VERSION, VERSION,
-    word,
+    GATE_VERSION, HOLD_VERSION, HeldAnswer, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer,
+    MOVE_VERSION, Opened, PROMPT_BOUND, PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer,
+    SEED_VERSION, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -342,6 +343,17 @@ enum Sent<'a> {
         bytes: &'a [u8],
         principal: &'a Principal,
     },
+    HeldTurn {
+        answer: HeldAnswer,
+        run: &'a str,
+        turn: &'a str,
+        principal: &'a Principal,
+    },
+    InstallTables {
+        sha256: &'a str,
+        bytes: &'a [u8],
+        principal: &'a Principal,
+    },
 }
 
 impl Sent<'_> {
@@ -361,6 +373,8 @@ impl Sent<'_> {
             Sent::SeedState { .. } => Some((SEED_VERSION, "no state seed")),
             Sent::LaySchema { .. } => Some((MOVE_VERSION, "no schema lay")),
             Sent::InstallState { .. } => Some((MOVE_VERSION, "no state install")),
+            Sent::HeldTurn { .. } => Some((HOLD_VERSION, "no held turn's answer")),
+            Sent::InstallTables { .. } => Some((HOLD_VERSION, "no tables' install")),
         }
     }
 }
@@ -488,6 +502,12 @@ impl ServiceInvoker {
                 Opened::Open(conn) if conn.instance == instance => return Ok(Opened::Open(conn)),
                 // **Another start**: it may speak `VERSION`.
                 Opened::Open(_) => self.versions.lock().unwrap().below = None,
+                // **Another start that speaks less**: the version kept is
+                // past it, so the opening goes again from `VERSION` and steps
+                // down to the highest it names, as a first opening does.
+                Opened::Refused(refusal) if refusal.word == word::VERSION_UNKNOWN => {
+                    self.versions.lock().unwrap().below = None
+                }
                 refused => return Ok(refused),
             }
         }
@@ -820,6 +840,32 @@ impl ServiceInvoker {
                 principal,
             } => {
                 let ask = Ask::InstallState {
+                    length: bytes.len() as u64,
+                    sha256: sha256.to_owned(),
+                    principal: principal.clone(),
+                };
+                conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::HeldTurn {
+                answer,
+                run,
+                turn,
+                principal,
+            } => {
+                conn.ask(&Ask::HeldTurn {
+                    answer,
+                    run: run.to_owned(),
+                    turn: turn.to_owned(),
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::InstallTables {
+                sha256,
+                bytes,
+                principal,
+            } => {
+                let ask = Ask::InstallTables {
                     length: bytes.len() as u64,
                     sha256: sha256.to_owned(),
                     principal: principal.clone(),
@@ -1543,6 +1589,92 @@ impl ServiceInvoker {
         }
     }
 
+    /// **A held turn released or refused** (the contract's section 8.17):
+    /// the service's `held_turn`, a verb ask by the line of its answer,
+    /// `release-turn` or `refuse-turn`, in everything, its baseline and its
+    /// drop table included. A run or turn outside the contract's shape
+    /// (`admin_service::is_held_id`) is the server's defect, `not_started`
+    /// with nothing sent. The answer is the root program's object as it
+    /// came: `turn_released`, `turn_refused`, or a refusal such as
+    /// `not_held` or `unanswered`, which admin-con carries and never parses.
+    pub async fn held_turn(
+        &self,
+        agent: &str,
+        answer: HeldAnswer,
+        run: &str,
+        turn: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        let verb = answer.line();
+        if !admin_service::is_held_id(run) || !admin_service::is_held_id(turn) {
+            return Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message: format!(
+                    "the held turn's run or turn is outside 1 to {} bytes without a control character; {verb} was not asked and did not run",
+                    admin_service::HELD_ID_BOUND
+                ),
+            });
+        }
+        tracing::info!("{agent}: asking the service held_turn, {verb}, for {principal:?}");
+        let sent = Sent::HeldTurn {
+            answer,
+            run,
+            turn,
+            principal,
+        };
+        match self.ask_verb(agent, verb, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, verb, dropped).await,
+        }
+    }
+
+    /// **The eight tables installed alone** (the contract's section 8.18):
+    /// the service's `install_tables`, a verb ask by `install-tables` in
+    /// everything, checked before a byte is written: the digest the server
+    /// named, and one JSON object of one member, `entries`, within the
+    /// bound (`admin_service::check_tables`). Which tables stand and every
+    /// row are judged by the server before it sends and by the root program
+    /// after; admin-con holds no schema.
+    pub async fn install_tables(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "install-tables";
+        let refuse = |message: String| {
+            Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message,
+            })
+        };
+        let digest = admin_service::sha256_hex(bytes);
+        if digest != sha256 {
+            return refuse(format!(
+                "the tables' digest is {digest}, not the {sha256} the server named; {VERB} was not asked and did not run"
+            ));
+        }
+        if let Err(why) = admin_service::check_tables(bytes) {
+            return refuse(format!(
+                "the tables' frame is refused: {why}; {VERB} was not asked and did not run"
+            ));
+        }
+        tracing::info!(
+            "{agent}: asking the service install_tables, {} bytes of sha256 {sha256}, for {principal:?}",
+            bytes.len()
+        );
+        let sent = Sent::InstallTables {
+            sha256,
+            bytes,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
     /// **The prompt read back** (Spec 7.4; the contract's section 8.12):
     /// the service's `prompt`, a read as `loop` is. A header's bytes are
     /// read exactly to its count and checked against its digest: a short
@@ -1777,6 +1909,33 @@ impl Invoker for ServiceInvoker {
         principal: &Principal,
     ) -> Result<VerbOutcome, VerbFault> {
         ServiceInvoker::install_state(self, agent, sha256, bytes, principal).await
+    }
+
+    /// **`hold` is stated where the grants' connection opened at version
+    /// 9** (the contract's sections 8.17 and 8.18), read as `move` is.
+    fn speaks_hold(&self) -> bool {
+        self.version().is_some_and(|v| v >= HOLD_VERSION)
+    }
+
+    async fn held_turn(
+        &self,
+        agent: &str,
+        answer: HeldAnswer,
+        run: &str,
+        turn: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::held_turn(self, agent, answer, run, turn, principal).await
+    }
+
+    async fn install_tables(
+        &self,
+        agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::install_tables(self, agent, sha256, bytes, principal).await
     }
 
     async fn install_prompt(

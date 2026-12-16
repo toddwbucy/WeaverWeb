@@ -21,7 +21,11 @@
 // the order made, and a width the arrow keys set is sent before any later
 // change; a write the server did not answer 2xx is said on the page, and
 // nothing more is sent until the page is drawn again (the Planner's review
-// of #454). Served under script-src 'self'; no
+// of #454). Below the full width (act 3c) the stylesheet draws one side
+// column standing beside the ring and the others as rails opening drawers
+// through the browser's popover, no script needed; this module keeps the
+// standing column as the server names it after a fold or an opening, and
+// closes a drawer when the row is drawn. Served under script-src 'self'; no
 // inline script, no other request, nothing stored in the browser. With no
 // script the forms post and the page is drawn again, at the kept widths.
 const WRITE = "/agent-page/columns";
@@ -77,6 +81,25 @@ const laidOut = (total, kept, ringFloor) => {
   return { sides, ring };
 };
 
+// **The side column standing open beside the ring below the full width**
+// (act 3c), as the server names it (`Layout::standing`): the Details column
+// while it holds an entry or a row, else the one opened last and not
+// folded, then those never opened, the one giving way last first.
+const standing = (kept, detailsOpen) => {
+  if (detailsOpen) return "details";
+  const never = [...GIVE_WAY].reverse().filter((id) => !kept.opened.includes(id));
+  const found = [...kept.opened].reverse().concat(never).find((id) => id !== "details" && !kept.folded[id]);
+  return found || null;
+};
+// A drawer open now (the browser's popover); none where it has no popover.
+const drawerOpen = (column) => {
+  try {
+    return column.matches(":popover-open");
+  } catch {
+    return false;
+  }
+};
+
 const grid = document.querySelector(".ring-grid");
 const columns = grid
   ? {
@@ -115,9 +138,10 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
   const markOpened = (id) => {
     kept.opened = [...kept.opened.filter((x) => x !== id), id];
   };
-  // The full width is the row the stylesheet draws; below it nothing
-  // drags or gives way.
-  const inRow = () => getComputedStyle(grid).display === "flex";
+  // The full width is the row the stylesheet marks (--ring-row); below it
+  // nothing drags or gives way, and a drawer opens from a rail.
+  const inRow = () => getComputedStyle(grid).getPropertyValue("--ring-row").trim() === "1";
+  const detailsOpen = grid.hasAttribute("data-details");
   const rowWidth = () => {
     const style = getComputedStyle(grid);
     return grid.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
@@ -197,9 +221,16 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
         column.style.setProperty("--ring-col-w", `${shown.sides[id].width}px`);
       } else {
         column.classList.toggle("folded", kept.folded[id]);
-        column.style.removeProperty("--ring-col-w");
+        column.style.setProperty("--ring-col-w", `${kept.widths[id]}px`);
       }
       if (gaps[id]) gaps[id].setAttribute("aria-valuenow", String(kept.widths[id]));
+    }
+    // Below the full width one side column stands beside the ring; at it
+    // no drawer stays open over the row.
+    const stands = standing(kept, detailsOpen);
+    for (const id of SIDES) {
+      columns[id].toggleAttribute("data-stands", id === stands);
+      if (shown && drawerOpen(columns[id])) columns[id].hidePopover();
     }
   };
   // While a gap is held its preview is the column's width, so a resize of

@@ -99,6 +99,11 @@ pub enum Col {
 /// **The side columns**, in the order their widths and folds are kept.
 pub const SIDES: [Col; 3] = [Col::Tables, Col::Details, Col::Chat];
 
+/// **The side columns never opened give way in this order** (the hub's
+/// give-way, `agent_columns.js`'s `GIVE_WAY`): the chat, then the list, the
+/// selected row's form last.
+pub const GIVE_WAY: [Col; 3] = [Col::Chat, Col::Tables, Col::Details];
+
 impl Col {
     /// The column's word, in a stored order and a form.
     pub fn word(self) -> &'static str {
@@ -238,6 +243,28 @@ impl Layout {
     /// The order's words, comma-joined, as the store keeps it.
     pub fn arrangement(&self) -> String {
         self.order.map(Col::word).join(",")
+    }
+
+    /// **The side column that stands open beside the ring below the full
+    /// width** (act 3c), where the row has room for the ring and one side
+    /// column: the Details column while an entry or a row is open in it,
+    /// whatever its kept fold, since the selection asked for it; else the
+    /// column opened last that is not folded, then the columns never
+    /// opened, the one that gives way last first; none where every one is
+    /// folded. The Details column, holding nothing, never stands. The
+    /// others stand as their rails, each opening as a drawer. Giving way is
+    /// drawn and never kept.
+    pub fn standing(&self, details_open: bool) -> Option<Col> {
+        if details_open {
+            return Some(Col::Details);
+        }
+        let never = GIVE_WAY.iter().rev().filter(|c| !self.opened.contains(c));
+        self.opened
+            .iter()
+            .rev()
+            .chain(never)
+            .copied()
+            .find(|c| *c != Col::Details && !self.folded(*c))
     }
 
     /// The side columns last opened, comma-joined, as the store keeps it.
@@ -660,6 +687,15 @@ pub struct SideView {
     pub width: u32,
     /// Its default width, which Home puts back.
     pub default: u32,
+    /// The element the column is, by its identity.
+    pub element: &'static str,
+    /// It opens as a drawer over the drawing below the full width (the
+    /// tables column and the chat; the Details column takes the middle
+    /// instead).
+    pub drawer: bool,
+    /// It stands open beside the ring below the full width
+    /// ([`Layout::standing`]).
+    pub stands: bool,
 }
 
 /// **The page's columns**: each side column's controls, and the agent and
@@ -680,11 +716,19 @@ pub struct ColumnsView {
     pub ceiling: u32,
     pub ring_floor: u32,
     pub unkept: &'static str,
+    /// An entry or a row is open in the Details column.
+    pub details_open: bool,
 }
 
 impl ColumnsView {
-    pub fn of(layout: &Layout, agent: &str, query: Option<&str>) -> ColumnsView {
-        let side = |col: Col, name: &'static str, default: u32| SideView {
+    pub fn of(
+        layout: &Layout,
+        agent: &str,
+        query: Option<&str>,
+        details_open: bool,
+    ) -> ColumnsView {
+        let standing = layout.standing(details_open);
+        let side = |col: Col, name: &'static str, default: u32, element: &'static str| SideView {
             word: col.word(),
             name,
             side: if layout.place(col) < layout.place(Col::Ring) {
@@ -697,13 +741,26 @@ impl ColumnsView {
             can_right: layout.place(col) + 1 < layout.order.len(),
             width: layout.width(col).unwrap_or(default),
             default,
+            element,
+            drawer: col != Col::Details,
+            stands: standing == Some(col),
         };
         ColumnsView {
             order: layout.arrangement(),
             opened: layout.opened_words(),
-            tables: side(Col::Tables, "the tables column", TABLES_DEFAULT),
-            details: side(Col::Details, "the Details column", DETAILS_DEFAULT),
-            chat: side(Col::Chat, "the chat", CHAT_DEFAULT),
+            tables: side(
+                Col::Tables,
+                "the tables column",
+                TABLES_DEFAULT,
+                "ring-tables",
+            ),
+            details: side(
+                Col::Details,
+                "the Details column",
+                DETAILS_DEFAULT,
+                "ring-details",
+            ),
+            chat: side(Col::Chat, "the chat", CHAT_DEFAULT, "chat"),
             agent: agent.to_owned(),
             query: kept_query(query),
             write: WRITE_PATH,
@@ -711,6 +768,7 @@ impl ColumnsView {
             ceiling: WIDTH.1,
             ring_floor: RING_FLOOR,
             unkept: UNKEPT,
+            details_open,
         }
     }
 }
@@ -911,5 +969,27 @@ mod tests {
         );
         assert_eq!(a("//evil.example", "x"), "/agents");
         assert_eq!(a("ag-0123456789abcdef/../x", ""), "/agents");
+    }
+
+    /// **The column standing beside the ring below the full width** (act
+    /// 3c): the Details column while it holds something, whatever its fold;
+    /// else the one opened last and not folded, then those never opened,
+    /// the one giving way last first; the Details column holding nothing
+    /// never; none where every other is folded.
+    #[test]
+    fn one_column_stands_beside_the_ring_below_the_full_width() {
+        let mut l = Layout::default();
+        assert_eq!(l.standing(false), Some(Col::Tables));
+        assert_eq!(l.standing(true), Some(Col::Details));
+        l.opened = vec![Col::Tables, Col::Chat];
+        assert_eq!(l.standing(false), Some(Col::Chat));
+        l.opened = vec![Col::Chat, Col::Details];
+        assert_eq!(l.standing(false), Some(Col::Chat));
+        *l.side_mut(Col::Chat).1 = true;
+        assert_eq!(l.standing(false), Some(Col::Tables));
+        *l.side_mut(Col::Details).1 = true;
+        assert_eq!(l.standing(true), Some(Col::Details));
+        *l.side_mut(Col::Tables).1 = true;
+        assert_eq!(l.standing(false), None);
     }
 }

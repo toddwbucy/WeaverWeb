@@ -1,13 +1,16 @@
 {% extends "instrument.html" %}
 {#- **A side column's controls** (Spec 6.3, act 3a): a move one place left
-    or right and its fold; each form a plain post answered 303 to this
+    or right and its fold, or, while the column is kept folded, its opening
+    in the fold's place (act 3c), so a column drawn in full below the full
+    width is opened where it is folded; each form a plain post answered 303 to this
     page, and through htmx with script, `agent_columns.js` drawing the
     change. A move past the edge is drawn off. -#}
 {% macro col_tools(side, cols) %}
   <div class="col-tools">
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="left"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="left" aria-label="Move {{ side.name }} left"{% if !side.can_left %} disabled{% endif %}>&larr;</button></form>
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="right"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="right" aria-label="Move {{ side.name }} right"{% if !side.can_right %} disabled{% endif %}>&rarr;</button></form>
-    <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="fold"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Fold {{ side.name }}">Fold</button></form>
+    <form method="post" action="{{ cols.write }}" class="col-act col-fold" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="fold"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Fold {{ side.name }}">Fold</button></form>
+    <form method="post" action="{{ cols.write }}" class="col-act col-open" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="open"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Open {{ side.name }}">Open</button></form>
     {%- if side.drawer %}
     <button type="button" class="verb col-shut" popovertarget="{{ side.element }}" popovertargetaction="hide" aria-label="Close {{ side.name }}" autofocus>Close</button>
     {%- endif %}

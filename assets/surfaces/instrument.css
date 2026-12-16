@@ -1018,7 +1018,9 @@ input[type=file] { font: var(--type-control); }
    the browser's popover: Escape, its Close or a press outside closes it, and nothing is kept. Under 40rem, a phone,
    the ring unrolls into its steps' list and the doors stand in a strip above it. The person's folds and widths are
    the full width's; giving way here is drawn and never kept, and a column kept folded that is drawn in full here
-   offers its opening, so a fold made below the full width is undone below it. A browser without the popover draws
+   offers its opening in its tools row in place of its fold, so a fold made below the full width is undone below it.
+   A door, and a folded column's opening on its rail at the full width, is one vertical line the rail's whole width,
+   its button turned with its text, so nothing reaches past the rail. A browser without the popover draws
    each side column in full under the drawing below the full width, the Details column holding something above it. */
 .ring-steps, .ring-steps-db { display: none; }
 .ring-col .col-door, .ring-col .col-shut { display: none; }
@@ -1028,9 +1030,6 @@ input[type=file] { font: var(--type-control); }
 .ring-grid > .ring-drawing { flex: 1 0 100%; min-width: 0; order: 2; }
 .ring-grid > .ring-col { flex: 1 0 100%; min-width: 0; order: 3; }
 .ring-grid > .ring-details { order: 1; }
-@container ring (width < 100rem) {
-  .ring-grid > .ring-col.folded > .col-rail { display: block; }
-}
 @container ring (width < 40rem) {
   svg.ring, .ring-legend { display: none; }
   .ring-steps, .ring-steps-db { display: block; }
@@ -1056,7 +1055,7 @@ input[type=file] { font: var(--type-control); }
     .ring-grid { flex-wrap: nowrap; }
     .ring-grid > .ring-drawing { flex: 1 1 0; order: var(--ring-order); }
     .ring-grid > .ring-col { flex: 0 0 var(--rail-w); order: var(--ring-order); }
-    .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { writing-mode: vertical-rl; margin: 0 auto; padding: var(--space-2) 0; }
+    .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { writing-mode: vertical-rl; width: calc(100% + 2px); height: auto; min-width: 0; min-height: var(--rail-w); margin: 0 -1px; padding: var(--space-3) 0; white-space: nowrap; }
   }
   @container ring (40rem <= width < 64rem) {
     .ring-grid[data-details] { flex-wrap: wrap; }
@@ -1082,14 +1081,17 @@ input[type=file] { font: var(--type-control); }
   .ring-col .column-head[data-drag] { cursor: grab; }
   .ring-col.folded > :not(.col-rail):not(.col-gap) { display: none; }
   .ring-col.folded .col-rail { display: block; padding: var(--space-2) 0; text-align: center; }
-  .ring-col.folded .col-rail button { writing-mode: vertical-rl; padding: var(--space-2) 0; }
+  .ring-col.folded .col-rail button { writing-mode: vertical-rl; width: calc(100% + 2px); height: auto; min-width: 0; min-height: var(--rail-w); margin: 0 -1px; padding: var(--space-3) 0; white-space: nowrap; }
   .ring-col.folded .col-empty { writing-mode: vertical-rl; margin: 0 auto; }
 }
-/* A side column's controls: a move one place left or right and its fold; a folded column shows its rail alone, the
-   opening, and its gap; below the full width a drawer's Close. */
+/* A side column's controls: a move one place left or right and its fold, or, kept folded, its opening in the fold's
+   place; at the full width a folded column shows its rail alone, the opening, and its gap; below the full width a
+   drawer's Close. */
 .ring-col .col-tools { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; justify-content: flex-end; margin-bottom: var(--space-1); }
 .ring-col .col-act { display: inline; margin: 0; }
 .ring-col .col-rail { display: none; }
+.ring-col .col-tools .col-open, .ring-col.folded .col-tools .col-fold { display: none; }
+.ring-col.folded .col-tools .col-open { display: inline; }
 .ring-col.dragging { opacity: .6; }
 /* A side column's gap: the 16px beside it toward the ring, resizing it, as the board's .loop-gap: at rest nothing;
    under the pointer, with keyboard focus or held, a 2px ring line its full height and a resize cursor. Drawn at the

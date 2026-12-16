@@ -114,21 +114,29 @@ async fn below_the_full_width_one_column_stands_and_the_others_open_as_drawers()
     let (_, drawn) = page(&o, &o.bea_session, "").await;
     assert_eq!(standing(&drawn), ["tables"]);
     // Every one folded: none stands, and each, drawn in full in its drawer,
-    // offers its opening, which the stylesheet draws there below the full
-    // width (`the_stylesheet_draws_the_bands_below_the_full_width`), so a
-    // fold made below the full width is undone below it.
+    // offers its opening in its tools row, beside its fold, which the
+    // stylesheet draws in the fold's place on a folded column
+    // (`the_stylesheet_draws_the_bands_below_the_full_width`), so a fold
+    // made below the full width is undone below it.
     change(&o, &[("act", "fold"), ("column", "tables")]).await;
     let (_, drawn) = page(&o, &o.bea_session, "").await;
     assert_eq!(standing(&drawn), Vec::<&str>::new());
     for (id, word) in [("ring-tables", "tables"), ("chat", "chat")] {
         let aside = whole(&drawn, id);
         assert!(aside.contains(" folded\""), "{aside}");
-        assert!(
-            aside.contains(&format!(
-                "class=\"col-act col-rail\" hx-post=\"{WRITE_PATH}\" hx-swap=\"none\"><input type=\"hidden\" name=\"act\" value=\"open\"><input type=\"hidden\" name=\"column\" value=\"{word}\">"
-            )),
-            "{aside}"
-        );
+        let tools = aside
+            .split("<div class=\"col-tools\">")
+            .nth(1)
+            .and_then(|rest| rest.split("</div>").next())
+            .expect(aside);
+        for (class, act) in [("col-fold", "fold"), ("col-open", "open")] {
+            assert!(
+                tools.contains(&format!(
+                    "class=\"col-act {class}\" hx-post=\"{WRITE_PATH}\" hx-swap=\"none\"><input type=\"hidden\" name=\"act\" value=\"{act}\"><input type=\"hidden\" name=\"column\" value=\"{word}\">"
+                )),
+                "{tools}"
+            );
+        }
     }
     change(&o, &[("act", "open"), ("column", "tables")]).await;
     let (_, drawn) = page(&o, &o.bea_session, "").await;
@@ -245,8 +253,11 @@ async fn a_phone_unrolls_the_ring_into_its_steps() {
 ///
 /// Perturbations (measured 2026-12-16): draw the drawer in the page and not
 /// fixed at its edge, and the drawer's rule is missing; and (measured on
-/// the Planner's review of #456) offer no opening below the full width, and
-/// leave the browser's popover box on the panel, each a missing rule.
+/// the Planner's review of #456) leave the browser's popover box on the
+/// panel, a missing rule; and (measured on the Planner's browser check of
+/// #456) draw a door at its button's own height, so its label wraps past
+/// the rail, or offer Fold beside Open on a folded column, each a missing
+/// rule. The stylesheet's rules are pinned by their text, not laid out.
 #[test]
 fn the_stylesheet_draws_the_bands_below_the_full_width() {
     let css = include_str!("../assets/surfaces/instrument.css");
@@ -262,7 +273,9 @@ fn the_stylesheet_draws_the_bands_below_the_full_width() {
         "    .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }",
         "  .ring-grid { --ring-row: 1;",
         ".ring-grid > .ring-col[popover] { display: block; position: relative; inset: auto; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }",
-        "@container ring (width < 100rem) {\n  .ring-grid > .ring-col.folded > .col-rail { display: block; }\n}",
+        ".ring-col .col-tools .col-open, .ring-col.folded .col-tools .col-fold { display: none; }\n.ring-col.folded .col-tools .col-open { display: inline; }",
+        "    .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { writing-mode: vertical-rl; width: calc(100% + 2px); height: auto; min-width: 0; min-height: var(--rail-w); margin: 0 -1px; padding: var(--space-3) 0; white-space: nowrap; }",
+        "  .ring-col.folded .col-rail button { writing-mode: vertical-rl; width: calc(100% + 2px); height: auto; min-width: 0; min-height: var(--rail-w); margin: 0 -1px; padding: var(--space-3) 0; white-space: nowrap; }",
         ".ring-grid > .ring-col { flex: 1 0 100%; min-width: 0; order: 3; }",
         "@supports selector(:popover-open) {\n  .ring-grid > .ring-col { flex: 0 0 auto; order: 0; }",
         "height: auto; overflow: auto; background: var(--panel); box-shadow: var(--shadow-deep); }",

@@ -7,6 +7,7 @@
 //! conforms: web-the-state-is-seeded-at-version-6
 //! conforms: web-a-runs-time-is-shown-at-version-7
 //! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
+//! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
 //!
 //! **admin-con's invoker: it asks the weaver-admin service** (Spec 7.2, 8;
 //! `weaver-admin-operator-contract` section 8, the operator's rulings of

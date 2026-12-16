@@ -1,5 +1,6 @@
 //! conforms: web-a-connector-never-acts-on-the-agent
 //! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
+//! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
 //!
 //! admin-con, the management plane's connector (Spec sections 7.2 and 8):
 //! beside the agent as its own unprivileged service user, a client of the

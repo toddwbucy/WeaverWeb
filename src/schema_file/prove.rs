@@ -9,9 +9,12 @@
 //! no `SELECT`, where the engine reports it writes or is an `EXPLAIN`,
 //! where the parameters it names are not exactly the declared ones, each
 //! spelled `:name`, or where it reads a table an append names and selects
-//! no column whose origin is that table's `origin`. Beside the file's tables
-//! stand the four of the store's own a query may read, `turn`, `event`,
-//! `message` and `part`, as the member stands them ([`STORE_READABLE`]).
+//! no column whose origin is that table's `origin`. The store's own `turn`,
+//! `event`, `message` and `part` are not stood: section 2.1 lets a query read
+//! them, but the agent's member admits only the declared tables, `json_each`
+//! and `json_tree` until its `turn` table lands (WeaverAgent's B9), so a query
+//! reading them here is refused as the agent refuses it at open. They are
+//! admitted with that change (s111).
 //! The engine is `rusqlite`'s bundled one at the release
 //! the member carries, so a query proved here prepares there. A refusal
 //! here is the member's `query-refused: <name>` at open, found before any
@@ -23,58 +26,6 @@ use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 use super::{ColumnType, Query, SchemaFile, Table, TableKey};
-
-/// **The store's own tables a named query may read**, `turn`, `event`,
-/// `message` and `part`, each as WeaverAgent's `weaver-state-Spec` section 3
-/// writes it, read at [`super::SCHEMA_FILE_READ_AT`]. No file declares them
-/// and no file takes their names, so they stand beside the file's tables
-/// without meeting one.
-pub const STORE_READABLE: [(&str, &str); 4] = [
-    (
-        "event",
-        "CREATE TABLE IF NOT EXISTS event (
-    id       INTEGER PRIMARY KEY,
-    session  TEXT NOT NULL,
-    run      TEXT NOT NULL,
-    turn     TEXT,
-    kind     TEXT NOT NULL,
-    sequence INTEGER NOT NULL
-)",
-    ),
-    (
-        "message",
-        "CREATE TABLE IF NOT EXISTS message (
-    event_id INTEGER PRIMARY KEY REFERENCES event(id),
-    role     TEXT,
-    parts    INTEGER
-)",
-    ),
-    (
-        "part",
-        "CREATE TABLE IF NOT EXISTS part (
-    event_id  INTEGER NOT NULL REFERENCES event(id),
-    ordinal   INTEGER NOT NULL,
-    block     TEXT NOT NULL,
-    text      TEXT,
-    name      TEXT,
-    arguments TEXT,
-    content   TEXT
-)",
-    ),
-    (
-        "turn",
-        "CREATE TABLE IF NOT EXISTS turn (
-    run          TEXT NOT NULL,
-    turn         TEXT NOT NULL,
-    event_id     INTEGER NOT NULL REFERENCES event(id),
-    channel      INTEGER,
-    dialer       INTEGER,
-    conversation TEXT,
-    loop         TEXT,
-    PRIMARY KEY (run, turn)
-)",
-    ),
-];
 
 /// **One query's verdict**: its name, and why it is refused where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,10 +90,6 @@ pub fn stand(conn: &Connection, file: &SchemaFile) -> rusqlite::Result<()> {
 pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
     let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     stand(&conn, file).map_err(|e| format!("the tables do not stand: {e}"))?;
-    for (_, sql) in STORE_READABLE {
-        conn.execute(sql, [])
-            .map_err(|e| format!("the store's tables do not stand: {e}"))?;
-    }
     let declared: Vec<String> = file.tables.iter().map(|t| t.name.clone()).collect();
     let appended: Vec<String> = file.appends.iter().map(|a| a.table.clone()).collect();
     let denied: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -156,7 +103,6 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
                 declared.iter().any(|d| d == table_name)
                     || table_name == "json_each"
                     || table_name == "json_tree"
-                    || STORE_READABLE.iter().any(|(name, _)| *name == table_name)
             }
             _ => false,
         };
@@ -465,29 +411,23 @@ required = false
         assert!(!insert(&row("a", "x")));
     }
 
-    /// **The store's `turn`, `event`, `message` and `part` may be read**,
-    /// as the member admits them; its other tables may not.
+    /// **The store's `turn`, `event`, `message` and `part` are not read
+    /// yet**: the agent's member refuses a query of them until its `turn`
+    /// table lands, so the proof refuses it too.
     ///
-    /// Perturbation: leave the store's tables out of the proof, and the
-    /// read of `turn` is refused.
+    /// Perturbation: stand the store's `turn` and admit its read, and the
+    /// query of `turn` proves.
     #[test]
-    fn the_stores_four_tables_may_be_read() {
+    fn the_stores_tables_are_not_read_yet() {
         for sql in [
             "SELECT conversation, loop FROM turn WHERE run = :run",
             "SELECT e.kind, m.role FROM event e JOIN message m ON m.event_id = e.id WHERE e.run = :run",
             "SELECT text FROM part p JOIN event e ON p.event_id = e.id WHERE e.run = :run",
         ] {
-            assert_eq!(
-                verdict(sql, "{ name = \"run\", type = \"text\" }"),
-                None,
+            assert!(
+                verdict(sql, "{ name = \"run\", type = \"text\" }").is_some(),
                 "{sql}"
             );
-        }
-        for sql in [
-            "SELECT key FROM field",
-            "SELECT perplexity FROM measurement",
-        ] {
-            assert!(verdict(sql, "").is_some(), "{sql}");
         }
     }
 

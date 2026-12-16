@@ -571,6 +571,72 @@ fn each_refusal_of_an_append_names_its_member() {
     }
 }
 
+/// **A file faulty in two places is refused at the place the agent's parse
+/// meets first** (WeaverAgent's B1, `weaver-types` `parse.rs`): a name taken
+/// before anything after it, an append's table and key before its bindings,
+/// and a binding's column before its input.
+///
+/// Perturbations: read the bindings before the table, and the first case
+/// names `append.0.binding`; judge a name taken after the whole table, and
+/// the table case names its column.
+#[test]
+fn a_file_faulty_twice_is_refused_where_the_agent_refuses_it() {
+    let text_keyed = "[[table]]\nname = \"tag\"\nkey = \"word\"\n\
+         [[table.column]]\nname = \"word\"\ntype = \"text\"\nrequired = true\n\
+         [[table.column]]\nname = \"origin\"\ntype = \"text\"\nrequired = true\n";
+    let query = "[[query]]\nname = \"keep\"\nsql = \"SELECT 1\"\n";
+    let cases: Vec<(String, Word, &str)> = vec![
+        // m1: no table by that name, and no binding at all.
+        (
+            noted("[[append]]\nname = \"keep\"\ntable = \"nope\"\n"),
+            Word::BadValue,
+            "append.0.table",
+        ),
+        // m2: a text key, and a binding naming no column.
+        (
+            format!(
+                "{text_keyed}[[append]]\nname = \"keep\"\ntable = \"tag\"\n\
+                 binding = [{{ column = \"nothing\", input = \"origin\" }}]\n"
+            ),
+            Word::BadValue,
+            "append.0.table",
+        ),
+        // m3: a binding's column and its input both wrong.
+        (
+            note_append("{ column = \"n\", input = \"everything\" }"),
+            Word::BadValue,
+            "append.0.binding.0.column",
+        ),
+        // m3: a name a query holds, and a table the file does not declare.
+        (
+            noted(&format!(
+                "{query}[[append]]\nname = \"keep\"\ntable = \"nope\"\nbinding = []\n"
+            )),
+            Word::BadValue,
+            "append.0.name",
+        ),
+        // A table's name taken, and a column of an unknown type.
+        (
+            noted(
+                "[[table]]\nname = \"note\"\nkey = \"id\"\n\
+                 [[table.column]]\nname = \"id\"\ntype = \"float\"\nrequired = true\n",
+            ),
+            Word::BadValue,
+            "table.1.name",
+        ),
+        // A query's name taken, and no statement.
+        (
+            format!("{query}[[query]]\nname = \"keep\"\n"),
+            Word::BadValue,
+            "query.1.name",
+        ),
+    ];
+    for (text, word, field) in cases {
+        let r = refusal(&text);
+        assert_eq!((r.word, r.field.as_str()), (word, field), "{text}\n{r}");
+    }
+}
+
 /// **33 appends are refused**, naming the list; 32 stand.
 #[test]
 fn the_appends_are_bounded() {
@@ -805,11 +871,12 @@ fn template_1_v2_adds_routes() {
 }
 
 /// **A saved version is read by the rules of its day**: a table named
-/// `turn`, one of the nine in another shape, some of the eight without the
-/// rest and an election past the rendering bound each load by
-/// [`parse_saved`], and each is refused by [`parse`], today's rules, which
-/// every new write and every lay meets. What today's grammar never took
-/// stays refused either way.
+/// `turn`, `routes` in another shape (the shape rule alone), `vocabulary`
+/// in its shape without the other seven (the together rule alone) and an
+/// election past the rendering bound each load by [`parse_saved`], and each
+/// is refused by [`parse`], today's rules, which every new write and every
+/// lay meets, at the field its own rule names. What today's grammar never
+/// took stays refused either way.
 ///
 /// Perturbation: read a saved version by today's rules, and the first case
 /// fails to load.
@@ -819,17 +886,27 @@ fn a_saved_version_is_read_by_the_rules_of_its_day() {
         .map(|n| format!("\"p{n:02}{}\"", "a".repeat(250)))
         .collect();
     let cases = [
-        TEMPLATE_1.replace("name = \"entries\"", "name = \"turn\""),
-        TEMPLATE_1.replace("name = \"entries\"", "name = \"settings\""),
-        format!(
-            "{}[election]\nall-kinds = true\nkeys = [{{ kind = \"message.user\", paths = [{}] }}]\n",
-            one_table(KEY_COLUMN),
-            long_paths.join(", ")
+        (
+            TEMPLATE_1.replace("name = \"entries\"", "name = \"turn\""),
+            "table.0.name",
+        ),
+        (
+            TEMPLATE_1.replace("name = \"entries\"", "name = \"routes\""),
+            "table.0.column.0.name",
+        ),
+        (shaped(&["vocabulary"]), "table"),
+        (
+            format!(
+                "{}[election]\nall-kinds = true\nkeys = [{{ kind = \"message.user\", paths = [{}] }}]\n",
+                one_table(KEY_COLUMN),
+                long_paths.join(", ")
+            ),
+            "election",
         ),
     ];
-    for text in &cases {
+    for (text, field) in &cases {
         assert!(parse_saved(text.as_bytes()).is_ok(), "{text}");
-        assert!(parse(text.as_bytes()).is_err(), "{text}");
+        assert_eq!(refusal(text).field, *field, "{text}");
     }
     let event = TEMPLATE_1.replace("name = \"entries\"", "name = \"event\"");
     assert!(parse_saved(event.as_bytes()).is_err());

@@ -587,14 +587,9 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
     }
     for (n, value) in table_list.iter().enumerate() {
         let at = format!("table.{n}");
-        let table = table_of(value, &at, rules)?;
-        if tables.iter().any(|t| t.name == table.name) {
-            return Err(refused(
-                Word::BadValue,
-                format!("{at}.name"),
-                "names a table an earlier one names",
-            ));
-        }
+        let table = table_of(value, &at, rules, &|name| {
+            tables.iter().any(|t| t.name == name)
+        })?;
         if rules == Rules::Today {
             fixed::judge(&table, &at)?;
         }
@@ -620,14 +615,7 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
     }
     for (n, value) in query_list.iter().enumerate() {
         let at = format!("query.{n}");
-        let query = query_of(value, &at)?;
-        if queries.iter().any(|q| q.name == query.name) {
-            return Err(refused(
-                Word::BadValue,
-                format!("{at}.name"),
-                "names a query an earlier one names",
-            ));
-        }
+        let query = query_of(value, &at, &|name| queries.iter().any(|q| q.name == name))?;
         queries.push(query);
     }
 
@@ -642,16 +630,9 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
     }
     for (n, value) in append_list.iter().enumerate() {
         let at = format!("append.{n}");
-        let append = append_of(value, &at, &tables)?;
-        if queries.iter().any(|q| q.name == append.name)
-            || appends.iter().any(|a| a.name == append.name)
-        {
-            return Err(refused(
-                Word::BadValue,
-                format!("{at}.name"),
-                "names a query or an append an earlier one names: a behaviour row's action names either",
-            ));
-        }
+        let append = append_of(value, &at, &tables, &|name| {
+            queries.iter().any(|q| q.name == name) || appends.iter().any(|a| a.name == name)
+        })?;
         appends.push(append);
     }
 
@@ -730,7 +711,12 @@ fn name_of(table: &toml::Table, at: &str) -> Result<String, Refused> {
     Ok(name)
 }
 
-fn table_of(value: &Toml, at: &str, rules: Rules) -> Result<Table, Refused> {
+fn table_of(
+    value: &Toml,
+    at: &str,
+    rules: Rules,
+    taken: &dyn Fn(&str) -> bool,
+) -> Result<Table, Refused> {
     let t = table_at(value, at)?;
     only(t, at, &["name", "about", "key", "column"])?;
     let name = name_of(t, at)?;
@@ -739,6 +725,13 @@ fn table_of(value: &Toml, at: &str, rules: Rules) -> Result<Table, Refused> {
             Word::BadValue,
             join(at, "name"),
             "is a name the agent's store, its engine or its later catalog holds for itself",
+        ));
+    }
+    if taken(&name) {
+        return Err(refused(
+            Word::BadValue,
+            join(at, "name"),
+            "names a table an earlier one names",
         ));
     }
     let about = about_of(t, &join(at, "about"))?;
@@ -865,7 +858,7 @@ fn table_of(value: &Toml, at: &str, rules: Rules) -> Result<Table, Refused> {
     })
 }
 
-fn query_of(value: &Toml, at: &str) -> Result<Query, Refused> {
+fn query_of(value: &Toml, at: &str, taken: &dyn Fn(&str) -> bool) -> Result<Query, Refused> {
     let q = table_at(value, at)?;
     only(
         q,
@@ -873,6 +866,13 @@ fn query_of(value: &Toml, at: &str) -> Result<Query, Refused> {
         &["name", "about", "sql", "parameters", "translate-returns"],
     )?;
     let name = name_of(q, at)?;
+    if taken(&name) {
+        return Err(refused(
+            Word::BadValue,
+            join(at, "name"),
+            "names a query an earlier one names",
+        ));
+    }
     let about = about_of(q, &join(at, "about"))?;
     let sql = required_string(q, at, "sql")?;
     if sql.is_empty() || sql.len() > SQL_BOUND {
@@ -954,13 +954,57 @@ fn query_of(value: &Toml, at: &str) -> Result<Query, Refused> {
 /// table, bound once; the table's required `text` `origin` bound to
 /// `origin`; every other required column but the key bound; and the key
 /// one `integer` column, which no append binds since the store assigns it.
-fn append_of(value: &Toml, at: &str, tables: &[Table]) -> Result<Append, Refused> {
+fn append_of(
+    value: &Toml,
+    at: &str,
+    tables: &[Table],
+    taken: &dyn Fn(&str) -> bool,
+) -> Result<Append, Refused> {
+    // The agent's order (weaver-types `named_append`): the members, the name,
+    // the table and its key, then each binding's column before its input,
+    // then `origin` and the required columns; each refusal names the member
+    // the agent's does.
     let a = table_at(value, at)?;
     only(a, at, &["name", "about", "table", "binding"])?;
     let name = name_of(a, at)?;
+    if taken(&name) {
+        return Err(refused(
+            Word::BadValue,
+            join(at, "name"),
+            "names a query or an append an earlier one names: a behaviour row's action names either",
+        ));
+    }
     let about = about_of(a, &join(at, "about"))?;
     let table_name = required_string(a, at, "table")?;
     let table_at_ = join(at, "table");
+    let Some(table) = tables.iter().find(|t| t.name == table_name) else {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            "names a table the file declares",
+        ));
+    };
+    if fixed::shape(&table.name).is_some() {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            "names none of the nine tables: a running agent never changes its own vocabulary, rules, tools, settings or routes",
+        ));
+    }
+    // The key is one integer column, which the store assigns; so a binding
+    // of the key is refused at its column, which is not text.
+    let keyed_by_the_store = table
+        .key
+        .one()
+        .and_then(|k| table.column(k))
+        .is_some_and(|c| c.column_type == ColumnType::Integer);
+    if !keyed_by_the_store {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            "names a table keyed by one integer column, since the store assigns it",
+        ));
+    }
     let binding_at = join(at, "binding");
     let binding_list = match a.get("binding") {
         None => return Err(refused(Word::MissingField, binding_at, "is required")),
@@ -973,6 +1017,31 @@ fn append_of(value: &Toml, at: &str, tables: &[Table]) -> Result<Append, Refused
         let b = table_at(value, &at)?;
         only(b, &at, &["column", "input"])?;
         let column = required_string(b, &at, "column")?;
+        let column_at = join(&at, "column");
+        match table.column(&column) {
+            None => {
+                return Err(refused(
+                    Word::BadValue,
+                    column_at,
+                    format!("names a column of the table {}", table.name),
+                ));
+            }
+            Some(c) if c.column_type != ColumnType::Text => {
+                return Err(refused(
+                    Word::BadValue,
+                    column_at,
+                    "names a text column: each input is a string",
+                ));
+            }
+            Some(_) => {}
+        }
+        if binding.iter().any(|x| x.column == column) {
+            return Err(refused(
+                Word::BadValue,
+                column_at,
+                "names a column an earlier binding of the append binds",
+            ));
+        }
         let input = match b.get("input") {
             None => {
                 return Err(refused(
@@ -992,47 +1061,6 @@ fn append_of(value: &Toml, at: &str, tables: &[Table]) -> Result<Append, Refused
             )
         })?;
         binding.push(Binding { column, input });
-    }
-    let Some(table) = tables.iter().find(|t| t.name == table_name) else {
-        return Err(refused(
-            Word::BadValue,
-            table_at_,
-            "names a table the file declares",
-        ));
-    };
-    if fixed::shape(&table.name).is_some() {
-        return Err(refused(
-            Word::BadValue,
-            table_at_,
-            "names none of the nine tables: a running agent never changes its own vocabulary, rules, tools, settings or routes",
-        ));
-    }
-    for (m, b) in binding.iter().enumerate() {
-        let column_at = format!("{binding_at}.{m}.column");
-        match table.column(&b.column) {
-            None => {
-                return Err(refused(
-                    Word::BadValue,
-                    column_at,
-                    format!("names a column of the table {}", table.name),
-                ));
-            }
-            Some(c) if c.column_type != ColumnType::Text => {
-                return Err(refused(
-                    Word::BadValue,
-                    column_at,
-                    "names a text column: each input is a string",
-                ));
-            }
-            Some(_) => {}
-        }
-        if binding[..m].iter().any(|x| x.column == b.column) {
-            return Err(refused(
-                Word::BadValue,
-                column_at,
-                "names a column an earlier binding of the append binds",
-            ));
-        }
     }
     let origin_bound = binding
         .iter()
@@ -1057,20 +1085,6 @@ fn append_of(value: &Toml, at: &str, tables: &[Table]) -> Result<Append, Refused
                 "binds every required column but the key, and leaves {} without a value",
                 c.name
             ),
-        ));
-    }
-    // A binding of the key is refused above, at its column: the key is an
-    // integer and every bound column is text (WeaverAgent's B1).
-    let keyed_by_the_store = table
-        .key
-        .one()
-        .and_then(|k| table.column(k))
-        .is_some_and(|c| c.column_type == ColumnType::Integer);
-    if !keyed_by_the_store {
-        return Err(refused(
-            Word::BadValue,
-            table_at_,
-            "names a table keyed by one integer column, since the store assigns it",
         ));
     }
     Ok(Append {

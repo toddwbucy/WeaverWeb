@@ -10,6 +10,7 @@
 
 pub mod admin;
 pub mod admin_table;
+pub mod agent_columns;
 pub mod agents;
 pub mod alerts;
 pub mod app_prompt;
@@ -60,6 +61,7 @@ pub mod setup;
 pub mod sign_in;
 pub mod step_contracts;
 pub mod theme;
+pub mod wide;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -262,6 +264,10 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
         .route(
+            "/assets/surfaces/agent_columns.js",
+            get(agent_columns_module),
+        )
+        .route(
             "/assets/surfaces/prepare_import.js",
             get(prepare_import_module),
         )
@@ -375,6 +381,18 @@ async fn chat_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/chat.js"),
+    )
+}
+
+/// **The agent page's columns module** (Spec 6.3, act 3a), one
+/// hand-written file vendored into the binary: a side column moved by its
+/// title or its forms, its width by its separator, and its fold drawn at
+/// once, each kept by the one write through htmx.
+async fn agent_columns_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/agent_columns.js"),
     )
 }
 

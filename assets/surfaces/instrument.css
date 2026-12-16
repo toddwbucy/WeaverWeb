@@ -996,8 +996,50 @@ input[type=file] { font: var(--type-control); }
 .ring-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .ring-grid { display: grid; gap: var(--gap-w); padding: var(--space-4) var(--space-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
 @container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } .ring-chat { grid-column: 1 / -1; } }
-/* At the full width the agent's chat stands at the far right (act 2c, the operator's pick of 2026-12-15). */
-@container ring (min-width: 100rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem) minmax(20rem, 24rem); } .ring-chat { grid-column: auto; } }
+/* At the full width the three stand in a row (act 3a, the floorplan-weaver hub's columns): the ring never folds
+   and takes what the side columns leave, down to its floor; each side column is as wide as the person keeps it, in
+   the order they keep, both drawn by /agent-page/columns.css as --ring-order and --ring-col-w. By default the
+   tables column stands at the ring's right and the chat at the far right (the operator's pick of 2026-12-15). With
+   no script a side column shrinks toward its floor before the ring passes under its own; with script
+   agent_columns.js folds the least recently opened to its rail first, as the hub does. A folded side column is its
+   44px rail. */
+.ring-drawing { --ring-order: 0; }
+.ring-tables { --ring-order: 1; --ring-col-w: 26rem; }
+.ring-chat { --ring-order: 2; --ring-col-w: 24rem; }
+@container ring (min-width: 100rem) {
+  .ring-grid { --ring-floor: 640px; display: flex; align-items: flex-start; gap: var(--gap-w); }
+  .ring-grid > .ring-drawing { flex: 1 1 0; min-width: var(--ring-floor); order: var(--ring-order); }
+  .ring-grid > .ring-col { position: relative; flex: 0 1 var(--ring-col-w); min-width: 320px; order: var(--ring-order); }
+  .ring-grid > .ring-col.folded { flex: 0 0 var(--rail-w); min-width: 0; }
+  .ring-col .column-head[data-drag] { cursor: grab; }
+}
+/* A side column's controls: a move one place left or right and its fold; a folded column shows its rail alone, the
+   opening, and its gap. */
+.ring-col .col-tools { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; justify-content: flex-end; margin-bottom: var(--space-1); }
+.ring-col .col-act { display: inline; margin: 0; }
+.ring-col .col-rail { display: none; }
+.ring-col.folded > :not(.col-rail):not(.col-gap) { display: none; }
+.ring-col.folded .col-rail { display: block; padding: var(--space-2) 0; text-align: center; }
+.ring-col.folded .col-rail button { writing-mode: vertical-rl; padding: var(--space-2) 0; }
+.ring-col.dragging { opacity: .6; }
+/* A side column's gap: the 16px beside it toward the ring, resizing it, as the board's .loop-gap: at rest nothing;
+   under the pointer, with keyboard focus or held, a 2px ring line its full height and a resize cursor. Drawn at the
+   full width alone, where the columns stand in a row. */
+.col-gap { display: none; }
+@container ring (min-width: 100rem) {
+  .ring-col > .col-gap { display: block; position: absolute; top: 0; bottom: 0; width: var(--gap-w); cursor: col-resize; touch-action: none; outline: none; z-index: 2; }
+  .ring-col[data-side="left"] > .col-gap { right: calc(-1 * var(--gap-w)); }
+  .ring-col[data-side="right"] > .col-gap { left: calc(-1 * var(--gap-w)); }
+}
+.col-gap::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; background: transparent; }
+.col-gap:hover::before, .col-gap:focus-visible::before, .col-gap.held::before { background: var(--ring); }
+/* A table opened wide (act 3a): centred, as wide as its rows need up to the page, scrolled sideways past that. */
+.wide-view { max-width: 120rem; margin: 0 auto; padding: var(--space-4) var(--space-5); }
+.wide-view .crumb { margin: 0; font: var(--type-caption); color: var(--dim); }
+.wide-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); }
+.wide-table { width: max-content; min-width: 100%; border-collapse: collapse; }
+.wide-table th, .wide-table td { text-align: left; vertical-align: top; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--line-soft); max-width: 40rem; overflow-wrap: anywhere; }
+.wide-table th { position: sticky; top: 0; background: var(--panel); font: var(--type-label); }
 .ring-drawing { min-width: 0; }
 .ring-drawing > .note { margin: 0 0 var(--space-2); }
 svg.ring { display: block; width: 100%; height: auto; font-family: var(--font-sans); }

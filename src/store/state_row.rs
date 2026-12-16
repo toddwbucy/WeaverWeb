@@ -363,6 +363,20 @@ pub(crate) async fn misfits_under(
 }
 
 impl Store {
+    /// **The tables an agent's live rows stand in**, by name, each once:
+    /// the tables the wide view opens (Spec 6.3, act 3a).
+    pub async fn state_tables_with_rows(&self, agent: &AgentId) -> anyhow::Result<Vec<String>> {
+        let names: Vec<(String,)> = sqlx::query_as(
+            "SELECT DISTINCT table_name FROM (SELECT DISTINCT ON (row_id) table_name, removed \
+             FROM state_row WHERE agent_id = $1 ORDER BY row_id, version DESC) h \
+             WHERE NOT removed ORDER BY table_name",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(names.into_iter().map(|(n,)| n).collect())
+    }
+
     /// **An agent's table's live rows**, each its newest version, in the
     /// order of their keys' spellings.
     pub async fn state_rows(&self, agent: &AgentId, table: &str) -> anyhow::Result<Vec<StateRow>> {

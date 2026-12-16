@@ -1,5 +1,30 @@
 {% extends "instrument.html" %}
+{#- **A side column's controls** (Spec 6.3, act 3a): a move one place left
+    or right and its fold; each form a plain post answered 303 to this
+    page, and through htmx with script, `agent_columns.js` drawing the
+    change. A move past the edge is drawn off. -#}
+{% macro col_tools(side, cols) %}
+  <div class="col-tools">
+    <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="left"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="left" aria-label="Move {{ side.name }} left"{% if !side.can_left %} disabled{% endif %}>&larr;</button></form>
+    <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="right"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="right" aria-label="Move {{ side.name }} right"{% if !side.can_right %} disabled{% endif %}>&rarr;</button></form>
+    <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="fold"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Fold {{ side.name }}">Fold</button></form>
+  </div>
+{% endmacro %}
+{#- **A side column's gap**, its edge toward the ring, as the hub's: dragged,
+    or the arrow keys on it 16 px at a time and Home for the default width,
+    with script; under the floor the column folds, and from the rail the
+    widening key opens it. It stands on the rail too. -#}
+{% macro col_gap(side, cols) %}
+  <div class="col-gap" data-col="{{ side.word }}" role="separator" aria-orientation="vertical" aria-label="Resize {{ side.name }}" tabindex="0" aria-valuemin="{{ cols.floor }}" aria-valuemax="{{ cols.ceiling }}" aria-valuenow="{{ side.width }}" data-default="{{ side.default }}"></div>
+{% endmacro %}
+{#- **A folded side column's rail**: its name, and its opening. -#}
+{% macro col_rail(side, cols) %}
+  <form method="post" action="{{ cols.write }}" class="col-act col-rail" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="open"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Open {{ side.name }}">Open {{ side.name }}</button></form>
+{% endmacro %}
 {% block title %}{{ name }}, the loop - weaver-web{% endblock %}
+{#- **The person's columns**, their order and widths, drawn by the server
+    (`surfaces::agent_columns`) after the stylesheet. -#}
+{% block head %}<link rel="stylesheet" href="/agent-page/columns.css">{% endblock %}
 {% block rail %}
 {#- **The Agent tab** (Spec 6.3), the loop shown. -#}
 {%- let view = "loop" %}
@@ -22,8 +47,8 @@
   {%- endfor %}
   <span class="tuple">{% for chip in chips %}<span class="pill">{{ chip }}</span>{% endfor %}</span>
 </header>
-<div class="ring-grid">
-<section class="ring-drawing" id="ring" aria-label="The loop and the database">
+<div class="ring-grid" data-order="{{ cols.order }}" data-opened="{{ cols.opened }}" data-ring-floor="{{ cols.ring_floor }}">
+<section class="ring-drawing" id="ring" data-col="ring" aria-label="The loop and the database">
   <p class="note read">The steps in order, the same for every agent. What changes is in the database.</p>
   <svg class="ring" viewBox="0 -24 1100 640" role="group" aria-label="The fixed loop drawn as a ring around the agent's database">
     <defs>
@@ -88,8 +113,11 @@
     <a href="{{ links_href }}" id="every-link"{% if all %} aria-pressed="true"{% endif %}>{{ links_said }}</a>
   </div>
 </section>
-<aside class="ring-tables" id="ring-tables" aria-labelledby="ring-tables-title">
-  <header class="column-head">
+<aside class="ring-tables ring-col{% if cols.tables.folded %} folded{% endif %}" id="ring-tables" data-col="tables" data-side="{{ cols.tables.side }}" aria-labelledby="ring-tables-title">
+{% call col_gap(cols.tables, cols) %}
+{% call col_rail(cols.tables, cols) %}
+  <header class="column-head" data-drag="tables">
+{% call col_tools(cols.tables, cols) %}
     <p class="crumb">{{ column.crumb }}</p>
     <h2 id="ring-tables-title">{{ column.title }}</h2>
     <p class="kind">{{ column.kind }}</p>
@@ -145,6 +173,15 @@
     </tbody>
   </table>
   <p><a href="{{ database_href }}" id="open-database">Open the database: the schema, the entries, the system prompt and Seed</a></p>
+  {#- **What opens wide** (act 3a): whatever has rows now. -#}
+  {%- if !wide_links.is_empty() %}
+  <h3>Open wide</h3>
+  <ul id="open-wide">
+    {%- for (href, words) in wide_links %}
+    <li><a href="{{ href }}">{{ words }}</a></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
   {%- endif %}
   </div>
 </aside>
@@ -157,8 +194,11 @@
     as the turn leaves, as text, and the field is never restored by the
     browser (`autocomplete="off"`); without script the answers alone are drawn,
     and without htmx the form posts and the answer is its own page. -#}
-<aside class="ring-chat" id="chat" aria-labelledby="chat-title">
-  <header class="column-head">
+<aside class="ring-chat ring-col{% if cols.chat.folded %} folded{% endif %}" id="chat" data-col="chat" data-side="{{ cols.chat.side }}" aria-labelledby="chat-title">
+{% call col_gap(cols.chat, cols) %}
+{% call col_rail(cols.chat, cols) %}
+  <header class="column-head" data-drag="chat">
+{% call col_tools(cols.chat, cols) %}
     <p class="crumb">The agent's chat</p>
     <h2 id="chat-title">Talk to {{ name }}</h2>
     <p class="kind">through the gate</p>
@@ -184,4 +224,5 @@
 </div>
 </div>
 <script type="module" src="/assets/surfaces/chat.js"></script>
+<script type="module" src="/assets/surfaces/agent_columns.js"></script>
 {% endblock %}

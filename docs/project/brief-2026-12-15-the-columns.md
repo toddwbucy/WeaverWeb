@@ -32,7 +32,7 @@ inline script, as on every surface (section 2.13)."
 ## The rulings (the Planner, 2026-12-15)
 
 1. **Kept per person, in the store.** Migration 0074, append-only like the rest, read at the
-   page's draw: one row per person, page and column. The cookie stays only as the first
+   page's draw: one row per person and page. The cookie stays only as the first
    visit's fallback. The pull request says that the board's one-cookie assertion is the
    board's and stands until act 7.
 2. **The ring stays fixed in the middle.** Each side column sits left or right of it, and its
@@ -41,6 +41,22 @@ inline script, as on every surface (section 2.13)."
 3. **The wide view opens whatever has rows now**: the database view's tables and entries, from
    the tables column and from the database. The behaviour tables open the same way when they
    exist. No waiting.
+
+## Widened (the Planner, 2026-12-15)
+
+After the operator looked at act 2 on a wide screen, act 3 takes the floorplan-weaver hub's
+columns and fills them from the selection. The Planner's word of 2026-12-15, on the plan sent
+the same day:
+
+- **3a** adds the hub's pattern to the columns: a 44-pixel rail, the 16-pixel gap beside a
+  column as its resize, Home for its default width, the ring's floor near 640 pixels, and the
+  side columns giving way on a narrow window, the least recently opened first, the order
+  opened kept in `0074`. The moves stay.
+- **3b** fills the columns from the selection: a selected table's rows, read and changed in the
+  column with the existing forms and checks, the selected row's form in a second column like
+  the hub's Details; with nothing selected, the whole database. The database view keeps what
+  has no table (the schema library and versions, import, Seed, Install state).
+- **3c** is smaller screens, as 3b was below.
 
 ## The sub-acts
 

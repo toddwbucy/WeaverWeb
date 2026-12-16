@@ -47,6 +47,10 @@
   {%- endfor %}
   <span class="tuple">{% for chip in chips %}<span class="pill">{{ chip }}</span>{% endfor %}</span>
 </header>
+{#- **A change the server did not keep** is said here by the columns'
+    module, which then keeps nothing more until the page is drawn again
+    (the Planner's review of #454). -#}
+<p class="note" id="columns-unkept" role="status" hidden>{{ cols.unkept }}</p>
 <div class="ring-grid" data-order="{{ cols.order }}" data-opened="{{ cols.opened }}" data-ring-floor="{{ cols.ring_floor }}">
 <section class="ring-drawing" id="ring" data-col="ring" aria-label="The loop and the database">
   <p class="note read">The steps in order, the same for every agent. What changes is in the database.</p>

@@ -27,6 +27,9 @@
     </tbody>
   </table>
   </div>
+  {%- if let Some(more) = more %}
+  <p class="note" id="wide-more">{{ more }}</p>
+  {%- endif %}
   {%- endif %}
   <p><a href="/agents/{{ agent_id }}/loop">Back to the agent's loop</a></p>
 </div>

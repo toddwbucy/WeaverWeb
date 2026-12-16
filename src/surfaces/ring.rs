@@ -928,7 +928,7 @@ pub(crate) async fn page(
         // browser's copy, else the default.
         let layout = super::agent_columns::drawn(&store, &session.person_id, &headers).await?;
         let mut wide_links = Vec::new();
-        if !store.state_entries(&id).await?.is_empty() {
+        if store.state_entries_exist(&id).await? {
             wide_links.push((
                 super::wide::entries_href(&agent),
                 "The state entries".to_owned(),

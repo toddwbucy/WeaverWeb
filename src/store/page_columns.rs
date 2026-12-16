@@ -27,6 +27,21 @@ pub struct StoredLayout {
     pub opened: String,
 }
 
+const LATEST: &str = "SELECT arrangement, tables_width, chat_width, tables_folded, chat_folded, \
+     opened FROM agent_page_columns WHERE person_id = $1 AND page = $2 \
+     ORDER BY layout_seq DESC LIMIT 1";
+
+fn layout_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<StoredLayout> {
+    Ok(StoredLayout {
+        arrangement: r.try_get("arrangement")?,
+        tables_width: r.try_get("tables_width")?,
+        chat_width: r.try_get("chat_width")?,
+        tables_folded: r.try_get("tables_folded")?,
+        chat_folded: r.try_get("chat_folded")?,
+        opened: r.try_get("opened")?,
+    })
+}
+
 impl Store {
     /// **A person's layout of a page**, its latest row, or none where the
     /// person has kept none.
@@ -35,35 +50,51 @@ impl Store {
         person: &str,
         page: &str,
     ) -> anyhow::Result<Option<StoredLayout>> {
-        let row = sqlx::query(
-            "SELECT arrangement, tables_width, chat_width, tables_folded, chat_folded, opened \
-             FROM agent_page_columns WHERE person_id = $1 AND page = $2 \
-             ORDER BY layout_seq DESC LIMIT 1",
-        )
-        .bind(person)
-        .bind(page)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(|r| {
-            Ok(StoredLayout {
-                arrangement: r.try_get("arrangement")?,
-                tables_width: r.try_get("tables_width")?,
-                chat_width: r.try_get("chat_width")?,
-                tables_folded: r.try_get("tables_folded")?,
-                chat_folded: r.try_get("chat_folded")?,
-                opened: r.try_get("opened")?,
-            })
-        })
-        .transpose()
+        sqlx::query(LATEST)
+            .bind(person)
+            .bind(page)
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(layout_of)
+            .transpose()
     }
 
-    /// **A person's change to a page's columns**, one new row.
-    pub async fn keep_page_columns(
+    /// **A person's change to a page's columns**, read and written as one
+    /// (the Planner's review of #454): under a lock of the person's and the
+    /// page's own, held to the commit, the latest row is read, `change`
+    /// answers the row to keep from it or none, and that row is inserted.
+    /// Two changes at once are taken one after the other, so neither is
+    /// lost. The row kept, or none where `change` kept none.
+    pub async fn change_page_columns<F>(
         &self,
         person: &str,
         page: &str,
-        layout: &StoredLayout,
-    ) -> anyhow::Result<()> {
+        change: F,
+    ) -> anyhow::Result<Option<StoredLayout>>
+    where
+        F: FnOnce(Option<StoredLayout>) -> Option<StoredLayout>,
+    {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('agent_page_columns ' || $1 || ' ' || $2, 0))",
+        )
+        .bind(person)
+        .bind(page)
+        .execute(&mut *tx)
+        .await?;
+        let latest = sqlx::query(LATEST)
+            .bind(person)
+            .bind(page)
+            .fetch_optional(&mut *tx)
+            .await?
+            .as_ref()
+            .map(layout_of)
+            .transpose()?;
+        let Some(next) = change(latest) else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
         sqlx::query(
             "INSERT INTO agent_page_columns (person_id, page, arrangement, tables_width, \
              chat_width, tables_folded, chat_folded, opened) \
@@ -71,14 +102,15 @@ impl Store {
         )
         .bind(person)
         .bind(page)
-        .bind(&layout.arrangement)
-        .bind(layout.tables_width)
-        .bind(layout.chat_width)
-        .bind(layout.tables_folded)
-        .bind(layout.chat_folded)
-        .bind(&layout.opened)
-        .execute(&self.pool)
+        .bind(&next.arrangement)
+        .bind(next.tables_width)
+        .bind(next.chat_width)
+        .bind(next.tables_folded)
+        .bind(next.chat_folded)
+        .bind(&next.opened)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await?;
+        Ok(Some(next))
     }
 }

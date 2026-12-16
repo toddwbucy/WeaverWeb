@@ -74,6 +74,10 @@ pub const CHAT_DEFAULT: u32 = 384;
 /// `--ring-floor`, the module's `RING_FLOOR`).
 pub const RING_FLOOR: u32 = 640;
 
+/// What the agent page says where a change to its columns was not kept.
+pub const UNKEPT: &str =
+    "A change to these columns was not kept. Draw the page again to see the layout kept.";
+
 /// What the write answers where its ask is none it knows.
 pub const REFUSED: &str = "not a change to the agent page's columns";
 
@@ -537,12 +541,25 @@ pub fn back_to(ask: &ColumnsAsk) -> String {
     }
 }
 
+/// **What a write did.**
+enum Wrote {
+    /// The layout changed and its row was kept.
+    Kept(Layout),
+    /// The change asked leaves the layout as it stands: no row.
+    Same(Layout),
+    /// Not a change this module writes: no row.
+    Refused,
+}
+
 /// **`POST /agent-page/columns`**: the change applied to the person's
-/// layout, kept as a new row and in the browser's copy. From htmx it
-/// answers 204, the page already drawn as changed; from a form, 303 to the
-/// agent page it names. A request with no session is refused as every
-/// surface refuses one, and an ask this module does not write is refused,
-/// 400, with no row.
+/// layout, kept as a new row and in the browser's copy, the latest row read
+/// and the new one written under one lock of the person's, so two changes
+/// at once are both kept. A change that leaves the layout as it stands (a
+/// move at the edge, a fold of a folded column, the same width) keeps no
+/// row (the Planner's review of #454). From htmx it answers 204, the page
+/// already drawn as changed; from a form, 303 to the agent page it names. A
+/// request with no session is refused as every surface refuses one, and an
+/// ask this module does not write is refused, 400, with no row.
 pub async fn set(
     store: Store,
     policy: Policy,
@@ -554,22 +571,40 @@ pub async fn set(
         Ok(None) => return NoSession.into_response(),
         Err(e) => return fault(e),
     };
-    let from = match drawn(&store, &session.person_id, &headers).await {
-        Ok(layout) => layout,
-        Err(e) => return fault(e),
-    };
-    let Some(next) = applied(&from, &ask) else {
-        return (StatusCode::BAD_REQUEST, REFUSED).into_response();
+    let browsers = cookie_kept(&headers);
+    let mut wrote = Wrote::Refused;
+    let change = |row: Option<StoredLayout>| {
+        let from = row
+            .as_ref()
+            .and_then(Layout::from_stored)
+            .or(browsers)
+            .unwrap_or_default();
+        match applied(&from, &ask) {
+            None => None,
+            Some(next) if next == from => {
+                wrote = Wrote::Same(from);
+                None
+            }
+            Some(next) => {
+                let row = next.stored();
+                wrote = Wrote::Kept(next);
+                Some(row)
+            }
+        }
     };
     if let Err(e) = store
-        .keep_page_columns(&session.person_id, AGENT_PAGE, &next.stored())
+        .change_page_columns(&session.person_id, AGENT_PAGE, change)
         .await
     {
         return fault(e);
     }
+    let layout = match wrote {
+        Wrote::Kept(layout) | Wrote::Same(layout) => layout,
+        Wrote::Refused => return (StatusCode::BAD_REQUEST, REFUSED).into_response(),
+    };
     let cookie = format!(
         "{COOKIE}={}; {ATTRIBUTES}; Max-Age={KEPT_SECS}",
-        next.cookie()
+        layout.cookie()
     );
     let cookie = HeaderValue::from_str(&cookie).expect("the layout's cookie is ASCII");
     let mut answer = if headers.contains_key("hx-request") {
@@ -614,6 +649,7 @@ pub struct ColumnsView {
     pub floor: u32,
     pub ceiling: u32,
     pub ring_floor: u32,
+    pub unkept: &'static str,
 }
 
 impl ColumnsView {
@@ -643,6 +679,7 @@ impl ColumnsView {
             floor: WIDTH.0,
             ceiling: WIDTH.1,
             ring_floor: RING_FLOOR,
+            unkept: UNKEPT,
         }
     }
 }

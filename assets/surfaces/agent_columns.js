@@ -15,7 +15,11 @@
 // Each change is drawn at once, as the custom properties the stylesheet
 // reads (--ring-order, --ring-col-w) and the fold's class, and kept by the
 // one write, POST /agent-page/columns, through htmx, which the server keeps
-// per person and draws on the next page. Served under script-src 'self'; no
+// per person and draws on the next page. The writes go one at a time, in
+// the order made, and a width the arrow keys set is sent before any later
+// change; a write the server did not answer 2xx is said on the page, and
+// nothing more is sent until the page is drawn again (the Planner's review
+// of #454). Served under script-src 'self'; no
 // inline script, no other request, nothing stored in the browser. With no
 // script the forms post and the page is drawn again, at the kept widths.
 const WRITE = "/agent-page/columns";
@@ -114,10 +118,56 @@ if (columns && columns.ring && columns.tables && columns.chat) {
     const style = getComputedStyle(grid);
     return grid.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   };
-  // **The one write**, through htmx, which answers 204.
+  // **The one write**, through htmx, which answers 204: one at a time,
+  // from the grid, each sent once the one before it was answered, so none
+  // replaces another in htmx's queue. A write not answered 2xx says so on
+  // the page and ends the writing.
+  const unkept = document.getElementById("columns-unkept");
+  let chain = Promise.resolve();
+  let settle = null;
+  let broken = false;
+  grid.addEventListener("htmx:afterRequest", (event) => {
+    if (event.target !== grid || !settle) return;
+    const status = event.detail.xhr ? event.detail.xhr.status : 0;
+    const done = settle;
+    settle = null;
+    done(status >= 200 && status < 300);
+  });
+  const send = (values) =>
+    new Promise((resolve) => {
+      settle = resolve;
+      window.htmx
+        .ajax("POST", WRITE, { source: grid, values: { ...back, ...values }, swap: "none" })
+        .catch(() => {
+          if (settle === resolve) {
+            settle = null;
+            resolve(false);
+          }
+        });
+    });
   const keep = (values) => {
-    if (!window.htmx) return;
-    window.htmx.ajax("POST", WRITE, { values: { ...back, ...values }, swap: "none" });
+    if (!window.htmx || broken) return;
+    chain = chain.then(async () => {
+      if (broken) return;
+      if (!(await send(values))) {
+        broken = true;
+        if (unkept) unkept.hidden = false;
+      }
+    });
+  };
+  // **A width the arrow keys set**, sent once the keys rest, or at once
+  // before any other change.
+  let pending = null;
+  const flush = () => {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    const values = pending.values;
+    pending = null;
+    keep(values);
+  };
+  const later = (values) => {
+    if (pending) clearTimeout(pending.timer);
+    pending = { values, timer: setTimeout(flush, KEEP_AFTER_MS) };
   };
   // A side column's gap faces the ring: a column left of it grows as the
   // pointer moves right, one right of it as the pointer moves left.
@@ -148,8 +198,16 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       if (gaps[id]) gaps[id].setAttribute("aria-valuenow", String(kept.widths[id]));
     }
   };
+  // While a gap is held its preview is the column's width, so a resize of
+  // the grid (the ring's drawing growing or shrinking under the drag) does
+  // not draw the kept width back over it.
+  let holding = false;
   draw();
-  if (window.ResizeObserver) new ResizeObserver(() => draw()).observe(grid);
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      if (!holding) draw();
+    }).observe(grid);
+  }
   // **A form's change drawn once the server kept it** (a 2xx): a move one
   // place, a fold or an opening.
   grid.addEventListener("htmx:afterRequest", (event) => {
@@ -160,6 +218,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
     const act = field(form, "act");
     const id = field(form, "column");
     if (!SIDES.includes(id)) return;
+    flush();
     if (act === "move") {
       const at = kept.order.indexOf(id);
       const to = field(form, "to") === "left" ? at - 1 : at + 1;
@@ -206,6 +265,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
         const next = others.slice();
         next.splice(place, 0, id);
         if (next.join(",") === kept.order.join(",")) return;
+        flush();
         kept.order = next;
         draw();
         keep({ act: "arrange", order: kept.order.join(",") });
@@ -219,7 +279,6 @@ if (columns && columns.ring && columns.tables && columns.chat) {
     const gap = gaps[id];
     if (!gap) continue;
     let held = null;
-    let keepTimer = null;
     // A width asked drawn as it would be kept: under the floor, folded.
     const preview = (width) => {
       const folds = width < FLOOR;
@@ -230,12 +289,13 @@ if (columns && columns.ring && columns.tables && columns.chat) {
     gap.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || !inRow()) return;
       event.preventDefault();
-      clearTimeout(keepTimer);
+      flush();
       const from = widthNow(id);
       // From the rail a drag may always open the column at its floor, the
       // other column giving way to it.
       const most = Math.min(CEILING, Math.max(from + room(), from < FLOOR ? FLOOR : 0));
       held = { id: event.pointerId, x: event.clientX, from, most, width: null };
+      holding = true;
       gap.classList.add("held");
       gap.setPointerCapture(event.pointerId);
     });
@@ -248,6 +308,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       if (!held || event.pointerId !== held.id) return;
       const was = held;
       held = null;
+      holding = false;
       gap.classList.remove("held");
       if (gap.hasPointerCapture(event.pointerId)) gap.releasePointerCapture(event.pointerId);
       if (was.width === null || was.width === was.from || event.type === "pointercancel") {
@@ -274,8 +335,8 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       if (event.altKey || event.ctrlKey || event.metaKey || !inRow()) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home") return;
       event.preventDefault();
-      clearTimeout(keepTimer);
       if (event.key === "Home") {
+        flush();
         kept.widths[id] = defaults[id];
         kept.folded[id] = false;
         markOpened(id);
@@ -286,6 +347,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       const widen = (event.key === "ArrowRight" ? 1 : -1) * grows(id) > 0;
       if (shown && shown.sides[id].folded) {
         if (!widen) return;
+        flush();
         kept.widths[id] = FLOOR;
         kept.folded[id] = false;
         markOpened(id);
@@ -297,6 +359,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       const width = widen ? Math.min(CEILING, now + Math.min(STEP, room())) : now - STEP;
       if (width === now) return;
       if (width < FLOOR) {
+        flush();
         kept.folded[id] = true;
         draw();
         keep({ act: "fold", column: id });
@@ -305,7 +368,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       kept.widths[id] = width;
       markOpened(id);
       draw();
-      keepTimer = setTimeout(() => keep({ act: "width", column: id, px: String(width) }), KEEP_AFTER_MS);
+      later({ act: "width", column: id, px: String(width) });
     });
   }
 }

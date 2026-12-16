@@ -377,6 +377,36 @@ impl Store {
         Ok(names.into_iter().map(|(n,)| n).collect())
     }
 
+    /// **An agent's table's first `most` live rows**, in the order of
+    /// their keys' spellings, and how many it holds in all: the wide view's
+    /// bounded read (the Planner's review of #454).
+    pub async fn state_rows_first(
+        &self,
+        agent: &AgentId,
+        table: &str,
+        most: i64,
+    ) -> anyhow::Result<(Vec<StateRow>, i64)> {
+        let rows = sqlx::query(concat!(live!(), " ORDER BY key, row_id LIMIT $3"))
+            .bind(agent.as_str())
+            .bind(table)
+            .bind(most)
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(row_of)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let (all,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM (SELECT DISTINCT ON (row_id) removed FROM state_row \
+             WHERE agent_id = $1 AND table_name = $2 ORDER BY row_id, version DESC) h \
+             WHERE NOT removed",
+        )
+        .bind(agent.as_str())
+        .bind(table)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok((rows, all))
+    }
+
     /// **An agent's table's live rows**, each its newest version, in the
     /// order of their keys' spellings.
     pub async fn state_rows(&self, agent: &AgentId, table: &str) -> anyhow::Result<Vec<StateRow>> {

@@ -30,6 +30,13 @@ pub const CELL_MOST: usize = 160;
 pub const ENTRIES_SAID: &str = "Every state entry the agent declares, one row each, its head's value cut at 160 characters. The database view holds each whole value and its versions.";
 /// What a table's view says of itself.
 pub const ROWS_SAID: &str = "Every live row of this table, one row each, in the order of their keys, each value cut at 160 characters. The Schema tab holds each row whole and its versions.";
+/// **The most rows a table's view lists**, the first in the order of their
+/// keys; the view says how many more there are (the Planner's review of
+/// #454). The entries need no bound of their own: an agent declares at most
+/// `ENTRIES_MOST` live entries, and their heads and authors are read in
+/// one read each.
+pub const ROWS_MOST: i64 = 500;
+
 /// The entries' view where none is declared.
 pub const NO_ENTRIES: &str = "The agent declares no state entry yet.";
 
@@ -109,6 +116,7 @@ struct WidePage {
     none: &'static str,
     heads: Vec<String>,
     rows: Vec<Vec<String>>,
+    more: Option<String>,
     database_href: String,
 }
 
@@ -136,7 +144,7 @@ pub(crate) async fn page(
         Wide::Entries => entries(&store, &id).await,
         Wide::Rows(table) => rows(&store, &id, table).await,
     };
-    let (title, said, none, heads, rows) = match drawn {
+    let (title, said, none, heads, rows, more) = match drawn {
         Ok(Some(drawn)) => drawn,
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
@@ -169,6 +177,7 @@ pub(crate) async fn page(
         none,
         heads,
         rows,
+        more,
         database_href: crate::surfaces::prepare::database_href(&agent),
         agent_id: agent,
     };
@@ -189,6 +198,7 @@ type Drawn = (
     &'static str,
     Vec<String>,
     Vec<Vec<String>>,
+    Option<String>,
 );
 
 /// **The entries, one row each**: its key, shape, sentence, version, head
@@ -197,18 +207,28 @@ async fn entries(store: &Store, id: &AgentId) -> anyhow::Result<Option<Drawn>> {
     let heads = [
         "Key", "Shape", "Sentence", "Version", "Head", "Value", "Saved by", "At",
     ];
+    let listed = store.state_entries(id).await?;
+    let ids: Vec<String> = listed.iter().map(|e| e.entry_id.clone()).collect();
+    let drafts = store.state_draft_heads(&ids).await?;
+    let mut authors: std::collections::HashMap<String, String> = Default::default();
     let mut rows = Vec::new();
-    for entry in store.state_entries(id).await? {
-        let head = store.state_draft_head(&entry.entry_id).await?;
-        let by = author_words(store.author(Some(&entry.person_id)).await?);
+    for entry in listed {
+        let head = drafts.get(&entry.entry_id);
+        let by = match authors.get(&entry.person_id) {
+            Some(by) => by.clone(),
+            None => {
+                let by = author_words(store.author(Some(&entry.person_id)).await?);
+                authors.insert(entry.person_id.clone(), by.clone());
+                by
+            }
+        };
         rows.push(vec![
             entry.key.clone(),
             entry.shape.word().to_owned(),
             entry.sentence.clone(),
             entry.version.to_string(),
-            head.as_ref()
-                .map_or("none".to_owned(), |h| h.version.to_string()),
-            head.as_ref().map_or(String::new(), |h| cell(&h.value)),
+            head.map_or("none".to_owned(), |h| h.version.to_string()),
+            head.map_or(String::new(), |h| cell(&h.value)),
             by,
             entry.saved_at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
         ]);
@@ -219,6 +239,7 @@ async fn entries(store: &Store, id: &AgentId) -> anyhow::Result<Option<Drawn>> {
         NO_ENTRIES,
         heads.map(str::to_owned).to_vec(),
         rows,
+        None,
     )))
 }
 
@@ -235,7 +256,7 @@ async fn rows(store: &Store, id: &AgentId, table: &str) -> anyhow::Result<Option
     {
         return Ok(None);
     }
-    let live = store.state_rows(id, table).await?;
+    let (live, all) = store.state_rows_first(id, table, ROWS_MOST).await?;
     let objects: Vec<serde_json::Map<String, serde_json::Value>> = live
         .iter()
         .map(|r| serde_json::from_str(r.value.as_deref().unwrap_or("{}")).unwrap_or_default())
@@ -269,12 +290,19 @@ async fn rows(store: &Store, id: &AgentId, table: &str) -> anyhow::Result<Option
             cells
         })
         .collect();
+    let more = (all > ROWS_MOST).then(|| {
+        format!(
+            "{} more live rows are not listed: the first {ROWS_MOST} are.",
+            all - ROWS_MOST
+        )
+    });
     Ok(Some((
         format!("Rows of {table}"),
         ROWS_SAID,
         "",
         heads,
         rows,
+        more,
     )))
 }
 

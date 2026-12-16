@@ -518,6 +518,90 @@ async fn a_fold_draws_its_rail_and_a_width_is_the_hubs() {
     );
 }
 
+/// **Two changes at once are both kept** (the Planner's review of #454):
+/// the latest row is read and the new one written under one lock of the
+/// person's, so a change posted while another is in flight is applied over
+/// it rather than over the row both read. Each round posts two changes to
+/// the two side columns at once, and the latest row carries both.
+/// Perturbation (measured 2026-12-16): take no lock in
+/// `Store::change_page_columns`, and a round's latest row carries one.
+#[tokio::test]
+async fn two_changes_at_once_are_both_kept() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let post = |act: &'static str, column: &'static str| {
+        let app = o.rig.app.clone();
+        let session = o.bea_session.clone();
+        async move {
+            let (status, _, body) = send(
+                &app,
+                "POST",
+                WRITE_PATH,
+                Some(form(&[("act", act), ("column", column)])),
+                Some(&session),
+                None,
+                true,
+            )
+            .await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        }
+    };
+    for (round, act) in ["fold", "open", "fold", "open"].into_iter().enumerate() {
+        tokio::join!(post(act, "tables"), post(act, "chat"));
+        let latest = s.page_columns(&o.bea, "agent").await.unwrap().unwrap();
+        let folded = act == "fold";
+        assert_eq!(
+            (latest.tables_folded, latest.chat_folded),
+            (folded, folded),
+            "round {round}: {latest:?}"
+        );
+        assert_eq!(kept(&s, &o.bea).await, 2 * (round as i64 + 1));
+    }
+}
+
+/// **A change that leaves the layout as it stands keeps no row** (the
+/// Planner's review of #454): a move at the edge, a fold of a folded
+/// column, the same width again and the default asked of the default each
+/// answer as a change does, the cookie set, and add no row. Perturbation
+/// (measured 2026-12-16): keep every change (the `next == from` arm dropped
+/// in `agent_columns::set`), and the fold of the folded column is a row.
+#[tokio::test]
+async fn a_change_that_changes_nothing_keeps_no_row() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let post = |fields: Vec<(&'static str, &'static str)>| {
+        let app = o.rig.app.clone();
+        let session = o.bea_session.clone();
+        async move {
+            let (status, headers, body) = send(
+                &app,
+                "POST",
+                WRITE_PATH,
+                Some(form(&fields)),
+                Some(&session),
+                None,
+                true,
+            )
+            .await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{fields:?}: {body}");
+            assert!(headers.get(header::SET_COOKIE).is_some(), "{fields:?}");
+        }
+    };
+    post(vec![("act", "reset")]).await;
+    post(vec![("act", "move"), ("column", "chat"), ("to", "right")]).await;
+    assert_eq!(kept(&s, &o.bea).await, 0, "the default and the edge");
+    post(vec![("act", "fold"), ("column", "tables")]).await;
+    post(vec![("act", "fold"), ("column", "tables")]).await;
+    assert_eq!(kept(&s, &o.bea).await, 1, "a fold of a folded column");
+    post(vec![("act", "width"), ("column", "chat"), ("px", "500")]).await;
+    post(vec![("act", "width"), ("column", "chat"), ("px", "500")]).await;
+    assert_eq!(kept(&s, &o.bea).await, 2, "the same width");
+}
+
 /// **A kept layout is never changed**: an update, a delete and a truncate
 /// of the rows are each refused by the store. Perturbation (measured
 /// 2026-12-15): drop the update trigger from `0074`, and the update stands.
@@ -576,6 +660,7 @@ async fn a_table_opens_wide() {
     assert!(empty.contains(NO_ENTRIES), "{empty}");
     let (_, ring) = page(&o, &o.bea_session, "").await;
     assert!(!ring.contains("id=\"open-wide\""), "{ring}");
+    assert!(!s.state_entries_exist(&karl).await.unwrap());
     let long = "y".repeat(CELL_MOST + 40);
     let (status, _, body) = save(
         &o,
@@ -591,7 +676,12 @@ async fn a_table_opens_wide() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The bounded read: the first rows asked, and how many there are.
+    let (first, all) = s.state_rows_first(&karl, "node", 1).await.unwrap();
+    assert_eq!((first.len(), all), (1, 2));
+    assert_eq!(first[0].key, "1");
     let (notes, _) = declare(&s, &o.bea, &karl, "notes", Shape::Text).await;
+    assert!(s.state_entries_exist(&karl).await.unwrap());
     save_entry(
         &s,
         &o.bea,
@@ -754,10 +844,33 @@ async fn the_columns_module_keeps_a_change_by_the_one_write_alone() {
         )),
         "{page}"
     );
-    assert_eq!(code.matches("htmx.ajax(").count(), 1, "{code}");
+    assert_eq!(code.matches(".ajax(").count(), 1, "{code}");
     assert!(
-        code.contains("window.htmx.ajax(\"POST\", WRITE, {"),
+        code.contains(
+            ".ajax(\"POST\", WRITE, { source: grid, values: { ...back, ...values }, swap: \"none\" })"
+        ),
         "{code}"
+    );
+    // The Planner's review of #454: a held gap's preview is not drawn over
+    // by a resize; the writes go one at a time, each answered before the
+    // next; one not answered 2xx is said and ends the writing; a width the
+    // keys set is sent before a fold.
+    for pin in [
+        "      if (!holding) draw();",
+        "    chain = chain.then(async () => {",
+        "      if (!(await send(values))) {",
+        "        if (unkept) unkept.hidden = false;",
+        "    done(status >= 200 && status < 300);",
+        "        flush();\n        kept.folded[id] = true;",
+    ] {
+        assert!(code.contains(pin), "{pin}: {code}");
+    }
+    assert!(
+        page.contains(&format!(
+            "<p class=\"note\" id=\"columns-unkept\" role=\"status\" hidden>{}</p>",
+            crate::surfaces::agent_columns::UNKEPT
+        )),
+        "{page}"
     );
     // A form's change is drawn on a 2xx alone.
     let gate = code

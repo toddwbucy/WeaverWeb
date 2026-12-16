@@ -66,6 +66,13 @@ pub mod capability {
     /// `lay-schema` and `install-state`, and such a connector runs an
     /// `install_prompt` on `install-state` too.
     pub const MOVE: &str = "move";
+    /// **The connector takes the `held_turn` and `install_tables` frames**
+    /// (Spec 8): stated only where its service opened at the operator
+    /// contract's version 9 (its sections 8.17 and 8.18), so a connector
+    /// whose service speaks an earlier one is never sent either. Their lines
+    /// are `release-turn` or `refuse-turn`, by the answer, and
+    /// `install-tables`.
+    pub const HOLD: &str = "hold";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
@@ -860,6 +867,28 @@ pub enum ToClient {
     /// rows an entry under the table's name, checked as a seed's; answered
     /// by a `verb` frame.
     InstallState {
+        id: u64,
+        principal: Principal,
+        sha256: String,
+        bytes: WireBytes,
+    },
+    /// **A held turn released or refused** (Spec 8; the contract's section
+    /// 8.17), sent only to an admin-con that stated `hold` and whose
+    /// ceiling carries the answer's line, `release-turn` or `refuse-turn`.
+    /// `run` and `turn` are the trace's `Held` record's, copied as its
+    /// envelope carries them. Answered by a `verb` frame naming the line.
+    HeldTurn {
+        id: u64,
+        principal: Principal,
+        answer: crate::link::admin_service::HeldAnswer,
+        run: String,
+        turn: String,
+    },
+    /// **The eight tables installed alone** (Spec 8; the contract's section
+    /// 8.18), sent only to an admin-con that stated `hold` and whose ceiling
+    /// carries `install-tables`. The bytes are one JSON object of one
+    /// member, `entries`; answered by a `verb` frame.
+    InstallTables {
         id: u64,
         principal: Principal,
         sha256: String,

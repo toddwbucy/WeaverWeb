@@ -204,14 +204,14 @@ async fn the_fake_judges_an_opening_by_the_table() {
     let answer = read(
         raw_opening(
             &fake.socket,
-            b"{\"weaver_admin\":{\"version\":9,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
+            b"{\"weaver_admin\":{\"version\":10,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
         )
         .await,
     );
     assert_eq!(answer["refused"]["word"], word::VERSION_UNKNOWN);
     assert_eq!(
         answer["refused"]["versions"],
-        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8])
+        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9])
     );
     let answer = read(
         raw_opening(
@@ -275,7 +275,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     let fake = FakeService::start(&["show"], "idle");
     for (raw, says) in [
         (
-            &b"{\"open\":{\"version\":8,\"instance\":\"0123456789abcdef\"}}"[..],
+            &b"{\"open\":{\"version\":9,\"instance\":\"0123456789abcdef\"}}"[..],
             "newline",
         ),
         (
@@ -283,7 +283,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             "version",
         ),
         (
-            b"{\"open\":{\"version\":8,\"instance\":\"0123\"}}\n",
+            b"{\"open\":{\"version\":9,\"instance\":\"0123\"}}\n",
             "instance",
         ),
         (b"{\"opened\":{}}\n", "parse"),
@@ -1015,18 +1015,102 @@ async fn a_log_connection_carries_its_messages_and_the_newest_replaces_the_older
 }
 
 /// **The listener's ceiling bound holds every line admin-con can name**:
-/// eighteen at version 8, the sixteen, then `lay-schema` and
-/// `install-state` (the contract's section 8.16), so a version 8 admin-con's
-/// hello is never refused as past its bound.
+/// twenty-one at version 9, the sixteen, then `lay-schema` and
+/// `install-state` (the contract's section 8.16), then `release-turn`,
+/// `refuse-turn` and `install-tables` (sections 8.17 and 8.18), so a
+/// version 9 admin-con's hello is never refused as past its bound. Version 8
+/// names the eighteen.
 ///
-/// Perturbation (measured 2026-12-15): leave the bound at sixteen, and it
+/// Perturbation (measured 2026-12-16): leave the bound at eighteen, and it
 /// fails.
 #[test]
 fn the_ceiling_bound_holds_every_line_admin_con_names() {
     let lines = admin_service::lines(admin_service::VERSION);
-    assert_eq!(lines.len(), 18);
-    assert_eq!(&lines[16..], admin_service::MOVE_LINES);
+    assert_eq!(admin_service::VERSION, 9);
+    assert_eq!(lines.len(), 21);
+    assert_eq!(&lines[16..18], admin_service::MOVE_LINES);
+    assert_eq!(
+        &lines[18..],
+        ["release-turn", "refuse-turn", "install-tables"]
+    );
+    assert_eq!(admin_service::lines(8).len(), 18);
     assert_eq!(super::listener::CEILING_BOUND, lines.len());
+}
+
+/// **A held turn's ask is spelled as the contract's example** (section
+/// 8.17): the answer, the run, the turn and the principal, in that order,
+/// one line; each answer runs the line of its name.
+#[test]
+fn a_held_turns_ask_is_spelled_as_the_contract_writes_it() {
+    let ask = String::from_utf8(admin_service::to_line(&Ask::HeldTurn {
+        answer: admin_service::HeldAnswer::Release,
+        run: "<run>".into(),
+        turn: "<turn>".into(),
+        principal: person(),
+    }))
+    .unwrap();
+    assert_eq!(
+        ask,
+        "{\"held_turn\":{\"answer\":\"release\",\"run\":\"<run>\",\"turn\":\"<turn>\",\"principal\":{\"kind\":\"person\",\"person_id\":\"pe-0123456789abcdef\"}}}\n"
+    );
+    let ask = String::from_utf8(admin_service::to_line(&Ask::InstallTables {
+        length: 5120,
+        sha256: "a".repeat(64),
+        principal: person(),
+    }))
+    .unwrap();
+    assert_eq!(
+        ask,
+        format!(
+            "{{\"install_tables\":{{\"length\":5120,\"sha256\":\"{}\",\"principal\":{{\"kind\":\"person\",\"person_id\":\"pe-0123456789abcdef\"}}}}}}\n",
+            "a".repeat(64)
+        )
+    );
+    for (answer, line) in [
+        (admin_service::HeldAnswer::Release, "release-turn"),
+        (admin_service::HeldAnswer::Refuse, "refuse-turn"),
+    ] {
+        assert_eq!(answer.line(), line);
+        assert_eq!(admin_service::HeldAnswer::of_line(line), Some(answer));
+    }
+    assert_eq!(admin_service::HeldAnswer::of_line("release"), None);
+}
+
+/// **A held turn's run and turn are 1 to 256 bytes with no control
+/// character** (section 8.17), and **the tables' frame is one JSON object
+/// of exactly one member, `entries`, within 262,144 bytes** (section 8.18):
+/// each side of each bound.
+///
+/// Perturbation (measured 2026-12-16): drop the frame's one-member test,
+/// and an object carrying `entries` and `prompt` passes.
+#[test]
+fn a_held_turns_identity_and_the_tables_frame_are_judged_by_their_bounds() {
+    assert!(admin_service::is_held_id("r"));
+    assert!(admin_service::is_held_id(&"r".repeat(256)));
+    assert!(!admin_service::is_held_id(""));
+    assert!(!admin_service::is_held_id(&"r".repeat(257)));
+    assert!(!admin_service::is_held_id("r\nr"));
+    assert!(!admin_service::is_held_id("r\u{85}r"));
+    assert!(admin_service::is_held_id("run \u{e9}"));
+
+    assert_eq!(admin_service::check_tables(br#"{"entries":{}}"#), Ok(()));
+    let at_bound = {
+        let mut text = String::from(r#"{"entries":{"tools":""#);
+        let pad = admin_service::TABLES_BOUND - text.len() - 3;
+        text.push_str(&"x".repeat(pad));
+        text.push_str(r#""}}"#);
+        text
+    };
+    assert_eq!(at_bound.len(), admin_service::TABLES_BOUND);
+    assert_eq!(admin_service::check_tables(at_bound.as_bytes()), Ok(()));
+    let past = format!("{at_bound} ");
+    assert!(admin_service::check_tables(past.as_bytes()).is_err());
+    assert!(admin_service::check_tables(b"").is_err());
+    assert!(admin_service::check_tables(b"{").is_err());
+    assert!(admin_service::check_tables(b"[]").is_err());
+    assert!(admin_service::check_tables(br#"{}"#).is_err());
+    assert!(admin_service::check_tables(br#"{"tables":{}}"#).is_err());
+    assert!(admin_service::check_tables(br#"{"entries":{},"prompt":"p"}"#).is_err());
 }
 
 /// **A schema's frame is judged by its members and the file's grammar**

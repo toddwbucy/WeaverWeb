@@ -865,6 +865,8 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::SeedState { .. } => "seed_state",
         ToClient::LaySchema { .. } => "lay_schema",
         ToClient::InstallState { .. } => "install_state",
+        ToClient::HeldTurn { .. } => "held_turn",
+        ToClient::InstallTables { .. } => "install_tables",
         ToClient::ReadPrompt { .. } => "read_prompt",
         ToClient::RestoreNamed { .. } => "restore_named",
         ToClient::Ack { .. } => "ack",

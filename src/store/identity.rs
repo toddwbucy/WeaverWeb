@@ -29,9 +29,11 @@ pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 /// rule may grant (Spec 7.2), `turn`, the loop's two lines at the operator
 /// contract's version 2 (Spec 7.4; migration `0041`), and the prompt's
 /// three lines at its version 4 (Spec 7.5; migration `0051`), the
-/// model's check at its version 5 (Spec 7.6; migration `0066`), and the
-/// move's two lines at its version 8 (Spec 7.9; migration `0073`).
-pub const VOCABULARY: [&str; 17] = [
+/// model's check at its version 5 (Spec 7.6; migration `0066`), the
+/// move's two lines at its version 8 (Spec 7.9; migration `0073`), and a
+/// held turn's two answers at its version 9 (the contract's section 8.17;
+/// migration `0076`).
+pub const VOCABULARY: [&str; 19] = [
     "show",
     "validate",
     "load",
@@ -49,7 +51,17 @@ pub const VOCABULARY: [&str; 17] = [
     "check-model",
     "lay-schema",
     "install-state",
+    "release-turn",
+    "refuse-turn",
 ];
+
+/// **A held turn's two answers** (the operator contract's section 8.17):
+/// in the vocabulary and the `operator` role, never `observer`'s, since an
+/// answer lets a held turn go on to the dialer or refuses it; asked only
+/// by the `held_turn` frame of a connection that stated `hold`, never
+/// among the agent page's plain lifecycle forms. Version 9's third line,
+/// `install-tables`, joins with the act that asks it.
+pub const HOLD_LINES: [&str; 2] = ["release-turn", "refuse-turn"];
 
 /// **The model's check** (Spec 7.6, 6.2): in the vocabulary and the
 /// `operator` role, and asked only from Confirm's pane once the setup is

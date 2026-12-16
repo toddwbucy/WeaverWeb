@@ -428,6 +428,7 @@ async fn the_invokers_own_checks_stop_a_schema_and_a_state_before_sending() {
     let schema = super::service_transcript_tests::SCHEMA_EXAMPLE;
     let state = crate::state_value::tests::EXAMPLE_FRAME.as_bytes();
     let fake = FakeService::start(&["lay-schema", "install-state"], "unloaded");
+    fake.with(|s| s.speaks = 8);
     let (at8, _) = invoker(&fake, SOON);
     at8.grants().await.unwrap();
     assert_eq!(at8.version(), Some(8));
@@ -554,6 +555,7 @@ async fn a_prompt_install_runs_on_no_line_the_hello_did_not_judge() {
 #[tokio::test]
 async fn a_dropped_prompt_install_is_read_by_its_connections_line() {
     let fake = FakeService::start(&["seed", "install-state"], "idle");
+    fake.with(|s| s.speaks = 8);
     let (invoker, _) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), ["seed", "install-state"]);
     assert_eq!(invoker.version(), Some(8));
@@ -1203,7 +1205,7 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 2]);
     assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
@@ -1251,7 +1253,7 @@ async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 3]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 3]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
@@ -1292,7 +1294,7 @@ async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
     assert_eq!(invoker.version(), Some(4));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 4]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 4]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(!invoker.speaks_check());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
@@ -1325,6 +1327,33 @@ async fn an_adopts_bytes_are_checked_before_a_byte_is_sent() {
     assert!(fake.with(|s| s.adopts.is_empty()), "nothing was sent");
 }
 
+/// **A service that restarts speaking less is stepped down to again**
+/// (Spec 7.4): a service of version 8, below admin-con's 9, is opened at 8
+/// and kept at 8 while it holds that `instance`; restarted speaking 7, the
+/// next opening at 8 is refused `version_unknown`, and admin-con opens again
+/// at its own version and steps down to 7, the verb running there.
+///
+/// Perturbation (measured 2026-12-16): return the kept version's
+/// `version_unknown` as it stands, and the verb after the restart is
+/// `not_started`, never asked.
+#[tokio::test]
+async fn a_service_that_restarts_speaking_less_is_stepped_down_to_again() {
+    let fake = FakeService::start(&TEN[..8], "idle");
+    fake.with(|s| s.speaks = 8);
+    let (invoker, entries) = invoker(&fake, SOON);
+    invoker.grants().await.unwrap();
+    assert_eq!(invoker.version(), Some(8));
+    assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 8, 8]);
+    fake.with(|s| s.speaks = 7);
+    fake.restart();
+    fake.with(|s| s.asked.clear());
+    let done = run(&invoker, "show").await.unwrap();
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 9, 7]);
+    assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
+}
+
 /// **A version 1 service is served at version 1** (Spec 7.4): it refuses
 /// the opening at 5 `version_unknown` naming the versions it speaks;
 /// admin-con opens at 1, grants the eight though the answer names more,
@@ -1343,11 +1372,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![8, 1, 1],
+        vec![9, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -1367,7 +1396,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 8, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 9, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before

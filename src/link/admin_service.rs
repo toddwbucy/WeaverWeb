@@ -20,9 +20,13 @@
 //! the widened seed, from section 8.14 as WeaverAgent's #762 merged it
 //! (WeaverAgent main `8d4b9556`); version 8, the schema laid and the state
 //! installed, from section 8.16 as WeaverAgent's #783 merged it (WeaverAgent
-//! main `d9cb3b35`).
+//! main `d9cb3b35`); version 9, a held turn released or refused and the
+//! eight tables installed alone, from sections 8.17 and 8.18 as WeaverAgent's
+//! #809 merged them (WeaverAgent main `f459becb`).
 //!
-//! **Each connection opens at a version the caller names**: version 8,
+//! **Each connection opens at a version the caller names**: version 9,
+//! which adds `held_turn` and `install_tables` (the contract's sections 8.17
+//! and 8.18); version 8,
 //! which adds `lay_schema` and `install_state` (the contract's section
 //! 8.16); version 7, which puts the run's time on its final lines; version 6,
 //! which adds `seed_state` (the contract's section 8.14); version 5,
@@ -34,9 +38,10 @@
 //! that speaks no later one (Spec 7.4). The connection keeps the version it
 //! opened at.
 //!
-//! **A loop's, a prompt's, a seed's and a schema's bytes travel raw beside
-//! their line** (sections 8.9, 8.12, 8.14 and 8.16): an `install_loop`,
-//! `install_prompt`, `seed_state`, `lay_schema` or `install_state` line
+//! **A loop's, a prompt's, a seed's, a schema's and the tables' bytes travel
+//! raw beside their line** (sections 8.9, 8.12, 8.14, 8.16 and 8.18): an
+//! `install_loop`, `install_prompt`, `seed_state`, `lay_schema`,
+//! `install_state` or `install_tables` line
 //! naming `length` and `sha256`, then exactly `length`
 //! bytes, written within `BYTES_WAIT`; a
 //! `loop` or `prompt` answer's header, then exactly the bytes it names, read
@@ -70,11 +75,20 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 8, the
-/// schema laid and the state installed (section 8.16), beside a run's time
-/// on its final line, the widened seed, the model's check at pairing, the
-/// prompt and a previous state, gate-con's enrollment and the loop.
-pub const VERSION: u64 = 8;
+/// **The contract version this connector opens at** (section 8.2): 9, a
+/// held turn released or refused (section 8.17) and the eight tables
+/// installed alone (section 8.18), beside the schema laid and the state
+/// installed, a run's time on its final line, the widened seed, the model's
+/// check at pairing, the prompt and a previous state, gate-con's enrollment
+/// and the loop. **`seed` stays `install-state`'s alias at version 9**, and
+/// version 10 drops it (section 8.16): this connector sends a `seed_state`
+/// only to a service below 8, and must send none before it opens at 10.
+pub const VERSION: u64 = 9;
+
+/// **The version that carries a held turn's answer and the tables' install**
+/// (sections 8.17 and 8.18): `held_turn`, by the lines `release-turn` and
+/// `refuse-turn`, and `install_tables`, by `install-tables`.
+pub const HOLD_VERSION: u64 = 9;
 
 /// **The version that carries the schema laid and the state installed**
 /// (section 8.16): `lay_schema` and `install_state`, the lines `lay-schema`
@@ -323,6 +337,73 @@ pub const CHECK_LINES: [&str; 1] = ["check-model"];
 /// second, and `install_prompt` too at version 8.
 pub const MOVE_LINES: [&str; 2] = ["lay-schema", "install-state"];
 
+/// **The three lines version 9 adds** (sections 8.17 and 8.18), listed
+/// after the eighteen: a held turn's two answers, then the tables' install.
+pub const HOLD_LINES: [&str; 3] = ["release-turn", "refuse-turn", "install-tables"];
+
+/// **The longest run or turn a `held_turn` names**, 256 bytes (section
+/// 8.17).
+pub const HELD_ID_BOUND: usize = 256;
+
+/// **The longest frame an `install_tables` carries**, 262,144 bytes
+/// (section 8.18).
+pub const TABLES_BOUND: usize = 262_144;
+
+/// **A held turn's answer** (section 8.17): `release` or `refuse`, each run
+/// by the line of its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldAnswer {
+    Release,
+    Refuse,
+}
+
+impl HeldAnswer {
+    /// The root line the answer runs, whose grant is read for it.
+    pub fn line(self) -> &'static str {
+        match self {
+            HeldAnswer::Release => "release-turn",
+            HeldAnswer::Refuse => "refuse-turn",
+        }
+    }
+
+    /// The answer a line runs, or none for any other line.
+    pub fn of_line(line: &str) -> Option<Self> {
+        match line {
+            "release-turn" => Some(HeldAnswer::Release),
+            "refuse-turn" => Some(HeldAnswer::Refuse),
+            _ => None,
+        }
+    }
+}
+
+/// **A held turn's run or turn as the contract carries one** (section
+/// 8.17): 1 to [`HELD_ID_BOUND`] bytes, no control character (Unicode's
+/// `Cc`), copied from the trace's `Held` record as its envelope carries it.
+pub fn is_held_id(text: &str) -> bool {
+    (1..=HELD_ID_BOUND).contains(&text.len()) && !text.chars().any(char::is_control)
+}
+
+/// **The tables' frame the server may send, or admin-con carry** (section
+/// 8.18): 1 to [`TABLES_BOUND`] bytes of one JSON object of exactly one
+/// member, `entries`. Which tables stand in it, and every row, are judged
+/// by the server before it sends and by the root program after; admin-con
+/// holds no schema. The first sentence it fails.
+pub fn check_tables(bytes: &[u8]) -> Result<(), String> {
+    if !(1..=TABLES_BOUND).contains(&bytes.len()) {
+        return Err(format!(
+            "its bytes are {}, outside 1 to {TABLES_BOUND}",
+            bytes.len()
+        ));
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "its bytes are not one JSON value".to_owned())?;
+    match value.as_object() {
+        Some(object) if object.len() == 1 && object.contains_key("entries") => Ok(()),
+        _ => Err("it is not one JSON object of exactly one member, `entries`".to_owned()),
+    }
+}
+
 /// **The longest schema file a `lay_schema` frame carries**, 64 KiB
 /// (section 8.16), the schema file's own bound.
 pub const SCHEMA_BOUND: usize = crate::schema_file::FILE_BOUND;
@@ -334,9 +415,11 @@ pub const ORIGIN_BOUND: usize = 255;
 /// **The lines a grants answer may name at `version`**: the eight, at 2 the
 /// two of the loop after them, at 3 the two of gate-con's enrollment after
 /// those, at 4 the three of the prompt and the save points after those, at
-/// 5 the model's check after those, sixteen in all (section 8.3), and at 8
-/// the schema's lay and the state's install after those, eighteen. Versions
-/// 6 and 7 add no line: `seed_state` is asked by `seed` (section 8.14).
+/// 5 the model's check after those, sixteen in all (section 8.3), at 8
+/// the schema's lay and the state's install after those, eighteen, and at 9
+/// a held turn's two answers and the tables' install after those,
+/// twenty-one. Versions 6 and 7 add no line: `seed_state` is asked by
+/// `seed` (section 8.14).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
     if version >= LOOP_VERSION {
@@ -353,6 +436,9 @@ pub fn lines(version: u64) -> Vec<&'static str> {
     }
     if version >= MOVE_VERSION {
         lines.extend(MOVE_LINES);
+    }
+    if version >= HOLD_VERSION {
+        lines.extend(HOLD_LINES);
     }
     lines
 }
@@ -550,6 +636,25 @@ pub enum Ask {
     /// a table's rows an entry under the table's name. A verb ask by
     /// `install-state`.
     InstallState {
+        length: u64,
+        sha256: String,
+        principal: Principal,
+    },
+    /// **A held turn released or refused** (section 8.17), at version 9:
+    /// the answer, and the run and turn the trace's `Held` record names. A
+    /// verb ask by `release-turn` or `refuse-turn`, by its answer; nothing
+    /// beside the line.
+    HeldTurn {
+        answer: HeldAnswer,
+        run: String,
+        turn: String,
+        principal: Principal,
+    },
+    /// **The eight tables installed alone** (section 8.18), at version 9:
+    /// the line, then exactly `length` raw bytes, one JSON object of one
+    /// member, `entries` ([`check_tables`]), whose digest is `sha256`. A
+    /// verb ask by `install-tables`.
+    InstallTables {
         length: u64,
         sha256: String,
         principal: Principal,

@@ -4,8 +4,11 @@
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
 //! own transcript of its service, versions 1 to 8, carried byte for byte from
 //! its commit `d9cb3b35`, the merge of `toddwbucy/WeaverAgent#783`, and pinned
-//! here by SHA-256. admin-con speaks version 8, its two asks `lay_schema`
-//! and `install_state` among them. Each line is one JSON object: the `case`, who
+//! here by SHA-256. admin-con speaks version 9, and the transcript stays at
+//! 1 to 8 until WeaverAgent's code act adds version 9's lines (the
+//! contract's section 8.17 at `f459becb`): admin-con opens at 9, is refused
+//! `version_unknown`, and steps down to 8, whose two asks `lay_schema` and
+//! `install_state` the transcript holds. Each line is one JSON object: the `case`, who
 //! sent the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this
@@ -193,12 +196,19 @@ fn every_service_line_parses() {
             // **The transcript is of a version 8 service** (version 8
             // since WeaverAgent's `d9cb3b35`), so a refusal here names 8,
             // the schema laid, as the highest, the one opening refused
-            // asked 9, and admin-con's own version is one it speaks.
+            // asked 9. admin-con speaks 9, whose lines the transcript gains
+            // in WeaverAgent's code act (the contract's section 8.17, at
+            // `f459becb`), so its own version is past what this transcript
+            // speaks and it steps down to 8, the version before its own.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
                 assert_eq!(versions.iter().max(), Some(&8), "{versions:?}");
-                assert!(versions.contains(&admin_service::VERSION), "{versions:?}");
+                assert_eq!(admin_service::VERSION, 9);
+                assert!(
+                    versions.contains(&(admin_service::VERSION - 1)),
+                    "{versions:?}"
+                );
             }
             continue;
         }
@@ -484,7 +494,8 @@ fn every_service_line_parses() {
 pub(crate) const SCHEMA_EXAMPLE: &[u8] = b"[[table]]\nname = \"entries\"\nkey = \"key\"\n\n[[table.column]]\nname = \"key\"\ntype = \"text\"\nrequired = true\n";
 
 /// **admin-con's invoker speaks version 8's lines**: against the same
-/// server, it opens at 8, reads the eighteen's grants (the transcript's four
+/// server, it opens at 9, is refused naming 1 to 8, opens at 8, reads the
+/// eighteen's grants (the transcript's four
 /// at 8), states `move`, lays the example schema (`schema_laid`, its
 /// version 3 and origin as the line names them), installs the seed's
 /// example as the state (`state_seeded`, run on `install-state`) and seeds

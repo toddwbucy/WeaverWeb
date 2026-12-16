@@ -772,7 +772,8 @@ input[type=file] { font: var(--type-control); }
    the order they keep, both drawn by /agent-page/columns.css as --ring-order and --ring-col-w. By default the
    tables column stands at the ring's right, the Details column beside it (act 3b) and the chat at the far right (the
    operator's pick of 2026-12-15). With
-   no script a side column shrinks toward its floor before the ring passes under its own; with script
+   no script a side column shrinks toward its floor before the ring passes under its own, so the row fits with every
+   side column open down to the full width; with script
    agent_columns.js folds the least recently opened to its rail first, as the hub does. A folded side column is its
    44px rail. */
 .ring-drawing { --ring-order: 0; }
@@ -835,18 +836,17 @@ input[type=file] { font: var(--type-control); }
     .ring-grid[data-details] > .ring-drawing { flex: 1 0 100%; order: 99; }
   }
   /* A drawer: the side column over the drawing from its kept side's edge, as wide as it is kept within the window,
-     a panel of its own over the scrim. */
-  @container ring (width < 100rem) {
-    .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0; width: min(var(--ring-col-w), calc(100vw - var(--space-5))); height: auto; overflow: auto; background: var(--panel); box-shadow: var(--shadow-deep); }
-    .ring-grid > .ring-col[popover][data-side="left"]:popover-open { left: 0; right: auto; }
-    .ring-grid > .ring-col[popover][data-side="right"]:popover-open { right: 0; left: auto; }
-    .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }
-  }
+     a panel of its own over the scrim, with its Close. At every width: a drawer opened below the full width stays a
+     drawer, closable, when the window widens past it, where the columns' module (with script) closes it. */
+  .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0; width: min(var(--ring-col-w), calc(100vw - var(--space-5))); height: auto; overflow: auto; background: var(--panel); box-shadow: var(--shadow-deep); }
+  .ring-grid > .ring-col[popover][data-side="left"]:popover-open { left: 0; right: auto; }
+  .ring-grid > .ring-col[popover][data-side="right"]:popover-open { right: 0; left: auto; }
+  .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }
 }
 .ring-col::backdrop { background: var(--scrim-2); }
 @container ring (min-width: 100rem) {
   .ring-grid { --ring-row: 1; --ring-floor: 640px; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: var(--gap-w); }
-  .ring-grid > .ring-drawing { flex: 1 1 0; min-width: var(--ring-floor); order: var(--ring-order); }
+  .ring-grid > .ring-drawing { flex: 1 1 0; min-width: min(var(--ring-floor), 100% - 3 * (320px + var(--gap-w))); order: var(--ring-order); }
   .ring-grid > .ring-col { position: relative; flex: 0 1 var(--ring-col-w); min-width: 320px; order: var(--ring-order); }
   .ring-grid > .ring-col.folded { flex: 0 0 var(--rail-w); min-width: 0; }
   .ring-grid > .ring-details[data-empty] { display: block; }

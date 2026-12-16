@@ -413,8 +413,15 @@ async fn a_write_in_the_details_column_answers_there() {
     assert_eq!(headers["hx-replace-url"], entry_at(&notes).as_str());
     // The same write at the database view's box answers the whole box.
     let next = form(&[("value", "\"second\""), ("source", "typed"), ("read", "1")]);
-    let (status, headers, whole) =
-        send(&o, "POST", &drafts, Some(next), &o.bea_session, Some("")).await;
+    let (status, headers, whole) = send(
+        &o,
+        "POST",
+        &drafts,
+        Some(next),
+        &o.bea_session,
+        Some("state-entries"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{whole}");
     assert!(!headers.contains_key("hx-replace-url"), "{headers:?}");
     assert!(whole.contains("1 of 32 live entries."), "{whole}");

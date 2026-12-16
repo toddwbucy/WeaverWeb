@@ -173,13 +173,15 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
           }
         });
     });
-  const keep = (values) => {
+  const keep = (values, onKept) => {
     if (!window.htmx || broken) return;
     chain = chain.then(async () => {
       if (broken) return;
       if (!(await send(values))) {
         broken = true;
         if (unkept) unkept.hidden = false;
+      } else if (onKept) {
+        onKept();
       }
     });
   };
@@ -194,6 +196,7 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
     keep(values);
   };
   const later = (values) => {
+    if (pending && pending.values.column !== values.column) flush();
     if (pending) clearTimeout(pending.timer);
     pending = { values, timer: setTimeout(flush, KEEP_AFTER_MS) };
   };
@@ -223,7 +226,15 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
         column.classList.toggle("folded", kept.folded[id]);
         column.style.setProperty("--ring-col-w", `${kept.widths[id]}px`);
       }
-      if (gaps[id]) gaps[id].setAttribute("aria-valuenow", String(kept.widths[id]));
+      // The gap says the width drawn, which its keys start from; on a
+      // rail, the kept width, said folded.
+      if (gaps[id]) {
+        const folded = shown ? shown.sides[id].folded : kept.folded[id];
+        const width = shown && !folded ? shown.sides[id].width : kept.widths[id];
+        gaps[id].setAttribute("aria-valuenow", String(width));
+        if (folded) gaps[id].setAttribute("aria-valuetext", `Folded, ${width} pixels when open`);
+        else gaps[id].removeAttribute("aria-valuetext");
+      }
     }
     // Below the full width one side column stands beside the ring; at it
     // no drawer stays open over the row.
@@ -243,30 +254,42 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
       if (!holding) draw();
     }).observe(grid);
   }
-  // **A form's change drawn once the server kept it** (a 2xx): a move one
-  // place, a fold or an opening.
-  grid.addEventListener("htmx:afterRequest", (event) => {
-    const form = event.target;
-    if (!(form instanceof HTMLFormElement) || !form.classList.contains("col-act")) return;
-    const status = event.detail.xhr ? event.detail.xhr.status : 0;
-    if (status < 200 || status >= 300) return;
-    const act = field(form, "act");
-    const id = field(form, "column");
-    if (!SIDES.includes(id)) return;
-    flush();
-    if (act === "move") {
-      const at = kept.order.indexOf(id);
-      const to = field(form, "to") === "left" ? at - 1 : at + 1;
-      if (to < 0 || to > SIDES.length) return;
-      [kept.order[at], kept.order[to]] = [kept.order[to], kept.order[at]];
-    } else if (act === "fold") {
-      kept.folded[id] = true;
-    } else if (act === "open") {
-      kept.folded[id] = false;
-      markOpened(id);
-    }
-    draw();
-  });
+  // **A form's change** (a move one place, a fold or an opening) goes by
+  // the one write with script, after any width the keys set and in turn
+  // with every other change, and is drawn once the server kept it (a 2xx);
+  // one not kept is said and ends the writing, the forms included. Without
+  // script the form posts itself.
+  grid.addEventListener(
+    "submit",
+    (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.classList.contains("col-act") || !window.htmx) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const act = field(form, "act");
+      const id = field(form, "column");
+      if (broken || !SIDES.includes(id)) return;
+      const values = {};
+      for (const [name, value] of new FormData(form)) values[name] = String(value);
+      flush();
+      keep(values, () => {
+        if (act === "move") {
+          const at = kept.order.indexOf(id);
+          const to = field(form, "to") === "left" ? at - 1 : at + 1;
+          if (to < 0 || to > SIDES.length) return;
+          [kept.order[at], kept.order[to]] = [kept.order[to], kept.order[at]];
+        } else if (act === "fold") {
+          kept.folded[id] = true;
+        } else if (act === "open") {
+          kept.folded[id] = false;
+          markOpened(id);
+        }
+        // A held gap's preview stands; its release draws.
+        if (!holding) draw();
+      });
+    },
+    true,
+  );
   // A width shown now, and how far a column may widen: by what the ring
   // has above its floor.
   const widthNow = (id) => (shown ? shown.sides[id].width : kept.widths[id]);
@@ -350,14 +373,19 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
         draw();
         return;
       }
-      if (was.width < FLOOR) {
+      // The row may have changed under the hold: the width kept is held
+      // under what the ring can give now, by the rule the press applied.
+      draw();
+      const now = widthNow(id);
+      const width = Math.min(was.width, Math.min(CEILING, Math.max(now + room(), now < FLOOR ? FLOOR : 0)));
+      if (width < FLOOR) {
         kept.folded[id] = true;
         keep({ act: "fold", column: id });
       } else {
-        kept.widths[id] = was.width;
+        kept.widths[id] = width;
         kept.folded[id] = false;
         markOpened(id);
-        keep({ act: "width", column: id, px: String(was.width) });
+        keep({ act: "width", column: id, px: String(width) });
       }
       draw();
     };

@@ -257,7 +257,10 @@ async fn a_phone_unrolls_the_ring_into_its_steps() {
 /// panel, a missing rule; and (measured on the Planner's browser check of
 /// #456) draw a door at its button's own height, so its label wraps past
 /// the rail, or offer Fold beside Open on a folded column, each a missing
-/// rule. The stylesheet's rules are pinned by their text, not laid out.
+/// rule; and (measured on CodeRabbit's review of #453) draw the drawer
+/// below the full width alone, or hold the ring at its floor without
+/// script, each a missing rule. The stylesheet's rules are pinned by their
+/// text, not laid out.
 #[test]
 fn the_stylesheet_draws_the_bands_below_the_full_width() {
     let css = include_str!("../assets/surfaces/instrument.css");
@@ -267,10 +270,15 @@ fn the_stylesheet_draws_the_bands_below_the_full_width() {
         "  @container ring (64rem <= width < 100rem) {\n    .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > :not(.col-door) { display: none; }",
         "    .ring-grid > .ring-col[data-stands] { flex: 0 1 var(--ring-col-w); min-width: 20rem; max-width: 45%; }",
         "  @container ring (40rem <= width < 64rem) {\n    .ring-grid[data-details] { flex-wrap: wrap; }\n    .ring-grid[data-details] > .ring-details { flex: 1 1 0; }",
-        "    .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0;",
-        "    .ring-grid > .ring-col[popover][data-side=\"left\"]:popover-open { left: 0; right: auto; }",
-        "    .ring-grid > .ring-col[popover][data-side=\"right\"]:popover-open { right: 0; left: auto; }",
-        "    .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }",
+        // A drawer at every width, with its Close: one opened below the full
+        // width stays closable when the window widens past it.
+        "drawer, closable, when the window widens past it, where the columns' module (with script) closes it. */\n  .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0;",
+        "  .ring-grid > .ring-col[popover][data-side=\"left\"]:popover-open { left: 0; right: auto; }",
+        "  .ring-grid > .ring-col[popover][data-side=\"right\"]:popover-open { right: 0; left: auto; }",
+        "  .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }\n}",
+        // Without script the ring passes under its floor once the side
+        // columns are at theirs, so the row fits with all three open.
+        "  .ring-grid > .ring-drawing { flex: 1 1 0; min-width: min(var(--ring-floor), 100% - 3 * (320px + var(--gap-w))); order: var(--ring-order); }",
         "  .ring-grid { --ring-row: 1;",
         ".ring-grid > .ring-col[popover] { display: block; position: relative; inset: auto; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }",
         ".ring-col .col-tools .col-open, .ring-col.folded .col-tools .col-fold { display: none; }\n.ring-col.folded .col-tools .col-open { display: inline; }",

@@ -787,12 +787,15 @@ async fn a_table_opens_wide() {
 /// **The columns' module draws a change and keeps it by the one write
 /// alone** (Spec 6.3, act 3a): it is served as a module at its own route;
 /// its one request is htmx's post to the write, of the bounds the server
-/// holds; a form's change is drawn only once the server answered 2xx (the
-/// page's htmx swapping a refusal without its error flag); it writes no
-/// markup and touches no storage, the server keeping the layout.
+/// holds; a form's change goes by that one write, in turn after any width
+/// the keys set, and is drawn only once the server answered 2xx; it writes
+/// no markup and touches no storage, the server keeping the layout.
 /// Perturbations (measured 2026-12-15): draw a form's change whatever the
 /// answer (the status check dropped), and it fails; post a width to any
-/// other address, and it fails.
+/// other address, and it fails; and on CodeRabbit's review of #453
+/// (measured 2026-12-16): let htmx post a form beside the one write, keep
+/// a width the keys set for one column when another's keys are pressed, or
+/// keep a released width unclamped, and it fails.
 #[tokio::test]
 async fn the_columns_module_keeps_a_change_by_the_one_write_alone() {
     let Some(o) = operated(&["show"]).await else {
@@ -879,14 +882,39 @@ async fn the_columns_module_keeps_a_change_by_the_one_write_alone() {
         )),
         "{page}"
     );
-    // A form's change is drawn on a 2xx alone.
+    // A form's change is drawn on a 2xx alone: it goes by the one write,
+    // htmx's own post of the form stopped, after the width the keys set,
+    // and is drawn by the write's answer once kept. Once a write is not
+    // kept, no form is sent (CodeRabbit's review of #453).
+    for pin in [
+        "      event.preventDefault();\n      event.stopPropagation();",
+        "      if (broken || !SIDES.includes(id)) return;",
+        "      flush();\n      keep(values, () => {",
+        "      } else if (onKept) {\n        onKept();",
+        "        if (!holding) draw();",
+        "    true,\n  );",
+        // A width the keys set for one column is sent before another's.
+        "    if (pending && pending.values.column !== values.column) flush();",
+        // The gap says the width drawn, and a rail says it is folded.
+        "        const width = shown && !folded ? shown.sides[id].width : kept.widths[id];",
+        "        if (folded) gaps[id].setAttribute(\"aria-valuetext\", `Folded, ${width} pixels when open`);",
+        // A released width is held under what the ring can give then.
+        "      const width = Math.min(was.width, Math.min(CEILING, Math.max(now + room(), now < FLOOR ? FLOOR : 0)));",
+        "        keep({ act: \"width\", column: id, px: String(width) });",
+    ] {
+        assert!(code.contains(pin), "{pin}: {code}");
+    }
     let gate = code
-        .find("if (status < 200 || status >= 300) return;")
+        .find("if (!(await send(values))) {")
         .expect("the status gate");
-    let first_draw = code
-        .find("const act = field(form, \"act\");")
+    let applied = code
+        .find("const at = kept.order.indexOf(id);")
         .expect("the draw");
-    assert!(gate < first_draw, "{code}");
+    assert!(gate < applied, "{code}");
+    assert!(
+        !code.contains("htmx:afterRequest\", (event) => {\n    const form"),
+        "{code}"
+    );
     for never in [
         "innerHTML",
         "outerHTML",

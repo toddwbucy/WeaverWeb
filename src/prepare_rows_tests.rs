@@ -1259,3 +1259,97 @@ required = true
         assert!(versions[0].value.is_some());
     }
 }
+
+/// A table `pair` keyed by `verb` then `kind`, both text and required,
+/// beside `note`, optional text.
+const PAIRS: &str = r#"[[table]]
+name = "pair"
+key = ["verb", "kind"]
+
+[[table.column]]
+name = "note"
+type = "text"
+required = false
+
+[[table.column]]
+name = "verb"
+type = "text"
+required = true
+
+[[table.column]]
+name = "kind"
+type = "text"
+required = true
+"#;
+
+/// **Rows of a two-column key are held under both columns**: two rows
+/// sharing a verb land, each under the list of its two values in the key's
+/// order, and a third holding a pair taken answers 409; the pane draws the
+/// key's columns first, in the key's order.
+///
+/// Perturbation: spell a two-column key from its first column alone, and
+/// the second row sharing the verb answers 409.
+#[tokio::test]
+async fn rows_of_a_two_column_key_are_held_under_both() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let schema_id = s.mint_key("sc").await.unwrap();
+    let pairs = s.mint_key("sv").await.unwrap();
+    let first = s
+        .state_first(&o.bea, Target::Schema(&schema_id), schema::NEW)
+        .await
+        .unwrap();
+    let wrote = s
+        .new_schema(
+            session_of(s, &o.bea).await,
+            &o.bea,
+            &karl,
+            &schema_id,
+            "Pairs",
+            &pairs,
+            PAIRS,
+            VersionSource::File,
+            None,
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrote, SchemaWrote::Done(1));
+    stage(s, &o.bea, &karl, &pairs, Some(&v1)).await;
+    let at = format!("/agents/{}/prepare/schema/tables/pair/rows", o.karl);
+    for (verb, kind, want) in [
+        ("go", "object", StatusCode::SEE_OTHER),
+        ("go", "place", StatusCode::SEE_OTHER),
+        ("go", "object", StatusCode::CONFLICT),
+    ] {
+        let form = row_form(
+            &pairs,
+            "",
+            0,
+            &[("verb", verb), ("kind", kind), ("note", "")],
+        );
+        let (status, _, page) = plain(&o, "POST", &at, Some(form), &o.bea_session).await;
+        assert_eq!(status, want, "{verb} {kind}: {page}");
+    }
+    let held: Vec<String> = s
+        .state_rows(&karl, "pair")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert!(held.contains(&r#"["go","object"]"#.to_owned()), "{held:?}");
+    assert!(held.contains(&r#"["go","place"]"#.to_owned()), "{held:?}");
+    let (_, _, page) = plain(&o, "GET", &page_at(&o, &pairs, None), None, &o.bea_session).await;
+    let rows_pane = pane(&page);
+    let (verb, kind, note) = (
+        rows_pane.find("name=\"c_verb\"").expect("verb"),
+        rows_pane.find("name=\"c_kind\"").expect("kind"),
+        rows_pane.find("name=\"c_note\"").expect("note"),
+    );
+    assert!(verb < kind && kind < note, "{rows_pane}");
+}

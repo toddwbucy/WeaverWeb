@@ -406,7 +406,7 @@ pub async fn import(
         )
         .await;
     }
-    let file = match schema_file::parse(staged.version.text.as_bytes()) {
+    let file = match schema_file::parse_saved(staged.version.text.as_bytes()) {
         Ok(file) => file,
         Err(r) => return fault(anyhow::anyhow!("a staged version does not parse: {r}")),
     };
@@ -429,7 +429,7 @@ pub async fn import(
             .await;
         }
     };
-    let key = declared.key.clone();
+    let key = declared.key.to_string();
     let step_store = store.clone();
     let (step_person, step_session) = (session.person_id.clone(), session.session_id);
     let (step_table, judged_by) = (table.clone(), form.staged.clone());

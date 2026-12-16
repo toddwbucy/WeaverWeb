@@ -3,7 +3,7 @@
 use super::*;
 
 /// The passage as read, from its heading on.
-const COPY: &str = include_str!("schema-file-a0510f87.md");
+const COPY: &str = include_str!("schema-file-9fcf159f.md");
 
 /// The passage's text with its line breaks as spaces, so a phrase the copy
 /// wraps is found whole.
@@ -46,7 +46,7 @@ fn template_1_is_the_agents_as_read() {
     let file = parse(TEMPLATE_1.as_bytes()).unwrap();
     assert_eq!(file.tables.len(), 1);
     let entries = file.table("entries").unwrap();
-    assert_eq!(entries.key, "key");
+    assert_eq!(entries.key, TableKey::from("key"));
     assert_eq!(
         entries.column("value").unwrap().column_type,
         ColumnType::Json
@@ -105,7 +105,8 @@ fn the_reserved_names_are_the_agents_as_read() {
 }
 
 /// **The bounds are the copy's**: the file, the tables, the columns, the
-/// queries, the statement and admin's entry bound.
+/// queries, the appends, the statement, admin's entry bound and the
+/// election's rendering.
 #[test]
 fn the_bounds_are_the_agents_as_read() {
     let prose = prose();
@@ -116,6 +117,8 @@ fn the_bounds_are_the_agents_as_read() {
         format!("from 0 to {QUERIES_BOUND} queries a file"),
         format!("its text 1 to {SQL_BOUND} bytes"),
         format!("at most {ENTRY_BOUND} bytes spelled"),
+        format!("from 0 to {APPENDS_BOUND} appends a file"),
+        format!("at most `SCHEMA_ELECTION_BOUND`, {ELECTION_BOUND} bytes"),
     ] {
         assert!(prose.contains(&phrase), "{phrase}");
     }
@@ -285,9 +288,8 @@ fn the_lists_are_bounded() {
     assert_eq!((r.word, r.field.as_str()), (Word::BadValue, "query"));
 }
 
-/// **A table named `file` is refused** (reserved ahead of the copy read):
-/// the agent's C2 act names the file itself `file` in its refusal, so no
-/// table takes that name.
+/// **A table named `file` is refused**: the agent's refusal names the file
+/// itself `file`, so no table takes that name.
 ///
 /// Perturbation (measured 2026-12-14): take `file` off the reserved list, and
 /// the file parses.
@@ -298,4 +300,537 @@ fn a_table_named_file_is_refused() {
     let refused = parse(text.as_bytes()).unwrap_err();
     assert_eq!(refused.word, Word::BadValue);
     assert_eq!(refused.field, "table.0.name");
+}
+
+/// **A table named `turn` is refused**: the store keeps one row per turn
+/// under that name, and a query may read it.
+///
+/// Perturbation: take `turn` off the reserved list, and the file parses.
+#[test]
+fn a_table_named_turn_is_refused() {
+    let text = TEMPLATE_1.replace("name = \"entries\"", "name = \"turn\"");
+    let refused = parse(text.as_bytes()).unwrap_err();
+    assert_eq!(
+        (refused.word, refused.field.as_str()),
+        (Word::BadValue, "table.0.name")
+    );
+}
+
+/// A table `t` keyed by `key` (TOML), its columns `a` and `b` text and
+/// required, and `c` text and optional.
+fn two_keyed(key: &str) -> String {
+    format!(
+        "[[table]]\nname = \"t\"\nkey = {key}\n\
+         [[table.column]]\nname = \"a\"\ntype = \"text\"\nrequired = true\n\
+         [[table.column]]\nname = \"b\"\ntype = \"integer\"\nrequired = true\n\
+         [[table.column]]\nname = \"c\"\ntype = \"text\"\nrequired = false\n"
+    )
+}
+
+/// **A key of two columns** is a list of exactly two required columns of
+/// the table, each named once, kept in its order; any other list, a column
+/// twice or an optional column is refused, naming the key.
+///
+/// Perturbation: read a list of any length as a key, and the list of three
+/// parses.
+#[test]
+fn a_key_is_one_column_or_two() {
+    let file = parse(two_keyed("[\"b\", \"a\"]").as_bytes()).unwrap();
+    assert_eq!(
+        file.tables[0].key,
+        TableKey::Two(["b".to_owned(), "a".to_owned()])
+    );
+    assert_eq!(file.tables[0].key.to_string(), "b and a");
+    assert_eq!(
+        parse(two_keyed("\"a\"").as_bytes()).unwrap().tables[0].key,
+        TableKey::from("a")
+    );
+    for key in [
+        "[\"a\"]",
+        "[\"a\", \"b\", \"c\"]",
+        "[]",
+        "[\"a\", \"a\"]",
+        "[\"a\", \"c\"]",
+        "[\"a\", \"x\"]",
+        "[\"a\", 1]",
+        "1",
+    ] {
+        let r = refusal(&two_keyed(key));
+        assert_eq!(
+            (r.word, r.field.as_str()),
+            (Word::BadValue, "table.0.key"),
+            "{key}"
+        );
+    }
+}
+
+/// **`translate-returns`** is a boolean on a named query, `false` where
+/// absent, spelled kebab-case as every key of the file is: the snake-case
+/// spelling is no member, and any other value is refused.
+#[test]
+fn a_query_may_translate_its_returns() {
+    let query = |extra: &str| format!("[[query]]\nname = \"q\"\nsql = \"SELECT 1\"\n{extra}");
+    assert!(!parse(query("").as_bytes()).unwrap().queries[0].translate_returns);
+    assert!(
+        parse(query("translate-returns = true\n").as_bytes())
+            .unwrap()
+            .queries[0]
+            .translate_returns
+    );
+    let r = refusal(&query("translate-returns = \"yes\"\n"));
+    assert_eq!(
+        (r.word, r.field.as_str()),
+        (Word::BadValue, "query.0.translate-returns")
+    );
+    let r = refusal(&query("translate_returns = true\n"));
+    assert_eq!(
+        (r.word, r.field.as_str()),
+        (Word::UnknownField, "query.0.translate_returns")
+    );
+}
+
+/// The table `note`, keyed by the integer `id`, with the required text
+/// `origin` and `body`, and the optional text `seen`; then `extra`.
+fn noted(extra: &str) -> String {
+    format!(
+        "[[table]]\nname = \"note\"\nkey = \"id\"\n\
+         [[table.column]]\nname = \"id\"\ntype = \"integer\"\nrequired = true\n\
+         [[table.column]]\nname = \"origin\"\ntype = \"text\"\nrequired = true\n\
+         [[table.column]]\nname = \"body\"\ntype = \"text\"\nrequired = true\n\
+         [[table.column]]\nname = \"seen\"\ntype = \"text\"\nrequired = false\n\
+         [[table.column]]\nname = \"n\"\ntype = \"integer\"\nrequired = false\n\
+         {extra}"
+    )
+}
+
+/// An append of `note` with the bindings given as TOML.
+fn note_append(binding: &str) -> String {
+    noted(&format!(
+        "[[append]]\nname = \"keep\"\ntable = \"note\"\nbinding = [{binding}]\n"
+    ))
+}
+
+const GOOD_BINDING: &str =
+    "{ column = \"origin\", input = \"origin\" }, { column = \"body\", input = \"received\" }";
+
+/// **A named append is read whole**: its table, each binding in order, and
+/// an input bound to more than one column.
+#[test]
+fn an_append_is_read() {
+    let file = parse(
+        note_append(&format!(
+            "{GOOD_BINDING}, {{ column = \"seen\", input = \"received\" }}"
+        ))
+        .as_bytes(),
+    )
+    .unwrap();
+    let append = &file.appends[0];
+    assert_eq!(
+        (append.name.as_str(), append.table.as_str()),
+        ("keep", "note")
+    );
+    assert_eq!(
+        append.binding,
+        vec![
+            Binding {
+                column: "origin".to_owned(),
+                input: AppendInput::Origin
+            },
+            Binding {
+                column: "body".to_owned(),
+                input: AppendInput::Received
+            },
+            Binding {
+                column: "seen".to_owned(),
+                input: AppendInput::Received
+            },
+        ]
+    );
+    for input in AppendInput::ALL {
+        assert_eq!(AppendInput::parse(input.as_str()), Some(input));
+    }
+}
+
+/// **Each refusal of an append names its member**, as the copy names them:
+/// `append.<n>.table`, `append.<n>.binding` and
+/// `append.<n>.binding.<m>.column`.
+///
+/// Perturbations: drop any one rule, and its case parses.
+#[test]
+fn each_refusal_of_an_append_names_its_member() {
+    let a = |table: &str, binding: &str| {
+        format!("[[append]]\nname = \"keep\"\ntable = \"{table}\"\nbinding = [{binding}]\n")
+    };
+    let cases: Vec<(String, Word, &str)> = vec![
+        // The table: undeclared, one of the nine, keyed other than by one
+        // integer column.
+        (
+            noted(&a("nothing", GOOD_BINDING)),
+            Word::BadValue,
+            "append.0.table",
+        ),
+        (
+            format!(
+                "{}{}",
+                fixed::shape("routes")
+                    .map(|s| write::write(&SchemaFile {
+                        about: None,
+                        tables: vec![s.table()],
+                        election: None,
+                        queries: vec![],
+                        appends: vec![],
+                    }))
+                    .unwrap(),
+                a("routes", "{ column = \"loop\", input = \"received\" }")
+            ),
+            Word::BadValue,
+            "append.0.table",
+        ),
+        (
+            noted(&a("note", GOOD_BINDING)).replace(
+                "name = \"id\"\ntype = \"integer\"",
+                "name = \"id\"\ntype = \"text\"",
+            ),
+            Word::BadValue,
+            "append.0.table",
+        ),
+        // A bound column: none of the table's, not text, bound twice.
+        (
+            note_append(&format!(
+                "{GOOD_BINDING}, {{ column = \"x\", input = \"noun\" }}"
+            )),
+            Word::BadValue,
+            "append.0.binding.2.column",
+        ),
+        (
+            note_append(&format!(
+                "{GOOD_BINDING}, {{ column = \"id\", input = \"turn\" }}"
+            )),
+            Word::BadValue,
+            "append.0.binding.2.column",
+        ),
+        (
+            note_append(&format!(
+                "{GOOD_BINDING}, {{ column = \"n\", input = \"turn\" }}"
+            )),
+            Word::BadValue,
+            "append.0.binding.2.column",
+        ),
+        (
+            note_append(&format!(
+                "{GOOD_BINDING}, {{ column = \"body\", input = \"time\" }}"
+            )),
+            Word::BadValue,
+            "append.0.binding.2.column",
+        ),
+        // origin: unbound, bound to another input, or not in the table.
+        (
+            note_append("{ column = \"body\", input = \"received\" }"),
+            Word::BadValue,
+            "append.0.binding",
+        ),
+        (
+            note_append(
+                "{ column = \"origin\", input = \"received\" }, { column = \"body\", input = \"received\" }",
+            ),
+            Word::BadValue,
+            "append.0.binding",
+        ),
+        // A required column left unbound.
+        (
+            note_append("{ column = \"origin\", input = \"origin\" }"),
+            Word::BadValue,
+            "append.0.binding",
+        ),
+        // An input outside the five.
+        (
+            note_append(&format!(
+                "{GOOD_BINDING}, {{ column = \"seen\", input = \"agent\" }}"
+            )),
+            Word::BadValue,
+            "append.0.binding.2.input",
+        ),
+        // A name a query takes.
+        (
+            note_append(GOOD_BINDING).replace(
+                "[[append]]",
+                "[[query]]\nname = \"keep\"\nsql = \"SELECT origin FROM note\"\n\n[[append]]",
+            ),
+            Word::BadValue,
+            "append.0.name",
+        ),
+        (
+            note_append("").replace("binding = []\n", ""),
+            Word::MissingField,
+            "append.0.binding",
+        ),
+    ];
+    for (text, word, field) in cases {
+        let r = refusal(&text);
+        assert_eq!((r.word, r.field.as_str()), (word, field), "{text}\n{r}");
+    }
+}
+
+/// **33 appends are refused**, naming the list; 32 stand.
+#[test]
+fn the_appends_are_bounded() {
+    let append = |n: usize| {
+        format!("[[append]]\nname = \"a{n}\"\ntable = \"note\"\nbinding = [{GOOD_BINDING}]\n")
+    };
+    let appends = |count: usize| noted(&(0..count).map(append).collect::<String>());
+    assert!(parse(appends(APPENDS_BOUND).as_bytes()).is_ok());
+    let r = refusal(&appends(APPENDS_BOUND + 1));
+    assert_eq!((r.word, r.field.as_str()), (Word::BadValue, "append"));
+}
+
+/// **The nine shapes are the copy's**: each row of the copy's table, its
+/// key and each column's name, type and flag (`?` optional), against
+/// [`fixed::NINE`], in the copy's order; the row naming three tables
+/// gives each the one shape.
+///
+/// Perturbation: change any column's type in `NINE`, and this fails.
+#[test]
+fn the_nine_shapes_are_the_agents_as_read() {
+    /// A table as the copy's row names it: name, key, and each column's
+    /// name, type and whether it is required.
+    type Read = (String, Vec<String>, Vec<(String, String, bool)>);
+    let start = COPY.find("| Table | Key | Columns |").unwrap();
+    let mut read: Vec<Read> = Vec::new();
+    for line in COPY[start..].lines().skip(2) {
+        if !line.starts_with('|') {
+            break;
+        }
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let names: Vec<String> = cells[1]
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect();
+        let key: Vec<String> = cells[2]
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect();
+        let columns: Vec<(String, String, bool)> = cells[3]
+            .split(", ")
+            .map(|c| {
+                let words: Vec<&str> = c.split_whitespace().collect();
+                (
+                    words[0].trim_matches('`').to_owned(),
+                    words[1].to_owned(),
+                    words.get(2) != Some(&"`?`"),
+                )
+            })
+            .collect();
+        for name in names {
+            read.push((name, key.clone(), columns.clone()));
+        }
+    }
+    let ours: Vec<Read> = fixed::NINE
+        .iter()
+        .map(|s| {
+            (
+                s.name.to_owned(),
+                s.key.iter().map(|k| (*k).to_owned()).collect(),
+                s.columns
+                    .iter()
+                    .map(|(n, t, r)| ((*n).to_owned(), t.as_str().to_owned(), *r))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(read, ours);
+}
+
+/// The file of the shapes given, written whole.
+fn shaped(names: &[&str]) -> String {
+    write::write(&SchemaFile {
+        about: None,
+        tables: names
+            .iter()
+            .map(|n| fixed::shape(n).unwrap().table())
+            .collect(),
+        election: None,
+        queries: vec![],
+        appends: vec![],
+    })
+}
+
+/// **The nine together parse, and so does `routes` alone**; the eight come
+/// together or not at all, a file lacking one naming the first missing;
+/// `declares_routes` says whether the lay will take the file.
+///
+/// Perturbation: drop the together rule, and seven of the eight parse.
+#[test]
+fn the_eight_come_together_and_routes_alone() {
+    let all: Vec<&str> = fixed::NINE.iter().map(|s| s.name).collect();
+    let file = parse(shaped(&all).as_bytes()).unwrap();
+    assert_eq!(file.tables.len(), 9);
+    assert!(file.declares_routes());
+    assert!(
+        parse(shaped(&["routes"]).as_bytes())
+            .unwrap()
+            .declares_routes()
+    );
+    assert!(!parse(TEMPLATE_1.as_bytes()).unwrap().declares_routes());
+    let r = refusal(&shaped(&["vocabulary", "gate_input", "routes", "tools"]));
+    assert_eq!((r.word, r.field.as_str()), (Word::BadValue, "table"));
+    assert!(r.why.contains("state_output"), "{r}");
+}
+
+/// **A fixed table in any other shape is refused**, naming the member that
+/// differs: a column of another type or flag, a column of none of the
+/// shape's, a column the shape names left out, or the key in another
+/// order. Columns may come in any order.
+///
+/// Perturbation: skip the shape check, and each case parses.
+#[test]
+fn a_fixed_table_keeps_its_shape() {
+    let routes = shaped(&["routes"]);
+    let moved = routes.replacen(
+        "[[table.column]]\nname = \"position\"\ntype = \"integer\"\nrequired = true\n",
+        "",
+        1,
+    ) + "\n[[table.column]]\nname = \"position\"\ntype = \"integer\"\nrequired = true\n";
+    assert!(parse(moved.as_bytes()).is_ok(), "{moved}");
+    let risky = shaped(&fixed::NINE[..8].iter().map(|s| s.name).collect::<Vec<_>>());
+    let cases: Vec<(String, &str)> = vec![
+        (
+            routes.replace(
+                "name = \"caller\"\ntype = \"integer\"",
+                "name = \"caller\"\ntype = \"text\"",
+            ),
+            "table.0.column.2.type",
+        ),
+        (
+            routes.replace(
+                "name = \"loop\"\ntype = \"text\"\nrequired = true",
+                "name = \"loop\"\ntype = \"text\"\nrequired = false",
+            ),
+            "table.0.column.3.required",
+        ),
+        (
+            routes.replace("name = \"approved_at\"", "name = \"approved_on\""),
+            "table.0.column.5.name",
+        ),
+        (
+            routes.replacen(
+                "\n[[table.column]]\nname = \"approved_at\"\ntype = \"text\"\nrequired = true\n",
+                "",
+                1,
+            ),
+            "table.0.column",
+        ),
+        (
+            risky.replace(
+                "key = [\"word\", \"risky_verb\"]",
+                "key = [\"risky_verb\", \"word\"]",
+            ),
+            "table.5.key",
+        ),
+    ];
+    for (text, field) in cases {
+        assert_ne!(text, routes);
+        let r = refusal(&text);
+        assert_eq!((r.word, r.field.as_str()), (Word::BadValue, field), "{r}");
+    }
+}
+
+/// **The election's rendering is bounded**: an election whose compact
+/// JSON passes 8192 bytes is refused, naming `election`; one within it
+/// stands. Each kind holds at most 32 paths of 256 characters, so one kind
+/// of 32 long paths passes the bound.
+///
+/// Perturbation: drop the bound, and the long election parses.
+#[test]
+fn the_elections_rendering_is_bounded() {
+    let election = |long: usize| {
+        let paths: Vec<String> = (0..32)
+            .map(|n| format!("\"p{n:02}{}\"", "a".repeat(long)))
+            .collect();
+        format!(
+            "[election]\nall-kinds = true\nkeys = [{{ kind = \"message.user\", paths = [{}] }}]\n",
+            paths.join(", ")
+        )
+    };
+    let within = parse(election(200).as_bytes()).unwrap();
+    assert!(election_rendering(within.election.as_ref().unwrap()).len() <= ELECTION_BOUND);
+    let past = parse(election(250).as_bytes());
+    let r = past.expect_err("32 paths of 253 characters render past the bound");
+    assert_eq!((r.word, r.field.as_str()), (Word::BadValue, "election"));
+}
+
+/// **Every new member writes back to the same parts**: a two-column key,
+/// a query translating its returns and an append.
+#[test]
+fn the_new_members_write_back() {
+    let text = format!(
+        "{}\n[[query]]\nname = \"q\"\nsql = \"SELECT origin FROM note\"\ntranslate-returns = true\n\n[[append]]\nname = \"keep\"\nabout = \"Keeps a note.\"\ntable = \"note\"\nbinding = [{GOOD_BINDING}]\n",
+        noted("")
+    ) + &two_keyed("[\"b\", \"a\"]");
+    let file = parse(text.as_bytes()).unwrap();
+    let written = write::write(&file);
+    assert_eq!(parse(written.as_bytes()).unwrap(), file, "{written}");
+    assert!(written.contains("key = [\"b\", \"a\"]"));
+    assert!(written.contains("translate-returns = true"));
+    let plain = write::write(&parse(TEMPLATE_1.as_bytes()).unwrap());
+    assert!(!plain.contains("translate"));
+}
+
+/// **Template 1's second version is the first and `routes`**: the same
+/// entries table, election and query, the routes table in its fixed shape,
+/// and so a file the lay takes.
+#[test]
+fn template_1_v2_adds_routes() {
+    let first = parse(TEMPLATE_1.as_bytes()).unwrap();
+    let second = parse(TEMPLATE_1_V2.as_bytes()).unwrap();
+    assert!(second.declares_routes());
+    assert_eq!(second.tables.len(), 2);
+    assert_eq!(second.tables[0], first.tables[0]);
+    assert_eq!(second.election, first.election);
+    assert_eq!(second.queries, first.queries);
+    let routes = second.table("routes").unwrap();
+    let bare = |t: &Table| {
+        let mut t = t.clone();
+        t.about = None;
+        for c in &mut t.columns {
+            c.about = None;
+        }
+        t
+    };
+    assert_eq!(bare(routes), fixed::shape("routes").unwrap().table());
+    assert!(routes.columns.iter().all(|c| c.about.is_some()));
+}
+
+/// **A saved version is read by the rules of its day**: a table named
+/// `turn`, one of the nine in another shape, some of the eight without the
+/// rest and an election past the rendering bound each load by
+/// [`parse_saved`], and each is refused by [`parse`], today's rules, which
+/// every new write and every lay meets. What today's grammar never took
+/// stays refused either way.
+///
+/// Perturbation: read a saved version by today's rules, and the first case
+/// fails to load.
+#[test]
+fn a_saved_version_is_read_by_the_rules_of_its_day() {
+    let long_paths: Vec<String> = (0..32)
+        .map(|n| format!("\"p{n:02}{}\"", "a".repeat(250)))
+        .collect();
+    let cases = [
+        TEMPLATE_1.replace("name = \"entries\"", "name = \"turn\""),
+        TEMPLATE_1.replace("name = \"entries\"", "name = \"settings\""),
+        format!(
+            "{}[election]\nall-kinds = true\nkeys = [{{ kind = \"message.user\", paths = [{}] }}]\n",
+            one_table(KEY_COLUMN),
+            long_paths.join(", ")
+        ),
+    ];
+    for text in &cases {
+        assert!(parse_saved(text.as_bytes()).is_ok(), "{text}");
+        assert!(parse(text.as_bytes()).is_err(), "{text}");
+    }
+    let event = TEMPLATE_1.replace("name = \"entries\"", "name = \"event\"");
+    assert!(parse_saved(event.as_bytes()).is_err());
 }

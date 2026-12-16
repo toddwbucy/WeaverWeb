@@ -7,6 +7,11 @@
 //! string, and a `json` column's any value of the write grammar. A person's
 //! edit on the page and a CSV import's row are judged here alike.
 //!
+//! **The key's spelling**: a one-column key's value in its compact
+//! spelling, and a two-column key's two values so spelled, as a JSON list
+//! in the key's order (`["go","object"]`), which no one-column key's
+//! spelling of a text value can equal.
+//!
 //! **The row's spelling is this crate's**: its present columns in the
 //! table's order, each value in the write grammar's compact spelling, and a
 //! column that is absent or `null` left out, since the two are the same
@@ -19,8 +24,8 @@ use serde_json::{Map, Value};
 use super::{ColumnType, Table};
 use crate::state_value::{self, Written};
 
-/// **A row judged**: its spelling, the key column's value in its compact
-/// spelling, and the spelling's digest.
+/// **A row judged**: its spelling, the key's spelling (above), and the
+/// spelling's digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowValue {
     key: String,
@@ -28,8 +33,7 @@ pub struct RowValue {
 }
 
 impl RowValue {
-    /// The key column's value, in its compact spelling: what the store
-    /// holds one live row per.
+    /// The key's spelling: what the store holds one live row per.
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -91,12 +95,12 @@ pub fn judge_object(table: &Table, object: &Map<String, Value>) -> Result<RowVal
         ));
     }
     let mut members: Vec<String> = Vec::new();
-    let mut key: Option<String> = None;
+    let mut key_values: Vec<(&str, String)> = Vec::new();
     for column in &table.columns {
         let name = column.name.as_str();
         let value = match object.get(name) {
             None | Some(Value::Null) => {
-                if column.required || name == table.key {
+                if column.required || table.key.holds(name) {
                     return Err(refused(Some(name), "is required and holds no value"));
                 }
                 continue;
@@ -123,17 +127,25 @@ pub fn judge_object(table: &Table, object: &Map<String, Value>) -> Result<RowVal
         let spelled =
             serde_json::to_string(value).map_err(|e| refused(Some(name), e.to_string()))?;
         let spelled = state_value::written(&spelled).map_err(|why| refused(Some(name), why))?;
-        if name == table.key {
-            key = Some(spelled.spelling().to_owned());
+        if table.key.holds(name) {
+            key_values.push((name, spelled.spelling().to_owned()));
         }
         members.push(format!("\"{name}\":{}", spelled.spelling()));
     }
     let row = state_value::written(&format!("{{{}}}", members.join(",")))
         .map_err(|why| refused(None, why))?;
-    Ok(RowValue {
-        key: key.expect("the key column is required, so it was spelled"),
-        row,
-    })
+    let value_of = |name: &str| -> String {
+        key_values
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.clone())
+            .expect("each key column is required, so it was spelled")
+    };
+    let key = match &table.key {
+        super::TableKey::One(name) => value_of(name),
+        super::TableKey::Two([a, b]) => format!("[{},{}]", value_of(a), value_of(b)),
+    };
+    Ok(RowValue { key, row })
 }
 
 #[cfg(test)]
@@ -204,5 +216,39 @@ required = false
             let r = judge_row(&table(), text).expect_err(text);
             assert_eq!(r.column.as_deref(), column, "{text}: {r}");
         }
+    }
+
+    /// **A two-column key is spelled as a list of its two values**, in the
+    /// key's order whatever the table's column order, each in its compact
+    /// spelling; either missing is refused, as a required column is.
+    ///
+    /// Perturbation: spell the key from its first column alone, and the
+    /// two rows sharing a verb share a key.
+    #[test]
+    fn a_two_column_key_is_spelled_as_a_list() {
+        let table = crate::schema_file::fixed::shape("gate_input")
+            .unwrap()
+            .table();
+        let row = |verb: &str, kind: &str| {
+            format!(
+                r#"{{"noun_kind":"{kind}","verb":"{verb}","action_kind":"query","receives":"turn","side_effects":[],"chains_to":[]}}"#
+            )
+        };
+        let a = judge_row(&table, &row("go", "object")).unwrap();
+        let b = judge_row(&table, &row("go", "place")).unwrap();
+        assert_eq!(a.key(), r#"["go","object"]"#);
+        assert_eq!(b.key(), r#"["go","place"]"#);
+        assert!(
+            a.spelling()
+                .starts_with(r#"{"verb":"go","noun_kind":"object","#),
+            "{}",
+            a.spelling()
+        );
+        let missing = judge_row(
+            &table,
+            r#"{"verb":"go","action_kind":"query","receives":"turn","side_effects":[],"chains_to":[]}"#,
+        )
+        .unwrap_err();
+        assert_eq!(missing.column.as_deref(), Some("noun_kind"));
     }
 }

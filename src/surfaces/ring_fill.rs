@@ -223,7 +223,7 @@ pub async fn staged_table(
     let Some(staged) = store.staged_schema(id).await? else {
         return Ok(None);
     };
-    let file = schema_file::parse(staged.version.text.as_bytes())
+    let file = schema_file::parse_saved(staged.version.text.as_bytes())
         .map_err(|r| anyhow::anyhow!("a staged version does not parse: {r}"))?;
     Ok(file
         .tables
@@ -249,7 +249,7 @@ pub async fn posted_table(
     let Some(version) = store.schema_version(version_id).await? else {
         return Ok(None);
     };
-    let file = schema_file::parse(version.text.as_bytes())
+    let file = schema_file::parse_saved(version.text.as_bytes())
         .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
     Ok(file.tables.get(place).filter(|t| t.name == table).cloned())
 }
@@ -276,7 +276,7 @@ pub async fn rows_list(
     let columns: Vec<String> = staged.as_ref().map_or_else(Vec::new, |(_, _, t)| {
         t.columns
             .iter()
-            .filter(|c| c.name != t.key)
+            .filter(|c| !t.key.holds(&c.name))
             .take(COLUMNS_LISTED)
             .map(|c| c.name.clone())
             .collect()
@@ -356,7 +356,7 @@ pub async fn kept_lines(store: &Store, agent: &str, id: &AgentId) -> anyhow::Res
     });
     let counts = store.state_row_counts(id).await?;
     let mut tables: Vec<String> = match store.staged_schema(id).await? {
-        Some(staged) => schema_file::parse(staged.version.text.as_bytes())
+        Some(staged) => schema_file::parse_saved(staged.version.text.as_bytes())
             .map(|f| f.tables.iter().map(|t| t.name.clone()).collect())
             .unwrap_or_default(),
         None => Vec::new(),

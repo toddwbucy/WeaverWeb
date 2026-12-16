@@ -305,7 +305,7 @@ pub fn lined_rows_from_csv(
         if let Some(first) = keys.get(row.key()) {
             return Err(refused(
                 line,
-                Some(&table.key),
+                Some(&table.key.to_string()),
                 format!("holds the key line {first} holds"),
             ));
         }

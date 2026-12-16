@@ -1,9 +1,9 @@
 //! conforms: web-a-schema-file-is-the-agents-grammar-as-read
 //!
 //! **The schema file** (Spec 6.4; WeaverAgent's `weaver-types-Spec`
-//! section 2.1, held beside this module as read, `schema-file-a0510f87.md`):
-//! `schema.toml`, the tables, the election and the named queries an agent's
-//! state stands under. Weaver Web writes the file, keeps every version of it,
+//! section 2.1, held beside this module as read, `schema-file-9fcf159f.md`):
+//! `schema.toml`, the tables, the election, the named queries and the named
+//! appends an agent's state stands under. Weaver Web writes the file, keeps every version of it,
 //! and hands its bytes over at the move; admin lays it and the state member
 //! stands it. **No canonical form**: the file is its bytes as written, and
 //! its digest is the SHA-256 of those bytes, so nothing here reformats it.
@@ -16,10 +16,11 @@
 //! `schema` feature.
 //!
 //! This crate links no crate of the agent (Spec 1). The passage is held as
-//! read, and a test fails where the reserved names, the bounds or template 1
-//! here and in the copy differ.
+//! read, and a test fails where the reserved names, the bounds, the nine
+//! tables' shapes or template 1 here and in the copy differ.
 
 pub mod csv;
+pub mod fixed;
 pub mod lines;
 #[cfg(feature = "schema")]
 pub mod prove;
@@ -30,16 +31,23 @@ use serde_json::{Map, Value};
 use toml::Value as Toml;
 
 /// **The WeaverAgent commit the schema file's grammar was read at.**
-pub const SCHEMA_FILE_READ_AT: &str = "a0510f877f8dea45f8c4f68e40b227642fcbb13e";
+pub const SCHEMA_FILE_READ_AT: &str = "9fcf159fabd457f208b49c36f75433b8eeb37c2a";
 
 /// The most bytes a schema file holds.
 pub const FILE_BOUND: usize = 65_536;
-/// The most tables a file declares, columns a table and queries a file.
+/// The most tables a file declares, columns a table, queries a file and
+/// appends a file.
 pub const TABLES_BOUND: usize = 32;
 pub const COLUMNS_BOUND: usize = 32;
 pub const QUERIES_BOUND: usize = 32;
+pub const APPENDS_BOUND: usize = 32;
 /// The most bytes one query's statement holds.
 pub const SQL_BOUND: usize = 8_192;
+/// **The most bytes the election's rendering holds**, the compact JSON the
+/// enter carries (`SCHEMA_ELECTION_BOUND`): the election rides every serving
+/// and `Seeding` enter under the agent's envelope, and a laid schema is
+/// never replaced, so the bound is judged before the file is laid.
+pub const ELECTION_BOUND: usize = 8_192;
 /// The most bytes a table's Install state entry holds, spelled: admin's
 /// bound, shown here and judged on the rows (Spec 6.4).
 pub const ENTRY_BOUND: usize = 61_440;
@@ -48,7 +56,7 @@ pub const ENTRY_BOUND: usize = 61_440;
 /// indexes, the table-valued functions a query may read, and the cutover
 /// engine's catalog (state-content/1 and /2). A name beginning `sqlite_` or
 /// `field_elected_` is refused besides.
-pub const RESERVED: [&str; 42] = [
+pub const RESERVED: [&str; 43] = [
     // The store's tables and indexes.
     "event",
     "field",
@@ -56,6 +64,7 @@ pub const RESERVED: [&str; 42] = [
     "part",
     "measurement",
     "series",
+    "turn",
     "event_run_turn",
     "event_kind_sequence",
     "part_event",
@@ -99,12 +108,12 @@ pub const RESERVED: [&str; 42] = [
     "governing_current",
 ];
 
-/// **The reserved names ahead of the copy read**: `file`, which
-/// WeaverAgent's C2 act reserves so that its `schema-refused: file` names the
-/// file alone, is not yet in the passage read at [`SCHEMA_FILE_READ_AT`]. It
-/// is refused now, and its test fails once the copy carries it, so it is
-/// taken off this list when the copy moves.
-pub const RESERVED_AHEAD_OF_THE_COPY: [&str; 1] = ["file"];
+/// **The reserved names ahead of the copy read**: a name the agent reserves
+/// before the passage read at [`SCHEMA_FILE_READ_AT`] carries it, refused
+/// here at once. Its test fails once the copy carries the name, so the name
+/// is taken off this list when the copy moves. None stands today: `file`,
+/// the last, is in the copy.
+pub const RESERVED_AHEAD_OF_THE_COPY: [&str; 0] = [];
 
 /// The prefixes no table name takes: the engine's, and the election's
 /// indexes.
@@ -132,6 +141,86 @@ name = "value"
 type = "json"
 required = true
 about = "The entry's value, in its compact spelling."
+
+[election]
+all-kinds = true
+keys = [
+  { kind = "message.user", paths = ["content"] },
+  { kind = "message.assistant", paths = ["content"] },
+]
+
+[[query]]
+name = "entry"
+about = "The value under one key."
+sql = "SELECT value FROM entries WHERE key = :key"
+parameters = [{ name = "key", type = "text" }]
+"#;
+
+/// **Template 1's second version**: template 1 and the `routes` table in
+/// its fixed shape, each column said, since every laid schema declares
+/// `routes` and the lay refuses a file without it. Made by migration
+/// `0077`, its text this byte for byte, which a test holds. Template 1's
+/// first version stays as the agent's Spec writes it, to be read and based
+/// on, and a new agent starts from this one.
+pub const TEMPLATE_1_V2: &str = r#"about = "Template 1: one entries table, a value under each key, and the routes every laid schema declares."
+
+[[table]]
+name = "entries"
+about = "One value under each key."
+key = "key"
+
+[[table.column]]
+name = "key"
+type = "text"
+required = true
+about = "The entry's name."
+
+[[table.column]]
+name = "value"
+type = "json"
+required = true
+about = "The entry's value, in its compact spelling."
+
+[[table]]
+name = "routes"
+about = "Which laid loop serves each caller. The rules are read in position order, and the first match wins."
+key = "position"
+
+[[table.column]]
+name = "position"
+type = "integer"
+required = true
+about = "The rule's place: unique, and read in ascending order."
+
+[[table.column]]
+name = "caller_kind"
+type = "text"
+required = true
+about = "uid or group."
+
+[[table.column]]
+name = "caller"
+type = "integer"
+required = true
+about = "The caller's uid, or the gid of a group it holds."
+
+[[table.column]]
+name = "loop"
+type = "text"
+required = true
+about = "The laid loop that serves the caller."
+
+[[table.column]]
+name = "approved_by"
+type = "text"
+required = true
+about = "The person who approved the rule, by their identity."
+
+[[table.column]]
+name = "approved_at"
+type = "text"
+required = true
+about = "When they approved it, UTC to the second."
 
 [election]
 all-kinds = true
@@ -259,11 +348,60 @@ pub struct Column {
     pub about: Option<String>,
 }
 
+/// **A table's key**: one column's name, or two in the order written
+/// (`key = ["verb", "noun_kind"]`). Each is a required column of the table,
+/// named once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableKey {
+    One(String),
+    Two([String; 2]),
+}
+
+impl TableKey {
+    /// The key's columns, in order.
+    pub fn columns(&self) -> &[String] {
+        match self {
+            TableKey::One(name) => std::slice::from_ref(name),
+            TableKey::Two(names) => names,
+        }
+    }
+
+    /// Whether `name` is one of the key's columns.
+    pub fn holds(&self, name: &str) -> bool {
+        self.columns().iter().any(|c| c == name)
+    }
+
+    /// The key's one column, where it has one.
+    pub fn one(&self) -> Option<&str> {
+        match self {
+            TableKey::One(name) => Some(name),
+            TableKey::Two(_) => None,
+        }
+    }
+}
+
+/// **The key as a sentence names it**: one column's name, or the two
+/// joined by "and" in the key's order.
+impl std::fmt::Display for TableKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TableKey::One(name) => f.write_str(name),
+            TableKey::Two([a, b]) => write!(f, "{a} and {b}"),
+        }
+    }
+}
+
+impl From<&str> for TableKey {
+    fn from(name: &str) -> TableKey {
+        TableKey::One(name.to_owned())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
     pub name: String,
     pub about: Option<String>,
-    pub key: String,
+    pub key: TableKey,
     pub columns: Vec<Column>,
 }
 
@@ -286,6 +424,65 @@ pub struct Query {
     pub about: Option<String>,
     pub sql: String,
     pub parameters: Vec<Parameter>,
+    /// **Whether the answer is put into STE before a lookup reads it**,
+    /// where a behaviour row runs the query as its action; `false` where
+    /// the file does not state it. The parse judges a boolean and nothing
+    /// more, and the file spells it `translate-returns`, its keys being
+    /// kebab-case.
+    pub translate_returns: bool,
+}
+
+/// **What an append binds to a column**: the action's received text, the
+/// matched noun, the turn's identity, the UTC time of the append, or the
+/// origin the harness computes. Each is a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendInput {
+    Received,
+    Noun,
+    Turn,
+    Time,
+    Origin,
+}
+
+impl AppendInput {
+    pub const ALL: [AppendInput; 5] = [
+        AppendInput::Received,
+        AppendInput::Noun,
+        AppendInput::Turn,
+        AppendInput::Time,
+        AppendInput::Origin,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AppendInput::Received => "received",
+            AppendInput::Noun => "noun",
+            AppendInput::Turn => "turn",
+            AppendInput::Time => "time",
+            AppendInput::Origin => "origin",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<AppendInput> {
+        AppendInput::ALL.into_iter().find(|i| i.as_str() == text)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub column: String,
+    pub input: AppendInput,
+}
+
+/// **A named append**: a declared table and the input each of its bound
+/// columns takes. No statement: the member builds the one `INSERT` from
+/// the bindings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Append {
+    pub name: String,
+    pub about: Option<String>,
+    pub table: String,
+    pub binding: Vec<Binding>,
 }
 
 /// **A schema file, judged**: its parts as written. The election is the
@@ -297,12 +494,19 @@ pub struct SchemaFile {
     pub tables: Vec<Table>,
     pub election: Option<crate::declaration::state_election::StateElection>,
     pub queries: Vec<Query>,
+    pub appends: Vec<Append>,
 }
 
 impl SchemaFile {
     /// The table of `name`, where the file declares one.
     pub fn table(&self, name: &str) -> Option<&Table> {
         self.tables.iter().find(|t| t.name == name)
+    }
+
+    /// **Whether the file declares `routes`**, which every laid schema
+    /// does: the parse reads a file without it, and the lay refuses it.
+    pub fn declares_routes(&self) -> bool {
+        self.table(fixed::ROUTES).is_some()
     }
 }
 
@@ -324,9 +528,40 @@ pub fn is_reserved(name: &str) -> bool {
     RESERVED.contains(&name) || RESERVED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-/// **The file judged**, or the first refusal, in the agent's order: the
-/// bound and the encoding, then the grammar, then each list in turn.
+/// **The rules a parse judges by.** Today's are the agent's as read, which
+/// every new write and every lay meets. A version saved before them is read
+/// by the rules of its day: the checks added at [`SCHEMA_FILE_READ_AT`] that
+/// refuse what an older rule took (the name `turn`, the nine tables' fixed
+/// shapes, the eight together, the election's rendering bound) are left
+/// out, so a saved version still loads, shows, and can be based on or
+/// discarded, and what today's rules refuse meets them, with its sentence,
+/// at any new save or lay made from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    Today,
+    OfItsDay,
+}
+
+/// **The file judged by today's rules**, or the first refusal, in the
+/// agent's order: the bound and the encoding, then the grammar, then each
+/// list in turn. Every new write and every lay is judged here.
 pub fn parse(source: &[u8]) -> Result<SchemaFile, Refused> {
+    parse_by(source, Rules::Today)
+}
+
+/// **A saved version read by the rules of its day** ([`Rules`]): for every
+/// reader of a version already stored, never for a write.
+pub fn parse_saved(source: &[u8]) -> Result<SchemaFile, Refused> {
+    parse_by(source, Rules::OfItsDay)
+}
+
+/// Whether `name` was reserved after a file could have been saved with it:
+/// `turn`, which the store took on 2026-12-16.
+fn reserved_since_saved(name: &str) -> bool {
+    name == "turn"
+}
+
+fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
     if source.len() > FILE_BOUND {
         return Err(refused(
             Word::Malformed,
@@ -338,7 +573,7 @@ pub fn parse(source: &[u8]) -> Result<SchemaFile, Refused> {
         .map_err(|_| refused(Word::Malformed, "", "a schema file is UTF-8"))?;
     let top: toml::Table = toml::from_str(text)
         .map_err(|e| refused(Word::Malformed, "", format!("not TOML: {}", e.message())))?;
-    only(&top, "", &["about", "table", "election", "query"])?;
+    only(&top, "", &["about", "table", "election", "query", "append"])?;
     let about = about_of(&top, "about")?;
 
     let mut tables: Vec<Table> = Vec::new();
@@ -352,7 +587,7 @@ pub fn parse(source: &[u8]) -> Result<SchemaFile, Refused> {
     }
     for (n, value) in table_list.iter().enumerate() {
         let at = format!("table.{n}");
-        let table = table_of(value, &at)?;
+        let table = table_of(value, &at, rules)?;
         if tables.iter().any(|t| t.name == table.name) {
             return Err(refused(
                 Word::BadValue,
@@ -360,12 +595,18 @@ pub fn parse(source: &[u8]) -> Result<SchemaFile, Refused> {
                 "names a table an earlier one names",
             ));
         }
+        if rules == Rules::Today {
+            fixed::judge(&table, &at)?;
+        }
         tables.push(table);
+    }
+    if rules == Rules::Today {
+        fixed::judge_together(&tables)?;
     }
 
     let election = match top.get("election") {
         None => None,
-        Some(value) => Some(election_of(value)?),
+        Some(value) => Some(election_of(value, rules)?),
     };
 
     let mut queries: Vec<Query> = Vec::new();
@@ -390,11 +631,36 @@ pub fn parse(source: &[u8]) -> Result<SchemaFile, Refused> {
         queries.push(query);
     }
 
+    let mut appends: Vec<Append> = Vec::new();
+    let append_list = list(&top, "append")?;
+    if append_list.len() > APPENDS_BOUND {
+        return Err(refused(
+            Word::BadValue,
+            "append",
+            format!("a schema file declares at most {APPENDS_BOUND} appends"),
+        ));
+    }
+    for (n, value) in append_list.iter().enumerate() {
+        let at = format!("append.{n}");
+        let append = append_of(value, &at, &tables)?;
+        if queries.iter().any(|q| q.name == append.name)
+            || appends.iter().any(|a| a.name == append.name)
+        {
+            return Err(refused(
+                Word::BadValue,
+                format!("{at}.name"),
+                "names a query or an append an earlier one names: a behaviour row's action names either",
+            ));
+        }
+        appends.push(append);
+    }
+
     Ok(SchemaFile {
         about,
         tables,
         election,
         queries,
+        appends,
     })
 }
 
@@ -464,11 +730,11 @@ fn name_of(table: &toml::Table, at: &str) -> Result<String, Refused> {
     Ok(name)
 }
 
-fn table_of(value: &Toml, at: &str) -> Result<Table, Refused> {
+fn table_of(value: &Toml, at: &str, rules: Rules) -> Result<Table, Refused> {
     let t = table_at(value, at)?;
     only(t, at, &["name", "about", "key", "column"])?;
     let name = name_of(t, at)?;
-    if is_reserved(&name) {
+    if is_reserved(&name) && !(rules == Rules::OfItsDay && reserved_since_saved(&name)) {
         return Err(refused(
             Word::BadValue,
             join(at, "name"),
@@ -476,14 +742,25 @@ fn table_of(value: &Toml, at: &str) -> Result<Table, Refused> {
         ));
     }
     let about = about_of(t, &join(at, "about"))?;
+    let key_at = join(at, "key");
     let key = match t.get("key") {
-        None => return Err(refused(Word::MissingField, join(at, "key"), "is required")),
-        Some(Toml::String(s)) => s.clone(),
+        None => return Err(refused(Word::MissingField, key_at, "is required")),
+        Some(Toml::String(s)) => TableKey::One(s.clone()),
+        Some(Toml::Array(items)) => match items.as_slice() {
+            [Toml::String(a), Toml::String(b)] => TableKey::Two([a.clone(), b.clone()]),
+            _ => {
+                return Err(refused(
+                    Word::BadValue,
+                    key_at,
+                    "names one column, or is a list of exactly two column names",
+                ));
+            }
+        },
         Some(_) => {
             return Err(refused(
                 Word::BadValue,
-                join(at, "key"),
-                "names one column: a composite key is not in the grammar",
+                key_at,
+                "names one column, or is a list of exactly two column names",
             ));
         }
     };
@@ -561,14 +838,23 @@ fn table_of(value: &Toml, at: &str) -> Result<Table, Refused> {
             about,
         });
     }
-    match columns.iter().find(|c| c.name == key) {
-        Some(c) if c.required => {}
-        _ => {
+    for (i, name) in key.columns().iter().enumerate() {
+        if key.columns()[..i].contains(name) {
             return Err(refused(
                 Word::BadValue,
                 join(at, "key"),
-                "names a column of the table whose required is true",
+                "names a column once",
             ));
+        }
+        match columns.iter().find(|c| &c.name == name) {
+            Some(c) if c.required => {}
+            _ => {
+                return Err(refused(
+                    Word::BadValue,
+                    join(at, "key"),
+                    "names columns of the table whose required is true",
+                ));
+            }
         }
     }
     Ok(Table {
@@ -581,7 +867,11 @@ fn table_of(value: &Toml, at: &str) -> Result<Table, Refused> {
 
 fn query_of(value: &Toml, at: &str) -> Result<Query, Refused> {
     let q = table_at(value, at)?;
-    only(q, at, &["name", "about", "sql", "parameters"])?;
+    only(
+        q,
+        at,
+        &["name", "about", "sql", "parameters", "translate-returns"],
+    )?;
     let name = name_of(q, at)?;
     let about = about_of(q, &join(at, "about"))?;
     let sql = required_string(q, at, "sql")?;
@@ -639,18 +929,165 @@ fn query_of(value: &Toml, at: &str) -> Result<Query, Refused> {
             parameter_type,
         });
     }
+    let translate_returns = match q.get("translate-returns") {
+        None => false,
+        Some(Toml::Boolean(b)) => *b,
+        Some(_) => {
+            return Err(refused(
+                Word::BadValue,
+                join(at, "translate-returns"),
+                "is true or false",
+            ));
+        }
+    };
     Ok(Query {
         name,
         about,
         sql,
         parameters,
+        translate_returns,
+    })
+}
+
+/// **A named append**, judged against the file's tables: the table
+/// declared and none of the nine; each bound column a `text` column of the
+/// table, bound once; the table's required `text` `origin` bound to
+/// `origin`; every other required column but the key bound; and the key
+/// one `integer` column, which no append binds since the store assigns it.
+fn append_of(value: &Toml, at: &str, tables: &[Table]) -> Result<Append, Refused> {
+    let a = table_at(value, at)?;
+    only(a, at, &["name", "about", "table", "binding"])?;
+    let name = name_of(a, at)?;
+    let about = about_of(a, &join(at, "about"))?;
+    let table_name = required_string(a, at, "table")?;
+    let table_at_ = join(at, "table");
+    let binding_at = join(at, "binding");
+    let binding_list = match a.get("binding") {
+        None => return Err(refused(Word::MissingField, binding_at, "is required")),
+        Some(Toml::Array(items)) => items,
+        Some(_) => return Err(refused(Word::BadValue, binding_at, "is a list")),
+    };
+    let mut binding: Vec<Binding> = Vec::new();
+    for (m, value) in binding_list.iter().enumerate() {
+        let at = format!("{binding_at}.{m}");
+        let b = table_at(value, &at)?;
+        only(b, &at, &["column", "input"])?;
+        let column = required_string(b, &at, "column")?;
+        let input = match b.get("input") {
+            None => {
+                return Err(refused(
+                    Word::MissingField,
+                    join(&at, "input"),
+                    "is required",
+                ));
+            }
+            Some(Toml::String(s)) => AppendInput::parse(s),
+            Some(_) => None,
+        }
+        .ok_or_else(|| {
+            refused(
+                Word::BadValue,
+                join(&at, "input"),
+                "is received, noun, turn, time or origin",
+            )
+        })?;
+        binding.push(Binding { column, input });
+    }
+    let Some(table) = tables.iter().find(|t| t.name == table_name) else {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            "names a table the file declares",
+        ));
+    };
+    if fixed::shape(&table.name).is_some() {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            "names none of the nine tables: a running agent never changes its own vocabulary, rules, tools, settings or routes",
+        ));
+    }
+    for (m, b) in binding.iter().enumerate() {
+        let column_at = format!("{binding_at}.{m}.column");
+        match table.column(&b.column) {
+            None => {
+                return Err(refused(
+                    Word::BadValue,
+                    column_at,
+                    format!("names a column of the table {}", table.name),
+                ));
+            }
+            Some(c) if c.column_type != ColumnType::Text => {
+                return Err(refused(
+                    Word::BadValue,
+                    column_at,
+                    "names a text column: each input is a string",
+                ));
+            }
+            Some(_) => {}
+        }
+        if binding[..m].iter().any(|x| x.column == b.column) {
+            return Err(refused(
+                Word::BadValue,
+                column_at,
+                "names a column an earlier binding of the append binds",
+            ));
+        }
+    }
+    let origin_bound = binding
+        .iter()
+        .any(|b| b.column == "origin" && b.input == AppendInput::Origin);
+    match table.column("origin") {
+        Some(c) if c.required && c.column_type == ColumnType::Text && origin_bound => {}
+        _ => {
+            return Err(refused(
+                Word::BadValue,
+                binding_at,
+                "binds the table's required text column origin to the input origin",
+            ));
+        }
+    }
+    if let Some(c) = table.columns.iter().find(|c| {
+        c.required && !table.key.holds(&c.name) && !binding.iter().any(|b| b.column == c.name)
+    }) {
+        return Err(refused(
+            Word::BadValue,
+            binding_at,
+            format!(
+                "binds every required column but the key, and leaves {} without a value",
+                c.name
+            ),
+        ));
+    }
+    // A binding of the key is refused above, at its column: the key is an
+    // integer and every bound column is text (WeaverAgent's B1).
+    let keyed_by_the_store = table
+        .key
+        .one()
+        .and_then(|k| table.column(k))
+        .is_some_and(|c| c.column_type == ColumnType::Integer);
+    if !keyed_by_the_store {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            "names a table keyed by one integer column, since the store assigns it",
+        ));
+    }
+    Ok(Append {
+        name,
+        about,
+        table: table_name,
+        binding,
     })
 }
 
 /// **`[election]`**, `[state-election]`'s grammar unchanged: judged by the
 /// declaration screen's parse, its members' kebab-case read as that parse's
 /// names and its refusals named as this file names them.
-fn election_of(value: &Toml) -> Result<crate::declaration::state_election::StateElection, Refused> {
+fn election_of(
+    value: &Toml,
+    rules: Rules,
+) -> Result<crate::declaration::state_election::StateElection, Refused> {
     let t = table_at(value, "election")?;
     only(t, "election", &["all-kinds", "keys"])?;
     let mut map = Map::new();
@@ -659,7 +1096,7 @@ fn election_of(value: &Toml) -> Result<crate::declaration::state_election::State
             .map_err(|e| refused(Word::BadValue, join("election", key), e.to_string()))?;
         map.insert(key.replace('-', "_"), json);
     }
-    crate::declaration::state_election::parse(&Value::Object(map)).map_err(|r| {
+    let election = crate::declaration::state_election::parse(&Value::Object(map)).map_err(|r| {
         let field = r
             .field
             .replacen(crate::declaration::state_election::FIELD, "election", 1)
@@ -672,7 +1109,30 @@ fn election_of(value: &Toml) -> Result<crate::declaration::state_election::State
             _ => Word::BadValue,
         };
         refused(word, field, r.why)
-    })
+    })?;
+    let rendered = election_rendering(&election).len();
+    if rules == Rules::Today && rendered > ELECTION_BOUND {
+        return Err(refused(
+            Word::BadValue,
+            "election",
+            format!(
+                "renders at most {ELECTION_BOUND} bytes of the compact JSON the agent's enter carries, and this one renders {rendered}"
+            ),
+        ));
+    }
+    Ok(election)
+}
+
+/// **The election's rendering**: the compact JSON the agent's enter
+/// carries, `{"all_kinds":..,"keys":[{"kind":..,"paths":[..]}]}`, the
+/// record's spelling of the floor's type.
+pub fn election_rendering(election: &crate::declaration::state_election::StateElection) -> String {
+    let keys: Vec<Value> = election
+        .keys
+        .iter()
+        .map(|k| serde_json::json!({ "kind": k.kind, "paths": k.paths }))
+        .collect();
+    serde_json::json!({ "all_kinds": election.all_kinds, "keys": keys }).to_string()
 }
 
 #[cfg(test)]

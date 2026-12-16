@@ -1,11 +1,12 @@
 //! conforms: web-a-held-turns-panel-draws-each-button-only-where-every-condition-holds
 //!
 //! **A held turn's panel, in the agent's chat** (Spec 6.3, s107c): above the
-//! composer, while a hold stands in the server's view. It holds the English
-//! with each risky word marked, its STE beside it where the record carries
-//! one with each expected verb the STE lacks listed under it (the operator's
-//! approval of 2026-12-16), the deadline as text, and Release and Refuse as
-//! two plain forms. **Each button is drawn only where every condition
+//! composer, while a hold stands in the server's view. It says what held
+//! the turn, a loop's tripwire or its hold step (WeaverAgent #814); it holds
+//! the English with each risky word marked where the record carries it, its
+//! STE beside it where the record carries one with each expected verb the
+//! STE lacks listed under it (the operator's approval of 2026-12-16), the
+//! deadline as text, and Release and Refuse as two plain forms. **Each button is drawn only where every condition
 //! holds**, otherwise disabled with why: admin-con connected, the
 //! connection's ceiling naming the button's line, the person's grant on the
 //! agent carrying it, and admin-con having stated `hold`. The fourth, a hold
@@ -17,7 +18,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 
 use crate::link::admin_service::HeldAnswer;
-use crate::link::hold::{self, Hold, Stretch};
+use crate::link::hold::{self, HeldBy, Hold, Stretch};
 use crate::link::listener::Listener;
 use crate::link::register::Agent;
 
@@ -34,8 +35,10 @@ pub(crate) struct HeldPanel {
     pub(crate) agent_id: String,
     pub(crate) run: String,
     pub(crate) turn: String,
-    /// The English, each risky word marked.
-    pub(crate) english: Vec<Stretch>,
+    /// What held the turn, said in one sentence.
+    pub(crate) by: &'static str,
+    /// The English, each risky word marked, where the record carries it.
+    pub(crate) english: Option<Vec<Stretch>>,
     /// The STE, where the record carries it.
     pub(crate) ste: Option<String>,
     /// **Each expected verb the STE lacks**, under it, one line per risky
@@ -124,6 +127,19 @@ fn lacks(ste: &str, hold: &Hold) -> Vec<String> {
         .collect()
 }
 
+/// **What held the turn**, as the panel says it.
+fn by_said(by: HeldBy) -> &'static str {
+    match by {
+        HeldBy::Tripwire => {
+            "The agent's tripwire held this turn: its English holds a risky word that its STE came out without."
+        }
+        HeldBy::Hold => {
+            "A hold step of the agent's loop held this turn: it holds every turn of its source until a person answers, and its record carries none of the turn's text."
+        }
+        HeldBy::Unknown => "The agent's loop held this turn.",
+    }
+}
+
 /// **The panel for the agent's hold**, where one stands in the server's
 /// view, for a person whose grants on it are `granted`, at `now`.
 pub(crate) fn panel_of(
@@ -142,7 +158,11 @@ pub(crate) fn panel_of(
     });
     Some(HeldPanel {
         agent_id: row.agent_id.as_str().to_owned(),
-        english: hold::marked(&hold.english, &hold.risky),
+        by: by_said(hold.by),
+        english: hold
+            .english
+            .as_deref()
+            .map(|e| hold::marked(e, &hold.risky)),
         lacks: hold
             .ste
             .as_deref()

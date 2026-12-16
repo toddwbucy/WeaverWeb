@@ -2,10 +2,10 @@
 //!
 //! **A held turn as the server holds it** (Spec 6.3, 7.10; the operator
 //! contract's section 8.17 and `weaver-trace-Spec` section 3, as WeaverAgent's
-//! #810 merged them, main `de3574af`).
+//! #810 merged them, main `de3574af`, and #814 moved them, main `3963101e`).
 //!
-//! The agent's tripwire holds a turn at its gate's input and writes a
-//! `turn.path` record whose `state` is `held` before the hold takes effect.
+//! A loop's `tripwire` or `hold` ask holds a turn and writes a `turn.path`
+//! record whose `state` is `held` before the hold takes effect.
 //! The server reads it from the trace the listener already reads, live or
 //! replayed, and keeps one hold per agent in memory, never in the store: the
 //! agent runs one turn at a time. A restart rebuilds it from the backfill.
@@ -17,10 +17,12 @@
 //! answers unloaded. The last two are the listener's ([`Holds::not_held`],
 //! [`Holds::unloaded`]).
 //!
-//! **`ste` and `risky` are read as optional**, on the Planner's word of
-//! 2026-12-16: a hold a loop takes as a step may carry neither, and the
-//! panel then shows the English alone. The merged text requires both, so
-//! reading them as optional only accepts more.
+//! **`by`, `english`, `ste` and `risky` are read as optional** (the
+//! Planner's word of 2026-12-16 and WeaverAgent #814): a `hold` ask's record
+//! carries no text and no risky row, a `tripwire`'s carries its English and
+//! its STE where it read one, and a record written before #814 names no `by`
+//! and is a tripwire's. A `by` this server does not know is a hold all the
+//! same, so a person can still answer it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -48,6 +50,18 @@ pub struct Risky {
     pub verb: String,
 }
 
+/// **What held the turn**, the record's `by`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldBy {
+    /// A loop's `tripwire` ask that fired, or a record naming no `by`,
+    /// which only a tripwire wrote before WeaverAgent #814.
+    Tripwire,
+    /// A loop's `hold` ask, which holds every turn of its source.
+    Hold,
+    /// A `by` this server does not know.
+    Unknown,
+}
+
 /// **One held turn in the server's view**, as its `held` record names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hold {
@@ -55,8 +69,11 @@ pub struct Hold {
     /// answer names.
     pub run: String,
     pub turn: String,
-    /// The gate's English, cut at [`TEXT_BOUND`].
-    pub english: String,
+    /// What held it.
+    pub by: HeldBy,
+    /// The English the tripwire read, where the record carries it, cut at
+    /// [`TEXT_BOUND`].
+    pub english: Option<String>,
     /// Its STE, where the record carries it.
     pub ste: Option<String>,
     /// The rows that fired, where the record carries them.
@@ -195,9 +212,15 @@ fn held(
     let Some(payload) = payload else {
         return Err("a held record without its payload".to_owned());
     };
-    let Some(english) = payload.get("english").and_then(|e| e.as_str()) else {
-        return Err("a held record without its English".to_owned());
+    let by = match payload.get("by").and_then(|b| b.as_str()) {
+        None | Some("tripwire") => HeldBy::Tripwire,
+        Some("hold") => HeldBy::Hold,
+        Some(_) => HeldBy::Unknown,
     };
+    let english = payload
+        .get("english")
+        .and_then(|e| e.as_str())
+        .map(|e| cut(e, TEXT_BOUND));
     let Some(deadline_wall_ms) = payload.get("deadline_wall_ms").and_then(|d| d.as_u64()) else {
         return Err("a held record without its deadline_wall_ms".to_owned());
     };
@@ -224,7 +247,8 @@ fn held(
     Ok(Seen::Held(Hold {
         run: run.to_owned(),
         turn: turn.to_owned(),
-        english: cut(english, TEXT_BOUND),
+        by,
+        english,
         ste,
         risky,
         deadline_wall_ms,

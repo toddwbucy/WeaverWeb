@@ -747,7 +747,7 @@ async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
     wait_hold(&lab, &ada.id, true).await;
     let hold = lab.listener.hold(&ada.id).unwrap();
     assert_eq!((hold.run.as_str(), hold.turn.as_str()), (RUN, TURN));
-    assert_eq!(hold.english, "wipe the logs");
+    assert_eq!(hold.english.as_deref(), Some("wipe the logs"));
 
     let mut other = turn_path(
         210,

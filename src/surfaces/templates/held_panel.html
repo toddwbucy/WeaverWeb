@@ -8,12 +8,15 @@
 {%- if let Some(p) = held %}
 <section class="held-panel" aria-labelledby="held-title">
   <h3 id="held-title">Turn held, waiting for an answer</h3>
-  <p class="note read">The agent's tripwire held this turn at its gate: its English holds a risky word that its STE came out without. Nothing runs until a person releases or refuses it, or the hold's time ends and the agent refuses it.</p>
+  <p class="note read">{{ p.by }} Nothing runs until a person releases or refuses it, or the hold's time ends and the agent refuses it.</p>
+  {%- if p.english.is_some() || p.ste.is_some() %}
   <div class="held-texts">
+    {%- if let Some(english) = p.english %}
     <div class="held-text">
       <p class="crumb">The English</p>
-      <p class="held-english">{% for s in p.english %}{% if s.marked %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</p>
+      <p class="held-english">{% for s in english %}{% if s.marked %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</p>
     </div>
+    {%- endif %}
     {%- if let Some(ste) = p.ste %}
     <div class="held-text">
       <p class="crumb">Its STE</p>
@@ -24,6 +27,7 @@
     </div>
     {%- endif %}
   </div>
+  {%- endif %}
   <p class="held-until"><span class="held-deadline" data-deadline-ms="{{ p.deadline_ms }}">{{ p.until }}</span><span class="held-left"></span>{% if p.lapsed %}. The hold has lapsed by the agent's clock; the buttons stay until it clears, since asking still finds it or not.{% endif %}</p>
   {%- if let Some(a) = p.asking %}
   <p class="note read" role="status">{{ a }}</p>

@@ -258,13 +258,18 @@ button, input, select, textarea { font: inherit; color: var(--fg); }
 .unavailable::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--hold); flex: none; }
 .unavailable a { color: var(--fg); }
 /* A held turn's panel in the agent's chat (Spec 6.3, s107c): above the composer, the English and its STE side by
-   side where the column has room, each risky word marked in the English, the deadline, and the two answers. */
+   side where the column has room, each risky word marked in the English, the verbs the STE lacks, the deadline
+   with its countdown, and the two answers. */
 .held-panel { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--hold-soft); border: 1px solid var(--hold); border-radius: var(--r-panel); }
 .held-panel h3 { margin: 0 0 var(--space-1); }
 .held-texts { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .held-text { flex: 1 1 12rem; min-width: 0; }
 .held-english, .held-ste { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .held-english mark { color: var(--hold-word); background: transparent; font-weight: 700; text-decoration: underline; }
+.held-lacks { margin: var(--space-1) 0 0; color: var(--dim); }
+.held-until { margin: var(--space-2) 0; }
+.held-deadline { font-family: var(--font-mono); font-size: 15px; }
+.held-left { color: var(--dim); }
 .held-answers { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .held-answers form { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; margin: 0; }
 

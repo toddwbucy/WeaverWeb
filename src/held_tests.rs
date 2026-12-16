@@ -54,6 +54,7 @@ fn turn_path(offset: u64, run: &str, payload: serde_json::Value) -> FromClient {
 fn held(ste: bool) -> serde_json::Value {
     let mut payload = json!({
         "state": "held",
+        "by": "tripwire",
         "risky": [{"word": "wipe", "risky_verb": "remove"}],
         "english": "Please wipe the <b>logs</b>",
         "ste": "Clean the logs",
@@ -213,13 +214,17 @@ async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
     assert!(!after.contains("turn held"));
 }
 
-/// **A hold with no STE shows the English alone** (the Planner's word of
-/// 2026-12-16): no STE, no marks and no expected verbs.
+/// **A hold shows what its record carries** (the Planner's word of
+/// 2026-12-16; WeaverAgent #814): a tripwire's hold with no STE shows the
+/// English alone, no marks and no expected verbs; a loop's hold step,
+/// carrying no text, says the step held the turn and shows no texts, its
+/// buttons drawn as any hold's.
 ///
-/// Perturbation (measured 2026-12-16): require the STE in `hold::read`,
-/// and no panel is drawn.
+/// Perturbations (each measured 2026-12-16): require the STE in
+/// `hold::read`, and the hold never stands; require the English, and the
+/// hold step's record sets no hold.
 #[tokio::test]
-async fn a_hold_without_its_ste_shows_the_english_alone() {
+async fn a_hold_shows_what_its_record_carries() {
     let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
         return;
     };
@@ -234,6 +239,50 @@ async fn a_hold_without_its_ste_shows_the_english_alone() {
     assert!(!column.contains("<mark>"));
     assert!(!column.contains("Its STE"));
     assert!(!column.contains("not in the STE"));
+    assert!(decoded(column).contains("The agent's tripwire held this turn"));
+
+    o.admin_con
+        .send(turn_path(
+            210,
+            RUN,
+            json!({"state": "refused", "cause": "hold_ms"}),
+        ))
+        .await;
+    let id: AgentId = o.karl.parse().unwrap();
+    let until = tokio::time::Instant::now() + SOON;
+    while o.rig.listener.hold(&id).is_some() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the hold never cleared"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    hold_sent(
+        &mut o,
+        220,
+        json!({
+            "state": "held",
+            "by": "hold",
+            "risky": [],
+            "hold_ms": 300000,
+            "deadline_ns": 1,
+            "deadline_wall_ms": 4_102_444_800_000_u64
+        }),
+    )
+    .await;
+    let page = chat(&o, &o.bea_session).await;
+    let column = chat_of(&page);
+    let said = decoded(column);
+    assert!(said.contains("Turn held, waiting for an answer"), "{said}");
+    assert!(
+        said.contains("A hold step of the agent's loop held this turn"),
+        "{said}"
+    );
+    assert!(!column.contains("held-texts"));
+    assert!(!column.contains("The English"));
+    for text in ["Release", "Refuse"] {
+        assert!(!button(column, text).contains("disabled"), "{text}");
+    }
 }
 
 /// **Each button is disabled with why where a condition fails** (Spec

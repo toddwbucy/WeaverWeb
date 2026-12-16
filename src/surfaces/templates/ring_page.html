@@ -8,7 +8,17 @@
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="left"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="left" aria-label="Move {{ side.name }} left"{% if !side.can_left %} disabled{% endif %}>&larr;</button></form>
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="right"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="right" aria-label="Move {{ side.name }} right"{% if !side.can_right %} disabled{% endif %}>&rarr;</button></form>
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="fold"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Fold {{ side.name }}">Fold</button></form>
+    {%- if side.drawer %}
+    <button type="button" class="verb col-shut" popovertarget="{{ side.element }}" popovertargetaction="hide" aria-label="Close {{ side.name }}">Close</button>
+    {%- endif %}
   </div>
+{% endmacro %}
+{#- **A side column's door below the full width** (Spec 6.3, act 3c): its
+    rail's button, opening the column as a drawer over the drawing through
+    the browser's popover, which Escape, its Close and a press outside it
+    close; no script, and nothing kept. -#}
+{% macro col_door(side) %}
+  <button type="button" class="verb col-door" popovertarget="{{ side.element }}" aria-label="Open {{ side.name }}">Open {{ side.name }}</button>
 {% endmacro %}
 {#- **A side column's gap**, its edge toward the ring, as the hub's: dragged,
     or the arrow keys on it 16 px at a time and Home for the default width,
@@ -51,7 +61,12 @@
     module, which then keeps nothing more until the page is drawn again
     (the Planner's review of #454). -#}
 <p class="note" id="columns-unkept" role="status" hidden>{{ cols.unkept }}</p>
-<div class="ring-grid" data-order="{{ cols.order }}" data-opened="{{ cols.opened }}" data-ring-floor="{{ cols.ring_floor }}">
+{#- **Below the full width** (act 3c) the column that stands beside the ring
+    is the server's (`data-stands`, `Layout::standing`), each other side
+    column its rail and its drawer, and the Details column, an entry or a
+    row open in it (`data-details`), takes the middle where no column
+    stands beside the ring; on a phone the ring is its steps' list. -#}
+<div class="ring-grid" data-order="{{ cols.order }}" data-opened="{{ cols.opened }}" data-ring-floor="{{ cols.ring_floor }}"{% if cols.details_open %} data-details{% endif %}>
 <section class="ring-drawing" id="ring" data-col="ring" aria-label="The loop and the database">
   <p class="note read">The steps in order, the same for every agent. What changes is in the database.</p>
   <svg class="ring" viewBox="0 -24 1100 640" role="group" aria-label="The fixed loop drawn as a ring around the agent's database">
@@ -106,6 +121,19 @@
       {%- endfor %}
     </g>
   </svg>
+  {#- **On a phone the ring unrolls** (act 3c): the twelve steps as a
+      numbered list, each a link selecting it, the step selected opening
+      its tables under it, and the database after them. -#}
+  <ol class="ring-steps" aria-label="The twelve steps, in their order">
+    {%- for s in drawing.steps %}
+    <li><a href="{{ s.href }}"{% if s.current %} aria-current="true"{% endif %}>{{ s.title }}</a> <span class="note read">{{ s.sub }}</span>
+      {%- if !s.tables.is_empty() %}
+      <ul>{% for (href, name) in s.tables %}<li><a href="{{ href }}">{{ name }}</a></li>{% endfor %}</ul>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ol>
+  <p class="ring-steps-db"><a href="{{ database_href }}">The agent's database: the schema, the entries, the system prompt and Seed</a></p>
   <div class="ring-legend" aria-label="Legend">
     {#- Each kind's stroke beside its word, as on the ring. -#}
     <span><svg class="ring-key" viewBox="0 0 18 6" aria-hidden="true"><line class="k-gate" x1="0" y1="3" x2="18" y2="3"/></svg>gate</span>
@@ -117,9 +145,10 @@
     <a href="{{ links_href }}" id="every-link"{% if all %} aria-pressed="true"{% endif %}>{{ links_said }}</a>
   </div>
 </section>
-<aside class="ring-tables ring-col{% if cols.tables.folded %} folded{% endif %}" id="ring-tables" data-col="tables" data-side="{{ cols.tables.side }}" aria-labelledby="ring-tables-title">
+<aside class="ring-tables ring-col{% if cols.tables.folded %} folded{% endif %}" id="ring-tables" data-col="tables" data-side="{{ cols.tables.side }}"{% if cols.tables.stands %} data-stands{% endif %} popover aria-labelledby="ring-tables-title">
 {% call col_gap(cols.tables, cols) %}
 {% call col_rail(cols.tables, cols) %}
+{% call col_door(cols.tables) %}
   <header class="column-head" data-drag="tables">
 {% call col_tools(cols.tables, cols) %}
     <p class="crumb">{{ column.crumb }}</p>
@@ -220,7 +249,7 @@
     Details): the selected entry's or row's form, beside the list in the
     tables column. While the selection names neither it stands as its rail
     whatever its kept fold, saying so, with no opening. -#}
-<aside class="ring-details ring-col{% if cols.details.folded || details.is_none() %} folded{% endif %}" id="ring-details" data-col="details" data-side="{{ cols.details.side }}"{% if details.is_none() %} data-empty{% endif %} aria-labelledby="ring-details-title">
+<aside class="ring-details ring-col{% if cols.details.folded || details.is_none() %} folded{% endif %}" id="ring-details" data-col="details" data-side="{{ cols.details.side }}"{% if details.is_none() %} data-empty{% endif %}{% if cols.details.stands %} data-stands{% endif %} aria-labelledby="ring-details-title">
 {%- if details.is_some() %}
 {% call col_gap(cols.details, cols) %}
 {% call col_rail(cols.details, cols) %}
@@ -256,9 +285,10 @@
     as the turn leaves, as text, and the field is never restored by the
     browser (`autocomplete="off"`); without script the answers alone are drawn,
     and without htmx the form posts and the answer is its own page. -#}
-<aside class="ring-chat ring-col{% if cols.chat.folded %} folded{% endif %}" id="chat" data-col="chat" data-side="{{ cols.chat.side }}" aria-labelledby="chat-title">
+<aside class="ring-chat ring-col{% if cols.chat.folded %} folded{% endif %}" id="chat" data-col="chat" data-side="{{ cols.chat.side }}"{% if cols.chat.stands %} data-stands{% endif %} popover aria-labelledby="chat-title">
 {% call col_gap(cols.chat, cols) %}
 {% call col_rail(cols.chat, cols) %}
+{% call col_door(cols.chat) %}
   <header class="column-head" data-drag="chat">
 {% call col_tools(cols.chat, cols) %}
     <p class="crumb">The agent's chat</p>

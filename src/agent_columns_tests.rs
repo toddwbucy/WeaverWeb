@@ -31,7 +31,7 @@ use crate::verbs_tests::{Operated, operated};
 /// A request under a session's cookie where one is named, the layout's
 /// cookie where one is named, htmx's header where asked, and a form's body
 /// where one is given.
-async fn send(
+pub(crate) async fn send(
     app: &axum::Router,
     method: &str,
     uri: &str,
@@ -105,7 +105,7 @@ async fn sheet(o: &Operated, session: Option<&str>, layout: Option<&str>) -> Str
 }
 
 /// The agent page at `query` as `session` reads it.
-async fn page(o: &Operated, session: &str, query: &str) -> (StatusCode, String) {
+pub(crate) async fn page(o: &Operated, session: &str, query: &str) -> (StatusCode, String) {
     let (status, _, page) = send(
         &o.rig.app,
         "GET",
@@ -120,7 +120,7 @@ async fn page(o: &Operated, session: &str, query: &str) -> (StatusCode, String) 
 }
 
 /// A side column's opening tag on the agent page.
-fn aside_of<'p>(page: &'p str, id: &str) -> &'p str {
+pub(crate) fn aside_of<'p>(page: &'p str, id: &str) -> &'p str {
     let at = page
         .find(&format!("id=\"{id}\" data-col"))
         .unwrap_or_else(|| panic!("{id}: {page}"));

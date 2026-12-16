@@ -564,6 +564,11 @@ pub struct StepView {
     pub lines: Vec<(i32, &'static str)>,
     pub sub: &'static str,
     pub sub_y: i32,
+    /// Its name on one line, for the steps' list a phone draws (act 3c).
+    pub title: String,
+    /// Its tables, each a link selecting it, under it in the steps' list
+    /// where it is the step selected.
+    pub tables: Vec<(String, &'static str)>,
 }
 
 /// A table's tile inside the database.
@@ -710,6 +715,15 @@ pub fn drawing(agent: &str, selected: Selected, all: bool) -> Drawing {
                     .collect(),
                 sub: s.sub,
                 sub_y: if tall { y0 + 26 } else { s.y + 78 },
+                title: s.title(),
+                tables: if current {
+                    tables_of(s)
+                        .iter()
+                        .map(|t| (href(agent, Some(format!("table={}", t.id)), all), t.full))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
             }
         })
         .collect();
@@ -1242,7 +1256,12 @@ async fn drawn(
         covers_none: COVERS_NONE,
         chat,
         chat_said: CHAT_SAID,
-        cols: super::agent_columns::ColumnsView::of(&layout, &agent, query.as_deref()),
+        cols: super::agent_columns::ColumnsView::of(
+            &layout,
+            &agent,
+            query.as_deref(),
+            details.is_some(),
+        ),
         wide_links,
         prompt_box: fill == super::ring_fill::Fill::Prompt,
         kept,

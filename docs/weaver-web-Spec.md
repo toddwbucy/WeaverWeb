@@ -6550,7 +6550,9 @@ for the board, the board is at `?board=open` since 2b. **Act 2c landed on 2026-1
 agent's chat stands as the ring's far column (below), and the Person step reads it. **Act 3a
 landed on 2026-12-15**: the columns are moved and kept per person, and a table opens wide
 (below). **Act 3b landed on 2026-12-16**: the selection fills the columns with the rows Weaver
-Web keeps, and the selected row's form opens in a Details column (below). It stands until the
+Web keeps, and the selected row's form opens in a Details column (below). **Act 3c landed on
+2026-12-16**: below the full width one side column stands beside the ring and the others open
+as drawers, and a phone draws the ring as its steps' list (below). It stands until the
 act that replaces
 it lands (the planned block at the end of this section names each act), and that act removes
 the text its code replaces.
@@ -6629,10 +6631,11 @@ choice fits the card, worked out from measured figures, waits for them too.
 right by default, and the agent's chat at the far right (the operator's pick of 2026-12-15).
 Each side column folds. Each column is moved by dragging its title, or from the keyboard,
 and its place and width are kept per person. A table opens in a wide, centred view for long
-rows. **On smaller screens the drawing keeps the middle**: at about 1440 pixels the two side
+rows. **On smaller screens the drawing keeps the middle**: below the full width the side
 columns become rails at the edges, each opening as a drawer over the drawing that Escape
-closes, and on a phone the ring unrolls into a numbered list of the twelve steps, a step
-opening its tables under it. No inline script, as on every surface (section 2.13).
+closes, one standing beside the ring while there is room for it, and on a phone the ring
+unrolls into a numbered list of the twelve steps, a step opening its tables under it (act 3c,
+below). No inline script, as on every surface (section 2.13).
 
 **Since act 3a the columns are the floorplan-weaver hub's, kept per person in the store** (the
 Planner's rulings of 2026-12-15, and the operator's word of the same day pointing at the hub's
@@ -6668,7 +6671,7 @@ window draws the kept layout again. The row starts at the full width, 100rem. Wh
 Details column is its rail (nothing selected in it), the default widths leave the ring well
 above its floor, so a column folds to give way only where the kept widths ask more than the
 row has; with an entry or a row open in it, the four at their defaults ask more than 100rem
-holds, and the chat gives way first. Below the full width the narrower layout is act 3c's, and
+holds, and the chat gives way first. Below the full width the layout is act 3c's (below), and
 the Details column, where nothing is open in it, is not drawn. With no script the columns stand at their kept widths, shrinking toward their floors
 before the ring passes under its own, and do not fold to give way. The write is `POST /agent-page/columns`, for a signed-in person alone: it reads the latest row
 and writes the next under one lock of the person's, so two changes at once are both kept; a
@@ -6679,7 +6682,8 @@ answers 303 to the agent page the form names, by an agent's identity and the pag
 alone. The columns' module sends its writes one at a time, in the order made, a width the
 arrow keys set before any later change; a write not answered 2xx is said on the page, and the
 module sends nothing more until the page is drawn again. The order, the widths and the gaps are drawn
-at the full width alone; below it the columns stand as before act 3, until act 3c. The board's
+at the full width; below it the order places the rails and the column standing, a kept width
+is the standing column's and a drawer's, and no gap is drawn (act 3c, below). The board's
 columns (`/loop/columns.css`, one cookie per browser) are the board's, and its assertion
 stands until act 7 retires the board.
 
@@ -6742,6 +6746,41 @@ does `entry=new` or `row=new` for a person who may not write. Reading is every g
 an observer included, as every reading page; a person with no grant meets 404, as for an
 unknown agent. Every write checks the grant again, as it did before (section 6.4).
 
+**Smaller screens keep the drawing in the middle** (act 3c, the plan the Planner accepted on
+2026-12-15 and the go of 2026-12-16). The page's width is read as its container's, by the
+stylesheet alone, in four bands; nothing in them needs a script to read or to write, and
+nothing a band draws is kept, so the person's folds, widths and order stay the full width's.
+
+- **The full width, 100rem and wider**: the row of section 6.3's columns above, unchanged.
+- **64rem up to the full width**: the ring has the middle, and one side column stands open
+  beside it at its kept side and width, at least 20rem and at most 45% of the row. It is the
+  one the server names, which the columns' module keeps after a fold or an opening: the
+  Details column while an entry or a row is open in it, whatever its kept fold, since the
+  selection asked for it; else the side column opened last and not folded; else those never
+  opened, the one giving way last first (the tables column before the chat); none where every
+  one is folded. This is the hub's give-way carried below the full width: the columns that give
+  way first are rails first. The Details column holding nothing is not drawn.
+- **40rem up to 64rem**: no side column stands; each is its rail at its kept side. The Details
+  column holding an entry or a row takes the middle, its rails beside it, and the drawing
+  stands under it.
+- **Under 40rem, a phone**: the ring unrolls into the twelve steps as a numbered list, each a
+  link selecting it, the step selected marked and its tables listed under it, each a link,
+  and the database after them; the doors stand in a strip above, the Details column holding
+  an entry or a row between them and the list.
+
+**A rail below the full width is a door**: the tables column and the chat each carry the
+browser's popover, and the rail's one button (`popovertarget`) opens the column as a drawer
+over the drawing from its kept side's edge, as wide as it is kept within the window, over a
+scrim; Escape, the drawer's Close and a press outside close it, and the browser gives the
+focus back to the door. The Details column is never a drawer: it takes the middle or stands.
+The column's controls stand in its drawer as in the row, each a plain form. The columns'
+module closes a drawer open when the window widens to the full width, where none is offered.
+**On a touch screen** (a coarse pointer) each column control and door is at least 44 pixels
+each way, and a gap at the full width is grabbed across 24 pixels centred on the 16 it stands
+in; the gap is dragged by the pointer's events, touch included, and takes the arrow keys and
+Home from the keyboard (act 3a). A browser without the popover draws the rails without their
+drawers; the full width and the forms stand.
+
 **Until act 6 the database view keeps its panes** (the Planner's grade of #455, 2026-12-16):
 the system prompt's box, the entries and Seed stand there, and the Schema tab keeps its rows
 pane and the clearing of a table, since Claude Code's panel stands on the database view and
@@ -6765,7 +6804,7 @@ or 503, section 2.13) keeps the words in the field to be changed; a turn the ser
 log saying so; and the browser is told not to restore the field's unsent text. Where a turn went on the trace is the agent's
 page's live trace, which the chat links. Without script the answers alone are drawn, and
 without htmx the form posts and the answer is its own page. Below the full width the chat
-stands under the drawing and the tables; the rails and the drawers there are act 3c. Which
+stands beside the ring or is its rail and its drawer (act 3c, below). Which
 behaviour-table row a turn hit, and a turn held at a step, need the trace to name them, which
 waits for WeaverAgent.
 
@@ -9342,7 +9381,8 @@ the assertions it retires stand for the code as it is. **2a landed on 2026-12-15
 enforces its two assertions; it retired none. **2b landed on 2026-12-15** and enforces its
 three; it retired none. **2c landed on 2026-12-15** and enforces its one; it retired none.
 **3a landed on 2026-12-15** and enforces its two; it retired none. **3b landed on 2026-12-16**
-and enforces its one; it retired none.
+and enforces its one; it retired none. **3c landed on 2026-12-16** and enforces its one; it
+retired none.
 
 Their acts: `web-the-agent-tab-replaces-prepare-state-and-the-loop`, 2a;
 `web-the-prepare-address-answers-the-agents-loop-address`, 2a;
@@ -14778,6 +14818,7 @@ a local address, through the same seam that sets the API's base.
 | each change a person makes to the agent page's columns is one row of their own (migration `0074`, append-only by trigger), the latest drawn at the page's draw and as `/agent-page/columns.css`, never cached; a person who kept none is drawn from the browser's cookie the write sets, a cookie not of its shape read as none, and a kept row wins over any cookie; another person's layout is their own; a move is one place, past the ring to its other side, the ring never moved, its form drawn off at the edge; a fold draws the column's rail, which opens it; a width past the ceiling is held at it and one under the floor folds the column and keeps its width; Home opens the column at its default width; an opening, a width and Home mark the column opened last, which the page hands the columns' module with the ring's floor and each column's side of the ring; two changes at once are both kept; a change that leaves the layout as it stands keeps no row; a change the write does not name is refused, 400, with no row and no cookie, and a request with no session 401 with no row; from htmx 204, from a form 303 to the agent page named by its identity and its query alone; the columns' module draws a form's change on a 2xx answer alone, keeps a change by the one write, its writes one at a time and in order, a write not answered 2xx said on the page, a held gap's preview not drawn over by a resize, carries the hub's measures (a 44-pixel rail, a 16-pixel gap and step, the give-way order) and opens no other request and no storage (section 6.3, act 3a) | perturbations in `src/agent_columns_tests.rs`, each measured 2026-12-15: `a_change_is_kept_for_its_person_and_drawn_on_their_next_page`: read no row in `agent_columns::drawn`, and the stylesheet after the move draws the default; `the_browsers_copy_is_the_first_visits_fallback_and_a_kept_row_wins`: read the cookie before the row, and the later cookie is drawn over the kept row; `an_ask_this_module_does_not_write_is_refused_with_no_row`: take an unknown act as a reset, and it is kept as a row; `a_fold_draws_its_rail_and_a_width_is_the_hubs`: keep a width as asked, and the width 5000 meets the store's CHECK as a fault, draw no fold on the chat's aside, and it lacks `folded`, and leave an opening unmarked, and the opened order lacks the chat; `a_kept_layout_is_never_changed`: drop `0074`'s update trigger, and the update stands; `a_layout_kept_before_the_details_column_is_read_with_it` in `src/ring_fill_tests.rs` (measured 2026-12-16): read a stored order as a write's, and a row of `0074`'s three columns draws the default; `two_changes_at_once_are_both_kept` (measured 2026-12-16): take no lock in `Store::change_page_columns`, and a round's latest row carries one change; `a_change_that_changes_nothing_keeps_no_row` (measured 2026-12-16): keep every change, and the fold of a folded column is a row; `the_columns_module_keeps_a_change_by_the_one_write_alone`: draw a form's change whatever the answer, or post to another address, and it fails, and (measured 2026-12-16) draw over a held gap on a resize, or send a write without waiting for the one before, and it fails; and unit tests in `src/surfaces/agent_columns.rs` (a move, a fold under the floor, Home and the opened order, the cookie and the row read back, the stylesheet, the way back). The module's give-way is a pure function its text pins; no test executes it, since the toolchain holds no script runtime |
 | the agent's state entries and each table of the staged schema holding live rows open in a wide, centred view of their own at the agent page's address (`?wide=entries`, `?wide=rows&of=<table>`), a table's columns in the schema's order, its first 500 rows by key with how many more said, each value cut at 160 characters and said cut, every value escaped, never cached; the tables column links each view where nothing is selected and only where it has rows, and the database view links them beside its entries and each table's rows; a grant holder reads them, an observer included, a person with no grant meets 404, and a view of no table holding rows, or of a name not an identifier, is 404 (section 6.3, act 3a) | perturbations in `src/agent_columns_tests.rs`, `a_table_opens_wide`, each measured 2026-12-15: open any table named in `wide::rows`, and the view of a table with no rows answers 200; link the entries whether any is declared in `ring::page`, and the column links them before the first; and unit tests in `src/surfaces/wide.rs` (the query names the view, a member named twice read at its first; a cell cut at its bound) |
 | the selection fills the columns with the rows Weaver Web keeps: with nothing selected the tables column lists the system prompt, the entries with their count and each staged table with its live rows' count, each a link; the Prompts tile and the Prompt step load the system prompt's box from its own address; `entries=open` lists each entry's key, shape and head, `entry=` opens that entry's box alone in the Details column, its forms answering there, and `entry=new` the declare form; `rows=` lists a staged table's first rows by key, every cell escaped, and `row=` opens the row's form and versions in the Details column, posting `back=loop`, `row=new` a new row's; a table holding rows that no staged schema declares lists them unlinked; the Details column is its rail while nothing is open in it; an entry's write targeted at the Details column answers that entry's box alone, the list and the column's title again out of band and the page's address moved to what the box holds (a retirement's to `entry=new`), and at the database view's box the whole box and no address; a row's landed save with `back=loop` answers 303 to the agent page at the row, a removal to the table's rows, a refusal the agent page again at its status with the fields as typed and the version read kept, under the version posted where another is staged since, and any other `back` 400; an observer reads with no form; a name the agent does not hold, and a new row or entry for a person who may not write, 404; a person with no grant 404; a kept layout of three columns read with the Details column after the tables column (section 6.3, act 3b) | perturbations in `src/ring_fill_tests.rs`, each measured 2026-12-16: `the_selection_fills_the_columns_with_its_rows`: read no `entry` member in `ring_fill::fill_of`, and the entry's selection draws neither its list nor its box; `a_write_in_the_details_column_answers_there`: answer every htmx write with the whole box (`prepare::answered`'s Details branch never taken), and the answer's forms target the database view's box, and send a landed row to the Schema tab whatever the form names, and the 303 names the Schema tab, and (measured on the Planner's review of #455) draw a refusal's redraw under the version staged now, and the form's hidden version is the later one, and answer no address, and the answer carries no `HX-Replace-Url`; `the_selection_fills_the_columns_with_its_rows` (measured on the same review): link every row whatever is staged, and the table no staged schema declares lists no unlinked key, and draw a cell unescaped, and the body holds the raw tag; `a_layout_kept_before_the_details_column_is_read_with_it`: read a stored order as a write's, and the kept row of three draws the default; and unit tests in `src/surfaces/ring_fill.rs` (the query's fill, a step or a ring table winning; a listed cell one line, cut at its characters) and `src/surfaces/prepare_rows.rs` (`back=loop` read, any other refused) |
+| below the full width the drawing keeps the middle: one side column stands beside the ring, the one the server names (the Details column while it holds an entry or a row, else the side column opened last and not folded, else the one giving way last, none where every one is folded), and the columns' module names it so after a fold or an opening; the tables column and the chat are each a popover with its door and its Close, the Details column neither; the Details column holding an entry or a row takes the middle under 64rem; on a phone the ring unrolls into the twelve steps in order, each a link, the step selected marked and its tables alone listed under it, and the database after them; the stylesheet draws the bands, the rails, the standing column, the drawer at its kept side's edge and, on a coarse pointer, the 44px controls and the wider gap; the module reads the row from the stylesheet's mark and closes a drawer when the row is drawn (section 6.3, act 3c) | perturbations, each measured 2026-12-16: in `src/smaller_screens_tests.rs`, `below_the_full_width_one_column_stands_and_the_others_open_as_drawers`: let the Details column stand whatever the selection, and the default page names it, and draw the tables column with no `popover`, and its door opens nothing; `a_phone_unrolls_the_ring_into_its_steps`: list every step's tables, and a step not selected opens its tables; `the_stylesheet_draws_the_bands_below_the_full_width`: draw the drawer in the page and not fixed at its edge, and the drawer's rule is missing; and unit tests in `src/surfaces/agent_columns.rs` (`one_column_stands_beside_the_ring_below_the_full_width`). The bands are container queries no test lays out, and the module's lines are pinned by their text (`the_columns_module_keeps_the_standing_column`), since the toolchain holds no browser |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

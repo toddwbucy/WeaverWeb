@@ -766,8 +766,7 @@ input[type=file] { font: var(--type-control); }
   padding: var(--space-2) var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); }
 .ring-head h1 { margin: 0; font: var(--type-title); }
 .ring-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.ring-grid { display: grid; gap: var(--gap-w); padding: var(--space-4) var(--space-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
-@container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } .ring-chat, .ring-details { grid-column: 1 / -1; } }
+.ring-grid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--gap-w); padding: var(--space-4) var(--space-5); }
 /* At the full width the four stand in a row (act 3a, the floorplan-weaver hub's columns): the ring never folds
    and takes what the side columns leave, down to its floor; each side column is as wide as the person keeps it, in
    the order they keep, both drawn by /agent-page/columns.css as --ring-order and --ring-col-w. By default the
@@ -781,25 +780,77 @@ input[type=file] { font: var(--type-control); }
 .ring-details { --ring-order: 2; --ring-col-w: 26rem; }
 .ring-chat { --ring-order: 3; --ring-col-w: 24rem; }
 /* The Details column (act 3b), while the selection names no entry and no row, is its rail at the full width and
-   not drawn below it, the narrower layout being act 3c's. */
+   not drawn below it. */
 .ring-details[data-empty] { display: none; }
+/* Below the full width (act 3c) the drawing keeps the middle and nothing needs a script. Between 64rem and the full
+   width one side column stands open beside the ring, the one the server names (data-stands: the Details column
+   holding an entry or a row, else the column opened last and not folded, else the one giving way last); under 64rem
+   none does, and the Details column holding an entry or a row takes the middle, the drawing under it. Every other
+   side column is its rail at its kept side, its door opening it as a drawer over the drawing from that edge through
+   the browser's popover: Escape, its Close or a press outside closes it, and nothing is kept. Under 40rem, a phone,
+   the ring unrolls into its steps' list and the doors stand in a strip above it. The person's folds and widths are
+   the full width's; giving way here is drawn and never kept. */
+.ring-steps, .ring-steps-db { display: none; }
+.ring-col .col-door, .ring-col .col-shut { display: none; }
+/* A side column that opens as a drawer carries the popover attribute; outside its drawer it is drawn in the page,
+   never as the browser's popover box. */
+.ring-grid > .ring-col[popover] { display: block; position: relative; inset: auto; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; color: inherit; }
+.ring-grid > .ring-drawing { flex: 1 0 100%; min-width: 0; order: 2; }
+.ring-grid > .ring-col { flex: 0 0 auto; min-width: 0; order: 0; }
+.ring-grid > .ring-details { flex: 1 0 100%; order: 1; }
+@container ring (width < 40rem) {
+  svg.ring, .ring-legend { display: none; }
+  .ring-steps, .ring-steps-db { display: block; }
+}
+.ring-steps { margin: 0; padding-left: 1.75em; }
+.ring-steps > li { margin: 0 0 var(--space-2); }
+.ring-steps ul { margin: var(--space-1) 0 0; padding-left: 1.25em; }
+.ring-steps-db { margin: var(--space-2) 0 0; }
+@container ring (width < 64rem) {
+  .ring-grid > .ring-col[popover]:not(:popover-open) > :not(.col-door) { display: none; }
+  .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { display: block; }
+}
+@container ring (64rem <= width < 100rem) {
+  .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > :not(.col-door) { display: none; }
+  .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > .col-door { display: block; }
+  .ring-grid > .ring-col[data-stands] { flex: 0 1 var(--ring-col-w); min-width: 20rem; max-width: 45%; }
+}
+@container ring (40rem <= width < 100rem) {
+  .ring-grid { flex-wrap: nowrap; }
+  .ring-grid > .ring-drawing { flex: 1 1 0; order: var(--ring-order); }
+  .ring-grid > .ring-col { flex: 0 0 var(--rail-w); order: var(--ring-order); }
+  .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { writing-mode: vertical-rl; margin: 0 auto; padding: var(--space-2) 0; }
+}
+@container ring (40rem <= width < 64rem) {
+  .ring-grid[data-details] { flex-wrap: wrap; }
+  .ring-grid[data-details] > .ring-details { flex: 1 1 0; }
+  .ring-grid[data-details] > .ring-drawing { flex: 1 0 100%; order: 99; }
+}
+/* A drawer: the side column over the drawing from its kept side's edge, as wide as it is kept within the window. */
+@container ring (width < 100rem) {
+  .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0; width: min(var(--ring-col-w), calc(100vw - var(--space-5))); height: auto; overflow: auto; box-shadow: var(--shadow-deep); }
+  .ring-grid > .ring-col[popover][data-side="left"]:popover-open { left: 0; right: auto; }
+  .ring-grid > .ring-col[popover][data-side="right"]:popover-open { right: 0; left: auto; }
+  .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }
+}
+.ring-col::backdrop { background: var(--scrim-2); }
 @container ring (min-width: 100rem) {
-  .ring-grid { --ring-floor: 640px; display: flex; align-items: flex-start; gap: var(--gap-w); }
+  .ring-grid { --ring-row: 1; --ring-floor: 640px; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: var(--gap-w); }
   .ring-grid > .ring-drawing { flex: 1 1 0; min-width: var(--ring-floor); order: var(--ring-order); }
   .ring-grid > .ring-col { position: relative; flex: 0 1 var(--ring-col-w); min-width: 320px; order: var(--ring-order); }
   .ring-grid > .ring-col.folded { flex: 0 0 var(--rail-w); min-width: 0; }
   .ring-grid > .ring-details[data-empty] { display: block; }
   .ring-col .column-head[data-drag] { cursor: grab; }
+  .ring-col.folded > :not(.col-rail):not(.col-gap) { display: none; }
+  .ring-col.folded .col-rail { display: block; padding: var(--space-2) 0; text-align: center; }
+  .ring-col.folded .col-rail button { writing-mode: vertical-rl; padding: var(--space-2) 0; }
+  .ring-col.folded .col-empty { writing-mode: vertical-rl; margin: 0 auto; }
 }
 /* A side column's controls: a move one place left or right and its fold; a folded column shows its rail alone, the
-   opening, and its gap. */
+   opening, and its gap; below the full width a drawer's Close. */
 .ring-col .col-tools { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; justify-content: flex-end; margin-bottom: var(--space-1); }
 .ring-col .col-act { display: inline; margin: 0; }
 .ring-col .col-rail { display: none; }
-.ring-col.folded > :not(.col-rail):not(.col-gap) { display: none; }
-.ring-col.folded .col-rail { display: block; padding: var(--space-2) 0; text-align: center; }
-.ring-col.folded .col-rail button { writing-mode: vertical-rl; padding: var(--space-2) 0; }
-.ring-col.folded .col-empty { writing-mode: vertical-rl; margin: 0 auto; }
 .ring-col.dragging { opacity: .6; }
 /* A side column's gap: the 16px beside it toward the ring, resizing it, as the board's .loop-gap: at rest nothing;
    under the pointer, with keyboard focus or held, a 2px ring line its full height and a resize cursor. Drawn at the
@@ -812,6 +863,15 @@ input[type=file] { font: var(--type-control); }
 }
 .col-gap::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; background: transparent; }
 .col-gap:hover::before, .col-gap:focus-visible::before, .col-gap.held::before { background: var(--ring); }
+/* Touch (act 3c): on a coarse pointer each column control and door is at least 44px each way, and a gap is grabbed
+   across 24px, centred on the 16px it stands in; a gap is dragged with the pointer's events, touch included, and
+   takes the arrow keys and Home from the keyboard. */
+@media (pointer: coarse) {
+  .ring-col .col-tools .verb, .ring-col .col-door, .ring-col .col-rail button { min-width: 44px; min-height: 44px; }
+  .ring-col > .col-gap { width: calc(var(--gap-w) + 8px); }
+  .ring-col[data-side="left"] > .col-gap { right: calc(-1 * var(--gap-w) - 4px); }
+  .ring-col[data-side="right"] > .col-gap { left: calc(-1 * var(--gap-w) - 4px); }
+}
 /* A table opened wide (act 3a): centred, as wide as its rows need up to the page, scrolled sideways past that. */
 .wide-view { max-width: 120rem; margin: 0 auto; padding: var(--space-4) var(--space-5); }
 .wide-view .crumb { margin: 0; font: var(--type-caption); color: var(--dim); }

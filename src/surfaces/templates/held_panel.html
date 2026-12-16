@@ -3,7 +3,11 @@
     the page and re-fetched every 5 s through htmx, so a hold that comes or
     clears while the page is open is drawn. Every text is escaped. Release
     and Refuse are two plain forms, each drawn only where every condition
-    holds and otherwise disabled with why. The chat's script counts the
+    holds and otherwise disabled with why. **Each form syncs on the
+    refreshed `#held`** (`hx-sync="#held:drop"`, the refresher's own
+    `this:drop`): while a press is in flight the refresh is dropped, so the
+    forms and their disabled button stand until it answers, and a second
+    click is dropped rather than sent. The chat's script counts the
     deadline down; without it the deadline's text stands. -#}
 {%- if let Some(p) = held %}
 <section class="held-panel" aria-labelledby="held-title">
@@ -28,7 +32,7 @@
     {%- endif %}
   </div>
   {%- endif %}
-  <p class="held-until"><span class="held-deadline" data-deadline-ms="{{ p.deadline_ms }}">{{ p.until }}</span><span class="held-left"></span>{% if p.lapsed %}. The hold has lapsed by the agent's clock; the buttons stay until it clears, since asking still finds it or not.{% endif %}</p>
+  <p class="held-until"><span class="held-deadline" data-deadline-ms="{{ p.deadline_ms }}">{{ p.until }}</span><span class="held-left"></span>{% if p.lapsed %}. The deadline has passed by this server's clock. The agent ends the hold by its own clock, so the buttons stay until the hold clears, since asking still finds it or not.{% endif %}</p>
   {%- if let Some(a) = p.asking %}
   <p class="note read" role="status">{{ a }}</p>
   {%- endif %}
@@ -36,12 +40,12 @@
   <p class="note read">The last answer: {{ s }}</p>
   {%- endif %}
   <div class="row held-answers">
-    <form method="post" action="/agents/{{ p.agent_id }}/held/release" hx-post="/agents/{{ p.agent_id }}/held/release" hx-target="#held-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <form method="post" action="/agents/{{ p.agent_id }}/held/release" hx-post="/agents/{{ p.agent_id }}/held/release" hx-target="#held-answer" hx-swap="innerHTML" hx-sync="#held:drop" hx-disabled-elt="find button">
       <input type="hidden" name="run" value="{{ p.run }}"><input type="hidden" name="turn" value="{{ p.turn }}">
       <button type="submit" class="verb primary"{% if !p.release.drawn %} disabled{% endif %}>Release</button>
       {%- if !p.release.drawn %}<span class="note why">{{ p.release.why }}</span>{% endif %}
     </form>
-    <form method="post" action="/agents/{{ p.agent_id }}/held/refuse" hx-post="/agents/{{ p.agent_id }}/held/refuse" hx-target="#held-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <form method="post" action="/agents/{{ p.agent_id }}/held/refuse" hx-post="/agents/{{ p.agent_id }}/held/refuse" hx-target="#held-answer" hx-swap="innerHTML" hx-sync="#held:drop" hx-disabled-elt="find button">
       <input type="hidden" name="run" value="{{ p.run }}"><input type="hidden" name="turn" value="{{ p.turn }}">
       <button type="submit" class="verb"{% if !p.refuse.drawn %} disabled{% endif %}>Refuse</button>
       {%- if !p.refuse.drawn %}<span class="note why">{{ p.refuse.why }}</span>{% endif %}

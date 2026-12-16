@@ -139,7 +139,8 @@ fn button<'a>(panel: &'a str, text: &str) -> &'a str {
 ///
 /// Perturbations (each measured 2026-12-16): draw the panel below the
 /// chat's own words, and the order check fails; give the chat's door no
-/// note, and the door's check fails.
+/// note, and the door's check fails; drop the refresher's sync, and the
+/// sync check fails.
 #[tokio::test]
 async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
     let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
@@ -185,6 +186,17 @@ async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
         assert!(!button(column, text).contains("disabled"), "{text}");
     }
     assert!(column.contains(&format!("name=\"run\" value=\"{RUN}\"")));
+    // **A press is never swapped away** (the Planner's review of #459, m2):
+    // the refresher and both forms share `#held`'s sync, so the refresh is
+    // dropped while a press is in flight and a second click is dropped.
+    assert!(
+        column.contains(&format!(
+            "<div id=\"held\" hx-get=\"/agents/{}/held\" hx-trigger=\"every 5s\" hx-swap=\"innerHTML\" hx-sync=\"this:drop\">",
+            o.karl
+        )),
+        "{column}"
+    );
+    assert_eq!(column.matches("hx-sync=\"#held:drop\"").count(), 2);
     assert!(column.contains(&format!("name=\"turn\" value=\"{TURN}\"")));
     assert!(column.contains("Open the chat, turn held"), "{column}");
     assert!(
@@ -358,6 +370,7 @@ async fn the_panel_and_the_banner_are_re_fetched() {
         panel.contains("Turn held, waiting for an answer"),
         "{panel}"
     );
+    assert_eq!(panel.matches("hx-sync=\"#held:drop\"").count(), 2);
     let (_, _, said) = send_as(&o.rig.app, "GET", &banners, None, &o.bea_session).await;
     assert!(said.contains("turn held, waiting for an answer"), "{said}");
     assert!(said.contains(&format!("/agents/{}/loop#chat", o.karl)));

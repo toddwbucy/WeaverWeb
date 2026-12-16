@@ -303,7 +303,7 @@
     <p class="kind">through the gate</p>
   </header>
   <div class="column-body">
-  <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML">{% include "held_panel.html" %}</div>
+  <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML" hx-sync="this:drop">{% include "held_panel.html" %}</div>
   <div class="answer" id="held-answer" aria-live="polite"></div>
   <p class="note read">{{ chat_said }}</p>
   {%- if let Some(said) = chat.said %}

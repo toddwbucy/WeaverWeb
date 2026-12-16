@@ -25,6 +25,23 @@ const TURN: &str = "t-7";
 /// admin-con with `ceiling`, stating `hold` where `holds` says so, admitted:
 /// its admission's `show` answered and landed, the replay caught up.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> Fake {
+    let (mut fake, id) = admitting(lab, agent, ceiling, holds).await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(show_answer(&agent.name, "idle", None)),
+        error: None,
+    })
+    .await;
+    assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
+    fake.send(FromClient::CaughtUp).await;
+    lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
+        .await;
+    fake
+}
+
+/// admin-con's hello, as [`admitted`] sends it, answered: the admission's
+/// `show` asked, its id, and the replay not yet caught up.
+async fn admitting(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> (Fake, u64) {
     let mut fake = lab.connect(&agent.admin).await;
     let mut capabilities = vec![
         capability::CLOSE_SHOW.to_owned(),
@@ -56,17 +73,7 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) 
         Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
         other => panic!("expected the server's show, got {other:?}"),
     };
-    fake.send(FromClient::Verb {
-        id,
-        outcome: Some(show_answer(&agent.name, "idle", None)),
-        error: None,
-    })
-    .await;
-    assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
-    lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
-        .await;
-    fake
+    (fake, id)
 }
 
 /// One audit record of a held turn's lines: identity, action, what it
@@ -858,6 +865,190 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
         .unwrap()
         .unwrap();
     wait_hold(&lab, &ada.id, false).await;
+}
+
+/// The next `held_turn` frame's id and answer, any acknowledgement before
+/// it passed.
+async fn next_answer_past_acks(fake: &mut Fake) -> (u64, HeldAnswer) {
+    loop {
+        match tokio::time::timeout(SOON, fake.recv())
+            .await
+            .expect("the held turn's answer")
+        {
+            Some(ToClient::HeldTurn { id, answer, .. }) => return (id, answer),
+            Some(ToClient::Ack { .. }) => continue,
+            other => panic!("expected a held_turn, got {other:?}"),
+        }
+    }
+}
+
+/// **A refusal takes a release's place in the asking again, and a release
+/// never takes a refusal's** (the Planner's review of #459, m1): a person
+/// who changes their mind while the release is asked again has the
+/// refusal asked, and the release's press is told so; a release pressed
+/// while a refusal is asked again is told which answer is asked.
+///
+/// Perturbation (measured 2026-12-16): let no answer take another's place,
+/// and the release's press is never told the refusal took it.
+#[tokio::test]
+async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
+    let Some(lab) = Lab::open().await else { return };
+    lab.listener.set_hold_reask(Duration::from_millis(400));
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+        .await;
+    wait_hold(&lab, &ada.id, true).await;
+    let press = |held: HeldTurnAnswer| {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move { listener.answer_hold(&person, &agent, held, SOON).await })
+    };
+    let refuse = || HeldTurnAnswer::new(HeldAnswer::Refuse, RUN, TURN).unwrap();
+
+    let released = press(release());
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Release);
+    fake.send(busy(id)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let refused = press(refuse());
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Refuse);
+    fake.send(busy(id)).await;
+    let done = tokio::time::timeout(SOON, released).await.unwrap().unwrap();
+    assert!(
+        matches!(
+            done,
+            super::listener::HoldAsked::Superseded(HeldAnswer::Refuse)
+        ),
+        "{done:?}"
+    );
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Refuse, "the refusal is asked again");
+    fake.send(busy(id)).await;
+
+    // A release pressed now is told the refusal is asked.
+    let again = press(release());
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Release);
+    fake.send(busy(id)).await;
+    let done = tokio::time::timeout(SOON, again).await.unwrap().unwrap();
+    assert!(
+        matches!(
+            done,
+            super::listener::HoldAsked::AlreadyAsking(HeldAnswer::Refuse)
+        ),
+        "{done:?}"
+    );
+
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Refuse);
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "refuse-turn",
+            0,
+            json!({"kind": "turn_refused", "run": RUN, "turn": TURN}),
+        )),
+        error: None,
+    })
+    .await;
+    let done = tokio::time::timeout(SOON, refused).await.unwrap().unwrap();
+    assert!(
+        matches!(&done, super::listener::HoldAsked::Answered(Ok(o)) if o.answer.as_ref().unwrap()["kind"] == "turn_refused"),
+        "{done:?}"
+    );
+    assert_eq!(lab.listener.hold(&ada.id).unwrap().asking, None);
+}
+
+/// **A hold rebuilt from the backfill clears on the admission's unloaded
+/// `show`** (the Planner's review of #459, M1): after a restart the
+/// server asks the admission's `show` before it reads the replay, so a
+/// replayed hold is read after the ask, yet admin-con runs that `show`
+/// after the opening's boundary, past the hold's record. A worker that died
+/// while held wrote no end, and its hold goes with the `show`'s unloaded
+/// answer. A live hold read after a `show` was asked still stands at its
+/// unloaded answer.
+///
+/// Perturbation (measured 2026-12-16): clear on an unloaded `show` only a
+/// hold read before it was asked, and the rebuilt hold stands.
+#[tokio::test]
+async fn a_hold_rebuilt_from_the_backfill_clears_on_the_admissions_unloaded_show() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let (mut fake, id) = admitting(&lab, &ada, &admin_service::lines(9), true).await;
+    fake.send(turn_path(90, RUN, held_payload(from_now(300_000))))
+        .await;
+    wait_hold(&lab, &ada.id, true).await;
+    assert!(lab.listener.hold(&ada.id).unwrap().replayed);
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(show_answer(&ada.name, "unloaded", None)),
+        error: None,
+    })
+    .await;
+    loop {
+        match tokio::time::timeout(SOON, fake.recv())
+            .await
+            .expect("the show's landing")
+        {
+            Some(ToClient::Landed { id: landed }) if landed == id => break,
+            Some(ToClient::Ack { .. }) => continue,
+            other => panic!("expected the show's landing, got {other:?}"),
+        }
+    }
+    fake.send(FromClient::CaughtUp).await;
+    lab.wait_for(&ada.id, "connected", |a| a.admin.connected)
+        .await;
+    wait_hold(&lab, &ada.id, false).await;
+
+    // A live hold read after a show was asked stands at its unloaded answer.
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let shown = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            let admission = listener.admit_ask(&person.person_id).unwrap();
+            listener
+                .ask_as_person(
+                    admission,
+                    &person,
+                    &agent,
+                    super::listener::Act::Verb("show".into()),
+                )
+                .await
+                .unwrap()
+                .answer()
+                .await
+        })
+    };
+    let id = loop {
+        match tokio::time::timeout(SOON, fake.recv())
+            .await
+            .expect("the show")
+        {
+            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => break id,
+            Some(ToClient::Ack { .. }) => continue,
+            other => panic!("expected the show, got {other:?}"),
+        }
+    };
+    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+        .await;
+    wait_hold(&lab, &ada.id, true).await;
+    assert!(!lab.listener.hold(&ada.id).unwrap().replayed);
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(show_answer(&ada.name, "unloaded", None)),
+        error: None,
+    })
+    .await;
+    tokio::time::timeout(SOON, shown)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(lab.listener.hold(&ada.id).is_some(), "the live hold stands");
 }
 
 /// **A `busy` is asked again until a final answer** (Spec 6.3, 7.10; the

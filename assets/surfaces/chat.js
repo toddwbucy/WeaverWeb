@@ -52,7 +52,7 @@ const leftOf = (ms) => {
   const s = Math.floor(ms / 1000);
   return `, ${Math.floor(s / 60)} min ${s % 60} s left`;
 };
-setInterval(() => {
+const countDown = () => {
   for (const at of document.querySelectorAll("[data-deadline-ms]")) {
     const to = Number(at.dataset.deadlineMs);
     const left = at.parentElement ? at.parentElement.querySelector(".held-left") : null;
@@ -60,4 +60,7 @@ setInterval(() => {
       left.textContent = leftOf(to - Date.now());
     }
   }
-}, 1000);
+};
+setInterval(countDown, 1000);
+// The panel's refresh swaps in an empty countdown: fill it at once.
+document.body.addEventListener("htmx:afterSwap", countDown);

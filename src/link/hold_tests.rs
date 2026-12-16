@@ -5,7 +5,8 @@
 //! with the guard removed.
 
 use super::hold::{
-    HeldBy, Hold, Holds, RETRY_PAST_MS, Risky, Seen, Stretch, TEXT_BOUND, marked, read,
+    HeldBy, Hold, Holds, RETRY_PAST_MS, Risky, Seen, Start, Still, Stretch, TEXT_BOUND, marked,
+    read,
 };
 use crate::link::admin_service::HeldAnswer;
 use crate::store::AgentId;
@@ -325,10 +326,14 @@ fn the_hold_clears_on_its_end_or_a_record_of_a_later_run() {
 
 /// **A `not_held` naming the hold clears it, and a `show` asked after the
 /// hold was read that answers unloaded clears it**; a `not_held` naming
-/// another turn, and a `show` asked before the hold was read, leave it.
+/// another turn, and a `show` asked before a live hold was read, leave it.
+/// **A hold read from an opening's replay goes with any unloaded `show`**
+/// whenever it was asked (the Planner's review of #459, M1).
 ///
-/// Perturbation (measured 2026-12-16): clear on an unloaded show whenever it was
-/// asked, and a show asked before the hold clears it.
+/// Perturbations (each measured 2026-12-16): clear on an unloaded show
+/// whenever it was asked, and a show asked before the live hold clears it;
+/// clear a replayed hold only by the ask's time, and the replayed hold
+/// stands.
 #[test]
 fn a_not_held_or_a_later_unloaded_show_clears_the_hold() {
     let holds = Holds::default();
@@ -343,43 +348,110 @@ fn a_not_held_or_a_later_unloaded_show_clears_the_hold() {
     assert!(holds.of(&ag).is_some());
     assert!(holds.unloaded(&ag, at(100)));
     assert_eq!(holds.of(&ag), None);
+
+    let mut replayed = held_record();
+    replayed.replayed = true;
+    holds.observe(&ag, read(&replayed, at(100)));
+    assert!(holds.of(&ag).unwrap().replayed);
+    assert!(holds.unloaded(&ag, at(99)), "a replayed hold");
+    assert_eq!(holds.of(&ag), None);
 }
 
-/// **One asking again per hold**: the first marks it, a second for the
-/// same hold is refused, another turn's is refused, and its end keeps the
-/// last answer's words on the hold.
+/// **One asking again per hold**: the first marks it under a ticket, a
+/// second of the same answer is told the answer asked, another turn's is
+/// told the hold is gone, a refusal takes a release's place (the Planner's
+/// review of #459, m1) and a release never takes a refusal's, the
+/// superseded asking is told so, and only the standing asking's end keeps
+/// the last answer's words on the hold.
 ///
-/// Perturbation (measured 2026-12-16): let any press mark the hold, and two presses
-/// ask again at once.
+/// Perturbations (each measured 2026-12-16): let any press mark the hold,
+/// and two releases ask again at once; let no answer take another's place,
+/// and the refusal is told a release is asked.
 #[test]
 fn a_hold_is_asked_again_by_one_press_at_a_time() {
     let holds = Holds::default();
     let ag = agent();
     holds.observe(&ag, read(&held_record(), at(1)));
-    assert!(!holds.start_asking(&ag, RUN, "t-8", HeldAnswer::Release));
-    assert!(holds.start_asking(&ag, RUN, TURN, HeldAnswer::Release));
-    assert!(!holds.start_asking(&ag, RUN, TURN, HeldAnswer::Refuse));
-    assert_eq!(holds.asking(&ag, RUN, TURN), Some(HeldAnswer::Release));
-    holds.stop_asking(&ag, RUN, TURN, Some("turn_released".into()));
+    assert_eq!(
+        holds.start_asking(&ag, RUN, "t-8", HeldAnswer::Release),
+        Start::Cleared
+    );
+    let Start::Started(release) = holds.start_asking(&ag, RUN, TURN, HeldAnswer::Release) else {
+        panic!("the first asking");
+    };
+    assert_eq!(
+        holds.start_asking(&ag, RUN, TURN, HeldAnswer::Release),
+        Start::AlreadyAsking(HeldAnswer::Release)
+    );
+    assert_eq!(holds.still_asking(&ag, RUN, TURN, release), Still::Mine);
+    let Start::Started(refuse) = holds.start_asking(&ag, RUN, TURN, HeldAnswer::Refuse) else {
+        panic!("a refusal takes a release's place");
+    };
+    assert_eq!(
+        holds.still_asking(&ag, RUN, TURN, release),
+        Still::Superseded(HeldAnswer::Refuse)
+    );
+    assert_eq!(
+        holds.start_asking(&ag, RUN, TURN, HeldAnswer::Release),
+        Start::AlreadyAsking(HeldAnswer::Refuse)
+    );
+    assert_eq!(holds.asking(&ag, RUN, TURN), Some(HeldAnswer::Refuse));
+    holds.stop_asking(&ag, RUN, TURN, release, Some("busy".into()));
+    assert_eq!(holds.asking(&ag, RUN, TURN), Some(HeldAnswer::Refuse));
+    holds.stop_asking(&ag, RUN, TURN, refuse, Some("turn_refused".into()));
     let hold = holds.of(&ag).unwrap();
     assert_eq!(hold.asking, None);
-    assert_eq!(hold.said.as_deref(), Some("turn_released"));
+    assert_eq!(hold.said.as_deref(), Some("turn_refused"));
+    holds.observe(
+        &ag,
+        read(&record("load", "fedcba9876543210", None, json!({})), at(2)),
+    );
+    assert_eq!(holds.still_asking(&ag, RUN, TURN, refuse), Still::Cleared);
 }
 
 /// **The deadline as the panel says it, and how long the server asks
 /// again**: the wall time to the second in UTC, lapsed past it, and asked
-/// again until 30 s past it.
+/// again until 30 s past it by the agent's clock and, where the record
+/// names `hold_ms`, until the read and `hold_ms` and 30 s by the server's
+/// (the Planner's review of #459, m3), so an agent's clock set ahead holds
+/// nothing open.
 ///
-/// Perturbation (measured 2026-12-16): ask again to the deadline alone, and the margin
-/// is lost.
+/// Perturbations (each measured 2026-12-16): ask again to the deadline
+/// alone, and the margin is lost; drop the server's cap, and the hold of
+/// an agent whose clock runs a day ahead is asked again past it.
 #[test]
 fn the_deadline_is_said_and_asked_again_past_by_thirty_seconds() {
-    let hold = hold_of(read(&held_record(), at(1)));
+    let read_at = 1_800_000_000_000 - 300_000;
+    let hold = hold_of(read(&held_record(), at(read_at)));
     assert_eq!(hold.until_said(), "held until 08:00:00 UTC");
     assert!(!hold.lapsed(at(1_800_000_000_000)));
     assert!(hold.lapsed(at(1_800_000_000_001)));
     assert_eq!(RETRY_PAST_MS, 30_000);
     assert_eq!(hold.asks_until_ms(), 1_800_000_030_000);
+    assert_eq!(hold.hold_ms, Some(300_000));
+    assert!(hold.asks_at(at(1_800_000_029_999)));
+    assert!(!hold.asks_at(at(1_800_000_030_000)));
+
+    let mut ahead = held_payload();
+    ahead["deadline_wall_ms"] = json!(1_800_000_000_000_u64 + 86_400_000);
+    let hold = hold_of(read(
+        &record("turn.path", RUN, Some(TURN), ahead),
+        at(read_at),
+    ));
+    assert!(hold.asks_at(at(1_800_000_029_999)));
+    assert!(
+        !hold.asks_at(at(1_800_000_030_000)),
+        "the server's cap, the agent's clock a day ahead"
+    );
+
+    let mut unnamed = held_payload();
+    unnamed.as_object_mut().unwrap().remove("hold_ms");
+    let hold = hold_of(read(
+        &record("turn.path", RUN, Some(TURN), unnamed),
+        at(read_at),
+    ));
+    assert!(hold.asks_at(at(1_800_000_029_999)));
+    assert!(!hold.asks_at(at(1_800_000_030_000)));
 }
 
 /// **Each risky word is marked in the English**: whole words alone,

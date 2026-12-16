@@ -1499,10 +1499,14 @@ pub enum HoldAsked {
     /// page's wait.
     AskingAgain,
     /// The service answered `busy` while another press asks again for the
-    /// same hold.
-    AlreadyAsking,
+    /// same hold, the answer it asks: the same answer, or a refusal, which a
+    /// release does not take the place of.
+    AlreadyAsking(crate::link::admin_service::HeldAnswer),
     /// The hold cleared while its answer was asked again.
     Cleared,
+    /// A refusal pressed since took this release's place, and the server
+    /// asks it again instead.
+    Superseded(crate::link::admin_service::HeldAnswer),
 }
 
 /// **What an answer to a held turn says, kept on the hold** for its panel:
@@ -3647,7 +3651,13 @@ impl Listener {
     /// The press waits `wait`, the page's own wait, for the first answer
     /// that is not `busy`, and is answered [`HoldAsked::AskingAgain`] past
     /// it. A `busy` while another press already asks again for the same
-    /// hold is [`HoldAsked::AlreadyAsking`], asked no more by this one.
+    /// hold is [`HoldAsked::AlreadyAsking`], asked no more by this one,
+    /// save a refusal while a release is asked again: the refusal takes
+    /// its place as the safer answer, and the release's asking ends
+    /// [`HoldAsked::Superseded`] at its next wake. The asking ends too at
+    /// the deadline and 30 s by the agent's clock, or, where the record
+    /// names `hold_ms`, at the read and `hold_ms` and 30 s by the server's
+    /// ([`crate::link::hold::Hold::asks_at`]).
     pub async fn answer_hold(
         &self,
         asker: &Asker,
@@ -3657,8 +3667,17 @@ impl Listener {
     ) -> HoldAsked {
         let (tell, told) = oneshot::channel();
         let (me, asker, agent) = (self.clone(), asker.clone(), agent.clone());
-        let task = tokio::spawn(async move { me.ask_hold_again(asker, agent, held, tell).await });
         {
+            // **No task after the stop** (the Planner's review of #459): the
+            // stop sets this flag under the workers' lock before it drains
+            // the tasks, so a task pushed while it is down is drained, and a
+            // press after it is answered as lost with nothing spawned.
+            let workers = self.inner.workers.lock().unwrap();
+            if workers.stopped {
+                return HoldAsked::Answered(Err(VerbError::Lost));
+            }
+            let task =
+                tokio::spawn(async move { me.ask_hold_again(asker, agent, held, tell).await });
             let mut tasks = self.inner.tasks.lock().unwrap();
             tasks.retain(|t| !t.is_finished());
             tasks.push(task);
@@ -3672,7 +3691,8 @@ impl Listener {
     }
 
     /// The asking of [`Listener::answer_hold`], telling the press its first
-    /// answer that is not `busy`, or that the hold cleared.
+    /// answer that is not `busy`, or that the hold cleared, or that a
+    /// refusal took its place.
     async fn ask_hold_again(
         &self,
         asker: Asker,
@@ -3680,61 +3700,72 @@ impl Listener {
         held: HeldTurnAnswer,
         tell: oneshot::Sender<HoldAsked>,
     ) {
+        use crate::link::hold::{Start, Still};
         let holds = &self.inner.holds;
         let (run, turn, answer) = (held.run().to_owned(), held.turn().to_owned(), held.answer());
         let mut tell = Some(tell);
-        let mut asking = false;
+        let mut ticket = None;
         let mut halting = self.inner.halting.subscribe();
+        let ended = |tell: &mut Option<oneshot::Sender<HoldAsked>>, how: HoldAsked| {
+            if let Some(tell) = tell.take() {
+                let _ = tell.send(how);
+            }
+        };
         loop {
             let asked = self
                 .held_turn_for_person(&asker, &agent, held.clone())
                 .await;
             let busy = matches!(&asked, Err(VerbError::Fault(f)) if f.kind == VerbFault::BUSY);
-            if busy {
-                let now = u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0);
-                let within = holds
+            let within = busy
+                && holds
                     .of(&agent)
-                    .is_some_and(|h| h.is(&run, &turn) && now < h.asks_until_ms());
-                if within && !asking && !holds.start_asking(&agent, &run, &turn, answer) {
-                    // Another press asks again for this hold already.
-                    if let Some(tell) = tell.take() {
-                        let _ = tell.send(HoldAsked::AlreadyAsking);
-                    }
-                    return;
-                }
-                if within {
-                    asking = true;
-                    let gap =
-                        Duration::from_millis(self.inner.hold_reask_ms.load(Ordering::Relaxed));
-                    tokio::select! {
-                        _ = tokio::time::sleep(gap) => {}
-                        _ = halting.changed() => {
-                            holds.stop_asking(&agent, &run, &turn, None);
-                            return;
+                    .is_some_and(|h| h.is(&run, &turn) && h.asks_at(Utc::now()));
+            if within {
+                let mine = match ticket {
+                    Some(mine) => mine,
+                    None => match holds.start_asking(&agent, &run, &turn, answer) {
+                        Start::Started(mine) => {
+                            ticket = Some(mine);
+                            mine
                         }
+                        Start::AlreadyAsking(by) => {
+                            return ended(&mut tell, HoldAsked::AlreadyAsking(by));
+                        }
+                        Start::Cleared => return ended(&mut tell, HoldAsked::Cleared),
+                    },
+                };
+                let gap = Duration::from_millis(self.inner.hold_reask_ms.load(Ordering::Relaxed));
+                tokio::select! {
+                    _ = tokio::time::sleep(gap) => {}
+                    _ = halting.changed() => {
+                        holds.stop_asking(&agent, &run, &turn, mine, None);
+                        return;
                     }
-                    if holds.stands(&agent, &run, &turn) {
-                        continue;
+                }
+                match holds.still_asking(&agent, &run, &turn, mine) {
+                    Still::Mine => continue,
+                    Still::Superseded(by) => {
+                        tracing::info!(
+                            "{agent}: the hold run {run} turn {turn}: {} replaced {} asked again",
+                            by.line(),
+                            answer.line()
+                        );
+                        return ended(&mut tell, HoldAsked::Superseded(by));
                     }
-                    tracing::info!(
-                        "{agent}: the hold run {run} turn {turn} cleared while its answer was asked again"
-                    );
-                    if let Some(tell) = tell.take() {
-                        let _ = tell.send(HoldAsked::Cleared);
+                    Still::Cleared => {
+                        tracing::info!(
+                            "{agent}: the hold run {run} turn {turn} cleared while its answer was asked again"
+                        );
+                        return ended(&mut tell, HoldAsked::Cleared);
                     }
-                    return;
                 }
             }
             let said = hold_said(&asked);
-            if asking {
-                holds.stop_asking(&agent, &run, &turn, Some(said));
-            } else {
-                holds.said(&agent, &run, &turn, said);
+            match ticket {
+                Some(mine) => holds.stop_asking(&agent, &run, &turn, mine, Some(said)),
+                None => holds.said(&agent, &run, &turn, said),
             }
-            if let Some(tell) = tell.take() {
-                let _ = tell.send(HoldAsked::Answered(asked));
-            }
-            return;
+            return ended(&mut tell, HoldAsked::Answered(asked));
         }
     }
 

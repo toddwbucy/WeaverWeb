@@ -81,11 +81,20 @@ pub struct Hold {
     /// The time a caller shows, the harness's wall clock in Unix
     /// milliseconds and approximate.
     pub deadline_wall_ms: u64,
-    /// When the server read the record, which a `show` must follow to clear
-    /// the hold as unloaded.
+    /// The hold's setting, `hold_ms`, where the record carries it: with
+    /// [`Hold::read_at`], the server's own cap on its asking again.
+    pub hold_ms: Option<u64>,
+    /// When the server read the record, on the server's clock.
     pub read_at: DateTime<Utc>,
+    /// **Whether the record came in an opening's replay** (Spec 7.2): the
+    /// trace before the opening's boundary, which the opening's `show` and
+    /// every ask after it follow, so any `show` answering unloaded after
+    /// the server read it clears it ([`Holds::unloaded`]).
+    pub replayed: bool,
     /// The answer the server is asking again on `busy`, where it is.
     pub asking: Option<HeldAnswer>,
+    /// The ticket of the asking that stands, so a superseded one stops.
+    pub asking_ticket: u64,
     /// What the last answer to this hold said, for the panel.
     pub said: Option<String>,
 }
@@ -109,10 +118,28 @@ impl Hold {
         u64::try_from(now.timestamp_millis()).is_ok_and(|now| now > self.deadline_wall_ms)
     }
 
-    /// **The end of the server's asking again** (Spec 7.10): the deadline
-    /// and 30 s past it, in Unix milliseconds.
+    /// **The end of the server's asking again** (Spec 7.10) by the agent's
+    /// clock: the deadline and 30 s past it, in Unix milliseconds.
     pub fn asks_until_ms(&self) -> u64 {
         self.deadline_wall_ms.saturating_add(RETRY_PAST_MS)
+    }
+
+    /// **Whether the server still asks again at `now`** (Spec 7.10): before
+    /// [`Hold::asks_until_ms`], which is the agent's wall clock, and, where
+    /// the record names its `hold_ms`, before the read and `hold_ms` and
+    /// 30 s on the server's own clock, so an agent's clock set far ahead
+    /// does not hold the asking open.
+    pub fn asks_at(&self, now: DateTime<Utc>) -> bool {
+        let by_agent =
+            u64::try_from(now.timestamp_millis()).is_ok_and(|now| now < self.asks_until_ms());
+        let by_server = self.hold_ms.is_none_or(|ms| {
+            i64::try_from(ms.saturating_add(RETRY_PAST_MS))
+                .ok()
+                .and_then(chrono::TimeDelta::try_milliseconds)
+                .and_then(|d| self.read_at.checked_add_signed(d))
+                .is_none_or(|end| now < end)
+        });
+        by_agent && by_server
     }
 
     /// Whether this hold is the one `run` and `turn` name.
@@ -252,10 +279,35 @@ fn held(
         ste,
         risky,
         deadline_wall_ms,
+        hold_ms: payload.get("hold_ms").and_then(|h| h.as_u64()),
         read_at: at,
+        replayed: event.replayed,
         asking: None,
+        asking_ticket: 0,
         said: None,
     }))
+}
+
+/// **What marking a hold as asked again did** ([`Holds::start_asking`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// The asking is this press's, under its ticket.
+    Started(u64),
+    /// Another press asks this answer, or a refusal a release may not take
+    /// the place of.
+    AlreadyAsking(HeldAnswer),
+    /// The hold no longer stands.
+    Cleared,
+}
+
+/// **Whether an asking still stands** ([`Holds::still_asking`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Still {
+    Mine,
+    /// A refusal took its place.
+    Superseded(HeldAnswer),
+    /// The hold no longer stands.
+    Cleared,
 }
 
 /// **The holds of every agent**, one each, shared by the listener and the
@@ -308,10 +360,22 @@ impl Holds {
     }
 
     /// **A `show` asked at `asked` answered unloaded**: it clears a hold
-    /// read before the ask, and no hold read after it.
+    /// read before the ask, and a hold read from an opening's replay
+    /// whenever it was read, and no live hold read after the ask.
+    ///
+    /// **A replayed hold is the trace before the opening's boundary**, and
+    /// admin-con runs the opening's `show` after that boundary, with no
+    /// other invocation in flight while an opening stands (Spec 7.2). So a
+    /// `show` whose answer lands after the server read a replayed hold ran
+    /// after the hold's record, though the server asked it first: a restart
+    /// rebuilds a hold from the backfill after asking the admission's
+    /// `show`, and a worker that died while held wrote no end.
     pub fn unloaded(&self, agent: &AgentId, asked: DateTime<Utc>) -> bool {
         let mut held = self.held.lock().unwrap();
-        if held.get(agent).is_some_and(|h| h.read_at <= asked) {
+        if held
+            .get(agent)
+            .is_some_and(|h| h.replayed || h.read_at <= asked)
+        {
             held.remove(agent);
             true
         } else {
@@ -325,16 +389,43 @@ impl Holds {
     }
 
     /// **Marks the hold `run` and `turn` name as asked again** for
-    /// `answer`, where it stands and nothing else asks for it: whether it
-    /// was marked.
-    pub fn start_asking(&self, agent: &AgentId, run: &str, turn: &str, answer: HeldAnswer) -> bool {
+    /// `answer` (Spec 7.10): where nothing asks for it, or where a release
+    /// is asked and this is a refusal, which takes its place as the safer
+    /// answer and stops the release's asking at its next wake. A release
+    /// never takes a refusal's place, and one answer is asked by one press.
+    pub fn start_asking(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        turn: &str,
+        answer: HeldAnswer,
+    ) -> Start {
         let mut held = self.held.lock().unwrap();
         match held.get_mut(agent) {
-            Some(h) if h.is(run, turn) && h.asking.is_none() => {
-                h.asking = Some(answer);
-                true
-            }
-            _ => false,
+            Some(h) if h.is(run, turn) => match h.asking {
+                Some(asked) if !(asked == HeldAnswer::Release && answer == HeldAnswer::Refuse) => {
+                    Start::AlreadyAsking(asked)
+                }
+                _ => {
+                    h.asking = Some(answer);
+                    h.asking_ticket += 1;
+                    Start::Started(h.asking_ticket)
+                }
+            },
+            _ => Start::Cleared,
+        }
+    }
+
+    /// **Whether the asking holding `ticket` still stands** for the hold
+    /// `run` and `turn` name.
+    pub fn still_asking(&self, agent: &AgentId, run: &str, turn: &str, ticket: u64) -> Still {
+        match self.held.lock().unwrap().get(agent) {
+            Some(h) if h.is(run, turn) => match h.asking {
+                Some(_) if h.asking_ticket == ticket => Still::Mine,
+                Some(by) => Still::Superseded(by),
+                None => Still::Superseded(HeldAnswer::Refuse),
+            },
+            _ => Still::Cleared,
         }
     }
 
@@ -349,15 +440,23 @@ impl Holds {
             .and_then(|h| h.asking)
     }
 
-    /// **The asking again ended** for the hold `run` and `turn` name, with
-    /// what its last answer said, where the hold still stands.
-    pub fn stop_asking(&self, agent: &AgentId, run: &str, turn: &str, said: Option<String>) {
+    /// **The asking holding `ticket` ended** for the hold `run` and `turn`
+    /// name, with what its last answer said, where the hold still stands
+    /// and no later asking took its place.
+    pub fn stop_asking(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        turn: &str,
+        ticket: u64,
+        said: Option<String>,
+    ) {
         if let Some(h) = self
             .held
             .lock()
             .unwrap()
             .get_mut(agent)
-            .filter(|h| h.is(run, turn))
+            .filter(|h| h.is(run, turn) && h.asking_ticket == ticket && h.asking.is_some())
         {
             h.asking = None;
             if said.is_some() {
@@ -413,7 +512,8 @@ pub fn marked(english: &str, risky: &[Risky]) -> Vec<Stretch> {
         .map(|r| r.word.to_ascii_lowercase())
         .filter(|w| !w.is_empty())
         .collect();
-    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    // Longest first, equal words side by side so the dedup meets them.
+    words.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     words.dedup();
     let mut stretches = Vec::new();
     let mut plain_from = 0;

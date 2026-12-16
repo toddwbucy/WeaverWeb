@@ -1856,9 +1856,9 @@ async fn held_answer(
                     "the turn is not held: its hold had ended already, and the panel clears"
                         .to_owned(),
                 ),
-                Some("unanswered") => Some(
-                    "the agent did not answer: its hold may stand, so ask again".to_owned(),
-                ),
+                Some("unanswered") => {
+                    Some("the agent did not answer: its hold may stand, so ask again".to_owned())
+                }
                 _ => None,
             };
             outcome_shown(line, &outcome, said)
@@ -1897,13 +1897,23 @@ async fn held_answer(
             when(at),
             wait.as_secs()
         )),
-        HoldAsked::AlreadyAsking => Shown::in_flight(
-            "The agent's service is busy, and the server already asks an answer to this hold again: the panel says what it answered.".to_owned(),
-        ),
+        HoldAsked::AlreadyAsking(by) => Shown::in_flight(format!(
+            "The agent's service is busy, and the server already asks {} again for this hold, from an earlier press: the panel says what it answered.{}",
+            by.line(),
+            if by == HeldAnswer::Refuse && line != by.line() {
+                " A release does not take a refusal's place."
+            } else {
+                ""
+            }
+        )),
         HoldAsked::Cleared => Shown::bare(
             "the hold cleared while the server asked again: the trace or a show ended it",
             String::new(),
         ),
+        HoldAsked::Superseded(by) => Shown::in_flight(format!(
+            "A later press asked {} for this hold, and the server asks that again instead of {line}: the panel says what it answered.",
+            by.line()
+        )),
     };
     let answer = Answer {
         agent_id: row.agent_id.as_str().to_owned(),

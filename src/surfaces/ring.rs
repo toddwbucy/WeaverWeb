@@ -492,7 +492,7 @@ struct Chat {
 /// The value of the query's member `name`, if any: its first, whatever it
 /// holds, so a member named twice is read at its first (an invalid first
 /// selects nothing).
-fn member<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+pub(crate) fn member<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
     query?
         .split('&')
         .find_map(|m| m.strip_prefix(name).and_then(|v| v.strip_prefix('=')))
@@ -856,6 +856,109 @@ pub fn column(
     }
 }
 
+/// What the selection fills the columns with, read.
+type Filled = (
+    Vec<super::ring_fill::KeptLine>,
+    Option<super::ring_fill::EntriesList>,
+    Option<super::ring_fill::RowsList>,
+    Option<Details>,
+);
+
+/// **The columns filled for the selection** (act 3b); none where it names
+/// an entry, a table or a row the agent does not hold, which the page
+/// answers as not found.
+#[allow(clippy::too_many_arguments)]
+async fn fill_columns(
+    store: &Store,
+    seams: &Seams,
+    agent: &str,
+    person: &str,
+    id: &crate::store::key::AgentId,
+    may_write: bool,
+    fill: &super::ring_fill::Fill,
+    kept: Option<&super::prepare_rows::RowKept>,
+) -> anyhow::Result<Option<Filled>> {
+    use super::ring_fill::{Fill, Pick};
+    Ok(Some(match fill {
+        Fill::None | Fill::Prompt => {
+            let kept_lines = if *fill == Fill::None {
+                super::ring_fill::kept_lines(store, agent, id).await?
+            } else {
+                Vec::new()
+            };
+            (kept_lines, None, None, None)
+        }
+        Fill::Entries(pick) => {
+            let here = match pick {
+                Some(Pick::One(e)) => Some(e.as_str()),
+                Some(Pick::New) => Some(""),
+                None => None,
+            };
+            let list = super::ring_fill::entries_list(store, agent, id, may_write, here).await?;
+            let details = match pick {
+                None => None,
+                Some(Pick::New) if !may_write => return Ok(None),
+                Some(p) => {
+                    let one = match p {
+                        Pick::One(e) => Some(e.as_str()),
+                        Pick::New => None,
+                    };
+                    match super::prepare::entry_details(
+                        store, seams, agent, person, id, may_write, one,
+                    )
+                    .await?
+                    {
+                        Some(e) => Some(Details::Entry(Box::new(e))),
+                        None => return Ok(None),
+                    }
+                }
+            };
+            (Vec::new(), Some(list), None, details)
+        }
+        Fill::Rows { table, row } => {
+            let Some(list) =
+                super::ring_fill::rows_list(store, agent, id, table, may_write, row.as_ref())
+                    .await?
+            else {
+                return Ok(None);
+            };
+            let details = match row {
+                None => None,
+                Some(pick) => {
+                    let Some((staged, place, declared)) =
+                        super::ring_fill::staged_table(store, id, table).await?
+                    else {
+                        return Ok(None);
+                    };
+                    if *pick == Pick::New && !may_write {
+                        return Ok(None);
+                    }
+                    let selected = match pick {
+                        Pick::One(r) => Some(r.as_str()),
+                        Pick::New => None,
+                    };
+                    let (live, _) = store
+                        .state_rows_first(id, table, super::ring_fill::ROWS_LISTED)
+                        .await?;
+                    let view = super::prepare_rows::RowsView::read(
+                        store, agent, id, &staged, place, &declared, &live, selected, may_write,
+                        true, kept,
+                    )
+                    .await?;
+                    match view {
+                        Some(mut view) => {
+                            view.in_details(agent);
+                            Some(Details::Row(Box::new(view)))
+                        }
+                        None => return Ok(None),
+                    }
+                }
+            };
+            (Vec::new(), None, Some(list), details)
+        }
+    }))
+}
+
 #[derive(Template)]
 #[template(path = "ring_page.html")]
 struct RingPage {
@@ -885,6 +988,63 @@ struct RingPage {
     /// **What opens wide** (act 3a): the entries where any is declared and
     /// each table holding live rows, for the column's database.
     wide_links: Vec<(String, String)>,
+    /// **What the selection fills the columns with** (act 3b): what Weaver
+    /// Web keeps, with nothing selected; the system prompt's box; the
+    /// entries' list; a staged table's rows; and the Details column.
+    kept: Vec<super::ring_fill::KeptLine>,
+    prompt_box: bool,
+    entries: Option<super::ring_fill::EntriesList>,
+    rows: Option<super::ring_fill::RowsList>,
+    details: Option<Details>,
+    details_none: &'static str,
+}
+
+/// **The Details column's content** (act 3b): the selected entry's box or
+/// the declare form, or the selected row's form and versions or a new row's
+/// form.
+pub(crate) enum Details {
+    Entry(Box<super::prepare::EntriesView>),
+    Row(Box<super::prepare_rows::RowsView>),
+}
+
+impl Details {
+    fn title(&self) -> String {
+        match self {
+            Details::Entry(e) => e.title(),
+            Details::Row(r) => match &r.form {
+                Some(f) if !f.is_new => format!("A row of {}", r.table),
+                Some(_) => format!("A new row of {}", r.table),
+                None => format!("A row of {}", r.table),
+            },
+        }
+    }
+}
+
+/// **A refused row write drawn again on this page** (act 3b): the page at
+/// the row's table with the row selected, at `status`, the fields as typed
+/// and the version read kept in the Details column's form.
+pub(crate) async fn row_answered(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    status: StatusCode,
+    table: &str,
+    kept: super::prepare_rows::RowKept,
+) -> Response {
+    let query = match &kept.row {
+        Some(row) => format!("rows={table}&row={row}"),
+        None => format!("rows={table}&row=new"),
+    };
+    drawn(
+        store.clone(),
+        seams,
+        headers.clone(),
+        agent.to_owned(),
+        Some(query),
+        Some((status, kept)),
+    )
+    .await
 }
 
 /// **The agent page with its loop drawn as the ring** (Spec 6.3, act 2b),
@@ -895,6 +1055,19 @@ pub(crate) async fn page(
     headers: HeaderMap,
     agent: String,
     query: Option<String>,
+) -> Response {
+    drawn(store, seams, headers, agent, query, None).await
+}
+
+/// **The page drawn**, at `status` with a refused row write's `kept` where
+/// it answers one (act 3b).
+async fn drawn(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: Option<String>,
+    kept_row: Option<(StatusCode, super::prepare_rows::RowKept)>,
 ) -> Response {
     let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
@@ -949,6 +1122,26 @@ pub(crate) async fn page(
         Err(e) => return fault(e),
     };
     let selected = selected_of(query.as_deref());
+    // **What the selection fills the columns with** (act 3b).
+    let fill = super::ring_fill::fill_of(query.as_deref(), selected);
+    let may_write = granted.contains(crate::store::state::WRITE_LINE);
+    let filled = fill_columns(
+        &store,
+        seams,
+        &agent,
+        &session.person_id,
+        &id,
+        may_write,
+        &fill,
+        kept_row.as_ref().map(|(_, k)| k),
+    )
+    .await;
+    let (kept, entries, rows, details) = match filled {
+        Ok(Some(filled)) => filled,
+        Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    };
+    let status = kept_row.as_ref().map_or(StatusCode::OK, |(s, _)| *s);
     let all = all_links(query.as_deref());
     let record = confirmed
         .as_ref()
@@ -999,15 +1192,44 @@ pub(crate) async fn page(
         chat_said: CHAT_SAID,
         cols: super::agent_columns::ColumnsView::of(&layout, &agent, query.as_deref()),
         wide_links,
+        prompt_box: fill == super::ring_fill::Fill::Prompt,
+        kept,
+        entries,
+        rows,
+        details,
+        details_none: super::ring_fill::DETAILS_NONE,
         agent_id: agent,
     };
+    let mut page = page;
+    if let Some((title, kind, about)) = match &page.entries {
+        Some(_) => Some((
+            "The state entries".to_owned(),
+            "kept in Weaver Web",
+            super::ring_fill::ENTRIES_SAID,
+        )),
+        None => page.rows.as_ref().map(|r| {
+            (
+                format!("Rows of {}", r.table),
+                "a table of the staged schema",
+                super::ring_fill::ROWS_SAID,
+            )
+        }),
+    } {
+        page.column = Column {
+            crumb: "Selected table",
+            title,
+            kind: kind.to_owned(),
+            about: Some(about),
+            covers: None,
+            tables: Vec::new(),
+            model: None,
+            note: None,
+            note_link: None,
+            database: None,
+        };
+    }
     match page.render() {
-        Ok(html) => (
-            StatusCode::OK,
-            [(header::CACHE_CONTROL, "no-store")],
-            Html(html),
-        )
-            .into_response(),
+        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
         Err(e) => fault(e),
     }
 }

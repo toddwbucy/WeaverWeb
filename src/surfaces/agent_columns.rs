@@ -3,16 +3,19 @@
 //! **The agent page's columns, kept per person** (Spec 6.3, act 3a; the
 //! Planner's rulings of 2026-12-15, and the floorplan-weaver hub's columns,
 //! the operator's word of 2026-12-15). The ring keeps the middle at the
-//! full width, never folds and takes the difference; its two side columns,
-//! the tables column and the agent's chat, each stand left or right of it,
-//! in an order kept per person. Each side column folds to a 44 px rail and
+//! full width, never folds and takes the difference; its three side
+//! columns, the tables column, the Details column (act 3b, where the
+//! selected row's form opens) and the agent's chat, each stand left or
+//! right of it, in an order kept per person. Each side column folds to a 44 px rail and
 //! is as wide as the person last made it, by the gap beside it; on a window
 //! too narrow for them, the side columns give way, the least recently
 //! opened first, which the module (`agent_columns.js`) works out from the
 //! order kept here.
 //!
-//! **The store keeps the layout** (`store::page_columns`, migration
-//! `0074`): each change is one row and the person's latest row is drawn. A
+//! **The store keeps the layout** (`store::page_columns`, migrations
+//! `0074` and `0075`): each change is one row and the person's latest row
+//! is drawn; a row kept before `0075` names three columns and is read with
+//! the Details column just after the tables column. A
 //! browser keeps the same layout in a cookie of its own,
 //! `__Host-weaver_agent_columns`, written at every change, which is read
 //! only where the person has kept no row: a first visit's fallback. The
@@ -68,6 +71,9 @@ pub const WIDTH: (u32, u32) = (320, 4096);
 pub const TABLES_DEFAULT: u32 = 416;
 /// The chat's default width, the stylesheet's 24rem.
 pub const CHAT_DEFAULT: u32 = 384;
+/// The Details column's default width, the stylesheet's 26rem: a row's form
+/// one field to a line (act 3b).
+pub const DETAILS_DEFAULT: u32 = 416;
 
 /// **The ring's floor**, in px: the width under which its drawing stops
 /// reading, which the side columns give way to keep (the stylesheet's
@@ -81,13 +87,17 @@ pub const UNKEPT: &str =
 /// What the write answers where its ask is none it knows.
 pub const REFUSED: &str = "not a change to the agent page's columns";
 
-/// **One of the page's three columns.**
+/// **One of the page's four columns.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Col {
     Ring,
     Tables,
+    Details,
     Chat,
 }
+
+/// **The side columns**, in the order their widths and folds are kept.
+pub const SIDES: [Col; 3] = [Col::Tables, Col::Details, Col::Chat];
 
 impl Col {
     /// The column's word, in a stored order and a form.
@@ -95,6 +105,7 @@ impl Col {
         match self {
             Col::Ring => "ring",
             Col::Tables => "tables",
+            Col::Details => "details",
             Col::Chat => "chat",
         }
     }
@@ -103,6 +114,7 @@ impl Col {
         match word {
             "ring" => Some(Col::Ring),
             "tables" => Some(Col::Tables),
+            "details" => Some(Col::Details),
             "chat" => Some(Col::Chat),
             _ => None,
         }
@@ -117,6 +129,7 @@ impl Col {
         match self {
             Col::Ring => 'r',
             Col::Tables => 't',
+            Col::Details => 'd',
             Col::Chat => 'c',
         }
     }
@@ -125,6 +138,7 @@ impl Col {
         match letter {
             'r' => Some(Col::Ring),
             't' => Some(Col::Tables),
+            'd' => Some(Col::Details),
             'c' => Some(Col::Chat),
             _ => None,
         }
@@ -135,36 +149,41 @@ impl Col {
         match self {
             Col::Ring => ".ring-drawing",
             Col::Tables => ".ring-tables",
+            Col::Details => ".ring-details",
             Col::Chat => ".ring-chat",
         }
     }
+
+    /// A side column's place among [`SIDES`], where its width and fold are
+    /// kept; the ring has none.
+    fn index(self) -> Option<usize> {
+        SIDES.iter().position(|c| *c == self)
+    }
 }
 
-/// **A person's layout of the agent page**: the three columns in their
-/// order, left to right, each side column's width where it has one,
-/// whether each is folded, and the side columns in the order last opened,
-/// the most recent last.
+/// **A person's layout of the agent page**: the four columns in their
+/// order, left to right, each side column's width where it has one and
+/// whether it is folded, by its place in [`SIDES`], and the side columns in
+/// the order last opened, the most recent last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    pub order: [Col; 3],
-    pub tables_width: Option<u32>,
-    pub chat_width: Option<u32>,
-    pub tables_folded: bool,
-    pub chat_folded: bool,
+    pub order: [Col; 4],
+    pub widths: [Option<u32>; 3],
+    pub folds: [bool; 3],
     pub opened: Vec<Col>,
 }
 
 impl Default for Layout {
     /// The ring in the middle by its place first: the ring, then the
-    /// tables column at its right and the chat at the far right (the
-    /// operator's pick of 2026-12-15), none folded, each its default width.
+    /// tables column at its right (the operator's pick of 2026-12-15), the
+    /// Details column beside it, where the selected row's form opens (act
+    /// 3b), and the chat at the far right, none folded, each its default
+    /// width.
     fn default() -> Self {
         Layout {
-            order: [Col::Ring, Col::Tables, Col::Chat],
-            tables_width: None,
-            chat_width: None,
-            tables_folded: false,
-            chat_folded: false,
+            order: [Col::Ring, Col::Tables, Col::Details, Col::Chat],
+            widths: [None; 3],
+            folds: [false; 3],
             opened: Vec::new(),
         }
     }
@@ -177,18 +196,30 @@ fn opened_of(words: &str) -> Option<Vec<Col>> {
         return Some(Vec::new());
     }
     let cols: Vec<Col> = words.split(',').map(Col::side).collect::<Option<_>>()?;
-    (cols.len() <= 2 && !(cols.len() == 2 && cols[0] == cols[1])).then_some(cols)
+    let once = cols.iter().enumerate().all(|(i, c)| !cols[..i].contains(c));
+    (cols.len() <= SIDES.len() && once).then_some(cols)
 }
 
-/// An order of the three columns, each once, from its words.
-fn order_of(words: &str) -> Option<[Col; 3]> {
+/// **An order of the four columns, each once, from its words.**
+fn order_of(words: &str) -> Option<[Col; 4]> {
     let cols: Vec<Col> = words.split(',').map(Col::of).collect::<Option<_>>()?;
     distinct(&cols)
 }
 
-fn distinct(cols: &[Col]) -> Option<[Col; 3]> {
-    let order: [Col; 3] = cols.try_into().ok()?;
-    let all = [Col::Ring, Col::Tables, Col::Chat];
+/// **A stored order**: the four, or the three a row kept before `0075`
+/// names, read with the Details column just after the tables column.
+fn stored_order_of(words: &str) -> Option<[Col; 4]> {
+    let mut cols: Vec<Col> = words.split(',').map(Col::of).collect::<Option<_>>()?;
+    if cols.len() == 3 && !cols.contains(&Col::Details) {
+        let at = cols.iter().position(|c| *c == Col::Tables)? + 1;
+        cols.insert(at, Col::Details);
+    }
+    distinct(&cols)
+}
+
+fn distinct(cols: &[Col]) -> Option<[Col; 4]> {
+    let order: [Col; 4] = cols.try_into().ok()?;
+    let all = [Col::Ring, Col::Tables, Col::Details, Col::Chat];
     all.iter().all(|c| order.contains(c)).then_some(order)
 }
 
@@ -232,34 +263,18 @@ impl Layout {
 
     /// A side column's kept width.
     pub fn width(&self, col: Col) -> Option<u32> {
-        match col {
-            Col::Tables => self.tables_width,
-            Col::Chat => self.chat_width,
-            Col::Ring => None,
-        }
+        col.index().and_then(|i| self.widths[i])
     }
 
     /// Whether a side column is folded.
     pub fn folded(&self, col: Col) -> bool {
-        match col {
-            Col::Tables => self.tables_folded,
-            Col::Chat => self.chat_folded,
-            Col::Ring => false,
-        }
+        col.index().is_some_and(|i| self.folds[i])
     }
 
-    fn width_mut(&mut self, col: Col) -> &mut Option<u32> {
-        match col {
-            Col::Chat => &mut self.chat_width,
-            _ => &mut self.tables_width,
-        }
-    }
-
-    fn folded_mut(&mut self, col: Col) -> &mut bool {
-        match col {
-            Col::Chat => &mut self.chat_folded,
-            _ => &mut self.tables_folded,
-        }
+    /// A side column's width and fold, to change; never asked of the ring.
+    fn side_mut(&mut self, col: Col) -> (&mut Option<u32>, &mut bool) {
+        let i = col.index().unwrap_or(0);
+        (&mut self.widths[i], &mut self.folds[i])
     }
 
     /// **A move one place**: the column changes places with its neighbour
@@ -271,7 +286,7 @@ impl Layout {
         let to = if left {
             at.checked_sub(1)
         } else {
-            Some(at + 1).filter(|t| *t < 3)
+            Some(at + 1).filter(|t| *t < self.order.len())
         };
         if let Some(to) = to {
             next.order.swap(at, to);
@@ -281,43 +296,50 @@ impl Layout {
 
     /// **The row this layout is kept as.**
     pub fn stored(&self) -> StoredLayout {
+        let w = |c: Col| self.width(c).map(|w| w as i32);
         StoredLayout {
             arrangement: self.arrangement(),
-            tables_width: self.tables_width.map(|w| w as i32),
-            chat_width: self.chat_width.map(|w| w as i32),
-            tables_folded: self.tables_folded,
-            chat_folded: self.chat_folded,
+            tables_width: w(Col::Tables),
+            chat_width: w(Col::Chat),
+            details_width: w(Col::Details),
+            tables_folded: self.folded(Col::Tables),
+            chat_folded: self.folded(Col::Chat),
+            details_folded: self.folded(Col::Details),
             opened: self.opened_words(),
         }
     }
 
     /// **A stored row read by this module's rule**: an order or a width
     /// the rule refuses reads as no row, so the page draws the default
-    /// rather than a layout it would not write.
+    /// rather than a layout it would not write. A row kept before `0075`
+    /// names three columns and holds no Details width or fold: it is read
+    /// with the Details column just after the tables column, open, at its
+    /// default width.
     pub fn from_stored(row: &StoredLayout) -> Option<Layout> {
+        let w = |w: Option<i32>| width_within(w.map(i64::from));
         Some(Layout {
-            order: order_of(&row.arrangement)?,
-            tables_width: width_within(row.tables_width.map(i64::from))?,
-            chat_width: width_within(row.chat_width.map(i64::from))?,
-            tables_folded: row.tables_folded,
-            chat_folded: row.chat_folded,
+            order: stored_order_of(&row.arrangement)?,
+            widths: [
+                w(row.tables_width)?,
+                w(row.details_width)?,
+                w(row.chat_width)?,
+            ],
+            folds: [row.tables_folded, row.details_folded, row.chat_folded],
             opened: opened_of(&row.opened)?,
         })
     }
 
     /// **The cookie's value**: the order's letters, each side column's
-    /// width or `-`, the folded columns' letters or `-`, and the side
-    /// columns last opened, the most recent last, or `-`, dot-separated, as
-    /// `rtc.-.400.c.tc`.
+    /// width or `-` in the order of [`SIDES`], the folded columns' letters
+    /// or `-`, and the side columns last opened, the most recent last, or
+    /// `-`, dot-separated, as `rtdc.-.-.400.c.tc`.
     pub fn cookie(&self) -> String {
         let width = |w: Option<u32>| w.map_or("-".to_owned(), |w| w.to_string());
-        let mut folds = String::new();
-        if self.tables_folded {
-            folds.push('t');
-        }
-        if self.chat_folded {
-            folds.push('c');
-        }
+        let mut folds: String = SIDES
+            .iter()
+            .filter(|c| self.folded(**c))
+            .map(|c| c.letter())
+            .collect();
         if folds.is_empty() {
             folds.push('-');
         }
@@ -326,21 +348,22 @@ impl Layout {
         if opened.is_empty() {
             opened.push('-');
         }
-        format!(
-            "{letters}.{}.{}.{folds}.{opened}",
-            width(self.tables_width),
-            width(self.chat_width)
-        )
+        let widths: Vec<String> = SIDES.iter().map(|c| width(self.width(*c))).collect();
+        format!("{letters}.{}.{folds}.{opened}", widths.join("."))
     }
 
     /// **The cookie's value read**, or none where any part of it is not
-    /// what [`Layout::cookie`] writes.
+    /// what [`Layout::cookie`] writes. A copy of act 3a's three columns
+    /// reads as none, the first visit's fallback the default.
     pub fn read_cookie(value: &str) -> Option<Layout> {
         let parts: Vec<&str> = value.split('.').collect();
-        let [letters, tables, chat, folds, opened] = parts.as_slice() else {
+        let [letters, tables, details, chat, folds, opened] = parts.as_slice() else {
             return None;
         };
         let cols: Vec<Col> = letters.chars().map(Col::of_letter).collect::<Option<_>>()?;
+        if cols.len() != 4 {
+            return None;
+        }
         let width = |w: &str| -> Option<Option<u32>> {
             if w == "-" {
                 return Some(None);
@@ -350,13 +373,19 @@ impl Layout {
             }
             width_within(w.parse::<i64>().ok())
         };
-        let (tables_folded, chat_folded) = match *folds {
-            "-" => (false, false),
-            "t" => (true, false),
-            "c" => (false, true),
-            "tc" => (true, true),
-            _ => return None,
-        };
+        let mut layout_folds = [false; 3];
+        if *folds != "-" {
+            let mut last = None;
+            for letter in folds.chars() {
+                let i = Col::of_letter(letter).and_then(Col::index)?;
+                // In the order of the sides, each once.
+                if last.is_some_and(|l| l >= i) {
+                    return None;
+                }
+                last = Some(i);
+                layout_folds[i] = true;
+            }
+        }
         let opened = match *opened {
             "-" => String::new(),
             letters => letters
@@ -367,10 +396,8 @@ impl Layout {
         };
         Some(Layout {
             order: distinct(&cols)?,
-            tables_width: width(tables)?,
-            chat_width: width(chat)?,
-            tables_folded,
-            chat_folded,
+            widths: [width(tables)?, width(details)?, width(chat)?],
+            folds: layout_folds,
             opened: opened_of(&opened)?,
         })
     }
@@ -478,16 +505,17 @@ pub fn applied(from: &Layout, ask: &ColumnsAsk) -> Option<Layout> {
             return Some(from.moved(side()?, left));
         }
         "arrange" => next.order = order_of(ask.order.as_deref()?)?,
-        "fold" => *next.folded_mut(side()?) = true,
+        "fold" => *next.side_mut(side()?).1 = true,
         "open" => {
             let col = side()?;
-            *next.folded_mut(col) = false;
+            *next.side_mut(col).1 = false;
             next.mark_opened(col);
         }
         "home" => {
             let col = side()?;
-            *next.folded_mut(col) = false;
-            *next.width_mut(col) = None;
+            let (width, folded) = next.side_mut(col);
+            *folded = false;
+            *width = None;
             next.mark_opened(col);
         }
         "width" => {
@@ -497,11 +525,12 @@ pub fn applied(from: &Layout, ask: &ColumnsAsk) -> Option<Layout> {
                 return None;
             }
             let px: u32 = px.parse().ok()?;
+            let (width, folded) = next.side_mut(col);
             if px < WIDTH.0 {
-                *next.folded_mut(col) = true;
+                *folded = true;
             } else {
-                *next.width_mut(col) = Some(px.min(WIDTH.1));
-                *next.folded_mut(col) = false;
+                *width = Some(px.min(WIDTH.1));
+                *folded = false;
                 next.mark_opened(col);
             }
         }
@@ -642,6 +671,7 @@ pub struct ColumnsView {
     /// module's give-way.
     pub opened: String,
     pub tables: SideView,
+    pub details: SideView,
     pub chat: SideView,
     pub agent: String,
     pub query: String,
@@ -664,7 +694,7 @@ impl ColumnsView {
             },
             folded: layout.folded(col),
             can_left: layout.place(col) > 0,
-            can_right: layout.place(col) < 2,
+            can_right: layout.place(col) + 1 < layout.order.len(),
             width: layout.width(col).unwrap_or(default),
             default,
         };
@@ -672,6 +702,7 @@ impl ColumnsView {
             order: layout.arrangement(),
             opened: layout.opened_words(),
             tables: side(Col::Tables, "the tables column", TABLES_DEFAULT),
+            details: side(Col::Details, "the Details column", DETAILS_DEFAULT),
             chat: side(Col::Chat, "the chat", CHAT_DEFAULT),
             agent: agent.to_owned(),
             query: kept_query(query),
@@ -717,38 +748,48 @@ mod tests {
     #[test]
     fn a_move_is_one_place_and_every_change_is_what_it_names() {
         let d = Layout::default();
-        assert_eq!(d.arrangement(), "ring,tables,chat");
+        assert_eq!(d.arrangement(), "ring,tables,details,chat");
         let left = applied(&d, &ask("move", Some("chat"), &[("to", "left")])).unwrap();
-        assert_eq!(left.arrangement(), "ring,chat,tables");
+        assert_eq!(left.arrangement(), "ring,tables,chat,details");
         let past = applied(&d, &ask("move", Some("tables"), &[("to", "left")])).unwrap();
-        assert_eq!(past.arrangement(), "tables,ring,chat", "past the ring");
+        assert_eq!(
+            past.arrangement(),
+            "tables,ring,details,chat",
+            "past the ring"
+        );
         let edge = applied(&d, &ask("move", Some("chat"), &[("to", "right")])).unwrap();
         assert_eq!(edge, d, "at the edge it stands");
-        let arranged =
-            applied(&d, &ask("arrange", None, &[("order", "chat,ring,tables")])).unwrap();
-        assert_eq!(arranged.arrangement(), "chat,ring,tables");
+        let arranged = applied(
+            &d,
+            &ask("arrange", None, &[("order", "chat,details,ring,tables")]),
+        )
+        .unwrap();
+        assert_eq!(arranged.arrangement(), "chat,details,ring,tables");
         let folded = applied(&d, &ask("fold", Some("tables"), &[])).unwrap();
-        assert!(folded.tables_folded && !folded.chat_folded);
+        assert!(folded.folded(Col::Tables) && !folded.folded(Col::Chat));
         let opened = applied(&folded, &ask("open", Some("tables"), &[])).unwrap();
-        assert!(!opened.tables_folded);
+        assert!(!opened.folded(Col::Tables));
         assert_eq!(opened.opened, vec![Col::Tables], "an opening is marked");
         let wide = applied(&opened, &ask("width", Some("chat"), &[("px", "5000")])).unwrap();
-        assert_eq!(wide.chat_width, Some(WIDTH.1), "held at the ceiling");
+        assert_eq!(wide.width(Col::Chat), Some(WIDTH.1), "held at the ceiling");
         assert_eq!(wide.opened, vec![Col::Tables, Col::Chat], "the latest last");
         let again = applied(&wide, &ask("open", Some("tables"), &[])).unwrap();
         assert_eq!(again.opened, vec![Col::Chat, Col::Tables], "each once");
+        let details = applied(&again, &ask("width", Some("details"), &[("px", "600")])).unwrap();
+        assert_eq!(details.width(Col::Details), Some(600));
+        assert_eq!(details.opened, vec![Col::Chat, Col::Tables, Col::Details]);
         let set = applied(&d, &ask("width", Some("tables"), &[("px", "500")])).unwrap();
         let narrow = applied(&set, &ask("width", Some("tables"), &[("px", "10")])).unwrap();
-        assert!(narrow.tables_folded, "under the floor it folds");
-        assert_eq!(narrow.tables_width, Some(500), "and keeps its width");
+        assert!(narrow.folded(Col::Tables), "under the floor it folds");
+        assert_eq!(narrow.width(Col::Tables), Some(500), "and keeps its width");
         let back = applied(&narrow, &ask("width", Some("tables"), &[("px", "320")])).unwrap();
         assert!(
-            !back.tables_folded && back.tables_width == Some(320),
+            !back.folded(Col::Tables) && back.width(Col::Tables) == Some(320),
             "at the floor it opens"
         );
         let home = applied(&narrow, &ask("home", Some("tables"), &[])).unwrap();
         assert!(
-            !home.tables_folded && home.tables_width.is_none(),
+            !home.folded(Col::Tables) && home.width(Col::Tables).is_none(),
             "Home: open, default"
         );
         assert_eq!(home.opened, vec![Col::Tables]);
@@ -757,8 +798,10 @@ mod tests {
             ask("move", Some("ring"), &[("to", "left")]),
             ask("move", Some("chat"), &[("to", "up")]),
             ask("move", Some("nope"), &[("to", "left")]),
-            ask("arrange", None, &[("order", "ring,ring,chat")]),
+            ask("arrange", None, &[("order", "ring,ring,chat,details")]),
             ask("arrange", None, &[("order", "ring,tables")]),
+            ask("arrange", None, &[("order", "ring,details,chat")]),
+            ask("arrange", None, &[("order", "ring,tables,chat")]),
             ask("width", Some("chat"), &[("px", "-1")]),
             ask("width", Some("chat"), &[("px", "4e2")]),
             ask("fold", Some("ring"), &[]),
@@ -770,18 +813,18 @@ mod tests {
     }
 
     /// **The cookie and the row read back what was written**, and a value
-    /// not of their shape reads as none.
+    /// not of their shape reads as none. A row kept before `0075` names
+    /// three columns and reads with the Details column after the tables
+    /// column; a cookie of act 3a's shape reads as none.
     #[test]
     fn the_cookie_and_the_row_read_back_what_was_written() {
         let layout = Layout {
-            order: [Col::Chat, Col::Ring, Col::Tables],
-            tables_width: Some(500),
-            chat_width: None,
-            tables_folded: false,
-            chat_folded: true,
+            order: [Col::Chat, Col::Ring, Col::Tables, Col::Details],
+            widths: [Some(500), None, None],
+            folds: [false, true, true],
             opened: vec![Col::Chat, Col::Tables],
         };
-        assert_eq!(layout.cookie(), "crt.500.-.c.ct");
+        assert_eq!(layout.cookie(), "crtd.500.-.-.dc.ct");
         assert_eq!(Layout::read_cookie(&layout.cookie()), Some(layout.clone()));
         assert_eq!(Layout::from_stored(&layout.stored()), Some(layout.clone()));
         assert_eq!(
@@ -790,19 +833,36 @@ mod tests {
         );
         for bad in [
             "",
-            "rtc",
-            "rrc.-.-.-.-",
-            "rtc.-.-.x.-",
-            "rtc.100.-.-.-",
-            "rtc.99999.-.-.-",
-            "rtc.-.-.-",
-            "rtc.-.-.-.r",
-            "rtc.-.-.-.tt",
-            "rtc.-.-.-.tct",
+            "rtdc",
+            "rrdc.-.-.-.-.-",
+            "rtdc.-.-.-.x.-",
+            "rtdc.100.-.-.-.-",
+            "rtdc.99999.-.-.-.-",
+            "rtdc.-.-.-.-",
+            "rtdc.-.-.-.-.r",
+            "rtdc.-.-.-.-.tt",
+            "rtdc.-.-.-.ct.-",
+            "rtdc.-.-.-.tt.-",
+            "rtdc.-.-.-.-.-.-",
+            "rtc.-.-.-.-",
             "rtc.-.-.-.-.-",
         ] {
             assert_eq!(Layout::read_cookie(bad), None, "{bad}");
         }
+        let kept_before = StoredLayout {
+            arrangement: "chat,tables,ring".to_owned(),
+            tables_width: Some(500),
+            chat_width: None,
+            details_width: None,
+            tables_folded: false,
+            chat_folded: true,
+            details_folded: false,
+            opened: "tables,chat".to_owned(),
+        };
+        let read = Layout::from_stored(&kept_before).unwrap();
+        assert_eq!(read.arrangement(), "chat,tables,details,ring");
+        assert_eq!(read.width(Col::Tables), Some(500));
+        assert!(read.folded(Col::Chat) && !read.folded(Col::Details));
         let mut stored = layout.stored();
         stored.arrangement = "ring,tables".to_owned();
         assert_eq!(Layout::from_stored(&stored), None, "a row the rule refuses");
@@ -811,19 +871,20 @@ mod tests {
         assert_eq!(Layout::from_stored(&stored), None, "an opening of the ring");
     }
 
-    /// **The stylesheet places the three and widens only what is kept.**
+    /// **The stylesheet places the four and widens only what is kept.**
     #[test]
-    fn the_stylesheet_places_the_three_and_widens_only_what_is_kept() {
+    fn the_stylesheet_places_the_four_and_widens_only_what_is_kept() {
         let layout = Layout {
-            order: [Col::Tables, Col::Ring, Col::Chat],
-            chat_width: Some(400),
+            order: [Col::Tables, Col::Ring, Col::Details, Col::Chat],
+            widths: [None, None, Some(400)],
             ..Layout::default()
         };
         let css = layout.stylesheet();
         assert!(css.contains(".ring-tables { --ring-order: 0; }"), "{css}");
         assert!(css.contains(".ring-drawing { --ring-order: 1; }"), "{css}");
+        assert!(css.contains(".ring-details { --ring-order: 2; }"), "{css}");
         assert!(
-            css.contains(".ring-chat { --ring-order: 2; --ring-col-w: 400px; }"),
+            css.contains(".ring-chat { --ring-order: 3; --ring-col-w: 400px; }"),
             "{css}"
         );
     }

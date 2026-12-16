@@ -377,6 +377,24 @@ impl Store {
         Ok(names.into_iter().map(|(n,)| n).collect())
     }
 
+    /// **How many live rows each of an agent's tables holds**, by its
+    /// name, in one read: a table holding none is absent (the agent page's
+    /// whole database, act 3b).
+    pub async fn state_row_counts(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, i64>> {
+        let counts: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT table_name, count(*) FROM (SELECT DISTINCT ON (row_id) table_name, removed \
+             FROM state_row WHERE agent_id = $1 ORDER BY row_id, version DESC) h \
+             WHERE NOT removed GROUP BY table_name",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(counts.into_iter().collect())
+    }
+
     /// **An agent's table's first `most` live rows**, in the order of
     /// their keys' spellings, and how many it holds in all: the wide view's
     /// bounded read (the Planner's review of #454).

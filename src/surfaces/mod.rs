@@ -56,6 +56,7 @@ pub mod prompt_box;
 pub mod reading;
 pub mod record;
 pub mod ring;
+pub mod ring_fill;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;

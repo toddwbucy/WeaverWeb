@@ -1,0 +1,7 @@
+{#- **An entry's write answered in the Details column** (act 3b): the box
+    scoped, swapped into `#entry-details`, and the tables column's list of
+    entries drawn again out of band. -#}
+{% include "prepare_entries.html" %}
+<div id="entries-list" hx-swap-oob="true">
+{%- include "ring_entries_list.html" %}
+</div>

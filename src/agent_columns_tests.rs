@@ -138,11 +138,12 @@ async fn kept(s: &Store, person: &str) -> i64 {
 }
 
 /// The default as the stylesheet draws it: the ring, the tables column,
-/// the chat, and no width kept.
-const DEFAULT_SHEET: [&str; 3] = [
+/// the Details column, the chat, and no width kept.
+const DEFAULT_SHEET: [&str; 4] = [
     ".ring-drawing { --ring-order: 0; }",
     ".ring-tables { --ring-order: 1; }",
-    ".ring-chat { --ring-order: 2; }",
+    ".ring-details { --ring-order: 2; }",
+    ".ring-chat { --ring-order: 3; }",
 ];
 
 /// **A change is kept for its person and drawn on their next page**: a
@@ -187,7 +188,7 @@ async fn a_change_is_kept_for_its_person_and_drawn_on_their_next_page() {
     );
     let cookie = headers[header::SET_COOKIE].to_str().unwrap();
     assert!(
-        cookie.starts_with(&format!("{COOKIE}=trc.-.-.-.-;")),
+        cookie.starts_with(&format!("{COOKIE}=trdc.-.-.-.-.-;")),
         "{cookie}"
     );
     for attribute in [
@@ -203,13 +204,14 @@ async fn a_change_is_kept_for_its_person_and_drawn_on_their_next_page() {
     let css = sheet(&o, Some(&o.bea_session), None).await;
     assert!(css.contains(".ring-tables { --ring-order: 0; }"), "{css}");
     assert!(css.contains(".ring-drawing { --ring-order: 1; }"), "{css}");
-    assert!(css.contains(".ring-chat { --ring-order: 2; }"), "{css}");
+    assert!(css.contains(".ring-details { --ring-order: 2; }"), "{css}");
+    assert!(css.contains(".ring-chat { --ring-order: 3; }"), "{css}");
     assert!(!css.contains("--ring-col-w"), "{css}");
     // The page draws the order, the tables column's left move drawn off.
     let (status, bea_page) = page(&o, &o.bea_session, "").await;
     assert_eq!(status, StatusCode::OK, "{bea_page}");
     assert!(
-        bea_page.contains("data-order=\"tables,ring,chat\""),
+        bea_page.contains("data-order=\"tables,ring,details,chat\""),
         "{bea_page}"
     );
     assert!(
@@ -231,11 +233,11 @@ async fn a_change_is_kept_for_its_person_and_drawn_on_their_next_page() {
     }
     let (_, cay_page) = page(&o, &cay_session, "").await;
     assert!(
-        cay_page.contains("data-order=\"ring,tables,chat\""),
+        cay_page.contains("data-order=\"ring,tables,details,chat\""),
         "{cay_page}"
     );
     // A second change starts from the first: the chat moved left stands
-    // left of the ring.
+    // before the Details column.
     let (status, _, body) = send(
         &o.rig.app,
         "POST",
@@ -250,8 +252,9 @@ async fn a_change_is_kept_for_its_person_and_drawn_on_their_next_page() {
     assert_eq!(kept(&s, &o.bea).await, 2);
     let css = sheet(&o, Some(&o.bea_session), None).await;
     assert!(css.contains(".ring-tables { --ring-order: 0; }"), "{css}");
-    assert!(css.contains(".ring-chat { --ring-order: 1; }"), "{css}");
-    assert!(css.contains(".ring-drawing { --ring-order: 2; }"), "{css}");
+    assert!(css.contains(".ring-drawing { --ring-order: 1; }"), "{css}");
+    assert!(css.contains(".ring-chat { --ring-order: 2; }"), "{css}");
+    assert!(css.contains(".ring-details { --ring-order: 3; }"), "{css}");
     // A form naming no agent goes back to the Agents list.
     let (_, headers, _) = send(
         &o.rig.app,
@@ -280,7 +283,7 @@ async fn the_browsers_copy_is_the_first_visits_fallback_and_a_kept_row_wins() {
         return;
     };
     let s = o.rig.store().clone();
-    let css = sheet(&o, Some(&o.bea_session), Some("ctr.-.500.-.-")).await;
+    let css = sheet(&o, Some(&o.bea_session), Some("ctrd.-.-.500.-.-")).await;
     assert!(
         css.contains(".ring-chat { --ring-order: 0; --ring-col-w: 500px; }"),
         "{css}"
@@ -293,7 +296,7 @@ async fn the_browsers_copy_is_the_first_visits_fallback_and_a_kept_row_wins() {
         WRITE_PATH,
         Some(form(&[("act", "fold"), ("column", "tables")])),
         Some(&o.bea_session),
-        Some("ctr.-.500.-.-"),
+        Some("ctrd.-.-.500.-.-"),
         true,
     )
     .await;
@@ -303,33 +306,35 @@ async fn the_browsers_copy_is_the_first_visits_fallback_and_a_kept_row_wins() {
         headers[header::SET_COOKIE]
             .to_str()
             .unwrap()
-            .starts_with(&format!("{COOKIE}=ctr.-.500.t.-;")),
+            .starts_with(&format!("{COOKIE}=ctrd.-.-.500.t.-;")),
         "{headers:?}"
     );
     assert_eq!(kept(&s, &o.bea).await, 1);
     let stored = s.page_columns(&o.bea, "agent").await.unwrap().unwrap();
-    assert_eq!(stored.arrangement, "chat,tables,ring");
+    assert_eq!(stored.arrangement, "chat,tables,ring,details");
     assert_eq!(stored.chat_width, Some(500));
     assert!(stored.tables_folded && !stored.chat_folded, "{stored:?}");
     // The row wins over a later cookie.
-    let css = sheet(&o, Some(&o.bea_session), Some("rtc.-.-.-.-")).await;
+    let css = sheet(&o, Some(&o.bea_session), Some("rtdc.-.-.-.-.-")).await;
     assert!(
         css.contains(".ring-chat { --ring-order: 0; --ring-col-w: 500px; }"),
         "{css}"
     );
     // No session: the cookie alone, and a cookie not of this shape the
     // default.
-    let css = sheet(&o, None, Some("trc.400.-.-.-")).await;
+    let css = sheet(&o, None, Some("trdc.400.-.-.-.-")).await;
     assert!(
         css.contains(".ring-tables { --ring-order: 0; --ring-col-w: 400px; }"),
         "{css}"
     );
+    // A copy of act 3a's three columns is not of this shape: the default.
     for odd in [
-        "rrc.-.-.-.-",
-        "rtc.100.-.-.-",
-        "rtc.-.-.x.-",
-        "rtc.-.-.-.r",
-        "rtc.-.-.-",
+        "rrdc.-.-.-.-.-",
+        "rtdc.100.-.-.-.-",
+        "rtdc.-.-.-.x.-",
+        "rtdc.-.-.-.-.r",
+        "rtdc.-.-.-.-",
+        "rtc.-.-.-.-",
         "<b>",
     ] {
         let css = sheet(&o, None, Some(odd)).await;
@@ -502,7 +507,7 @@ async fn a_fold_draws_its_rail_and_a_width_is_the_hubs() {
     .await;
     post(vec![
         ("act", "arrange".into()),
-        ("order", "chat,ring,tables".into()),
+        ("order", "chat,ring,tables,details".into()),
     ])
     .await;
     let css = sheet(&o, Some(&o.bea_session), None).await;
@@ -831,7 +836,9 @@ async fn the_columns_module_keeps_a_change_by_the_one_write_alone() {
         "const RAIL = 44;",
         "const GAP = 16;",
         "const STEP = 16;",
-        "const GIVE_WAY = [\"chat\", \"tables\"];",
+        "const GIVE_WAY = [\"chat\", \"tables\", \"details\"];",
+        "const SIDES = [\"tables\", \"details\", \"chat\"];",
+        "  let ring = total - SIDES.length * GAP - SIDES.reduce((sum, id) => sum + sides[id].width, 0);",
         "keep({ act: \"home\", column: id });",
     ] {
         assert!(code.contains(pin), "{pin}: {code}");

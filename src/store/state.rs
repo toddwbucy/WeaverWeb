@@ -359,6 +359,20 @@ impl Store {
         Ok(any)
     }
 
+    /// **How many live entries the agent declares**, read without listing
+    /// them (the agent page's whole database, act 3b).
+    pub async fn state_entries_count(&self, agent: &AgentId) -> anyhow::Result<i64> {
+        let (count,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM (SELECT DISTINCT ON (entry_id) retired \
+             FROM state_entry WHERE agent_id = $1 ORDER BY entry_id, version DESC) e \
+             WHERE NOT e.retired",
+        )
+        .bind(agent.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(count)
+    }
+
     /// **The newest draft of each entry named**, by its entry, in one read:
     /// an entry with no draft is absent.
     pub async fn state_draft_heads(

@@ -161,6 +161,22 @@
     {%- endif %}
   </section>
   {%- endfor %}
+  {#- **The system prompt's box** (act 3b), where the selection holds it:
+      loaded through htmx from its own address, each read asked there; with
+      no script, the link draws it on a page of its own. -#}
+  {%- if prompt_box %}
+  <section class="ring-prompt" aria-label="The system prompt">
+  <div id="prompt-box" hx-get="/agents/{{ agent_id }}/prepare/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/prepare/prompt">Read the system prompt and the save points</a></p></div>
+  </section>
+  {%- endif %}
+  {%- if let Some(l) = entries %}
+  <div id="entries-list">
+{%- include "ring_entries_list.html" %}
+  </div>
+  {%- endif %}
+  {%- if let Some(l) = rows %}
+{% include "ring_rows_list.html" %}
+  {%- endif %}
   {%- if let Some(note) = column.note %}
   <p class="note read">{{ note }}</p>
   {%- endif %}
@@ -176,6 +192,17 @@
     {%- endfor %}
     </tbody>
   </table>
+  {#- **What Weaver Web keeps** for the agent (act 3b), each a link that
+      fills the columns with it. -#}
+  <h3>Kept in Weaver Web</h3>
+  <table class="ring-db" id="ring-kept">
+    <thead><tr><th>What</th><th>Holds</th></tr></thead>
+    <tbody>
+    {%- for k in kept %}
+    <tr><td><a href="{{ k.href }}">{{ k.what }}</a></td><td>{{ k.holds }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
   <p><a href="{{ database_href }}" id="open-database">Open the database: the schema, the entries, the system prompt and Seed</a></p>
   {#- **What opens wide** (act 3a): whatever has rows now. -#}
   {%- if !wide_links.is_empty() %}
@@ -186,6 +213,37 @@
     {%- endfor %}
   </ul>
   {%- endif %}
+  {%- endif %}
+  </div>
+</aside>
+{#- **The Details column** (Spec 6.3, act 3b; the floorplan-weaver hub's
+    Details): the selected entry's or row's form, beside the list in the
+    tables column. While the selection names neither it stands as its rail
+    whatever its kept fold, saying so, with no opening. -#}
+<aside class="ring-details ring-col{% if cols.details.folded || details.is_none() %} folded{% endif %}" id="ring-details" data-col="details" data-side="{{ cols.details.side }}"{% if details.is_none() %} data-empty{% endif %} aria-labelledby="ring-details-title">
+{%- if details.is_some() %}
+{% call col_gap(cols.details, cols) %}
+{% call col_rail(cols.details, cols) %}
+{%- else %}
+  <p class="col-rail col-empty note read">{{ details_none }}</p>
+{%- endif %}
+  <header class="column-head" data-drag="details">
+{% call col_tools(cols.details, cols) %}
+    <p class="crumb">Details</p>
+    <h2 id="ring-details-title">{% if let Some(d) = details %}{{ d.title() }}{% else %}Nothing selected{% endif %}</h2>
+  </header>
+  <div class="column-body" id="details-body">
+  {%- if let Some(d) = details %}
+  {%- match d %}
+  {%- when Details::Entry with (e) %}
+  <div id="entry-details">
+{% include "prepare_entries.html" %}
+  </div>
+  {%- when Details::Row with (r) %}
+  <div id="row-details">
+{% include "prepare_rows.html" %}
+  </div>
+  {%- endmatch %}
   {%- endif %}
   </div>
 </aside>

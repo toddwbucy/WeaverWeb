@@ -77,9 +77,10 @@ fn chat_of(page: &str) -> &str {
         .expect("the chat")
 }
 
-/// The chat's composer's opening tag, where one stands.
+/// The chat's composer's opening tag, where one stands: the form posting
+/// to the turn route, past the column's own controls (act 3a).
 fn compose_of(chat: &str) -> Option<&str> {
-    let at = chat.find("<form ")?;
+    let at = chat.find("<form method=\"post\" action=\"/agents/")?;
     Some(&chat[at..at + chat[at..].find('>')?])
 }
 

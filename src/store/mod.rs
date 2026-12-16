@@ -55,6 +55,7 @@ pub mod loop_text;
 mod loop_text_tests;
 pub mod model_check;
 pub mod model_pull;
+pub mod page_columns;
 pub mod plan;
 pub mod prompt_record;
 pub mod read;

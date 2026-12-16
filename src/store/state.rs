@@ -344,6 +344,54 @@ impl Store {
         rows.iter().map(entry_of).collect()
     }
 
+    /// **Whether the agent declares any live entry**, read without listing
+    /// them (the ring page's link to the entries' wide view, the Planner's
+    /// review of #454).
+    pub async fn state_entries_exist(&self, agent: &AgentId) -> anyhow::Result<bool> {
+        let (any,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (entry_id) retired \
+             FROM state_entry WHERE agent_id = $1 ORDER BY entry_id, version DESC) e \
+             WHERE NOT e.retired)",
+        )
+        .bind(agent.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(any)
+    }
+
+    /// **How many live entries the agent declares**, read without listing
+    /// them (the agent page's whole database, act 3b).
+    pub async fn state_entries_count(&self, agent: &AgentId) -> anyhow::Result<i64> {
+        let (count,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM (SELECT DISTINCT ON (entry_id) retired \
+             FROM state_entry WHERE agent_id = $1 ORDER BY entry_id, version DESC) e \
+             WHERE NOT e.retired",
+        )
+        .bind(agent.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(count)
+    }
+
+    /// **The newest draft of each entry named**, by its entry, in one read:
+    /// an entry with no draft is absent.
+    pub async fn state_draft_heads(
+        &self,
+        entry_ids: &[String],
+    ) -> anyhow::Result<std::collections::HashMap<String, Draft>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (entry_id) entry_id, version, value, sha256, bytes, source, \
+             turn_id, person_id, saved_at FROM state_draft WHERE entry_id = ANY($1) \
+             ORDER BY entry_id, version DESC",
+        )
+        .bind(entry_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| Ok((r.try_get::<String, _>("entry_id")?, draft_of(r)?)))
+            .collect()
+    }
+
     /// **An entry's newest draft**, or none.
     pub async fn state_draft_head(&self, entry_id: &str) -> anyhow::Result<Option<Draft>> {
         let row = sqlx::query(

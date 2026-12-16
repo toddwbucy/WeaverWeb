@@ -107,6 +107,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let place_seams = seams.clone();
     let (wire_seams, remove_seams, undo_seams) = (seams.clone(), seams.clone(), seams.clone());
     let proposal_seams = seams.clone();
+    let (sheet_policy, write_policy) = (seams.policy.clone(), seams.policy.clone());
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -238,6 +239,26 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 },
             ),
         )
+        // **The agent page's columns, kept per person** (Spec 6.3, act 3a):
+        // the layout's stylesheet and its one write.
+        .route(
+            super::agent_columns::STYLESHEET_PATH,
+            get(move |State(store): State<Store>, headers: HeaderMap| {
+                let policy = sheet_policy.clone();
+                async move { super::agent_columns::stylesheet(store, policy, headers).await }
+            }),
+        )
+        .route(
+            super::agent_columns::WRITE_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      form: axum::Form<super::agent_columns::ColumnsAsk>| {
+                    let policy = write_policy.clone();
+                    async move { super::agent_columns::set(store, policy, headers, form).await }
+                },
+            ),
+        )
         .route(
             PANES_PATH,
             get(
@@ -256,6 +277,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       RawQuery(query): RawQuery| {
                     let seams = seams.clone();
                     async move {
+                        // **A table opened wide** (Spec 6.3, act 3a).
+                        if let Some(wide) = super::wide::wide_of(query.as_deref()) {
+                            return super::wide::page(store, &seams, headers, agent, wide).await;
+                        }
                         // **The database open** (Spec 6.3): what the
                         // Prepare state page drew, on the agent page.
                         if super::prepare::database_open(query.as_deref()) {

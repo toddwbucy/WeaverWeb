@@ -15,6 +15,9 @@
   {%- endif %}
   <p class="note read" id="rows-count">{{ r.count_said }}</p>
   {%- if !r.lines.is_empty() %}
+  <p class="note read"><a href="/agents/{{ r.agent_id }}/loop?wide=rows&amp;of={{ r.table }}" id="rows-wide">Open {{ r.table }} wide</a></p>
+  {%- endif %}
+  {%- if !r.lines.is_empty() %}
   <div class="schema-rows-scroll">
   <table class="schema-rows" id="rows-list">
     <thead><tr>

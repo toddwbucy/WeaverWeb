@@ -34,6 +34,10 @@
       an ended turn's box, re-read here, replaces it out of band where its
       state file was read back, saying to read the entries again. -#}
   <div id="entries-note"></div>
+  {#- **The entries opened wide** (Spec 6.3, act 3a), where any stands. -#}
+  {%- if !e.rows.is_empty() %}
+  <p class="note read"><a href="/agents/{{ agent_id }}/loop?wide=entries" id="entries-wide">Open the entries wide</a></p>
+  {%- endif %}
   <div class="body" id="state-entries">
 {% include "prepare_entries.html" %}
   </div>

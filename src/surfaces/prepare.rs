@@ -642,7 +642,7 @@ fn short(sha256: &str) -> &str {
 }
 
 /// An authored row's author as the page names them.
-fn author_words(author: Author) -> String {
+pub(crate) fn author_words(author: Author) -> String {
     match author {
         Author::Person { name, .. } => name,
         Author::Claim(claim) => format!("{claim} (a claim)"),

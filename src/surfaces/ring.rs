@@ -881,6 +881,10 @@ struct RingPage {
     covers_none: &'static str,
     chat: Chat,
     chat_said: &'static str,
+    cols: super::agent_columns::ColumnsView,
+    /// **What opens wide** (act 3a): the entries where any is declared and
+    /// each table holding live rows, for the column's database.
+    wide_links: Vec<(String, String)>,
 }
 
 /// **The agent page with its loop drawn as the ring** (Spec 6.3, act 2b),
@@ -920,9 +924,27 @@ pub(crate) async fn page(
         // and whether more than one person holds `turn` on it.
         let granted = store.verbs_on(&session.person_id, &id).await?;
         let shared = store.shared_turn().await?.iter().any(|a| a == id.as_str());
-        Ok::<_, anyhow::Error>((admin, chrome, setup, confirmed, granted, shared))
+        // **The person's columns** (act 3a): their latest row, else the
+        // browser's copy, else the default.
+        let layout = super::agent_columns::drawn(&store, &session.person_id, &headers).await?;
+        let mut wide_links = Vec::new();
+        if store.state_entries_exist(&id).await? {
+            wide_links.push((
+                super::wide::entries_href(&agent),
+                "The state entries".to_owned(),
+            ));
+        }
+        for table in store.state_tables_with_rows(&id).await? {
+            wide_links.push((
+                super::wide::rows_href(&agent, &table),
+                format!("The rows of {table}"),
+            ));
+        }
+        Ok::<_, anyhow::Error>((
+            admin, chrome, setup, confirmed, granted, shared, layout, wide_links,
+        ))
     };
-    let (admin, chrome, setup, confirmed, granted, shared) = match read.await {
+    let (admin, chrome, setup, confirmed, granted, shared, layout, wide_links) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -975,6 +997,8 @@ pub(crate) async fn page(
         covers_none: COVERS_NONE,
         chat,
         chat_said: CHAT_SAID,
+        cols: super::agent_columns::ColumnsView::of(&layout, &agent, query.as_deref()),
+        wide_links,
         agent_id: agent,
     };
     match page.render() {

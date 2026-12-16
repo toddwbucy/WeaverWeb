@@ -52,7 +52,7 @@ required = false
 /// karl operated, bea holding `operator` on it, the template `Nodes` from
 /// [`NODES`] staged by bea (its version's identity), cay holding
 /// `observer`, and dee a person holding no grant on it.
-async fn prepared() -> Option<(Operated, String, String, String)> {
+pub(crate) async fn prepared() -> Option<(Operated, String, String, String)> {
     let o = operated(&["show"]).await?;
     let s = o.rig.store().clone();
     let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
@@ -132,7 +132,7 @@ fn encoded(text: &str) -> String {
 
 /// The row form: the staged version, the row (empty for new), the version
 /// read, and each column's field.
-fn row_form(staged: &str, row: &str, read: i64, fields: &[(&str, &str)]) -> String {
+pub(crate) fn row_form(staged: &str, row: &str, read: i64, fields: &[(&str, &str)]) -> String {
     let mut form = format!("staged={staged}&row={row}&read={read}");
     for (name, value) in fields {
         form.push_str(&format!("&c_{name}={}", encoded(value)));
@@ -153,7 +153,11 @@ async fn plain(
 }
 
 /// A save of the row form to `node`'s rows.
-async fn save(o: &Operated, session: &str, form: String) -> (StatusCode, HeaderMap, String) {
+pub(crate) async fn save(
+    o: &Operated,
+    session: &str,
+    form: String,
+) -> (StatusCode, HeaderMap, String) {
     let at = format!("/agents/{}/prepare/schema/tables/node/rows", o.karl);
     plain(o, "POST", &at, Some(form), session).await
 }

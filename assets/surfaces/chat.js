@@ -41,3 +41,23 @@ if (log && form) {
     }
   });
 }
+// A held turn's deadline (Spec 6.3, s107c): each second, the time left is
+// drawn beside the deadline's text, as text, from the harness's wall clock
+// and so approximate; past it, the hold has lapsed. The panel is re-fetched
+// every 5 s, so the deadline is looked up at each tick. It sends nothing.
+const leftOf = (ms) => {
+  if (ms <= 0) {
+    return ", lapsed";
+  }
+  const s = Math.floor(ms / 1000);
+  return `, ${Math.floor(s / 60)} min ${s % 60} s left`;
+};
+setInterval(() => {
+  for (const at of document.querySelectorAll("[data-deadline-ms]")) {
+    const to = Number(at.dataset.deadlineMs);
+    const left = at.parentElement ? at.parentElement.querySelector(".held-left") : null;
+    if (left && Number.isFinite(to)) {
+      left.textContent = leftOf(to - Date.now());
+    }
+  }
+}, 1000);

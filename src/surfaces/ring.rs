@@ -1044,6 +1044,9 @@ struct RingPage {
     covers_none: &'static str,
     chat: Chat,
     chat_said: &'static str,
+    /// **The agent's held turn's panel** (Spec 6.3, s107c), above the
+    /// composer, where a hold stands in the server's view.
+    held: Option<super::held::HeldPanel>,
     cols: super::agent_columns::ColumnsView,
     /// **What opens wide** (act 3a): the entries where any is declared and
     /// each table holding live rows, for the column's database.
@@ -1160,7 +1163,10 @@ async fn drawn(
     };
     let read = async {
         let admin = store.is_admin(&session.person_id).await?;
-        let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
+        let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent)
+            .await?
+            .with_hold(&store, &seams.asker, &session.person_id)
+            .await?;
         // **The setup and the deployment record are an admin's**, as the
         // board reads them: the rail's steps and the model's panel.
         let (setup, confirmed) = if admin {
@@ -1239,6 +1245,12 @@ async fn drawn(
         granted.contains("turn"),
         row.gate.connected,
     );
+    let held = super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now());
+    let mut cols =
+        super::agent_columns::ColumnsView::of(&layout, &agent, query.as_deref(), details.is_some());
+    if held.is_some() {
+        cols.chat.note = Some("turn held");
+    }
     let chat = Chat {
         said: chat_why,
         shared: (chat_why.is_none() && shared).then_some(super::loop_grid::TALK_SHARED),
@@ -1270,12 +1282,8 @@ async fn drawn(
         covers_none: COVERS_NONE,
         chat,
         chat_said: CHAT_SAID,
-        cols: super::agent_columns::ColumnsView::of(
-            &layout,
-            &agent,
-            query.as_deref(),
-            details.is_some(),
-        ),
+        held,
+        cols,
         wide_links,
         prompt_box: fill == super::ring_fill::Fill::Prompt,
         kept,

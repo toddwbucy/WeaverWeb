@@ -39,6 +39,7 @@ pub mod gate_con;
 #[cfg(feature = "enrollment")]
 pub mod gate_enrollment;
 pub mod held_turn;
+pub mod hold;
 pub mod key_config;
 pub mod listener;
 pub mod pair_client;
@@ -76,6 +77,8 @@ pub(crate) mod fake_service;
 mod gate_enrollment_tests;
 #[cfg(test)]
 mod held_turn_tests;
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod key_config_tests;
 #[cfg(test)]

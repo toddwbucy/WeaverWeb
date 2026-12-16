@@ -1,0 +1,397 @@
+//! **A held turn read from the trace, and its clears** (Spec 6.3, 7.10; the
+//! operator contract's section 8.17 and `weaver-trace-Spec` section 3 at
+//! WeaverAgent main `de3574af`): `link::hold` alone, no store and no
+//! listener. Every perturbation below names its guard, and was measured
+//! with the guard removed.
+
+use super::hold::{Hold, Holds, RETRY_PAST_MS, Risky, Seen, Stretch, TEXT_BOUND, marked, read};
+use crate::link::admin_service::HeldAnswer;
+use crate::store::AgentId;
+use crate::traceview::TraceEvent;
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+
+const RUN: &str = "0123456789abcdef";
+const TURN: &str = "t-7";
+
+fn agent() -> AgentId {
+    "ag-0123456789abcdef".parse().unwrap()
+}
+
+fn at(ms: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp_millis(ms).unwrap()
+}
+
+/// A record of `kind` in `run`, of `turn`, with `payload`.
+fn record(kind: &str, run: &str, turn: Option<&str>, payload: Value) -> TraceEvent {
+    let mut raw = json!({"kind": kind, "run": run, "sequence": 9, "payload": payload});
+    if let Some(turn) = turn {
+        raw["turn"] = json!(turn);
+    }
+    TraceEvent {
+        seq: 9,
+        mark: None,
+        run: Some(run.to_owned()),
+        turn: turn.map(str::to_owned),
+        kind: Some(kind.to_owned()),
+        raw,
+        replayed: false,
+    }
+}
+
+/// A `held` record as #810 spells it, every member present.
+fn held_payload() -> Value {
+    json!({
+        "state": "held",
+        "risky": [
+            {"word": "wipe", "risky_verb": "remove"},
+            {"word": "get rid of", "risky_verb": "discard"}
+        ],
+        "english": "Please wipe the logs and get rid of the backups.",
+        "ste": "Clean the logs. Keep the backups.",
+        "hold_ms": 300000,
+        "deadline_ns": 5,
+        "deadline_wall_ms": 1_800_000_000_000_u64
+    })
+}
+
+fn held_record() -> TraceEvent {
+    record("turn.path", RUN, Some(TURN), held_payload())
+}
+
+fn hold_of(seen: Seen) -> Hold {
+    match seen {
+        Seen::Held(hold) => hold,
+        other => panic!("expected a hold, got {other:?}"),
+    }
+}
+
+/// **A `held` record is read whole**: the envelope's run and turn as it
+/// carries them, the English, the STE, each risky row in order, and the
+/// deadline a caller shows. `deadline_ns`, the harness's own clock, is
+/// never read.
+///
+/// Perturbation (measured 2026-12-16): read the risky verb from `word`, and the rows differ.
+#[test]
+fn a_held_record_is_read_whole() {
+    let hold = hold_of(read(&held_record(), at(1)));
+    assert_eq!((hold.run.as_str(), hold.turn.as_str()), (RUN, TURN));
+    assert_eq!(
+        hold.english,
+        "Please wipe the logs and get rid of the backups."
+    );
+    assert_eq!(
+        hold.ste.as_deref(),
+        Some("Clean the logs. Keep the backups.")
+    );
+    assert_eq!(
+        hold.risky,
+        [
+            Risky {
+                word: "wipe".into(),
+                verb: "remove".into()
+            },
+            Risky {
+                word: "get rid of".into(),
+                verb: "discard".into()
+            }
+        ]
+    );
+    assert_eq!(hold.deadline_wall_ms, 1_800_000_000_000);
+    assert_eq!(hold.read_at, at(1));
+    assert_eq!((hold.asking, hold.said), (None, None));
+}
+
+/// **`ste` and `risky` are optional** (the Planner's word of 2026-12-16,
+/// for a hold a loop takes as a step): a `held` record without them is a
+/// hold with no STE and no risky rows, and a malformed risky row is left
+/// out rather than failing the hold.
+///
+/// Perturbation (measured 2026-12-16): require `ste`, and the record is read as
+/// malformed, no hold.
+#[test]
+fn a_held_record_without_ste_or_risky_is_a_hold_with_the_english_alone() {
+    let mut payload = held_payload();
+    payload.as_object_mut().unwrap().remove("ste");
+    payload.as_object_mut().unwrap().remove("risky");
+    let hold = hold_of(read(&record("turn.path", RUN, Some(TURN), payload), at(1)));
+    assert_eq!(hold.ste, None);
+    assert!(hold.risky.is_empty());
+
+    let mut payload = held_payload();
+    payload["risky"] = json!([{"word": "wipe"}, 7, {"word": "", "risky_verb": "x"}, {"word": "erase", "risky_verb": "remove"}]);
+    let hold = hold_of(read(&record("turn.path", RUN, Some(TURN), payload), at(1)));
+    assert_eq!(
+        hold.risky,
+        [Risky {
+            word: "erase".into(),
+            verb: "remove".into()
+        }]
+    );
+}
+
+/// **A `held` record missing what the panel cannot do without is no
+/// hold**: its English, its deadline, its run or turn, or a run or turn
+/// outside 1 to 256 bytes or holding a control character, as an answer
+/// could not name it.
+///
+/// Perturbation (measured 2026-12-16): drop the run's shape check, and a run of 257
+/// bytes is a hold.
+#[test]
+fn a_held_record_without_its_english_deadline_or_identity_sets_no_hold() {
+    for (member, said) in [
+        ("english", "English"),
+        ("deadline_wall_ms", "deadline_wall_ms"),
+    ] {
+        let mut payload = held_payload();
+        payload.as_object_mut().unwrap().remove(member);
+        let seen = read(&record("turn.path", RUN, Some(TURN), payload), at(1));
+        assert!(
+            matches!(&seen, Seen::Malformed { why, run: Some(r) } if why.contains(said) && r == RUN),
+            "{member}: {seen:?}"
+        );
+    }
+    let seen = read(&record("turn.path", RUN, None, held_payload()), at(1));
+    assert!(matches!(seen, Seen::Malformed { .. }), "{seen:?}");
+    let long = "r".repeat(257);
+    let seen = read(
+        &record("turn.path", &long, Some(TURN), held_payload()),
+        at(1),
+    );
+    assert!(matches!(seen, Seen::Malformed { .. }), "{seen:?}");
+    let seen = read(
+        &record("turn.path", RUN, Some("t\u{7}"), held_payload()),
+        at(1),
+    );
+    assert!(matches!(seen, Seen::Malformed { .. }), "{seen:?}");
+}
+
+/// **The English and the STE are cut at the trace's value bound**, at a
+/// character boundary.
+///
+/// Perturbation (measured 2026-12-16): drop the cut, and the English is kept whole.
+#[test]
+fn the_held_texts_are_cut_at_the_bound() {
+    let mut payload = held_payload();
+    let long = format!("{}\u{e9}", "a".repeat(TEXT_BOUND - 1));
+    payload["english"] = json!(long);
+    payload["ste"] = json!(long);
+    let hold = hold_of(read(&record("turn.path", RUN, Some(TURN), payload), at(1)));
+    assert_eq!(hold.english.len(), TEXT_BOUND - 1);
+    assert_eq!(hold.ste.unwrap().len(), TEXT_BOUND - 1);
+}
+
+/// **A hold's end is read by its run and turn**: `released`, and
+/// `refused` naming its cause, each of the five.
+///
+/// Perturbation (measured 2026-12-16): read `refused` as any other record, and its
+/// end is not seen.
+#[test]
+fn a_released_or_refused_record_is_the_holds_end() {
+    let seen = read(
+        &record(
+            "turn.path",
+            RUN,
+            Some(TURN),
+            json!({"state": "released", "line": "release-turn", "uid": 0}),
+        ),
+        at(1),
+    );
+    assert_eq!(
+        seen,
+        Seen::Ended {
+            run: RUN.into(),
+            turn: TURN.into(),
+            how: "released".into()
+        }
+    );
+    for cause in ["person", "hold_ms", "unload", "stop", "fault"] {
+        let seen = read(
+            &record(
+                "turn.path",
+                RUN,
+                Some(TURN),
+                json!({"state": "refused", "cause": cause}),
+            ),
+            at(1),
+        );
+        assert_eq!(
+            seen,
+            Seen::Ended {
+                run: RUN.into(),
+                turn: TURN.into(),
+                how: format!("refused: {cause}")
+            }
+        );
+    }
+}
+
+/// **The hold clears on its end alone, or on a record of a later run**: a
+/// `held` sets it; another turn's end, a record of its own run, a
+/// turnless `answer_dropped` and a mark leave it; its own `released` or
+/// `refused` clears it; and any record of another run clears it, a
+/// malformed `held` among them.
+///
+/// Perturbation (measured 2026-12-16): clear on any end, whatever its turn, and the
+/// hold goes on another turn's end.
+#[test]
+fn the_hold_clears_on_its_end_or_a_record_of_a_later_run() {
+    let holds = Holds::default();
+    let ag = agent();
+    assert!(holds.observe(&ag, read(&held_record(), at(1))));
+    let other_turn = record(
+        "turn.path",
+        RUN,
+        Some("t-8"),
+        json!({"state": "released", "line": "release-turn", "uid": 0}),
+    );
+    assert!(!holds.observe(&ag, read(&other_turn, at(2))));
+    assert!(!holds.observe(&ag, read(&record("fault", RUN, None, json!({})), at(2))));
+    let dropped = record(
+        "turn.path",
+        RUN,
+        None,
+        json!({"state": "answer_dropped", "of_turn": TURN, "of_sequence": 3}),
+    );
+    assert!(!holds.observe(&ag, read(&dropped, at(2))));
+    let mark = TraceEvent {
+        seq: 10,
+        mark: Some("a gap".into()),
+        run: None,
+        turn: None,
+        kind: None,
+        raw: json!(null),
+        replayed: false,
+    };
+    assert!(!holds.observe(&ag, read(&mark, at(2))));
+    assert!(holds.of(&ag).is_some(), "the hold stands");
+
+    let refused = record(
+        "turn.path",
+        RUN,
+        Some(TURN),
+        json!({"state": "refused", "cause": "hold_ms"}),
+    );
+    assert!(holds.observe(&ag, read(&refused, at(3))));
+    assert_eq!(holds.of(&ag), None);
+
+    holds.observe(&ag, read(&held_record(), at(4)));
+    assert!(holds.observe(
+        &ag,
+        read(&record("load", "fedcba9876543210", None, json!({})), at(5))
+    ));
+    assert_eq!(holds.of(&ag), None, "a later run's first record clears it");
+
+    holds.observe(&ag, read(&held_record(), at(6)));
+    let mut later = held_payload();
+    later.as_object_mut().unwrap().remove("english");
+    let malformed = record("turn.path", "fedcba9876543210", Some(TURN), later);
+    assert!(holds.observe(&ag, read(&malformed, at(7))));
+    assert_eq!(
+        holds.of(&ag),
+        None,
+        "a later run's malformed held clears it"
+    );
+}
+
+/// **A `not_held` naming the hold clears it, and a `show` asked after the
+/// hold was read that answers unloaded clears it**; a `not_held` naming
+/// another turn, and a `show` asked before the hold was read, leave it.
+///
+/// Perturbation (measured 2026-12-16): clear on an unloaded show whenever it was
+/// asked, and a show asked before the hold clears it.
+#[test]
+fn a_not_held_or_a_later_unloaded_show_clears_the_hold() {
+    let holds = Holds::default();
+    let ag = agent();
+    holds.observe(&ag, read(&held_record(), at(100)));
+    assert!(!holds.not_held(&ag, RUN, "t-8"));
+    assert!(holds.not_held(&ag, RUN, TURN));
+    assert_eq!(holds.of(&ag), None);
+
+    holds.observe(&ag, read(&held_record(), at(100)));
+    assert!(!holds.unloaded(&ag, at(99)), "a show asked before the hold");
+    assert!(holds.of(&ag).is_some());
+    assert!(holds.unloaded(&ag, at(100)));
+    assert_eq!(holds.of(&ag), None);
+}
+
+/// **One asking again per hold**: the first marks it, a second for the
+/// same hold is refused, another turn's is refused, and its end keeps the
+/// last answer's words on the hold.
+///
+/// Perturbation (measured 2026-12-16): let any press mark the hold, and two presses
+/// ask again at once.
+#[test]
+fn a_hold_is_asked_again_by_one_press_at_a_time() {
+    let holds = Holds::default();
+    let ag = agent();
+    holds.observe(&ag, read(&held_record(), at(1)));
+    assert!(!holds.start_asking(&ag, RUN, "t-8", HeldAnswer::Release));
+    assert!(holds.start_asking(&ag, RUN, TURN, HeldAnswer::Release));
+    assert!(!holds.start_asking(&ag, RUN, TURN, HeldAnswer::Refuse));
+    assert_eq!(holds.asking(&ag, RUN, TURN), Some(HeldAnswer::Release));
+    holds.stop_asking(&ag, RUN, TURN, Some("turn_released".into()));
+    let hold = holds.of(&ag).unwrap();
+    assert_eq!(hold.asking, None);
+    assert_eq!(hold.said.as_deref(), Some("turn_released"));
+}
+
+/// **The deadline as the panel says it, and how long the server asks
+/// again**: the wall time to the second in UTC, lapsed past it, and asked
+/// again until 30 s past it.
+///
+/// Perturbation (measured 2026-12-16): ask again to the deadline alone, and the margin
+/// is lost.
+#[test]
+fn the_deadline_is_said_and_asked_again_past_by_thirty_seconds() {
+    let hold = hold_of(read(&held_record(), at(1)));
+    assert_eq!(hold.until_said(), "held until 08:00:00 UTC");
+    assert!(!hold.lapsed(at(1_800_000_000_000)));
+    assert!(hold.lapsed(at(1_800_000_000_001)));
+    assert_eq!(RETRY_PAST_MS, 30_000);
+    assert_eq!(hold.asks_until_ms(), 1_800_000_030_000);
+}
+
+/// **Each risky word is marked in the English**: whole words alone,
+/// letters' case folded, a phrase as one stretch, and the stretches joined
+/// are the English as it was.
+///
+/// Perturbation (measured 2026-12-16): drop the whole-word check, and the marks
+/// differ.
+#[test]
+fn each_risky_word_is_marked_in_the_english_as_a_whole_word() {
+    let risky = [
+        Risky {
+            word: "wipe".into(),
+            verb: "remove".into(),
+        },
+        Risky {
+            word: "get rid of".into(),
+            verb: "discard".into(),
+        },
+    ];
+    let english = "Wipe the wiper, then get rid of \u{e9}t\u{e9} and WIPE.";
+    let stretches = marked(english, &risky);
+    assert_eq!(
+        stretches
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<String>(),
+        english
+    );
+    let marks: Vec<&str> = stretches
+        .iter()
+        .filter(|s| s.marked)
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(marks, ["Wipe", "get rid of", "WIPE"]);
+    assert_eq!(
+        marked("nothing risky", &risky),
+        [Stretch {
+            text: "nothing risky".into(),
+            marked: false
+        }]
+    );
+    assert!(marked("", &risky).is_empty());
+}

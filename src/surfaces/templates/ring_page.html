@@ -24,7 +24,7 @@
     steps), and gives it back to the door as it closes; the drawer is named
     by its heading. -#}
 {% macro col_door(side) %}
-  <button type="button" class="verb col-door" popovertarget="{{ side.element }}" aria-label="Open {{ side.name }}">Open {{ side.name }}</button>
+  <button type="button" class="verb col-door" popovertarget="{{ side.element }}" aria-label="Open {{ side.name }}{% if let Some(note) = side.note %}, {{ note }}{% endif %}">Open {{ side.name }}{% if let Some(note) = side.note %}, {{ note }}{% endif %}</button>
 {% endmacro %}
 {#- **A side column's gap**, its edge toward the ring, as the hub's: dragged,
     or the arrow keys on it 16 px at a time and Home for the default width,
@@ -35,7 +35,7 @@
 {% endmacro %}
 {#- **A folded side column's rail**: its name, and its opening. -#}
 {% macro col_rail(side, cols) %}
-  <form method="post" action="{{ cols.write }}" class="col-act col-rail" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="open"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Open {{ side.name }}">Open {{ side.name }}</button></form>
+  <form method="post" action="{{ cols.write }}" class="col-act col-rail" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="open"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Open {{ side.name }}{% if let Some(note) = side.note %}, {{ note }}{% endif %}">Open {{ side.name }}{% if let Some(note) = side.note %}, {{ note }}{% endif %}</button></form>
 {% endmacro %}
 {% block title %}{{ name }}, the loop - weaver-web{% endblock %}
 {#- **The person's columns**, their order and widths, drawn by the server
@@ -303,6 +303,8 @@
     <p class="kind">through the gate</p>
   </header>
   <div class="column-body">
+  <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML">{% include "held_panel.html" %}</div>
+  <div class="answer" id="held-answer" aria-live="polite"></div>
   <p class="note read">{{ chat_said }}</p>
   {%- if let Some(said) = chat.said %}
   <p class="note read" id="chat-said">{{ said }}</p>

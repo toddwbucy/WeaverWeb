@@ -789,49 +789,60 @@ input[type=file] { font: var(--type-control); }
    side column is its rail at its kept side, its door opening it as a drawer over the drawing from that edge through
    the browser's popover: Escape, its Close or a press outside closes it, and nothing is kept. Under 40rem, a phone,
    the ring unrolls into its steps' list and the doors stand in a strip above it. The person's folds and widths are
-   the full width's; giving way here is drawn and never kept. */
+   the full width's; giving way here is drawn and never kept, and a column kept folded that is drawn in full here
+   offers its opening, so a fold made below the full width is undone below it. A browser without the popover draws
+   each side column in full under the drawing below the full width, the Details column holding something above it. */
 .ring-steps, .ring-steps-db { display: none; }
 .ring-col .col-door, .ring-col .col-shut { display: none; }
-/* A side column that opens as a drawer carries the popover attribute; outside its drawer it is drawn in the page,
-   never as the browser's popover box. */
-.ring-grid > .ring-col[popover] { display: block; position: relative; inset: auto; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; color: inherit; }
+/* A side column that opens as a drawer carries the popover attribute; outside its drawer it is drawn in the page as
+   a panel, as the Details column is, and never as the browser's popover box. */
+.ring-grid > .ring-col[popover] { display: block; position: relative; inset: auto; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
 .ring-grid > .ring-drawing { flex: 1 0 100%; min-width: 0; order: 2; }
-.ring-grid > .ring-col { flex: 0 0 auto; min-width: 0; order: 0; }
-.ring-grid > .ring-details { flex: 1 0 100%; order: 1; }
+.ring-grid > .ring-col { flex: 1 0 100%; min-width: 0; order: 3; }
+.ring-grid > .ring-details { order: 1; }
+@container ring (width < 100rem) {
+  .ring-grid > .ring-col.folded > .col-rail { display: block; }
+}
 @container ring (width < 40rem) {
   svg.ring, .ring-legend { display: none; }
   .ring-steps, .ring-steps-db { display: block; }
 }
 .ring-steps { margin: 0; padding-left: 1.75em; }
 .ring-steps > li { margin: 0 0 var(--space-2); }
+.ring-steps > li.lit > a { font-weight: 700; }
 .ring-steps ul { margin: var(--space-1) 0 0; padding-left: 1.25em; }
 .ring-steps-db { margin: var(--space-2) 0 0; }
-@container ring (width < 64rem) {
-  .ring-grid > .ring-col[popover]:not(:popover-open) > :not(.col-door) { display: none; }
-  .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { display: block; }
-}
-@container ring (64rem <= width < 100rem) {
-  .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > :not(.col-door) { display: none; }
-  .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > .col-door { display: block; }
-  .ring-grid > .ring-col[data-stands] { flex: 0 1 var(--ring-col-w); min-width: 20rem; max-width: 45%; }
-}
-@container ring (40rem <= width < 100rem) {
-  .ring-grid { flex-wrap: nowrap; }
-  .ring-grid > .ring-drawing { flex: 1 1 0; order: var(--ring-order); }
-  .ring-grid > .ring-col { flex: 0 0 var(--rail-w); order: var(--ring-order); }
-  .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { writing-mode: vertical-rl; margin: 0 auto; padding: var(--space-2) 0; }
-}
-@container ring (40rem <= width < 64rem) {
-  .ring-grid[data-details] { flex-wrap: wrap; }
-  .ring-grid[data-details] > .ring-details { flex: 1 1 0; }
-  .ring-grid[data-details] > .ring-drawing { flex: 1 0 100%; order: 99; }
-}
-/* A drawer: the side column over the drawing from its kept side's edge, as wide as it is kept within the window. */
-@container ring (width < 100rem) {
-  .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0; width: min(var(--ring-col-w), calc(100vw - var(--space-5))); height: auto; overflow: auto; box-shadow: var(--shadow-deep); }
-  .ring-grid > .ring-col[popover][data-side="left"]:popover-open { left: 0; right: auto; }
-  .ring-grid > .ring-col[popover][data-side="right"]:popover-open { right: 0; left: auto; }
-  .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }
+@supports selector(:popover-open) {
+  .ring-grid > .ring-col { flex: 0 0 auto; order: 0; }
+  .ring-grid > .ring-details { flex: 1 0 100%; order: 1; }
+  @container ring (width < 64rem) {
+    .ring-grid > .ring-col[popover]:not(:popover-open) > :not(.col-door) { display: none; }
+    .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { display: block; }
+  }
+  @container ring (64rem <= width < 100rem) {
+    .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > :not(.col-door) { display: none; }
+    .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > .col-door { display: block; }
+    .ring-grid > .ring-col[data-stands] { flex: 0 1 var(--ring-col-w); min-width: 20rem; max-width: 45%; }
+  }
+  @container ring (40rem <= width < 100rem) {
+    .ring-grid { flex-wrap: nowrap; }
+    .ring-grid > .ring-drawing { flex: 1 1 0; order: var(--ring-order); }
+    .ring-grid > .ring-col { flex: 0 0 var(--rail-w); order: var(--ring-order); }
+    .ring-grid > .ring-col[popover]:not(:popover-open) > .col-door { writing-mode: vertical-rl; margin: 0 auto; padding: var(--space-2) 0; }
+  }
+  @container ring (40rem <= width < 64rem) {
+    .ring-grid[data-details] { flex-wrap: wrap; }
+    .ring-grid[data-details] > .ring-details { flex: 1 1 0; }
+    .ring-grid[data-details] > .ring-drawing { flex: 1 0 100%; order: 99; }
+  }
+  /* A drawer: the side column over the drawing from its kept side's edge, as wide as it is kept within the window,
+     a panel of its own over the scrim. */
+  @container ring (width < 100rem) {
+    .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0; width: min(var(--ring-col-w), calc(100vw - var(--space-5))); height: auto; overflow: auto; background: var(--panel); box-shadow: var(--shadow-deep); }
+    .ring-grid > .ring-col[popover][data-side="left"]:popover-open { left: 0; right: auto; }
+    .ring-grid > .ring-col[popover][data-side="right"]:popover-open { right: 0; left: auto; }
+    .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }
+  }
 }
 .ring-col::backdrop { background: var(--scrim-2); }
 @container ring (min-width: 100rem) {

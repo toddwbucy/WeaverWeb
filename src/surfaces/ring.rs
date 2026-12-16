@@ -567,8 +567,11 @@ pub struct StepView {
     /// Its name on one line, for the steps' list a phone draws (act 3c).
     pub title: String,
     /// Its tables, each a link selecting it, under it in the steps' list
-    /// where it is the step selected.
-    pub tables: Vec<(String, &'static str)>,
+    /// where it is the step selected; where a table is selected, that
+    /// table under each step it lights, marked.
+    pub tables: Vec<(String, &'static str, bool)>,
+    /// A table selected lights it.
+    pub lit: bool,
 }
 
 /// A table's tile inside the database.
@@ -716,14 +719,25 @@ pub fn drawing(agent: &str, selected: Selected, all: bool) -> Drawing {
                 sub: s.sub,
                 sub_y: if tall { y0 + 26 } else { s.y + 78 },
                 title: s.title(),
-                tables: if current {
-                    tables_of(s)
+                tables: match selected {
+                    _ if current => tables_of(s)
                         .iter()
-                        .map(|t| (href(agent, Some(format!("table={}", t.id)), all), t.full))
-                        .collect()
-                } else {
-                    Vec::new()
+                        .map(|t| {
+                            (
+                                href(agent, Some(format!("table={}", t.id)), all),
+                                t.full,
+                                false,
+                            )
+                        })
+                        .collect(),
+                    Selected::Table(t) if lit_steps.contains(&s.id) => vec![(
+                        href(agent, Some(format!("table={}", t.id)), all),
+                        t.full,
+                        true,
+                    )],
+                    _ => Vec::new(),
                 },
+                lit: lit_steps.contains(&s.id),
             }
         })
         .collect();

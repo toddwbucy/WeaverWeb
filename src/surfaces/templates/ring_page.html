@@ -9,14 +9,17 @@
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="move"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="to" value="right"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" data-to="right" aria-label="Move {{ side.name }} right"{% if !side.can_right %} disabled{% endif %}>&rarr;</button></form>
     <form method="post" action="{{ cols.write }}" class="col-act" hx-post="{{ cols.write }}" hx-swap="none"><input type="hidden" name="act" value="fold"><input type="hidden" name="column" value="{{ side.word }}"><input type="hidden" name="agent" value="{{ cols.agent }}"><input type="hidden" name="query" value="{{ cols.query }}"><button type="submit" class="verb" aria-label="Fold {{ side.name }}">Fold</button></form>
     {%- if side.drawer %}
-    <button type="button" class="verb col-shut" popovertarget="{{ side.element }}" popovertargetaction="hide" aria-label="Close {{ side.name }}">Close</button>
+    <button type="button" class="verb col-shut" popovertarget="{{ side.element }}" popovertargetaction="hide" aria-label="Close {{ side.name }}" autofocus>Close</button>
     {%- endif %}
   </div>
 {% endmacro %}
 {#- **A side column's door below the full width** (Spec 6.3, act 3c): its
     rail's button, opening the column as a drawer over the drawing through
     the browser's popover, which Escape, its Close and a press outside it
-    close; no script, and nothing kept. -#}
+    close; no script, and nothing kept. The browser moves the focus to the
+    drawer's Close as it opens (its `autofocus`, the popover's focusing
+    steps), and gives it back to the door as it closes; the drawer is named
+    by its heading. -#}
 {% macro col_door(side) %}
   <button type="button" class="verb col-door" popovertarget="{{ side.element }}" aria-label="Open {{ side.name }}">Open {{ side.name }}</button>
 {% endmacro %}
@@ -123,12 +126,13 @@
   </svg>
   {#- **On a phone the ring unrolls** (act 3c): the twelve steps as a
       numbered list, each a link selecting it, the step selected opening
-      its tables under it, and the database after them. -#}
+      its tables under it, a table selected marking the steps it lights and
+      standing under each, and the database after them. -#}
   <ol class="ring-steps" aria-label="The twelve steps, in their order">
     {%- for s in drawing.steps %}
-    <li><a href="{{ s.href }}"{% if s.current %} aria-current="true"{% endif %}>{{ s.title }}</a> <span class="note read">{{ s.sub }}</span>
+    <li{% if s.lit %} class="lit"{% endif %}><a href="{{ s.href }}"{% if s.current %} aria-current="true"{% endif %}>{{ s.title }}</a> <span class="note read">{{ s.sub }}</span>
       {%- if !s.tables.is_empty() %}
-      <ul>{% for (href, name) in s.tables %}<li><a href="{{ href }}">{{ name }}</a></li>{% endfor %}</ul>
+      <ul>{% for (href, name, here) in s.tables %}<li><a href="{{ href }}"{% if *here %} aria-current="true"{% endif %}>{{ name }}</a></li>{% endfor %}</ul>
       {%- endif %}
     </li>
     {%- endfor %}

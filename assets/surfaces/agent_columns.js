@@ -221,7 +221,7 @@ if (columns && columns.ring && SIDES.every((id) => columns[id])) {
         column.style.setProperty("--ring-col-w", `${shown.sides[id].width}px`);
       } else {
         column.classList.toggle("folded", kept.folded[id]);
-        column.style.removeProperty("--ring-col-w");
+        column.style.setProperty("--ring-col-w", `${kept.widths[id]}px`);
       }
       if (gaps[id]) gaps[id].setAttribute("aria-valuenow", String(kept.widths[id]));
     }

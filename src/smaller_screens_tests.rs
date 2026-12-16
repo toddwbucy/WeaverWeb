@@ -19,7 +19,7 @@ use crate::state_value::Shape;
 use crate::store::AgentId;
 use crate::store::state_tests::declare;
 use crate::surfaces::agent_columns::WRITE_PATH;
-use crate::surfaces::ring::{STEPS, tables_of};
+use crate::surfaces::ring::{STEPS, TABLES, covers, tables_of};
 use crate::verbs_tests::Operated;
 
 /// A change to the columns as `bea` posts it from a form.
@@ -37,6 +37,14 @@ async fn change(o: &Operated, fields: &[(&str, &str)]) {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}
+
+/// A side column's aside, whole, as drawn.
+fn whole<'p>(page: &'p str, id: &str) -> &'p str {
+    let tag = aside_of(page, id);
+    let start = page.find(tag).unwrap();
+    let end = page[start..].find("</aside>").unwrap();
+    &page[start..start + end]
 }
 
 /// Which side column the page names as standing beside the ring.
@@ -83,9 +91,10 @@ async fn below_the_full_width_one_column_stands_and_the_others_open_as_drawers()
             )),
             "{drawn}"
         );
+        // The drawer's Close takes the focus as it opens.
         assert!(
             drawn.contains(&format!(
-                "<button type=\"button\" class=\"verb col-shut\" popovertarget=\"{id}\" popovertargetaction=\"hide\" aria-label=\"Close {name}\">"
+                "<button type=\"button\" class=\"verb col-shut\" popovertarget=\"{id}\" popovertargetaction=\"hide\" aria-label=\"Close {name}\" autofocus>"
             )),
             "{drawn}"
         );
@@ -104,10 +113,26 @@ async fn below_the_full_width_one_column_stands_and_the_others_open_as_drawers()
     change(&o, &[("act", "fold"), ("column", "chat")]).await;
     let (_, drawn) = page(&o, &o.bea_session, "").await;
     assert_eq!(standing(&drawn), ["tables"]);
-    // Every one folded: none stands.
+    // Every one folded: none stands, and each, drawn in full in its drawer,
+    // offers its opening, which the stylesheet draws there below the full
+    // width (`the_stylesheet_draws_the_bands_below_the_full_width`), so a
+    // fold made below the full width is undone below it.
     change(&o, &[("act", "fold"), ("column", "tables")]).await;
     let (_, drawn) = page(&o, &o.bea_session, "").await;
     assert_eq!(standing(&drawn), Vec::<&str>::new());
+    for (id, word) in [("ring-tables", "tables"), ("chat", "chat")] {
+        let aside = whole(&drawn, id);
+        assert!(aside.contains(" folded\""), "{aside}");
+        assert!(
+            aside.contains(&format!(
+                "class=\"col-act col-rail\" hx-post=\"{WRITE_PATH}\" hx-swap=\"none\"><input type=\"hidden\" name=\"act\" value=\"open\"><input type=\"hidden\" name=\"column\" value=\"{word}\">"
+            )),
+            "{aside}"
+        );
+    }
+    change(&o, &[("act", "open"), ("column", "tables")]).await;
+    let (_, drawn) = page(&o, &o.bea_session, "").await;
+    assert_eq!(standing(&drawn), ["tables"]);
     // An entry open: the Details column stands and takes the middle.
     let (notes, _) = declare(&s, &o.bea, &karl, "notes", Shape::Text).await;
     let (status, drawn) = page(&o, &o.bea_session, &format!("?entry={notes}")).await;
@@ -121,8 +146,10 @@ async fn below_the_full_width_one_column_stands_and_the_others_open_as_drawers()
 /// its tables listed under it, each a link selecting the table, no other
 /// step's; and the database after them.
 ///
-/// Perturbation (measured 2026-12-16): list every step's tables, and a
-/// step not selected opens its tables.
+/// Perturbations (measured 2026-12-16): list every step's tables, and a
+/// step not selected opens its tables; and (measured on the Planner's
+/// review of #456) list no table under a step a table lights, and the
+/// table selected stands under none.
 #[tokio::test]
 async fn a_phone_unrolls_the_ring_into_its_steps() {
     let Some((o, _, _, _)) = prepared().await else {
@@ -177,6 +204,35 @@ async fn a_phone_unrolls_the_ring_into_its_steps() {
         drawn.contains("<p class=\"ring-steps-db\"><a href=\""),
         "{drawn}"
     );
+
+    // **A table selected** marks the steps it lights, the table under each.
+    let table = TABLES
+        .iter()
+        .find(|t| !covers(t).is_empty())
+        .expect("a table a step reads");
+    let (status, drawn) = page(&o, &o.bea_session, &format!("?table={}", table.id)).await;
+    assert_eq!(status, StatusCode::OK, "{drawn}");
+    let list = drawn
+        .split("<ol class=\"ring-steps\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</ol>").next())
+        .expect(&drawn);
+    let lit = covers(table);
+    assert_eq!(
+        list.matches("<li class=\"lit\">").count(),
+        lit.len(),
+        "{list}"
+    );
+    assert_eq!(list.matches("<ul>").count(), lit.len(), "{list}");
+    assert_eq!(
+        list.matches(&format!(
+            "?table={}\" aria-current=\"true\">{}</a>",
+            table.id, table.full
+        ))
+        .count(),
+        lit.len(),
+        "{list}"
+    );
 }
 
 /// **The bands as the stylesheet draws them**, by its text: the phone's
@@ -187,22 +243,29 @@ async fn a_phone_unrolls_the_ring_into_its_steps() {
 /// edge with its Close; the row marked for the module; and on a coarse
 /// pointer the controls at 44px and a wider gap.
 ///
-/// Perturbation (measured 2026-12-16): draw the drawer in the page and not
-/// fixed at its edge, and the drawer's rule is missing.
+/// Perturbations (measured 2026-12-16): draw the drawer in the page and not
+/// fixed at its edge, and the drawer's rule is missing; and (measured on
+/// the Planner's review of #456) offer no opening below the full width, and
+/// leave the browser's popover box on the panel, each a missing rule.
 #[test]
 fn the_stylesheet_draws_the_bands_below_the_full_width() {
     let css = include_str!("../assets/surfaces/instrument.css");
     for rule in [
         "@container ring (width < 40rem) {\n  svg.ring, .ring-legend { display: none; }\n  .ring-steps, .ring-steps-db { display: block; }\n}",
-        "@container ring (width < 64rem) {\n  .ring-grid > .ring-col[popover]:not(:popover-open) > :not(.col-door) { display: none; }",
-        "@container ring (64rem <= width < 100rem) {\n  .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > :not(.col-door) { display: none; }",
-        "  .ring-grid > .ring-col[data-stands] { flex: 0 1 var(--ring-col-w); min-width: 20rem; max-width: 45%; }",
-        "@container ring (40rem <= width < 64rem) {\n  .ring-grid[data-details] { flex-wrap: wrap; }\n  .ring-grid[data-details] > .ring-details { flex: 1 1 0; }",
-        "  .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0;",
-        "  .ring-grid > .ring-col[popover][data-side=\"left\"]:popover-open { left: 0; right: auto; }",
-        "  .ring-grid > .ring-col[popover][data-side=\"right\"]:popover-open { right: 0; left: auto; }",
-        "  .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }",
+        "  @container ring (width < 64rem) {\n    .ring-grid > .ring-col[popover]:not(:popover-open) > :not(.col-door) { display: none; }",
+        "  @container ring (64rem <= width < 100rem) {\n    .ring-grid > .ring-col[popover]:not([data-stands]):not(:popover-open) > :not(.col-door) { display: none; }",
+        "    .ring-grid > .ring-col[data-stands] { flex: 0 1 var(--ring-col-w); min-width: 20rem; max-width: 45%; }",
+        "  @container ring (40rem <= width < 64rem) {\n    .ring-grid[data-details] { flex-wrap: wrap; }\n    .ring-grid[data-details] > .ring-details { flex: 1 1 0; }",
+        "    .ring-grid > .ring-col[popover]:popover-open { position: fixed; top: 0; bottom: 0;",
+        "    .ring-grid > .ring-col[popover][data-side=\"left\"]:popover-open { left: 0; right: auto; }",
+        "    .ring-grid > .ring-col[popover][data-side=\"right\"]:popover-open { right: 0; left: auto; }",
+        "    .ring-grid > .ring-col[popover]:popover-open .col-shut { display: inline-flex; }",
         "  .ring-grid { --ring-row: 1;",
+        ".ring-grid > .ring-col[popover] { display: block; position: relative; inset: auto; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }",
+        "@container ring (width < 100rem) {\n  .ring-grid > .ring-col.folded > .col-rail { display: block; }\n}",
+        ".ring-grid > .ring-col { flex: 1 0 100%; min-width: 0; order: 3; }",
+        "@supports selector(:popover-open) {\n  .ring-grid > .ring-col { flex: 0 0 auto; order: 0; }",
+        "height: auto; overflow: auto; background: var(--panel); box-shadow: var(--shadow-deep); }",
         "@media (pointer: coarse) {\n  .ring-col .col-tools .verb, .ring-col .col-door, .ring-col .col-rail button { min-width: 44px; min-height: 44px; }",
     ] {
         assert!(css.contains(rule), "{rule}");
@@ -222,6 +285,7 @@ fn the_columns_module_keeps_the_standing_column() {
         "  const found = [...kept.opened].reverse().concat(never).find((id) => id !== \"details\" && !kept.folded[id]);",
         "      columns[id].toggleAttribute(\"data-stands\", id === stands);",
         "      if (shown && drawerOpen(columns[id])) columns[id].hidePopover();",
+        "        column.style.setProperty(\"--ring-col-w\", `${kept.widths[id]}px`);",
     ] {
         assert!(module.contains(line), "{line}");
     }

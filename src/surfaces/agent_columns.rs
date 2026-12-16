@@ -245,7 +245,6 @@ impl Layout {
         self.order.map(Col::word).join(",")
     }
 
-    /// The side columns last opened, comma-joined, as the store keeps it.
     /// **The side column that stands open beside the ring below the full
     /// width** (act 3c), where the row has room for the ring and one side
     /// column: the Details column while an entry or a row is open in it,
@@ -268,6 +267,7 @@ impl Layout {
             .find(|c| *c != Col::Details && !self.folded(*c))
     }
 
+    /// The side columns last opened, comma-joined, as the store keeps it.
     pub fn opened_words(&self) -> String {
         self.opened
             .iter()

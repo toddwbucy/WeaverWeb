@@ -16,6 +16,9 @@
   {#- **In the agent page's Details column** (act 3b) the form and the
       versions stand alone, the list being the tables column's, and each
       form posts `back=loop`, answered there. -#}
+  {%- if r.details && !r.on_staged %}
+  <p class="note read" id="rows-count">{{ r.count_said }}</p>
+  {%- endif %}
   {%- if !r.details %}
   <p class="note read" id="rows-count">{{ r.count_said }}</p>
   {%- if !r.lines.is_empty() %}

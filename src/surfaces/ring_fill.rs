@@ -192,7 +192,9 @@ pub async fn entries_list(
 
 /// One row in the tables column's list.
 pub struct RowLine {
-    pub href: String,
+    /// The row's link, none where no staged schema declares the table: its
+    /// form could not be drawn, so the row is listed by key alone.
+    pub href: Option<String>,
     pub cells: Vec<String>,
     pub here: bool,
 }
@@ -236,9 +238,27 @@ pub async fn staged_table(
         }))
 }
 
+/// **A table of a version posted**: the table at `place` of the schema
+/// version `version_id`, where it is named `table`, else none.
+pub async fn posted_table(
+    store: &Store,
+    version_id: &str,
+    place: usize,
+    table: &str,
+) -> anyhow::Result<Option<schema_file::Table>> {
+    let Some(version) = store.schema_version(version_id).await? else {
+        return Ok(None);
+    };
+    let file = schema_file::parse(version.text.as_bytes())
+        .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
+    Ok(file.tables.get(place).filter(|t| t.name == table).cloned())
+}
+
 /// **A table's first live rows, listed**: the key, then the first columns
 /// the staged schema declares beside it, each cut; none where the table is
-/// neither staged nor holds a live row.
+/// neither staged nor holds a live row, unless `always` (a refused write's
+/// redraw, which keeps what was typed whatever stands now).
+#[allow(clippy::too_many_arguments)]
 pub async fn rows_list(
     store: &Store,
     agent: &str,
@@ -246,10 +266,11 @@ pub async fn rows_list(
     table: &str,
     may_write: bool,
     here: Option<&Pick>,
+    always: bool,
 ) -> anyhow::Result<Option<RowsList>> {
     let staged = staged_table(store, id, table).await?;
     let (live, all) = store.state_rows_first(id, table, ROWS_LISTED).await?;
-    if staged.is_none() && all == 0 {
+    if staged.is_none() && all == 0 && !always {
         return Ok(None);
     }
     let columns: Vec<String> = staged.as_ref().map_or_else(Vec::new, |(_, _, t)| {
@@ -274,7 +295,9 @@ pub async fn rows_list(
                 Some(v) => listed(&v.to_string()),
             }));
             RowLine {
-                href: loop_href(agent, &format!("rows={table}&row={}", r.row_id)),
+                href: staged
+                    .is_some()
+                    .then(|| loop_href(agent, &format!("rows={table}&row={}", r.row_id))),
                 cells,
                 here: here == Some(&Pick::One(r.row_id.clone())),
             }

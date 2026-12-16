@@ -14,18 +14,33 @@ use tower::ServiceExt;
 use crate::admin_tests::form;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::ORIGIN;
-use crate::prepare_rows_tests::{prepared, row_form, save};
+use crate::prepare_rows_tests::{nodes_named, prepared, row_form, save, stage};
 use crate::state_value::Shape;
 use crate::store::AgentId;
 use crate::store::state::PersonSource;
 use crate::store::state_tests::{declare, save as save_entry};
 use crate::surfaces::agent_columns::{STYLESHEET_PATH, WRITE_PATH};
-use crate::surfaces::ring_fill::{DETAILS_NONE, ENTRIES_SAID, ROWS_SAID};
+use crate::surfaces::prepare_rows::ROWS_NOT_STAGED;
+use crate::surfaces::ring_fill::{DETAILS_NONE, ENTRIES_SAID, NOT_STAGED, ROWS_SAID};
 use crate::verbs_tests::Operated;
 
 /// A request as the page's browser sends it: the session, htmx's header
-/// where `htmx` names the element it targets (`Some("")` for none).
+/// where `htmx` names the element it targets (`Some("")` for none); the
+/// body with its entities decoded.
 async fn send(
+    o: &Operated,
+    method: &str,
+    uri: &str,
+    body: Option<String>,
+    session: &str,
+    htmx: Option<&str>,
+) -> (StatusCode, HeaderMap, String) {
+    let (status, headers, raw) = send_raw(o, method, uri, body, session, htmx).await;
+    (status, headers, decoded(&raw))
+}
+
+/// [`send`], the body as the server wrote it, its escaping read.
+async fn send_raw(
     o: &Operated,
     method: &str,
     uri: &str,
@@ -65,7 +80,7 @@ async fn send(
     (
         status,
         headers,
-        decoded(std::str::from_utf8(&bytes).unwrap()),
+        std::str::from_utf8(&bytes).unwrap().to_owned(),
     )
 }
 
@@ -98,9 +113,12 @@ fn row_of(headers: &HeaderMap) -> String {
 /// of a form for an observer, nothing for a person with no grant. A name
 /// the agent does not hold answers 404.
 ///
-/// Perturbation (measured 2026-12-16): read no entry from the query
+/// Perturbations (measured 2026-12-16): read no entry from the query
 /// (`fill_of`'s `entry` member dropped), and the entry's selection draws
-/// neither its list nor its box.
+/// neither its list nor its box; link every row whatever is staged (in
+/// `ring_fill::rows_list`), and the table no staged schema declares lists
+/// no unlinked key; draw a cell `|safe` in `ring_rows_list.html`, and the
+/// body holds the raw tag.
 #[tokio::test]
 async fn the_selection_fills_the_columns_with_its_rows() {
     let Some((o, v1, cay, dee)) = prepared().await else {
@@ -247,7 +265,14 @@ async fn the_selection_fills_the_columns_with_its_rows() {
         )),
         "{tables}"
     );
-    assert!(tables.contains("<b>two</b>"), "{tables}");
+    // Every cell is escaped, read in the body as the server wrote it.
+    let (_, _, raw) = send_raw(&o, "GET", &at("rows=node"), None, &o.bea_session, None).await;
+    let raw_tables = column(&raw, "ring-tables-title");
+    assert!(
+        raw_tables.contains("&#60;b&#62;two&#60;/b&#62;"),
+        "{raw_tables}"
+    );
+    assert!(!raw_tables.contains("<b>two</b>"), "{raw_tables}");
     assert!(tables.contains("id=\"rows-new\""), "{tables}");
     // **A row selected**: its form and versions in Details, posting back
     // here, and no list of its own.
@@ -270,6 +295,33 @@ async fn the_selection_fills_the_columns_with_its_rows() {
         column(&new_row, "ring-details-title").contains("A new row of node"),
         "{new_row}"
     );
+
+    // **A table no staged schema declares, still holding rows** (which no
+    // staging leaves, since a staging that drops a table holding live rows
+    // is refused; written here directly): its rows are listed by key alone,
+    // unlinked, with no new row's link, and a row of it opens nothing.
+    let gone = format!("sr-{}", "1".repeat(16));
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, \
+         bytes, removed, version_id, source, import_id, person_id, first_record) \
+         SELECT $1, 1, agent_id, 'gone', key, value, sha256, bytes, removed, version_id, \
+         source, import_id, person_id, first_record FROM state_row \
+         WHERE row_id = $2 AND version = 1",
+    )
+    .bind(&gone)
+    .bind(&r1)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let (status, unstaged) = page(&o, &o.bea_session, "?rows=gone").await;
+    assert_eq!(status, StatusCode::OK, "{unstaged}");
+    let tables = column(&unstaged, "ring-tables-title");
+    assert!(tables.contains(NOT_STAGED), "{tables}");
+    assert!(tables.contains("<td class=\"mono\">1</td>"), "{tables}");
+    assert!(!tables.contains("rows=gone&row="), "{tables}");
+    assert!(!tables.contains("id=\"rows-new\""), "{tables}");
+    let (status, _) = page(&o, &o.bea_session, &format!("?rows=gone&row={gone}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // **An observer reads and is offered no form.**
     let (status, observed) = page(&o, &cay, &format!("?entry={notes}")).await;
@@ -316,7 +368,10 @@ async fn the_selection_fills_the_columns_with_its_rows() {
 /// whole box (the Details branch of `prepare::answered` never taken), and
 /// the answer's forms target the database view's box; send a landed row back to the
 /// Schema tab whatever the form names (`RowWrote::Done(_) if form.to_loop`
-/// dropped), and the 303 names the Schema tab.
+/// dropped), and the 303 names the Schema tab; draw a refusal's redraw
+/// under the version staged now (`ring::fill_columns` ignoring the
+/// `RowRedraw`), and the form's hidden version is the later one; insert no
+/// `HX-Replace-Url` in `prepare::answered`, and the answer carries none.
 #[tokio::test]
 async fn a_write_in_the_details_column_answers_there() {
     let Some((o, v1, _, _)) = prepared().await else {
@@ -327,7 +382,7 @@ async fn a_write_in_the_details_column_answers_there() {
     let (notes, _) = declare(&s, &o.bea, &karl, "notes", Shape::Text).await;
     let drafts = format!("/agents/{}/prepare/entries/{notes}/drafts", o.karl);
     let draft = || form(&[("value", "\"first\""), ("source", "typed"), ("read", "0")]);
-    let (status, _, scoped) = send(
+    let (status, headers, scoped) = send(
         &o,
         "POST",
         &drafts,
@@ -349,10 +404,19 @@ async fn a_write_in_the_details_column_answers_there() {
     assert!(!scoped_box.contains("Declare an entry"), "{scoped_box}");
     assert!(oob.contains("\"first\""), "{oob}");
     assert!(oob.contains("aria-current=\"true\">notes</a>"), "{oob}");
+    // The column's title and the page's address follow the scope.
+    let entry_at = |e: &str| format!("/agents/{}/loop?entry={e}", o.karl);
+    assert!(
+        oob.contains("<h2 id=\"ring-details-title\" hx-swap-oob=\"true\">The entry notes</h2>"),
+        "{oob}"
+    );
+    assert_eq!(headers["hx-replace-url"], entry_at(&notes).as_str());
     // The same write at the database view's box answers the whole box.
     let next = form(&[("value", "\"second\""), ("source", "typed"), ("read", "1")]);
-    let (status, _, whole) = send(&o, "POST", &drafts, Some(next), &o.bea_session, Some("")).await;
+    let (status, headers, whole) =
+        send(&o, "POST", &drafts, Some(next), &o.bea_session, Some("")).await;
     assert_eq!(status, StatusCode::OK, "{whole}");
+    assert!(!headers.contains_key("hx-replace-url"), "{headers:?}");
     assert!(whole.contains("1 of 32 live entries."), "{whole}");
     assert!(whole.contains("hx-target=\"#state-entries\""), "{whole}");
     assert!(!whole.contains("id=\"entries-list\""), "{whole}");
@@ -374,6 +438,28 @@ async fn a_write_in_the_details_column_answers_there() {
     assert!(declared.contains("already has the key notes"), "{declared}");
     assert!(declared.contains("<h3>Declare an entry</h3>"), "{declared}");
     assert!(declared.contains("value=\"Again.\""), "{declared}");
+    // A retirement leaves the declare form, titled and addressed as one,
+    // so a reload never asks for the entry retired.
+    let (status, headers, retired) = send(
+        &o,
+        "POST",
+        &format!("/agents/{}/prepare/entries/{notes}", o.karl),
+        Some(form(&[("act", "retire"), ("version", "1")])),
+        &o.bea_session,
+        Some("entry-details"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{retired}");
+    assert!(
+        !retired.contains(&format!("id=\"entry-{notes}\"")),
+        "{retired}"
+    );
+    assert!(retired.contains("<h3>Declare an entry</h3>"), "{retired}");
+    assert!(
+        retired.contains("<h2 id=\"ring-details-title\" hx-swap-oob=\"true\">A new entry</h2>"),
+        "{retired}"
+    );
+    assert_eq!(headers["hx-replace-url"], entry_at("new").as_str());
 
     // **A row saved from the Details column** answers here.
     let rows_at = format!("/agents/{}/prepare/schema/tables/node/rows", o.karl);
@@ -424,6 +510,31 @@ async fn a_write_in_the_details_column_answers_there() {
         headers[header::LOCATION],
         format!("/agents/{}/loop?rows=node", o.karl).as_str()
     );
+    // **A refusal draws the version posted**, as the Schema tab does: once
+    // another version is staged, the form keeps the one posted and what was
+    // typed, and says it is no longer staged, so a second press is refused
+    // again and nothing is written under a schema unread.
+    let v2 = nodes_named(&s, &o.bea, &karl, "Nodes again").await;
+    stage(&s, &o.bea, &karl, &v2, Some(&v1)).await;
+    let stale = format!(
+        "{}&back=loop",
+        row_form(&v1, "", 0, &[("id", "9"), ("label", "nine")])
+    );
+    let (status, _, again) = send(&o, "POST", &rows_at, Some(stale), &o.bea_session, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{again}");
+    let details = column(&again, "ring-details-title");
+    assert!(
+        details.contains(&format!(
+            "moved since the page was read: version {v2} is staged now."
+        )),
+        "{details}"
+    );
+    assert!(
+        details.contains(&format!("name=\"staged\" value=\"{v1}\"")),
+        "{details}"
+    );
+    assert!(details.contains("value=\"nine\""), "{details}");
+    assert!(details.contains(ROWS_NOT_STAGED), "{details}");
     // Any other way back refuses the form.
     let odd = format!(
         "{}&back=elsewhere",

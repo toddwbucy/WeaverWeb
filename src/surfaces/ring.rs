@@ -876,7 +876,7 @@ async fn fill_columns(
     id: &crate::store::key::AgentId,
     may_write: bool,
     fill: &super::ring_fill::Fill,
-    kept: Option<&super::prepare_rows::RowKept>,
+    redraw: Option<&RowRedraw>,
 ) -> anyhow::Result<Option<Filled>> {
     use super::ring_fill::{Fill, Pick};
     Ok(Some(match fill {
@@ -916,19 +916,42 @@ async fn fill_columns(
             (Vec::new(), Some(list), None, details)
         }
         Fill::Rows { table, row } => {
-            let Some(list) =
-                super::ring_fill::rows_list(store, agent, id, table, may_write, row.as_ref())
-                    .await?
+            let Some(list) = super::ring_fill::rows_list(
+                store,
+                agent,
+                id,
+                table,
+                may_write,
+                row.as_ref(),
+                redraw.is_some(),
+            )
+            .await?
             else {
                 return Ok(None);
             };
             let details = match row {
                 None => None,
                 Some(pick) => {
-                    let Some((staged, place, declared)) =
-                        super::ring_fill::staged_table(store, id, table).await?
-                    else {
-                        return Ok(None);
+                    let now = super::ring_fill::staged_table(store, id, table).await?;
+                    // A refused write's redraw draws the version it
+                    // posted; the page draws the version staged now.
+                    let (staged, place, declared, on_staged) = match redraw {
+                        Some(r) => {
+                            let Some(declared) =
+                                super::ring_fill::posted_table(store, &r.staged, r.place, table)
+                                    .await?
+                            else {
+                                return Ok(None);
+                            };
+                            let on_staged = now.as_ref().is_some_and(|(v, _, _)| *v == r.staged);
+                            (r.staged.clone(), r.place, declared, on_staged)
+                        }
+                        None => {
+                            let Some((staged, place, declared)) = now else {
+                                return Ok(None);
+                            };
+                            (staged, place, declared, true)
+                        }
                     };
                     if *pick == Pick::New && !may_write {
                         return Ok(None);
@@ -941,8 +964,17 @@ async fn fill_columns(
                         .state_rows_first(id, table, super::ring_fill::ROWS_LISTED)
                         .await?;
                     let view = super::prepare_rows::RowsView::read(
-                        store, agent, id, &staged, place, &declared, &live, selected, may_write,
-                        true, kept,
+                        store,
+                        agent,
+                        id,
+                        &staged,
+                        place,
+                        &declared,
+                        &live,
+                        selected,
+                        may_write,
+                        on_staged,
+                        redraw.map(|r| &r.kept),
                     )
                     .await?;
                     match view {
@@ -1023,6 +1055,7 @@ impl Details {
 /// **A refused row write drawn again on this page** (act 3b): the page at
 /// the row's table with the row selected, at `status`, the fields as typed
 /// and the version read kept in the Details column's form.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn row_answered(
     store: &Store,
     seams: &Seams,
@@ -1030,6 +1063,8 @@ pub(crate) async fn row_answered(
     agent: &str,
     status: StatusCode,
     table: &str,
+    staged: &str,
+    place: usize,
     kept: super::prepare_rows::RowKept,
 ) -> Response {
     let query = match &kept.row {
@@ -1042,9 +1077,26 @@ pub(crate) async fn row_answered(
         headers.clone(),
         agent.to_owned(),
         Some(query),
-        Some((status, kept)),
+        Some(RowRedraw {
+            status,
+            kept,
+            staged: staged.to_owned(),
+            place,
+        }),
     )
     .await
+}
+
+/// **A refused row write's redraw** (act 3b): its status, what was typed,
+/// and the version it posted with the table's place in it. The form is
+/// drawn under the version posted, as the Schema tab draws it, never under
+/// the one staged now: a staging that moved is read again, never written
+/// under unread (the Planner's review of #455).
+pub(crate) struct RowRedraw {
+    status: StatusCode,
+    kept: super::prepare_rows::RowKept,
+    staged: String,
+    place: usize,
 }
 
 /// **The agent page with its loop drawn as the ring** (Spec 6.3, act 2b),
@@ -1067,7 +1119,7 @@ async fn drawn(
     headers: HeaderMap,
     agent: String,
     query: Option<String>,
-    kept_row: Option<(StatusCode, super::prepare_rows::RowKept)>,
+    kept_row: Option<RowRedraw>,
 ) -> Response {
     let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
@@ -1133,7 +1185,7 @@ async fn drawn(
         &id,
         may_write,
         &fill,
-        kept_row.as_ref().map(|(_, k)| k),
+        kept_row.as_ref(),
     )
     .await;
     let (kept, entries, rows, details) = match filled {
@@ -1141,7 +1193,7 @@ async fn drawn(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     };
-    let status = kept_row.as_ref().map_or(StatusCode::OK, |(s, _)| *s);
+    let status = kept_row.as_ref().map_or(StatusCode::OK, |r| r.status);
     let all = all_links(query.as_deref());
     let record = confirmed
         .as_ref()

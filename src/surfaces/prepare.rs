@@ -884,6 +884,8 @@ impl EntriesView {
 struct DetailsFragment {
     e: EntriesView,
     l: super::ring_fill::EntriesList,
+    /// The Details column's title, drawn again out of band.
+    title: String,
 }
 
 /// **What became of Claude Code's last state file, in words** (Spec 6.4),
@@ -1079,8 +1081,22 @@ async fn answered(
             Ok(list) => list,
             Err(err) => return not_read(status, wrote, err),
         };
+        // **The page's address follows the scope** (the Planner's review
+        // of #455): the entry the box now holds, else the declare form, so
+        // a reload draws what the column shows and never an entry retired.
+        let address = format!(
+            "/agents/{agent}/loop?entry={}",
+            pick.as_deref().unwrap_or("new")
+        );
         return match scoped(e, pick.as_deref()) {
-            Some(e) => finished(status, DetailsFragment { e, l: list }.render()),
+            Some(e) => {
+                let title = e.title();
+                let mut answer = finished(status, DetailsFragment { e, l: list, title }.render());
+                if let Ok(value) = header::HeaderValue::from_str(&address) {
+                    answer.headers_mut().insert("hx-replace-url", value);
+                }
+                answer
+            }
             None => not_read(status, wrote, anyhow::anyhow!("the entry left the list")),
         };
     }

@@ -429,6 +429,9 @@ pub struct RowsView {
     /// the versions alone, the list being the tables column's, each form
     /// posting `back=loop`.
     pub details: bool,
+    /// The version drawn is the one staged now; false on a refused write's
+    /// redraw of a version no longer staged, which the Details column says.
+    pub on_staged: bool,
 }
 
 impl RowsView {
@@ -691,6 +694,7 @@ impl RowsView {
             versions_said,
             outcome: kept.map(|k| k.outcome.clone()),
             details: false,
+            on_staged,
         }))
     }
 }
@@ -933,8 +937,10 @@ pub async fn save(
     let to_loop = form.to_loop;
     let redraw = move |status: StatusCode, kept: RowKept| async move {
         if to_loop {
-            super::ring::row_answered(store_r, seams, headers_r, agent_r, status, table_r, kept)
-                .await
+            super::ring::row_answered(
+                store_r, seams, headers_r, agent_r, status, table_r, staged_r, place, kept,
+            )
+            .await
         } else {
             rows_answered(
                 store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
@@ -1061,8 +1067,10 @@ pub async fn remove(
         (&store, &headers, &agent, &staged, &table);
     let redraw = move |status: StatusCode, kept: RowKept| async move {
         if to_loop {
-            super::ring::row_answered(store_r, seams, headers_r, agent_r, status, table_r, kept)
-                .await
+            super::ring::row_answered(
+                store_r, seams, headers_r, agent_r, status, table_r, staged_r, place, kept,
+            )
+            .await
         } else {
             rows_answered(
                 store_r, seams, headers_r, agent_r, status, staged_r, place, kept,

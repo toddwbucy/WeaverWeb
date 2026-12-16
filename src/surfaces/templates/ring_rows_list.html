@@ -2,7 +2,8 @@
     column, with one `RowsList` named `l` in scope (`surfaces::ring_fill`):
     the first rows by key, each a link selecting it, the key and the first
     columns beside it cut; a new row's link for a person whose grant
-    carries seed, where the table is staged. -#}
+    carries seed, where the table is staged. Where no staged schema declares
+    the table, the rows are listed unlinked, by key alone. -#}
 <div id="rows-list">
 {%- if let Some(said) = l.not_staged %}
 <p class="note">{{ said }}</p>
@@ -15,7 +16,7 @@
   {%- for x in l.lines %}
   <tr{% if x.here %} class="here"{% endif %}>
     {%- for c in x.cells %}
-    {%- if loop.first %}<td class="mono"><a href="{{ x.href }}"{% if x.here %} aria-current="true"{% endif %}>{{ c }}</a></td>{% else %}<td class="mono">{{ c }}</td>{% endif %}
+    {%- if loop.first %}{% if let Some(href) = x.href %}<td class="mono"><a href="{{ href }}"{% if x.here %} aria-current="true"{% endif %}>{{ c }}</a></td>{% else %}<td class="mono">{{ c }}</td>{% endif %}{% else %}<td class="mono">{{ c }}</td>{% endif %}
     {%- endfor -%}
   </tr>
   {%- endfor %}

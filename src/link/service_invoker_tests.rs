@@ -1335,7 +1335,8 @@ async fn an_adopts_bytes_are_checked_before_a_byte_is_sent() {
 ///
 /// Perturbation (measured 2026-12-16): return the kept version's
 /// `version_unknown` as it stands, and the verb after the restart is
-/// `not_started`, never asked.
+/// `not_started`, the kept version's refusal returned rather than stepped
+/// down from.
 #[tokio::test]
 async fn a_service_that_restarts_speaking_less_is_stepped_down_to_again() {
     let fake = FakeService::start(&TEN[..8], "idle");

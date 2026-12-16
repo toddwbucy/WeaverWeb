@@ -86,6 +86,17 @@ fn firsts(rows: Vec<Row>) -> Vec<Row> {
         .collect()
 }
 
+/// Every refusal of a held turn's two lines on the agent, oldest first: its
+/// action, its outcome and its reason.
+async fn refusals(lab: &Lab, agent: &AgentId) -> Vec<(String, Option<String>, Option<String>)> {
+    records(lab, agent)
+        .await
+        .into_iter()
+        .filter(|r| r.4.is_some())
+        .map(|r| (r.1, r.3, r.4))
+        .collect()
+}
+
 /// Every audit record of a held turn's two lines on the agent by a person,
 /// oldest first.
 async fn records(lab: &Lab, agent: &AgentId) -> Vec<Row> {
@@ -196,12 +207,15 @@ fn a_held_turns_answer_is_judged_when_it_is_made() {
 /// admin-con that stated no `hold`, and to one whose ceiling lacks the line,
 /// it is refused outside the ceiling; to a person holding no grant on the
 /// agent it is refused as an unknown agent, and to one whose roles lack the
-/// line, the seeded `observer`, as not granted; nothing reaches admin-con
-/// and no record is written. The seeded `operator` carries both lines.
+/// line, the seeded `observer`, as not granted; nothing reaches admin-con,
+/// no first record is written, and each refusal is its one record: the
+/// line, its reason and no outcome. The seeded `operator` carries both
+/// lines.
 ///
 /// Perturbations (each measured 2026-12-16): drop the `hold` check in the
 /// listener, and the answer reaches the admin-con that stated none; seed
-/// the two lines into `observer`, and the observer's answer is sent.
+/// the two lines into `observer`, and the observer's answer is sent; write
+/// no refusal's record, and the refusals' rows are missing.
 #[tokio::test]
 async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it()
 {
@@ -267,6 +281,31 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
         let firsts = firsts(records(&lab, agent).await);
         assert!(firsts.is_empty(), "no first record: {firsts:?}");
     }
+    let hold = "admin-con did not state the hold capability";
+    let ceiling = "outside the connection's ceiling";
+    let grant = "no grant on the agent";
+    let roles = "the roles held on the agent do not carry the verb";
+    for (agent, expected) in [
+        (&karl.id, vec![("release-turn", hold)]),
+        (&otto.id, vec![("release-turn", ceiling)]),
+        (
+            &ada.id,
+            vec![
+                ("release-turn", grant),
+                ("release-turn", roles),
+                ("refuse-turn", roles),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            refusals(&lab, agent).await,
+            expected
+                .into_iter()
+                .map(|(line, why)| (line.to_owned(), None, Some(why.to_owned())))
+                .collect::<Vec<_>>(),
+            "{agent}"
+        );
+    }
     let operator = lab.store.role("operator").await.unwrap().unwrap();
     assert!(
         crate::store::identity::HOLD_LINES
@@ -275,6 +314,98 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
         "{:?}",
         operator.verbs
     );
+}
+
+/// **A role may carry `refuse-turn` without `release-turn`** (the
+/// contract's section 8.17, Spec 2.13): each answer is judged on its own
+/// line, so a person whose role carries `refuse-turn` alone is refused a
+/// release as not granted, nothing sent and the refusal its one record, and
+/// is let refuse: the frame goes, and its first record is answered `ok`.
+/// The role is the test's own, carrying `show` and `refuse-turn`, and is
+/// removed at the end, since the link's tests share one store.
+///
+/// Perturbation (measured 2026-12-16): judge both answers on
+/// `refuse-turn`'s line, and the release is sent.
+#[tokio::test]
+async fn a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let role = format!("refuser-{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO role (name, scope, verbs) VALUES ($1, 'agent', ARRAY['show', 'refuse-turn'])",
+    )
+    .bind(&role)
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    let person = person_as(&lab.store, &ada.id, Some(&role)).await;
+
+    let refused = lab
+        .listener
+        .held_turn_for_person(&person, &ada.id, release())
+        .await;
+    assert!(
+        matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "release-turn"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+    assert_eq!(
+        refusals(&lab, &ada.id).await,
+        [(
+            "release-turn".to_owned(),
+            None,
+            Some("the roles held on the agent do not carry the verb".to_owned())
+        )]
+    );
+
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .held_turn_for_person(
+                    &person,
+                    &agent,
+                    HeldTurnAnswer::new(HeldAnswer::Refuse, RUN, TURN).unwrap(),
+                )
+                .await
+        })
+    };
+    let id = next_held(&mut fake, "refuse-turn", &person.person_id).await;
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "refuse-turn",
+            0,
+            json!({"kind": "turn_refused", "run": RUN, "turn": TURN}),
+        )),
+        error: None,
+    })
+    .await;
+    let done = tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.answer.unwrap()["kind"], "turn_refused");
+    let firsts = firsts(records(&lab, &ada.id).await);
+    assert_eq!(
+        firsts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["refuse-turn"]
+    );
+    assert_eq!(outcome_of(&lab, &firsts[0].0).await.as_deref(), Some("ok"));
+
+    sqlx::query("DELETE FROM role_grant WHERE role = $1")
+        .bind(&role)
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM role WHERE name = $1")
+        .bind(&role)
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
 }
 
 /// **A held turn's answer reaches admin-con, and its record names the

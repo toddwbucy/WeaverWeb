@@ -60,7 +60,16 @@
 //!   does: exit 0 `state_seeded` naming the prompt's digest and length, a
 //!   save point and each entry's key, digest and length in the order sent,
 //!   the prompt kept for the next load, or exit 1 `prompt_refused` naming
-//!   `digest` or `entries` (WeaverAgent #762, merged, main `8d4b9556`).
+//!   `digest` or `entries` (WeaverAgent #762, merged, main `8d4b9556`);
+//! - at version 9, take a `held_turn`, recording the line it ran and the
+//!   run and turn it carried, and answer it with `started` and
+//!   `turn_released` or `turn_refused` naming them, or a refusal a test
+//!   scripts by the line (`not_held` among them), refusing one whose `turn`
+//!   is not a string `ask_malformed`; and take an `install_tables` and its
+//!   bytes within its wait, keeping them, judging the digest as the root
+//!   program does: exit 0 `tables_installed` naming the digest, the length
+//!   and the save point published, or exit 1 `tables_refused` naming
+//!   `digest` (WeaverAgent #809, merged, main `f459becb`).
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -138,6 +147,21 @@ pub(crate) enum Act {
     /// The state's seed, the frame and the digest its ask named: what an
     /// unscripted `seed_state` or `install_state` answers.
     SeedState { bytes: Vec<u8>, sha256: String },
+    /// **A held turn's answer** (section 8.17): exit 0 `turn_released` or
+    /// `turn_refused` naming the run and the turn, by the answer. What an
+    /// unscripted `held_turn` answers; a test scripts `not_held`,
+    /// `unanswered` or any other refusal by the line.
+    HeldTurn {
+        answer: admin_service::HeldAnswer,
+        run: String,
+        turn: String,
+    },
+    /// **The eight tables' install** (section 8.18), the bytes and the
+    /// digest its ask named: exit 0 `tables_installed` naming the digest,
+    /// the length and the save point published where they agree, and exit 1
+    /// `tables_refused` naming `digest` where not. What an unscripted
+    /// `install_tables` answers.
+    InstallTables { bytes: Vec<u8>, sha256: String },
     /// The schema's lay, the bytes and the frame's members: what an
     /// unscripted `lay_schema` answers.
     LaySchema {
@@ -293,7 +317,8 @@ pub(crate) struct State {
     pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
-    /// The highest version the fake speaks: 8 by default, 7 for a service
+    /// The highest version the fake speaks: 9 by default, 8 for a service
+    /// with no held turn's answer and no tables' install, 7 for a service
     /// with no schema lay and no state install, 6 for one whose final lines
     /// carry no run's time, 5 for a service
     /// with no state seed, 4 for one with no model's check, 3 for one with
@@ -334,6 +359,12 @@ pub(crate) struct State {
     /// **The schema laid**: its bytes, digest, version and origin, as a
     /// `lay_schema` that passed laid them.
     pub(crate) schema: Option<(Vec<u8>, String, u64, String)>,
+    /// **Every `held_turn` the fake took** (section 8.17): the line it ran,
+    /// and the run and turn it carried, in order.
+    pub(crate) holds: Vec<(&'static str, String, String)>,
+    /// The bytes of every `install_tables` whose bytes all arrived, in
+    /// order (section 8.18).
+    pub(crate) tables: Vec<Vec<u8>>,
 }
 
 /// The artifact the fake's default `model_checked` names.
@@ -416,7 +447,7 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 8,
+            speaks: 9,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
@@ -441,6 +472,8 @@ impl FakeService {
             seed_lines: Vec::new(),
             lays: Vec::new(),
             schema: None,
+            holds: Vec::new(),
+            tables: Vec::new(),
         }));
         let listener = UnixListener::bind(&socket).unwrap();
         let shared = state.clone();
@@ -822,7 +855,8 @@ async fn control(
             || (version >= 3 && name == "gate_adopt")
             || (version >= 4 && name == "install_prompt")
             || (version >= 6 && name == "seed_state")
-            || (version >= 8 && (name == "lay_schema" || name == "install_state"));
+            || (version >= 8 && (name == "lay_schema" || name == "install_state"))
+            || (version >= 9 && name == "install_tables");
         if body.get("length").is_some() && !framed {
             say(&writer, &malformed()).await;
             close(&writer).await;
@@ -1206,6 +1240,112 @@ async fn control(
                         &outstanding,
                         version,
                         "lay-schema".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "install_tables" if framed => {
+                // **Section 8.9's frame at the tables' bound** (section
+                // 8.18): a frame of another shape, or bytes late, is refused
+                // `ask_malformed` and closes the connection.
+                let length = body
+                    .get("length")
+                    .and_then(|l| l.as_u64())
+                    .filter(|l| (1..=admin_service::TABLES_BOUND as u64).contains(l));
+                let sha256 = body
+                    .get("sha256")
+                    .and_then(|d| d.as_str())
+                    .filter(|d| admin_service::is_sha256(d))
+                    .map(str::to_owned);
+                let principal = body.get("principal").and_then(principal);
+                let (Some(length), Some(sha256), Some(principal)) = (length, sha256, principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let wait = state.lock().unwrap().bytes_wait;
+                let mut bytes = vec![0u8; length as usize];
+                let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
+                if !matches!(got, Ok(Ok(_))) {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the bytes came late or short",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                }
+                state.lock().unwrap().tables.push(bytes.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::InstallTables { bytes, sha256 };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "install-tables".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "held_turn" if version >= 9 => {
+                // **The answer, the run and the turn** (section 8.17): an
+                // answer of `release` or `refuse`, the run and the turn each
+                // a string of 1 to 256 bytes with no control character; a
+                // member of another shape is `ask_malformed`.
+                let answer = body
+                    .get("answer")
+                    .and_then(|a| a.as_str())
+                    .and_then(|a| match a {
+                        "release" => Some(admin_service::HeldAnswer::Release),
+                        "refuse" => Some(admin_service::HeldAnswer::Refuse),
+                        _ => None,
+                    });
+                let id = |key: &str| {
+                    body.get(key)
+                        .and_then(|v| v.as_str())
+                        .filter(|v| admin_service::is_held_id(v))
+                        .map(str::to_owned)
+                };
+                let principal = body.get("principal").and_then(principal);
+                let (Some(answer), Some(held_run), Some(turn), Some(principal)) =
+                    (answer, id("run"), id("turn"), principal)
+                else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                state
+                    .lock()
+                    .unwrap()
+                    .holds
+                    .push((answer.line(), held_run.clone(), turn.clone()));
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::HeldTurn {
+                        answer,
+                        run: held_run,
+                        turn,
+                    };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        answer.line().into(),
                         principal,
                         act,
                     )
@@ -1867,6 +2007,60 @@ async fn run(
                         }),
                     ),
                     None => (1, serde_json::json!({"kind": "restore_unnamed"})),
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
+                    exit_code,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::HeldTurn {
+                answer,
+                run: held_run,
+                turn,
+            } => {
+                // **`TurnReleased` or `TurnRefused`, naming the run and the
+                // turn** (section 8.17), as admin's lifecycle answers are
+                // tagged by `kind`.
+                let kind = match answer {
+                    admin_service::HeldAnswer::Release => "turn_released",
+                    admin_service::HeldAnswer::Refuse => "turn_refused",
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
+                    exit_code: 0,
+                    answer: serde_json::json!({"kind": kind, "run": held_run, "turn": turn}),
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::InstallTables { bytes, sha256 } => {
+                // **The root program's install of the tables** (section
+                // 8.18): the digest, then the save point it published.
+                let digest = admin_service::sha256_hex(&bytes);
+                let (exit_code, answer) = if digest != sha256 {
+                    (
+                        1,
+                        serde_json::json!({"kind": "tables_refused", "cause": "digest"}),
+                    )
+                } else {
+                    (
+                        0,
+                        serde_json::json!({
+                            "kind": "tables_installed",
+                            "sha256": digest,
+                            "bytes": bytes.len(),
+                            "save_point": format!("{:04}-tables.save-point", s.tables.len()),
+                        }),
+                    )
                 };
                 Final::Ran(Ran {
                     run: run.clone(),

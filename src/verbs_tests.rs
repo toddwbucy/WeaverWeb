@@ -2450,11 +2450,13 @@ async fn the_polls_draw_their_refusal_in_their_pane() {
 /// from the Loop page alone. An operator whose role and ceiling carry all
 /// five sees none among the agent page's verbs, and a post naming any is
 /// refused `not a lifecycle verb` with no record and no frame.
-/// So too the move's two (Spec 7.9). Perturbations: let
+/// So too the move's two (Spec 7.9), and a held turn's two answers (the
+/// operator contract's section 8.17). Perturbations: let
 /// `reading::lifecycle` take the loop's lines, and the page offers them and
 /// the post is taken; let it take the prompt's (measured 2026-12-05), and
 /// `seed` is offered; let it take the move's (measured 2026-12-15), and
-/// the post naming `lay-schema` is not refused as no lifecycle verb.
+/// the post naming `lay-schema` is not refused as no lifecycle verb; let it
+/// take a held turn's (measured 2026-12-16), and `release-turn` is offered.
 #[tokio::test]
 async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
     let Some(mut o) = operated(&[
@@ -2467,6 +2469,8 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         "check-model",
         "lay-schema",
         "install-state",
+        "release-turn",
+        "refuse-turn",
     ])
     .await
     else {
@@ -2491,6 +2495,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         .chain(crate::store::identity::PROMPT_LINES)
         .chain(crate::store::identity::CHECK_LINES)
         .chain(crate::store::identity::MOVE_LINES)
+        .chain(crate::store::identity::HOLD_LINES)
     {
         assert!(
             !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),
@@ -2503,7 +2508,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
     let (written,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM audit WHERE principal = 'person' \
          AND action IN ('install-loop', 'read-loop', 'seed', 'read-prompt', 'list-save-points', \
-         'check-model', 'lay-schema', 'install-state')",
+         'check-model', 'lay-schema', 'install-state', 'release-turn', 'refuse-turn')",
     )
     .fetch_one(&o.rig.store().pool)
     .await
@@ -2513,7 +2518,10 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         assert!(
             !matches!(
                 frame,
-                ToClient::Verb { .. } | ToClient::InstallLoop { .. } | ToClient::ReadLoop { .. }
+                ToClient::Verb { .. }
+                    | ToClient::InstallLoop { .. }
+                    | ToClient::ReadLoop { .. }
+                    | ToClient::HeldTurn { .. }
             ),
             "a frame left the server: {frame:?}"
         );

@@ -163,6 +163,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let import_seams = seams.clone();
     let rows_seams = seams.clone();
     let schema_seams = seams.clone();
+    let (held_seams, answer_seams) = (seams.clone(), seams.clone());
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
         .merge(super::loop_page::routes(loop_seams))
@@ -224,6 +225,27 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       Form(asked): Form<VerbAsk>| {
                     let seams = verb_seams.clone();
                     async move { act(store, &seams, headers, agent, Asking::Verb(asked.verb)).await }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/held",
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = held_seams.clone();
+                    async move { held_panel(store, &seams, headers, agent).await }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/held/{answer}",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path((agent, answer)): Path<(String, String)>,
+                      Form(asked): Form<HeldAsk>| {
+                    let seams = answer_seams.clone();
+                    async move { held_answer(store, &seams, headers, agent, answer, asked).await }
                 },
             ),
         )
@@ -970,7 +992,14 @@ async fn availability(
         Err(answer) => return answer,
     };
     let chrome = match agent.as_deref() {
-        Some(agent) => super::Chrome::for_agent(&store, &session.person_id, agent).await,
+        Some(agent) => match super::Chrome::for_agent(&store, &session.person_id, agent).await {
+            Ok(chrome) => {
+                chrome
+                    .with_hold(&store, &seams.asker, &session.person_id)
+                    .await
+            }
+            Err(e) => Err(e),
+        },
         None => super::Chrome::of(&store, &session.person_id).await,
     };
     match chrome {
@@ -1135,7 +1164,13 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Err(e) => return fault(e),
     };
     let chrome = match super::Chrome::for_agent(&store, &session.person_id, id.as_str()).await {
-        Ok(chrome) => chrome,
+        Ok(chrome) => match chrome
+            .with_hold(&store, &seams.asker, &session.person_id)
+            .await
+        {
+            Ok(chrome) => chrome,
+            Err(e) => return fault(e),
+        },
         Err(e) => return fault(e),
     };
     // **The way back to the declaration, and the rail's links**, an
@@ -1651,25 +1686,7 @@ async fn act(
 async fn verb_shown(bound: Duration, verb: &str, enqueued: Enqueued) -> Shown {
     let at = enqueued.at;
     match tokio::time::timeout(bound, enqueued.answer()).await {
-        Ok(Ok(outcome)) => Shown {
-            status: StatusCode::OK,
-            mark: None,
-            kind: if outcome.exit_code == Some(0) {
-                "admin's answer"
-            } else {
-                "admin's refusal"
-            }
-            .to_owned(),
-            detail: outcome
-                .answer
-                .as_ref()
-                .map(|a| serde_json::to_string_pretty(a).unwrap_or_default())
-                .unwrap_or_default(),
-            exit: outcome.exit_code,
-            took: outcome.took.map(took_said),
-            missed: crate::link::listener::stopped_at_save_point(verb, &outcome).map(str::to_owned),
-            stderr: Said::of(outcome.stderr.as_deref()),
-        },
+        Ok(Ok(outcome)) => outcome_shown(verb, &outcome, None),
         Ok(Err(VerbError::Fault(fault))) => Shown::bare(
             "admin-con's fault",
             format!("{}: {}", fault.kind, fault.message),
@@ -1684,6 +1701,253 @@ async fn verb_shown(bound: Duration, verb: &str, enqueued: Enqueued) -> Shown {
             when(at),
             bound.as_secs()
         )),
+    }
+}
+
+/// **admin's answer to a verb as its pane shows it**: its object, its exit
+/// status and its time, the leg an `unload` stopped at its save point
+/// missed, and admin's own words; its kind `said` where the caller names
+/// it, else admin's answer or refusal by the exit status.
+fn outcome_shown(
+    verb: &str,
+    outcome: &crate::link::frames::VerbOutcome,
+    said: Option<String>,
+) -> Shown {
+    Shown {
+        status: StatusCode::OK,
+        mark: None,
+        kind: said.unwrap_or_else(|| {
+            if outcome.exit_code == Some(0) {
+                "admin's answer"
+            } else {
+                "admin's refusal"
+            }
+            .to_owned()
+        }),
+        detail: outcome
+            .answer
+            .as_ref()
+            .map(|a| serde_json::to_string_pretty(a).unwrap_or_default())
+            .unwrap_or_default(),
+        exit: outcome.exit_code,
+        took: outcome.took.map(took_said),
+        missed: crate::link::listener::stopped_at_save_point(verb, outcome).map(str::to_owned),
+        stderr: Said::of(outcome.stderr.as_deref()),
+    }
+}
+
+/// A held turn's answer to post: its run and turn, as the panel's hidden
+/// fields carry them from the trace's `held` record.
+#[derive(serde::Deserialize)]
+struct HeldAsk {
+    run: String,
+    turn: String,
+}
+
+#[derive(Template)]
+#[template(path = "held_panel.html")]
+struct HeldFragment {
+    held: Option<super::held::HeldPanel>,
+}
+
+/// **The held turn's panel, re-fetched every 5 s by the agent's chat**
+/// (Spec 6.3): through the session gate without refreshing its last use
+/// and through the grant scoping as at the page's load; empty where no
+/// hold stands.
+async fn held_panel(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+    let (session, id) = match readable_in_background(&store, &seams.policy, &headers, &agent).await
+    {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let read = async {
+        let row = store.agent(&id).await?;
+        let granted = store.verbs_on(&session.person_id, &id).await?;
+        Ok::<_, anyhow::Error>((row, granted))
+    };
+    match read.await {
+        Ok((Some(row), granted)) => fragment(
+            HeldFragment {
+                held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
+            }
+            .render(),
+        ),
+        Ok((None, _)) => refused_fragment(StatusCode::NOT_FOUND, NO_SUCH_AGENT),
+        Err(e) => fault(e),
+    }
+}
+
+/// **A person's answer to a held turn** (Spec 6.3, 7.10): `release` or
+/// `refuse`, the run and turn its panel carried, parsed first (400), then
+/// the session, the agent resolved (404 as unknown, nothing recorded), and
+/// the held ask through [`Listener::answer_hold`], which checks the grant,
+/// the ceiling and `hold` with each refusal one record, and asks again on
+/// `busy`. Answered in the panel that asked through htmx, else as the
+/// answer page, as a verb's is.
+async fn held_answer(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    answer: String,
+    asked: HeldAsk,
+) -> Response {
+    use crate::link::admin_service::HeldAnswer;
+    use crate::link::listener::HoldAsked;
+    let htmx = in_place(&headers);
+    let answer = match answer.as_str() {
+        "release" => HeldAnswer::Release,
+        "refuse" => HeldAnswer::Refuse,
+        _ => {
+            return refuse(
+                htmx,
+                StatusCode::BAD_REQUEST,
+                "held",
+                "not an answer to a held turn: release or refuse",
+            );
+        }
+    };
+    let line = answer.line();
+    let refused = |status: StatusCode, words: String| refuse(htmx, status, line, words);
+    if !is_agent_id(&agent) {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape".to_owned(),
+        );
+    }
+    let held = match crate::link::held_turn::HeldTurnAnswer::new(answer, &asked.run, &asked.turn) {
+        Ok(held) => held,
+        Err(why) => return refused(StatusCode::BAD_REQUEST, why),
+    };
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()),
+        Err(e) => return fault(e),
+    };
+    let asker = Asker {
+        session_id: session.session_id,
+        person_id: session.person_id.clone(),
+    };
+    let wait = seams.asker.silence();
+    let at = chrono::Utc::now();
+    let shown = match seams.asker.answer_hold(&asker, &id, held, wait).await {
+        HoldAsked::Answered(Ok(outcome)) => {
+            let kind = outcome
+                .answer
+                .as_ref()
+                .and_then(|a| a.get("kind"))
+                .and_then(|k| k.as_str());
+            let said = match kind {
+                Some("turn_released") => Some(
+                    "the turn is released: the panel clears on the trace's record of it".to_owned(),
+                ),
+                Some("turn_refused") => Some(
+                    "the turn is refused: the panel clears on the trace's record of it".to_owned(),
+                ),
+                Some("not_held") => Some(
+                    "the turn is not held: its hold had ended already, and the panel clears"
+                        .to_owned(),
+                ),
+                Some("unanswered") => {
+                    Some("the agent did not answer: its hold may stand, so ask again".to_owned())
+                }
+                _ => None,
+            };
+            outcome_shown(line, &outcome, said)
+        }
+        HoldAsked::Answered(Err(VerbError::Fault(fault)))
+            if fault.kind == crate::link::frames::VerbFault::NOT_GRANTED =>
+        {
+            Shown {
+                status: StatusCode::FORBIDDEN,
+                ..Shown::bare(
+                    "the service read the grant and it is not granted: the connection's ceiling moved",
+                    format!("{}: {}", fault.kind, fault.message),
+                )
+            }
+        }
+        HoldAsked::Answered(Err(VerbError::Fault(fault))) => Shown::bare(
+            "admin-con's fault",
+            format!("{}: {}", fault.kind, fault.message),
+        ),
+        HoldAsked::Answered(Err(VerbError::Unanswered)) => Shown::bare(
+            "the connection ended with the answer in flight: its outcome is unknown here, and the trace holds it",
+            String::new(),
+        ),
+        HoldAsked::Answered(Err(VerbError::Shed)) => {
+            return refused(StatusCode::SERVICE_UNAVAILABLE, VerbError::Shed.to_string());
+        }
+        HoldAsked::Answered(Err(refusal)) => {
+            return match refusal_status(&refusal) {
+                StatusCode::NOT_FOUND => refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()),
+                StatusCode::INTERNAL_SERVER_ERROR => fault(anyhow::Error::new(refusal)),
+                status => refused(status, refusal_words(&refusal, false)),
+            };
+        }
+        HoldAsked::AskingAgain => Shown::in_flight(format!(
+            "Asked at {} and the agent's service was busy for {} s: the server asks {line} again every 2 s until a final answer or the hold clears, until 30 s past the hold's deadline. The panel says what it answered.",
+            when(at),
+            wait.as_secs()
+        )),
+        HoldAsked::AlreadyAsking(by) => Shown::in_flight(format!(
+            "The agent's service is busy, and the server already asks {} again for this hold, from an earlier press: the panel says what it answered.{}",
+            by.line(),
+            if by == HeldAnswer::Refuse && line != by.line() {
+                " A release does not take a refusal's place."
+            } else {
+                ""
+            }
+        )),
+        HoldAsked::Cleared => Shown::bare(
+            "the hold cleared while the server asked again: the trace or a show ended it",
+            String::new(),
+        ),
+        HoldAsked::Superseded(by) => Shown::in_flight(format!(
+            "A later press asked {} for this hold, and the server asks that again instead of {line}: the panel says what it answered.",
+            by.line()
+        )),
+    };
+    let answer = Answer {
+        agent_id: row.agent_id.as_str().to_owned(),
+        label: format!("{}/{}", row.r#box, row.name),
+        verb: line.to_owned(),
+        first: String::new(),
+        mark: shown.mark,
+        kind: shown.kind,
+        detail: shown.detail,
+        exit: shown.exit,
+        took: shown.took,
+        missed: shown.missed,
+        stderr: shown.stderr,
+    };
+    if htmx {
+        return answered_in_place(shown.status, answer);
+    }
+    let (admin, chrome) = match (
+        store.is_admin(&session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, row.agent_id.as_str()).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let page = VerbPage {
+        here: "agents",
+        who: session.name,
+        admin,
+        chrome,
+        answer,
+    };
+    match page.render() {
+        Ok(html) => (shown.status, Html(html)).into_response(),
+        Err(e) => fault(e),
     }
 }
 

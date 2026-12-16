@@ -12,6 +12,8 @@
 //! conforms: web-a-hellos-admission-is-bounded-from-its-connections-accept-and-leaves-no-live-entry-past-its-deadline
 //! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
 //! conforms: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
+//! conforms: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
+//! conforms: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -498,6 +500,13 @@ pub const CLOSE_REASKS: u32 = 3;
 
 /// The gap before each re-ask of a door's close (`CLOSE_REASKS`).
 pub const CLOSE_REASK: Duration = Duration::from_secs(5);
+
+/// **The gap before a held turn's answer is asked again on `busy`** (Spec
+/// 6.3, 7.10): the service runs one run at a time, and a run that stands
+/// while a turn is held is short or ends the hold, so the server asks again
+/// until a final answer or the hold clears, within the hold's deadline and
+/// 30 s past it (`hold::RETRY_PAST_MS`).
+pub const HOLD_REASK: Duration = Duration::from_secs(2);
 
 /// **The `show` asked at a door's close**, while its answer or its re-ask
 /// is owed: the ask's id, the re-asks already made, and when the next is
@@ -1480,6 +1489,44 @@ enum Beside {
     Held(HeldTurnAnswer),
 }
 
+/// **What a person's answer to a held turn came to** within the page's
+/// wait (Spec 6.3, 7.10).
+#[derive(Debug)]
+pub enum HoldAsked {
+    /// The first answer that is not `busy`, or a refusal, as it came.
+    Answered(Result<VerbOutcome, VerbError>),
+    /// The service answered `busy` and the server asks again past the
+    /// page's wait.
+    AskingAgain,
+    /// The service answered `busy` while another press asks again for the
+    /// same hold, the answer it asks: the same answer, or a refusal, which a
+    /// release does not take the place of.
+    AlreadyAsking(crate::link::admin_service::HeldAnswer),
+    /// The hold cleared while its answer was asked again.
+    Cleared,
+    /// A refusal pressed since took this release's place, and the server
+    /// asks it again instead.
+    Superseded(crate::link::admin_service::HeldAnswer),
+}
+
+/// **What an answer to a held turn says, kept on the hold** for its panel:
+/// the outcome's `kind`, or the refusal's words.
+fn hold_said(asked: &Result<VerbOutcome, VerbError>) -> String {
+    match asked {
+        Ok(outcome) => match outcome
+            .answer
+            .as_ref()
+            .and_then(|a| a.get("kind"))
+            .and_then(|k| k.as_str())
+        {
+            Some(kind) => kind.to_owned(),
+            None => format!("an answer at exit {:?}", outcome.exit_code),
+        },
+        Err(VerbError::Fault(f)) => f.kind.clone(),
+        Err(e) => e.to_string(),
+    }
+}
+
 /// **Who asks a verb through the server** (Spec 2.13): the session that
 /// asks and its person, checked again under the ask's hold.
 #[derive(Debug, Clone)]
@@ -2017,6 +2064,12 @@ struct Inner {
     /// The gap before a re-ask of a door's close, in milliseconds:
     /// `CLOSE_REASK`, which a test shortens.
     close_reask_ms: AtomicU64,
+    /// **Each agent's held turn, read from its trace** (Spec 6.3, 7.10):
+    /// in memory alone, rebuilt from the backfill at a restart.
+    holds: crate::link::hold::Holds,
+    /// The gap before a held turn's answer is asked again on `busy`, in
+    /// milliseconds: `HOLD_REASK`, which a test shortens.
+    hold_reask_ms: AtomicU64,
 }
 
 /// **Whether an agent's admin connection takes a transfer** (Spec 8.3).
@@ -2352,6 +2405,8 @@ impl Listener {
                 #[cfg(test)]
                 pauses: Mutex::new(Vec::new()),
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
+                holds: crate::link::hold::Holds::default(),
+                hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
             }),
         };
         match data_address {
@@ -2954,6 +3009,15 @@ impl Listener {
     #[cfg(test)]
     pub fn fail_next_land(&self) {
         self.inner.fault_next_land.store(true, Ordering::Relaxed);
+    }
+
+    /// Set the gap before a held turn's answer is asked again on `busy`,
+    /// `HOLD_REASK` in service.
+    #[cfg(test)]
+    pub fn set_hold_reask(&self, gap: Duration) {
+        self.inner
+            .hold_reask_ms
+            .store(gap.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// Set the gap before a re-ask of a door's close, `CLOSE_REASK` in
@@ -3568,6 +3632,141 @@ impl Listener {
             .await?
             .answer()
             .await
+    }
+
+    /// **The agent's held turn in the server's view** (Spec 6.3, 7.10),
+    /// where one stands: read from the trace, cleared by its end.
+    pub fn hold(&self, agent: &AgentId) -> Option<crate::link::hold::Hold> {
+        self.inner.holds.of(agent)
+    }
+
+    /// **A person's answer to a held turn, asked again on `busy`** (Spec
+    /// 6.3, 7.10; the Planner's pick of 2026-12-16, approved by the
+    /// operator): asked through [`Listener::held_turn_for_person`], each
+    /// send its own first record and outcome, in a task the listener owns
+    /// and aborts at its halt, so the person's request leaving cuts
+    /// nothing. **A `busy` is asked again** every `HOLD_REASK` while the
+    /// hold the answer names stands in the server's view, until the hold's
+    /// deadline and 30 s past it, and stops at once when the hold clears.
+    /// The press waits `wait`, the page's own wait, for the first answer
+    /// that is not `busy`, and is answered [`HoldAsked::AskingAgain`] past
+    /// it. A `busy` while another press already asks again for the same
+    /// hold is [`HoldAsked::AlreadyAsking`], asked no more by this one,
+    /// save a refusal while a release is asked again: the refusal takes
+    /// its place as the safer answer, and the release's asking ends
+    /// [`HoldAsked::Superseded`] at its next wake. The asking ends too at
+    /// the deadline and 30 s by the agent's clock, or, where the record
+    /// names `hold_ms`, at the read and `hold_ms` and 30 s by the server's
+    /// ([`crate::link::hold::Hold::asks_at`]).
+    pub async fn answer_hold(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        held: HeldTurnAnswer,
+        wait: Duration,
+    ) -> HoldAsked {
+        let (tell, told) = oneshot::channel();
+        let (me, asker, agent) = (self.clone(), asker.clone(), agent.clone());
+        {
+            // **No task after the stop** (the Planner's review of #459): the
+            // stop sets this flag under the workers' lock before it drains
+            // the tasks, so a task pushed while it is down is drained, and a
+            // press after it is answered as lost with nothing spawned.
+            let workers = self.inner.workers.lock().unwrap();
+            if workers.stopped {
+                return HoldAsked::Answered(Err(VerbError::Lost));
+            }
+            let task =
+                tokio::spawn(async move { me.ask_hold_again(asker, agent, held, tell).await });
+            let mut tasks = self.inner.tasks.lock().unwrap();
+            tasks.retain(|t| !t.is_finished());
+            tasks.push(task);
+        }
+        match tokio::time::timeout(wait, told).await {
+            Ok(Ok(asked)) => asked,
+            // The task aborted at the listener's halt before any answer.
+            Ok(Err(_)) => HoldAsked::Answered(Err(VerbError::Lost)),
+            Err(_) => HoldAsked::AskingAgain,
+        }
+    }
+
+    /// The asking of [`Listener::answer_hold`], telling the press its first
+    /// answer that is not `busy`, or that the hold cleared, or that a
+    /// refusal took its place.
+    async fn ask_hold_again(
+        &self,
+        asker: Asker,
+        agent: AgentId,
+        held: HeldTurnAnswer,
+        tell: oneshot::Sender<HoldAsked>,
+    ) {
+        use crate::link::hold::{Start, Still};
+        let holds = &self.inner.holds;
+        let (run, turn, answer) = (held.run().to_owned(), held.turn().to_owned(), held.answer());
+        let mut tell = Some(tell);
+        let mut ticket = None;
+        let mut halting = self.inner.halting.subscribe();
+        let ended = |tell: &mut Option<oneshot::Sender<HoldAsked>>, how: HoldAsked| {
+            if let Some(tell) = tell.take() {
+                let _ = tell.send(how);
+            }
+        };
+        loop {
+            let asked = self
+                .held_turn_for_person(&asker, &agent, held.clone())
+                .await;
+            let busy = matches!(&asked, Err(VerbError::Fault(f)) if f.kind == VerbFault::BUSY);
+            let within = busy
+                && holds
+                    .of(&agent)
+                    .is_some_and(|h| h.is(&run, &turn) && h.asks_at(Utc::now()));
+            if within {
+                let mine = match ticket {
+                    Some(mine) => mine,
+                    None => match holds.start_asking(&agent, &run, &turn, answer) {
+                        Start::Started(mine) => {
+                            ticket = Some(mine);
+                            mine
+                        }
+                        Start::AlreadyAsking(by) => {
+                            return ended(&mut tell, HoldAsked::AlreadyAsking(by));
+                        }
+                        Start::Cleared => return ended(&mut tell, HoldAsked::Cleared),
+                    },
+                };
+                let gap = Duration::from_millis(self.inner.hold_reask_ms.load(Ordering::Relaxed));
+                tokio::select! {
+                    _ = tokio::time::sleep(gap) => {}
+                    _ = halting.changed() => {
+                        holds.stop_asking(&agent, &run, &turn, mine, None);
+                        return;
+                    }
+                }
+                match holds.still_asking(&agent, &run, &turn, mine) {
+                    Still::Mine => continue,
+                    Still::Superseded(by) => {
+                        tracing::info!(
+                            "{agent}: the hold run {run} turn {turn}: {} replaced {} asked again",
+                            by.line(),
+                            answer.line()
+                        );
+                        return ended(&mut tell, HoldAsked::Superseded(by));
+                    }
+                    Still::Cleared => {
+                        tracing::info!(
+                            "{agent}: the hold run {run} turn {turn} cleared while its answer was asked again"
+                        );
+                        return ended(&mut tell, HoldAsked::Cleared);
+                    }
+                }
+            }
+            let said = hold_said(&asked);
+            match ticket {
+                Some(mine) => holds.stop_asking(&agent, &run, &turn, mine, Some(said)),
+                None => holds.said(&agent, &run, &turn, said),
+            }
+            return ended(&mut tell, HoldAsked::Answered(asked));
+        }
     }
 
     /// **A person's turn** (Spec 7.1, 2.13), admitted, placed through the
@@ -8386,14 +8585,16 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                     )
                                     .map(|()| answer)
                             }) {
-                            Ok(answer) => Ok((asked.first, asked.principal, asked.verb, answer)),
+                            Ok(answer) => {
+                                Ok((asked.first, asked.principal, asked.verb, answer, asked.at))
+                            }
                             Err(why) => {
                                 asks.lock().unwrap().insert(id, asked);
                                 Err(why)
                             }
                         },
                     };
-                    let (first, principal, verb, answer) = match checked {
+                    let (first, principal, verb, answer, asked_at) = match checked {
                         Ok(checked) => checked,
                         Err(why) => {
                             tracing::warn!(
@@ -8412,6 +8613,39 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         }
                     };
                     let is_admission = admission_show.is_some_and(|(ask, _)| ask == id);
+                    // **A held turn's answer and a `show` clear the hold**
+                    // (Spec 6.3, 7.10; the contract's section 8.17): a
+                    // `not_held` naming it, and a `show` asked after the
+                    // hold was read that answers unloaded, since a worker
+                    // that died writes no end of its hold.
+                    if let Answer::Outcome(outcome) = &answer
+                        && let Some(said) = outcome.answer.as_ref()
+                    {
+                        let kind = said.get("kind").and_then(|k| k.as_str());
+                        if verb == "show"
+                            && kind == Some("state")
+                            && said.get("state").and_then(|s| s.as_str()) == Some("unloaded")
+                            && inner.holds.unloaded(&agent.agent_id, asked_at)
+                        {
+                            tracing::info!(
+                                "{}: the hold cleared, the show asked after it answered unloaded",
+                                agent.agent_id
+                            );
+                        }
+                        if crate::store::identity::HOLD_LINES.contains(&verb.as_str())
+                            && kind == Some("not_held")
+                            && let (Some(run), Some(turn)) = (
+                                said.get("run").and_then(|r| r.as_str()),
+                                said.get("turn").and_then(|t| t.as_str()),
+                            )
+                            && inner.holds.not_held(&agent.agent_id, run, turn)
+                        {
+                            tracing::info!(
+                                "{}: the hold cleared, its answer found it not held",
+                                agent.agent_id
+                            );
+                        }
+                    }
                     // **The outcome when the answer lands, naming its own
                     // first** (Spec 2.13): the entry this answer's id names
                     // was taken at the door, so a second answer to one ask
@@ -9377,6 +9611,24 @@ impl Inner {
                 outcome: "data_lost",
                 reason: serde_json::json!({ "reset": reset }),
             });
+        }
+        // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`
+        // record sets the agent's one hold, live or replayed, so a restart
+        // rebuilds it from the backfill; its `released` or `refused`, or any
+        // record of another run, clears it. Nothing of it is stored.
+        let seen = crate::link::hold::read(&event, Utc::now());
+        if let crate::link::hold::Seen::Malformed { why, .. } = &seen {
+            tracing::warn!("{agent}: {why}, read as no hold");
+        }
+        let said = match &seen {
+            crate::link::hold::Seen::Held(h) => {
+                format!("a turn held, run {} turn {}", h.run, h.turn)
+            }
+            crate::link::hold::Seen::Ended { how, .. } => format!("the hold ended, {how}"),
+            _ => "the hold cleared by a record of a later run".to_owned(),
+        };
+        if self.holds.observe(agent, seen) {
+            tracing::info!("{agent}: {said}");
         }
         // **Admin's date** (Spec 2.12): the event's own time, and the
         // receipt's only where the record carries none.

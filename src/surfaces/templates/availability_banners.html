@@ -1,6 +1,10 @@
 {#- The unavailable planes of the agent the page is about, under the
     person's grant, the page's own and the fragment it re-fetches every
-    15 s. No other agent's. No inline script. -#}
+    15 s, and its held turn where the page or the re-fetch read the
+    listener's view. No other agent's. No inline script. -#}
+{%- if let Some(held) = chrome.held %}
+<p class="unavailable held" role="status"><a href="/agents/{{ held.agent_id }}/loop#chat">{{ held.label }}</a>: turn held, waiting for an answer</p>
+{%- endif %}
 {%- for banner in chrome.banners %}
 <p class="unavailable" role="status"><a href="/agents/{{ banner.agent_id }}">{{ banner.label }}</a>: {{ banner.says }} ({{ banner.since }})</p>
 {%- endfor %}

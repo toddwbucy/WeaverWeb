@@ -3237,8 +3237,11 @@ held turn is a banner too** (sections 6.3 and 7.10, s107c; the Planner's
 pick of 2026-12-16): above the same pages, for the same people, **"turn
 held, waiting for an answer"**, linking to the agent page's chat, while a
 hold stands in the server's view. A hold raises no alert, since the banner
-says it. Until s107c reads the hold from the trace, nothing draws this
-banner.
+says it. **The banner reads the listener's view**, so it is drawn where the
+listener is read: by the banners' re-fetch every 15 s on each of those
+pages, and as the agent page and its Loop page are drawn. The agent's other
+pages draw the plane banners from the store at once and the hold's at the
+first re-fetch, within 15 s. A page about no one agent draws none.
 **Another agent's planes are never a banner** (the operator's walk of
 2026-12-10, which found a switched-off appliance's banner on a setup page
 of a different agent): **an agent's status stands on its own rows**
@@ -6839,23 +6842,48 @@ stands beside the ring or is its rail and its drawer (act 3c, below). Which
 behaviour-table row a turn hit needs the trace to name it, which waits for WeaverAgent.
 
 **A held turn is answered in the chat** (section 7.10; s107c). From version 9 the agent may
-hold a turn at its gate's input, where a step found risky words, until a person releases or
-refuses it or the hold's time ends (the contract's section 8.17). **The hold is read from
-the trace's record of it**, whose kind and members WeaverAgent names in merged text before
-the panel is built (the Planner's word of 2026-12-16); until then the chat draws no panel.
+hold a turn until a person releases or refuses it or the hold's time ends: a loop's `tripwire`
+ask holds a turn whose STE came out without a risky word's verb, and a loop's `hold` ask holds
+every turn of its source (the contract's section 8.17). **The hold is read from the trace's
+record of it**: a `turn.path` record whose `state` is `held`, as `weaver-trace-Spec` section 3
+names it, as WeaverAgent pull requests 810 and 814 merged it (WeaverAgent main `de3574af` and
+`3963101e`). The server reads its envelope's `run` and `turn`, and its `by`, `english`, `ste`,
+`risky` (each row's `word` and `risky_verb`) and `deadline_wall_ms` (`link::hold`). It never
+reads `deadline_ns`, which is the harness's own clock. **`by`, `english`, `ste` and `risky`
+are read as optional**, on the Planner's word of 2026-12-16: a `hold` ask's record carries no
+text and no risky row, and a tripwire's carries its English and its STE where it read one. A
+record naming no `by`, as 810 wrote, is a tripwire's, and one naming a `by` this server does
+not know is a hold all the same, so a person can still answer it. A `held` record without its
+deadline, or without a run and a turn of 1 to 256 bytes holding no control character, sets no
+hold, and the server logs why.
 
-- **The panel stands above the composer.** It holds:
-  - the English and its STE side by side, each risky word marked in both, server-rendered,
-    every text escaped;
+- **The panel stands above the composer**, drawn with the page and re-fetched every 5 s
+  (`GET /agents/{agent}/held`, under the session and the grant as at the page's load), so a
+  hold that comes or clears while the page is open is drawn. It holds:
+  - what held the turn: the tripwire, or a hold step of the loop, which holds every turn of
+    its source and whose record carries none of the turn's text;
+  - the English, where the record carries it, with each risky word marked, whole words with letters' case folded,
+    server-rendered, every text escaped;
+  - its STE beside it, where the record carries one, with **each expected verb the STE lacks**
+    listed under it ("expected "remove" (for "wipe"), not in the STE"), on the operator's
+    approval of 2026-12-16. The tripwire holds a turn exactly when its STE holds none of the
+    risky verbs its English's word names, so the STE has no word to mark;
   - the deadline as text ("held until 13:42:10 UTC");
   - Release and Refuse as two plain forms, which work with no script.
-  Script adds a countdown from the deadline. Past the deadline the panel says the hold has
-  lapsed, and the buttons stay until the hold clears, since asking still finds it or not.
-- **Each button is drawn only where every condition holds**, otherwise disabled with why:
+  Script adds a countdown from the deadline. Past the deadline by the server's clock the panel
+  says so; the agent ends the hold by its own clock, so the buttons stay until the hold
+  clears, since asking still finds it or not. **A press is never swapped away**: the refresh
+  and both forms share one htmx sync on the refreshed element, so the refresh is dropped while
+  a press is in flight, and a second click with it.
+  Each text is cut at 61,440 bytes, the trace's own value bound, and at most 64 risky rows are
+  kept.
+- **Each button is drawn only where every condition holds**, otherwise disabled with why, the
+  first that fails in this order (`surfaces::held`):
+  - admin-con is connected;
   - the connection's ceiling names its line, `release-turn` or `refuse-turn`, each apart;
   - the person's grant on the agent carries that line;
-  - admin-con stated `hold`;
-  - a hold stands in the server's view.
+  - admin-con stated `hold`.
+  The panel itself is drawn only while a hold stands in the server's view.
 - **A button posts** `POST /agents/{agent}/held/{release|refuse}` with the hold's run and
   turn, through the held ask of section 7.10.
 - **The answer is said in the panel**:
@@ -6864,18 +6892,20 @@ the panel is built (the Planner's word of 2026-12-16); until then the chat draws
   | --- | --- |
   | `turn_released` or `turn_refused` | Says so, and clears on the trace's record of the answer |
   | `not_held` | Clears the hold |
-  | `busy` | Says "asking again"; the server asks again every 2 s until a final answer or the hold clears, within the deadline and 30 s past it. Section 7.10 gains this retry with s107c; until then `held_turn_for_person` answers `busy` as it came |
+  | `busy` | Says "asking again"; the server asks again every 2 s until a final answer or the hold clears, within the deadline and 30 s past it (section 7.10). The press answers 202 at the page's wait, and the panel says which answer the server is asking. A refusal pressed while a release is asked again takes its place, and the release's press says so; a release pressed while a refusal is asked again is told the refusal is asked |
   | `unanswered` | Says the agent did not answer, and keeps the buttons for the person to ask again |
   | `not_granted` | The ceiling moved: 403, as for a verb, and an alert |
 
 - **The hold clears** on the trace's record of a release or a refusal for that run and turn,
   whoever answered; on a `not_held` naming it; on the trace's first record of a later run;
-  and on a `show` answering unloaded after the hold was read.
+  and on a `show` answering unloaded after the hold was read, or, for a hold rebuilt from an
+  opening's replay, on any `show` answering unloaded (section 7.10).
 - **The hold lives in the server's memory**, per agent, read from the trace the listener
   already reads. A server restart rebuilds it from the backfill, which covers a five-minute
   hold. The hold itself is never stored; each answer is audited (section 7.10).
-- **Where the chat is a rail, a drawer or folded**, its door says "turn held", and the hold's
-  banner (section 2.14) names it on the agent's other pages.
+- **Where the chat is a rail, a drawer or folded**, its door says "turn held" as the page is
+  drawn, and the hold's banner (section 2.14) names it on the agent's other pages and names a
+  hold that comes later.
 
 **Save tables and Push are two buttons** (the operator's pick of 2026-12-15). Save tables keeps
 the changes in Weaver Web and runs the checks; the head says how many tables changed since the
@@ -11790,6 +11820,71 @@ migration `0076`), as a person's held ask, as a verb is (section 2.13):
   for both asks (the contract's section 8.18). The pane that asks it, and the grant of
   `install-tables`, are a later act's. Until then no role names that line.
 
+**The hold in the server's view** (`link::hold`, s107c) is read from the trace the listener
+already reads, live or replayed, one per agent, since the agent runs one turn at a time. It is
+kept in memory alone and never stored, and a restart rebuilds it from the backfill. A `held`
+record sets it. **It clears** on the trace's `released` or `refused` for its run and turn,
+whoever answered and whatever the refusal names; on any record of another run, which is the
+first record of a later run; on a `not_held` naming it; and on a `show` asked after the hold was
+read that answers unloaded, since a worker that dies writes no end of its hold (the contract's
+section 8.17). Another turn's end, a record of its own run and a mark leave it. **A hold read
+from an opening's replay clears on any `show` answering unloaded**, whenever it was asked: the
+replay is the trace before the opening's boundary, and admin-con runs the opening's `show` after
+that boundary, with no other invocation in flight while an opening stands (section 7.2). So
+after a restart, where the server asks the admission's `show` before it reads the backfill, a
+hold whose worker died goes with that `show`'s answer.
+
+**A `busy` is asked again** (`Listener::answer_hold`), on the Planner's pick of 2026-12-16,
+approved by the operator. A person's press asks through `held_turn_for_person` in a task the
+listener owns and aborts at its halt, so the request leaving cuts nothing:
+
+- each send is its own first record and outcome, with every check above made again;
+- **on `busy`** the hold says it is asked again, and the task asks again every 2 s
+  (`HOLD_REASK`) while the hold the answer names stands, until its `deadline_wall_ms` and 30 s
+  past it (`hold::RETRY_PAST_MS`) by the agent's clock, and, where the record names `hold_ms`,
+  until the read and `hold_ms` and 30 s by the server's own, so an agent's clock set ahead
+  holds nothing open (`Hold::asks_at`). It stops at once when the hold clears;
+- **the press waits** the page's wait, the silence bound, for the first answer that is not
+  `busy`, and answers 202 past it. The panel says the server is asking, and then what the last
+  answer said;
+- **one press asks again for a hold at a time.** A second press answered `busy` while another
+  asks again is told which answer is asked and asks no more, save **a refusal while a release
+  is asked again**, which takes its place as the safer answer (the Planner's review of #459):
+  the release's asking ends at its next wake, without another send, and its press is told the
+  refusal took its place. A release never takes a refusal's place;
+- a press after the listener's stop began spawns nothing and is answered as lost;
+- a `busy` with no hold in view, or past the deadline and 30 s, is the answer as it came.
+
+```graph
+node: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
+```
+
+```graph
+node: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
+```
+
+```graph
+node: web-a-held-turns-panel-draws-each-button-only-where-every-condition-holds
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-held-turns-panel-draws-each-button-only-where-every-condition-holds
+```
+
 ```graph
 node: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
 kind: assertion
@@ -14851,6 +14946,9 @@ a local address, through the same seam that sets the API's base.
 | the move is asked from the schema's page (sections 2.13, 6.4 and 7.9): `lay-schema` and `install-state` join the vocabulary and an unedited `operator`, an edited one left; Lay schema sends the staged file as saved, its number and its identity as the origin, only once every named query proves, refused before any record where none is staged, a query does not prove or another version is laid, and stale (409) where the page read another; the door checks `schema_laid`'s digest, length, version, origin and `again` against what was sent and the latest laid answer names the version laid, an answer this server cannot keep said on the page; once a lay is answered a staging of another version is refused; Install state sends the prompt, every head and each table of the version laid with its live rows in key order, every row judged against that version first, a row holding a column its table does not declare or an integer past 2^63 - 1 said with its table and key and refused before any record or frame, as are none laid, a staged version not the one laid, a keyed entry named as a laid table or a part of one, more than 32 entries, a frame past its bound, two rows holding one key and a table past 61,440 bytes, a held change 409; it is switched off unless the config turns it on, the page saying so and the route answering 403 with no record; once a lay is answered Seed keeps the switch too, and never sends an entry named as a laid table or a part of one; the grants are read on the move's own lines; the Move pane is read only when opened; both go only to a connection that stated `move`, and a plain `verb` naming either is refused; and at version 8 the prompt's install is judged on `install-state`'s line | perturbations, each measured 2026-12-15: `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the proof's refusal in `SchemaLay::new`, and the unproved file's button is not disabled for its query; keep no answer in the lay's task, and the page names no version laid; `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: drop the route's switch, and the default server's post is judged (422) rather than refused 403; drop the pane's switch, and the default page says no schema is laid rather than switched off; keep no save point in the install's task, and the answer's row is missing; `a_row_out_of_the_laid_schema_is_refused_before_anything_is_sent`: leave a refused row out of the frame instead of refusing it, and the extra column's row leaves Install state offered; read an `integer` column's unsigned value as fitting, and the row past 2^63 - 1 does too; drop the table's bound, and the long table is said refused rather than waiting for its parts; `the_move_goes_only_to_a_connection_that_stated_move`: drop the `move` capability's check in `connection_check`, and the lay is asked of the version 7 connection; `at_version_8_the_prompts_install_is_judged_on_install_state`: judge the install on `seed` at every version, and the ceiling of `seed` alone sends it; `a_laid_answer_out_of_what_was_sent_is_refused_at_the_door`: leave the origin, the digest, the length or the version out of the door's `schema_laid` check, or take any `again`, and that answer is taken; `once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry`: drop the switch's check in Seed's `prepared`, and the default server's Seed is not refused for the switch; drop the table-name check, and the entry keyed by the table is offered; `a_person_without_the_moves_lines_is_refused_under_the_hold`: read Install state's grant on `seed`, and the install is sent; `install_states_other_refusals_come_before_any_record`: drop the part's shape from `names_a_table`, and the entry keyed `node.2` is offered; `install_state_waits_while_a_change_is_held`: answer the held change 422, and the post's status is not the conflict; `a_staging_of_another_version_is_refused_once_a_lay_is_answered`: drop the lay's check in `stage_schema`, and the other version is staged; `an_answer_this_server_cannot_keep_is_said_on_the_page`: say nothing of an unkept lay answer, or of an unkept save point, and the page's outcome lacks its sentence; `the_move_pane_is_read_only_when_it_is_opened`: read the pane open on every draw, and the closed page offers Lay schema; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the move's lines, and the post naming `lay-schema` is not refused; `src/link/prompt_asks_tests.rs`, `the_prompt_lines_are_never_asked_as_plain_verbs`: drop the move's two from the typed lines, and `lay-schema` is not refused; `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: read the ceiling on `seed` at version 8, and the ceiling of `seed` alone offers the install; `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened |
 | a held turn's answer and the tables are carried at version 9 (section 7.10): admin-con opens at 9 and states `hold` there alone, the grants name twenty-one lines and the listener's ceiling bound holds them, a service kept below 9 that restarts speaking less is stepped down to again, a `held_turn` frame's run and turn are checked against their bound and an `install_tables` frame against its digest and its one member before a byte reaches the service, each its own ask on its answer's line or on `install-tables`, a service of version 8 is sent neither, and the transcript stays pinned at versions 1 to 8 | perturbations, each measured 2026-12-16: `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at eighteen, and it fails; `a_held_turns_identity_and_the_tables_frame_are_judged_by_their_bounds`: drop the tables frame's one-member test, and an object of two members passes; `src/link/service_hold_tests.rs`, `a_held_turns_answer_is_carried_as_sent_and_answered_as_admin_wrote_it`: send a release as a refusal, and the ask runs on `refuse-turn`; `a_held_turn_is_checked_before_a_byte_is_sent`: drop the invoker's run and turn check, and the service refuses the frame `ask_malformed`; `the_tables_are_carried_as_sent_and_answered_as_admin_wrote_it`: send the tables as an `install_state`, and the answer is not `install-tables`' at exit 0; `the_tables_are_checked_before_a_byte_is_sent`: drop the invoker's tables check, and the frame reaches the service; `a_version_8_service_is_sent_neither`: drop `Sent::needs`'s arm for the held turn, and the version 8 service refuses it `ask_unknown`; `src/link/service_invoker_tests.rs`, `a_service_that_restarts_speaking_less_is_stepped_down_to_again`: return a kept version's `version_unknown` as it stands, and the ask after the restart is refused `version_unknown` rather than stepped down; `src/link/admin_con_tests.rs`, `admin_con_takes_a_held_turns_answer_and_the_tables_at_version_9`: drop the run and turn check at admin-con's intake, or state `hold` at every hello, and it fails. `src/link/service_transcript_tests.rs` pins versions 1 to 8 byte for byte and steps down to 8 against them |
 | a person's answer to a held turn goes through the held ask (sections 2.13 and 7.10): `release-turn` and `refuse-turn` join the vocabulary and an unedited `operator`, an edited one left and `observer` never; the answer is judged when made, and sent only where the grant, the ceiling and the `hold` capability carry its line, each answer on its own line so a role may carry `refuse-turn` alone, each refusal one record; its first record and a `held_answer` row naming the line, the run and the turn come before the frame, the row append-only; the answer is checked at the door against the run and the turn asked; and neither line, nor `install-tables`, is a plain verb on the page or in a `verb` frame | the answer's bounds are read by `src/link/held_turn_tests.rs`, `a_held_turns_answer_is_judged_when_it_is_made` (a test, no perturbation measured); perturbations, each measured 2026-12-16: `src/link/held_turn_tests.rs`, `a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the listener's `hold` check, or seed the two lines into `observer` in migration `0076`, and it fails; write no refusal's record, and the refusals' rows are missing; `a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse`: judge both answers on `refuse-turn`'s line, and the release is sent; `a_held_turns_answer_reaches_admin_con_and_its_record_names_the_turn`: write no `held_answer` row beside the first record, and the row is missing; `an_answer_naming_another_turn_is_refused_at_the_door`: take any answer at the door, and the answer naming another turn is taken; `a_held_turns_lines_are_never_asked_as_plain_verbs`: drop the three lines from `is_typed_line_as_verb`, and `release-turn` asked as a plain verb is not refused at once; `the_answers_record_holds_its_shape_and_is_append_only`: drop the turn's control-character check in `0076`, and a turn holding one is kept; `src/store/identity_tests.rs`, `the_unedited_operator_gains_a_held_turns_lines_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the two lines, and `release-turn` is among the page's verbs |
+| a held turn is read from the trace and cleared by its end (section 7.10): a `turn.path` record of state `held` sets the agent's hold, its deadline and identity required and its `by`, `english`, `ste` and `risky` optional, its texts cut at the trace's value bound; it clears on `released` or `refused` for its run and turn and on no other turn's end, on a record of another run, on a `not_held` naming it, and on an unloaded `show` asked after it was read or, for a hold read from an opening's replay, whenever asked | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `a_held_record_is_read_whole`: read the risky verb from `word`, and the rows differ; `a_held_record_without_its_texts_or_risky_is_a_hold`: require `ste`, and the record is read as malformed; require the English, and a loop's `hold` record is read as malformed; `a_held_record_without_its_deadline_or_identity_sets_no_hold`: drop the run's shape check, and a run of 257 bytes is a hold; `the_held_texts_are_cut_at_the_bound`: drop the cut, and the English is kept whole; `a_released_or_refused_record_is_the_holds_end`: read `refused` as any other record, and its end is not seen; `the_hold_clears_on_its_end_or_a_record_of_a_later_run`: clear on any end, and the hold goes on another turn's end; `a_not_held_or_a_later_unloaded_show_clears_the_hold`: clear on an unloaded `show` whenever it was asked, and a `show` asked before the live hold clears it; clear a replayed hold only by the ask's time, and the replayed hold stands; `src/link/held_turn_tests.rs`, against the real listener and a fake admin-con, `the_hold_is_read_from_the_trace_and_cleared_by_its_end`: read no hold in the listener's event landing, and the hold never stands; `a_not_held_or_an_unloaded_show_clears_the_hold`: clear nothing at a `not_held`, and the hold stands after it; `a_hold_rebuilt_from_the_backfill_clears_on_the_admissions_unloaded_show`: clear a replayed hold only by the ask's time, and the hold rebuilt at the admission stands |
+| a `busy` answer to a held turn is asked again until the hold clears (section 7.10): in a task the listener owns, every 2 s, while the hold the answer names stands and until its deadline and 30 s by the agent's clock and its read and `hold_ms` and 30 s by the server's; one press at a time, a refusal taking a release's place and never the reverse; the press told 202 at its wait | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `a_hold_is_asked_again_by_one_press_at_a_time`: let any press mark the hold, and two releases ask again at once; let no answer take another's place, and the refusal is told a release is asked; `the_deadline_is_said_and_asked_again_past_by_thirty_seconds`: ask again to the deadline alone, and the margin is lost; drop the server's cap, and the hold of an agent whose clock runs a day ahead is asked again past it; `src/link/held_turn_tests.rs`, `a_busy_answer_is_asked_again_until_a_final_answer`: answer the press at the first `busy`, and nothing is asked again; `the_asking_again_stops_when_the_hold_clears_or_its_time_passes`: drop the hold's check after the gap, and the press is told it is asked again where the hold cleared; ask again with no time bound, and the `busy` past the deadline and 30 s is asked again too; `a_refusal_takes_a_releases_place_in_the_asking_again`: let no answer take another's place, and the release's press is never told the refusal took it |
+| a held turn's panel draws each button only where every condition holds (sections 2.14 and 6.3): above the chat's composer, saying what held the turn, the English marked and escaped, the STE with each verb it lacks, the English alone, or no text for a loop's hold step, each button disabled with why at the first failing condition, the chat's door noting the hold; a press never swapped away by the refresh; re-fetched with the banner, the fragment 404 without a grant; the press parsed before any ask | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `each_risky_word_is_marked_in_the_english_as_a_whole_word`: drop the whole-word check, and the marks differ; `src/held_tests.rs`, against the real router, listener and a fake admin-con, `the_panel_stands_above_the_composer_while_a_hold_stands`: draw the panel below the chat's own words, and the order check fails; give the chat's door no note, and the door's check fails; drop the refresher's sync with the forms, and the sync check fails; `a_hold_shows_what_its_record_carries`: require the STE in `hold::read`, and the hold never stands; require the English, and the hold step's record sets no hold; `each_button_is_disabled_with_why_where_a_condition_fails`: drop the ceiling's check in `held::why_not`, and Refuse is drawn outside the ceiling; `the_panel_and_the_banner_are_re_fetched`: read no hold in the banners' re-fetch, and the banner check fails; `a_button_posts_the_held_ask_parsed_first`: take "approve" as a release, and it is not refused 400 |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |

@@ -696,6 +696,9 @@ pub struct SideView {
     /// It stands open beside the ring below the full width
     /// ([`Layout::standing`]).
     pub stands: bool,
+    /// **What its door and its rail say beside its name**: the chat's
+    /// "turn held" while a hold stands as the page is drawn (Spec 6.3).
+    pub note: Option<&'static str>,
 }
 
 /// **The page's columns**: each side column's controls, and the agent and
@@ -744,6 +747,7 @@ impl ColumnsView {
             element,
             drawer: col != Col::Details,
             stands: standing == Some(col),
+            note: None,
         };
         ColumnsView {
             order: layout.arrangement(),

@@ -29,6 +29,7 @@ pub mod gate;
 pub(crate) mod gate_tests;
 pub mod grants;
 pub mod grants_again;
+pub mod held;
 pub mod hugging_face;
 #[cfg(feature = "passkeys")]
 pub mod keys;
@@ -88,6 +89,18 @@ pub(crate) struct Chrome {
     /// none on a page about no one agent, which draws no banner.
     pub(crate) agent: Option<String>,
     pub(crate) banners: Vec<Banner>,
+    /// **The agent's held turn, a banner too** (Spec 2.14, 6.3): set where
+    /// the page or its re-fetch reads the listener's view
+    /// ([`Chrome::with_hold`]).
+    pub(crate) held: Option<HeldBanner>,
+}
+
+/// **A held turn's banner** (Spec 2.14): the agent, by box and name, and
+/// its chat, which the banner links.
+#[derive(Debug)]
+pub(crate) struct HeldBanner {
+    pub(crate) agent_id: String,
+    pub(crate) label: String,
 }
 
 /// **The tab a page belongs to** (Spec 2.8; the operator's words of
@@ -206,6 +219,7 @@ impl Chrome {
                 open_alerts,
                 agent: None,
                 banners: Vec::new(),
+                held: None,
             });
         };
         let banners = store
@@ -231,7 +245,37 @@ impl Chrome {
             open_alerts,
             agent: Some(agent.to_owned()),
             banners,
+            held: None,
         })
+    }
+
+    /// **The page's agent's held turn as a banner** (Spec 2.14, 6.3):
+    /// "turn held, waiting for an answer", linking to its chat, while a hold
+    /// stands in the listener's view, for a person holding a grant on the
+    /// agent. A page about no one agent draws none.
+    pub(crate) async fn with_hold(
+        mut self,
+        store: &Store,
+        listener: &crate::link::listener::Listener,
+        person: &str,
+    ) -> anyhow::Result<Self> {
+        let Some(id) = self
+            .agent
+            .as_deref()
+            .and_then(|a| a.parse::<crate::store::AgentId>().ok())
+        else {
+            return Ok(self);
+        };
+        if listener.hold(&id).is_none() || store.roles_on(person, &id).await?.is_empty() {
+            return Ok(self);
+        }
+        if let Some(row) = store.agent(&id).await? {
+            self.held = Some(HeldBanner {
+                agent_id: row.agent_id.as_str().to_owned(),
+                label: format!("{}/{}", row.r#box, row.name),
+            });
+        }
+        Ok(self)
     }
 }
 

@@ -13,6 +13,13 @@
   {%- if let Some(outcome) = r.outcome %}
   <p class="note" role="status" id="rows-outcome">{{ outcome }}</p>
   {%- endif %}
+  {#- **In the agent page's Details column** (act 3b) the form and the
+      versions stand alone, the list being the tables column's, and each
+      form posts `back=loop`, answered there. -#}
+  {%- if r.details && !r.on_staged %}
+  <p class="note read" id="rows-count">{{ r.count_said }}</p>
+  {%- endif %}
+  {%- if !r.details %}
   <p class="note read" id="rows-count">{{ r.count_said }}</p>
   {%- if !r.lines.is_empty() %}
   <p class="note read"><a href="/agents/{{ r.agent_id }}/loop?wide=rows&amp;of={{ r.table }}" id="rows-wide">Open {{ r.table }} wide</a></p>
@@ -38,6 +45,7 @@
   {%- if let Some(more) = r.more_said %}
   <p class="note read" id="rows-more">{{ more }}</p>
   {%- endif %}
+  {%- endif %}
   {%- if let Some(f) = r.form %}
   <section class="schema-row-form" aria-label="The row's form">
     <h3>{% if f.is_new %}A new row of {{ r.table }}{% else %}The row <span class="mono">{{ f.row }}</span>, over its version {{ f.read }}{% endif %}</h3>
@@ -45,6 +53,9 @@
       <input type="hidden" name="staged" value="{{ r.staged }}">
       <input type="hidden" name="row" value="{{ f.row }}">
       <input type="hidden" name="read" value="{{ f.read }}">
+      {%- if r.details %}
+      <input type="hidden" name="back" value="loop">
+      {%- endif %}
       {%- for x in f.fields %}
       <label class="field"><span><span class="mono">{{ x.name }}</span> {{ x.column_type }}{% if x.key %}, the key{% endif %}{% if x.required %}, required{% endif %}</span>
       {%- if x.wide %}
@@ -60,6 +71,9 @@
     <form method="post" action="{{ f.remove_action }}" id="row-remove">
       <input type="hidden" name="staged" value="{{ r.staged }}">
       <input type="hidden" name="read" value="{{ f.read }}">
+      {%- if r.details %}
+      <input type="hidden" name="back" value="loop">
+      {%- endif %}
       <button type="submit" class="verb">Remove the row</button>
     </form>
     <a href="{{ r.new_href }}" class="btn">New row</a>

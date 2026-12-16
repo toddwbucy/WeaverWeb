@@ -449,71 +449,71 @@ struct Said {
 }
 
 /// **One declared entry as its box draws it.**
-struct Row {
-    entry_id: String,
-    version: i64,
-    key: String,
-    sentence: String,
-    shape: &'static str,
-    saved_said: String,
-    head_said: String,
+pub(crate) struct Row {
+    pub(crate) entry_id: String,
+    pub(crate) version: i64,
+    pub(crate) key: String,
+    pub(crate) sentence: String,
+    pub(crate) shape: &'static str,
+    pub(crate) saved_said: String,
+    pub(crate) head_said: String,
     /// Where the head is not of the entry's shape, that sentence.
-    misfit: Option<String>,
+    pub(crate) misfit: Option<String>,
     /// A write's outcome on this entry.
-    said: Option<String>,
+    pub(crate) said: Option<String>,
     /// The revise form's sentence, shape and version: the entry's own, or
     /// a refused revision's as typed with the version it was read at.
-    form_sentence: String,
-    form_shape: String,
-    form_version: i64,
+    pub(crate) form_sentence: String,
+    pub(crate) form_shape: String,
+    pub(crate) form_version: i64,
     /// The head's value indented, where one is saved.
-    value_shown: Option<String>,
+    pub(crate) value_shown: Option<String>,
     /// The newest versions, newest first, and how many stand.
-    versions: Vec<VersionRow>,
-    versions_said: String,
+    pub(crate) versions: Vec<VersionRow>,
+    pub(crate) versions_said: String,
     /// The value form's text, source and the version it was read at: the
     /// head's, or a refused save's as posted.
-    form_value: String,
-    form_source: &'static str,
-    form_read: i64,
+    pub(crate) form_value: String,
+    pub(crate) form_source: &'static str,
+    pub(crate) form_read: i64,
     /// Where a save met a moved head, the difference and Confirm.
-    diff: Option<DiffView>,
+    pub(crate) diff: Option<DiffView>,
     /// Claude Code's changes held over a head it did not read, oldest
     /// first.
-    held: Vec<HeldView>,
+    pub(crate) held: Vec<HeldView>,
 }
 
 /// **A change Claude Code made over a head it did not read**, as its
 /// entry's box draws it (Spec 6.4): the turn, the version it read, the
 /// head then and now, and the difference against the head now, which
 /// Confirm lands over.
-struct HeldView {
-    held_id: String,
-    said: String,
-    head: i64,
-    lines: Vec<DiffLine>,
-    cut: Option<String>,
+pub(crate) struct HeldView {
+    pub(crate) held_id: String,
+    pub(crate) said: String,
+    pub(crate) head: i64,
+    pub(crate) lines: Vec<DiffLine>,
+    pub(crate) cut: Option<String>,
 }
 
 /// **One version of an entry's value** as its box lists it.
-struct VersionRow {
-    version: i64,
-    source: &'static str,
-    by: String,
-    at: String,
-    sha256: String,
-    bytes: i32,
+pub(crate) struct VersionRow {
+    pub(crate) version: i64,
+    pub(crate) source: &'static str,
+    pub(crate) by: String,
+    pub(crate) at: String,
+    pub(crate) sha256: String,
+    pub(crate) bytes: i32,
 }
 
 /// **The difference a save over a moved head answers** (Spec 6.4): the
 /// head standing and the value saved, each indented, line by line; and
 /// Confirm, the same save over that head.
-struct DiffView {
-    head: i64,
-    lines: Vec<DiffLine>,
-    cut: Option<String>,
-    value: String,
-    source: &'static str,
+pub(crate) struct DiffView {
+    pub(crate) head: i64,
+    pub(crate) lines: Vec<DiffLine>,
+    pub(crate) cut: Option<String>,
+    pub(crate) value: String,
+    pub(crate) source: &'static str,
 }
 
 /// One line of a difference: `-` the head's, `+` the value's, a space
@@ -570,25 +570,34 @@ pub fn difference(head: &str, value: &str) -> (Vec<DiffLine>, Option<String>) {
     (lines, cut)
 }
 
-/// **The entries' box.**
-struct EntriesView {
-    agent_id: String,
-    rows: Vec<Row>,
-    count_said: String,
-    may_write: bool,
-    observer_said: &'static str,
-    declare_offered: bool,
-    declare_why: String,
-    outcome: Option<String>,
-    typed: Typed,
-    shapes: Vec<&'static str>,
-    none_declared: &'static str,
+/// **The entries' box**, or a scope of it: the database view's whole box,
+/// or the agent page's Details column, one entry's box or the declare form
+/// alone (act 3b).
+pub(crate) struct EntriesView {
+    pub(crate) agent_id: String,
+    /// The element each form's htmx answer is swapped into.
+    pub(crate) target: &'static str,
+    /// The whole box: its count, Claude Code's note and the note where none
+    /// is declared.
+    pub(crate) whole: bool,
+    /// Whether the declare form is drawn (for a person who may write).
+    pub(crate) declaring: bool,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) count_said: String,
+    pub(crate) may_write: bool,
+    pub(crate) observer_said: &'static str,
+    pub(crate) declare_offered: bool,
+    pub(crate) declare_why: String,
+    pub(crate) outcome: Option<String>,
+    pub(crate) typed: Typed,
+    pub(crate) shapes: Vec<&'static str>,
+    pub(crate) none_declared: &'static str,
     /// What became of Claude Code's last `proposed-state.json`: whether
     /// something of it landed nothing, and the sentence.
-    claude_said: Option<(bool, String)>,
+    pub(crate) claude_said: Option<(bool, String)>,
     /// **Whether each entry offers itself to Claude Code**, the panel's
     /// tie: where the panel writes.
-    ask_about: bool,
+    pub(crate) ask_about: bool,
 }
 
 /// **The panel's tie**: the entry selected, where it is one drawn, its
@@ -790,6 +799,9 @@ async fn entries_view(
     Ok(EntriesView {
         ask_about: false,
         agent_id: agent.to_owned(),
+        target: "#state-entries",
+        whole: true,
+        declaring: true,
         count_said: format!("{} of {ENTRIES_MOST} live entries.", entries.len()),
         rows,
         may_write: reader.may_write,
@@ -805,6 +817,75 @@ async fn entries_view(
         none_declared: NONE_DECLARED,
         claude_said,
     })
+}
+
+/// **The Details column's element** an entry's forms answer in through
+/// htmx (act 3b): a write whose request targets it is answered with that
+/// scope of the box and the tables column's list of entries out of band.
+pub(crate) const DETAILS_TARGET: &str = "entry-details";
+
+/// **The entries' box scoped to the Details column** (Spec 6.3, act 3b):
+/// the entry `pick` names, or the declare form alone where it names none,
+/// its forms answering in the column. None where `pick` names no live
+/// entry of the agent.
+fn scoped(mut e: EntriesView, pick: Option<&str>) -> Option<EntriesView> {
+    e.target = "#entry-details";
+    e.whole = false;
+    match pick {
+        Some(entry) => {
+            e.rows.retain(|r| r.entry_id == entry);
+            if e.rows.is_empty() {
+                return None;
+            }
+            e.declaring = false;
+        }
+        None => e.rows.clear(),
+    }
+    Some(e)
+}
+
+/// **One entry's box, or the declare form**, for the agent page's Details
+/// column (act 3b), read for `person` as the database view reads it; none
+/// where `pick` names no live entry.
+pub(crate) async fn entry_details(
+    store: &Store,
+    seams: &Seams,
+    agent: &str,
+    person: &str,
+    id: &AgentId,
+    may_write: bool,
+    pick: Option<&str>,
+) -> anyhow::Result<Option<EntriesView>> {
+    let reader = Reader {
+        person: person.to_owned(),
+        name: String::new(),
+        id: id.clone(),
+        may_write,
+    };
+    let mut e = entries_view(store, agent, &reader, Said::default()).await?;
+    e.ask_about = seams.cfg.claude_code && store.is_admin(person).await?;
+    Ok(scoped(e, pick))
+}
+
+impl EntriesView {
+    /// The Details column's title for this scope.
+    pub(crate) fn title(&self) -> String {
+        match self.rows.first() {
+            Some(r) => format!("The entry {}", r.key),
+            None => "A new entry".to_owned(),
+        }
+    }
+}
+
+/// **A write's answer in the Details column** (act 3b): the box scoped, and
+/// the tables column's list of entries again, out of band.
+#[derive(Template)]
+#[template(path = "ring_entry_details.html")]
+struct DetailsFragment {
+    e: EntriesView,
+    l: super::ring_fill::EntriesList,
+    /// The Details column's title, drawn again out of band.
+    title: String,
 }
 
 /// **What became of Claude Code's last state file, in words** (Spec 6.4),
@@ -970,6 +1051,7 @@ async fn answered(
         return finished(status, SeedFragment { s }.render());
     }
     let tie_entry = said.tie.clone();
+    let said_at = said.at.clone();
     let mut e = match entries_view(store, agent, &reader, said).await {
         Ok(e) => e,
         Err(e) => return not_read(status, wrote, e),
@@ -981,6 +1063,43 @@ async fn answered(
         Err(err) => return not_read(status, wrote, err),
     };
     e.ask_about = seams.cfg.claude_code && admin;
+    if headers.contains_key("hx-request")
+        && headers.get("hx-target").and_then(|t| t.to_str().ok()) == Some(DETAILS_TARGET)
+    {
+        // **The Details column's scope**: the entry the write was at where
+        // it stands, else the declare form, the outcome said in it.
+        let pick = said_at.filter(|at| e.rows.iter().any(|r| r.entry_id == *at));
+        let list = match super::ring_fill::entries_list(
+            store,
+            agent,
+            &reader.id,
+            reader.may_write,
+            pick.as_deref(),
+        )
+        .await
+        {
+            Ok(list) => list,
+            Err(err) => return not_read(status, wrote, err),
+        };
+        // **The page's address follows the scope** (the Planner's review
+        // of #455): the entry the box now holds, else the declare form, so
+        // a reload draws what the column shows and never an entry retired.
+        let address = format!(
+            "/agents/{agent}/loop?entry={}",
+            pick.as_deref().unwrap_or("new")
+        );
+        return match scoped(e, pick.as_deref()) {
+            Some(e) => {
+                let title = e.title();
+                let mut answer = finished(status, DetailsFragment { e, l: list, title }.render());
+                if let Ok(value) = header::HeaderValue::from_str(&address) {
+                    answer.headers_mut().insert("hx-replace-url", value);
+                }
+                answer
+            }
+            None => not_read(status, wrote, anyhow::anyhow!("the entry left the list")),
+        };
+    }
     if headers.contains_key("hx-request") {
         return finished(status, Fragment { e }.render());
     }

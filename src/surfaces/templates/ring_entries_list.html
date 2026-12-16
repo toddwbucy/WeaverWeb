@@ -1,0 +1,26 @@
+{#- **The state entries' list** (Spec 6.3, act 3b), in the tables column,
+    with one `EntriesList` named `l` in scope (`surfaces::ring_fill`): each
+    entry's key, a link selecting it, its shape and its head cut; the
+    declare form's link for a person whose grant carries seed. Drawn again
+    out of band after a write in the Details column; the including page
+    draws the `#entries-list` element around it. -#}
+<p class="note read">{{ l.said }}</p>
+<p class="note read" id="entries-count">{{ l.count_said }}</p>
+{%- if l.lines.is_empty() %}
+<p class="note">{{ l.none }}</p>
+{%- else %}
+<table class="ring-list" id="entries-lines">
+  <thead><tr><th scope="col">Key</th><th scope="col">Shape</th><th scope="col">Head</th></tr></thead>
+  <tbody>
+  {%- for x in l.lines %}
+  <tr{% if x.here %} class="here"{% endif %}><td class="mono"><a href="{{ x.href }}"{% if x.here %} aria-current="true"{% endif %}>{{ x.key }}</a></td><td>{{ x.shape }}</td><td class="mono">{{ x.head }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if let Some(href) = l.new_href %}
+<p><a href="{{ href }}" id="entries-new"{% if l.new_here %} aria-current="true"{% endif %}>Declare an entry</a></p>
+{%- endif %}
+{%- if let Some(href) = l.wide_href %}
+<p class="note read"><a href="{{ href }}">Open the entries wide</a></p>
+{%- endif %}

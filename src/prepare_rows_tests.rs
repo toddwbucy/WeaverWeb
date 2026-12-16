@@ -74,7 +74,7 @@ async fn staged_nodes(s: &Store, person: &str, agent: &AgentId) -> String {
 
 /// `person` makes a template named `name` from [`NODES`], staging nothing;
 /// its version 1's identity.
-async fn nodes_named(s: &Store, person: &str, agent: &AgentId, name: &str) -> String {
+pub(crate) async fn nodes_named(s: &Store, person: &str, agent: &AgentId, name: &str) -> String {
     let schema_id = s.mint_key("sc").await.unwrap();
     let version_id = s.mint_key("sv").await.unwrap();
     let first = s

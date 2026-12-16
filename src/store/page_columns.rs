@@ -1,7 +1,7 @@
 //! conforms: web-a-columns-place-and-width-are-kept-per-person
 //!
 //! **The agent page's columns, kept per person** (Spec 6.3, act 3a;
-//! migration `0074`): each change a person makes is one row, and the latest
+//! migration `0074`, and `0075` for act 3b's Details column): each change a person makes is one row, and the latest
 //! row of a person and page is the layout drawn. A row is never changed.
 //! What a layout may hold is the surface's (`surfaces::agent_columns`);
 //! the store keeps what it is given and its CHECKs refuse anything else.
@@ -13,8 +13,9 @@ use crate::store::Store;
 /// The one page whose columns are kept here today.
 pub const AGENT_PAGE: &str = "agent";
 
-/// **A layout as stored**: the order of the three columns, named and
-/// comma-joined, each side column's width in pixels where it has one,
+/// **A layout as stored**: the order of the columns, named and
+/// comma-joined (three in a row kept before `0075`, four since), each side
+/// column's width in pixels where it has one,
 /// whether each is folded, and the side columns in the order last opened,
 /// the most recent last, named and comma-joined (empty where none was).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,13 +23,15 @@ pub struct StoredLayout {
     pub arrangement: String,
     pub tables_width: Option<i32>,
     pub chat_width: Option<i32>,
+    pub details_width: Option<i32>,
     pub tables_folded: bool,
     pub chat_folded: bool,
+    pub details_folded: bool,
     pub opened: String,
 }
 
-const LATEST: &str = "SELECT arrangement, tables_width, chat_width, tables_folded, chat_folded, \
-     opened FROM agent_page_columns WHERE person_id = $1 AND page = $2 \
+const LATEST: &str = "SELECT arrangement, tables_width, chat_width, details_width, \
+     tables_folded, chat_folded, details_folded, opened FROM agent_page_columns WHERE person_id = $1 AND page = $2 \
      ORDER BY layout_seq DESC LIMIT 1";
 
 fn layout_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<StoredLayout> {
@@ -36,8 +39,10 @@ fn layout_of(r: &sqlx::postgres::PgRow) -> anyhow::Result<StoredLayout> {
         arrangement: r.try_get("arrangement")?,
         tables_width: r.try_get("tables_width")?,
         chat_width: r.try_get("chat_width")?,
+        details_width: r.try_get("details_width")?,
         tables_folded: r.try_get("tables_folded")?,
         chat_folded: r.try_get("chat_folded")?,
+        details_folded: r.try_get("details_folded")?,
         opened: r.try_get("opened")?,
     })
 }
@@ -97,16 +102,18 @@ impl Store {
         };
         sqlx::query(
             "INSERT INTO agent_page_columns (person_id, page, arrangement, tables_width, \
-             chat_width, tables_folded, chat_folded, opened) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             chat_width, details_width, tables_folded, chat_folded, details_folded, opened) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(person)
         .bind(page)
         .bind(&next.arrangement)
         .bind(next.tables_width)
         .bind(next.chat_width)
+        .bind(next.details_width)
         .bind(next.tables_folded)
         .bind(next.chat_folded)
+        .bind(next.details_folded)
         .bind(&next.opened)
         .execute(&mut *tx)
         .await?;

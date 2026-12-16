@@ -1,0 +1,35 @@
+{#- **A staged table's rows, listed** (Spec 6.3, act 3b), in the tables
+    column, with one `RowsList` named `l` in scope (`surfaces::ring_fill`):
+    the first rows by key, each a link selecting it, the key and the first
+    columns beside it cut; a new row's link for a person whose grant
+    carries seed, where the table is staged. Where no staged schema declares
+    the table, the rows are listed unlinked, by key alone. -#}
+<div id="rows-list">
+{%- if let Some(said) = l.not_staged %}
+<p class="note">{{ said }}</p>
+{%- endif %}
+<p class="note read" id="rows-count">{{ l.count_said }}</p>
+{%- if !l.lines.is_empty() %}
+<table class="ring-list" id="rows-lines">
+  <thead><tr>{% for h in l.heads %}<th scope="col">{{ h }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {%- for x in l.lines %}
+  <tr{% if x.here %} class="here"{% endif %}>
+    {%- for c in x.cells %}
+    {%- if loop.first %}{% if let Some(href) = x.href %}<td class="mono"><a href="{{ href }}"{% if x.here %} aria-current="true"{% endif %}>{{ c }}</a></td>{% else %}<td class="mono">{{ c }}</td>{% endif %}{% else %}<td class="mono">{{ c }}</td>{% endif %}
+    {%- endfor -%}
+  </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if let Some(more) = l.more_said %}
+<p class="note read">{{ more }}</p>
+{%- endif %}
+{%- if let Some(href) = l.new_href %}
+<p><a href="{{ href }}" id="rows-new"{% if l.new_here %} aria-current="true"{% endif %}>New row</a></p>
+{%- endif %}
+{%- if let Some(href) = l.wide_href %}
+<p class="note read"><a href="{{ href }}">Open {{ l.table }} wide</a></p>
+{%- endif %}
+</div>

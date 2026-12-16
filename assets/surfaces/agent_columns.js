@@ -1,8 +1,10 @@
 // The agent page's columns (Spec 6.3, act 3a; the floorplan-weaver hub's
 // columns, the operator's word of 2026-12-15). At the full width the ring
 // keeps the middle, never folds and takes the difference, down to its
-// floor; each side column, the tables column and the agent's chat, stands
-// left or right of it in the order the person keeps. A side column moves
+// floor; each side column, the tables column, the Details column (act 3b)
+// and the agent's chat, stands left or right of it in the order the person
+// keeps. The Details column stands as its rail while the selection names no
+// entry and no row, whatever its kept fold (`data-empty`), with no gap. A side column moves
 // by dragging its title to another place, or by its two move forms; it is
 // resized by the 16px gap beside it, toward the ring, dragged or with the
 // arrow keys 16px at a time, Home putting back its default width; under its
@@ -10,7 +12,7 @@
 // a drag opens it again. On a window too narrow for what is kept, the side
 // columns give way: first down to their floors, then folded to rails, the
 // least recently opened first, the one opened last keeping its width until
-// the other has folded. Giving way is drawn and never kept.
+// the others have folded. Giving way is drawn and never kept.
 //
 // Each change is drawn at once, as the custom properties the stylesheet
 // reads (--ring-order, --ring-col-w) and the fold's class, and kept by the
@@ -28,9 +30,10 @@ const CEILING = 4096;
 const RAIL = 44;
 const GAP = 16;
 const STEP = 16;
-// The side columns never opened give way first, in this order.
-const GIVE_WAY = ["chat", "tables"];
-const SIDES = ["tables", "chat"];
+// The side columns never opened give way first, in this order: the chat,
+// then the list, the selected row's form last.
+const GIVE_WAY = ["chat", "tables", "details"];
+const SIDES = ["tables", "details", "chat"];
 // How long after the last key a width is kept, so a held key posts once.
 const KEEP_AFTER_MS = 400;
 
@@ -38,7 +41,7 @@ const KEEP_AFTER_MS = 400;
 // fold at a row `total` px wide, from what is kept. A column folded stands
 // as its rail; the others first go down to their floors, then fold, the
 // least recently opened first, until the ring has its floor; the one opened
-// last goes down to its floor only once the other has folded, and never
+// last goes down to its floor only once the others have folded, and never
 // folds itself.
 const laidOut = (total, kept, ringFloor) => {
   const sides = {};
@@ -47,7 +50,7 @@ const laidOut = (total, kept, ringFloor) => {
       ? { width: RAIL, folded: true }
       : { width: Math.max(FLOOR, kept.widths[id]), folded: false };
   }
-  let ring = total - 2 * GAP - sides.tables.width - sides.chat.width;
+  let ring = total - SIDES.length * GAP - SIDES.reduce((sum, id) => sum + sides[id].width, 0);
   const opened = kept.opened.filter((id) => SIDES.includes(id));
   const order = [...GIVE_WAY.filter((id) => !opened.includes(id)), ...opened];
   const lastId = opened.length ? opened[opened.length - 1] : null;
@@ -79,10 +82,11 @@ const columns = grid
   ? {
       ring: grid.querySelector('[data-col="ring"]'),
       tables: grid.querySelector('.ring-col[data-col="tables"]'),
+      details: grid.querySelector('.ring-col[data-col="details"]'),
       chat: grid.querySelector('.ring-col[data-col="chat"]'),
     }
   : null;
-if (columns && columns.ring && columns.tables && columns.chat) {
+if (columns && columns.ring && SIDES.every((id) => columns[id])) {
   const field = (form, name) => {
     const input = form.querySelector(`input[name="${name}"]`);
     return input ? input.value : "";
@@ -99,7 +103,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
   // **What is kept**, as the page was drawn with it, changed as the person
   // changes it.
   const kept = {
-    order: (grid.dataset.order || "ring,tables,chat").split(","),
+    order: (grid.dataset.order || "ring,tables,details,chat").split(","),
     widths: {},
     folded: {},
     opened: (grid.dataset.opened || "").split(",").filter((id) => SIDES.includes(id)),
@@ -186,7 +190,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
       const left = column.querySelector('button[data-to="left"]');
       const right = column.querySelector('button[data-to="right"]');
       if (left) left.disabled = place === 0;
-      if (right) right.disabled = place === 2;
+      if (right) right.disabled = place === SIDES.length;
       column.dataset.side = grows(id) > 0 ? "left" : "right";
       if (shown) {
         column.classList.toggle("folded", shown.sides[id].folded);
@@ -222,7 +226,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
     if (act === "move") {
       const at = kept.order.indexOf(id);
       const to = field(form, "to") === "left" ? at - 1 : at + 1;
-      if (to < 0 || to > 2) return;
+      if (to < 0 || to > SIDES.length) return;
       [kept.order[at], kept.order[to]] = [kept.order[to], kept.order[at]];
     } else if (act === "fold") {
       kept.folded[id] = true;
@@ -239,7 +243,7 @@ if (columns && columns.ring && columns.tables && columns.chat) {
   for (const id of SIDES) {
     const column = columns[id];
     // **A drag by the title**: dropped where the pointer is, among the
-    // other two by their middles.
+    // other three by their middles.
     const head = column.querySelector(".column-head[data-drag]");
     if (head) {
       let held = null;

@@ -767,22 +767,28 @@ input[type=file] { font: var(--type-control); }
 .ring-head h1 { margin: 0; font: var(--type-title); }
 .ring-head .tuple { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .ring-grid { display: grid; gap: var(--gap-w); padding: var(--space-4) var(--space-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
-@container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } .ring-chat { grid-column: 1 / -1; } }
-/* At the full width the three stand in a row (act 3a, the floorplan-weaver hub's columns): the ring never folds
+@container ring (min-width: 64rem) { .ring-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); } .ring-chat, .ring-details { grid-column: 1 / -1; } }
+/* At the full width the four stand in a row (act 3a, the floorplan-weaver hub's columns): the ring never folds
    and takes what the side columns leave, down to its floor; each side column is as wide as the person keeps it, in
    the order they keep, both drawn by /agent-page/columns.css as --ring-order and --ring-col-w. By default the
-   tables column stands at the ring's right and the chat at the far right (the operator's pick of 2026-12-15). With
+   tables column stands at the ring's right, the Details column beside it (act 3b) and the chat at the far right (the
+   operator's pick of 2026-12-15). With
    no script a side column shrinks toward its floor before the ring passes under its own; with script
    agent_columns.js folds the least recently opened to its rail first, as the hub does. A folded side column is its
    44px rail. */
 .ring-drawing { --ring-order: 0; }
 .ring-tables { --ring-order: 1; --ring-col-w: 26rem; }
-.ring-chat { --ring-order: 2; --ring-col-w: 24rem; }
+.ring-details { --ring-order: 2; --ring-col-w: 26rem; }
+.ring-chat { --ring-order: 3; --ring-col-w: 24rem; }
+/* The Details column (act 3b), while the selection names no entry and no row, is its rail at the full width and
+   not drawn below it, the narrower layout being act 3c's. */
+.ring-details[data-empty] { display: none; }
 @container ring (min-width: 100rem) {
   .ring-grid { --ring-floor: 640px; display: flex; align-items: flex-start; gap: var(--gap-w); }
   .ring-grid > .ring-drawing { flex: 1 1 0; min-width: var(--ring-floor); order: var(--ring-order); }
   .ring-grid > .ring-col { position: relative; flex: 0 1 var(--ring-col-w); min-width: 320px; order: var(--ring-order); }
   .ring-grid > .ring-col.folded { flex: 0 0 var(--rail-w); min-width: 0; }
+  .ring-grid > .ring-details[data-empty] { display: block; }
   .ring-col .column-head[data-drag] { cursor: grab; }
 }
 /* A side column's controls: a move one place left or right and its fold; a folded column shows its rail alone, the
@@ -793,6 +799,7 @@ input[type=file] { font: var(--type-control); }
 .ring-col.folded > :not(.col-rail):not(.col-gap) { display: none; }
 .ring-col.folded .col-rail { display: block; padding: var(--space-2) 0; text-align: center; }
 .ring-col.folded .col-rail button { writing-mode: vertical-rl; padding: var(--space-2) 0; }
+.ring-col.folded .col-empty { writing-mode: vertical-rl; margin: 0 auto; }
 .ring-col.dragging { opacity: .6; }
 /* A side column's gap: the 16px beside it toward the ring, resizing it, as the board's .loop-gap: at rest nothing;
    under the pointer, with keyboard focus or held, a 2px ring line its full height and a resize cursor. Drawn at the
@@ -869,6 +876,17 @@ svg.ring-key .k-tools { stroke: var(--n-script); }
 .ring-model { margin: 0 0 var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line-soft); }
 .ring-table.empty h3::after { content: " (empty)"; color: var(--faint); font-weight: 400; }
 .ring-db { width: 100%; border-collapse: collapse; }
+/* What the selection fills the columns with (act 3b): the system prompt's box, and the entries' and a table's rows
+   as lists, each line a link selecting it; the selected line marked. */
+.ring-prompt { margin: var(--space-3) 0 0; }
+.ring-list { width: 100%; border-collapse: collapse; margin: var(--space-2) 0; }
+.ring-list th, .ring-list td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); vertical-align: top; overflow-wrap: anywhere; }
+.ring-list tr.here td { background: var(--accent-soft); }
+/* The Details column (act 3b): the selected entry's box or row's form, beside the list. */
+.ring-details { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.ring-details .column-head { display: block; }
+.ring-details .crumb { margin: 0; font: var(--type-caption); color: var(--dim); }
+.ring-details .column-body { padding: var(--space-3) var(--space-4); }
 /* The agent's chat (act 2c): the turns this page placed, the person's words and each answer, then the composer. */
 .ring-chat { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
 .ring-chat .column-head { display: block; }

@@ -1,0 +1,9 @@
+{#- **An entry's write answered in the Details column** (act 3b): the box
+    scoped, swapped into `#entry-details`, and the tables column's list of
+    entries and the column's title drawn again out of band; the answer's
+    `HX-Replace-Url` moves the page's address to the scope. -#}
+{% include "prepare_entries.html" %}
+<div id="entries-list" hx-swap-oob="true">
+{%- include "ring_entries_list.html" %}
+</div>
+<h2 id="ring-details-title" hx-swap-oob="true">{{ title }}</h2>

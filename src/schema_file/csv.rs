@@ -79,6 +79,15 @@ impl std::fmt::Display for CsvRefused {
     }
 }
 
+/// **A key held twice**, at `line`: a one-column key named as the column,
+/// a two-column key in the sentence alone, since no column holds it.
+pub fn key_twice(line: usize, key: &super::TableKey, held: &str) -> CsvRefused {
+    match key {
+        super::TableKey::One(name) => refused(line, Some(name), format!("holds the key {held}")),
+        super::TableKey::Two(_) => refused(line, None, format!("holds the key ({key}) {held}")),
+    }
+}
+
 fn refused(line: usize, column: Option<&str>, why: impl Into<String>) -> CsvRefused {
     CsvRefused {
         line,
@@ -303,11 +312,7 @@ pub fn lined_rows_from_csv(
             why: r.why,
         })?;
         if let Some(first) = keys.get(row.key()) {
-            return Err(refused(
-                line,
-                Some(&table.key.to_string()),
-                format!("holds the key line {first} holds"),
-            ));
+            return Err(key_twice(line, &table.key, &format!("line {first} holds")));
         }
         keys.insert(row.key().to_owned(), line);
         rows.push((line, row));
@@ -492,6 +497,25 @@ required = false
         let (line, column, why) = refusal("id,label,done,tags\n1,a,,\n2,b,,\n1,c,,\n");
         assert_eq!((line, column.as_deref()), (4, Some("id")));
         assert_eq!(why, "holds the key line 2 holds");
+    }
+
+    /// **A two-column key held twice is named in the sentence**, no column
+    /// holding it alone (CodeRabbit on #460).
+    #[test]
+    fn a_two_column_key_twice_is_named_as_the_key() {
+        let file = parse(
+            b"[[table]]\nname = \"pair\"\nkey = [\"verb\", \"kind\"]\n\
+              [[table.column]]\nname = \"verb\"\ntype = \"text\"\nrequired = true\n\
+              [[table.column]]\nname = \"kind\"\ntype = \"text\"\nrequired = true\n",
+        )
+        .unwrap();
+        let r = rows_from_csv(
+            &file.tables[0],
+            "verb,kind\ngo,object\ngo,place\ngo,object\n",
+        )
+        .expect_err("a pair twice");
+        assert_eq!((r.line, r.column), (4, None));
+        assert_eq!(r.why, "holds the key (verb and kind) line 2 holds");
     }
 
     /// **The file's own bounds**: over 1 MiB, no header, no row after it.

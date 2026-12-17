@@ -1141,12 +1141,7 @@ fn election_of(
 /// carries, `{"all_kinds":..,"keys":[{"kind":..,"paths":[..]}]}`, the
 /// record's spelling of the floor's type.
 pub fn election_rendering(election: &crate::declaration::state_election::StateElection) -> String {
-    let keys: Vec<Value> = election
-        .keys
-        .iter()
-        .map(|k| serde_json::json!({ "kind": k.kind, "paths": k.paths }))
-        .collect();
-    serde_json::json!({ "all_kinds": election.all_kinds, "keys": keys }).to_string()
+    election.to_value().to_string()
 }
 
 #[cfg(test)]

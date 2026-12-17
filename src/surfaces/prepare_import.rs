@@ -429,7 +429,7 @@ pub async fn import(
             .await;
         }
     };
-    let key = declared.key.to_string();
+    let key = declared.key.clone();
     let step_store = store.clone();
     let (step_person, step_session) = (session.person_id.clone(), session.session_id);
     let (step_table, judged_by) = (table.clone(), form.staged.clone());
@@ -480,11 +480,11 @@ pub async fn import(
         Ok(Landed::Done) => Redirect::to(&back).into_response(),
         Ok(Landed::KeyTwice(n)) => {
             let line = lines.get(n).copied().unwrap_or(1);
-            let said = Said::of_file(CsvRefused {
+            let said = Said::of_file(schema_file::csv::key_twice(
                 line,
-                column: Some(key),
-                why: "holds a key an earlier line holds".to_owned(),
-            });
+                &key,
+                "an earlier line holds",
+            ));
             refuse(back, StatusCode::UNPROCESSABLE_ENTITY, said).await
         }
         Ok(Landed::Moved(now)) => {

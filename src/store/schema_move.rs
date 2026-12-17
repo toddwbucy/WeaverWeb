@@ -134,20 +134,36 @@ impl Store {
             .bind(e.bytes)
             .execute(&mut *tx)
             .await?;
-            // Each row the table sent, by its place (migration 0078).
-            for (place, (row_id, version)) in e.rows.iter().enumerate() {
-                sqlx::query(
-                    "INSERT INTO state_install_row (first_record, table_name, place, row_id, \
-                     row_version) VALUES ($1, $2, $3, $4, $5)",
-                )
-                .bind(first)
-                .bind(&e.key)
-                .bind(place as i32)
-                .bind(row_id)
-                .bind(version)
-                .execute(&mut *tx)
-                .await?;
-            }
+        }
+        // Each row every table sent, by its place (migration 0078), in one
+        // statement whatever the count of rows.
+        let sent = entries.iter().flat_map(|e| {
+            e.rows
+                .iter()
+                .enumerate()
+                .map(move |(place, row)| (e, place, row))
+        });
+        let (mut tables, mut places, mut ids, mut versions) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (e, place, (row_id, version)) in sent {
+            tables.push(e.key.as_str());
+            places.push(i32::try_from(place)?);
+            ids.push(row_id.as_str());
+            versions.push(*version);
+        }
+        if !ids.is_empty() {
+            sqlx::query(
+                "INSERT INTO state_install_row (first_record, table_name, place, row_id, \
+                 row_version) SELECT $1, t, p, r, v \
+                 FROM unnest($2::text[], $3::int[], $4::text[], $5::bigint[]) AS u(t, p, r, v)",
+            )
+            .bind(first)
+            .bind(&tables)
+            .bind(&places)
+            .bind(&ids)
+            .bind(&versions)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(())

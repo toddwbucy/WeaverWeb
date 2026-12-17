@@ -60,7 +60,7 @@ fn approved_route(file: &SchemaFile, n: u8, position: i64) -> StateRow {
 }
 
 fn behaviour(chains: Value) -> Value {
-    json!({"verb": "go", "noun_kind": "place", "action_kind": "none", "receives": "none",
+    json!({"verb": "go", "noun_kind": "place", "action_kind": "named-query", "action": "q", "receives": "none",
            "side_effects": [], "chains_to": chains})
 }
 

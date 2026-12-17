@@ -285,8 +285,8 @@ async fn a_route_is_approved_by_approve_alone_and_an_edit_clears_it() {
 }
 
 /// **Approve needs the `operator` role**, not `seed` alone: a person whose
-/// role carries `seed` saves the route and is refused its approval, 403
-/// with one record, and nothing is written.
+/// role carries `seed` saves the route, is shown no Approve form, and is
+/// refused its approval, 403 with one record, and nothing is written.
 #[tokio::test]
 async fn approve_needs_the_operator_role() {
     let Some((o, v1, cay, _)) = prepared().await else {
@@ -300,6 +300,17 @@ async fn approve_needs_the_operator_role() {
     let (status, headers, body) = save(&o, &cay, &routed, "", 0, &route("0", "1001", "main")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let row = row_of(&headers);
+    let page = format!(
+        "/agents/{}/prepare/schema?version={routed}&table=0&row={row}",
+        o.karl
+    );
+    let (status, _, body) = plain(&o, "GET", &page, None, &cay).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("not approved"), "the row's approval is shown");
+    assert!(
+        !body.contains("Approve the row"),
+        "no Approve form without the operator role"
+    );
     let before = records(&o).await.len();
     let (status, _, body) = approve(&o, &cay, &routed, &row, 1).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

@@ -995,6 +995,7 @@ async fn fill_columns(
                         store,
                         agent,
                         id,
+                        person,
                         &staged,
                         place,
                         &declared,

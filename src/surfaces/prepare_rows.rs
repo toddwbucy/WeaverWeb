@@ -570,7 +570,8 @@ fn ordered(table: &Table) -> Vec<&schema_file::Column> {
 impl RowsView {
     /// **The rows pane** for `table` (at `place` in the staged version
     /// `staged`) of `agent`, its live `rows` read, `selected` the row the
-    /// page asks for, the form only where the person `may_write`, and
+    /// page asks for, the form only where the person `may_write`, the
+    /// Approve form only where `person` also holds `operator`, and
     /// `kept` what a refused write typed. Where `staged` is no longer the
     /// version staged (`on_staged` false, a refused write's redraw of the
     /// version it posted), the live rows are not listed under its columns
@@ -582,6 +583,7 @@ impl RowsView {
         store: &Store,
         agent: &str,
         id: &AgentId,
+        person: &str,
         staged: &str,
         place: usize,
         table: &Table,
@@ -634,7 +636,16 @@ impl RowsView {
         } else {
             Vec::new()
         };
-        let approve = (approves && may_write)
+        // The role read only where the table approves (Spec 6.4): the form
+        // is drawn for an operator holder alone, as the write admits.
+        let may_approve = approves
+            && may_write
+            && store
+                .roles_on(person, id)
+                .await?
+                .iter()
+                .any(|r| r == "operator");
+        let approve = may_approve
             .then(|| versions.first().filter(|v| v.value.is_some()))
             .flatten()
             .map(|h| ApproveView {

@@ -5,21 +5,37 @@
 //! 4, as its B1b wrote them (WeaverAgent's act-branch commit
 //! `86eab8a1321f6af83fd7d253a289fcb20c1d80f0`), and
 //! the agent runs the whole set again at the laying and at load, so these
-//! are the page's early word and never the last one:
+//! are the page's early word and never the last one. What a row is judged
+//! against beyond itself (another table's rows, a named action resolving,
+//! the agent's own uid) is the agent's alone, but for the chained pair:
 //!
 //! - `routes`: `position` 0 or more; `caller_kind` `uid` or `group`;
 //!   `caller` 0 to 4294967295, which every uid and gid lies within; `loop`
 //!   a loop's name, `[a-z0-9-]{1,64}`, judged for its form alone until the
 //!   operator contract's version 10 lays loops by name.
-//! - `gate_input`, `state_output` and `model_output`: `chains_to` a list,
-//!   `[]` for none, each member an object of exactly `verb` and
-//!   `noun_kind`, each text.
+//! - `gate_input`, `state_output` and `model_output`: `receives` one of
+//!   five, `window` set where it receives `sentences` and only there, the
+//!   action's checks below, a `file` receiver a `script` listing
+//!   `external-read`, and `chains_to` a list, `[]` for none, each member
+//!   an object of exactly `verb` and `noun_kind`, each text, non-empty
+//!   only on a `named-query` or a `script`.
 //! - `supervisory`: `conditions` a list of two or three objects of exactly
 //!   `side`, `verb` and `noun_kind`, each text, `side` one of the three
-//!   behaviour tables and no two on one side.
+//!   behaviour tables and no two on one side; `receives` `none` or `turn`;
+//!   the action's checks.
+//! - **An action** (a behaviour row's and a rule's): `side_effects`
+//!   distinct members of the three, `action_kind` among the table's,
+//!   `saves` only with `state-append`, the action fitting its kind.
+//! - `tools`: `sha256` 64 lowercase hexadecimal digits and the SHA-256 of
+//!   the row's `script`, `side_effects`, `placement` `internal` or
+//!   `external`, `timeout_ms` 1 or more, an internal tool reaching nothing
+//!   outside and not translating its returns.
+//! - `vocabulary`: `part` one of three, a noun kind's `forms` a list of
+//!   text. `settings`: one of the six names, its value 1 or more.
 //! - **An approval** (`routes`, `supervisory` and `tools`): `approved_by`
 //!   1 to 255 printable ASCII bytes and `approved_at`
-//!   `YYYY-MM-DDTHH:MM:SSZ`, a real time in UTC. **Approval is given by the
+//!   `YYYY-MM-DDTHH:MM:SSZ`, a real time in UTC spelled back as read, no
+//!   leap second. **Approval is given by the
 //!   Approve press alone**, by a person holding `operator` on the agent,
 //!   which writes the row's next version with the source `approve`, the
 //!   person's `pe-` identity and the time of the write. A typed or imported
@@ -77,13 +93,58 @@ pub fn approved_by_admitted(by: &str) -> bool {
 }
 
 /// **An approval's `approved_at`**, `YYYY-MM-DDTHH:MM:SSZ`, exactly 20
-/// bytes and a real calendar time.
+/// bytes and a real calendar time: spelled back as read, so a signed year
+/// such as `+026` is refused, and no leap second, which the agent refuses.
 pub fn approved_at_admitted(at: &str) -> bool {
+    use chrono::Timelike;
     at.len() == 20
         && at.is_ascii()
-        && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%SZ")
-            .is_ok_and(|t| t.format(APPROVED_AT_FORM).to_string() == at)
+        && chrono::NaiveDateTime::parse_from_str(at, APPROVED_AT_FORM)
+            .is_ok_and(|t| t.nanosecond() == 0 && t.format(APPROVED_AT_FORM).to_string() == at)
 }
+
+/// **A tool's `sha256`**, 64 lowercase hexadecimal digits.
+pub fn sha256_admitted(sha256: &str) -> bool {
+    sha256.len() == 64
+        && sha256
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The SHA-256 of a tool's `script`, as the agent digests it: the
+/// column's text as bytes, in lowercase hexadecimal.
+pub fn script_sha256(script: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(script.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The three side effects a row may list.
+pub const SIDE_EFFECTS: [&str; 3] = ["state-append", "external-read", "external-write"];
+
+/// What a behaviour row receives.
+pub const RECEIVES: [&str; 5] = ["none", "noun", "turn", "sentences", "file"];
+
+/// A behaviour row's action kinds.
+pub const BEHAVIOUR_KINDS: [&str; 5] = ["named-query", "save", "append", "script", "stop"];
+
+/// A supervisory rule's action kinds.
+pub const SUPERVISORY_KINDS: [&str; 4] = ["save", "append", "script", "stop"];
+
+/// A vocabulary row's parts.
+pub const PARTS: [&str; 3] = ["verb", "noun-kind", "name"];
+
+/// The six settings `settings` may name.
+pub const SETTING_NAMES: [&str; 6] = [
+    "hop_budget",
+    "turn_actions",
+    "turn_bytes",
+    "turn_internal_ms",
+    "hold_ms",
+    "hop_time_ms",
+];
 
 /// The spelling an approval's time is written in.
 pub const APPROVED_AT_FORM: &str = "%Y-%m-%dT%H:%M:%SZ";
@@ -106,12 +167,11 @@ fn refused(column: &str, why: impl Into<String>) -> RowRefused {
 pub fn judge_values(table: &str, row: &Map<String, Value>) -> Result<(), RowRefused> {
     match table {
         "routes" => routes(row)?,
-        "supervisory" => {
-            conditions(row)?;
-        }
-        t if BEHAVIOUR.contains(&t) => {
-            chains_to(row)?;
-        }
+        "supervisory" => supervisory(row)?,
+        "tools" => tools(row)?,
+        "vocabulary" => vocabulary(row)?,
+        "settings" => settings(row)?,
+        t if BEHAVIOUR.contains(&t) => behaviour(row)?,
         _ => {}
     }
     if approves(table) {
@@ -174,6 +234,221 @@ fn routes(row: &Map<String, Value>) -> Result<(), RowRefused> {
             "loop",
             "holds a loop's name, 1 to 64 of a to z, 0 to 9 and -",
         ));
+    }
+    Ok(())
+}
+
+/// A text value, or none for a column absent or `null`. A value's type is
+/// its column's rule, judged before these checks.
+fn text<'r>(row: &'r Map<String, Value>, column: &str) -> Option<&'r str> {
+    row.get(column).and_then(Value::as_str)
+}
+
+/// A row's `side_effects`: a list of distinct members of the three, or
+/// none where the column is absent.
+fn side_effects(row: &Map<String, Value>) -> Result<BTreeSet<String>, RowRefused> {
+    let bad = || {
+        refused(
+            "side_effects",
+            "holds a list of distinct members of state-append, external-read and external-write",
+        )
+    };
+    let mut effects = BTreeSet::new();
+    let Some(value) = row.get("side_effects") else {
+        return Ok(effects);
+    };
+    let Value::Array(list) = value else {
+        return Err(bad());
+    };
+    for each in list {
+        let effect = each
+            .as_str()
+            .filter(|e| SIDE_EFFECTS.contains(e))
+            .ok_or_else(bad)?;
+        if !effects.insert(effect.to_owned()) {
+            return Err(bad());
+        }
+    }
+    Ok(effects)
+}
+
+fn reaches_out(effects: &BTreeSet<String>) -> bool {
+    effects.contains("external-read") || effects.contains("external-write")
+}
+
+/// **The checks a behaviour row and a rule share**: the side effects, the
+/// kind among `kinds`, `saves` only with `state-append`, and the action
+/// fitting its kind. Whether a named action resolves (a query, an append,
+/// a tool) is the agent's, read against the schema and the `tools` rows.
+/// Answers the kind, where it is held, and the side effects.
+fn action<'r>(
+    row: &'r Map<String, Value>,
+    kinds: &[&str],
+) -> Result<(Option<&'r str>, BTreeSet<String>), RowRefused> {
+    let effects = side_effects(row)?;
+    let Some(kind) = text(row, "action_kind") else {
+        return Ok((None, effects));
+    };
+    if !kinds.contains(&kind) {
+        return Err(refused(
+            "action_kind",
+            format!("holds one of {}", kinds.join(", ")),
+        ));
+    }
+    let named = text(row, "action").is_some();
+    let saves = text(row, "saves").is_some();
+    let appends = effects.contains("state-append");
+    if saves && !appends {
+        return Err(refused(
+            "saves",
+            "is set only where side_effects lists state-append",
+        ));
+    }
+    let fits = match kind {
+        "save" => saves && !named,
+        "stop" => !named && !saves,
+        "append" => named && !saves && appends,
+        _ => named,
+    };
+    if !fits {
+        return Err(refused(
+            "action",
+            "fits its action_kind: save holds saves and no action, stop neither, append an \
+             action, no saves and state-append among side_effects, named-query and script an \
+             action",
+        ));
+    }
+    Ok((Some(kind), effects))
+}
+
+/// **A behaviour row**: what it receives, its window, its action, a file
+/// receiver and its chains.
+fn behaviour(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    let receives = text(row, "receives");
+    if receives.is_some_and(|r| !RECEIVES.contains(&r)) {
+        return Err(refused(
+            "receives",
+            "holds none, noun, turn, sentences or file",
+        ));
+    }
+    let window = match row.get("window") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_u64().ok_or_else(|| {
+            refused(
+                "window",
+                "holds 0 or more, set where receives is sentences and only there",
+            )
+        })?),
+    };
+    if receives.is_some_and(|r| window.is_some() != (r == "sentences")) {
+        return Err(refused(
+            "window",
+            "is set where receives is sentences, and only there",
+        ));
+    }
+    let (kind, effects) = action(row, &BEHAVIOUR_KINDS)?;
+    if receives == Some("file") && (kind != Some("script") || !effects.contains("external-read")) {
+        return Err(refused(
+            "receives",
+            "is file only on a script listing external-read among side_effects",
+        ));
+    }
+    let chains = chains_to(row)?;
+    if !chains.is_empty() && kind.is_some_and(|k| k != "named-query" && k != "script") {
+        return Err(refused(
+            "chains_to",
+            "is [] unless action_kind is named-query or script",
+        ));
+    }
+    Ok(())
+}
+
+/// **A supervisory rule**: its conditions, what it receives and its action.
+fn supervisory(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    conditions(row)?;
+    if text(row, "receives").is_some_and(|r| r != "none" && r != "turn") {
+        return Err(refused("receives", "holds none or turn"));
+    }
+    action(row, &SUPERVISORY_KINDS)?;
+    Ok(())
+}
+
+/// **A tool**: its digest's form, side effects, placement, timeout, an
+/// internal tool's reach and returns, and its digest of `script`.
+fn tools(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    let digest = || {
+        refused(
+            "sha256",
+            "holds the SHA-256 of script, 64 lowercase hexadecimal digits",
+        )
+    };
+    if text(row, "sha256").is_some_and(|d| !sha256_admitted(d)) {
+        return Err(digest());
+    }
+    let effects = side_effects(row)?;
+    let placement = text(row, "placement");
+    if placement.is_some_and(|p| p != "internal" && p != "external") {
+        return Err(refused("placement", "holds internal or external"));
+    }
+    if row
+        .get("timeout_ms")
+        .and_then(Value::as_i64)
+        .is_some_and(|t| t < 1)
+    {
+        return Err(refused("timeout_ms", "holds 1 or more"));
+    }
+    let internal = placement == Some("internal");
+    if internal && reaches_out(&effects) {
+        return Err(refused(
+            "side_effects",
+            "lists no external-read or external-write for an internal tool",
+        ));
+    }
+    if internal && row.get("translate_returns").and_then(Value::as_bool) == Some(true) {
+        return Err(refused(
+            "translate_returns",
+            "is false for an internal tool",
+        ));
+    }
+    if let (Some(script), Some(sha256)) = (text(row, "script"), text(row, "sha256"))
+        && script_sha256(script) != sha256
+    {
+        return Err(digest());
+    }
+    Ok(())
+}
+
+/// **A vocabulary row**: its part, and a noun kind's forms.
+fn vocabulary(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    let part = text(row, "part");
+    if part.is_some_and(|p| !PARTS.contains(&p)) {
+        return Err(refused("part", "holds verb, noun-kind or name"));
+    }
+    if part == Some("noun-kind") {
+        let Some(Value::Array(forms)) = row.get("forms") else {
+            return Err(refused("forms", "holds a list of text on a noun-kind row"));
+        };
+        if !forms.iter().all(Value::is_string) {
+            return Err(refused("forms", "holds a list of text on a noun-kind row"));
+        }
+    }
+    Ok(())
+}
+
+/// **A setting**: one of the six names, its value 1 or more.
+fn settings(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    if text(row, "name").is_some_and(|n| !SETTING_NAMES.contains(&n)) {
+        return Err(refused(
+            "name",
+            format!("holds one of {}", SETTING_NAMES.join(", ")),
+        ));
+    }
+    if row
+        .get("value")
+        .and_then(Value::as_i64)
+        .is_some_and(|v| v < 1)
+    {
+        return Err(refused("value", "holds 1 or more"));
     }
     Ok(())
 }

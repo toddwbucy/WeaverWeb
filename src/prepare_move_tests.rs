@@ -854,6 +854,110 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     assert_eq!(answers, [SAVED]);
 }
 
+/// **The rows an install sends are kept in a bounded count of statements**
+/// (Spec 7.9, migration 0078): an install of a thousand rows writes its
+/// record, each entry and every row sent in a count of statements that
+/// does not grow with the rows, counted from sqlx's statement log up to
+/// the frame, and keeps each row by its place.
+///
+/// Perturbation (measured 2026-12-17): write each row sent in a statement
+/// of its own, and the install counts a thousand statements more.
+#[tokio::test]
+async fn an_install_keeps_its_rows_sent_in_a_bounded_count_of_statements() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    let uri = format!("/agents/{}/prepare/schema/install", o.karl);
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    laid(&o, &moved).await;
+    approved_route(&o, &moved).await;
+    // A thousand rows, keyed 1000 to 1999 so that the keys' order as text
+    // is their order as numbers.
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
+         removed, version_id, source, person_id, first_record) \
+         SELECT 'sr-' || lpad(to_hex(n), 16, '0'), 1, $1, 'node', n::text, v, \
+         encode(sha256(convert_to(v, 'UTF8')), 'hex'), octet_length(v), false, $2, 'typed', \
+         $3, 'au-' || lpad(to_hex(n), 16, '0') \
+         FROM generate_series(1000, 1999) AS n, \
+         LATERAL (SELECT '{\"id\":' || n || ',\"label\":\"a\"}' AS v) AS l",
+    )
+    .bind(&o.karl)
+    .bind(&moved)
+    .bind(&bea)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let rows = format!(
+        "[{}]",
+        (1000..2000)
+            .map(|n| format!(r#"{{"id":{n},"label":"a"}}"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let frame = format!(
+        r#"{{"prompt":"p","entries":[{{"key":"node","value":{rows}}},{{"key":"routes","value":{}}}]}}"#,
+        routes_sent(&o)
+    );
+    let logged = crate::test_log::Captured::default();
+    let _logging = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_writer(logged.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .finish(),
+    );
+    let (posting, session, posted) = (
+        on.clone(),
+        o.bea_session.clone(),
+        install_form(&moved, &sha256_hex(frame.as_bytes())),
+    );
+    let asked =
+        tokio::spawn(async move { send_as(&posting, "POST", &uri, Some(posted), &session).await });
+    let id = match next(&mut o.admin_con).await {
+        ToClient::InstallState { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    let text = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
+    let statements = text.lines().filter(|l| l.contains("sqlx::query")).count();
+    println!("an install of 1001 rows ran {statements} statements up to its frame");
+    assert!(statements > 0, "the statement log is read: {text}");
+    assert!(statements <= 40, "{statements} statements for one install");
+    o.admin_con
+        .send(answered(
+            id,
+            "install-state",
+            json!({
+                "kind": "state_seeded",
+                "sha256": sha256_hex(b"p"),
+                "bytes": 1,
+                "save_point": SAVED,
+                "entries": [
+                    {"key": "node", "sha256": sha256_hex(rows.as_bytes()), "bytes": rows.len()},
+                    {"key": "routes", "sha256": sha256_hex(routes_sent(&o).as_bytes()), "bytes": routes_sent(&o).len()},
+                ],
+            }),
+        ))
+        .await;
+    let (status, _, said) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let kept: Vec<(i64, i32, i32)> = sqlx::query_as(
+        "SELECT count(*), min(i.place), max(i.place) FROM state_install_row i \
+         JOIN state_row r ON r.row_id = i.row_id AND r.version = i.row_version \
+         WHERE i.table_name = 'node' AND r.key = (1000 + i.place)::text",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, [(1000, 0, 999)]);
+}
+
 /// **A row out of the laid schema is refused before anything is sent**
 /// (Spec 7.9; the operator's ruling of 2026-12-15 at 03:37 UTC): a row
 /// holding a column its table does not declare, and a row whose integer

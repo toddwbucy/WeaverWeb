@@ -12091,7 +12091,8 @@ to: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
 agent's machine** (the operator's approval of 2026-12-17; `weaver-admin-operator-contract`
 section 8.5 as it stands on WeaverAgent's draft #837 after its review round, head
 860b1ef7ca2c4cd73c0472b3d6fa91a2efbeea32), with the feed's line bound at 16 MiB, which the
-operator approved after that head. The agent's service holds each agent's trace in
+operator approved after that head, and section 8.5.4's buffer size as it stands at head
+e6380f61300fb2da029db70f4d8abb40816e246f. The agent's service holds each agent's trace in
 RAM, numbers and chains its lines, and keeps each line until it is reported taken. **Weaver
 Web is the catcher**: in the operator's words, "I would rather put the onus on the catcher
 to catch the ball once the ball is thrown." It catches every line at once, writes it to
@@ -12201,7 +12202,7 @@ written as received with a newline: the bytes are the record. A file is only app
 synced as the acknowledgment above says, and closed at its run's `end` or when its feed
 closes at a new instance. **The
 catalog** records, for each feed, the agent, the instance, when it began, its last line
-written and that line's hash, and its place among the agent's feeds; for each run, its feed, the number of its `run` line, its run identity
+written and that line's hash, and its place among the agent's feeds; for each run, its feed, the number of its `run` line, the buffer size that line names, its run identity
 (the `load` event's `run`, or absent where no well-formed `load` was caught), its first and
 last line, its first `prev`, its `end` reason and the hash of
 its `end` line, which joins the hashes Weaver Web records at each unload (the operator's
@@ -12254,6 +12255,23 @@ the agent, audited as the other operator writes are:
   control connection at each new instance it meets, since the service starts every agent at
   `hold`, and again when the operator changes it. The service's answer names the setting in
   force, and the page shows that answer, not the store's value, as what stands.
+- **The agent's buffer size** (the operator's pick of 2026-12-17: "Weaver Web sets it per
+  agent"; contract section 8.5.4 at WeaverAgent's draft #837 head
+  e6380f61300fb2da029db70f4d8abb40816e246f): the bytes the agent's service holds for that
+  agent's untaken lines. It is kept per agent in the store, and an agent with none set takes
+  the service's ceiling. admin-con sends it as `trace_full`'s `buffer` beside `on_full`, at
+  each new instance it meets, since the service starts every agent at the ceiling, and again
+  when the operator changes it; a `trace_full` carrying neither member reads both and
+  changes nothing. The service's answer names `on_full`, `buffer` (the size it holds for the
+  agent's next run) and `ceiling`, and the page shows all three as what stands, not the
+  store's values. A size takes effect from the next run's intake, and each run's `run` line
+  names the size in force for it, which the catalog keeps on the run's row and the page
+  shows. **The page refuses a size outside 33,554,432 bytes to the ceiling** last answered,
+  before anything is stored. A size the service refuses anyway (`buffer_refused`, naming the
+  ceiling, which changes nothing, `on_full` included) is kept in the store as the
+  operator's, and the page says it was refused, with the ceiling and the size still in force.
+  No code builds on the member before section 8.5.4 merges, and this section then names the
+  merged head.
 - **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
   removes the run's file and keeps its catalog row, marked dropped with who and when, its
   first `prev` and its end hash kept, so the chain around it can still be checked. A run

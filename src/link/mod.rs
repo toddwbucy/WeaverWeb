@@ -102,7 +102,7 @@ mod service_prompt_tests;
 #[cfg(test)]
 mod service_seed_tests;
 #[cfg(test)]
-mod service_transcript_tests;
+pub(crate) mod service_transcript_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

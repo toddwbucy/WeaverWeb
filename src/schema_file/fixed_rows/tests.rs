@@ -145,7 +145,7 @@ fn an_approval_is_judged_and_never_typed() {
     approved[APPROVED_AT] = json!("2026-12-17T01:02:03Z");
     let approved = object(approved);
     assert_eq!(judge_values("routes", &approved), Ok(()));
-    let refused = judge_saved("routes", &approved).expect_err("typed approval");
+    let refused = judge_saved("routes", false, &approved).expect_err("typed approval");
     assert_eq!(refused.column.as_deref(), Some(APPROVED_BY));
     assert_eq!(
         judge_values("tools", &object(json!({"approved_at": "yesterday"})))
@@ -155,7 +155,7 @@ fn an_approval_is_judged_and_never_typed() {
         Some(APPROVED_AT)
     );
     assert_eq!(
-        judge_saved("settings", &object(json!({"approved_by": "x"}))),
+        judge_saved("settings", false, &object(json!({"approved_by": "x"}))),
         Ok(())
     );
     assert_eq!(
@@ -418,4 +418,36 @@ fn a_vocabulary_row_and_a_setting_are_judged() {
             ("value", json!(0), Some("value")),
         ],
     );
+}
+
+/// **A row of an appended table holds `origin` exactly `operator`**, at a
+/// save and an import (`judge_saved` with `appended`), and a table no
+/// append names is left alone whatever its `origin`. Perturbation: compare
+/// without case, or admit any non-empty origin, and `Operator` or `turn`
+/// passes.
+#[test]
+fn an_appended_rows_origin_is_operator() {
+    let note = |origin: Value| object(json!({"id": 1, "origin": origin, "body": "b"}));
+    assert_eq!(judge_saved("note", true, &note(json!("operator"))), Ok(()));
+    for origin in [json!("Operator"), json!("turn"), json!(""), Value::Null] {
+        let refused = judge_saved("note", true, &note(origin.clone())).expect_err("refused");
+        assert_eq!(refused.column.as_deref(), Some(ORIGIN), "{origin}");
+    }
+    assert!(judge_saved("note", true, &object(json!({"id": 1, "body": "b"}))).is_err());
+    assert_eq!(judge_saved("note", false, &note(json!("turn"))), Ok(()));
+}
+
+/// **At most 16 `group` routes**, counted in the order given, `uid` rows
+/// not counted: the 17th `group` row's place is named. Perturbation: let
+/// the bound pass one more, or count every route, and the place moves.
+#[test]
+fn the_seventeenth_group_route_is_named() {
+    let kind = |k: &str| with(route(), "caller_kind", json!(k));
+    let mut rows: Vec<Map<String, Value>> = vec![kind("uid")];
+    rows.extend((0..16).map(|_| kind("group")));
+    assert_eq!(group_past_bound(&rows), None, "sixteen group routes pass");
+    rows.push(kind("uid"));
+    assert_eq!(group_past_bound(&rows), None, "a uid route is not counted");
+    rows.push(kind("group"));
+    assert_eq!(group_past_bound(&rows), Some(18));
 }

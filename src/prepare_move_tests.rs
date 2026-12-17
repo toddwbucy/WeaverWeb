@@ -1755,3 +1755,252 @@ async fn the_move_pane_is_read_only_when_it_is_opened() {
         "{closed}"
     );
 }
+
+/// The moved schema, and a table `note` its one named append names.
+fn appended_schema() -> String {
+    format!(
+        "{MOVED}\n[[table]]\nname = \"note\"\nkey = \"id\"\n\n\
+         [[table.column]]\nname = \"id\"\ntype = \"integer\"\nrequired = true\n\n\
+         [[table.column]]\nname = \"origin\"\ntype = \"text\"\nrequired = true\n\n\
+         [[table.column]]\nname = \"body\"\ntype = \"text\"\nrequired = true\n\n\
+         [[append]]\nname = \"keep\"\ntable = \"note\"\n\
+         binding = [{{ column = \"origin\", input = \"origin\" }}, {{ column = \"body\", input = \"received\" }}]\n"
+    )
+}
+
+/// **A route at `position` of `kind` naming `caller`, approved by bea**,
+/// written as Approve writes it.
+async fn approved_route_at(o: &Operated, version_id: &str, position: i64, kind: &str) {
+    let s = o.rig.store();
+    let row_id = s.mint_key("sr").await.unwrap();
+    let first = s.mint_key("au").await.unwrap();
+    let value = format!(
+        r#"{{"position":{position},"caller_kind":"{kind}","caller":{},"loop":"main","approved_by":"{}","approved_at":"2026-12-17T01:02:03Z"}}"#,
+        3000 + position,
+        o.bea
+    );
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
+         removed, version_id, source, person_id, first_record) \
+         VALUES ($1, 1, $2, 'routes', $3, $4, encode(sha256(convert_to($4, 'UTF8')), 'hex'), \
+         octet_length($4), false, $5, 'approve', $6, $7)",
+    )
+    .bind(&row_id)
+    .bind(&o.karl)
+    .bind(position.to_string())
+    .bind(&value)
+    .bind(version_id)
+    .bind(&o.bea)
+    .bind(&first)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
+/// The row of `table` keyed `key` removed, as its next version with no
+/// value.
+async fn removed(o: &Operated, version_id: &str, table: &str, key: &str) {
+    let s = o.rig.store();
+    let (row_id, version): (String, i64) = sqlx::query_as(
+        "SELECT row_id, max(version) FROM state_row WHERE table_name = $1 AND key = $2 \
+         GROUP BY row_id",
+    )
+    .bind(table)
+    .bind(key)
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, removed, \
+         version_id, source, person_id, first_record) \
+         VALUES ($1, $2, $3, $4, $5, true, $6, 'typed', $7, $8)",
+    )
+    .bind(&row_id)
+    .bind(version + 1)
+    .bind(&o.karl)
+    .bind(table)
+    .bind(key)
+    .bind(version_id)
+    .bind(&o.bea)
+    .bind(s.mint_key("au").await.unwrap())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
+/// **The agent's refusals of a laying are said, and two of its checks run
+/// before anything is sent** (Spec 6.4, 7.9; WeaverAgent's act S15-B at
+/// `ea274ae2`, B4 #830 and B8 #829): a lay refused naming `routes`, and
+/// naming a query by its place from 0, each in its sentence; a stored row
+/// of an appended table whose `origin` is not `operator`, and a 17th
+/// `group` route in the order sent, each refusing Install state before any
+/// record, nothing sent; and an install refused by a check, said with the
+/// table, the row by its key and the column.
+///
+/// Perturbations: drop the origin check from `StateInstall::new`, and the
+/// row is sent; count group routes past 17, and the seventeenth is sent;
+/// read a refusal's row from 1, and another key is named.
+#[tokio::test]
+async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    let lay_uri = format!("/agents/{}/prepare/schema/lay", o.karl);
+    let uri = format!("/agents/{}/prepare/schema/install", o.karl);
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let text = appended_schema();
+    let version = template(&s, &bea, &karl, "Appended", &text).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &version, None).await;
+
+    // **A lay refused naming `routes`, then a query by its place.**
+    let page = page_on(&o, &on).await;
+    assert!(
+        page.contains(crate::surfaces::tables_refused::QUERY_FORMS),
+        "{page}"
+    );
+    for (answer, expected) in [
+        (
+            json!({"kind": "schema_refused", "cause": "routes"}),
+            crate::surfaces::tables_refused::ROUTES_REFUSED.to_owned(),
+        ),
+        (
+            json!({"kind": "schema_refused", "cause": "grammar", "field": "query.0"}),
+            "admin refused the schema: the query by_label reads a table a named append names"
+                .to_owned(),
+        ),
+    ] {
+        let (posting, session, at, posted) = (
+            on.clone(),
+            o.bea_session.clone(),
+            lay_uri.clone(),
+            form(&version, &sha256_hex(text.as_bytes())),
+        );
+        let asked =
+            tokio::spawn(
+                async move { send_as(&posting, "POST", &at, Some(posted), &session).await },
+            );
+        let id = match next(&mut o.admin_con).await {
+            ToClient::LaySchema { id, .. } => id,
+            other => panic!("expected the lay, got {other:?}"),
+        };
+        o.admin_con.send(answered(id, "lay-schema", answer)).await;
+        let (status, _, said) = asked.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert!(decoded(&said).contains(&expected), "{said}");
+    }
+
+    laid(&o, &version).await;
+    approved_route(&o, &version).await;
+
+    // **A stored row whose origin is not `operator`** refuses Install
+    // state naming it, nothing sent.
+    row(
+        &o,
+        &version,
+        "note",
+        "1",
+        r#"{"id":1,"origin":"turn","body":"b"}"#,
+    )
+    .await;
+    let origin_said = "The table note's row 1 does not fit the schema laid: origin: holds operator";
+    let page = page_on(&o, &on).await;
+    assert!(
+        page.contains(&disabled("Install state", "install-why", why::ROW_MISFIT)),
+        "{page}"
+    );
+    assert!(page.contains(origin_said), "{page}");
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &uri,
+        Some(install_form(&version, &"a".repeat(64))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said.starts_with(origin_said), "{said}");
+    nothing_asked(&mut o.admin_con).await;
+    removed(&o, &version, "note", "1").await;
+    row(
+        &o,
+        &version,
+        "note",
+        "2",
+        r#"{"id":2,"origin":"operator","body":"b"}"#,
+    )
+    .await;
+
+    // **A 17th `group` route, in the order sent** (keys by their
+    // spelling: 1, 10 to 17, then 2 to 9, so the seventeenth is 9),
+    // refuses naming it, nothing sent.
+    for position in 1..=17 {
+        approved_route_at(&o, &version, position, "group").await;
+    }
+    let group_said =
+        "The table routes's row 9 does not fit the schema laid: caller_kind: is a 17th group route";
+    let page = page_on(&o, &on).await;
+    assert!(page.contains(group_said), "{page}");
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &uri,
+        Some(install_form(&version, &"a".repeat(64))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said.starts_with(group_said), "{said}");
+    nothing_asked(&mut o.admin_con).await;
+    let installs: i64 = sqlx::query_scalar("SELECT count(*) FROM state_install")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(installs, 0, "no install refused before sending is recorded");
+
+    // **Sixteen pass, and admin's refusal by a check is said** with the
+    // row's key at its place among the rows sent.
+    removed(&o, &version, "routes", "17").await;
+    let page = page_on(&o, &on).await;
+    assert!(
+        page.contains("<button type=\"submit\" class=\"verb\">Install state</button>"),
+        "{page}"
+    );
+    let digest = page
+        .split("name=\"digest\" value=\"")
+        .nth(2)
+        .and_then(|rest| rest.get(..64))
+        .expect("the install form's digest")
+        .to_owned();
+    let (posting, session, at, posted) = (
+        on.clone(),
+        o.bea_session.clone(),
+        uri.clone(),
+        install_form(&version, &digest),
+    );
+    let asked =
+        tokio::spawn(async move { send_as(&posting, "POST", &at, Some(posted), &session).await });
+    let id = match next(&mut o.admin_con).await {
+        ToClient::InstallState { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(answered(
+            id,
+            "install-state",
+            json!({"kind": "tables_refused", "cause": "check", "table": "routes", "row": 2, "check": "spelling", "column": "caller_kind"}),
+        ))
+        .await;
+    let (status, _, said) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let said = decoded(&said);
+    assert!(
+        said.contains(
+            "admin refused the install: in the table routes, the row whose key is 10 (row 2, counted from 0) fails the check spelling: a value is missing or not one its column admits in the column caller_kind."
+        ),
+        "{said}"
+    );
+}

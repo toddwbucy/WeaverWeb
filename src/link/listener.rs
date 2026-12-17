@@ -1408,6 +1408,7 @@ impl Act {
                 version,
                 sha256,
                 bytes,
+                ..
             }) => ToClient::LaySchema {
                 id,
                 principal: Principal::Person {

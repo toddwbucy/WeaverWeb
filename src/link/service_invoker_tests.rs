@@ -1687,3 +1687,114 @@ async fn a_read_the_service_stops_answering_is_unknown_at_its_bound() {
         "{fault:?}"
     );
 }
+
+/// **The fake mirrors the laying's refusals it can judge alone** (Spec 7.9;
+/// `weaver-admin-operator-contract` section 8.16 at WeaverAgent's
+/// `ea274ae2`): a lay of a file declaring no `routes` refuses naming
+/// `routes` on a connection of version 9 and lays at version 8; an install
+/// whose appended table's row holds an origin other than `operator`
+/// refuses check `origin` naming its row and column; a 17th `group` route
+/// refuses check `group_routes` naming its row and no column, at version 9
+/// and on a `seed_state` at version 6 alike, since the checks run at every
+/// version.
+///
+/// Perturbations: ask `routes` at every version, and the version 8 lay is
+/// refused; drop the fake's origin or group check, and its install is
+/// answered `state_seeded`.
+#[tokio::test]
+async fn the_fake_mirrors_the_layings_refusals_at_every_version() {
+    let sha = |b: &[u8]| super::admin_service::sha256_hex(b);
+    let bare = super::service_transcript_tests::SCHEMA_EXAMPLE;
+    let lay = |invoker: ServiceInvoker, bytes: Vec<u8>| async move {
+        tokio::time::timeout(
+            SOON,
+            invoker.lay_schema(AGENT, &sha(&bytes), 1, "file", &bytes, &person()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+
+    // **`routes` is version 9's alone.**
+    let at8 = FakeService::start(&["lay-schema"], "unloaded");
+    at8.with(|s| s.speaks = 8);
+    let (invoker8, _) = invoker(&at8, SOON);
+    invoker8.grants().await.unwrap();
+    let done = lay(invoker8, bare.to_vec()).await;
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    let fake = FakeService::start(&["lay-schema", "install-state", "seed"], "unloaded");
+    let (at9, _) = invoker(&fake, SOON);
+    at9.grants().await.unwrap();
+    assert_eq!(at9.version(), Some(9));
+    let done = lay(at9.clone(), bare.to_vec()).await;
+    assert_eq!(done.exit_code, Some(1), "{done:?}");
+    assert_eq!(
+        done.answer,
+        Some(json!({"kind": "schema_refused", "cause": "routes"}))
+    );
+    let schema = super::service_transcript_tests::appended().into_bytes();
+    let done = lay(at9.clone(), schema).await;
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+
+    let route = |at: usize| {
+        format!(
+            r#"{{"position":{at},"caller_kind":"group","caller":{},"loop":"main","approved_by":"pe-0123456789abcdef","approved_at":"2026-12-17T01:02:03Z"}}"#,
+            3000 + at
+        )
+    };
+    let routes = |n: usize| format!("[{}]", (0..n).map(route).collect::<Vec<_>>().join(","));
+    let frame = |notes: &str, routes: &str| {
+        format!(
+            r#"{{"prompt":"p","entries":[{{"key":"note","value":{notes}}},{{"key":"routes","value":{routes}}}]}}"#
+        )
+        .into_bytes()
+    };
+    let install = |invoker: ServiceInvoker, bytes: Vec<u8>| async move {
+        tokio::time::timeout(
+            SOON,
+            invoker.install_state(AGENT, &sha(&bytes), &bytes, &person()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    let operator =
+        r#"[{"id":1,"origin":"operator","body":"a"},{"id":2,"origin":"turn","body":"b"}]"#;
+    let done = install(at9.clone(), frame(operator, &routes(1))).await;
+    assert_eq!(done.exit_code, Some(1), "{done:?}");
+    assert_eq!(
+        done.answer,
+        Some(
+            json!({"kind": "tables_refused", "cause": "check", "table": "note", "row": 1, "check": "origin", "column": "origin"})
+        )
+    );
+    let notes = r#"[{"id":1,"origin":"operator","body":"a"}]"#;
+    let done = install(at9.clone(), frame(notes, &routes(17))).await;
+    assert_eq!(
+        done.answer,
+        Some(
+            json!({"kind": "tables_refused", "cause": "check", "table": "routes", "row": 16, "check": "group_routes"})
+        )
+    );
+    let done = install(at9.clone(), frame(notes, &routes(16))).await;
+    assert_eq!(done.exit_code, Some(0), "sixteen pass: {done:?}");
+
+    // **At every version**: the schema stands laid, and a version 6
+    // connection's `seed_state` meets the same check.
+    fake.with(|s| s.speaks = 6);
+    fake.restart();
+    let (at6, _) = invoker(&fake, SOON);
+    at6.grants().await.unwrap();
+    assert_eq!(at6.version(), Some(6));
+    let bytes = frame(notes, &routes(17));
+    let done = tokio::time::timeout(SOON, at6.seed_state(AGENT, &sha(&bytes), &bytes, &person()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done.answer,
+        Some(
+            json!({"kind": "tables_refused", "cause": "check", "table": "routes", "row": 16, "check": "group_routes"})
+        )
+    );
+}

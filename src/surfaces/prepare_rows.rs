@@ -355,11 +355,16 @@ pub fn object_of(
 
 /// **The row the fields spell, judged** by the table's column rules, then
 /// by its table's checks where it is one of the nine, a typed approval
-/// refused (`schema_file::fixed_rows`).
-pub fn judged(table: &Table, fields: &BTreeMap<String, String>) -> Result<RowValue, RowRefused> {
+/// refused, and `origin` `operator` where some named append names the
+/// table (`appended`; `schema_file::fixed_rows`).
+pub fn judged(
+    table: &Table,
+    appended: bool,
+    fields: &BTreeMap<String, String>,
+) -> Result<RowValue, RowRefused> {
     let object = object_of(table, fields)?;
     let row = judge_object(table, &object)?;
-    schema_file::fixed_rows::judge_saved(&table.name, &object)?;
+    schema_file::fixed_rows::judge_saved(&table.name, appended, &object)?;
     Ok(row)
 }
 
@@ -408,6 +413,9 @@ pub struct ApproveView {
 
 /// The note over the rows of `routes`.
 pub const ROUTES_ORDER_SAID: &str = "Rules are read in order of position, and the first match wins. The agent judges at load whether each loop is laid, and whether a rule names its own uid or a group of it.";
+
+/// The note over a table some named append names.
+pub const ORIGIN_SAID: &str = "A named append adds rows to this table, and each row Install state lays holds origin operator: the agent refuses any other. A new row's origin reads operator, and a save holding any other is refused.";
 
 /// The note over a table whose rows carry an approval.
 pub const APPROVAL_SAID: &str = "Each row is approved by Approve, by a person holding the operator role on the agent. An edit saves the row without its approval, and Install state sends no row that is not approved.";
@@ -608,6 +616,13 @@ impl RowsView {
         };
         let fixed = schema_file::fixed::shape(&table.name).is_some();
         let approves = fixed && schema_file::fixed_rows::approves(&table.name);
+        // **Whether some named append names the table**, read from the
+        // version drawn, whose rows hold `origin` `operator` (Spec 6.4).
+        let appended = match store.schema_version(staged).await? {
+            Some(version) => schema_file::parse_saved(version.text.as_bytes())
+                .is_ok_and(|file| file.appended(&table.name)),
+            None => false,
+        };
         let lines = listed
             .iter()
             .take(ROWS_SHOWN)
@@ -631,8 +646,11 @@ impl RowsView {
         if approves {
             notes.push(APPROVAL_SAID);
         }
-        let warnings = if fixed {
-            warnings_of(store, id, &table.name, listed).await?
+        if appended {
+            notes.push(ORIGIN_SAID);
+        }
+        let warnings = if fixed || appended {
+            warnings_of(store, id, &table.name, appended, listed).await?
         } else {
             Vec::new()
         };
@@ -706,6 +724,11 @@ impl RowsView {
                                 }
                                 _ => shown(c.column_type, held),
                             },
+                            // A new row of an appended table is the
+                            // operator's.
+                            None if appended && c.name == schema_file::fixed_rows::ORIGIN => {
+                                schema_file::fixed_rows::OPERATOR.to_owned()
+                            }
                             None => String::new(),
                         };
                         FieldView {
@@ -814,13 +837,16 @@ impl RowsView {
 
 /// **What one of the nine tables' checks say of its live rows**, each a
 /// sentence naming the row by its key: a value its table's check refuses,
-/// a chained pair no `state_output` row holds, the rows not approved, and
-/// an empty `routes`. The same checks refuse Install state
-/// (`link::state_install`); here they warn, and no save is refused for them.
+/// a chained pair no `state_output` row holds, the rows not approved, an
+/// empty `routes` and a 17th `group` route; and of a table some named
+/// append names (`appended`), the rows whose `origin` is not `operator`.
+/// The same checks refuse Install state (`link::state_install`); here they
+/// warn of rows stored before a rule, and no save is refused for them.
 pub async fn warnings_of(
     store: &Store,
     id: &AgentId,
     table: &str,
+    appended: bool,
     rows: &[StateRow],
 ) -> anyhow::Result<Vec<String>> {
     use schema_file::fixed_rows;
@@ -831,6 +857,28 @@ pub async fn warnings_of(
         if let Err(r) = fixed_rows::judge_values(table, object) {
             said.push(format!("The row whose key is {key}: {r}."));
         }
+    }
+    if appended {
+        let not = objects
+            .iter()
+            .filter(|(_, o)| fixed_rows::judge_origin(o).is_err())
+            .count();
+        if not > 0 {
+            said.push(format!(
+                "{not} of the table's {} live {} an origin other than operator, and Install state refuses until each is saved with operator or removed.",
+                rows.len(),
+                if not == 1 { "rows holds" } else { "rows hold" }
+            ));
+        }
+    }
+    if table == schema_file::fixed::ROUTES
+        && let Some(at) = fixed_rows::group_past_bound(objects.iter().map(|(_, o)| o))
+    {
+        said.push(format!(
+            "The row whose key is {} {}; Install state refuses until the table holds 16 or fewer.",
+            objects[at].0,
+            fixed_rows::GROUP_ROUTES_SAID
+        ));
     }
     if fixed_rows::approves(table) {
         let not = rows.iter().filter(|r| !r.approval_stands()).count();
@@ -943,6 +991,8 @@ async fn closed(
 struct Resolved {
     table: Table,
     place: usize,
+    /// Whether some named append names the table.
+    appended: bool,
 }
 
 /// **The references a row write names, resolved by the store** with no
@@ -987,6 +1037,7 @@ async fn resolved(
     Ok(Resolved {
         table: file.tables[place].clone(),
         place,
+        appended: file.appended(table),
     })
 }
 
@@ -1102,6 +1153,7 @@ pub async fn save(
     let Resolved {
         table: declared,
         place,
+        appended,
     } = match resolved(&store, &id, &form.staged, &table, form.row.as_deref()).await {
         Ok(resolved) => resolved,
         Err(answer) => return answer,
@@ -1134,7 +1186,15 @@ pub async fn save(
         Ok(Some(said)) => return redraw(StatusCode::CONFLICT, kept(said)).await,
         Err(answer) => return answer,
     }
-    let value = match judged(&declared, &form.fields) {
+    let value = match judged(&declared, appended, &form.fields) {
+        Ok(value) => match group_past_bound(&store, &id, &table, &row_id, &value).await {
+            Ok(None) => Ok(value),
+            Ok(Some(refused)) => Err(refused),
+            Err(e) => return fault(e),
+        },
+        Err(r) => Err(r),
+    };
+    let value = match value {
         Ok(value) => value,
         Err(r) => {
             let said = match &r.column {
@@ -1190,6 +1250,41 @@ pub async fn save(
             None => fault(anyhow::anyhow!("a row's save answered {other:?}")),
         },
     }
+}
+
+/// **A `group` route saved past the agent's 16** (Spec 6.4): where `value`
+/// is a `routes` row of kind `group` and the table's other live rows hold
+/// [`GROUP_ROUTES_BOUND`] such rows already, the refusal naming
+/// `caller_kind`. Two saves at once may both pass; Install state counts
+/// again before it sends.
+///
+/// [`GROUP_ROUTES_BOUND`]: schema_file::fixed_rows::GROUP_ROUTES_BOUND
+async fn group_past_bound(
+    store: &Store,
+    id: &AgentId,
+    table: &str,
+    row_id: &str,
+    value: &RowValue,
+) -> anyhow::Result<Option<RowRefused>> {
+    use schema_file::fixed_rows::{GROUP_ROUTES_BOUND, GROUP_ROUTES_SAID, is_group_route};
+    if table != schema_file::fixed::ROUTES {
+        return Ok(None);
+    }
+    let saved: Map<String, Value> = serde_json::from_str(value.spelling())?;
+    if !is_group_route(&saved) {
+        return Ok(None);
+    }
+    let others = store
+        .state_rows(id, table)
+        .await?
+        .iter()
+        .filter(|r| r.row_id != row_id && r.value.is_some())
+        .filter(|r| is_group_route(&object_in(r)))
+        .count();
+    Ok((others >= GROUP_ROUTES_BOUND).then(|| RowRefused {
+        column: Some("caller_kind".to_owned()),
+        why: GROUP_ROUTES_SAID.to_owned(),
+    }))
 }
 
 /// **Remove a row** (`POST`) over the version read: see the module's
@@ -1373,6 +1468,7 @@ pub async fn approve(
     let Resolved {
         table: declared,
         place,
+        ..
     } = match resolved(&store, &id, &staged, &table, Some(&row)).await {
         Ok(resolved) => resolved,
         Err(answer) => return answer,
@@ -1687,6 +1783,7 @@ required = false
     fn the_fields_are_judged_by_the_column_rules() {
         let row = judged(
             &table(),
+            false,
             &typed(&[
                 ("id", " 7 "),
                 ("label", "x"),
@@ -1702,6 +1799,7 @@ required = false
         assert_eq!(row.key(), "7");
         let empty_is_absent = judged(
             &table(),
+            false,
             &typed(&[("id", "1"), ("label", "x"), ("done", "")]),
         );
         assert_eq!(
@@ -1724,7 +1822,7 @@ required = false
                 "other",
             ),
         ] {
-            let r = judged(&table(), &fields).expect_err(column);
+            let r = judged(&table(), false, &fields).expect_err(column);
             assert_eq!(r.column.as_deref(), Some(column), "{r}");
         }
     }

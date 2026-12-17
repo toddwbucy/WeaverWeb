@@ -259,9 +259,13 @@ fn cell_value(column: &Column, cell: &str) -> Result<Value, String> {
 }
 
 /// **A table's rows from a CSV file's text**, in the file's order, or the
-/// first refusal.
-pub fn rows_from_csv(table: &Table, text: &str) -> Result<Vec<RowValue>, CsvRefused> {
-    Ok(lined_rows_from_csv(table, text)?
+/// first refusal; `appended` where some named append names the table.
+pub fn rows_from_csv(
+    table: &Table,
+    appended: bool,
+    text: &str,
+) -> Result<Vec<RowValue>, CsvRefused> {
+    Ok(lined_rows_from_csv(table, appended, text)?
         .into_iter()
         .map(|(_, row)| row)
         .collect())
@@ -271,6 +275,7 @@ pub fn rows_from_csv(table: &Table, text: &str) -> Result<Vec<RowValue>, CsvRefu
 /// starts on**, or the first refusal.
 pub fn lined_rows_from_csv(
     table: &Table,
+    appended: bool,
     text: &str,
 ) -> Result<Vec<(usize, RowValue)>, CsvRefused> {
     if text.len() > CSV_BOUND {
@@ -309,7 +314,9 @@ pub fn lined_rows_from_csv(
             object.insert(column.name.clone(), value);
         }
         let row = judge_object(table, &object)
-            .and_then(|row| super::fixed_rows::judge_saved(&table.name, &object).map(|()| row))
+            .and_then(|row| {
+                super::fixed_rows::judge_saved(&table.name, appended, &object).map(|()| row)
+            })
             .map_err(|r| CsvRefused {
                 line,
                 column: r.column,
@@ -361,7 +368,7 @@ required = false
     }
 
     fn spellings(text: &str) -> Vec<String> {
-        rows_from_csv(&table(), text)
+        rows_from_csv(&table(), false, text)
             .unwrap_or_else(|r| panic!("{r}"))
             .iter()
             .map(|r| r.spelling().to_owned())
@@ -369,7 +376,7 @@ required = false
     }
 
     fn refusal(text: &str) -> (usize, Option<String>, String) {
-        let r = rows_from_csv(&table(), text).expect_err(text);
+        let r = rows_from_csv(&table(), false, text).expect_err(text);
         (r.line, r.column, r.why)
     }
 
@@ -401,6 +408,7 @@ required = false
         );
         let lined = lined_rows_from_csv(
             &table(),
+            false,
             "id,label,done,tags\n1,\"x\r\ny\nz\",,\n2,w,,\r\n3,\"\n\",,\n",
         )
         .unwrap();
@@ -515,6 +523,7 @@ required = false
         .unwrap();
         let r = rows_from_csv(
             &file.tables[0],
+            false,
             "verb,kind\ngo,object\ngo,place\ngo,object\n",
         )
         .expect_err("a pair twice");
@@ -528,11 +537,11 @@ required = false
     fn an_import_of_routes_is_judged_and_carries_no_approval() {
         let routes = crate::schema_file::fixed::shape("routes").unwrap().table();
         let head = "position,caller_kind,caller,loop";
-        let ok = rows_from_csv(&routes, &format!("{head}\n0,uid,1001,main\n"));
+        let ok = rows_from_csv(&routes, false, &format!("{head}\n0,uid,1001,main\n"));
         assert!(ok.is_ok(), "{:?}", ok.err());
         let empty = format!("{head},approved_by\n0,uid,1001,main,\n");
         assert!(
-            rows_from_csv(&routes, &empty).is_ok(),
+            rows_from_csv(&routes, false, &empty).is_ok(),
             "an empty approval cell"
         );
         for (text, column) in [
@@ -543,7 +552,7 @@ required = false
                 "approved_by",
             ),
         ] {
-            let r = rows_from_csv(&routes, &text).expect_err(column);
+            let r = rows_from_csv(&routes, false, &text).expect_err(column);
             assert_eq!((r.line, r.column.as_deref()), (2, Some(column)));
         }
     }
@@ -590,7 +599,7 @@ required = false
     /// the trailing blank line is refused as a record.
     #[test]
     fn trailing_blank_lines_are_no_records() {
-        let rows = rows_from_csv(&table(), "id,label,done,tags\n1,x,,\n\n\r\n\n").unwrap();
+        let rows = rows_from_csv(&table(), false, "id,label,done,tags\n1,x,,\n\n\r\n\n").unwrap();
         assert_eq!(rows.len(), 1);
         let (line, _, _) = refusal("id,label,done,tags\n1,x,,\n\n2,y,,\n");
         assert_eq!(line, 3);

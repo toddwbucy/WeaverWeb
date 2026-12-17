@@ -6037,6 +6037,9 @@ async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
     let mut eighteen = sixteen.clone();
     eighteen.extend(super::admin_service::MOVE_LINES);
     let invoker = Service::new(&eighteen, "unloaded");
+    // A version 8 service: at 9 the lay of a file declaring no `routes`
+    // is refused, and this test's file declares none.
+    invoker.fake.with(|s| s.speaks = 8);
     let con = Running::start(prompt_config(&server, &trace), invoker.clone());
     let (hello, mut reader, mut write) = server.admit_hello(15).await;
     let FromClient::Hello {

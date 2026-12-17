@@ -758,6 +758,8 @@ struct Page {
     import: Option<super::prepare_import::ImportForm>,
     types: [&'static str; 4],
     queries_bound: usize,
+    /// **What the lay and the first load judge of a query** (Spec 7.9).
+    query_forms: &'static str,
     /// **The Move pane** (Spec 7.9): Lay schema and Install state, each
     /// with its first failing reason.
     moving: super::prepare_move::MoveView,
@@ -1369,6 +1371,7 @@ async fn answered(
             import,
             types: ["text", "integer", "boolean", "json"],
             queries_bound: QUERIES_BOUND,
+            query_forms: super::tables_refused::QUERY_FORMS,
             moving,
         }
         .render(),

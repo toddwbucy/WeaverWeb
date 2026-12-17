@@ -1,0 +1,359 @@
+//! **The agent's refusals of a laying, said** (Spec 6.4, 7.9): an install's
+//! `tables_refused` naming `check`, and a lay's `schema_refused` naming
+//! `routes` or a query, in sentences, as WeaverAgent's act S15-B states
+//! them at its act-branch commit `ea274ae24246c49ce5d0175c0b25a30d21edc177`
+//! (`weaver-admin-operator-contract` section 8.16, `weaver-admin-Spec`
+//! section 4, B4 #830 and B8 #829).
+//!
+//! - **An install's refusal by a check** is one flat object,
+//!   `{"kind":"tables_refused","cause":"check","table":"routes","row":2,"check":"spelling","column":"caller_kind"}`:
+//!   `row` the row's place among the table's rows counted from 0 across its
+//!   parts, absent for a check of the table whole, and `column` present for
+//!   `spelling`, `approval`, `pair_word` and `origin` alone. Weaver Web sends
+//!   each table as one entry, so the place is the row's among those sent,
+//!   and the page names it by its key. Each of the 30 checks has its own
+//!   sentence; a name the list does not hold, from a later agent, is said
+//!   with its name in admin's words, never dropped. The checks run at every
+//!   connection version.
+//! - **A lay refused naming `routes`** is version 9's alone: the server
+//!   lays no schema without `routes` at any version, so the page meets it
+//!   only where a lay crossed another way.
+//! - **A lay refused naming `grammar` with `field` `query.<n>`** is admin's
+//!   reading of a query's text, `n` its place in the file from 0: the page
+//!   names the query and the two forms the reading refuses though the
+//!   engine's proof, Weaver Web's at the save and the agent's at its first
+//!   load, admits them.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use crate::link::frames::VerbOutcome;
+
+/// **The agent's checks of a laying**, by the name a refusal carries, each
+/// with what it refuses: the 29 of the floor's `TablesCheck` and admin's
+/// `origin` (`weaver-admin-operator-contract` section 8.16 at
+/// `ea274ae2`, in its order).
+pub const CHECKS: [(&str, &str); 30] = [
+    (
+        "spelling",
+        "a value is missing or not one its column admits",
+    ),
+    ("duplicate_key", "two rows hold one key"),
+    (
+        "approval",
+        "an approval's approved_by or approved_at is not in its one form",
+    ),
+    (
+        "route_own_principal",
+        "a route names the agent's own uid, or a group the agent's uid holds",
+    ),
+    ("route_loop_not_laid", "a route's loop names no laid loop"),
+    (
+        "routes_empty",
+        "routes holds no row, so the gate would admit no one",
+    ),
+    (
+        "group_routes",
+        "routes holds more than 16 group rows, named at the 17th",
+    ),
+    (
+        "scheme_digests",
+        "the verb and name rows name more than one scheme digest",
+    ),
+    ("noun_kinds", "a noun maps to more than one kind"),
+    ("name_kind", "a name row's kind names no noun-kind row"),
+    (
+        "pair_word",
+        "a behaviour row's verb or noun kind is no vocabulary word of its part",
+    ),
+    (
+        "saves_without_state_append",
+        "a row whose saves is set does not list state-append",
+    ),
+    (
+        "action_fits",
+        "a row's action and saves do not fit its action kind, or an append row does not list state-append",
+    ),
+    (
+        "action_resolves",
+        "a row's action names no query, append or tools row of its kind",
+    ),
+    (
+        "script_side_effects",
+        "a script row lists less than its tools row lists",
+    ),
+    (
+        "internal_reach",
+        "a script row naming an internal tool lists an external side effect",
+    ),
+    (
+        "file_receiver",
+        "a row receiving a file is not a script row listing external-read",
+    ),
+    (
+        "save_key_is_table",
+        "a save row's key is a declared table's name",
+    ),
+    (
+        "chains_to",
+        "a row of another kind chains, or a chained pair names no state_output row",
+    ),
+    (
+        "cycle",
+        "the chains_to graph has a cycle through this state_output row",
+    ),
+    (
+        "conditions",
+        "a rule has fewer than two or more than three conditions, or two on one side",
+    ),
+    (
+        "condition_names_no_row",
+        "a condition names no row of its side's table",
+    ),
+    (
+        "supervisory_append",
+        "a rule's named append binds the noun, or received text where the rule receives other than the turn",
+    ),
+    (
+        "gate_input_unsupervised",
+        "a gate_input row with side effects is named by no rule",
+    ),
+    (
+        "tool_reach",
+        "a tools row placed internal lists an external side effect",
+    ),
+    (
+        "tool_translates_internal",
+        "a tools row placed internal translates its returns",
+    ),
+    (
+        "tool_digest",
+        "a tools row's script does not digest to its sha256",
+    ),
+    ("setting_name", "a settings row names no setting"),
+    (
+        "setting_value",
+        "a settings row's value is not a positive integer",
+    ),
+    (
+        "origin",
+        "a row of a table a named append names holds an origin other than operator",
+    ),
+];
+
+/// **An install's `tables_refused` naming `check`, said**, the row named by
+/// its key where `keys` (each table's rows sent, by key, in their places)
+/// holds its place; none for any other answer.
+pub fn install_said(answer: &Value, keys: &BTreeMap<String, Vec<String>>) -> Option<String> {
+    if answer.get("kind").and_then(Value::as_str) != Some("tables_refused")
+        || answer.get("cause").and_then(Value::as_str) != Some("check")
+    {
+        return None;
+    }
+    let text = |member: &str| answer.get(member).and_then(Value::as_str);
+    let table = text("table").unwrap_or("not named");
+    let check = text("check").unwrap_or("not named");
+    let what = CHECKS.iter().find(|(name, _)| *name == check).map_or_else(
+        || format!("a check this server does not know, in admin's words {check}"),
+        |(name, what)| format!("{name}: {what}"),
+    );
+    let row = match answer.get("row").and_then(Value::as_u64) {
+        None => "its rows as a whole fail".to_owned(),
+        Some(place) => {
+            let key = usize::try_from(place)
+                .ok()
+                .and_then(|at| keys.get(table).and_then(|k| k.get(at)));
+            match key {
+                Some(key) => format!(
+                    "the row whose key is {} (row {place}, counted from 0) fails",
+                    key.chars().take(60).collect::<String>()
+                ),
+                None => format!("row {place}, counted from 0, fails"),
+            }
+        }
+    };
+    let column = text("column")
+        .map(|c| format!(" in the column {c}"))
+        .unwrap_or_default();
+    Some(format!(
+        "admin refused the install: in the table {table}, {row} the check {what}{column}. Nothing was installed, and state is as it was."
+    ))
+}
+
+/// **A lay's `schema_refused` naming `routes`, said.**
+pub const ROUTES_REFUSED: &str = "admin refused the schema: it declares no routes, which every schema laid at version 9 declares, so nothing was laid. Save a version that adds routes (template 1's second version does) and lay it.";
+
+/// **A lay's `schema_refused` naming `grammar` with `field` `query.<n>`,
+/// said**, the query named from `queries`, the laid file's query names in
+/// its order; none for any other answer.
+pub fn lay_said(answer: &Value, queries: &[String]) -> Option<String> {
+    if answer.get("kind").and_then(Value::as_str) != Some("schema_refused") {
+        return None;
+    }
+    match answer.get("cause").and_then(Value::as_str) {
+        Some("routes") => Some(ROUTES_REFUSED.to_owned()),
+        Some("grammar") => {
+            let place = answer
+                .get("field")
+                .and_then(Value::as_str)
+                .and_then(|f| f.strip_prefix("query."))
+                .and_then(|n| n.parse::<usize>().ok())?;
+            let named = queries.get(place).map_or_else(
+                || format!("query {place}, counted from 0"),
+                |name| format!("the query {name}"),
+            );
+            Some(format!(
+                "admin refused the schema: {named} reads a table a named append names, and admin's reading of its text finds no origin of that table in its first select list, so nothing was laid. {QUERY_FORMS}"
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// **The two forms admin's reading refuses that the proof admits**, said
+/// beside the queries and with a query's refusal (`weaver-admin-Spec`
+/// section 4 at `ea274ae2`).
+pub const QUERY_FORMS: &str = "Each query is proved at the save as the agent's first load proves it, and the first load is the final judge. The lay reads the query's text first, and refuses two forms the proof admits: a star over a subquery that selects the whole table, and a scalar subquery selecting origin. Name the table's origin column in the outer select list instead.";
+
+/// **A lay's answer, said** as [`lay_said`] says it, else as a seed's.
+pub fn lay_refusal_said(outcome: &VerbOutcome, queries: &[String]) -> String {
+    outcome
+        .answer
+        .as_ref()
+        .and_then(|a| lay_said(a, queries))
+        .unwrap_or_else(|| crate::surfaces::prompt_box::refusal_said(outcome))
+}
+
+/// **An install's answer, said** as [`install_said`] says it, else as a
+/// seed's.
+pub fn install_refusal_said(outcome: &VerbOutcome, keys: &BTreeMap<String, Vec<String>>) -> String {
+    outcome
+        .answer
+        .as_ref()
+        .and_then(|a| install_said(a, keys))
+        .unwrap_or_else(|| crate::surfaces::prepare::seed_refusal_said(outcome))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// **The 30 names are contract 8.16's**, copied in its order at
+    /// WeaverAgent's `ea274ae2`, each once and each with its own sentence.
+    #[test]
+    fn the_checks_are_the_contracts_thirty() {
+        let contract = "spelling duplicate_key approval route_own_principal route_loop_not_laid \
+            routes_empty group_routes scheme_digests noun_kinds name_kind pair_word \
+            saves_without_state_append action_fits action_resolves script_side_effects \
+            internal_reach file_receiver save_key_is_table chains_to cycle conditions \
+            condition_names_no_row supervisory_append gate_input_unsupervised tool_reach \
+            tool_translates_internal tool_digest setting_name setting_value origin";
+        let names: Vec<&str> = CHECKS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, contract.split_whitespace().collect::<Vec<_>>());
+        let said: std::collections::BTreeSet<&str> = CHECKS.iter().map(|(_, w)| *w).collect();
+        assert_eq!(said.len(), CHECKS.len(), "each check its own sentence");
+    }
+
+    fn keys() -> BTreeMap<String, Vec<String>> {
+        BTreeMap::from([(
+            "routes".to_owned(),
+            vec!["0".to_owned(), "1".to_owned(), "2".to_owned()],
+        )])
+    }
+
+    /// **Each check is said with its name, its sentence, the row by its key
+    /// and the column**, and a row past the rows sent by its place.
+    /// Perturbation: say every check alike, or read the row from 1, and an
+    /// assertion fails.
+    #[test]
+    fn a_check_is_said_with_its_row_and_column() {
+        for (name, what) in CHECKS {
+            let said = install_said(
+                &json!({"kind":"tables_refused","cause":"check","table":"routes","row":2,"check":name}),
+                &keys(),
+            )
+            .expect(name);
+            assert!(said.contains(&format!("{name}: {what}")), "{said}");
+            assert!(said.contains("the row whose key is 2 (row 2"), "{said}");
+        }
+        let said = install_said(
+            &json!({"kind":"tables_refused","cause":"check","table":"routes","row":1,"check":"spelling","column":"caller_kind"}),
+            &keys(),
+        )
+        .unwrap();
+        assert!(said.contains("key is 1 (row 1, counted from 0)"), "{said}");
+        assert!(said.contains("in the column caller_kind"), "{said}");
+        let past = install_said(
+            &json!({"kind":"tables_refused","cause":"check","table":"routes","row":7,"check":"group_routes"}),
+            &keys(),
+        )
+        .unwrap();
+        assert!(past.contains("row 7, counted from 0, fails"), "{past}");
+        assert!(!past.contains("in the column"), "{past}");
+        let whole = install_said(
+            &json!({"kind":"tables_refused","cause":"check","table":"routes","check":"routes_empty"}),
+            &keys(),
+        )
+        .unwrap();
+        assert!(whole.contains("its rows as a whole fail"), "{whole}");
+    }
+
+    /// **A check this server does not know is said with its name**, and an
+    /// answer of another cause or kind is not this module's.
+    #[test]
+    fn an_unknown_check_keeps_its_name() {
+        let said = install_said(
+            &json!({"kind":"tables_refused","cause":"check","table":"tools","row":0,"check":"tool_shape"}),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(said.contains("in admin's words tool_shape"), "{said}");
+        assert!(said.contains("row 0, counted from 0"), "{said}");
+        assert_eq!(
+            install_said(&json!({"kind":"tables_refused","cause":"digest"}), &keys()),
+            None
+        );
+        assert_eq!(
+            install_said(&json!({"kind":"prompt_refused","cause":"entries"}), &keys()),
+            None
+        );
+    }
+
+    /// **A lay refused naming `routes`, or a query by its place**, said;
+    /// the query named from 0. Perturbation: read the place from 1, and the
+    /// second query is not the one named.
+    #[test]
+    fn a_lay_refusal_names_routes_or_the_query() {
+        let queries = vec!["entry".to_owned(), "notes".to_owned()];
+        assert_eq!(
+            lay_said(&json!({"kind":"schema_refused","cause":"routes"}), &queries).as_deref(),
+            Some(ROUTES_REFUSED)
+        );
+        let said = lay_said(
+            &json!({"kind":"schema_refused","cause":"grammar","field":"query.1"}),
+            &queries,
+        )
+        .unwrap();
+        assert!(said.contains("the query notes reads"), "{said}");
+        assert!(said.contains(QUERY_FORMS), "{said}");
+        let past = lay_said(
+            &json!({"kind":"schema_refused","cause":"grammar","field":"query.5"}),
+            &queries,
+        )
+        .unwrap();
+        assert!(past.contains("query 5, counted from 0"), "{past}");
+        assert_eq!(
+            lay_said(
+                &json!({"kind":"schema_refused","cause":"grammar"}),
+                &queries
+            ),
+            None
+        );
+        assert_eq!(
+            lay_said(&json!({"kind":"schema_refused","cause":"laid"}), &queries),
+            None
+        );
+    }
+}

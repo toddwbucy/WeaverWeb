@@ -2,8 +2,8 @@
 //! the floor's save-time checks a row can be judged by alone, and the one
 //! check across tables a person is told of before Install state.
 //! WeaverAgent's `state-management-spec-15` states them, sections 1, 3 and
-//! 4, as its B1b wrote them (WeaverAgent's act-branch commit
-//! `86eab8a1321f6af83fd7d253a289fcb20c1d80f0`), and
+//! 4, as its B1b wrote them and act S15-B carries them (WeaverAgent's
+//! act-branch commit `ea274ae24246c49ce5d0175c0b25a30d21edc177`), and
 //! the agent runs the whole set again at the laying and at load, so these
 //! are the page's early word and never the last one. What a row is judged
 //! against beyond itself (another table's rows, a named action resolving,
@@ -12,7 +12,10 @@
 //! - `routes`: `position` 0 or more; `caller_kind` `uid` or `group`;
 //!   `caller` 0 to 4294967295, which every uid and gid lies within; `loop`
 //!   a loop's name, `[a-z0-9-]{1,64}`, judged for its form alone until the
-//!   operator contract's version 10 lays loops by name.
+//!   operator contract's version 10 lays loops by name. **At most 16
+//!   `group` rows** ([`GROUP_ROUTES_BOUND`]), counted across the table: a
+//!   save or an import that would make a 17th is refused, and Install
+//!   state refuses naming the 17th in the order it sends them.
 //! - `gate_input`, `state_output` and `model_output`: `receives` one of
 //!   five, `window` set where it receives `sentences` and only there, the
 //!   action's checks below, a `file` receiver a `script` listing
@@ -30,6 +33,9 @@
 //!   the row's `script`, `side_effects`, `placement` `internal` or
 //!   `external`, `timeout_ms` 1 or more, an internal tool reaching nothing
 //!   outside and not translating its returns.
+//! - **A table some named append names** (one of the operator's own,
+//!   never one of the nine): `origin` exactly `operator`
+//!   ([`judge_origin`]), written by the save and never by the install.
 //! - `vocabulary`: `part` one of three, a noun kind's `forms` a list of
 //!   text. `settings`: one of the six names, its value 1 or more.
 //! - **An approval** (`routes`, `supervisory` and `tools`): `approved_by`
@@ -192,9 +198,14 @@ pub fn judge_values(table: &str, row: &Map<String, Value>) -> Result<(), RowRefu
     Ok(())
 }
 
-/// **A row a person saves or imports**: [`judge_values`], and no value in
-/// an approval's column, since approval is given by Approve alone.
-pub fn judge_saved(table: &str, row: &Map<String, Value>) -> Result<(), RowRefused> {
+/// **A row a person saves or imports**: [`judge_values`], no value in an
+/// approval's column, since approval is given by Approve alone, and, in a
+/// table some named append names (`appended`), [`judge_origin`].
+pub fn judge_saved(
+    table: &str,
+    appended: bool,
+    row: &Map<String, Value>,
+) -> Result<(), RowRefused> {
     for column in [APPROVED_BY, APPROVED_AT] {
         if is_approval_column(table, column) && row.get(column).is_some_and(|v| !v.is_null()) {
             return Err(refused(
@@ -203,7 +214,63 @@ pub fn judge_saved(table: &str, row: &Map<String, Value>) -> Result<(), RowRefus
             ));
         }
     }
+    if appended {
+        judge_origin(row)?;
+    }
     judge_values(table, row)
+}
+
+/// The column of a row's origin, in a table some named append names.
+pub const ORIGIN: &str = "origin";
+
+/// **The origin of every row Install state lays**: `operator`.
+pub const OPERATOR: &str = "operator";
+
+/// **A row of a table some named append names holds `origin` exactly
+/// `operator`** (WeaverAgent's `weaver-admin-Spec` section 4 and
+/// `weaver-admin-operator-contract` section 8.16 at its act-branch commit
+/// `ea274ae24246c49ce5d0175c0b25a30d21edc177`, `state-management-spec-15`
+/// VB-APPEND): the agent refuses one whose `origin` is empty or anything
+/// else, check `origin`, and never writes the value in. Weaver Web writes
+/// it at the save, on the Planner's answer of 2026-12-17, never at the
+/// install, so the row an install sends is the row stored.
+pub fn judge_origin(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    if row.get(ORIGIN).and_then(Value::as_str) == Some(OPERATOR) {
+        Ok(())
+    } else {
+        Err(refused(
+            ORIGIN,
+            "holds operator: a row Install state lays is the operator's, and the agent refuses any other origin",
+        ))
+    }
+}
+
+/// **The most `group` routes an agent declares**, 16, the floor's
+/// `GROUP_ROUTES_BOUND` (WeaverAgent #829, on the operator's ruling of
+/// 2026-12-17), against which the agent counts `routes`' `group` rows in
+/// the order they are sent and refuses the seventeenth, check
+/// `group_routes`. `uid` rows are not counted.
+pub const GROUP_ROUTES_BOUND: usize = 16;
+
+/// The sentence of a route past [`GROUP_ROUTES_BOUND`].
+pub const GROUP_ROUTES_SAID: &str =
+    "is a 17th group route: an agent declares at most 16, and uid routes are not counted";
+
+/// **Whether a `routes` row is a `group` route.**
+pub fn is_group_route(row: &Map<String, Value>) -> bool {
+    row.get("caller_kind").and_then(Value::as_str) == Some("group")
+}
+
+/// **The first of `rows`, in their order, past [`GROUP_ROUTES_BOUND`]
+/// `group` routes**: its place among them, or none.
+pub fn group_past_bound<'r>(
+    rows: impl IntoIterator<Item = &'r Map<String, Value>>,
+) -> Option<usize> {
+    rows.into_iter()
+        .enumerate()
+        .filter(|(_, row)| is_group_route(row))
+        .nth(GROUP_ROUTES_BOUND)
+        .map(|(at, _)| at)
 }
 
 fn routes(row: &Map<String, Value>) -> Result<(), RowRefused> {

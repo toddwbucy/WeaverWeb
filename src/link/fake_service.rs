@@ -69,7 +69,17 @@
 //!   bytes within its wait, keeping them, judging the digest as the root
 //!   program does: exit 0 `tables_installed` naming the digest, the length
 //!   and the save point published, or exit 1 `tables_refused` naming
-//!   `digest` (WeaverAgent #809, merged, main `f459becb`).
+//!   `digest` (WeaverAgent #809, merged, main `f459becb`);
+//! - mirror two of the laying's refusals as WeaverAgent's act S15-B states
+//!   them at its act-branch commit `ea274ae2` (section 8.16, B4 #830 and B8
+//!   #829): a `lay_schema` asked on a connection of version 9 of a file
+//!   declaring no `routes` exits 1 `schema_refused` naming `routes`, as the
+//!   line's `"routes":"required"` asks; and against the schema laid, at
+//!   every version, a `seed_state` or `install_state` whose appended
+//!   table's row holds an `origin` other than `operator`, or whose `routes`
+//!   holds a 17th `group` row, exits 1 `tables_refused` naming `check`, the
+//!   table, the row and the check (`origin` with its column). Every other
+//!   check, and a lay's `query.<n>`, is a script's.
 //!
 //! **It serves one agent**: the name its first opening names, judged by the
 //! rule; an opening naming another is refused `name_refused`. Its runs, its
@@ -169,6 +179,9 @@ pub(crate) enum Act {
         sha256: String,
         version: u64,
         origin: String,
+        /// The frame's line asks for `routes`: the ask came on a connection
+        /// of version 9 (section 8.16).
+        routes_required: bool,
     },
     /// Gate-con's key and request made, as `gate-request` makes them: what
     /// an unscripted `gate-request` answers.
@@ -365,6 +378,52 @@ pub(crate) struct State {
     /// The bytes of every `install_tables` whose bytes all arrived, in
     /// order (section 8.18).
     pub(crate) tables: Vec<Vec<u8>>,
+}
+
+/// **Two of the root program's checks of a laying, mirrored** (section
+/// 8.16 at WeaverAgent's `ea274ae2`): against the schema laid, each entry
+/// keyed by a table's name read as its rows; a row of a table some named
+/// append names whose `origin` is not `operator` refuses check `origin`
+/// naming its column, the tables in the file's order, and then a 17th
+/// `group` row of `routes` refuses check `group_routes`. Every other check
+/// is a script's. The fake sends no parts, so a row's place is its index.
+/// At every connection version, as the root program judges them.
+fn laying_refused(s: &State, frame: &crate::state_value::SeedFrame) -> Option<serde_json::Value> {
+    use crate::schema_file::fixed_rows;
+    let (bytes, ..) = s.schema.as_ref()?;
+    let file = crate::schema_file::parse(bytes).ok()?;
+    let rows = |table: &str| -> Vec<serde_json::Map<String, serde_json::Value>> {
+        frame
+            .entries
+            .iter()
+            .find(|(key, _)| key == table)
+            .and_then(|(_, value)| serde_json::from_str(value.spelling()).ok())
+            .unwrap_or_default()
+    };
+    let refusal = |table: &str, row: usize, check: &str, column: Option<&str>| {
+        let mut object = serde_json::json!({
+            "kind": "tables_refused",
+            "cause": "check",
+            "table": table,
+            "row": row,
+            "check": check,
+        });
+        if let Some(column) = column {
+            object["column"] = column.into();
+        }
+        object
+    };
+    for table in file.tables.iter().filter(|t| file.appended(&t.name)) {
+        if let Some(row) = rows(&table.name)
+            .iter()
+            .position(|row| fixed_rows::judge_origin(row).is_err())
+        {
+            return Some(refusal(&table.name, row, "origin", Some("origin")));
+        }
+    }
+    let routes = rows(crate::schema_file::fixed::ROUTES);
+    fixed_rows::group_past_bound(&routes)
+        .map(|row| refusal(crate::schema_file::fixed::ROUTES, row, "group_routes", None))
 }
 
 /// The artifact the fake's default `model_checked` names.
@@ -1233,6 +1292,7 @@ async fn control(
                         sha256,
                         version: schema_version,
                         origin,
+                        routes_required: version >= admin_service::HOLD_VERSION,
                     };
                     run(
                         &state,
@@ -1867,16 +1927,18 @@ async fn run(
                 // save point published for it, and names each entry.
                 let digest = admin_service::sha256_hex(&bytes);
                 let frame = admin_service::check_seed(&bytes);
-                let (exit_code, answer) = match frame {
+                let laying = frame.as_ref().ok().and_then(|f| laying_refused(&s, f));
+                let (exit_code, answer) = match (frame, laying) {
                     _ if digest != sha256 => (
                         1,
                         serde_json::json!({"kind": "prompt_refused", "cause": "digest"}),
                     ),
-                    Err(_) => (
+                    (Err(_), _) => (
                         1,
                         serde_json::json!({"kind": "prompt_refused", "cause": "entries"}),
                     ),
-                    Ok(frame) => {
+                    (Ok(_), Some(refused)) => (1, refused),
+                    (Ok(frame), None) => {
                         let save_point =
                             format!("{:04}-seed.save-point", s.prompts.len() + s.seeds.len());
                         let prompt = frame.prompt.into_bytes();
@@ -1919,20 +1981,29 @@ async fn run(
                 sha256,
                 version: schema_version,
                 origin,
+                routes_required,
             } => {
                 // **The root program's lay** (section 8.16): the digest,
-                // then the grammar; nothing laid lays it, the same laid
-                // again answers `again`, and any other refuses `laid`.
+                // then the grammar, then, where the frame asks for them on
+                // a connection of version 9, `routes`; nothing laid lays
+                // it, the same laid again answers `again`, and any other
+                // refuses `laid`.
                 let digest = admin_service::sha256_hex(&bytes);
+                let parsed = crate::schema_file::parse(&bytes);
                 let (exit_code, answer) = if digest != sha256 {
                     (
                         1,
                         serde_json::json!({"kind": "schema_refused", "cause": "digest"}),
                     )
-                } else if crate::schema_file::parse(&bytes).is_err() {
+                } else if parsed.is_err() {
                     (
                         1,
                         serde_json::json!({"kind": "schema_refused", "cause": "grammar"}),
+                    )
+                } else if routes_required && !parsed.as_ref().is_ok_and(|f| f.declares_routes()) {
+                    (
+                        1,
+                        serde_json::json!({"kind": "schema_refused", "cause": "routes"}),
                     )
                 } else {
                     let this = (

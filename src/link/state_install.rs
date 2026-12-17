@@ -273,7 +273,8 @@ impl StateInstall {
                 // **The agent's two checks a row stored before them can
                 // fail** (Spec 6.4): `origin` `operator` in a table an
                 // append names, and at most 16 `group` routes in the order
-                // sent, which is the agent's order.
+                // sent, which is the agent's order, counted in `routes`
+                // alone: another table's `caller_kind` is its own column.
                 if appended || table.name == fixed::ROUTES {
                     let object: serde_json::Map<String, serde_json::Value> =
                         serde_json::from_str(judged.spelling())
@@ -281,7 +282,7 @@ impl StateInstall {
                     if appended {
                         fixed_rows::judge_origin(&object).map_err(|r| refused(r.to_string()))?;
                     }
-                    if fixed_rows::is_group_route(&object) {
+                    if table.name == fixed::ROUTES && fixed_rows::is_group_route(&object) {
                         groups += 1;
                         if groups > fixed_rows::GROUP_ROUTES_BOUND {
                             return Err(refused(format!(

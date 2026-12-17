@@ -1999,7 +1999,7 @@ async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
     let said = decoded(&said);
     assert!(
         said.contains(
-            "admin refused the install: in the table routes, the row whose key is 10 (row 2, counted from 0) fails the check spelling: a value is missing or not one its column admits in the column caller_kind."
+            "admin refused the install: in the table routes, the row whose key is 10 (row 2, counted from 0) fails the check spelling, at the column caller_kind: a value is missing or not one its column admits."
         ),
         "{said}"
     );

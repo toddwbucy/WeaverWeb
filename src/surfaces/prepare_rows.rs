@@ -618,11 +618,14 @@ impl RowsView {
         let approves = fixed && schema_file::fixed_rows::approves(&table.name);
         // **Whether some named append names the table**, read from the
         // version drawn, whose rows hold `origin` `operator` (Spec 6.4).
-        let appended = match store.schema_version(staged).await? {
-            Some(version) => schema_file::parse_saved(version.text.as_bytes())
-                .is_ok_and(|file| file.appended(&table.name)),
-            None => false,
-        };
+        let appended = appended_in(
+            store
+                .schema_version(staged)
+                .await?
+                .as_ref()
+                .map(|v| v.text.as_bytes()),
+            &table.name,
+        );
         let lines = listed
             .iter()
             .take(ROWS_SHOWN)
@@ -1252,11 +1255,19 @@ pub async fn save(
     }
 }
 
+/// **Whether some named append of the version `text` names `table`**
+/// (Spec 6.4): false where no version is drawn or its file does not parse
+/// by the rules of its day, so no origin is prefilled, noted or warned of.
+fn appended_in(text: Option<&[u8]>, table: &str) -> bool {
+    text.is_some_and(|t| schema_file::parse_saved(t).is_ok_and(|file| file.appended(table)))
+}
+
 /// **A `group` route saved past the agent's 16** (Spec 6.4): where `value`
 /// is a `routes` row of kind `group` and the table's other live rows hold
 /// [`GROUP_ROUTES_BOUND`] such rows already, the refusal naming
-/// `caller_kind`. Two saves at once may both pass; Install state counts
-/// again before it sends.
+/// `caller_kind`. The count is advisory: it is read outside the agent's
+/// state lock, so two saves at once may both pass, and Install state, which
+/// counts again before it sends, is the gate.
 ///
 /// [`GROUP_ROUTES_BOUND`]: schema_file::fixed_rows::GROUP_ROUTES_BOUND
 async fn group_past_bound(
@@ -1683,6 +1694,19 @@ pub async fn clear(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A table is appended only where the version drawn parses and an
+    /// append names it**: no version, a file that does not parse, and a
+    /// table no append names all read false. Perturbation: read a file
+    /// that does not parse as appended, and the second assertion fails.
+    #[test]
+    fn appended_only_where_the_version_parses_and_names_it() {
+        let text = crate::link::service_transcript_tests::appended();
+        assert!(appended_in(Some(text.as_bytes()), "note"));
+        assert!(!appended_in(Some(b"[[table]\nname = "), "note"));
+        assert!(!appended_in(None, "note"));
+        assert!(!appended_in(Some(text.as_bytes()), "routes"));
+    }
 
     fn table() -> Table {
         let file = schema_file::parse(

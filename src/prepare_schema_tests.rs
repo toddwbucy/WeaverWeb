@@ -136,6 +136,9 @@ async fn the_page_carries_the_library_the_panes_and_the_strip() {
     );
     assert!(library.contains("Load this version"), "{page}");
     assert!(page.contains(CLONE_LATER), "{page}");
+    // Template 1 declares no named append, so the note of the two query
+    // forms admin's reading refuses is not drawn (Spec 7.9).
+    assert!(!page.contains("id=\"query-forms\""), "{page}");
     // The parts: the table, the query, the election.
     assert!(
         page.contains("<span class=\"mono\">entries</span>"),

@@ -152,33 +152,47 @@ pub fn install_said(answer: &Value, keys: &BTreeMap<String, Vec<String>>) -> Opt
         return None;
     }
     let text = |member: &str| answer.get(member).and_then(Value::as_str);
-    let table = text("table").unwrap_or("not named");
-    let check = text("check").unwrap_or("not named");
+    let table = text("table");
+    let check = text("check").unwrap_or("");
+    let column = text("column")
+        .map(|c| format!(", at the column {}", cut(c)))
+        .unwrap_or_default();
     let what = CHECKS.iter().find(|(name, _)| *name == check).map_or_else(
-        || format!("a check this server does not know, in admin's words {check}"),
-        |(name, what)| format!("{name}: {what}"),
+        || {
+            format!(
+                "a check this server does not know, which admin names {}{column}",
+                cut(check)
+            )
+        },
+        |(name, what)| format!("the check {name}{column}: {what}"),
     );
     let row = match answer.get("row").and_then(Value::as_u64) {
         None => "its rows as a whole fail".to_owned(),
         Some(place) => {
             let key = usize::try_from(place)
                 .ok()
-                .and_then(|at| keys.get(table).and_then(|k| k.get(at)));
+                .and_then(|at| table.and_then(|t| keys.get(t)).and_then(|k| k.get(at)));
             match key {
                 Some(key) => format!(
                     "the row whose key is {} (row {place}, counted from 0) fails",
-                    key.chars().take(60).collect::<String>()
+                    cut(key)
                 ),
                 None => format!("row {place}, counted from 0, fails"),
             }
         }
     };
-    let column = text("column")
-        .map(|c| format!(" in the column {c}"))
-        .unwrap_or_default();
+    let table = table.map_or_else(
+        || "a table admin does not name".to_owned(),
+        |t| format!("the table {}", cut(t)),
+    );
     Some(format!(
-        "admin refused the install: in the table {table}, {row} the check {what}{column}. Nothing was installed, and state is as it was."
+        "admin refused the install: in {table}, {row} {what}. Nothing was installed, and state is as it was."
     ))
+}
+
+/// A name from an answer, cut at 60 characters as a key is.
+fn cut(name: &str) -> String {
+    name.chars().take(60).collect()
 }
 
 /// **A lay's `schema_refused` naming `routes`, said.**
@@ -284,14 +298,17 @@ mod tests {
         )
         .unwrap();
         assert!(said.contains("key is 1 (row 1, counted from 0)"), "{said}");
-        assert!(said.contains("in the column caller_kind"), "{said}");
+        assert!(
+            said.contains("fails the check spelling, at the column caller_kind: a value"),
+            "{said}"
+        );
         let past = install_said(
             &json!({"kind":"tables_refused","cause":"check","table":"routes","row":7,"check":"group_routes"}),
             &keys(),
         )
         .unwrap();
         assert!(past.contains("row 7, counted from 0, fails"), "{past}");
-        assert!(!past.contains("in the column"), "{past}");
+        assert!(!past.contains("at the column"), "{past}");
         let whole = install_said(
             &json!({"kind":"tables_refused","cause":"check","table":"routes","check":"routes_empty"}),
             &keys(),
@@ -309,8 +326,41 @@ mod tests {
             &BTreeMap::new(),
         )
         .unwrap();
-        assert!(said.contains("in admin's words tool_shape"), "{said}");
+        assert!(
+            said.contains("fails a check this server does not know, which admin names tool_shape."),
+            "{said}"
+        );
         assert!(said.contains("row 0, counted from 0"), "{said}");
+        // **No table named**: the row by its place alone, and a long name
+        // cut at 60 characters as a key is.
+        let long = "x".repeat(80);
+        let said = install_said(
+            &json!({"kind":"tables_refused","cause":"check","row":1,"check":long,"column":long}),
+            &keys(),
+        )
+        .unwrap();
+        assert!(
+            said.contains("in a table admin does not name, row 1, counted from 0, fails"),
+            "{said}"
+        );
+        assert!(!said.contains(&"x".repeat(61)), "{said}");
+        assert!(
+            said.contains(&format!(
+                "names {}, at the column {}.",
+                "x".repeat(60),
+                "x".repeat(60)
+            )),
+            "{said}"
+        );
+        let said = install_said(
+            &json!({"kind":"tables_refused","cause":"check","table":long,"row":0,"check":"spelling"}),
+            &keys(),
+        )
+        .unwrap();
+        assert!(
+            said.contains(&format!("in the table {}, row 0", "x".repeat(60))),
+            "{said}"
+        );
         assert_eq!(
             install_said(&json!({"kind":"tables_refused","cause":"digest"}), &keys()),
             None
@@ -344,13 +394,21 @@ mod tests {
         )
         .unwrap();
         assert!(past.contains("query 5, counted from 0"), "{past}");
-        assert_eq!(
-            lay_said(
-                &json!({"kind":"schema_refused","cause":"grammar"}),
-                &queries
-            ),
-            None
-        );
+        for field in [
+            None,
+            Some("append.0.table"),
+            Some("query.x"),
+            Some("queries.1"),
+        ] {
+            assert_eq!(
+                lay_said(
+                    &json!({"kind":"schema_refused","cause":"grammar","field":field}),
+                    &queries
+                ),
+                None,
+                "{field:?}: said as a seed's refusal is"
+            );
+        }
         assert_eq!(
             lay_said(&json!({"kind":"schema_refused","cause":"laid"}), &queries),
             None

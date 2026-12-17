@@ -516,7 +516,9 @@ pub async fn import(
 
 /// **The line of the first `group` route an import of `routes` would
 /// make past the agent's 16**: the table's live `group` rows whose keys
-/// the file does not name, then the file's rows at `lines`, in order.
+/// the file does not name, then the file's rows at `lines`, in order. The
+/// count is advisory, read outside the agent's state lock as a save's is;
+/// Install state, which counts again before it sends, is the gate.
 async fn group_past_bound(
     store: &Store,
     id: &AgentId,

@@ -25,7 +25,7 @@
 //! sizes alone.
 
 use crate::link::admin_service::{self, PromptUnfit};
-use crate::schema_file::{ENTRY_BOUND, SchemaFile, row::judge_row};
+use crate::schema_file::{ENTRY_BOUND, SchemaFile, fixed, fixed_rows, row::judge_row};
 use crate::state_value::{ENTRIES_MOST, SEED_FRAME_BOUND, seed_frame_bytes, written};
 use crate::store::state::{Draft, Entry};
 use crate::store::state_row::StateRow;
@@ -126,6 +126,9 @@ pub struct InstallEntry {
     pub entry: Option<(String, i64, i64)>,
     /// The count of rows, for a table.
     pub table_rows: Option<i32>,
+    /// For a table, each row sent, in its place: its identity and version
+    /// (migration 0078's `state_install_row`).
+    pub rows: Vec<(String, i64)>,
     pub sha256: String,
     pub bytes: i32,
 }
@@ -156,6 +159,13 @@ pub enum InstallUnfit {
         key: String,
         why: String,
     },
+    /// A row of `routes`, `supervisory` or `tools` whose approval does not
+    /// stand: the table and the row's key as stored.
+    NotApproved { table: String, key: String },
+    /// The schema laid declares `routes` and it holds no row.
+    RoutesEmpty,
+    /// A behaviour row chains to a pair no `state_output` row holds.
+    Unchained(crate::schema_file::fixed_rows::Unchained),
     /// A table's entry passes 61,440 bytes: the table and its length.
     TablePastBound(String, usize),
     /// More entries than an install carries.
@@ -216,11 +226,18 @@ impl StateInstall {
         }
         // **Each table's rows judged against the version laid**, in the
         // order of their keys, then spelled as one list.
+        // One of the nine tables' rows are judged too by its checks, and
+        // its approval where it carries one (`schema_file::fixed_rows`).
         let mut tables: Vec<(String, String, i32)> = Vec::with_capacity(laid.tables.len());
+        let mut sent: Vec<Vec<(String, i64)>> = Vec::with_capacity(laid.tables.len());
+        let mut objects = std::collections::BTreeMap::new();
         for table in &laid.tables {
             let live: &[StateRow] = rows.get(&table.name).map(Vec::as_slice).unwrap_or(&[]);
+            let fixed = fixed::shape(&table.name).is_some();
             let mut keys = std::collections::BTreeSet::new();
             let mut spellings: Vec<String> = Vec::with_capacity(live.len());
+            let mut placed: Vec<(String, i64)> = Vec::with_capacity(live.len());
+            let mut read: Vec<(String, serde_json::Map<String, serde_json::Value>)> = Vec::new();
             for row in live {
                 let refused = |why: String| InstallUnfit::Row {
                     table: table.name.clone(),
@@ -234,8 +251,30 @@ impl StateInstall {
                 if !keys.insert(judged.key().to_owned()) {
                     return Err(refused("another row holds its key".into()));
                 }
+                if fixed {
+                    let object: serde_json::Map<String, serde_json::Value> =
+                        serde_json::from_str(judged.spelling())
+                            .map_err(|e| refused(e.to_string()))?;
+                    fixed_rows::judge_values(&table.name, &object)
+                        .map_err(|r| refused(r.to_string()))?;
+                    if fixed_rows::approves(&table.name) && !row.approval_stands() {
+                        return Err(InstallUnfit::NotApproved {
+                            table: table.name.clone(),
+                            key: row.key.clone(),
+                        });
+                    }
+                    read.push((row.key.clone(), object));
+                }
                 spellings.push(judged.spelling().to_owned());
+                placed.push((row.row_id.clone(), row.version));
             }
+            if fixed {
+                if table.name == fixed::ROUTES && placed.is_empty() {
+                    return Err(InstallUnfit::RoutesEmpty);
+                }
+                objects.insert(table.name.clone(), read);
+            }
+            sent.push(placed);
             let list = format!("[{}]", spellings.join(","));
             if list.len() > ENTRY_BOUND {
                 return Err(InstallUnfit::TablePastBound(table.name.clone(), list.len()));
@@ -245,6 +284,9 @@ impl StateInstall {
             let n = i32::try_from(spellings.len())
                 .map_err(|_| InstallUnfit::Frame("a table's count of rows".into()))?;
             tables.push((table.name.clone(), list.spelling().to_owned(), n));
+        }
+        if let Some(u) = fixed_rows::unchained(&objects).into_iter().next() {
+            return Err(InstallUnfit::Unchained(u));
         }
         let bytes = seed_frame_bytes(
             prompt,
@@ -272,17 +314,23 @@ impl StateInstall {
             }
             let length = i32::try_from(spelling.len())
                 .map_err(|_| InstallUnfit::Frame("a value's length".into()))?;
-            let (entry, table_rows) = match heads.get(i) {
+            let (entry, table_rows, rows) = match heads.get(i) {
                 Some((entry, draft)) => (
                     Some((entry.entry_id.clone(), entry.version, draft.version)),
                     None,
+                    Vec::new(),
                 ),
-                None => (None, Some(tables[i - heads.len()].2)),
+                None => (
+                    None,
+                    Some(tables[i - heads.len()].2),
+                    sent[i - heads.len()].clone(),
+                ),
             };
             entries.push(InstallEntry {
                 key: key.to_owned(),
                 entry,
                 table_rows,
+                rows,
                 sha256: value.sha256(),
                 bytes: length,
             });
@@ -343,3 +391,6 @@ impl std::fmt::Debug for StateInstall {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

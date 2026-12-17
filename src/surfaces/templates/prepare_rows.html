@@ -19,6 +19,16 @@
   {%- if r.details && !r.on_staged %}
   <p class="note read" id="rows-count">{{ r.count_said }}</p>
   {%- endif %}
+  {%- for n in r.notes %}
+  <p class="note" id="rows-note-{{ loop.index }}">{{ n }}</p>
+  {%- endfor %}
+  {%- if !r.warnings.is_empty() %}
+  <ul class="note warn" id="rows-warnings">
+    {%- for w in r.warnings %}
+    <li>{{ w }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
   {%- if !r.details %}
   <p class="note read" id="rows-count">{{ r.count_said }}</p>
   {%- if !r.lines.is_empty() %}
@@ -29,6 +39,7 @@
   <table class="schema-rows" id="rows-list">
     <thead><tr>
       {%- for h in r.heads %}<th scope="col"><span class="mono">{{ h.name }}</span> {{ h.column_type }}{% if h.key %}, the key{% endif %}</th>{% endfor -%}
+      {%- if r.approves %}<th scope="col">Approved</th>{% endif -%}
     </tr></thead>
     <tbody>
     {%- for line in r.lines %}
@@ -36,6 +47,7 @@
       {%- for c in line.cells %}
       {%- if loop.first %}<td class="mono"><a href="{{ line.href }}"{% if line.selected %} aria-current="true"{% endif %}>{{ c }}</a></td>{% else %}<td class="mono">{{ c }}</td>{% endif %}
       {%- endfor -%}
+      {%- if let Some(a) = line.approved %}<td>{% if a %}approved{% else %}not approved{% endif %}</td>{% endif -%}
     </tr>
     {%- endfor %}
     </tbody>
@@ -76,6 +88,17 @@
       {%- endif %}
       <button type="submit" class="verb">Remove the row</button>
     </form>
+    {%- if let Some(a) = r.approve %}
+    <form method="post" action="{{ a.action }}" id="row-approve">
+      <input type="hidden" name="staged" value="{{ r.staged }}">
+      <input type="hidden" name="read" value="{{ a.read }}">
+      {%- if r.details %}
+      <input type="hidden" name="back" value="loop">
+      {%- endif %}
+      <p class="note read">{{ a.said }}</p>
+      <button type="submit" class="verb">Approve the row</button>
+    </form>
+    {%- endif %}
     <a href="{{ r.new_href }}" class="btn">New row</a>
     {%- endif %}
     <p class="note read">{{ r.save_said }}</p>

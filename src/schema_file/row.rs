@@ -100,7 +100,12 @@ pub fn judge_object(table: &Table, object: &Map<String, Value>) -> Result<RowVal
         let name = column.name.as_str();
         let value = match object.get(name) {
             None | Some(Value::Null) => {
-                if column.required || table.key.holds(name) {
+                // An approval's two columns are left absent by a save and
+                // written by Approve alone (`fixed_rows`); Install state
+                // sends no row without them.
+                let waits = super::fixed_rows::is_approval_column(&table.name, name)
+                    && super::fixed::shape(&table.name).is_some();
+                if (column.required && !waits) || table.key.holds(name) {
                     return Err(refused(Some(name), "is required and holds no value"));
                 }
                 continue;

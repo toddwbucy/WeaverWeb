@@ -41,6 +41,8 @@ pub const NO_SUCH_TABLE: &str = "the version holds no table of this name";
 
 /// The action a person's row edit is audited under (target the row).
 pub const SAVE: &str = "state row save";
+/// The audit's action for an approval of a row.
+pub const APPROVE: &str = "state row approve";
 /// The action a row's removal is audited under (target the row).
 pub const REMOVE: &str = "state row remove";
 /// The action a CSV import is audited under (target the import).
@@ -75,6 +77,9 @@ pub enum RowSource {
     Typed,
     /// A CSV import's row.
     Import,
+    /// An approval given by Approve (migration 0078): the row's values with
+    /// `approved_by` and `approved_at` written.
+    Approve,
 }
 
 impl RowSource {
@@ -82,6 +87,7 @@ impl RowSource {
         match self {
             RowSource::Typed => "typed",
             RowSource::Import => "import",
+            RowSource::Approve => "approve",
         }
     }
 
@@ -89,6 +95,7 @@ impl RowSource {
         Ok(match word {
             "typed" => RowSource::Typed,
             "import" => RowSource::Import,
+            "approve" => RowSource::Approve,
             other => anyhow::bail!("a row's source is not known: {other}"),
         })
     }
@@ -112,6 +119,29 @@ pub struct StateRow {
     pub import_id: Option<String>,
     pub person_id: String,
     pub saved_at: DateTime<Utc>,
+}
+
+impl StateRow {
+    /// **Whether the row's approval stands** (Spec 6.4, migration 0078):
+    /// its head is live and was written by Approve, and its values carry
+    /// `approved_by`, the approving person's identity, and `approved_at`,
+    /// each in its form. A row typed or imported reads as not approved.
+    pub fn approval_stands(&self) -> bool {
+        use crate::schema_file::fixed_rows::{
+            APPROVED_AT, APPROVED_BY, approved_at_admitted, approved_by_admitted,
+        };
+        if self.source != RowSource::Approve {
+            return false;
+        }
+        let Some(object) = self.value.as_deref().and_then(|v| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(v).ok()
+        }) else {
+            return false;
+        };
+        let text = |c: &str| object.get(c).and_then(serde_json::Value::as_str);
+        text(APPROVED_BY).is_some_and(|by| by == self.person_id && approved_by_admitted(by))
+            && text(APPROVED_AT).is_some_and(approved_at_admitted)
+    }
 }
 
 /// **What a row write did.**
@@ -539,6 +569,79 @@ impl Store {
         }
         inserted?;
         commit_with_outcome(tx, SAVE, self, first).await?;
+        Ok(RowWrote::Done(version))
+    }
+
+    /// **A person approves a row**, over the version `read`, after its
+    /// first record ([`APPROVE`], target the row): `row` is the head's
+    /// values with the approval written, saved as the next version with the
+    /// source `approve`. The person's session, their `seed` grant and their
+    /// `operator` role on the agent are read again inside the write, and a
+    /// head moved since `read` answers stale.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn approve_state_row(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        judged_by: &str,
+        table: &str,
+        row_id: &str,
+        read: i64,
+        row: &RowValue,
+        first: &str,
+    ) -> anyhow::Result<RowWrote> {
+        let mut tx = shared_hold(self).await?;
+        let operator: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM role_grant g JOIN person p ON p.person_id = g.person_id \
+             WHERE g.person_id = $1 AND g.agent_id = $2 AND g.role = 'operator' \
+             AND g.revoked_at IS NULL AND p.enabled)",
+        )
+        .bind(person)
+        .bind(agent.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        if !operator || !authority_stands(&mut tx, session_id, person, agent).await? {
+            tx.rollback().await?;
+            return Ok(RowWrote::AuthorityGone);
+        }
+        lock_state(&mut tx, agent).await?;
+        if let Err(why) = staging_stands(&mut tx, agent, judged_by, table).await? {
+            tx.rollback().await?;
+            return Ok(why);
+        }
+        let version = match head_in(&mut tx, agent, table, row_id).await? {
+            Some((head, false)) if head.version == read => head.version + 1,
+            Some((head, _)) => {
+                tx.rollback().await?;
+                return Ok(RowWrote::Stale(head.version));
+            }
+            None => {
+                tx.rollback().await?;
+                return Ok(RowWrote::Unknown);
+            }
+        };
+        let inserted = insert_row(
+            &mut tx,
+            row_id,
+            version,
+            agent,
+            table,
+            row.key(),
+            Some(row),
+            judged_by,
+            RowSource::Approve,
+            None,
+            person,
+            first,
+        )
+        .await;
+        if met(&inserted, "state_row_pkey") {
+            tx.rollback().await?;
+            return Ok(RowWrote::Stale(version));
+        }
+        inserted?;
+        commit_with_outcome(tx, APPROVE, self, first).await?;
         Ok(RowWrote::Done(version))
     }
 

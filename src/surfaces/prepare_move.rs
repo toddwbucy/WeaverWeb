@@ -567,6 +567,7 @@ pub async fn lay(
     if lay.version_id() != read || lay.sha256() != digest {
         return (StatusCode::CONFLICT, LAY_STALE).into_response();
     }
+    let queries = lay.queries().to_vec();
     let (listener, task_store, task_asker, task_id) = (
         seams.asker.clone(),
         store.clone(),
@@ -624,7 +625,7 @@ pub async fn lay(
                 said
             }
         },
-        crate::surfaces::prompt_box::refusal_said,
+        |outcome| crate::surfaces::tables_refused::lay_refusal_said(outcome, &queries),
         LAY_NOT_CONFIRMED,
     ) {
         Ok(said) => said,
@@ -697,6 +698,7 @@ pub async fn install(
         return (StatusCode::CONFLICT, INSTALL_STALE).into_response();
     }
     let (version, entries) = (install.prompt().0, install.entries().len());
+    let keys = install.row_keys().clone();
     let (listener, task_store, task_asker, task_id) = (
         seams.asker.clone(),
         store.clone(),
@@ -750,7 +752,7 @@ pub async fn install(
                 said
             }
         },
-        crate::surfaces::prepare::seed_refusal_said,
+        |outcome| crate::surfaces::tables_refused::install_refusal_said(outcome, &keys),
         INSTALL_NOT_CONFIRMED,
     ) {
         Ok(said) => said,

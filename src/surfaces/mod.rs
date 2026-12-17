@@ -62,6 +62,7 @@ pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
 pub mod step_contracts;
+pub mod tables_refused;
 pub mod theme;
 pub mod wide;
 

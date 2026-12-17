@@ -418,17 +418,36 @@ pub async fn import(
         "{page_path}?version={}&table={place}",
         staged.version.version_id
     );
-    let (lines, rows): (Vec<usize>, Vec<_>) = match lined_rows_from_csv(declared, &form.csv) {
-        Ok(lined) => lined.into_iter().unzip(),
-        Err(refused) => {
-            return refuse(
-                back,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Said::of_file(refused),
-            )
-            .await;
+    let (lines, rows): (Vec<usize>, Vec<_>) =
+        match lined_rows_from_csv(declared, file.appended(&table), &form.csv) {
+            Ok(lined) => lined.into_iter().unzip(),
+            Err(refused) => {
+                return refuse(
+                    back,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Said::of_file(refused),
+                )
+                .await;
+            }
+        };
+    // **At most 16 `group` routes** (Spec 6.4): the live rows the file
+    // leaves standing, then the file's in its order; the first past the
+    // bound refuses its line. Two writes at once may both pass, and
+    // Install state counts again before it sends.
+    if table == schema_file::fixed::ROUTES {
+        let past = match group_past_bound(&store, &id, &lines, &rows).await {
+            Ok(past) => past,
+            Err(e) => return fault(e),
+        };
+        if let Some(line) = past {
+            let said = Said::of_file(CsvRefused {
+                line,
+                column: Some("caller_kind".to_owned()),
+                why: schema_file::fixed_rows::GROUP_ROUTES_SAID.to_owned(),
+            });
+            return refuse(back, StatusCode::UNPROCESSABLE_ENTITY, said).await;
         }
-    };
+    }
     let key = declared.key.clone();
     let step_store = store.clone();
     let (step_person, step_session) = (session.person_id.clone(), session.session_id);
@@ -493,6 +512,42 @@ pub async fn import(
         Ok(Landed::NoTable) => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
         Err(answer) => answer,
     }
+}
+
+/// **The line of the first `group` route an import of `routes` would
+/// make past the agent's 16**: the table's live `group` rows whose keys
+/// the file does not name, then the file's rows at `lines`, in order. The
+/// count is advisory, read outside the agent's state lock as a save's is;
+/// Install state, which counts again before it sends, is the gate.
+async fn group_past_bound(
+    store: &Store,
+    id: &AgentId,
+    lines: &[usize],
+    rows: &[crate::schema_file::row::RowValue],
+) -> anyhow::Result<Option<usize>> {
+    use schema_file::fixed_rows::{GROUP_ROUTES_BOUND, is_group_route};
+    type Object = serde_json::Map<String, serde_json::Value>;
+    let named: std::collections::HashSet<&str> = rows.iter().map(|r| r.key()).collect();
+    let standing = store
+        .state_rows(id, schema_file::fixed::ROUTES)
+        .await?
+        .iter()
+        .filter(|r| !named.contains(r.key.as_str()))
+        .filter_map(|r| r.value.as_deref())
+        .filter_map(|v| serde_json::from_str::<Object>(v).ok())
+        .filter(is_group_route)
+        .count();
+    let mut held = standing;
+    for (line, row) in lines.iter().zip(rows) {
+        let object: Object = serde_json::from_str(row.spelling())?;
+        if is_group_route(&object) {
+            held += 1;
+            if held > GROUP_ROUTES_BOUND {
+                return Ok(Some(*line));
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

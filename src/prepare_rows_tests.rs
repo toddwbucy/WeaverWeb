@@ -126,7 +126,7 @@ pub(crate) async fn stage(
     assert!(matches!(wrote, StageWrote::Done(_)), "{wrote:?}");
 }
 
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 

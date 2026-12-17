@@ -24,36 +24,7 @@ use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_rows::{APPROVAL_SAID, NOT_AN_OPERATOR, ROUTES_ORDER_SAID};
 use crate::verbs_tests::Operated;
 
-/// A schema of `routes` alone, in its fixed shape.
-pub(crate) const ROUTED: &str = r#"
-[[table]]
-name = "routes"
-key = "position"
-[[table.column]]
-name = "position"
-type = "integer"
-required = true
-[[table.column]]
-name = "caller_kind"
-type = "text"
-required = true
-[[table.column]]
-name = "caller"
-type = "integer"
-required = true
-[[table.column]]
-name = "loop"
-type = "text"
-required = true
-[[table.column]]
-name = "approved_by"
-type = "text"
-required = true
-[[table.column]]
-name = "approved_at"
-type = "text"
-required = true
-"#;
+pub(crate) use crate::link::service_transcript_tests::{ROUTED, appended};
 
 /// `person` makes the template `Routed` from [`ROUTED`] and stages it over
 /// `read`; its version's identity.
@@ -326,6 +297,253 @@ async fn approve_needs_the_operator_role() {
         records(&o).await.iter().filter(|r| r.0 == SAVE).count(),
         2,
         "the save's first record and outcome"
+    );
+}
+
+/// A route of `kind` at `position`, naming the gid or uid `caller`.
+fn route_of(kind: &str, position: i64) -> [(&'static str, String); 4] {
+    [
+        ("position", position.to_string()),
+        ("caller_kind", kind.to_owned()),
+        ("caller", (3000 + position).to_string()),
+        ("loop", "main".to_owned()),
+    ]
+}
+
+/// An import of `csv` into `table` of the version `staged`.
+async fn import(o: &Operated, staged: &str, table: &str, csv: &str) -> (StatusCode, String) {
+    let at = format!("/agents/{}/prepare/schema/tables/{table}/import", o.karl);
+    let form = format!(
+        "csv={}&staged={staged}",
+        crate::prepare_rows_tests::encoded(csv)
+    );
+    let (status, _, body) = plain(o, "POST", &at, Some(form), &o.bea_session).await;
+    (status, body)
+}
+
+/// A row of `table` keyed `key` and valued `value` straight into the store,
+/// as a rule older than the save's could have left it.
+async fn stored(o: &Operated, staged: &str, table: &str, key: &str, value: &str) {
+    let s = o.rig.store();
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
+         removed, version_id, source, person_id, first_record) \
+         VALUES ($1, 1, $2, $3, $4, $5, encode(sha256(convert_to($5, 'UTF8')), 'hex'), \
+         octet_length($5), false, $6, 'typed', $7, $8)",
+    )
+    .bind(s.mint_key("sr").await.unwrap())
+    .bind(&o.karl)
+    .bind(table)
+    .bind(key)
+    .bind(value)
+    .bind(staged)
+    .bind(&o.bea)
+    .bind(s.mint_key("au").await.unwrap())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
+/// **An agent declares at most 16 `group` routes** (Spec 6.4; WeaverAgent
+/// #829's `GROUP_ROUTES_BOUND` at `ea274ae2`): sixteen save, a seventeenth
+/// is refused naming `caller_kind`, a `uid` route is not counted and an
+/// edit of a `group` route is; an import is counted with the live rows it
+/// leaves standing, refused at the line past the bound; a 17th stored
+/// before the rule is warned of on the pane by its key.
+///
+/// Perturbations: count only the file's rows at an import, or let the
+/// bound pass one more, and the seventeenth lands.
+#[tokio::test]
+async fn sixteen_group_routes_and_no_more_at_a_save_and_an_import() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let routed = staged_routes(s, &o.bea, &karl, &v1).await;
+    let mut first = String::new();
+    for position in 0..16 {
+        let (status, headers, body) = save(
+            &o,
+            &o.bea_session,
+            &routed,
+            "",
+            0,
+            &route_of("group", position),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{position}: {body}");
+        if position == 0 {
+            first = row_of(&headers);
+        }
+    }
+    let (status, _, body) = save(&o, &o.bea_session, &routed, "", 0, &route_of("group", 16)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.contains("the column caller_kind is a 17th group route"),
+        "{body}"
+    );
+    let (status, _, body) = save(&o, &o.bea_session, &routed, "", 0, &route_of("uid", 16)).await;
+    assert_eq!(
+        status,
+        StatusCode::SEE_OTHER,
+        "a uid route is not counted: {body}"
+    );
+    let mut edit = route_of("group", 0).to_vec();
+    edit[2].1 = "4000".to_owned();
+    let (status, _, body) = save(&o, &o.bea_session, &routed, &first, 1, &edit).await;
+    assert_eq!(
+        status,
+        StatusCode::SEE_OTHER,
+        "an edit of one of the 16: {body}"
+    );
+
+    let head = "position,caller_kind,caller,loop\n";
+    let (status, body) = import(
+        &o,
+        &routed,
+        "routes",
+        &format!("{head}17,uid,1017,main\n18,group,3018,main\n"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.contains("refused at line 3."),
+        "the line past the bound: {body}"
+    );
+    assert!(body.contains("17th group route"), "{body}");
+    let (status, body) = import(
+        &o,
+        &routed,
+        "routes",
+        &format!("{head}1,uid,1001,main\n18,group,3018,main\n"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SEE_OTHER,
+        "a group route the file makes a uid one leaves room: {body}"
+    );
+
+    stored(
+        &o,
+        &routed,
+        "routes",
+        "19",
+        r#"{"position":19,"caller_kind":"group","caller":3019,"loop":"main"}"#,
+    )
+    .await;
+    let page = format!("/agents/{}/prepare/schema?version={routed}&table=0", o.karl);
+    let (status, _, body) = plain(&o, "GET", &page, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("The row whose key is 9 is a 17th group route"),
+        "the pane names the 17th in the order sent: {body}"
+    );
+}
+
+/// **A row of a table a named append names holds `origin` `operator`**
+/// (Spec 6.4; WeaverAgent's admin Spec section 4 at `ea274ae2`, the
+/// Planner's answer of 2026-12-17 that the save writes it): a new row's
+/// field reads `operator` beside the pane's note; a save or an import of
+/// another origin is refused naming the column; a row stored before the
+/// rule is warned of; a table no append names is left alone.
+///
+/// Perturbation: drop the origin check from `judge_saved`, and the row of
+/// origin `turn` saves.
+#[tokio::test]
+async fn an_appended_tables_row_holds_origin_operator() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let schema_id = s.mint_key("sc").await.unwrap();
+    let version = s.mint_key("sv").await.unwrap();
+    let first = s
+        .state_first(&o.bea, Target::Schema(&schema_id), schema::NEW)
+        .await
+        .unwrap();
+    let wrote = s
+        .new_schema(
+            session_of(s, &o.bea).await,
+            &o.bea,
+            &karl,
+            &schema_id,
+            "Appended",
+            &version,
+            &appended(),
+            VersionSource::File,
+            None,
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrote, SchemaWrote::Done(1));
+    stage(s, &o.bea, &karl, &version, Some(&v1)).await;
+
+    let pane = format!(
+        "/agents/{}/prepare/schema?version={version}&table=1",
+        o.karl
+    );
+    let (status, _, body) = plain(&o, "GET", &pane, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(crate::surfaces::prepare_rows::ORIGIN_SAID),
+        "{body}"
+    );
+    assert!(
+        body.contains("name=\"c_origin\" class=\"mono\" value=\"operator\""),
+        "a new row's origin reads operator: {body}"
+    );
+    let at = format!("/agents/{}/prepare/schema/tables/note/rows", o.karl);
+    let note = |origin: &str| {
+        row_form(
+            &version,
+            "",
+            0,
+            &[("id", "1"), ("origin", origin), ("body", "b")],
+        )
+    };
+    let (status, _, body) = plain(&o, "POST", &at, Some(note("turn")), &o.bea_session).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains("the column origin holds operator"), "{body}");
+    let (status, _, body) = plain(&o, "POST", &at, Some(note("operator")), &o.bea_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (status, body) = import(&o, &version, "note", "id,origin,body\n2,,b\n3,turn,c\n").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains("refused at line 2."), "{body}");
+    let (status, body) = import(&o, &version, "note", "id,origin,body\n3,turn,c\n").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.contains("<dd class=\"mono\">origin</dd>") && body.contains("holds operator"),
+        "{body}"
+    );
+
+    stored(
+        &o,
+        &version,
+        "note",
+        "4",
+        r#"{"id":4,"origin":"turn","body":"d"}"#,
+    )
+    .await;
+    let (status, _, body) = plain(&o, "GET", &pane, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("1 of the table's 2 live rows holds an origin other than operator"),
+        "{body}"
+    );
+    // **A table no append names is left alone**: a route's form carries no
+    // origin, and the routes pane says nothing of one.
+    let routes_pane = format!(
+        "/agents/{}/prepare/schema?version={version}&table=0",
+        o.karl
+    );
+    let (_, _, body) = plain(&o, "GET", &routes_pane, None, &o.bea_session).await;
+    assert!(
+        !body.contains(crate::surfaces::prepare_rows::ORIGIN_SAID),
+        "{body}"
     );
 }
 

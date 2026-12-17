@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// The request line's bound, inclusive, excluding the delimiter: 49,041
-/// octets, the organ envelope's exact capacity, since the line rides the
-/// 64 KiB envelope base64-encoded beside at most 147 octets of other
-/// members, which is why it is not a round number. The number is stated in
-/// `weaver-gate-Spec` section 4 and `weaver-gate-world-contract` section 2,
-/// mirrored here; the refusal is the contract's section 5.
-pub const LINE_BOUND: usize = 49_041;
+/// The request line's bound, inclusive, excluding the delimiter: 48,894
+/// octets, the organ envelope's exact capacity once the frame carries the
+/// dialer's groups, since the line rides the 64 KiB envelope
+/// base64-encoded beside 16 groups of `u32::MAX` (`GROUP_ROUTES_BOUND`, the
+/// most `group` routes an agent declares) and the dialer and the ordinal at
+/// their widest, which is why it is not a round number. The number is
+/// stated in `weaver-gate-Spec` section 4 (WeaverAgent's act S15-B at
+/// `ea274ae2`, #829, on the operator's ruling of 2026-12-17), mirrored
+/// here; the refusal is `weaver-gate-world-contract` section 5.
+pub const LINE_BOUND: usize = 48_894;
 
 /// Defensive cap on the close line we will buffer. The contract bounds
 /// the request line, not the close; this is weaver-web's own guard

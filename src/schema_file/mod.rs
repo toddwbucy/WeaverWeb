@@ -509,6 +509,13 @@ impl SchemaFile {
     pub fn declares_routes(&self) -> bool {
         self.table(fixed::ROUTES).is_some()
     }
+
+    /// **Whether some named append names the table `name`**, whose rows
+    /// Install state lays with `origin` `operator`
+    /// ([`fixed_rows::judge_saved`]).
+    pub fn appended(&self, name: &str) -> bool {
+        self.appends.iter().any(|a| a.table == name)
+    }
 }
 
 /// **Whether `name` is an identifier**: a lowercase ASCII letter, then at

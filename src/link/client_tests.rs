@@ -378,16 +378,19 @@ async fn gate_con_relays_a_turn_and_each_gate_failure_as_its_typed_fault() {
     con.stop().await;
 }
 
-/// **The gate's request line bound is 49,041 octets**, the organ
-/// envelope's capacity (`weaver-gate-world-contract` sections 2 and 5): a
-/// request line of exactly that many octets is built, and one octet more is
-/// refused before any dial. `{"text":""}` is 11 octets of the line.
+/// **The gate's request line bound is 48,894 octets**, the organ
+/// envelope's capacity beside the dialer's 16 groups (`weaver-gate-Spec`
+/// section 4 at WeaverAgent's `ea274ae2`; `weaver-gate-world-contract`
+/// section 5): a request line of exactly that many octets is built, and one
+/// octet more is refused before any dial. `{"text":""}` is 11 octets of the
+/// line. Perturbation: put the bound back at 49,041, and the line one past
+/// 48,894 is built.
 #[test]
-fn the_gate_request_line_bound_is_49041_octets() {
-    let at = gate::request_line(&"x".repeat(49_041 - 11)).expect("a line at the bound is built");
-    assert_eq!(at.len(), 49_041);
-    match gate::request_line(&"x".repeat(49_042 - 11)) {
-        Err(GateError::LineTooLong(n)) => assert_eq!(n, 49_042),
+fn the_gate_request_line_bound_is_48894_octets() {
+    let at = gate::request_line(&"x".repeat(48_894 - 11)).expect("a line at the bound is built");
+    assert_eq!(at.len(), 48_894);
+    match gate::request_line(&"x".repeat(48_895 - 11)) {
+        Err(GateError::LineTooLong(n)) => assert_eq!(n, 48_895),
         other => panic!("a line one octet past the bound is refused, got {other:?}"),
     }
 }

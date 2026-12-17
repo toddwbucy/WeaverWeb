@@ -148,3 +148,47 @@ fn install_judges_the_nine_tables_rows() {
     );
     assert!(install(&file, &held).is_ok());
 }
+
+/// **The 16 `group` routes are counted in `routes` alone**: a table a named
+/// append names, holding a `caller_kind` column of its own, sends 17 rows
+/// whose `caller_kind` is `group`, each with `origin` `operator`.
+///
+/// Perturbation (measured 2026-12-17): count every appended table's
+/// `group` rows (the `routes` condition dropped from `StateInstall::new`),
+/// and the seventeenth row is refused.
+#[test]
+fn group_rows_are_counted_in_routes_alone() {
+    let text = format!(
+        "{}\n[[table]]\nname = \"callers\"\nkey = \"id\"\n\n\
+         [[table.column]]\nname = \"id\"\ntype = \"integer\"\nrequired = true\n\n\
+         [[table.column]]\nname = \"origin\"\ntype = \"text\"\nrequired = true\n\n\
+         [[table.column]]\nname = \"caller_kind\"\ntype = \"text\"\nrequired = true\n\n\
+         [[append]]\nname = \"keep\"\ntable = \"callers\"\n\
+         binding = [{{ column = \"origin\", input = \"origin\" }}, {{ column = \"caller_kind\", input = \"received\" }}]\n",
+        crate::link::service_transcript_tests::ROUTED
+    );
+    let file = crate::schema_file::parse(text.as_bytes()).expect("the schema reads");
+    assert!(file.appended("callers"), "an append names the table");
+    let callers: Vec<StateRow> = (0..17u8)
+        .map(|n| {
+            row(
+                &file,
+                "callers",
+                n + 2,
+                json!({"id": n, "origin": "operator", "caller_kind": "group"}),
+                RowSource::Typed,
+            )
+        })
+        .collect();
+    let rows = BTreeMap::from([
+        ("routes".to_owned(), vec![approved_route(&file, 1, 0)]),
+        ("callers".to_owned(), callers),
+    ]);
+    let sent = install(&file, &rows).expect("seventeen group rows outside routes are sent");
+    assert_eq!(
+        sent.row_keys()["callers"].len(),
+        17,
+        "every row of callers sent"
+    );
+    assert_eq!(sent.row_keys()["routes"].len(), 1);
+}

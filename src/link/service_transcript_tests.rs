@@ -493,6 +493,49 @@ fn every_service_line_parses() {
 /// own example, 100 bytes of the digest its line names.
 pub(crate) const SCHEMA_EXAMPLE: &[u8] = b"[[table]]\nname = \"entries\"\nkey = \"key\"\n\n[[table.column]]\nname = \"key\"\ntype = \"text\"\nrequired = true\n";
 
+/// A schema of `routes` alone, in its fixed shape.
+pub(crate) const ROUTED: &str = r#"
+[[table]]
+name = "routes"
+key = "position"
+[[table.column]]
+name = "position"
+type = "integer"
+required = true
+[[table.column]]
+name = "caller_kind"
+type = "text"
+required = true
+[[table.column]]
+name = "caller"
+type = "integer"
+required = true
+[[table.column]]
+name = "loop"
+type = "text"
+required = true
+[[table.column]]
+name = "approved_by"
+type = "text"
+required = true
+[[table.column]]
+name = "approved_at"
+type = "text"
+required = true
+"#;
+
+/// A schema of `routes` and a table `note` its one named append names.
+pub(crate) fn appended() -> String {
+    format!(
+        "{ROUTED}\n[[table]]\nname = \"note\"\nkey = \"id\"\n\
+         [[table.column]]\nname = \"id\"\ntype = \"integer\"\nrequired = true\n\
+         [[table.column]]\nname = \"origin\"\ntype = \"text\"\nrequired = true\n\
+         [[table.column]]\nname = \"body\"\ntype = \"text\"\nrequired = true\n\
+         [[append]]\nname = \"keep\"\ntable = \"note\"\n\
+         binding = [{{ column = \"origin\", input = \"origin\" }}, {{ column = \"body\", input = \"received\" }}]\n"
+    )
+}
+
 /// **admin-con's invoker speaks version 8's lines**: against the same
 /// server, it opens at 9, is refused naming 1 to 8, opens at 8, reads the
 /// eighteen's grants (the transcript's four

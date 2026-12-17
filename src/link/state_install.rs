@@ -18,7 +18,11 @@
 //!   judges again): only the table's columns, the key and every required
 //!   column present, an `integer` within -2^63 to 2^63 - 1, and no key held
 //!   twice. A table whose entry passes 61,440 bytes is refused naming it:
-//!   it waits for the parts, a later act.
+//!   it waits for the parts, a later act. Two of the agent's checks are run
+//!   here on rows stored before them: a row of a table some named append
+//!   names holds `origin` `operator`, which the save writes and the install
+//!   never does, and `routes` holds at most 16 `group` rows, the 17th in
+//!   the order sent refused (`schema_file::fixed_rows`).
 //!
 //! **The bytes go into the frame alone**, never a record, a log line or an
 //! error: the records keep digests and lengths, and each `Debug` names
@@ -37,6 +41,8 @@ pub struct SchemaLay {
     pub(super) version: u64,
     pub(super) sha256: String,
     pub(super) bytes: Vec<u8>,
+    /// The file's named queries, in its order, by name.
+    queries: Vec<String>,
 }
 
 /// **Why a lay may not be sent**, each said on the page.
@@ -80,7 +86,14 @@ impl SchemaLay {
             version,
             sha256: admin_service::sha256_hex(text.as_bytes()),
             bytes: text.as_bytes().to_vec(),
+            queries: file.queries.iter().map(|q| q.name.clone()).collect(),
         })
+    }
+
+    /// **The file's named queries by name, in its order**, whose place a
+    /// lay's refusal naming `query.<n>` counts from 0.
+    pub fn queries(&self) -> &[String] {
+        &self.queries
     }
 
     /// The version laid, which is the frame's origin.
@@ -143,6 +156,8 @@ pub struct StateInstall {
     prompt_sha256: String,
     prompt_bytes: i32,
     entries: Vec<InstallEntry>,
+    /// Each table's rows sent, by key, in their places.
+    row_keys: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// **Why an install may not be sent**, each said on the page.
@@ -231,12 +246,16 @@ impl StateInstall {
         let mut tables: Vec<(String, String, i32)> = Vec::with_capacity(laid.tables.len());
         let mut sent: Vec<Vec<(String, i64)>> = Vec::with_capacity(laid.tables.len());
         let mut objects = std::collections::BTreeMap::new();
+        let mut row_keys = std::collections::BTreeMap::new();
         for table in &laid.tables {
             let live: &[StateRow] = rows.get(&table.name).map(Vec::as_slice).unwrap_or(&[]);
             let fixed = fixed::shape(&table.name).is_some();
+            let appended = laid.appended(&table.name);
+            let mut groups = 0usize;
             let mut keys = std::collections::BTreeSet::new();
             let mut spellings: Vec<String> = Vec::with_capacity(live.len());
             let mut placed: Vec<(String, i64)> = Vec::with_capacity(live.len());
+            let mut named: Vec<String> = Vec::with_capacity(live.len());
             let mut read: Vec<(String, serde_json::Map<String, serde_json::Value>)> = Vec::new();
             for row in live {
                 let refused = |why: String| InstallUnfit::Row {
@@ -250,6 +269,28 @@ impl StateInstall {
                 let judged = judge_row(table, value).map_err(|r| refused(r.to_string()))?;
                 if !keys.insert(judged.key().to_owned()) {
                     return Err(refused("another row holds its key".into()));
+                }
+                // **The agent's two checks a row stored before them can
+                // fail** (Spec 6.4): `origin` `operator` in a table an
+                // append names, and at most 16 `group` routes in the order
+                // sent, which is the agent's order, counted in `routes`
+                // alone: another table's `caller_kind` is its own column.
+                if appended || table.name == fixed::ROUTES {
+                    let object: serde_json::Map<String, serde_json::Value> =
+                        serde_json::from_str(judged.spelling())
+                            .map_err(|e| refused(e.to_string()))?;
+                    if appended {
+                        fixed_rows::judge_origin(&object).map_err(|r| refused(r.to_string()))?;
+                    }
+                    if table.name == fixed::ROUTES && fixed_rows::is_group_route(&object) {
+                        groups += 1;
+                        if groups > fixed_rows::GROUP_ROUTES_BOUND {
+                            return Err(refused(format!(
+                                "caller_kind: {}",
+                                fixed_rows::GROUP_ROUTES_SAID
+                            )));
+                        }
+                    }
                 }
                 if fixed {
                     let object: serde_json::Map<String, serde_json::Value> =
@@ -267,7 +308,9 @@ impl StateInstall {
                 }
                 spellings.push(judged.spelling().to_owned());
                 placed.push((row.row_id.clone(), row.version));
+                named.push(row.key.clone());
             }
+            row_keys.insert(table.name.clone(), named);
             if fixed {
                 if table.name == fixed::ROUTES && placed.is_empty() {
                     return Err(InstallUnfit::RoutesEmpty);
@@ -350,7 +393,15 @@ impl StateInstall {
             prompt_sha256: admin_service::sha256_hex(prompt.as_bytes()),
             prompt_bytes,
             entries,
+            row_keys,
         })
+    }
+
+    /// **Each table's rows sent, by key, in their places** counted from 0,
+    /// the agent's `row` in a `tables_refused` answer (the operator
+    /// contract's section 8.16), since each table is sent as one entry.
+    pub fn row_keys(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
+        &self.row_keys
     }
 
     /// The frame's digest, over the bytes sent.

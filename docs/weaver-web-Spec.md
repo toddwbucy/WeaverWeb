@@ -10183,10 +10183,13 @@ follows the design system (`docs/design/system/README.md`).
 - Every event lands in the trace: the gate's, the loop's, the model's and the tools'.
 - The operator's filter runs on each event the moment it lands and copies chosen fields
   into state. The loop reads state through its named queries and adds new events; it never
-  writes a table.
+  writes a declared table. Its keyed `write` ask lands an entry, its value crossing the tee
+  whole (section 6.3's board), and the page draws it landing (the operator's pick of
+  2026-12-17).
 - So the page draws the flow of data: four lanes, **Loop**, **Trace**, **Filter** and
   **State**, left to right, and a band along the bottom from State back to Loop, which is
-  the loop's only way to state and only reads. No arrow runs from Loop to State.
+  the loop's only way to the tables and only reads. No arrow runs from Loop to a table;
+  the loop's keyed entries are the State lane's entries card (below).
 - A turn is drawn live, event by event, from the trace Weaver Web holds, and each event
   says what became of it.
 - The left column opens what is clicked: the loop, a query, a rule, a table or an event.
@@ -10219,7 +10222,12 @@ the window below stand on the operator's word of 2026-12-17.
   from: "laid at install" for rows Install state sent (section 7.9's record of rows sent).
   "From the trace", the rows the window's `state.append` records say landed this run,
   arrives with the filter, as the caught mark does (below). Weaver Web holds no copy of the
-  agent's state: a count is what its records say, and the card says so.
+  agent's state: a count is what its records say, and the card says so. Under the tables,
+  **the entries card**: each entry the turn's `state.write` records say the loop wrote
+  through the tee, its key and its value as the record holds it, the later write of a key
+  standing over the earlier and saying so; empty, it says "the loop wrote no entry this
+  turn". Weaver Web holds no copy of the entries: the card says they are what the turn's
+  records say.
 - **The band**: lit while a query's read is the event shown, naming the query and the
   tables it read.
 
@@ -10237,12 +10245,13 @@ said `replayed`. A turn whose first event has left the window is drawn from what
 under the sentence "The start of this turn has left the window: 10,000 events are kept."
 This stands until s124's store of the trace holds the turn whole.
 
-**Each event carries one mark of three.**
+**Each event carries one mark of four.**
 
 | Mark | What it says | Where it comes from |
 |---|---|---|
 | caught | "caught by {append}, now a row in {table}", with the row's values | a `state.append` record whose `payload.derived_from` names this event by its `run` and `sequence` |
 | read by the loop | "the loop read {tables} through {query}, {n} rows back" | a `loop.ask` whose `payload.ask` is `query`: `payload.arguments.name` the query, `payload.value.rows` counted, `payload.value.more` said where true |
+| written by the loop | "the loop wrote the entry {key} through the tee" | a `state.write` record: its `payload.key`, its value `payload.value`, drawn in the State lane's entries card |
 | trace only | "no rule catches it, so it stays in the trace only" | every other event |
 
 **Where a caught mark comes from.** From the agent's own record, never from Weaver Web
@@ -10276,7 +10285,7 @@ never a blank.
 | `model.output` | the model's emission, cut to one line, and how it finished | `emission`, `finish` |
 | `loop.ask` | the ask by its name; a query as in the marks above | `ask`, `arguments.name`, `value.rows`, `value.more`; where the trace holds only `arguments_sha256` or `value_sha256`, "the trace holds this ask's arguments (or value) as a digest" |
 | `state.append` | "{append} appended a row to {table}" | `table`, `append`, `values`, `derived_from` |
-| `state.write` | "the loop wrote the entry {key}" | `key`, `derived_from` |
+| `state.write` | "the loop wrote the entry {key}" | `key`, `value`, `derived_from` |
 | `state.clear` | "the tables {tables} were cleared" | `tables` |
 | `match` | the behaviour row matched, and how it ended | `state`, `action_kind`, `action`, `row`, `cause`; the envelope's `causal_parent` |
 | `turn.path` | what became of the answer: held, released, refused, untranslated, withheld or dropped | `state` |
@@ -10313,13 +10322,15 @@ event", under the lane's sentence "The filter's rules will show here." When the 
 lands in WeaverAgent's merged text, the lane draws its rules and this paragraph is
 replaced.
 
-**The loop's own entries** (a Spec gap, for the operator). WeaverAgent's loop writes keyed
-entries: its `write` ask lands as a `state.write` record naming `key`. A declared table is
-out of the loop's reach (`state-management-spec-15`, VB-APPEND), so the operator's rule
-holds for the tables the State lane draws. The page draws `state.write` as the trace
-holds it, "the loop wrote the entry {key}", marked trace only, and the State lane carries
-no entries card until the operator rules whether the loop keeps its keyed write ask, or
-whether it is retired.
+**The loop's own entries** (the operator's pick of 2026-12-17: the loop keeps its keyed
+write ask, and the page shows it landing). WeaverAgent's loop writes keyed entries: its
+`write` ask lands as a `state.write` record naming `key` and carrying the value whole (the
+trace Spec gives it no digest form), the value crossing the tee to state. A declared table
+is out of the loop's reach (`state-management-spec-15`, VB-APPEND), so the operator's rule
+holds for the tables the State lane draws. The page marks each `state.write` "written by
+the loop" and draws its entry in the State lane's entries card. Opening the card or a
+write's event in the left column shows the entry, key and value; the band stays the
+loop's reads alone.
 
 **What the left column opens.**
 
@@ -10341,8 +10352,9 @@ so in a sentence above its Save, before anything is saved, and the save takes se
 
 **Planned by the data cycle** (s127, the operator's ruling of 2026-12-17). Act (a) is this
 section. Act (b) is the view-only page: the address, the four lanes and the band, a live
-turn through the cycle's trace reader, the marks that exist today (read by the loop, trace
-only) and what each kind reads. Act (c) is editing in place. Act (d) builds the faces s115 holds (a conversation per routes position,
+turn through the cycle's trace reader, the marks that exist today (read by the loop,
+written by the loop with the State lane's entries card, trace only) and what each kind
+reads. Act (c) is editing in place. Act (d) builds the faces s115 holds (a conversation per routes position,
 Install tables, named loops) on this page, after WeaverAgent's act S15-B reaches its main.
 Act (e) retires section 6.3's three views, once (b) to (d) cover what they do, and the
 board with them. Act (f) builds the caught mark, the State lane's counts from the trace and
@@ -10352,6 +10364,7 @@ the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, 
 `web-a-turn-is-drawn-live-through-one-trace-reader`, b;
 `web-a-caught-mark-is-the-agents-state-append`, f;
 `web-a-read-mark-is-a-query-ask`, b;
+`web-a-loop-write-is-drawn-landing-as-an-entry`, b;
 `web-an-event-no-record-marks-is-trace-only`, b;
 `web-a-rule-saved-says-first-it-makes-a-new-agent`, c.
 

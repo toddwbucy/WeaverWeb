@@ -6543,6 +6543,11 @@ they leave open is section 10's.
 
 ### 6.3 The agent page, the loop around its database
 
+**Section 6.5 replaces this page's three views** (the operator's ruling of 2026-12-17: the
+Loop, Database and Board views go, and the agent page draws the data cycle). This section
+stands for the code as it is until 6.5's acts cover what it does, and the act that covers
+each part removes its text here.
+
 **One agent page replaces Prepare state and the Loop page** (the operator's design session
 of 2026-12-15, his picks on the hub that day, 17:12 to 17:14 UTC, and the Planner's ruling of
 the same day on its address). The sub-tabs Prepare state and Loop become one sub-tab, Agent.
@@ -10228,6 +10233,186 @@ edge: asserts
 from: weaver-web
 to: web-a-csv-import-lands-whole-or-not-at-all
 ```
+
+### 6.5 The agent page as the data cycle
+
+**The agent page draws the data cycle, not the agent's steps** (the operator's ruling of
+2026-12-17, approving the Planner's mock-up of that day, "the agent page as the data
+cycle"). In the operator's words the page is "the interface for our primitives": a
+database calls up actions, they send prompts to the model, the output goes into state and
+comes back in the next prompt. The Loop, Database and Board views of section 6.3 go. Until
+this section's acts cover what they do, they stand as section 6.3 says, and the act that
+covers each removes its text there. The mock-up is example data and a sketch; the page
+follows the design system (`docs/design/system/README.md`).
+
+**What the operator corrected, which the page keeps** (the same ruling):
+
+- Every event lands in the trace: the gate's, the loop's, the model's and the tools'.
+- The operator's filter runs on each event the moment it lands and copies chosen fields
+  into state. The loop reads state through its named queries and adds new events; it never
+  writes a table.
+- So the page draws the flow of data: four lanes, **Loop**, **Trace**, **Filter** and
+  **State**, left to right, and a band along the bottom from State back to Loop, which is
+  the loop's only way to state and only reads. No arrow runs from Loop to State.
+- A turn is drawn live, event by event, from the trace Weaver Web holds, and each event
+  says what became of it.
+- The left column opens what is clicked: the loop, a query, a rule, a table or an event.
+  The right column is the agent's chat, as section 6.3 has it.
+- A filter rule is part of the schema, so saving a changed rule makes a new agent (the
+  operator's ruling of 2026-12-11, as the mock-up cites it). The rule editor says so
+  before its Save.
+
+**The page's address** is `GET /agents/{agent}/cycle`, a view of the Agent tab beside the
+loop, the database and the board in its rail, under the agent page's grant rule (section
+6.3: an agent without a grant answers 404, as an unknown one). `turn=<turn>` selects a turn
+of the window; without it the page opens on the latest turn and follows the next as it
+starts. When the page covers the three views, the Agent tab opens on it.
+
+**The lanes.**
+
+- **Loop**: the loop the turn ran, by its name, file and digest: at version 10 the named
+  loop `turn.started` names (`payload.loop`), read against the `load` event's `loops`
+  (`name`, `file`, `sha256`, `max_decodes`), keyed on `sha256` as WeaverAgent's trace Spec
+  says; below version 10 the `load` event's `composer`. Under it the laid schema's named
+  queries, each naming the tables its proof finds it reads (`schema_file::prove`, which
+  stands the tables in SQLite and records each table a query reads).
+- **Trace**: the turn's events in the order they landed, each a card with its sequence,
+  its time from the turn's start (`wall_ms` less `turn.started`'s), its kind, one line of
+  what it holds, and its mark.
+- **Filter**: the rules, as the laid schema holds them (the filter as the agent holds it
+  today, below).
+- **State**: each table of the laid schema, with its row count and where the rows came
+  from: "laid at install" for rows Install state sent (section 7.9's record of rows sent),
+  "from the trace" for rows the window's `state.append` records say landed this run. A
+  table no rule writes is drawn with a dashed edge and "laid at install, the filter does
+  not write it". Weaver Web holds no copy of the agent's state: a count is what these two
+  records say, and the card says so.
+- **The band**: lit while a query's read is the event shown, naming the query and the
+  tables it read.
+
+**A turn, live.** A turn is the events whose envelope's `turn` names it, from its
+`turn.started` to its `turn.closed`, as the listener's window holds them (section 2.13's
+live view: the trace read through the trace door, held in `TraceViews`, at most 10,000
+events an agent). The page reads them through one seam, the cycle's trace reader, which
+gives the window's events of a turn and those that land after; s125 moves that reader to
+the trace's stream and nothing else on the page changes. The server marks each event and
+sends its card; the browser draws what it is sent (the design system's standing positions).
+A record that changes an earlier event's mark (a `state.append` naming it, or the match
+that tells whether an append landed) redraws that event's card in place. A discontinuity in
+the window is a hatched row with its reason, as on the live view, and an event replayed is
+said `replayed`. A turn whose first event has left the window is drawn from what remains,
+under the sentence "The start of this turn has left the window: 10,000 events are kept."
+
+**Each event carries one mark of three.**
+
+| Mark | What it says | Where it comes from |
+|---|---|---|
+| caught | "caught by {append}, now a row in {table}", with the row's values | a `state.append` record whose `payload.derived_from` names this event by its `run` and `sequence` |
+| read by the loop | "the loop read {tables} through {query}, {n} rows back" | a `loop.ask` whose `payload.ask` is `query`: `payload.arguments.name` the query, `payload.value.rows` counted, `payload.value.more` said where true |
+| trace only | "no rule catches it, so it stays in the trace only" | every other event |
+
+**Where a caught mark comes from.** From the agent's own record, never from Weaver Web
+running a rule: WeaverAgent's trace Spec (`weaver-trace-Spec` section 3, at the act head
+36cb6c5e763325b24bb2943bdef58c7975b9f21d) writes each row an action appends as a
+`state.append` record, naming `table`, `append` (the named append), `values`, `origin`
+and `derived_from`, the records its values came from. Its row's key is not on it, since
+the store assigns the key; the mark shows the values. The harness writes `state.append`
+before the member runs the append, so a reader tells a landed one by its match: an
+`acted` match naming it by `causal_parent` marks the event "caught"; an `append_refused`
+or `append_unanswered` match marks it "caught, and the append was refused", with the
+match's `cause`; a `state.append` with neither yet is "caught, the append not yet
+answered". The `state.append` record is itself a card in the Trace lane, marked trace
+only. **At that act head the harness writes no `state.append` and no `match`**: the record
+types stand in the trace Spec and nothing authors them yet. Until it does, no event is
+marked caught, and the page says so in its "Not in this version" note, naming
+WeaverAgent's act. WeaverAgent is confirming that a state write appears in the trace as
+its own record; this section is read again when it answers.
+
+**What the page reads of each kind** (`weaver-trace-Spec` section 3; every member under
+`payload` unless named on the envelope). A member the record lacks is an `absent` mark,
+never a blank.
+
+| Kind | The card's line | Members read |
+|---|---|---|
+| `turn.started` | the request, and where it came from | `request`, `source.dialer`, `source.groups`, `source.route`, `loop` |
+| `message.user`, `message.assistant`, `message.tool_result`, `message.system`, `message.restored` | the message's role | `role`; the message is drawn whole, as the agent spliced it, when opened |
+| `model.request` | a prompt went to the model | none; drawn whole when opened |
+| `model.output` | the model's emission, cut to one line, and how it finished | `emission`, `finish` |
+| `loop.ask` | the ask by its name; a query as in the marks above | `ask`, `arguments.name`, `value.rows`, `value.more`; where the trace holds only `arguments_sha256` or `value_sha256`, "the trace holds this ask's arguments (or value) as a digest" |
+| `state.append` | "{append} appended a row to {table}" | `table`, `append`, `values`, `derived_from` |
+| `state.write` | "the loop wrote the entry {key}" | `key`, `derived_from` |
+| `state.clear` | "the tables {tables} were cleared" | `tables` |
+| `match` | the behaviour row matched, and how it ended | `state`, `action_kind`, `action`, `row`, `cause`; the envelope's `causal_parent` |
+| `turn.path` | what became of the answer: held, released, refused, untranslated, withheld or dropped | `state` |
+| `tool.call.started`, `tool.call.completed` | the kind alone | none: their payloads are unsettled (`weaver-trace-Spec` section 12) |
+| `turn.closed` | "the turn closed clean" or "the turn stopped", with the reason | `close`, `reason`, `cause` |
+| any other kind | its kind | none; drawn whole when opened |
+
+The envelope's `run`, `turn`, `sequence`, `kind`, `subsystem`, `causal_parent` and
+`wall_ms` are read on every event. A card opened shows the event's JSON as it came, in
+`pre.raw`. A query's `match` (`action_kind` `named-query`) is a behaviour row's action, not
+the loop's read, and is marked as its record says, trace only.
+
+**The filter as the agent holds it today** (a Spec gap, for the operator). The operator's
+filter is a rule that runs on every event as it lands. WeaverAgent's documents hold three
+things near it, at the same act head:
+
+- **The tee's election** (`weaver-types-Spec` section 2.1, "The tee's filter is part of the
+  schema"; `weaver-trace-Spec` section 11). It runs on every line and copies the envelope
+  and elected payload paths into the state member's event rows. It is selection into the
+  event rows, not into a declared table, and it names no rules.
+- **Named appends** (section 6.4). Each binds a declared table's columns to `received`,
+  `noun`, `turn`, `time` and `origin`. One runs when a behaviour row whose action is the
+  append matches in a lookup pass, an action's answer or the supervisory pass, not on
+  every event.
+- **Flow partition rules**, planned for WeaverAgent's foundation cutover, which admit
+  events by their envelope and copy text into state; how they meet the behaviour tables is
+  not settled there.
+
+Until WeaverAgent's filter is settled, the Filter lane draws each named append of the laid
+schema as a rule, with the behaviour rows whose action names it as its conditions, and
+the election as one card, "copied into the agent's event rows, every event". When the
+filter lands in WeaverAgent's merged text, the lane draws its rules and this paragraph is
+replaced.
+
+**The loop's own entries** (a Spec gap, for the operator). WeaverAgent's loop writes keyed
+entries: its `write` ask lands as a `state.write` record naming `key`. A declared table is
+out of the loop's reach (`state-management-spec-15`, VB-APPEND), so the operator's rule
+holds for the tables the State lane draws. The page draws `state.write` as the trace
+holds it, "the loop wrote the entry {key}", marked trace only, and the State lane carries
+no entries card until the operator rules where entries stand in the cycle.
+
+**What the left column opens.**
+
+- **The loop**: its name, its file's digest, the version laid, and at version 10 the
+  agent's loops with their `max_decodes`.
+- **A query**: its SQL, the tables it reads, and each read of it in the turn shown.
+- **A rule**: the named append's table and bindings, and the behaviour rows that name it;
+  the election's elected paths.
+- **A table**: its columns and its rows as Weaver Web holds them, each row said with its
+  source (laid at install, or from the trace with the event it came from).
+- **An event**: its card's line, its mark and the records that made it, and its JSON in
+  `pre.raw`. An event no rule catches offers "Make a rule from this event" once editing
+  lands (act c).
+
+**Editing comes after, in its own act.** A rule, a query or a table changed and saved is a
+new schema version, so a new agent (the operator's ruling of 2026-12-11). The editor says
+so in a sentence above its Save, before anything is saved, and the save takes section
+6.4's order.
+
+**Planned by the data cycle** (s127, the operator's ruling of 2026-12-17). Act (a) is this
+section. Act (b) is the view-only page: the address, the four lanes and the band, a live
+turn through the cycle's trace reader, the three marks and what each kind reads. Act (c) is
+editing in place. Act (d) builds the faces s115 holds (a conversation per routes position,
+Install tables, named loops) on this page, after WeaverAgent's act S15-B reaches its main.
+Act (e) retires section 6.3's three views, once (b) to (d) cover what they do. Their
+assertions, each enforced with its `conforms:` header and its section 9 row measured by
+the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, b;
+`web-a-turn-is-drawn-live-through-one-trace-reader`, b;
+`web-a-caught-mark-is-the-agents-state-append`, b;
+`web-a-read-mark-is-a-query-ask`, b;
+`web-an-event-no-record-marks-is-trace-only`, b;
+`web-a-rule-saved-says-first-it-makes-a-new-agent`, c.
 
 ## 7. The seams
 

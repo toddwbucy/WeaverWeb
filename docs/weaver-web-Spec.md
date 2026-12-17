@@ -12085,6 +12085,142 @@ from: weaver-web
 to: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
 ```
 
+### 7.11 The trace's feed, and the catcher (version 11)
+
+**From version 11 the trace streams to Weaver Web, its one customer, and is no file on the
+agent's machine** (the operator's approval of 2026-12-17; `weaver-admin-operator-contract`
+section 8.5 as it stands on WeaverAgent's draft #837 after its review round, head
+860b1ef7ca2c4cd73c0472b3d6fa91a2efbeea32), with the feed's line bound at 16 MiB, which the
+operator approved after that head. The agent's service holds each agent's trace in
+RAM, numbers and chains its lines, and keeps each line until it is reported taken. **Weaver
+Web is the catcher**: in the operator's words, "I would rather put the onus on the catcher
+to catch the ball once the ball is thrown." It catches every line at once, writes it to
+storage behind, checks the chain, and decides what is kept. Weaver Web never calls the
+agent: admin-con dials the service and the server, as for every other exchange (section 8).
+This section is written against a draft. No code builds on it until WeaverAgent merges
+section 8.5, and this section then names the merged head. Below version 11 the relay of
+section 7.2 stands unchanged.
+
+**The feed, as the contract has it.** Each agent has one feed for the life of the service's
+instance: lines numbered from 1, each one JSON object on one line, `n`, then `prev` (the
+sha256 of the line before's bytes as sent, without its newline; line 1's is 64 zeros), then
+one body member: `feed` (line 1: the agent and the instance), `run` (a run's intake opened:
+its start, the full-buffer setting in force and the buffer's size), `event` (the worker's
+line byte for byte), `malformed` (a worker line that is not one object or is past
+16,777,216 bytes: its length and sha256 alone), `gap` (lines dropped under `mark_gap`:
+their count and bytes), `on_full` (the setting changed) and `end` (a run's intake ended:
+`closed`, `broken` or `stopping`). A new instance begins a new feed at 1. A body Weaver Web
+does not know is kept with its place in the chain.
+
+**admin-con carries the lines and reports them taken.** It opens a `trace` connection at
+version 11 naming its agent, and sends `from` with the number the server names as the next
+it needs, which the server gives admin-con on each opening of the plane (the last line the
+catch holds for that instance, plus one; 1 for an instance it has not seen). It relays each
+line to the server as its exact bytes, base64 in one or more `feed` frames of at most 1 MiB
+of the line each, so a line of the wire's largest size crosses the link's 4 MiB frame bound
+and no byte is re-spelled. **A line is at most 16 MiB** (16,777,216 bytes), since a model
+event can carry up to 8 MiB of a decode seam message (`weaver-types-Spec` section 4.4) with
+its envelope; the server refuses a line past it as a fault of the connection, and the
+bound follows the contract as merged. **admin-con reports `taken` only for lines the server has
+acknowledged as caught**, never for a line it only relayed: the server's acknowledgment
+names the highest number it holds with every line below it, and admin-con sends that number
+as `taken`. A `gone` from the service and an `idle` are relayed as they come. admin-con
+holds no line past the server's acknowledgment and writes none to disk.
+
+**The catch is the server's memory.** Each line is held in memory the moment it arrives,
+and the server acknowledges it then: the agent never waits on Weaver Web's disk. The lines
+are written to storage behind, in order, by a writer of their own. **The catch is bounded**:
+64 MiB of unwritten lines an agent and 1 GiB across all agents; an agent's catch admits
+one line past its bound, so the largest line is always caught. While an agent's catch is full the server acknowledges nothing more for it, so its
+lines stay held by the service and its setting (hold or mark the gap) acts, and the
+operations log and the agent's alerts say the catch is full, naming the agent and how many
+bytes wait. **What this costs**: a line acknowledged and not yet written is lost if the
+server stops, since the service has let it go. The server knows the last line it wrote for
+each feed, so at its start it records the lines from there to the last it acknowledged as
+lost, a break with its sentence (below), and never hides them.
+
+**The chain is checked, and a break is shown.** The server hashes each line's bytes as
+received and compares the next line's `prev`; it checks that each `n` is one more than the
+last. A break is never repaired and never hidden. Each break is a row of the catalog and a
+mark in the trace's window, its sentence naming what happened:
+
+- **a number skipped** on one connection: admin-con asks again with `from` at the first
+  number missing, once; where the service still holds it, the lines arrive and no break
+  stands;
+- **`gone`**: the lines below `oldest` were taken already; where the catch does not hold
+  them, "lines {first} to {last} were reported taken and are not held";
+- **a `prev` that is not the last line's hash**: "line {n} does not follow line {n-1}: the
+  chain breaks here"; the line is kept, as received;
+- **`gap`**: "the agent dropped {lines} lines ({bytes} bytes) while its buffer was full",
+  which is the agent's own record and the operator's setting at work, not a fault;
+- **`malformed`**: "line {n} was not carried: the agent's line was {bytes} bytes and not one
+  JSON object, or past the bound; its digest is {sha256}";
+- **a new instance** while the old feed's last `end` never arrived, or with lines of the
+  old feed never caught: "the agent's service restarted; lines after {n} of instance
+  {instance} were lost with it". Every loaded
+  agent's run ends unclean at a service stop or restart (contract section 8.5.5), and the
+  run's catalog row says its `end` never arrived.
+
+**Storage: the catalog in the database, the contents as files.** The files live under the
+configured `trace_store`, a directory on the storage attached to the server's machine,
+required for a server whose agents speak version 11 and refused at start where it is not a
+directory the server can write. No path of it enters the repository. **One file per run**,
+from its `run` line through its `end` line, and one per feed for the lines outside every run
+(the `feed` line, a `gap` or `on_full` between runs), each named by identities alone, each
+line written as received with a newline: the bytes are the record. A file is only appended
+to, flushed at least once a second while it is written, and closed at its `end`. **The
+catalog** records, for each feed, the agent, the instance, when it began, its last line
+written and that line's hash, and its place among the agent's feeds; for each run, its feed, its run identity (the `load`
+event's `run`), its first and last line, its first `prev`, its `end` reason and the hash of
+its `end` line, which joins the hashes Weaver Web records at each unload (the operator's
+ruling of 2026-12-12); and each break. The catalog is the index: a reader finds a run's
+file by it and checks the chain across files from its first `prev` and last hash.
+
+**One agent's instances are joined in order** (the operator's approval of 2026-12-17). The
+chain starts again at each service start, line 1's `prev` all zeros, so no hash links one
+instance's feed to the next. The catalog joins them: each feed of an agent takes the next
+place after the one before it, in the order the server first caught them, and records the
+feed before it with that feed's last line caught and its hash. A reader walks an agent's
+trace across service starts by these places, and the join between two feeds says whether
+the earlier one ended whole (its last run's `end` caught and nothing after it lost) or with
+the break the list above names. The join is Weaver Web's record, not the agent's, and it
+says so where it is drawn.
+
+**The live window is fed from the catch.** Each `event` line caught is given to the
+listener's window (`TraceViews`) as the relay's records are today, its sequence the agent's
+`sequence`, so the live view of section 2.13 and the agent page of section 6.5 read it
+unchanged; a break is a mark in the window. An event at or below the highest line the catch
+held when the connection opened is `replayed`. **Before a verb**, admin-con's drain waits
+for the service's `idle` naming the line after the last it relayed, where at version 10 and
+below it waited for the relay's heartbeat.
+
+**The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
+is our administrative console so this is where that decision is made by the operator NOT in
+weaveragent anymore"). Each is set on the agent's page by a person holding `operator` on
+the agent, audited as the other operator writes are:
+
+- **When the agent's buffer fills**: `hold` (the default: the agent takes no new turn until
+  room returns, and a run whose buffer is already past the mark when it starts is held from
+  its start) or `mark_gap` (the agent drops lines and says how many). **Under `hold` while
+  Weaver Web is away, an unload can lose the run's last records** (contract section
+  8.5.5): past the leave's deadline the records still queued are forfeited, `unload` among
+  them, and the `unload` is refused `DescriptorsUnusable`, so the leave's save point is
+  not published and the next load resets to the latest one published before. The page
+  says so beside the setting and beside `unload` while the agent's lines are not being
+  taken, and that setting `mark_gap` first lets the drain finish, at the cost of a marked
+  gap. It is kept per
+  agent in the store. admin-con reads it from the server and sends `trace_full` on a
+  control connection at each new instance it meets, since the service starts every agent at
+  `hold`, and again when the operator changes it. The service's answer names the setting in
+  force, and the page shows that answer, not the store's value, as what stands.
+- **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
+  removes the run's file and keeps its catalog row, marked dropped with who and when, its
+  first `prev` and its end hash kept, so the chain around it can still be checked. A run
+  whose file is being written is not dropped.
+
+**What this section does not plan**: the Weaver Analysis tabs read this store later, and
+nothing here is shaped for them.
+
 ## 8. Placement and the link
 
 **Three processes: the server, and two connectors beside each agent.** The

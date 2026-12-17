@@ -328,3 +328,106 @@ async fn approve_needs_the_operator_role() {
         "the save's first record and outcome"
     );
 }
+
+/// **Approve is offered on the values shown, and answers where it was
+/// pressed**: a refused save's redraw draws the fields as typed and no
+/// Approve beside them, since the head's values are not the ones shown,
+/// while a plain read draws it; the agent page's Details column draws
+/// Approve posting `back=loop`, a landed approval answers 303 to that page
+/// at the row, a refused one draws that page again, and any other `back`
+/// is refused 400.
+///
+/// Perturbations (measured 2026-12-17): drop the redraw's condition from
+/// `may_approve`, and the stale save's redraw draws Approve; leave
+/// `back=loop` out of the Approve form, and the Details column's form
+/// carries none; send a landed approval to the Schema tab whatever the
+/// form names, and the 303 names the Schema tab.
+#[tokio::test]
+async fn approve_is_offered_on_the_values_shown_and_answers_where_pressed() {
+    let Some((o, v1, _, _)) = prepared().await else {
+        return;
+    };
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let routed = staged_routes(s, &o.bea, &karl, &v1).await;
+    let (status, headers, body) = save(
+        &o,
+        &o.bea_session,
+        &routed,
+        "",
+        0,
+        &route("0", "1001", "main"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let row = row_of(&headers);
+    let (status, _, body) = approve(&o, &o.bea_session, &routed, &row, 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+
+    // A save over the version the approval moved past is refused, and its
+    // redraw draws what was typed with no Approve beside it.
+    let (status, _, body) = save(
+        &o,
+        &o.bea_session,
+        &routed,
+        &row,
+        1,
+        &route("0", "1001", "other"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("value=\"other\""), "the fields as typed");
+    assert!(!body.contains("id=\"row-approve\""), "{body}");
+    // A plain read of the row draws it.
+    let page = format!(
+        "/agents/{}/prepare/schema?version={routed}&table=0&row={row}",
+        o.karl
+    );
+    let (status, _, body) = plain(&o, "GET", &page, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("id=\"row-approve\""), "{body}");
+
+    // The Details column's Approve posts `back=loop`.
+    let details = format!("/agents/{}/loop?rows=routes&row={row}", o.karl);
+    let (status, _, body) = plain(&o, "GET", &details, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    let form = body
+        .split_once("id=\"row-approve\"")
+        .and_then(|(_, rest)| rest.split_once("</form>"))
+        .map(|(form, _)| form)
+        .expect("the Details column's Approve");
+    assert!(
+        form.contains("<input type=\"hidden\" name=\"back\" value=\"loop\">"),
+        "{form}"
+    );
+    assert!(
+        form.contains("<input type=\"hidden\" name=\"read\" value=\"2\">"),
+        "{form}"
+    );
+
+    let at = format!(
+        "/agents/{}/prepare/schema/tables/routes/rows/{row}/approve",
+        o.karl
+    );
+    let posted = |read: i64, back: &str| Some(format!("staged={routed}&read={read}&back={back}"));
+    let (status, headers, body) = plain(&o, "POST", &at, posted(2, "loop"), &o.bea_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers[header::LOCATION], details.as_str());
+    assert_eq!(
+        s.state_row_versions(&karl, &row).await.unwrap()[0].version,
+        3
+    );
+    // A refused approval draws the agent page again.
+    let (status, _, body) = plain(&o, "POST", &at, posted(2, "loop"), &o.bea_session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("class=\"ring-grid\""), "{body}");
+    assert!(body.contains("id=\"rows-outcome\""), "{body}");
+    // Any other way back refuses the form.
+    let (status, _, _) = plain(&o, "POST", &at, posted(3, "elsewhere"), &o.bea_session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        s.state_row_versions(&karl, &row).await.unwrap().len(),
+        3,
+        "nothing written by the refusals"
+    );
+}

@@ -92,6 +92,9 @@
     <form method="post" action="{{ a.action }}" id="row-approve">
       <input type="hidden" name="staged" value="{{ r.staged }}">
       <input type="hidden" name="read" value="{{ a.read }}">
+      {%- if r.details %}
+      <input type="hidden" name="back" value="loop">
+      {%- endif %}
       <p class="note read">{{ a.said }}</p>
       <button type="submit" class="verb">Approve the row</button>
     </form>

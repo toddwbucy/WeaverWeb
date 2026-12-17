@@ -50,7 +50,7 @@ use crate::state_value::{WRITTEN_BOUND, indented, written};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::Author;
 use crate::store::state::WRITE_LINE;
-use crate::store::state_row::{CLEAR, REMOVE, RowWrote, SAVE, StateRow, rows_read};
+use crate::store::state_row::{APPROVE, CLEAR, REMOVE, RowWrote, SAVE, StateRow, rows_read};
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::{GONE, NOT_GRANTED};
 use crate::surfaces::prepare_import::NO_SUCH_TABLE;
@@ -63,6 +63,16 @@ pub const ROWS_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/rows"
 /// A row's removal.
 pub const REMOVE_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/rows/{row}/remove";
 /// Where every live row of a staged table is removed (`POST`).
+pub const APPROVE_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/rows/{row}/approve";
+/// The refusal of an Approve by a person holding no `operator` role on the
+/// agent.
+pub const NOT_AN_OPERATOR: &str = "Approving a row needs the operator role on this agent.";
+/// The refusal of an Approve of a row removed since the page was read.
+pub const REMOVED_NOT_APPROVED: &str =
+    "The row was removed since the page was read, so it is not approved. Nothing was written.";
+/// The refusal of an Approve on a table whose rows carry no approval.
+pub const NO_APPROVAL_HERE: &str =
+    "This table's rows carry no approval: only routes, supervisory and tools do.";
 pub const CLEAR_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/clear";
 
 /// **The most rows the pane lists**; a line says how many more the table
@@ -100,6 +110,7 @@ pub const ROW_SAVE_SAID: &str = "A save makes the row's next version over the ve
 pub fn routes(seams: Seams) -> Router<Store> {
     let save_seams = seams.clone();
     let remove_seams = seams.clone();
+    let approve_seams = seams.clone();
     let clear_seams = seams;
     Router::new()
         .route(
@@ -124,6 +135,19 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = remove_seams.clone();
                     async move { remove(store, &seams, headers, agent, table, row, body).await }
+                },
+            )
+            .layer(DefaultBodyLimit::max(ROW_FORM_MOST)),
+        )
+        .route(
+            APPROVE_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path((agent, table, row)): Path<(String, String, String)>,
+                      body: Bytes| {
+                    let seams = approve_seams.clone();
+                    async move { approve(store, &seams, headers, agent, table, row, body).await }
                 },
             )
             .layer(DefaultBodyLimit::max(ROW_FORM_MOST)),
@@ -329,9 +353,14 @@ pub fn object_of(
     Ok(object)
 }
 
-/// **The row the fields spell, judged** by the table's column rules.
+/// **The row the fields spell, judged** by the table's column rules, then
+/// by its table's checks where it is one of the nine, a typed approval
+/// refused (`schema_file::fixed_rows`).
 pub fn judged(table: &Table, fields: &BTreeMap<String, String>) -> Result<RowValue, RowRefused> {
-    judge_object(table, &object_of(table, fields)?)
+    let object = object_of(table, fields)?;
+    let row = judge_object(table, &object)?;
+    schema_file::fixed_rows::judge_saved(&table.name, &object)?;
+    Ok(row)
 }
 
 // ---------------------------------------------------------------- views
@@ -365,7 +394,23 @@ pub struct RowLine {
     pub href: String,
     pub cells: Vec<String>,
     pub selected: bool,
+    /// Where the table's rows carry an approval: whether this one's stands.
+    pub approved: Option<bool>,
 }
+
+/// **The Approve form** of the row selected, for a table whose rows carry
+/// an approval: its action, the version read, and what stands.
+pub struct ApproveView {
+    pub action: String,
+    pub read: i64,
+    pub said: String,
+}
+
+/// The note over the rows of `routes`.
+pub const ROUTES_ORDER_SAID: &str = "Rules are read in order of position, and the first match wins. The agent judges at load whether each loop is laid, and whether a rule names its own uid or a group of it.";
+
+/// The note over a table whose rows carry an approval.
+pub const APPROVAL_SAID: &str = "Each row is approved by Approve, by a person holding the operator role on the agent. An edit saves the row without its approval, and Install state sends no row that is not approved.";
 
 /// One field of the row form.
 pub struct FieldView {
@@ -432,6 +477,18 @@ pub struct RowsView {
     /// The version drawn is the one staged now; false on a refused write's
     /// redraw of a version no longer staged, which the Details column says.
     pub on_staged: bool,
+    /// The notes over one of the nine tables (`schema_file::fixed_rows`):
+    /// `routes`'s order, the approval's rule.
+    pub notes: Vec<&'static str>,
+    /// What the table's checks say of its rows as stored: each row a value
+    /// check refuses, each chained pair no `state_output` row holds, and the
+    /// rows not approved. Install state refuses while one stands; a save is
+    /// never refused for them.
+    pub warnings: Vec<String>,
+    /// The Approve form, for the row selected where its table approves.
+    pub approve: Option<ApproveView>,
+    /// The table's rows carry an approval, drawn as a column of the list.
+    pub approves: bool,
 }
 
 impl RowsView {
@@ -547,6 +604,8 @@ impl RowsView {
             }
             None => Vec::new(),
         };
+        let fixed = schema_file::fixed::shape(&table.name).is_some();
+        let approves = fixed && schema_file::fixed_rows::approves(&table.name);
         let lines = listed
             .iter()
             .take(ROWS_SHOWN)
@@ -559,9 +618,37 @@ impl RowsView {
                         .map(|c| cell(c.column_type, object.get(&c.name)))
                         .collect(),
                     selected: Some(r.row_id.as_str()) == selected,
+                    approved: approves.then(|| r.approval_stands()),
                 }
             })
             .collect();
+        let mut notes = Vec::new();
+        if fixed && table.name == schema_file::fixed::ROUTES {
+            notes.push(ROUTES_ORDER_SAID);
+        }
+        if approves {
+            notes.push(APPROVAL_SAID);
+        }
+        let warnings = if fixed {
+            warnings_of(store, id, &table.name, listed).await?
+        } else {
+            Vec::new()
+        };
+        let approve = (approves && may_write)
+            .then(|| versions.first().filter(|v| v.value.is_some()))
+            .flatten()
+            .map(|h| ApproveView {
+                action: format!(
+                    "/agents/{agent}/prepare/schema/tables/{}/rows/{}/approve",
+                    table.name, h.row_id
+                ),
+                read: h.version,
+                said: if h.approval_stands() {
+                    format!("Approved in version {}.", h.version)
+                } else {
+                    "Not approved: Install state does not send it.".to_owned()
+                },
+            });
         let count_said = match rows.len() {
             _ if !on_staged => ROWS_NOT_STAGED.to_owned(),
             0 => "The table holds no live row.".to_owned(),
@@ -594,6 +681,10 @@ impl RowsView {
             let draw = |compact: bool| -> Vec<FieldView> {
                 columns
                     .iter()
+                    .filter(|c| {
+                        !(approves
+                            && schema_file::fixed_rows::is_approval_column(&table.name, &c.name))
+                    })
                     .map(|c| {
                         let held = object.as_ref().and_then(|o| o.get(&c.name));
                         let value = match typed {
@@ -702,8 +793,80 @@ impl RowsView {
             outcome: kept.map(|k| k.outcome.clone()),
             details: false,
             on_staged,
+            notes,
+            warnings,
+            approve,
+            approves,
         }))
     }
+}
+
+/// **What one of the nine tables' checks say of its live rows**, each a
+/// sentence naming the row by its key: a value its table's check refuses,
+/// a chained pair no `state_output` row holds, the rows not approved, and
+/// an empty `routes`. The same checks refuse Install state
+/// (`link::state_install`); here they warn, and no save is refused for them.
+pub async fn warnings_of(
+    store: &Store,
+    id: &AgentId,
+    table: &str,
+    rows: &[StateRow],
+) -> anyhow::Result<Vec<String>> {
+    use schema_file::fixed_rows;
+    let mut said = Vec::new();
+    let objects: Vec<(String, Map<String, Value>)> =
+        rows.iter().map(|r| (r.key.clone(), object_in(r))).collect();
+    for (key, object) in &objects {
+        if let Err(r) = fixed_rows::judge_values(table, object) {
+            said.push(format!("The row whose key is {key}: {r}."));
+        }
+    }
+    if fixed_rows::approves(table) {
+        let not = rows.iter().filter(|r| !r.approval_stands()).count();
+        if not > 0 {
+            said.push(format!(
+                "{not} of the table's {} live {} not approved, and Install state sends none until each is.",
+                rows.len(),
+                if not == 1 { "rows is" } else { "rows are" }
+            ));
+        }
+    }
+    if table == schema_file::fixed::ROUTES && rows.is_empty() {
+        said.push(ROUTES_EMPTY.to_owned());
+    }
+    if fixed_rows::BEHAVIOUR.contains(&table) {
+        let mut tables = BTreeMap::new();
+        let outputs = if table == "state_output" {
+            objects.clone()
+        } else {
+            store
+                .state_rows(id, "state_output")
+                .await?
+                .iter()
+                .map(|r| (r.key.clone(), object_in(r)))
+                .collect()
+        };
+        tables.insert("state_output".to_owned(), outputs);
+        tables.insert(table.to_owned(), objects);
+        for u in fixed_rows::unchained(&tables)
+            .into_iter()
+            .filter(|u| u.table == table)
+        {
+            said.push(unchained_said(&u));
+        }
+    }
+    Ok(said)
+}
+
+/// The sentence of an empty `routes`.
+pub const ROUTES_EMPTY: &str = "The table routes holds no row, so the agent's gate would admit no one: a serving load refuses it, and Install state does too. Its first row is gate-con's uid and the agent's loop.";
+
+/// **A chained pair no `state_output` row holds**, said.
+pub fn unchained_said(u: &schema_file::fixed_rows::Unchained) -> String {
+    format!(
+        "The row of {} whose key is {} chains to the pair ({}, {}), which no state_output row holds; Install state refuses until one does.",
+        u.table, u.key, u.verb, u.noun_kind
+    )
 }
 
 // ---------------------------------------------------------------- writes
@@ -1129,6 +1292,172 @@ pub async fn remove(
         other => match refused_said(&other) {
             Some((status, said)) => redraw(status, kept(said)).await,
             None => fault(anyhow::anyhow!("a row's removal answered {other:?}")),
+        },
+    }
+}
+
+/// **Approve a row** (`POST`) of `routes`, `supervisory` or `tools`, over
+/// the version read (Spec 6.4): the order of a row write, then the person's
+/// `operator` role on the agent, refused 403 with one record; the head's
+/// values with `approved_by` the person's `pe-` identity and `approved_at`
+/// now, judged by the table, saved as the next version with the source
+/// `approve` (`Store::approve_state_row`, which reads the role again). The
+/// form is a removal's, `staged` and `read`.
+pub async fn approve(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    table: String,
+    row: String,
+    body: Bytes,
+) -> Response {
+    if !crate::store::identity::is_agent_id(&agent) || !is_identifier(&table) || !is_row_id(&row) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent, the table or the row asked for is not of its name's shape",
+        )
+            .into_response();
+    }
+    let (staged, read, _) = match parse_remove_form(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::StateRow(&row),
+        APPROVE,
+    )
+    .await
+    {
+        return answer;
+    }
+    match store.roles_on(&session.person_id, &id).await {
+        Ok(roles) if roles.iter().any(|r| r == "operator") => {}
+        Ok(_) => {
+            let principal = Principal::Person {
+                person_id: &session.person_id,
+                method: PersonMethod::Session,
+            };
+            return match store
+                .audit_refusal(principal, Target::StateRow(&row), APPROVE, NOT_AN_OPERATOR)
+                .await
+            {
+                Ok(_) => (StatusCode::FORBIDDEN, NOT_AN_OPERATOR).into_response(),
+                Err(e) => fault(e.context("the refusal could not be recorded")),
+            };
+        }
+        Err(e) => return fault(e),
+    }
+    let Resolved {
+        table: declared,
+        place,
+    } = match resolved(&store, &id, &staged, &table, Some(&row)).await {
+        Ok(resolved) => resolved,
+        Err(answer) => return answer,
+    };
+    if !schema_file::fixed_rows::approves(&table) || schema_file::fixed::shape(&table).is_none() {
+        return (StatusCode::BAD_REQUEST, NO_APPROVAL_HERE).into_response();
+    }
+    let kept = |outcome: String| RowKept {
+        row: Some(row.clone()),
+        read,
+        fields: None,
+        outcome,
+        clear_refused: false,
+    };
+    let redraw = |status: StatusCode, kept: RowKept| {
+        rows_answered(
+            &store, seams, &headers, &agent, status, &staged, place, kept,
+        )
+    };
+    match moved(&store, &id, &staged).await {
+        Ok(None) => {}
+        Ok(Some(said)) => return redraw(StatusCode::CONFLICT, kept(said)).await,
+        Err(answer) => return answer,
+    }
+    let head = match store.state_row_versions(&id, &row).await {
+        Ok(versions) => versions.into_iter().next(),
+        Err(e) => return fault(e),
+    };
+    let Some((value, version)) = head.and_then(|h| Some((h.value?, h.version))) else {
+        return redraw(StatusCode::CONFLICT, kept(REMOVED_NOT_APPROVED.to_owned())).await;
+    };
+    if version != read {
+        let said = refused_said(&RowWrote::Stale(version))
+            .map(|(_, s)| s)
+            .unwrap_or_default();
+        return redraw(StatusCode::CONFLICT, kept(said)).await;
+    }
+    let mut object: Map<String, Value> = match serde_json::from_str(&value) {
+        Ok(object) => object,
+        Err(e) => return fault(anyhow::anyhow!("a stored row does not read: {e}")),
+    };
+    object.insert(
+        schema_file::fixed_rows::APPROVED_BY.to_owned(),
+        Value::String(session.person_id.clone()),
+    );
+    object.insert(
+        schema_file::fixed_rows::APPROVED_AT.to_owned(),
+        Value::String(schema_file::fixed_rows::approved_at(chrono::Utc::now())),
+    );
+    let judged = judge_object(&declared, &object)
+        .and_then(|v| schema_file::fixed_rows::judge_values(&table, &object).map(|()| v));
+    let value = match judged {
+        Ok(value) => value,
+        Err(r) => {
+            let said = format!(
+                "Not approved: {r}. Edit the row so that it fits, then approve it. {NOTHING_WRITTEN}"
+            );
+            return redraw(StatusCode::UNPROCESSABLE_ENTITY, kept(said)).await;
+        }
+    };
+    let step_store = store.clone();
+    let (step_person, step_session) = (session.person_id.clone(), session.session_id);
+    let (step_table, step_row, judged_by) = (table.clone(), row.clone(), staged.clone());
+    let stepped = super::admin::step_four_with(&seams.policy, async move {
+        let store = step_store;
+        let first = store
+            .state_first(&step_person, Target::StateRow(&step_row), APPROVE)
+            .await
+            .map_err(|e| fault(e.context("the first record could not be written")))?;
+        let wrote = store
+            .approve_state_row(
+                step_session,
+                &step_person,
+                &id,
+                &judged_by,
+                &step_table,
+                &step_row,
+                read,
+                &value,
+                &first,
+            )
+            .await;
+        closed(&store, &first, wrote).await
+    })
+    .await;
+    let wrote = match stepped {
+        Ok(wrote) => wrote,
+        Err(answer) => return answer,
+    };
+    match wrote {
+        RowWrote::Done(_) => Redirect::to(&back(&agent, &staged, place, &row)).into_response(),
+        RowWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
+        RowWrote::NoTable => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
+        other => match refused_said(&other) {
+            Some((status, said)) => redraw(status, kept(said)).await,
+            None => fault(anyhow::anyhow!("a row's approval answered {other:?}")),
         },
     }
 }

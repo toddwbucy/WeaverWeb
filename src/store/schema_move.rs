@@ -134,6 +134,20 @@ impl Store {
             .bind(e.bytes)
             .execute(&mut *tx)
             .await?;
+            // Each row the table sent, by its place (migration 0078).
+            for (place, (row_id, version)) in e.rows.iter().enumerate() {
+                sqlx::query(
+                    "INSERT INTO state_install_row (first_record, table_name, place, row_id, \
+                     row_version) VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(first)
+                .bind(&e.key)
+                .bind(place as i32)
+                .bind(row_id)
+                .bind(version)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         tx.commit().await?;
         Ok(())

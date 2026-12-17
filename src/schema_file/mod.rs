@@ -21,6 +21,7 @@
 
 pub mod csv;
 pub mod fixed;
+pub mod fixed_rows;
 pub mod lines;
 #[cfg(feature = "schema")]
 pub mod prove;

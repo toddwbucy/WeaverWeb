@@ -105,6 +105,12 @@ pub mod why {
     pub const ROW_MISFIT: &str = "A row does not fit the schema laid.";
     /// More entries than an install carries.
     pub const TOO_MANY: &str = "The install passes 32 entries.";
+    /// A row of routes, supervisory or tools is not approved.
+    pub const NOT_APPROVED: &str = "A row is not approved.";
+    /// The schema laid declares routes and it holds no row.
+    pub const ROUTES_EMPTY: &str = "The table routes holds no row.";
+    /// A behaviour row chains to a pair no state_output row holds.
+    pub const UNCHAINED: &str = "A row chains to a pair no state_output row holds.";
     /// The frame passes its bound.
     pub const PAST_BOUND: &str = "The install passes 262,144 bytes.";
     /// The frame read back is refused.
@@ -280,6 +286,21 @@ pub(crate) async fn install_prepared(
         InstallUnfit::Row { table, key, why } => {
             (why::ROW_MISFIT, Some(row_said(&table, &key, &why)))
         }
+        InstallUnfit::NotApproved { table, key } => (
+            why::NOT_APPROVED,
+            Some(format!(
+                "The table {table}'s row {} is not approved; approve it on its rows pane.",
+                key.chars().take(60).collect::<String>()
+            )),
+        ),
+        InstallUnfit::RoutesEmpty => (
+            why::ROUTES_EMPTY,
+            Some(super::prepare_rows::ROUTES_EMPTY.to_owned()),
+        ),
+        InstallUnfit::Unchained(u) => (
+            why::UNCHAINED,
+            Some(super::prepare_rows::unchained_said(&u)),
+        ),
         InstallUnfit::TablePastBound(table, bytes) => (
             why::TABLE_PAST_BOUND,
             Some(format!(

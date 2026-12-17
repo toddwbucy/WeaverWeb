@@ -347,6 +347,43 @@ async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str
     .unwrap();
 }
 
+/// **The one route an install needs** (Spec 7.9): an empty `routes`
+/// refuses Install state, and a route not approved does too. The row is
+/// written as Approve writes it, its source `approve` and bea its approver.
+async fn approved_route(o: &Operated, version_id: &str) {
+    let s = o.rig.store();
+    let row_id = s.mint_key("sr").await.unwrap();
+    let first = s.mint_key("au").await.unwrap();
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
+         removed, version_id, source, person_id, first_record) \
+         VALUES ($1, 1, $2, 'routes', '0', $3, encode(sha256(convert_to($3, 'UTF8')), 'hex'), \
+         octet_length($3), false, $4, 'approve', $5, $6)",
+    )
+    .bind(&row_id)
+    .bind(&o.karl)
+    .bind(route_row(o))
+    .bind(version_id)
+    .bind(&o.bea)
+    .bind(&first)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
+/// The approved route's spelling, as Install state sends it.
+fn route_row(o: &Operated) -> String {
+    format!(
+        r#"{{"position":0,"caller_kind":"uid","caller":1001,"loop":"main","approved_by":"{}","approved_at":"2026-12-17T01:02:03Z"}}"#,
+        o.bea
+    )
+}
+
+/// `routes`'s list as sent: the one approved route.
+fn routes_sent(o: &Operated) -> String {
+    format!("[{}]", route_row(o))
+}
+
 /// The version `version_id` recorded as laid on karl, as a lay's record
 /// and its `schema_laid` answer leave it.
 async fn laid(o: &Operated, version_id: &str) {
@@ -668,6 +705,7 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     nothing_asked(&mut o.admin_con).await;
 
     laid(&o, &moved).await;
+    approved_route(&o, &moved).await;
     row(
         &o,
         &moved,
@@ -679,7 +717,8 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     row(&o, &moved, "node", "1", r#"{"id":1,"label":"a"}"#).await;
     let rows = r#"[{"id":1,"label":"a"},{"id":2,"label":"b","tags":{"x":1}}]"#;
     let frame = format!(
-        r#"{{"prompt":"p","entries":[{{"key":"node","value":{rows}}},{{"key":"routes","value":[]}}]}}"#
+        r#"{{"prompt":"p","entries":[{{"key":"node","value":{rows}}},{{"key":"routes","value":{}}}]}}"#,
+        routes_sent(&o)
     );
     let frame_sha = sha256_hex(frame.as_bytes());
     let said = page_on(&o, &on).await;
@@ -744,7 +783,7 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
                 "save_point": SAVED,
                 "entries": [
                     {"key": "node", "sha256": sha256_hex(rows.as_bytes()), "bytes": rows.len()},
-                    {"key": "routes", "sha256": sha256_hex(b"[]"), "bytes": 2},
+                    {"key": "routes", "sha256": sha256_hex(routes_sent(&o).as_bytes()), "bytes": routes_sent(&o).len()},
                 ],
             }),
         ))
@@ -781,7 +820,31 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
                 sha256_hex(rows.as_bytes()),
                 rows.len() as i32
             ),
-            ("routes".to_owned(), None, Some(0), sha256_hex(b"[]"), 2)
+            (
+                "routes".to_owned(),
+                None,
+                Some(1),
+                sha256_hex(routes_sent(&o).as_bytes()),
+                routes_sent(&o).len() as i32
+            )
+        ]
+    );
+    // **Each row sent is kept by its place** (migration 0078): node's two
+    // in the order of their keys, then routes's one.
+    let sent: Vec<(String, i32, String, i64)> = sqlx::query_as(
+        "SELECT i.table_name, i.place, r.key, i.row_version FROM state_install_row i \
+         JOIN state_row r ON r.row_id = i.row_id AND r.version = i.row_version \
+         ORDER BY i.table_name, i.place",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        sent,
+        [
+            ("node".to_owned(), 0, "1".to_owned(), 1),
+            ("node".to_owned(), 1, "2".to_owned(), 1),
+            ("routes".to_owned(), 0, "0".to_owned(), 1),
         ]
     );
     let answers: Vec<String> = sqlx::query_scalar("SELECT save_point FROM state_install_answer")
@@ -819,6 +882,7 @@ async fn a_row_out_of_the_laid_schema_is_refused_before_anything_is_sent() {
     let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
     laid(&o, &moved).await;
+    approved_route(&o, &moved).await;
     row(&o, &moved, "node", "1", r#"{"id":1,"label":"a"}"#).await;
 
     let refused = |key: &str, why: &str| {
@@ -1254,8 +1318,11 @@ async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
     nothing_asked(&mut o.admin_con).await;
 
     laid(&o, &moved).await;
-    let frame =
-        r#"{"prompt":"p","entries":[{"key":"node","value":[]},{"key":"routes","value":[]}]}"#;
+    approved_route(&o, &moved).await;
+    let frame = format!(
+        r#"{{"prompt":"p","entries":[{{"key":"node","value":[]}},{{"key":"routes","value":{}}}]}}"#,
+        routes_sent(&o)
+    );
     let before = records(&o).await;
     let (status, _, said) = send_as(
         &on,
@@ -1309,6 +1376,7 @@ async fn install_states_other_refusals_come_before_any_record() {
         let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
         crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
         laid(&o, &moved).await;
+        approved_route(&o, &moved).await;
         match case {
             "33" => {
                 for n in 0..32 {
@@ -1504,9 +1572,12 @@ async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
     let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
     laid(&o, &moved).await;
+    approved_route(&o, &moved).await;
     refusing(&o, false).await;
-    let frame =
-        r#"{"prompt":"p","entries":[{"key":"node","value":[]},{"key":"routes","value":[]}]}"#;
+    let frame = format!(
+        r#"{{"prompt":"p","entries":[{{"key":"node","value":[]}},{{"key":"routes","value":{}}}]}}"#,
+        routes_sent(&o)
+    );
     let (session, at, posted) = (
         o.bea_session.clone(),
         format!("/agents/{}/prepare/schema/install", o.karl),
@@ -1529,7 +1600,7 @@ async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
                 "save_point": SAVED,
                 "entries": [
                     {"key": "node", "sha256": sha256_hex(b"[]"), "bytes": 2},
-                    {"key": "routes", "sha256": sha256_hex(b"[]"), "bytes": 2},
+                    {"key": "routes", "sha256": sha256_hex(routes_sent(&o).as_bytes()), "bytes": routes_sent(&o).len()},
                 ],
             }),
         ))

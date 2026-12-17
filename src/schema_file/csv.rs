@@ -188,8 +188,9 @@ impl<'a> Records<'a> {
 }
 
 /// **The header's columns, in the file's order**: each a column of the
-/// table, each once, every column named; refused at line 1 naming the
-/// column otherwise.
+/// table, each once, every column named but an approval's two, which no
+/// import carries (`fixed_rows`); refused at line 1 naming the column
+/// otherwise.
 fn header_columns<'t>(table: &'t Table, names: &[String]) -> Result<Vec<&'t Column>, CsvRefused> {
     let mut columns: Vec<&Column> = Vec::with_capacity(names.len());
     for (place, name) in names.iter().enumerate() {
@@ -214,11 +215,12 @@ fn header_columns<'t>(table: &'t Table, names: &[String]) -> Result<Vec<&'t Colu
         }
         columns.push(column);
     }
-    if let Some(missing) = table
-        .columns
-        .iter()
-        .find(|c| !columns.iter().any(|named| named.name == c.name))
-    {
+    if let Some(missing) = table.columns.iter().find(|c| {
+        let named = columns.iter().any(|named| named.name == c.name);
+        let approval = super::fixed::shape(&table.name).is_some()
+            && super::fixed_rows::is_approval_column(&table.name, &c.name);
+        !named && !approval
+    }) {
         return Err(refused(
             1,
             Some(&missing.name),
@@ -306,11 +308,13 @@ pub fn lined_rows_from_csv(
                 cell_value(column, &cell).map_err(|why| refused(line, Some(&column.name), why))?;
             object.insert(column.name.clone(), value);
         }
-        let row = judge_object(table, &object).map_err(|r| CsvRefused {
-            line,
-            column: r.column,
-            why: r.why,
-        })?;
+        let row = judge_object(table, &object)
+            .and_then(|row| super::fixed_rows::judge_saved(&table.name, &object).map(|()| row))
+            .map_err(|r| CsvRefused {
+                line,
+                column: r.column,
+                why: r.why,
+            })?;
         if let Some(first) = keys.get(row.key()) {
             return Err(key_twice(line, &table.key, &format!("line {first} holds")));
         }
@@ -516,6 +520,32 @@ required = false
         .expect_err("a pair twice");
         assert_eq!((r.line, r.column), (4, None));
         assert_eq!(r.why, "holds the key (verb and kind) line 2 holds");
+    }
+
+    /// **An import of one of the nine tables is judged by its checks**, and
+    /// never carries an approval in.
+    #[test]
+    fn an_import_of_routes_is_judged_and_carries_no_approval() {
+        let routes = crate::schema_file::fixed::shape("routes").unwrap().table();
+        let head = "position,caller_kind,caller,loop";
+        let ok = rows_from_csv(&routes, &format!("{head}\n0,uid,1001,main\n"));
+        assert!(ok.is_ok(), "{:?}", ok.err());
+        let empty = format!("{head},approved_by\n0,uid,1001,main,\n");
+        assert!(
+            rows_from_csv(&routes, &empty).is_ok(),
+            "an empty approval cell"
+        );
+        for (text, column) in [
+            (format!("{head}\n0,uid,4294967296,main\n"), "caller"),
+            (format!("{head}\n0,user,1001,main\n"), "caller_kind"),
+            (
+                format!("{head},approved_by\n0,uid,1001,main,pe-0000000000000001\n"),
+                "approved_by",
+            ),
+        ] {
+            let r = rows_from_csv(&routes, &text).expect_err(column);
+            assert_eq!((r.line, r.column.as_deref()), (2, Some(column)));
+        }
     }
 
     /// **The file's own bounds**: over 1 MiB, no header, no row after it.
